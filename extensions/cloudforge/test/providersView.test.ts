@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BROWSE_GROUPS, buildProvidersModel, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderVersions, projectNextAction, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
+import { BROWSE_GROUPS, buildProvidersModel, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderVersions, projectNextAction, projectStatusLabel, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
 import type { CanvasDependencyReport } from '../src/canvas/protocol.ts';
 
 const AZ = 'registry.terraform.io/hashicorp/azurerm';
@@ -30,7 +30,7 @@ const report: CanvasDependencyReport = {
 test('providers model: project rows get one status and next step each', () => {
 	const model = buildProvidersModel({
 		report,
-		packages: [pkg(AZ, '3.116.0'), pkg(AZ, '3.116.0', 'linux_amd64'), pkg(AWS, '4.67.0', 'linux_amd64'), pkg(AZ, '4.12.0')],
+		packages: [pkg(AZ, '3.116.0'), pkg(AZ, '3.116.0', 'linux_amd64'), pkg(AWS, '4.67.0', 'linux_amd64'), pkg(RANDOM, '3.6.0'), pkg(AZ, '4.12.0')],
 		snapshots: [snap(RANDOM, '3.6.0'), snap(AZ, '4.12.0')],
 	});
 	const byName = Object.fromEntries(model.project.map(row => [row.display, row]));
@@ -45,6 +45,19 @@ test('providers model: project rows get one status and next step each', () => {
 	assert.equal(projectNextAction(byName['hashicorp/azurerm']), 'extractSchema');
 	assert.equal(projectNextAction(byName['hashicorp/aws']), 'download');
 	assert.equal(projectNextAction(byName['hashicorp/random']), undefined);
+});
+
+test('a schema snapshot does not satisfy the Windows package required by Get Ready', () => {
+	const snapshots = [snap(RANDOM, '3.6.0')];
+	for (const packages of [[], [pkg(RANDOM, '3.6.0', 'linux_amd64')], [pkg(RANDOM, '3.7.0')]]) {
+		const model = buildProvidersModel({ report, packages, snapshots });
+		const row = model.project.find(entry => entry.address === RANDOM)!;
+		assert.equal(row.version, '3.6.0');
+		assert.equal(row.status, 'notDownloaded');
+		assert.equal(projectStatusLabel(row), 'Schema ready · Windows package missing');
+		assert.equal(projectNextAction(row), 'download');
+		assert.equal(model.attentionCount, model.project.length);
+	}
 });
 
 test('providers model: downloaded section groups versions newest first', () => {

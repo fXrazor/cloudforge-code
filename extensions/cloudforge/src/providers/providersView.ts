@@ -270,7 +270,9 @@ function projectTooltip(row: ProjectProviderRow): MarkdownString {
 			lines.push('', l10n.t('The package is downloaded. Extract its schema so Studio shows the fields for this version.'));
 			break;
 		case 'notDownloaded':
-			lines.push('', l10n.t('Download this version to get its schema and to run init and plan offline.'));
+			lines.push('', row.hasSchema
+				? l10n.t('Studio can already show the fields for this version. Download the Windows package to run init and plan offline.')
+				: l10n.t('Download this version for Windows to get its schema and to run init and plan offline.'));
 			break;
 		case 'unlocked':
 			lines.push('', row.constraint

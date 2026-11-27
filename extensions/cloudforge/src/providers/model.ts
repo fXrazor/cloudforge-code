@@ -14,11 +14,11 @@ import type { MirrorPackageSummary } from '../providerMirror/model';
 export const LOCAL_PLATFORM = 'windows_amd64';
 
 export type ProjectProviderStatus =
-	/** Locked version has an extracted schema: Studio forms match the project. */
+	/** Locked version has both a Windows package and a matching schema. */
 	| 'ready'
 	/** Locked version is in the mirror but its schema has not been extracted yet. */
 	| 'schemaNotExtracted'
-	/** Locked version is not in the mirror. */
+	/** Locked version has no Windows package in the mirror. Its schema may still be available. */
 	| 'notDownloaded'
 	/** No lock entry: the version Terraform would pick is not pinned yet. */
 	| 'unlocked'
@@ -30,6 +30,7 @@ export interface ProjectProviderRow {
 	readonly display: string;
 	readonly version?: string;
 	readonly status: ProjectProviderStatus;
+	readonly hasSchema: boolean;
 	/** Newest extracted schema for this provider when it differs from the locked version. */
 	readonly otherSchemaVersion?: string;
 	readonly platforms: readonly string[];
@@ -166,6 +167,7 @@ export function buildProvidersModel(input: {
 		const version = provider.lockedVersion ?? (address ? lockVersions.get(address) : undefined);
 		if (address && version) { used.add(key(address, version)); }
 		const packages = address && version ? mirrored.get(key(address, version)) ?? [] : [];
+		const hasSchema = !!(address && version && schemas.has(key(address, version)));
 		const otherSchemaVersion = address
 			? input.snapshots.filter(snapshot => snapshot.address.toLowerCase() === address && snapshot.version !== version).map(snapshot => snapshot.version).sort(compareVersionsDesc)[0]
 			: undefined;
@@ -174,18 +176,17 @@ export function buildProvidersModel(input: {
 			status = 'conflict';
 		} else if (!version) {
 			status = 'unlocked';
-		} else if (address && schemas.has(key(address, version))) {
-			status = 'ready';
-		} else if (packages.some(pkg => pkg.key.platform === LOCAL_PLATFORM)) {
-			status = 'schemaNotExtracted';
-		} else {
+		} else if (!packages.some(pkg => pkg.key.platform === LOCAL_PLATFORM)) {
 			status = 'notDownloaded';
+		} else {
+			status = hasSchema ? 'ready' : 'schemaNotExtracted';
 		}
 		return {
 			...(address ? { address } : {}),
 			display: provider.display,
 			...(version ? { version } : {}),
 			status,
+			hasSchema,
 			...(otherSchemaVersion ? { otherSchemaVersion } : {}),
 			platforms: packages.map(pkg => pkg.key.platform).sort(),
 			...(provider.constraint ? { constraint: provider.constraint } : {}),
@@ -225,7 +226,7 @@ export function projectStatusLabel(row: ProjectProviderRow): string {
 	switch (row.status) {
 		case 'ready': return 'Schema ready';
 		case 'schemaNotExtracted': return 'Downloaded · schema not extracted';
-		case 'notDownloaded': return 'Not downloaded';
+		case 'notDownloaded': return row.hasSchema ? 'Schema ready · Windows package missing' : 'Windows package missing';
 		case 'unlocked': return 'Version not locked';
 		case 'conflict': return 'Version conflict';
 	}

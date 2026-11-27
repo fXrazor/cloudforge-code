@@ -2235,8 +2235,10 @@ export function activate(context: ExtensionContext): void {
 	const providerErrorMessage = (code: string) => code === 'WORKSPACE_UNAVAILABLE'
 		? l10n.t('No usable OpenTofu or Terraform CLI was found on this PC.')
 		: code === 'INVALID_STATE' ? l10n.t('That provider package is in use; try again shortly.') : errorMessage(code);
-	async function downloadProviderVersions(items: readonly { readonly address: string; readonly version: string }[], platforms: readonly string[], options: { readonly quiet?: boolean } = {}): Promise<readonly string[]> {
+	type ProviderDownload = { readonly address: string; readonly version: string; readonly hasSchema?: boolean };
+	async function downloadProviderVersions(items: readonly ProviderDownload[], platforms: readonly string[], options: { readonly quiet?: boolean } = {}): Promise<readonly string[]> {
 		const failed: string[] = [];
+		const downloadsForWindows = platforms.includes(LOCAL_PLATFORM);
 		await window.withProgress({ location: ProgressLocation.Notification, title: l10n.t('Downloading providers'), cancellable: false }, async progress => {
 			for (const [index, item] of items.entries()) {
 				const label = `${shortProviderName(item.address)} ${item.version}`;
@@ -2246,7 +2248,7 @@ export function activate(context: ExtensionContext): void {
 					failed.push(label + ': ' + providerErrorMessage(downloaded.error.code));
 					continue;
 				}
-				if (platforms.includes(LOCAL_PLATFORM)) {
+				if (downloadsForWindows && !item.hasSchema) {
 					progress.report({ message: l10n.t('Extracting the {0} schema…', label) });
 					const extracted = await callService<unknown>('extractProviderSchemaFromMirror', { address: item.address, version: item.version });
 					if (!extracted.ok) {
@@ -2269,8 +2271,8 @@ export function activate(context: ExtensionContext): void {
 			void window.showWarningMessage(l10n.t('Some providers could not be prepared: {0}', failed.join('; ')));
 		} else {
 			void window.showInformationMessage(items.length === 1
-				? l10n.t('{0} {1} is downloaded and its schema is ready.', shortProviderName(items[0].address), items[0].version)
-				: l10n.t('{0} providers are downloaded and their schemas are ready.', items.length));
+				? l10n.t('{0} {1} is downloaded.', shortProviderName(items[0].address), items[0].version)
+				: l10n.t('{0} providers are downloaded.', items.length));
 		}
 		return failed;
 	}
@@ -2304,8 +2306,7 @@ export function activate(context: ExtensionContext): void {
 			).then(reveal);
 			return;
 		}
-		const installedFor = (address: string) => (model.installed.find(row => row.address === address)?.versions ?? []).filter(row => row.platforms.includes(LOCAL_PLATFORM));
-		const downloads: { address: string; version: string }[] = [];
+		const downloads: ProviderDownload[] = [];
 		const extracts: { address: string; version: string }[] = [];
 		const steps: string[] = [];
 		const problems: string[] = [];
@@ -2315,22 +2316,23 @@ export function activate(context: ExtensionContext): void {
 				continue;
 			}
 			if (row.status === 'notDownloaded' && row.version) {
-				downloads.push({ address: row.address, version: row.version });
+				downloads.push({ address: row.address, version: row.version, hasSchema: row.hasSchema });
 				steps.push(l10n.t('Download {0} {1}', row.display, row.version));
 			} else if (row.status === 'schemaNotExtracted' && row.version) {
 				extracts.push({ address: row.address, version: row.version });
 				steps.push(l10n.t('Extract the {0} {1} schema', row.display, row.version));
 			} else if (row.status === 'unlocked') {
 				const listed = await providersView.versionsFor(row.address);
-				const local = installedFor(row.address).map(entry => entry.version);
+				const installed = model.installed.find(entry => entry.address === row.address)?.versions ?? [];
+				const local = installed.filter(entry => entry.platforms.includes(LOCAL_PLATFORM)).map(entry => entry.version);
 				const picked = newestMatchingVersion(listed?.versions ?? [], row.constraint) ?? newestMatchingVersion(local, row.constraint);
 				if (!picked) {
 					problems.push(listed ? l10n.t('no {0} release fits {1}', row.display, row.constraint ?? '') : l10n.t('{0} versions could not be loaded (offline?)', row.display));
 					continue;
 				}
-				const have = installedFor(row.address).find(entry => entry.version === picked);
-				if (!have) {
-					downloads.push({ address: row.address, version: picked });
+				const have = installed.find(entry => entry.version === picked);
+				if (!have?.platforms.includes(LOCAL_PLATFORM)) {
+					downloads.push({ address: row.address, version: picked, hasSchema: have?.hasSchema });
 					steps.push(row.constraint ? l10n.t('Download {0} {1}, the newest that fits {2}', row.display, picked, row.constraint) : l10n.t('Download {0} {1}, the latest', row.display, picked));
 				} else if (!have.hasSchema) {
 					extracts.push({ address: row.address, version: picked });
@@ -2427,7 +2429,7 @@ export function activate(context: ExtensionContext): void {
 		void window.showInformationMessage(
 			missing.some(row => row.status === 'unlocked')
 				? l10n.t('This architecture uses {0} and has no lock file yet. Get Ready downloads matching versions, creates the lock file offline and runs a plan.', names)
-				: l10n.t('This architecture uses {0}. Get Ready downloads them so Studio shows the matching fields, then runs init and plan offline.', names),
+				: l10n.t('This architecture uses {0}. Get Ready downloads the missing Windows packages and initializes offline.', names),
 			ready, show, l10n.t('Not Now')
 		).then(choice => {
 			if (choice === ready) {
@@ -2498,7 +2500,8 @@ export function activate(context: ExtensionContext): void {
 				return;
 			}
 			providersView.addBrowseProvider(address);
-			await downloadProviderVersions([{ address, version }], platforms.map(item => item.label));
+			const hasSchema = providersView.current?.installed.find(row => row.address === address)?.versions.find(row => row.version === version)?.hasSchema;
+			await downloadProviderVersions([{ address, version, hasSchema }], platforms.map(item => item.label));
 		}),
 		commands.registerCommand('cloudforge.providers.changeVersion', (node?: ProvidersNode) => commands.executeCommand('cloudforge.providers.download', node?.type === 'project' && node.row.address ? { type: 'browseProvider', provider: { address: node.row.address, label: node.row.display, description: node.row.display } } : node)),
 		commands.registerCommand('cloudforge.providers.browseOther', async () => {
@@ -2525,7 +2528,7 @@ export function activate(context: ExtensionContext): void {
 				void window.showInformationMessage(l10n.t('Every locked provider in this architecture is already downloaded.'));
 				return;
 			}
-			await downloadProviderVersions(missing.map(row => ({ address: row.address!, version: row.version! })), [LOCAL_PLATFORM]);
+			await downloadProviderVersions(missing.map(row => ({ address: row.address!, version: row.version!, hasSchema: row.hasSchema })), [LOCAL_PLATFORM]);
 		}),
 		commands.registerCommand('cloudforge.providers.remove', async (node?: ProvidersNode) => {
 			if (node?.type !== 'version' || node.row.schemaOnly) {
