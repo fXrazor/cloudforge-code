@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Provider setup readiness and first-time init — 27 November 2026
+
+Integration owner Codex. Desktop commit `ede6b0d101a348ecce31202407d8ffecd023eb30` on `codex/provider-setup-readiness` at `C:/Users/dalep/.codex/worktrees/guided-variable-values/CloudForge-Code` updates the provider row, download flow and regression test. A locked provider can have a matching schema and still need its Windows package. The row now offers Download in that state. Get Ready downloads the exact missing package and reuses the matching schema. The test covers absent, Linux-only and different-version Windows packages.
+
+Paired service commit `ef4185c1e3ae6438012729f09d703926eab37c86` on `codex/first-init-mirror-protection` at `C:/Users/dalep/.codex/worktrees/provider-download-diagnosis/CloudForge` protects all Windows x64 packages in that mirror while an engine picks versions for a new lock. Cleanup marks those packages as active and refuses eviction while the guard is held. The existing package-specific protection for locked runs still applies.
+
+Fresh checks passed **151 extension tests**, extension TypeScript and bundling, **132 Rust tests**, formatting, Clippy with warnings denied, and the pinned Windows service release build. A staged Windows run on host `407089c3ffe` confirmed that a schema-only locked project downloads the package, reuses the schema, and initializes offline with an unchanged lock file. A second run with the paired service confirmed **Package Details › Extract Provider Schema** honors the selected archive and an unlocked project creates its first lock file. The deterministic concurrent service test exercises eviction refusal while init is active and successful eviction after exit.
+
+The fixes are on local feature branches. Evidence with checksums is in `C:/Users/dalep/.codex/visualizations/2026/11/26/01a216e1-525e-74f0-a26e-e7a5d5728866/provider-readiness-2026-11-27/`. Next, consolidate the branches and build the Windows installer from both main revisions. Rerun these checks in that installer, then continue the AWS and Google Cloud editor journeys.
+
 ## Miro Sticky-Note / Shape Text Auto-Scaling & Circular Swatch Picker Fix — 27 November 2026
 
 - **Worktree / branch / owner:** `E:/Orca/CloudForge-Code/dace`, branch `fxrazor/continue-project-handoff-review`, atop `origin/main` `716a9dac689`, owner Antigravity. Zero overlap with unmerged Claude branches (`2dm0k0`, `ksv8z9`) or Rust; no installer build touched.
