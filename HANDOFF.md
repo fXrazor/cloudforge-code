@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Windows x64 provider setup candidate — 28 November 2026
+
+Desktop `9dacb9e1ac496f307f46a173f840aec9eabbc1b6` on `codex/provider-setup-readiness` incorporates desktop main `83a94b8edc8`. The source worktree is `C:/Users/dalep/.codex/worktrees/guided-variable-values/CloudForge-Code`. The clean packaging checkout was `C:/cf-rc-02f41/Code`, which keeps native compiler paths below the Windows toolchain limit. The paired Rust service is `e055b10ce2586119d600bb4dec3fba52f367cb48` on `codex/first-init-mirror-protection` at `C:/Users/dalep/.codex/worktrees/provider-download-diagnosis/CloudForge`, using protocol 1 and SHA-256 `d88f59117c83acf05aaa6bc9d84a99a4a6e90d5d8bbbea8d1f238ab638bf51fc`.
+
+Opening an architecture now refreshes Providers even when its first inventory request is still loading. The view queues another read and publishes the latest result. Both engine-specific locked-project smoke tests reproduced the stale view on the first candidate and passed automatically with this fix.
+
+Verified 255 Studio tests, 163 extension tests, 30 Electron broker tests and 132 Rust tests. Studio and the extension type-checked. Four isolated runs of the packaged desktop exercised missing-package setup with Terraform and OpenTofu. Fresh Terraform produced a local plan with one create, and fresh OpenTofu completed offline init with **Without Plan**. The locked scenarios reused their cached schema and preserved the original lock bytes. All four left fixture source files unchanged and created no Terraform state. Screenshots and result files are in `C:/Users/dalep/.codex/visualizations/2026/11/26/01a216e1-525e-74f0-a26e-e7a5d5728866/windows-release-candidate-2026-11-28`.
+
+Commands included `corepack pnpm run check` and `corepack pnpm run test` in the Studio directory, `node --test` across the extension tests, the Electron broker tests via esbuild and Mocha, `cargo test --manifest-path service/Cargo.toml --locked --offline`, and `cargo build --manifest-path service/Cargo.toml --locked --offline --release --bin cloudforge-service` with the pinned service commit. The installer uses `build/cloudforge/package-win32-x64.ps1` with the pinned service executable, commit and digest. The packaged sidecar was also verified independently with `build/cloudforge/serviceArtifact.ts --verify`.
+
+The verified candidate is `C:/Users/dalep/.codex/visualizations/2026/11/26/01a216e1-525e-74f0-a26e-e7a5d5728866/windows-release-candidate-2026-11-28/CloudForgeSetup-x64-9dacb9e1ac4.exe` (332,043,019 bytes, SHA-256 `609155d10fd0e3dd6740ae4eee3524a37d5a5d7b66b85982bd86c8f6a9c2f8af`). The interrupted installer step was rerun with `-UseBuiltDesktop` against the exact tested payload. The installer and service are unsigned. The setup wizard and upgrade path still need a disposable Windows install test. This candidate and its source commits are local.
+
 ## Get Ready uses the available engine throughout setup — 28 November 2026
 
 Integration owner Codex. Desktop `0a0c82f5653a6c3801d36aec16e113e4659a83e2` on `codex/provider-setup-readiness` at `C:/Users/dalep/.codex/worktrees/guided-variable-values/CloudForge-Code`. The branch incorporates desktop main `88c29095549` and retains the provider readiness change below. Paired Rust source remains `ef4185c1e3ae6438012729f09d703926eab37c86` at `C:/Users/dalep/.codex/worktrees/provider-download-diagnosis/CloudForge`. No Rust source or protocol change in this pass.
