@@ -970,6 +970,13 @@ test('Miro sticky-note and shape text scaling fits bounds without overflow and s
 	const heading = resolveDrawingTypography({ kind: 'text', text: 'Architecture Title', fontSize: 64, width: 220, height: 130 });
 	assert.equal(heading.fontSize, 64);
 
+	// Narrow shapes (diamond / triangle) use tighter inscribed insets than rectangles so text stays inside the outline
+	const rectFit = resolveDrawingTypography({ kind: 'shape', shape: 'rectangle', text: 'Route traffic', fontSize: 32, width: 180, height: 120 });
+	const diamondFit = resolveDrawingTypography({ kind: 'shape', shape: 'diamond', text: 'Route traffic', fontSize: 32, width: 180, height: 120 });
+	const triangleFit = resolveDrawingTypography({ kind: 'shape', shape: 'triangle', text: 'Route traffic', fontSize: 32, width: 180, height: 120 });
+	assert.ok(diamondFit.fontSize < rectFit.fontSize, `diamond (${diamondFit.fontSize}) should fit tighter than rectangle (${rectFit.fontSize})`);
+	assert.ok(triangleFit.fontSize < rectFit.fontSize, `triangle (${triangleFit.fontSize}) should fit tighter than rectangle (${rectFit.fontSize})`);
+
 	// Setting fontSize back to undefined returns a sticky note to Auto mode in 1 atomic Undo step
 	const base: Architecture = {
 		name: 'AutoNote',
@@ -982,4 +989,23 @@ test('Miro sticky-note and shape text scaling fits bounds without overflow and s
 	assert.equal(toAuto.present.items[0].fontSize, undefined);
 	assert.equal(Object.hasOwn(toAuto.present.items[0], 'fontSize'), false);
 	assert.equal(historyReducer(toAuto, { type: 'undo' }).present.items[0].fontSize, 64);
+});
+
+test('addConnectedItem preserves non-default dragged sourcePort with matching opposite target port in 1 undo step', () => {
+	const base: Architecture = {
+		name: 'PortDrop',
+		resources: [],
+		items: [{ id: 'a', kind: 'note', text: 'Top', width: 200, height: 120, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, members: [] }],
+		connections: [],
+	};
+	const child: BoardItem = { id: 'b', kind: 'note', text: 'Below', width: 200, height: 120, positions: { visual: { x: 0, y: 200 }, technical: { x: 0, y: 200 } }, members: [] };
+	const next = historyReducer(createHistory(base), { type: 'addConnectedItem', source: 'a', sourcePort: 'bottom', item: child });
+	assert.equal(next.past.length, 1);
+	assert.equal(next.present.items.length, 2);
+	assert.equal(next.present.connections.length, 1);
+	assert.deepEqual(next.present.connections[0].source, elementEndpoint('a', 'bottom'));
+	assert.deepEqual(next.present.connections[0].target, elementEndpoint('b', 'top'));
+	const undone = historyReducer(next, { type: 'undo' });
+	assert.equal(undone.present.items.length, 1);
+	assert.equal(undone.present.connections.length, 0);
 });
