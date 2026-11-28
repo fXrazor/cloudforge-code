@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Get Ready uses the available engine throughout setup — 28 November 2026
+
+Integration owner Codex. Desktop `0a0c82f5653a6c3801d36aec16e113e4659a83e2` on `codex/provider-setup-readiness` at `C:/Users/dalep/.codex/worktrees/guided-variable-values/CloudForge-Code`. The branch incorporates desktop main `88c29095549` and retains the provider readiness change below. Paired Rust source remains `ef4185c1e3ae6438012729f09d703926eab37c86` at `C:/Users/dalep/.codex/worktrees/provider-download-diagnosis/CloudForge`. No Rust source or protocol change in this pass.
+
+Reproduced with a real Terraform-only process environment. The default dependency report assigned a short provider address to OpenTofu's registry. The service downloaded that archive, then Terraform sought the same provider in its own registry and offline init failed. Get Ready now chooses an available engine before resolving packages, refreshes the dependency report for that engine when it differs from the preferred one, names the chosen engine in the review, and passes it through download, schema extraction, init and plan. The Electron broker accepts the service spelling `openTofu` and normalizes its older alias. Initialization also checks that the architecture and source revision still match the review.
+
+Fresh verification passed **255 Studio tests**, **162 extension tests**, **30 Electron broker tests**, **6 Rust mirror tests**, extension and Studio TypeScript, and bundling/build. Two independent empty-mirror QA profiles on the private staged host `2be6bbe194f27a06242977423f58e0f72b44c20f` tested the rebuilt extension with Rust `ef4185c`, protocol 1 and service SHA-256 `bdd58dec6cd06ce29bf27e9502e4a6320f6e8e631cc745e7177ff1cd7e3ee6ee`. Terraform-only setup downloaded the Terraform archive, created that registry's lock entry, and showed a real local plan. OpenTofu-only setup used its own registry and succeeded with **Without Plan**. Both fixture sources were unchanged. The staged host still carries the previous broker binary, and the changed broker validator was tested from current source.
+
+Evidence with checksums is under `C:/Users/dalep/.codex/visualizations/2026/11/26/01a216e1-525e-74f0-a26e-e7a5d5728866/get-ready-engine-2026-11-28/`. Next, consolidate the pending desktop and Rust changes and build a current installer. The existing Forge F installer predates these provider readiness changes.
+
 ## Provider setup readiness and first-time init — 27 November 2026
 
 Integration owner Codex. Desktop commit `ede6b0d101a348ecce31202407d8ffecd023eb30` on `codex/provider-setup-readiness` at `C:/Users/dalep/.codex/worktrees/guided-variable-values/CloudForge-Code` updates the provider row, download flow and regression test. A locked provider can have a matching schema and still need its Windows package. The row now offers Download in that state. Get Ready downloads the exact missing package and reuses the matching schema. The test covers absent, Linux-only and different-version Windows packages.
