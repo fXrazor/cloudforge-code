@@ -449,7 +449,13 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'azure', command: 'az login' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'oracle' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('readResourceValues', { workspaceId, architectureId: `${workspaceId}-architecture-1`, rootPath: 'C:\\Windows' }), undefined);
-		assert.ok(validateCloudForgeServiceParams('inspectDependencies', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256, engine: 'opentofu' }));
+		for (const engine of ['opentofu', 'openTofu', 'terraform']) {
+			const params = { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256, engine };
+			assert.deepStrictEqual(validateCloudForgeServiceParams('inspectDependencies', params), {
+				...params,
+				engine: engine === 'opentofu' ? 'openTofu' : engine,
+			});
+		}
 		assert.strictEqual(validateCloudForgeServiceParams('inspectDependencies', { workspaceId, architectureId: `${workspaceId}-architecture-1`, engine: 'pulumi' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('inspectDependencies', { workspaceId, architectureId: `${workspaceId}-architecture-1`, rootPath: 'C:\\Windows' }), undefined);
 		assert.ok(validateCloudForgeServiceParams('readModule', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256, modulePath: ['net', 'sub'] }));

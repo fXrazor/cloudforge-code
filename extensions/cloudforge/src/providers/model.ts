@@ -7,7 +7,7 @@
 // offline mirror inventory and the imported catalogue snapshots into Extensions-style rows.
 // Zero vscode imports; safe to test directly in Node.
 
-import type { CanvasCatalogueSnapshot, CanvasDependencyReport } from '../canvas/protocol';
+import type { CanvasCatalogueSnapshot, CanvasDependencyReport, CanvasDetectedEngine } from '../canvas/protocol';
 import type { MirrorPackageSummary } from '../providerMirror/model';
 
 /** The platform local schema extraction and offline init run on. */
@@ -57,10 +57,18 @@ export interface InstalledProviderRow {
 
 export interface ProvidersModel {
 	readonly hasArchitecture: boolean;
+	readonly engine?: CanvasDependencyReport['engine'];
 	readonly lockState?: CanvasDependencyReport['lockState'];
 	readonly project: readonly ProjectProviderRow[];
 	readonly installed: readonly InstalledProviderRow[];
 	readonly attentionCount: number;
+}
+
+/** Match the lock-file preference when possible, then use the other available local engine. */
+export function selectProviderSetupEngine(preferred: CanvasDependencyReport['engine'], engines: readonly CanvasDetectedEngine[]): CanvasDetectedEngine['engine'] | undefined {
+	const first = preferred === 'opentofu' ? 'openTofu' : 'terraform';
+	const available = engines.filter(engine => engine.status === 'available');
+	return available.find(engine => engine.engine === first)?.engine ?? available[0]?.engine;
 }
 
 /** `hostname/namespace/type` with registry-safe segments. */
@@ -215,7 +223,7 @@ export function buildProvidersModel(input: {
 
 	return {
 		hasArchitecture: !!input.report,
-		...(input.report ? { lockState: input.report.lockState } : {}),
+		...(input.report ? { engine: input.report.engine, lockState: input.report.lockState } : {}),
 		project,
 		installed,
 		attentionCount: project.filter(row => row.status !== 'ready').length,

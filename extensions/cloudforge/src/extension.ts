@@ -67,7 +67,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot } from './canvas/protocol';
+import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasDetectedEngine, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { findTemplateById } from './canvas/templateLibrary';
 import { activateSidePanel } from './sidePanel/sidePanel';
@@ -116,7 +116,7 @@ import {
 	resolveMirrorExtractTarget,
 	type MirrorPackageKey
 } from './providerMirror/model';
-import { buildProvidersModel, isProviderAddress, LOCAL_PLATFORM, newestMatchingVersion, parseProviderVersions, shortProviderName, type ProvidersModel } from './providers/model';
+import { buildProvidersModel, isProviderAddress, LOCAL_PLATFORM, newestMatchingVersion, parseProviderVersions, selectProviderSetupEngine, shortProviderName, type ProvidersModel } from './providers/model';
 import { ProvidersViewProvider, registryPageUrl, type ProvidersNode } from './providers/providersView';
 
 interface WorkspaceArchitecture {
@@ -758,11 +758,12 @@ export function activate(context: ExtensionContext): void {
 		return parsed ?? undefined;
 	}
 
-	async function inspectArchitectureDependencies(workspaceId: string, architectureId: string, sourceRevision: string) {
+	async function inspectArchitectureDependencies(workspaceId: string, architectureId: string, sourceRevision: string, engine?: CanvasDetectedEngine['engine']) {
 		const result = await callService<unknown>('inspectDependencies', {
 			workspaceId,
 			architectureId,
 			expectedSourceRevision: sourceRevision,
+			...(engine ? { engine } : {}),
 		});
 		if (!result.ok) {
 			return undefined;
@@ -960,14 +961,14 @@ export function activate(context: ExtensionContext): void {
 		}
 	}
 
-	async function runAndPresentLocalPlan(graph: ArchitectureGraph): Promise<void> {
+	async function runAndPresentLocalPlan(graph: ArchitectureGraph, engine?: CanvasDetectedEngine['engine']): Promise<void> {
 		const outcome = await window.withProgress(
 			{
 				location: ProgressLocation.Notification,
 				title: l10n.t('CloudForge: Running credential-free local plan for {0}…', currentArchitectureName),
 				cancellable: false,
 			},
-			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision)
+			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision, engine)
 		);
 		if (!outcome.ok) {
 			void window.showErrorMessage(outcome.message);
@@ -2251,21 +2252,22 @@ export function activate(context: ExtensionContext): void {
 		? l10n.t('No usable OpenTofu or Terraform CLI was found on this PC.')
 		: code === 'INVALID_STATE' ? l10n.t('That provider package is in use; try again shortly.') : errorMessage(code);
 	type ProviderDownload = { readonly address: string; readonly version: string; readonly hasSchema?: boolean };
-	async function downloadProviderVersions(items: readonly ProviderDownload[], platforms: readonly string[], options: { readonly quiet?: boolean } = {}): Promise<readonly string[]> {
+	async function downloadProviderVersions(items: readonly ProviderDownload[], platforms: readonly string[], options: { readonly quiet?: boolean; readonly engine?: CanvasDetectedEngine['engine'] } = {}): Promise<readonly string[]> {
 		const failed: string[] = [];
 		const downloadsForWindows = platforms.includes(LOCAL_PLATFORM);
+		const engine = options.engine ? { engine: options.engine } : {};
 		await window.withProgress({ location: ProgressLocation.Notification, title: l10n.t('Downloading providers'), cancellable: false }, async progress => {
 			for (const [index, item] of items.entries()) {
 				const label = `${shortProviderName(item.address)} ${item.version}`;
 				progress.report({ message: l10n.t('{0} ({1} of {2})', label, index + 1, items.length), increment: index ? 100 / items.length : 0 });
-				const downloaded = await callService<unknown>('downloadProviderPackage', { address: item.address, version: item.version, platforms: [...platforms] });
+				const downloaded = await callService<unknown>('downloadProviderPackage', { address: item.address, version: item.version, platforms: [...platforms], ...engine });
 				if (!downloaded.ok && downloaded.error.code !== 'ALREADY_EXISTS') {
 					failed.push(label + ': ' + providerErrorMessage(downloaded.error.code));
 					continue;
 				}
 				if (downloadsForWindows && !item.hasSchema) {
 					progress.report({ message: l10n.t('Extracting the {0} schema…', label) });
-					const extracted = await callService<unknown>('extractProviderSchemaFromMirror', { address: item.address, version: item.version });
+					const extracted = await callService<unknown>('extractProviderSchemaFromMirror', { address: item.address, version: item.version, ...engine });
 					if (!extracted.ok) {
 						failed.push(l10n.t('{0}: downloaded, but the schema could not be extracted ({1})', label, providerErrorMessage(extracted.error.code)));
 					}
@@ -2305,12 +2307,24 @@ export function activate(context: ExtensionContext): void {
 			void window.showInformationMessage(l10n.t('Open an architecture first, then run Get Ready.'));
 			return;
 		}
-		await window.withProgress({ location: ProgressLocation.Window, title: l10n.t('Checking providers…') }, () => providersView.refresh());
-		const model = providersView.current;
+		const { model, engine } = await window.withProgress({ location: ProgressLocation.Window, title: l10n.t('Checking providers…') }, async () => {
+			const [preferredModel, engines] = await Promise.all([loadProvidersModel(graph), detectLocalEngines()]);
+			const preferred = preferredModel?.engine;
+			const engine = preferred ? selectProviderSetupEngine(preferred, engines) : undefined;
+			const model = engine && engine.toLowerCase() !== preferred
+				? await loadProvidersModel(graph, engine)
+				: preferredModel;
+			return { model, engine };
+		});
 		if (!model?.hasArchitecture) {
 			void window.showWarningMessage(l10n.t('The provider report for this architecture could not be read.'));
 			return;
 		}
+		if (!engine) {
+			void window.showWarningMessage(l10n.t('Get Ready needs OpenTofu or Terraform installed on this PC.'));
+			return;
+		}
+		const engineLabel = engine === 'openTofu' ? 'OpenTofu' : 'Terraform';
 		const showProviders = l10n.t('Show Providers');
 		const reveal = (choice: string | undefined) => { if (choice === showProviders) { void commands.executeCommand('cloudforge.providers.focus'); } };
 		const conflicts = model.project.filter(row => row.status === 'conflict');
@@ -2360,7 +2374,9 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		const creatingLock = model.lockState === 'absent' && model.project.length > 0;
-		steps.push(creatingLock ? l10n.t('Initialize offline and create .terraform.lock.hcl') : l10n.t('Initialize offline from the local provider mirror'));
+		steps.push(creatingLock
+			? l10n.t('Initialize offline with {0} and create .terraform.lock.hcl', engineLabel)
+			: l10n.t('Initialize offline with {0} from the local provider mirror', engineLabel));
 		steps.push(l10n.t('Run a credential-free plan'));
 		const go = l10n.t('Get Ready');
 		const noPlan = l10n.t('Without Plan');
@@ -2373,7 +2389,7 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		if (downloads.length) {
-			const failed = await downloadProviderVersions(downloads, [LOCAL_PLATFORM], { quiet: true });
+			const failed = await downloadProviderVersions(downloads, [LOCAL_PLATFORM], { quiet: true, engine });
 			if (failed.length) {
 				void window.showWarningMessage(l10n.t('Get Ready stopped: {0}', failed.join('; ')), showProviders).then(reveal);
 				return;
@@ -2382,7 +2398,7 @@ export function activate(context: ExtensionContext): void {
 		for (const item of extracts) {
 			const extracted = await window.withProgress(
 				{ location: ProgressLocation.Notification, title: l10n.t('Extracting the {0} {1} schema…', shortProviderName(item.address), item.version) },
-				() => callService<unknown>('extractProviderSchemaFromMirror', { address: item.address, version: item.version })
+				() => callService<unknown>('extractProviderSchemaFromMirror', { address: item.address, version: item.version, engine })
 			);
 			if (!extracted.ok) {
 				void window.showWarningMessage(l10n.t('Get Ready stopped: the {0} schema could not be extracted ({1}).', shortProviderName(item.address), providerErrorMessage(extracted.error.code)), showProviders).then(reveal);
@@ -2394,19 +2410,19 @@ export function activate(context: ExtensionContext): void {
 			cachedLiveSchemas.clear();
 		}
 		const current = provider.getGraph();
-		if (!current || current.architectureId !== graph.architectureId) {
+		if (!current || current.workspaceId !== graph.workspaceId || current.architectureId !== graph.architectureId || current.sourceRevision !== graph.sourceRevision) {
+			void window.showInformationMessage(l10n.t('The architecture changed during setup. Run Get Ready again to review the current project.'));
 			return;
 		}
 		const init = await window.withProgress(
 			{ location: ProgressLocation.Notification, title: l10n.t('CloudForge: Initializing {0} offline…', currentArchitectureName) },
-			() => runArchitectureEngineInitOffline(current.workspaceId, current.architectureId, current.sourceRevision, undefined, creatingLock)
+			() => runArchitectureEngineInitOffline(current.workspaceId, current.architectureId, current.sourceRevision, engine, creatingLock)
 		);
 		if (!init.ok) {
 			void window.showWarningMessage(init.message, showProviders).then(reveal);
 			return;
 		}
 		if (init.report.status !== 'initialized') {
-			const engineLabel = init.report.engine === 'openTofu' ? 'OpenTofu' : 'Terraform';
 			void window.showWarningMessage(l10n.t('{0} offline init failed (exit {1}): {2}', engineLabel, init.report.exitCode, init.report.summary), showProviders).then(reveal);
 			return;
 		}
@@ -2422,7 +2438,7 @@ export function activate(context: ExtensionContext): void {
 				: l10n.t('{0} is ready: schemas are in Studio and offline init succeeded.', currentArchitectureName));
 			return;
 		}
-		await runAndPresentLocalPlan(refreshed);
+		await runAndPresentLocalPlan(refreshed, engine);
 	}
 
 	const providerPromptsShown = new Set<string>();
@@ -2455,7 +2471,7 @@ export function activate(context: ExtensionContext): void {
 		});
 	}
 
-	const providersView = new ProvidersViewProvider(async () => {
+	async function loadProvidersModel(graph: ArchitectureGraph | undefined, engine?: CanvasDetectedEngine['engine']) {
 		const listed = await callService<unknown>('listMirrorPackages', {});
 		if (!listed.ok) {
 			return undefined;
@@ -2463,10 +2479,10 @@ export function activate(context: ExtensionContext): void {
 		const inventory = parseMirrorInventory(listed.value);
 		cachedCatalogueSnapshots = undefined;
 		const snapshots = await loadCatalogueSnapshots();
-		const graph = provider.getGraph();
-		const report = graph ? await inspectArchitectureDependencies(graph.workspaceId, graph.architectureId, graph.sourceRevision) : undefined;
+		const report = graph ? await inspectArchitectureDependencies(graph.workspaceId, graph.architectureId, graph.sourceRevision, engine) : undefined;
 		return buildProvidersModel({ report, packages: inventory.ok ? inventory.value.packages : [], snapshots });
-	}, async (address, refresh) => {
+	}
+	const providersView = new ProvidersViewProvider(() => loadProvidersModel(provider.getGraph()), async (address, refresh) => {
 		const result = await callService<unknown>('listProviderVersions', { address, ...(refresh ? { refresh: true } : {}) });
 		return result.ok ? parseProviderVersions(result.value) : undefined;
 	});

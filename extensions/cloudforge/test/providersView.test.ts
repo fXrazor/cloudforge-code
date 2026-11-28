@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BROWSE_GROUPS, buildProvidersModel, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderVersions, projectNextAction, projectStatusLabel, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
+import { BROWSE_GROUPS, buildProvidersModel, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderVersions, projectNextAction, projectStatusLabel, selectProviderSetupEngine, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
 import type { CanvasDependencyReport } from '../src/canvas/protocol.ts';
 
 const AZ = 'registry.terraform.io/hashicorp/azurerm';
@@ -83,6 +83,17 @@ test('providers model: works without an open architecture', () => {
 	assert.equal(model.project.length, 0);
 	assert.equal(model.attentionCount, 0);
 	assert.equal(model.installed.length, 1);
+});
+
+test('Get Ready keeps its preferred engine when available and falls back to an engine that can run', () => {
+	const terraform = { engine: 'terraform', status: 'available' } as const;
+	const opentofu = { engine: 'openTofu', status: 'available' } as const;
+	const missingTofu = { engine: 'openTofu', status: 'missing' } as const;
+	const failedTerraform = { engine: 'terraform', status: 'failed' } as const;
+	assert.equal(selectProviderSetupEngine('opentofu', [terraform, opentofu]), 'openTofu');
+	assert.equal(selectProviderSetupEngine('opentofu', [missingTofu, terraform]), 'terraform');
+	assert.equal(selectProviderSetupEngine('terraform', [failedTerraform, opentofu]), 'openTofu');
+	assert.equal(selectProviderSetupEngine('terraform', [missingTofu, failedTerraform]), undefined);
 });
 
 test('providers helpers', () => {

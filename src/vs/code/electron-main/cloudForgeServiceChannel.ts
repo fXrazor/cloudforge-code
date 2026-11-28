@@ -681,14 +681,15 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			if (value.expectedSourceRevision !== undefined && (typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision))) {
 				return undefined;
 			}
-			if (value.engine !== undefined && value.engine !== 'opentofu' && value.engine !== 'terraform') {
+			const engine = value.engine === 'opentofu' ? 'openTofu' : value.engine;
+			if (engine !== undefined && engine !== 'openTofu' && engine !== 'terraform') {
 				return undefined;
 			}
 			return {
 				workspaceId: value.workspaceId,
 				architectureId: value.architectureId,
 				...(value.expectedSourceRevision === undefined ? {} : { expectedSourceRevision: value.expectedSourceRevision }),
-				...(value.engine === undefined ? {} : { engine: value.engine })
+				...(engine === undefined ? {} : { engine })
 			};
 		}
 		case 'readModule': {
