@@ -29,6 +29,7 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 	readonly onDidChangeModel: Event<ProvidersModel | undefined> = this.modelEmitter.event;
 	private model: ProvidersModel | undefined;
 	private loading: Promise<void> | undefined;
+	private refreshQueued = false;
 	private failed = false;
 
 	private readonly versions = new Map<string, { readonly versions: readonly string[]; readonly stale: boolean } | null>();
@@ -69,20 +70,36 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 	}
 
 	refresh(): Promise<void> {
-		this.loading ??= this.load()
-			.then(model => { this.model = model; this.failed = !model; })
-			.catch(() => { this.failed = true; })
-			.finally(() => {
-				this.loading = undefined;
-				this.changeEmitter.fire(undefined);
-				this.modelEmitter.fire(this.model);
-			});
+		if (this.loading) {
+			// The active architecture or provider inventory may have changed since this load began.
+			this.refreshQueued = true;
+			return this.loading;
+		}
+		this.loading = Promise.resolve().then(() => this.loadLatestModel());
 		return this.loading;
+	}
+
+	private async loadLatestModel(): Promise<void> {
+		do {
+			this.refreshQueued = false;
+			try {
+				const model = await this.load();
+				if (!this.refreshQueued) {
+					this.model = model;
+					this.failed = !model;
+				}
+			} catch {
+				this.failed = true;
+			}
+		} while (this.refreshQueued);
+		this.loading = undefined;
+		this.changeEmitter.fire(undefined);
+		this.modelEmitter.fire(this.model);
 	}
 
 	async getChildren(element?: ProvidersNode): Promise<ProvidersNode[]> {
 		if (!this.model && !this.failed) {
-			await this.refresh();
+			await (this.loading ?? this.refresh());
 		}
 		const model = this.model;
 		if (!element) {
