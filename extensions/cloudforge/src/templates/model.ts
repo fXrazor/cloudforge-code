@@ -77,10 +77,22 @@ export interface TemplateFinding {
 	readonly message: string;
 }
 
+export interface TemplateLevelMetrics {
+	readonly resources: number;
+	readonly networks: number;
+	readonly crossNetworkLinks: number;
+	readonly firewall: boolean;
+	readonly policy: boolean;
+	readonly logging: boolean;
+	readonly privateDns: boolean;
+}
+
 export interface TemplateDetails {
 	readonly summary: TemplateSummary;
 	readonly archiveSha256: string;
 	readonly readme?: string;
+	readonly estimatedCost?: string;
+	readonly levelMetrics?: TemplateLevelMetrics;
 	readonly terraformFiles: readonly TemplateFile[];
 	readonly addresses: readonly string[];
 	readonly variables: readonly string[];
@@ -273,6 +285,16 @@ function parseFindings(value: unknown): TemplateFinding[] | undefined {
 	return out;
 }
 
+function parseLevelMetrics(value: unknown): TemplateLevelMetrics | undefined {
+	if (!isRecord(value) || !count(value.resources) || !count(value.networks) || !count(value.crossNetworkLinks) ||
+		typeof value.firewall !== 'boolean' || typeof value.policy !== 'boolean' || typeof value.logging !== 'boolean' ||
+		typeof value.privateDns !== 'boolean') {
+		return undefined;
+	}
+	const { resources, networks, crossNetworkLinks, firewall, policy, logging, privateDns } = value;
+	return { resources, networks, crossNetworkLinks, firewall, policy, logging, privateDns };
+}
+
 export function parseTemplateDetails(value: unknown): TemplateDetails | undefined {
 	if (!isRecord(value) || !SHA256.test(String(value.archiveSha256)) || !Array.isArray(value.terraformFiles) || value.terraformFiles.length > MAX_FILES || typeof value.usable !== 'boolean') {
 		return undefined;
@@ -285,6 +307,8 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 	if (!summary || !addresses || !variables || !problems || !findings) {
 		return undefined;
 	}
+	const levelMetrics = parseLevelMetrics(value.levelMetrics);
+	const estimatedCost = isRecord(value.manifest) ? value.manifest['x-estimatedCost'] : undefined;
 	const terraformFiles: TemplateFile[] = [];
 	for (const f of value.terraformFiles) {
 		if (!isRecord(f) || !str(f.fileName, 128) || !/^[A-Za-z0-9_.-]+\.tf(\.json)?$/.test(f.fileName) || !str(f.contents, MAX_FILE_CHARS)) {
@@ -296,6 +320,8 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 		summary,
 		archiveSha256: value.archiveSha256 as string,
 		...(str(value.readme, 200_000) ? { readme: value.readme } : {}),
+		...(str(estimatedCost, 1600) ? { estimatedCost } : {}),
+		...(levelMetrics ? { levelMetrics } : {}),
 		terraformFiles,
 		addresses,
 		variables,

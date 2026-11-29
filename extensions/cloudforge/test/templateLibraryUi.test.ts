@@ -344,9 +344,11 @@ function summary(id: string, source: TemplateSummary['source'], extra: Partial<T
 test('Templates view sections: featured built-ins, My Library and downloads', () => {
 	const list = [
 		summary('a.one', 'builtin'), summary('a.two', 'builtin', { lifecycle: 'deprecated' }), summary('a.three', 'local'),
-		summary('a.four', 'remote'), ...['a.b1', 'a.b2', 'a.b3', 'a.b4', 'a.b5', 'a.b6'].map(id => summary(id, 'builtin')),
+		summary('a.four', 'remote'), ...['a.b1', 'a.b2'].map(id => summary(id, 'builtin')),
+		...['a.i1', 'a.i2', 'a.i3'].map(id => summary(id, 'builtin', { difficulty: 'intermediate' })),
+		...['a.a1', 'a.a2', 'a.a3'].map(id => summary(id, 'builtin', { difficulty: 'advanced' })),
 	];
-	assert.deepEqual(sectionTemplates(list, 'featured').map(t => t.id), ['a.one', 'a.b1', 'a.b2', 'a.b3', 'a.b4', 'a.b5']);
+	assert.deepEqual(sectionTemplates(list, 'featured').map(t => t.id), ['a.one', 'a.b1', 'a.i1', 'a.i2', 'a.a1', 'a.a2']);
 	assert.deepEqual(sectionTemplates(list, 'mine').map(t => t.id), ['a.three']);
 	assert.deepEqual(sectionTemplates(list, 'downloaded').map(t => t.id), ['a.four']);
 	assert.equal(templateDescription(summary('a.x', 'builtin', { providers: ['aws', 'gcp'], resourceCount: 9 })), 'AWS + Google Cloud · 9');

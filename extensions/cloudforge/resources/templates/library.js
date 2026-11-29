@@ -24,6 +24,9 @@
 	const TRUST = { official: 'Official', verified: 'Verified', community: 'Community', local: 'My Library' };
 	const SOURCE = { builtin: 'Built in', local: 'My Library', remote: 'Downloaded' };
 	const LEVEL = { beginner: 1, intermediate: 2, advanced: 3 };
+	const LEVEL_LABEL = { beginner: 'Basic', intermediate: 'Intermediate', advanced: 'Advanced' };
+	const LEVEL_MEANING = { beginner: 'Learn one resource or concept', intermediate: 'Run one production workload', advanced: 'Build a shared platform or govern multiple environments' };
+	const LEVEL_SHELF = { beginner: 'Start here', intermediate: 'Run a workload', advanced: 'Build a platform' };
 	const ICON = {
 		ok: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M5.2 8.2l1.9 1.9 3.8-4"/></svg>',
 		warn: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3.2M8 11.6v.1"/></svg>',
@@ -44,7 +47,7 @@
 	const S = {
 		assets: '', project: undefined, page: undefined, error: undefined, loading: true,
 		route: saved.route === 'details' ? 'details' : 'library', key: saved.key, detailTab: saved.detailTab || 'overview', tfFile: undefined,
-		q: '', sort: saved.sort || 'recommended', layout: saved.layout === 'list' ? 'list' : 'grid', provider: 'all',
+		q: '', sort: saved.sort || 'recommended', layout: saved.layout === 'list' ? 'list' : 'grid', provider: 'all', level: 'all',
 		facets: { templateType: new Set(), categories: new Set(), difficulty: new Set(), trust: new Set(), source: new Set() },
 		drawer: false, menu: false, previews: {}, details: {}, compat: {}, wizard: undefined, quick: undefined, heroVB: undefined,
 		modal: undefined, pending: undefined,
@@ -241,13 +244,58 @@
 		place(root, 0, 0, D, out);
 		return { root, D, ...out };
 	}
+	function cardDiagram(dg) {
+		if (dg.nodes.length < 40) { return dg; }
+		const children = new Map();
+		const nodes = dg.nodes.filter(n => n.container);
+		const visible = new Map(nodes.map(n => [n.id, n.id]));
+		for (const node of dg.nodes) {
+			if (node.container) { continue; }
+			const key = node.parent || node.provider;
+			if (!children.has(key)) { children.set(key, new Map()); }
+			const kinds = children.get(key);
+			const type = node.role + ':' + node.type;
+			if (!kinds.has(type)) { kinds.set(type, []); }
+			kinds.get(type).push(node);
+		}
+		for (const kinds of children.values()) {
+			const groups = [...kinds.values()];
+			const limit = 6;
+			const shown = groups.slice(0, groups.length > limit ? limit - 1 : limit);
+			const rest = groups.slice(shown.length).flat();
+			for (const copies of shown) {
+				const first = copies[0];
+				nodes.push(copies.length > 1 ? { ...first, stack: copies.length, stackLabel: first.label } : first);
+				copies.forEach(node => visible.set(node.id, first.id));
+			}
+			if (rest.length) {
+				const first = rest[0];
+				nodes.push({ ...first, label: 'More resources', icon: undefined, stack: rest.length, stackLabel: 'resources' });
+				rest.forEach(node => visible.set(node.id, first.id));
+			}
+		}
+		const edges = [];
+		const seen = new Set();
+		for (const [from, to] of dg.edges) {
+			const a = visible.get(from), b = visible.get(to);
+			const key = a + ' → ' + b;
+			if (a && b && a !== b && !seen.has(key)) {
+				edges.push([a, b]);
+				seen.add(key);
+			}
+		}
+		return { ...dg, nodes, edges };
+	}
+
 	function diagramSvg(t, dg, mode) {
 		if (!dg || !dg.nodes.length) { return ''; }
 		const card = mode === 'card';
+		const fullCount = dg.nodes.length;
+		if (card) { dg = cardDiagram(dg); }
 		const { root, D, boxes, groups, nodes } = layoutDiagram(dg, mode);
 		const M = card ? 12 : 28, W = Math.max(root.w, 40) + M * 2, H = Math.max(root.h, 40) + M * 2, id = 'ah' + (++dgSeq);
 		const provider = dg.providers.length === 1 ? dg.providers[0] : 'other';
-		let s = '<svg class="dg' + (card ? ' thumb' : '') + ' p-' + esc(provider) + '" viewBox="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" data-vb="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + esc('Architecture of ' + t.name + ': ' + plural(dg.nodes.length, 'resource', 'resources')) + '">' +
+		let s = '<svg class="dg' + (card ? ' thumb' : '') + ' p-' + esc(provider) + '" viewBox="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" data-vb="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + esc('Architecture of ' + t.name + ': ' + plural(fullCount, 'resource', 'resources')) + '">' +
 			'<defs><marker id="' + id + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="' + (card ? 3.6 : 5) + '" markerHeight="' + (card ? 3.6 : 5) + '" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" class="ah"/></marker></defs>';
 		groups.forEach(gr => {
 			const kind = groupKind(gr), style = GSTYLE[kind], name = groupName(gr), detail = groupDetail(gr);
@@ -272,9 +320,9 @@
 		dg.edges.forEach(([a, b]) => { if (boxes[a] && boxes[b]) { s += '<path class="edge" d="' + edgePath(boxes[a], boxes[b]) + '" marker-end="url(#' + id + ')"/>'; } });
 		nodes.forEach(nd => {
 			const n = nd.node, k = glyphKey(n);
-			const tip = '<title>' + esc(n.id + ' · ' + n.file) + '</title>';
+			const tip = '<title>' + esc(n.stack ? '×' + n.stack + ' ' + n.stackLabel : n.id + ' · ' + n.file) + '</title>';
 			if (card) {
-				s += '<g class="node' + (n.role === 'data' ? ' data' : '') + '" transform="translate(' + nd.x + ' ' + nd.y + ')">' + tip + '<rect class="box ctile" width="' + D.NW + '" height="' + D.NH + '" rx="16"/>' + iconImg(n.icon, k, 14, 14, 56) + '</g>';
+				s += '<g class="node' + (n.role === 'data' ? ' data' : '') + '" transform="translate(' + nd.x + ' ' + nd.y + ')">' + tip + '<rect class="box ctile" width="' + D.NW + '" height="' + D.NH + '" rx="16"/>' + iconImg(n.icon, k, 14, 14, 56) + (n.stack ? '<text class="stack-count" x="' + (D.NW - 5) + '" y="20" text-anchor="end">×' + n.stack + '</text>' : '') + '</g>';
 			} else {
 				s += '<g class="node' + (n.role === 'data' ? ' data' : '') + '" data-node="' + esc(n.id) + '" transform="translate(' + nd.x + ' ' + nd.y + ')">' + tip +
 					'<rect class="box" width="' + D.NW + '" height="' + D.NH + '" rx="12"/>' +
@@ -324,11 +372,10 @@
 	const FACETS = [
 		['templateType', 'Type', t => [t.templateType]],
 		['categories', 'Category', t => t.categories],
-		['difficulty', 'Difficulty', t => [t.difficulty]],
 		['trust', 'Certification', t => [t.trust]],
 		['source', 'Source', t => [t.source]],
 	];
-	const FACET_ORDER = { difficulty: ['beginner', 'intermediate', 'advanced'], trust: ['official', 'verified', 'community', 'local'], source: ['builtin', 'remote', 'local'] };
+	const FACET_ORDER = { trust: ['official', 'verified', 'community', 'local'], source: ['builtin', 'remote', 'local'] };
 	const facetLabel = (key, v) => key === 'trust' ? TRUST[v] || cap(v) : key === 'source' ? SOURCE[v] || cap(v) : cap(v);
 	function matchesQuery(t) {
 		if (!S.q) { return true; }
@@ -340,8 +387,8 @@
 		if (S.provider === 'mine') { return t.source === 'local'; }
 		return providerOf(t) === S.provider;
 	}
-	function filtered(skipFacet) {
-		return templates().filter(t => matchesQuery(t) && matchesProvider(t) && FACETS.every(([key, , get]) => key === skipFacet || S.facets[key].size === 0 || get(t).some(v => S.facets[key].has(v))));
+	function filtered(skipFacet, level = S.level) {
+		return templates().filter(t => matchesQuery(t) && matchesProvider(t) && (level === 'all' || t.difficulty === level) && FACETS.every(([key, , get]) => key === skipFacet || S.facets[key].size === 0 || get(t).some(v => S.facets[key].has(v))));
 	}
 	function sorted(list) {
 		const l = list.slice();
@@ -352,14 +399,14 @@
 		return l;
 	}
 	const facetCount = () => FACETS.reduce((n, [k]) => n + S.facets[k].size, 0);
-	const isFiltering = () => !!S.q || S.provider !== 'all' || facetCount() > 0;
+	const isFiltering = () => !!S.q || S.provider !== 'all' || S.level !== 'all' || facetCount() > 0;
 	function providerBadge(t, size) {
 		const p = providerOf(t), mark = PROVIDER_MARK[p];
 		return '<span class="pbadge s' + size + '" title="' + esc(P[p] || p) + '">' + (mark && S.assets ? '<img src="' + esc(iconUrl(mark)) + '" alt="">' : '<svg viewBox="0 0 16 16" aria-hidden="true">' + glyph(p === 'kubernetes' ? 'wheel' : 'cloud', 0, 0, 1) + '</svg>') + '</span>';
 	}
-	const levelHtml = d => '<span class="lvl" title="' + esc(cap(d)) + '"><span class="bars" aria-hidden="true">' + [1, 2, 3].map(i => '<i' + (i <= (LEVEL[d] || 0) ? ' class="on"' : '') + '></i>').join('') + '</span>' + esc(cap(d)) + '</span>';
+	const levelHtml = d => '<span class="lvl" title="' + esc(LEVEL_MEANING[d]) + '"><span class="bars" aria-hidden="true">' + [1, 2, 3].map(i => '<i' + (i <= (LEVEL[d] || 0) ? ' class="on"' : '') + '></i>').join('') + '</span>' + esc(LEVEL_LABEL[d]) + '</span>';
 	function cardLabel(t) {
-		return t.name + ', ' + (TRUST[t.trust] || t.trust) + ', ' + cap(t.difficulty) + ', ' + plural(t.resourceCount, 'resource', 'resources') + ', ' + (SOURCE[t.source] || t.source);
+		return t.name + ', ' + (TRUST[t.trust] || t.trust) + ', ' + LEVEL_LABEL[t.difficulty] + ', ' + plural(t.resourceCount, 'resource', 'resources') + ', ' + (SOURCE[t.source] || t.source);
 	}
 	function cardHtml(t) {
 		const key = keyOf(t);
@@ -374,8 +421,8 @@
 			'</div></article>';
 	}
 	function listHtml(list) {
-		return '<div class="list"><table><thead><tr><th>Name</th><th>Provider</th><th>Type</th><th>Difficulty</th><th class="num">Resources</th><th>Constraint</th><th>Fit</th></tr></thead><tbody>' +
-			list.map(t => '<tr data-open="' + esc(keyOf(t)) + '" tabindex="0"><td><strong>' + esc(t.name) + '</strong><br><span class="mono">' + esc(t.id + ' · v' + t.version) + '</span></td><td><span class="prov-dot ' + esc(providerOf(t)) + '"></span>' + esc(P[providerOf(t)] || providerOf(t)) + '</td><td>' + esc(cap(t.templateType)) + '</td><td>' + esc(cap(t.difficulty)) + '</td><td class="num">' + t.resourceCount + '</td><td><code>' + esc(constraintText(t)) + '</code></td><td>' + compatHtml(t) + '</td></tr>').join('') +
+		return '<div class="list"><table><thead><tr><th>Name</th><th>Provider</th><th>Type</th><th>Level</th><th class="num">Resources</th><th>Constraint</th><th>Fit</th></tr></thead><tbody>' +
+			list.map(t => '<tr data-open="' + esc(keyOf(t)) + '" tabindex="0"><td><strong>' + esc(t.name) + '</strong><br><span class="mono">' + esc(t.id + ' · v' + t.version) + '</span></td><td><span class="prov-dot ' + esc(providerOf(t)) + '"></span>' + esc(P[providerOf(t)] || providerOf(t)) + '</td><td>' + esc(cap(t.templateType)) + '</td><td>' + esc(LEVEL_LABEL[t.difficulty]) + '</td><td class="num">' + t.resourceCount + '</td><td><code>' + esc(constraintText(t)) + '</code></td><td>' + compatHtml(t) + '</td></tr>').join('') +
 			'</tbody></table></div>';
 	}
 	const collection = (list, featured) => S.layout === 'grid' ? '<div class="grid' + (featured ? ' featured' : '') + '">' + list.map(cardHtml).join('') + '</div>' : listHtml(list);
@@ -402,6 +449,12 @@
 			if (n === 0 && key !== 'all' && key !== 'mine' && S.provider !== key) { return ''; }
 			return '<button type="button" class="chip" data-chip="' + key + '" aria-pressed="' + (S.provider === key) + '"' + (n === 0 && key !== 'all' && S.provider !== key ? ' disabled' : '') + '>' + esc(label) + '<span class="n">' + n + '</span></button>';
 		};
+		const levels = ['all', ...Object.keys(LEVEL)];
+		const levelBase = filtered(undefined, 'all');
+		const levelChips = levels.map(level => {
+			const count = level === 'all' ? levelBase.length : levelBase.filter(t => t.difficulty === level).length;
+			return '<button type="button" class="chip" data-level="' + level + '" aria-pressed="' + (S.level === level) + '">' + (LEVEL_LABEL[level] || 'All') + '<span class="n">' + count + '</span></button>';
+		}).join('');
 		const facets = FACETS.map(([key, label, get]) => {
 			const values = [...new Set(all.flatMap(get))];
 			const order = FACET_ORDER[key];
@@ -422,13 +475,18 @@
 		} else if (!all.length) {
 			results = '<div class="empty-state"><strong>No templates yet</strong><span>Import a .cftemplate.zip package to add one to My Library.</span><button type="button" class="btn secondary" data-import>Import file…</button></div>';
 		} else {
-			const featured = all.filter(t => t.source === 'builtin' && t.trust === 'official' && t.lifecycle !== 'deprecated').slice(0, 6);
+			const eligible = all.filter(t => t.source === 'builtin' && t.trust === 'official' && t.lifecycle !== 'deprecated');
+			const featured = Object.keys(LEVEL).flatMap(level => eligible.filter(t => t.difficulty === level).slice(0, 2));
+			const levelShelves = Object.keys(LEVEL).map(level => {
+				const entries = sorted(all.filter(t => t.difficulty === level));
+				return entries.length ? '<section class="shelf"><div class="shelf-head"><h2>' + LEVEL_SHELF[level] + '</h2><span class="sub">' + LEVEL_LABEL[level] + '</span><span class="n">' + entries.length + '</span></div>' + collection(entries) + '</section>' : '';
+			}).join('');
 			const mine = all.filter(t => t.source === 'local');
 			const downloaded = all.filter(t => t.source === 'remote');
-			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2><span class="sub">Good places to start, picked by CloudForge</span></div>' + collection(featured, true) + '</section>' : '') +
+			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2><span class="sub">Two templates per level</span></div>' + collection(featured, true) + '</section>' : '') +
 				(mine.length ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span></div>' + collection(sorted(mine)) + '</section>' : '') +
 				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">Templates you download from an online source appear here. The CloudForge official catalogue is not set up yet, so there is nothing to download.</p>') + '</section>' +
-				'<section class="shelf"><div class="shelf-head"><h2>All templates</h2><span class="n">' + all.length + '</span></div>' + collection(sorted(all)) + '</section>';
+				levelShelves;
 		}
 		const activeChip = S.provider;
 		view.innerHTML =
@@ -437,16 +495,17 @@
 			'<p class="fresh">' + freshness() + (S.project && S.project.activeName ? '<span>' + st('info', 'Fit is checked against ' + S.project.activeName) + '</span>' : '') + '</p>' +
 			'<div class="toolbar"><div class="search">' + ICON.search + '<input class="input" id="q" type="search" placeholder="Search names, tags or resource types" aria-label="Search templates" value="' + esc(S.q) + '">' + (S.q ? '' : '<span class="kbd" aria-hidden="true">/</span>') + '</div>' +
 			'<label for="sort" class="note">Sort</label><select class="input" id="sort">' +
-			[['recommended', 'Recommended'], ['name', 'Name'], ['provider', 'Cloud provider'], ['difficulty', 'Difficulty'], ['resources', 'Resource count']].map(([v, l]) => '<option value="' + v + '"' + (S.sort === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
+			[['recommended', 'Recommended'], ['name', 'Name'], ['provider', 'Cloud provider'], ['difficulty', 'Level'], ['resources', 'Resource count']].map(([v, l]) => '<option value="' + v + '"' + (S.sort === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
 			'<div class="seg" role="group" aria-label="Layout"><button type="button" data-layout="grid" aria-pressed="' + (S.layout === 'grid') + '" title="Grid" aria-label="Grid">' + ICON.grid + '</button><button type="button" data-layout="list" aria-pressed="' + (S.layout === 'list') + '" title="List" aria-label="List">' + ICON.list + '</button></div>' +
 			'<button type="button" class="btn secondary filters-btn" data-drawer>' + ICON.filter + 'Filters' + (facetCount() ? ' (' + facetCount() + ')' : '') + '</button></div>' +
 			'<div class="chips" role="group" aria-label="Provider">' + chip('all', 'All') + chip('azure', 'Azure') + chip('aws', 'AWS') + chip('gcp', 'Google Cloud') + chip('kubernetes', 'Kubernetes') + chip('multi', 'Multi-cloud') + chip('mine', 'My Library') + (activeChip === 'other' ? chip('other', 'Other') : '') + '</div>' +
+			'<div class="chips level-chips" role="group" aria-label="Level"><span class="note">Level</span>' + levelChips + '</div>' +
 			'<div class="lib-body"><aside class="facets' + (S.drawer ? ' open' : '') + '" aria-label="Filters">' + facets + '<button type="button" class="btn ghost clear" data-clear>Clear filters</button>' + (S.drawer ? '<button type="button" class="btn primary" data-drawer>Show ' + plural(shown.length, 'result', 'results') + '</button>' : '') + '</aside>' +
 			'<div class="results">' + results + '</div></div></div>' + (S.drawer ? '<div class="drawer-scrim" data-drawer></div>' : '');
 	}
 
 	/* ---------- Details ---------- */
-	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs (later)']];
+	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	function canCreate() { return !!S.project; }
 	/** A free architecture name from the template id: hub-spoke, then hub-spoke-2 and so on. */
 	function suggestName(t) {
@@ -507,6 +566,29 @@
 		const kids = id => dg.nodes.filter(n => n.parent === id);
 		return dg.nodes.filter(n => n.container).map(c => '<tr><td>' + esc(c.label + ' ' + c.name) + (c.detail ? ' <span class="mono">' + esc(c.detail) + '</span>' : '') + '<br><span class="mono note">' + esc(c.id) + '</span></td><td>' + esc(kids(c.id).map(k => k.label + ' ' + k.name).join(', ') || 'Nothing yet; you add workloads here') + '</td></tr>').join('');
 	}
+	function readmeSection(readme, title) {
+		const lines = (readme || '').split(/\r?\n/);
+		const start = lines.findIndex(line => line.trim() === '## ' + title);
+		if (start < 0) { return ''; }
+		const end = lines.findIndex((line, i) => i > start && /^#{1,2} /.test(line));
+		return lines.slice(start + 1, end < 0 ? lines.length : end).join('\n').trim();
+	}
+	function levelPanel(t, details, fields) {
+		const m = details.levelMetrics;
+		const evidence = m ? '<dl class="kv"><dt>Resource blocks</dt><dd>' + m.resources + '</dd><dt>Networks</dt><dd>' + m.networks + '</dd><dt>Cross-network links</dt><dd>' + m.crossNetworkLinks + '</dd></dl>' : '';
+		const badges = m ? [[m.firewall, 'Firewall'], [m.policy, 'Policy'], [m.logging, 'Logging'], [m.privateDns, 'Private DNS']].filter(([applies]) => applies).map(([, label]) => '<span class="pill">' + label + '</span>').join('') : '';
+		const warnings = details.problems.filter(p => p.code === 'LEVEL_MISMATCH').map(p => '<p>' + st('warn', p.message) + '</p>').join('');
+		const sections = ['Well-Architected considerations', 'Prerequisites and permissions'].map(title => {
+			const text = readmeSection(details.readme, title);
+			return text ? '<h3>' + esc(title) + '</h3>' + markdownHtml(text) : '';
+		}).join('');
+		const toggles = fields.filter(f => f.group === 'Cost' && f.kind === 'bool');
+		return '<div class="panel"><h2>Why this level</h2>' +
+			markdownHtml(readmeSection(details.readme, 'Why this level') || LEVEL_MEANING[t.difficulty]) + evidence +
+			(badges ? '<div class="tags">' + badges + '</div>' : '') + warnings + sections +
+			(details.estimatedCost ? '<h3>Cost drivers</h3><p>' + esc(details.estimatedCost) + '</p>' : '') +
+			(toggles.length ? '<h3>Cost switches</h3><ul>' + toggles.map(f => '<li>' + esc(f.title) + ' · ' + (f.defaultText === 'true' ? 'On by default' : 'Off by default') + '</li>').join('') + '</ul>' : '') + '</div>';
+	}
 	function detailPanel(t, d) {
 		const det = d.details, dg = d.diagram;
 		switch (S.detailTab) {
@@ -514,7 +596,7 @@
 				const byType = new Map();
 				dg.nodes.forEach(n => { const e = byType.get(n.label) || { n: 0, icon: n.icon }; e.n++; byType.set(n.label, e); });
 				const high = det.findings.filter(f => f.risk === 'high').length;
-				return '<div class="two"><div class="panel"><h2>What you get</h2><div class="tbl"><table><tbody>' + [...byType].map(([label, e]) => '<tr><td><span class="ty">' + (e.icon && S.assets ? '<img src="' + esc(iconUrl(e.icon)) + '" alt="">' : '') + esc(label) + '</span></td><td class="num">' + e.n + '</td></tr>').join('') + '</tbody></table></div></div>' +
+				return levelPanel(t, det, d.fields) + '<div class="two"><div class="panel"><h2>What you get</h2><div class="tbl"><table><tbody>' + [...byType].map(([label, e]) => '<tr><td><span class="ty">' + (e.icon && S.assets ? '<img src="' + esc(iconUrl(e.icon)) + '" alt="">' : '') + esc(label) + '</span></td><td class="num">' + e.n + '</td></tr>').join('') + '</tbody></table></div></div>' +
 					'<div class="panel"><h2>Tags</h2><div class="tags">' + (t.tags.length ? t.tags.map(g => '<span class="pill">' + esc(g) + '</span>').join('') : '<span class="note">No tags</span>') + '</div>' +
 					(t.certifications.length ? '<h2>Certifications</h2><div class="tags">' + t.certifications.map(g => '<span class="pill">' + esc(g.toUpperCase()) + '</span>').join('') + '</div>' : '') +
 					'<h2>Safety check</h2><p>' + (det.usable ? st(high ? 'warn' : 'ok', high ? plural(high, 'high-risk finding', 'high-risk findings') + ', accepted on import' : 'No high-risk findings') : st('err', 'Cannot be used')) + '</p><p class="note">Checked on this computer for provisioners, external programs, web requests during plan, unpinned modules, files outside the template and secret-looking values. Nothing is run.</p></div></div>';
@@ -564,7 +646,7 @@
 			case 'source':
 				return '<div class="panel"><dl class="kv"><dt>Id</dt><dd class="mono">' + esc(t.id) + '</dd><dt>Version</dt><dd class="mono">' + esc(t.version) + '</dd><dt>Source</dt><dd>' + esc(t.source === 'builtin' ? 'Built into CloudForge' : t.source === 'local' ? 'Imported from a file into My Library' : 'Downloaded') + '</dd><dt>Publisher</dt><dd>' + esc(t.publisher) + '</dd><dt>Trust</dt><dd>' + trustPill(t) + '</dd><dt>Licence</dt><dd>' + esc(t.license) + '</dd><dt>Package SHA-256</dt><dd class="mono">' + esc(det.archiveSha256) + '</dd></dl><p class="note">Every file matched its SHA-256 in the manifest when the package was opened.</p></div>';
 			case 'costs':
-				return '<div class="panel"><div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Not in v1.</strong> A cost estimate for the template, from the same cost engine the builder uses, is planned. The builder keeps the real figure for your project.</p></div></div>';
+				return '<div class="panel">' + (det.estimatedCost ? '<p>' + esc(det.estimatedCost) + '</p>' : '<p>No template cost note is available.</p>') + (readmeSection(det.readme, 'Cost and cleanup') ? markdownHtml(readmeSection(det.readme, 'Cost and cleanup')) : '') + '</div>';
 		}
 		return '';
 	}
@@ -589,7 +671,7 @@
 			(blocker ? '<span class="why" id="why-create">' + st('info', blocker) + '</span>' : '') +
 			'</div>' +
 			(c.kind && c.long ? '<div class="banner ' + c.kind + '"><span class="ic">' + ICON[c.kind] + '</span><p>' + esc(c.long) + '</p></div>' : '') +
-			'<dl class="kv"><dt>Type</dt><dd>' + esc(cap(t.templateType)) + '</dd><dt>Categories</dt><dd>' + esc(t.categories.map(cap).join(', ')) + '</dd><dt>Difficulty</dt><dd>' + esc(cap(t.difficulty)) + '</dd><dt>Resources</dt><dd>' + t.resourceCount + (d && d.details ? ' in ' + plural(d.details.terraformFiles.length, 'file', 'files') : '') + '</dd><dt>Provider</dt><dd><code>' + esc(constraintText(t)) + '</code></dd><dt>Parameters</dt><dd>' + (d && d.fields ? (d.fields.filter(f => !f.skip).length || 'None') : '…') + '</dd><dt>Publisher</dt><dd>' + esc(t.publisher) + '</dd></dl>' +
+			'<dl class="kv"><dt>Type</dt><dd>' + esc(cap(t.templateType)) + '</dd><dt>Categories</dt><dd>' + esc(t.categories.map(cap).join(', ')) + '</dd><dt>Level</dt><dd>' + esc(LEVEL_LABEL[t.difficulty]) + '</dd><dt>Resources</dt><dd>' + t.resourceCount + (d && d.details ? ' in ' + plural(d.details.terraformFiles.length, 'file', 'files') : '') + '</dd><dt>Provider</dt><dd><code>' + esc(constraintText(t)) + '</code></dd><dt>Parameters</dt><dd>' + (d && d.fields ? (d.fields.filter(f => !f.skip).length || 'None') : '…') + '</dd><dt>Publisher</dt><dd>' + esc(t.publisher) + '</dd></dl>' +
 			'</aside>';
 		if (!d || d.pending) {
 			view.innerHTML = '<div class="det">' + head + '<div class="det-top">' + panHtml(t, undefined, 'hero') + info + '</div></div>';
@@ -600,7 +682,7 @@
 			return;
 		}
 		view.innerHTML = '<div class="det">' + head + '<div class="det-top">' + panHtml(t, d.diagram, 'hero') + info + '</div>' +
-			'<div class="dtabs" role="tablist" aria-label="Template details">' + DTABS.map(([k, l]) => '<button type="button" role="tab" id="dt-' + k + '" aria-selected="' + (S.detailTab === k) + '" tabindex="' + (S.detailTab === k ? 0 : -1) + '" data-dtab="' + k + '"' + (k === 'costs' ? ' class="later"' : '') + '>' + l + '</button>').join('') + '</div>' +
+			'<div class="dtabs" role="tablist" aria-label="Template details">' + DTABS.map(([k, l]) => '<button type="button" role="tab" id="dt-' + k + '" aria-selected="' + (S.detailTab === k) + '" tabindex="' + (S.detailTab === k ? 0 : -1) + '" data-dtab="' + k + '"' + '>' + l + '</button>').join('') + '</div>' +
 			'<div role="tabpanel" aria-labelledby="dt-' + S.detailTab + '">' + detailPanel(t, d) + '</div></div>';
 		restoreHero();
 	}
@@ -846,7 +928,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -876,8 +958,9 @@
 		if (d.remove) { S.menu = false; const t = byKey(d.remove); if (t) { post({ type: 'remove', templateId: t.id, version: t.version }); } render(); return; }
 		if (d.openfile) { const t = byKey(S.key); if (t) { post({ type: 'openFile', templateId: t.id, version: t.version, fileName: d.openfile }); } return; }
 		if (d.chip) { S.provider = d.chip; render(); return; }
+		if (d.level) { S.level = d.level; render(); $('[data-level="' + d.level + '"]')?.focus(); return; }
 		if (d.layout) { S.layout = d.layout; render(); return; }
-		if (d.clear !== undefined) { S.q = ''; S.provider = 'all'; FACETS.forEach(([k]) => S.facets[k].clear()); S.drawer = false; render(); return; }
+		if (d.clear !== undefined) { S.q = ''; S.provider = 'all'; S.level = 'all'; FACETS.forEach(([k]) => S.facets[k].clear()); S.drawer = false; render(); return; }
 		if (d.drawer !== undefined) { S.drawer = !S.drawer; render(); return; }
 		if (d.dtab) { S.detailTab = d.dtab; render(); const tab = $('#dt-' + d.dtab); if (tab) { tab.focus(); } return; }
 		if (d.tf) { S.tfFile = d.tf; render(); return; }

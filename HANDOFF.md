@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Graded Template Library checkpoint — Codex, 29 November 2026
+
+Codex integration owner. Worked directly in the desktop and service main checkouts at Dale's request. Desktop start was **6eb0c23b132**, service start **3449687**. The desktop owns the existing gallery, webview details and preview. The paired Rust revision owns catalogue packages, levels, static checking and provider metadata.
+
+- Added Basic / Intermediate / Advanced labels, a keyboard-operable level filter, learning shelves, two featured entries per available level, detail evidence and authored cost notes. Card diagrams stack and cap leaves per container for large sources. Details retain the full diagram.
+- Authored the ten Basic templates, I3, I6, I10 and A1 in the service repo. A1 was brought forward to verify the Advanced preview against a real package. The research, checklist, scope tradeoffs, declared resource counts and TerraVision example are in [Template levels and catalogue](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md).
+- Verified the extension Node suite (175 tests), extension type checking with **allowImportingTsExtensions**, and a short Chromium smoke using the real authored HCL and a mock Workbench host. The smoke checked the level and provider filters, keyboard focus, details, full A1 diagram and 420 px layout. Full installed Workbench verification and the A2–A10 preview sweep remain open.
+
+Next build I1, I2, I4, I5 and I7–I9, then A2–A10 against the approved catalogue. Recheck authoring, package scanning and mirror validation after each package. Keep the paired revisions together for packaging.
+
 ## NEXT AGENT: Codex — Template levels and graded built-ins — handed off by Claude, 29 November 2026
 
 Dale (29 Nov): continue, but first research reference architectures (Brainboard, Microsoft Learn, the three clouds' Well-Architected frameworks and solution architects). Basic, Intermediate and Advanced must be **significantly** different in design complexity, usage and level. Dale wants **Codex** to take over from here and to **use skills** while doing it.

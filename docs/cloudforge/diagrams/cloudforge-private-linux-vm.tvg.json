@@ -1,0 +1,20 @@
+{
+  "tv_azurerm_users.operator": [
+    "azurerm_bastion_host.developer"
+  ],
+  "azurerm_resource_group.main": [
+    "azurerm_virtual_network.main"
+  ],
+  "azurerm_virtual_network.main": [
+    "azurerm_bastion_host.developer",
+    "azurerm_subnet.vm"
+  ],
+  "azurerm_subnet.vm": [
+    "azurerm_linux_virtual_machine.vm",
+    "azurerm_network_interface.vm",
+    "azurerm_network_security_group.vm"
+  ],
+  "azurerm_bastion_host.developer": [
+    "azurerm_linux_virtual_machine.vm"
+  ]
+}
