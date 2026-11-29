@@ -3,6 +3,7 @@ import type { Architecture, DesignMode } from './model.ts';
 import { exportPresentation } from './exportPresentation.ts';
 import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2 } from 'lucide-react';
 import type { HostNotice } from './webviewBridge.ts';
+import { ArchitectureNameField } from './ArchitectureNameField.tsx';
 
 export interface TopbarHostProps {
 	readonly isHosted: boolean;
@@ -23,7 +24,7 @@ export interface TopbarHostProps {
 
 export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onToggleLibrary, onToggleInspector, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, host }: {
  mode: DesignMode; onMode: (mode: DesignMode) => void; architecture: Architecture; name: string;
- onRename: (name: string) => void; onTechnical: () => void; onExport: () => void;
+ onRename: (name: string) => Promise<string | undefined>; onTechnical: () => void; onExport: () => void;
  onExportBundle?: () => void; onImportBundle?: (file: File) => void;
  onToggleLibrary: () => void; onToggleInspector: () => void; revisions: number;
  onUndo: () => void; onRedo: () => void; canRedo: boolean;
@@ -41,7 +42,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
   <div className="workspace-brand"><img src="./assets/cloudforge.png" alt="" /><strong>CloudForge</strong><small>Studio</small></div>
   <span className="shell-breadcrumb">Platform <span>›</span></span>
   <select aria-label="Environment label" value={environment} onChange={event => setEnvironment(event.target.value)}><option>Development</option><option>Test</option><option>Production</option></select>
-  <span className="shell-breadcrumb">›</span><input aria-label="Architecture name" value={name} onChange={event => onRename(event.target.value)} />
+  <span className="shell-breadcrumb">›</span><ArchitectureNameField name={name} onCommit={onRename} />
   <span className="shell-count">{architecture.resources.length} in design</span>
   <span className={'shell-preview' + (host?.isHosted ? ' is-hosted' : '') + (host?.isDirty ? ' is-dirty' : '')} title={host?.notice?.message ?? (host?.sourceRevision ? 'Source revision ' + host.sourceRevision : undefined)}>{revisionLabel}</span>
   <div className="shell-diagnostics" aria-label={host?.isHosted ? 'Checks and validation' : 'Local checks'}><button className={errors?'has-errors':'checks-clear'} onClick={onIssues} title={host?.isHosted ? 'Review validation and local checks' : 'Review local checks; Terraform validation has not run'}>{errors?errors+(errors===1?' error':' errors'):(host?.isHosted ? 'No errors' : 'No local errors')}</button>{!!warnings&&<button className="has-warnings" onClick={onIssues}>{warnings} {warnings===1?'warning':'warnings'}</button>}</div>

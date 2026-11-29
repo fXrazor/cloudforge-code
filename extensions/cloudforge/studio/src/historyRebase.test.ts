@@ -197,3 +197,23 @@ test('rebase follows shifted opaque node IDs and never merges settings across in
 	assert.equal(vnet.kind, 'network');
 	assert.equal(vnet.settings['Address space'], '10.99.0.0/16', 'unsaved VNet edit follows VNet to its new opaque ID');
 });
+
+test('a project rename reaches an open canvas without losing unsaved edits', () => {
+	let h = createHistory(projectGraphSnapshotToArchitecture(snapshot([rg, vnet], 'a')).architecture);
+	const moved = h.present.resources[0];
+	h = historyReducer(h, { type: 'move', id: moved.id, mode: 'visual', position: { x: 900, y: 900 } });
+	const renamed = { ...snapshot([rg, vnet], 'a'), architectureName: 'Hub network' };
+	const { architecture } = projectGraphSnapshotToArchitecture(renamed, { previousArchitecture: h.present, preferSnapshotName: true });
+	h = historyReducer(h, { type: 'rebase', architecture });
+	assert.equal(h.present.name, 'Hub network');
+	assert.deepEqual(h.present.resources.find(resource => resource.id === moved.id)?.positions.visual, { x: 900, y: 900 }, 'unsaved move survives the rename');
+	// Without the rename flag a refresh keeps the canvas title, as before.
+	const kept = projectGraphSnapshotToArchitecture(renamed, { previousArchitecture: h.present }).architecture;
+	assert.equal(kept.name, 'Hub network');
+});
+
+test('architecture names follow the Windows folder rules the service enforces', async () => {
+	const { architectureNameProblem } = await import('./architectureName.ts');
+	for (const ok of ['Hub network', 'prod-eu.v2', 'ProjectTest2']) { assert.equal(architectureNameProblem(ok), undefined, ok); }
+	for (const bad of ['', '   ', 'a/b', 'a:b', 'name.', 'CON', 'com1.txt', 'x'.repeat(256)]) { assert.ok(architectureNameProblem(bad), bad); }
+});

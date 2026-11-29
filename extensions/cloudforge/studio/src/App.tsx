@@ -97,6 +97,8 @@ export function Studio() {
 	/** The canvas state and file names of the last successful save, adopted into the next baseline. */
 	const savedFilesRef = useRef<{ readonly state: Architecture; readonly files: ReadonlySet<string> } | null>(null);
 	const hostGraphRef = useRef<HostGraphSnapshot | null>(null);
+	/** Resolves the top-bar rename once the host answers (`architectureRenamed`). */
+	const renameReplyRef = useRef<((failure: string | undefined) => void) | null>(null);
 	const sourceValuesRef = useRef<ReturnType<typeof parseResourceValues>>(undefined);
 	const [sourceValues, setSourceValues] = useState<readonly FileResourceValues[] | undefined>(undefined);
 	const [hasSourceById, setHasSourceById] = useState<Readonly<Record<string, boolean>>>({});
@@ -223,6 +225,7 @@ export function Studio() {
 					const previousBaseline = rekey(priorBaseline);
 					const projected = projectGraphSnapshotToArchitecture(incoming.graph, {
 						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
+						preferSnapshotName: sameArch && !!hostGraphRef.current && hostGraphRef.current.architectureName !== incoming.graph.architectureName,
 						viewState: incoming.viewState,
 					});
 					if (idMap.size) {
@@ -293,6 +296,13 @@ export function Studio() {
 						setDetailTab('form');
 					}
 					break;
+				case 'architectureRenamed': {
+					const reply = renameReplyRef.current;
+					renameReplyRef.current = null;
+					reply?.(incoming.ok ? undefined : incoming.message ?? 'CloudForge could not rename this architecture.');
+					if (incoming.ok) { setMessage('Renamed architecture to ' + incoming.name); }
+					break;
+				}
 				case 'notice':
 					setHostNotice(incoming.notice);
 					if (incoming.notice?.message) {
@@ -566,6 +576,24 @@ export function Studio() {
 	}, [setSelectedId]);
 	useEffect(()=>{if(pendingField&&selectedId===pendingField.resourceId&&detailTab==='form'){focusResourceField(document.querySelector('#resource-inspector'),pendingField.path);setPendingField(undefined);}},[pendingField,selectedId,detailTab]);
 	function showIssues(){setInspectorOpen(true);setDetailTab('issues');}
+	/**
+	 * Top-bar rename. In CloudForge it renames the architecture in the project (marker only, no
+	 * files move) and the refreshed graph brings the new name to every view; the sample preview
+	 * just renames the local draft.
+	 */
+	function renameArchitecture(name: string): Promise<string | undefined> {
+		if (!hostBridge.isHosted || !hostSnapshot) {
+			dispatch({ type: 'renameArchitecture', name });
+			return Promise.resolve(undefined);
+		}
+		renameReplyRef.current?.('Superseded by a newer rename.');
+		return new Promise(resolve => {
+			const timer = window.setTimeout(() => { if (renameReplyRef.current === done) { renameReplyRef.current = null; resolve('CloudForge did not answer. Try again.'); } }, 15000);
+			const done = (failure: string | undefined) => { window.clearTimeout(timer); resolve(failure); };
+			renameReplyRef.current = done;
+			hostBridge.post({ type: 'renameArchitecture', name });
+		});
+	}
 	function revealIssue(finding:Diagnostic){
 		// A multi-resource finding fits every target on the canvas, then opens the first one's field.
 		if(finding.targets&&finding.targets.length>1){void flow?.fitView({nodes:finding.targets.map(target=>({id:target.resourceId})),padding:0.3,maxZoom:1.2});}
@@ -974,7 +1002,7 @@ export function Studio() {
      libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={findings.filter(item=>item.severity==='error').length} warnings={findings.filter(item=>item.severity==='warning').length} onIssues={showIssues}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
-				onRename={name => dispatch({ type: 'renameArchitecture', name })}
+				onRename={renameArchitecture}
 				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle}
 				onToggleLibrary={() => setLibraryOpen(value => !value)} onToggleInspector={() => setInspectorOpen(value => !value)}
 				host={hostBridge.isHosted ? {

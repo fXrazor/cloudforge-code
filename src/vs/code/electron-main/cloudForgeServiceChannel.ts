@@ -33,7 +33,7 @@ export type CloudForgeCallResult = CloudForgeCallSuccess | CloudForgeCallFailure
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'createProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'removeRepository', 'createArchitecture', 'summarizeArchitectures', 'installGit',
+	'inspectRepository', 'importRepository', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures', 'installGit',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
@@ -342,6 +342,12 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		}
 		case 'summarizeArchitectures': {
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'renameArchitecture': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'name']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) || !isPathComponent(value.name)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, architectureId: value.architectureId, name: value.name };
 		}
 		case 'createArchitecture': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'name', 'files', 'adoptRootFiles']) || !isOpaqueId(value.workspaceId) || !isPathComponent(value.name)) {

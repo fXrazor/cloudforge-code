@@ -142,6 +142,8 @@ export interface CanvasPanelHost {
 	): Promise<{ readonly ok: boolean; readonly message: string }>;
 	onUseTemplateAsArchitecture?(templateId: string): Promise<void>;
 	onRunHostAction?(action: CanvasHostAction): Promise<void>;
+	/** Renames the open architecture in its project; resolves with an error message on failure. */
+	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	onToggleFocusMode?(active?: boolean): Promise<boolean>;
 	isFocusModeActive?(): boolean;
 }
@@ -831,6 +833,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 			case 'runHostAction': {
 				await this.host.onRunHostAction?.(message.action);
+				return;
+			}
+			case 'renameArchitecture': {
+				const graph = this.graph;
+				if (!graph || !this.host.onRenameArchitecture) {
+					this.post({ type: 'architectureRenamed', ok: false, name: message.name, message: 'Open a project architecture to rename it.' });
+					return;
+				}
+				const result = await this.host.onRenameArchitecture(graph.workspaceId, graph.architectureId, message.name);
+				this.post(result.ok ? { type: 'architectureRenamed', ok: true, name: message.name } : { type: 'architectureRenamed', ok: false, name: message.name, message: result.message });
 				return;
 			}
 			case 'renderResourceDraft': {

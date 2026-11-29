@@ -1489,6 +1489,13 @@ export function activate(context: ExtensionContext): void {
 			}
 			await projectControllerRef.current?.createArchitectureFromTemplate(template.defaultArchName, template.starterMainTf);
 		},
+		async onRenameArchitecture(_workspaceId, architectureId, name) {
+			const controller = projectControllerRef.current;
+			if (!controller) {
+				return { ok: false, message: l10n.t('Open a CloudForge project to rename its architectures.') };
+			}
+			return controller.renameArchitecture(architectureId, name);
+		},
 		async onRunHostAction(action) {
 			switch (action) {
 				case 'formatArchitecture':
@@ -3162,6 +3169,17 @@ export function activate(context: ExtensionContext): void {
 		},
 		seedBundleLayout(architectureId, architecture) {
 			canvas.seedBundleLayout(architectureId, architecture);
+		},
+		architectureRenamed(architectureId, name) {
+			const graph = provider.getGraph();
+			if (!graph || graph.architectureId !== architectureId) {
+				return;
+			}
+			currentArchitectureName = name;
+			updateStatusBar(graph);
+			// Re-send the same graph with the new title; Studio keeps its unsaved canvas edits.
+			canvas.updateIfOpen(toCanvasSnapshot(graph, name));
+			projectChanged.fire();
 		}
 	});
 

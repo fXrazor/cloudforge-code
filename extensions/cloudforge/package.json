@@ -387,6 +387,12 @@
 				"icon": "$(diff)"
 			},
 			{
+				"command": "cloudforge.renameArchitecture",
+				"title": "%command.renameArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(edit)"
+			},
+			{
 				"command": "cloudforge.revealArchitectureFolder",
 				"title": "%command.revealArchitectureFolder%",
 				"category": "%displayName%",
@@ -745,6 +751,11 @@
 			}
 		],
 		"keybindings": [
+			{
+				"command": "cloudforge.renameArchitecture",
+				"key": "f2",
+				"when": "focusedView =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/"
+			},
 			{
 				"command": "cloudforge.saveStudio",
 				"key": "ctrl+s",
@@ -1183,6 +1194,11 @@
 					"command": "cloudforge.planProjectArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
 					"group": "1_actions@2"
+				},
+				{
+					"command": "cloudforge.renameArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
+					"group": "1_actions@0"
 				},
 				{
 					"command": "cloudforge.revealArchitectureFolder",

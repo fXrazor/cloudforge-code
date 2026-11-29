@@ -435,7 +435,8 @@ export type HostInboundMessage =
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
-	| { readonly type: 'requestSave' };
+	| { readonly type: 'requestSave' }
+	| { readonly type: 'architectureRenamed'; readonly ok: boolean; readonly name: string; readonly message?: string };
 
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
 
@@ -461,7 +462,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
-	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction };
+	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction }
+	| { readonly type: 'renameArchitecture'; readonly name: string };
 
 interface VsCodeWebviewApi {
 	postMessage(message: unknown): void;

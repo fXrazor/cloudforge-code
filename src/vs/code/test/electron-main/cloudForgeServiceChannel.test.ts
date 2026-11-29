@@ -185,6 +185,14 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(rejected.map(([method, params]) => validateCloudForgeServiceParams(method, params)), rejected.map(() => undefined));
 	});
 
+	test('accepts renameArchitecture with a valid name and rejects anything else', () => {
+		const architectureId = workspaceId + '-architecture-2';
+		assert.deepStrictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: 'Hub network' }), { workspaceId, architectureId, name: 'Hub network' });
+		assert.strictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: '..\\x' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, name: 'Hub' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: 'Hub', folder: 'x' }), undefined);
+	});
+
 	test('accepts createArchitecture names and .tf starter files and rejects anything else', () => {
 		const starter = { fileName: 'main.tf', contents: '# Hub\n' };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Network' }), { workspaceId, name: 'Network' });

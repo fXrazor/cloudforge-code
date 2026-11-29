@@ -41,6 +41,8 @@ import type {
 export interface ProjectGraphOptions {
 	/** Only supply the previous model for a refresh of the same architecture (enforced by App). */
 	readonly previousArchitecture?: Architecture;
+	/** The project renamed this architecture since the last snapshot: take the service title. */
+	readonly preferSnapshotName?: boolean;
 	readonly viewState?: Partial<HostViewState>;
 }
 
@@ -618,7 +620,7 @@ export function projectGraphSnapshotToArchitecture(
 	const baseArch: Architecture = {
 		// Like edge appearance, a locally edited title survives service refreshes. A different
 		// architecture is projected without previousArchitecture and takes its service title.
-		name: options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture'),
+		name: (options.preferSnapshotName && snapshot.architectureName) || (options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture')),
 		variables: options.previousArchitecture?.variables ? structuredClone(options.previousArchitecture.variables) : [],
 		resources,
 		items: remappedItems,

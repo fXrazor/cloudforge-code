@@ -246,7 +246,8 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .shell-compact-menu { display: none; }
 @media (max-width: 580px) {
  .cloudlab-topbar { gap: 8px; min-width: 0; }
- .cloudlab-topbar > input { flex: 1; min-width: 0; width: 0; }
+ .cloudlab-topbar > input, .cloudlab-topbar > .architecture-name { flex: 1; min-width: 0; width: 0; }
+ .architecture-name > input { flex: 1; min-width: 0; width: 0; }
  .cloudlab-topbar .shell-actions { display: none; }
  .cloudlab-topbar .shell-compact-menu { display: block; flex: none; }
  .shell-compact-menu > summary { list-style: none; display: grid; place-items: center; width: 36px; height: 36px; cursor: pointer; border: 1px solid var(--border); border-radius: 4px; }
@@ -688,7 +689,19 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .workspace-brand img { width:26px; height:26px; }.workspace-brand small { font-size:10px; color:var(--muted); }
 .shell-breadcrumb { color:var(--muted); font-size:12px; }
 .cloudlab-topbar > select { width:114px; min-height:30px; padding:4px; }
-.cloudlab-topbar > input { width:180px; min-height:30px; padding:4px 8px; font-weight:600; }
+.cloudlab-topbar > input, .architecture-name > input { width:180px; min-height:30px; padding:4px 8px; font-weight:600; }
+.architecture-name { position:relative; display:inline-flex; align-items:center; gap:4px; flex-shrink:1; min-width:0; }
+.architecture-name.is-editing > input { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.architecture-name.is-invalid > input { border-color:var(--danger, #d14343); box-shadow:0 0 0 2px color-mix(in srgb, var(--danger, #d14343) 22%, transparent); }
+.architecture-name-actions { display:inline-flex; gap:2px; }
+.architecture-name-actions button { display:grid; place-items:center; width:26px; height:26px; padding:0; border:1px solid var(--border); border-radius:4px; background:var(--surface); color:var(--muted); cursor:pointer; }
+.architecture-name-actions button.is-confirm:not(:disabled) { color:#fff; background:var(--accent); border-color:var(--accent); }
+.architecture-name-actions button.is-cancel:hover:not(:disabled) { color:var(--text); border-color:var(--muted); }
+.architecture-name-actions button:disabled { opacity:.45; cursor:default; }
+.architecture-name-error { position:absolute; top:calc(100% + 6px); left:0; z-index:40; max-width:280px; padding:4px 8px; border-radius:4px; font-size:11px; white-space:normal; color:#fff; background:var(--danger, #d14343); box-shadow:0 4px 12px rgb(0 0 0 / .25); }
+.architecture-name .spin { animation:architecture-name-spin .8s linear infinite; }
+@keyframes architecture-name-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .architecture-name .spin { animation:none; } }
 .shell-count, .shell-preview { padding:2px 6px; font-size:10px; white-space:nowrap; border:1px solid var(--border); border-radius:10px; color:var(--muted); }
 .shell-preview { color:var(--accent); }
 .shell-actions { margin-left:auto; display:flex; align-items:center; gap:5px; }
@@ -766,7 +779,7 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .selection-editbar input { width:150px; min-height:30px; }.selection-editbar select { width:58px; min-height:30px; }
 .selection-editbar button { border:0; background:transparent; padding:6px; }.selection-editbar button[aria-pressed=true] { background:var(--selection); }
 .selection-editbar svg { width:16px; height:16px; }.selection-editbar input[type=color] { width:30px; padding:2px; }
-@media(max-width:1100px) { .shell-count,.shell-preview,.shell-breadcrumb,.workspace-brand small { display:none; } .cloudlab-topbar > input { width:140px; } }
+@media(max-width:1100px) { .shell-count,.shell-preview,.shell-breadcrumb,.workspace-brand small { display:none; } .cloudlab-topbar > input, .architecture-name > input { width:140px; } }
 @media(max-width:800px) { .workspace-brand strong,.cloudlab-topbar > select { display:none; } .studio .resource-sidebar,.studio .inspector { top:48px; } }
 
 .studio .resource-category > summary { display:flex; align-items:center; justify-content:flex-start; gap:8px; }

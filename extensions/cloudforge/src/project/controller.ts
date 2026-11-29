@@ -62,6 +62,8 @@ export interface GraphHost {
 	openTemplates?(): void;
 	/** Hands a project bundle's canvas model to the canvas for one architecture. */
 	seedBundleLayout?(architectureId: string, architecture: unknown): void;
+	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
+	architectureRenamed?(architectureId: string, name: string): void;
 }
 
 interface PendingClone {
@@ -210,6 +212,75 @@ export class ProjectController implements Disposable {
 		this.changeEmitter.fire();
 		await this.graph.show(this.project.workspaceId, architecture.architectureId, architecture.displayName);
 		return true;
+	}
+
+	/**
+	 * Renames an architecture's display name in the project (Rust `renameArchitecture`). The folder
+	 * and Terraform files stay put; the Projects view, status, canvas title and Studio all update.
+	 * Without `name` it asks with an input box. Without `architectureId` it renames the active one.
+	 */
+	async renameArchitecture(architectureId?: string, name?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
+		const project = this.project;
+		const id = architectureId ?? this.activeArchitectureIdValue;
+		const architecture = project?.architectures.find(item => item.architectureId === id);
+		if (!project || !architecture) {
+			const message = l10n.t('Open a CloudForge project architecture before renaming it.');
+			if (name === undefined) {
+				void window.showInformationMessage(message);
+			}
+			return { ok: false, message };
+		}
+		const taken = new Set(project.architectures.filter(item => item.architectureId !== architecture.architectureId).map(item => item.displayName.toLowerCase()));
+		const validate = (value: string) => {
+			const trimmed = value.trim();
+			if (!isValidArchitectureName(trimmed)) {
+				return l10n.t('Use a valid Windows folder name.');
+			}
+			return taken.has(trimmed.toLowerCase()) ? l10n.t('Another architecture in this project already uses that name.') : undefined;
+		};
+		let next = name;
+		if (next === undefined) {
+			next = await window.showInputBox({
+				title: l10n.t('Rename Architecture'),
+				prompt: l10n.t('The new name shows everywhere in this project. Its folder and Terraform files are not moved.'),
+				value: architecture.displayName,
+				valueSelection: [0, architecture.displayName.length],
+				validateInput: validate,
+			});
+			if (next === undefined) {
+				return { ok: false, message: l10n.t('Rename cancelled.') };
+			}
+		}
+		next = next.trim();
+		if (next === architecture.displayName) {
+			return { ok: true };
+		}
+		const invalid = validate(next);
+		if (invalid) {
+			if (name === undefined) {
+				void window.showErrorMessage(invalid);
+			}
+			return { ok: false, message: invalid };
+		}
+		const result = await callProjectService('renameArchitecture', { workspaceId: project.workspaceId, architectureId: architecture.architectureId, name: next });
+		if (!result.ok) {
+			if (result.code === 'STALE_SOURCE') {
+				void this.refresh();
+			}
+			const message = projectErrorMessage(result.code);
+			if (name === undefined) {
+				void window.showErrorMessage(message);
+			}
+			return { ok: false, message };
+		}
+		if (!this.accept(result.value)) {
+			return { ok: false, message: l10n.t('The CloudForge service returned an invalid project.') };
+		}
+		if (architecture.architectureId === this.activeArchitectureIdValue) {
+			void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, next);
+		}
+		this.graph.architectureRenamed?.(architecture.architectureId, next);
+		return { ok: true };
 	}
 
 	/** Opens an architecture and immediately reveals (or focuses full-screen) its Studio Canvas. */

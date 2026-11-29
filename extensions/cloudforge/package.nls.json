@@ -21,6 +21,7 @@
 	"command.openArchitectureFocus": "Open Canvas in Focus Mode",
 	"command.validateProjectArchitecture": "Validate Architecture",
 	"command.planProjectArchitecture": "Preview Local Plan (OpenTofu / Terraform)",
+	"command.renameArchitecture": "Rename Architecture",
 	"command.revealArchitectureFolder": "Reveal Architecture Folder in Explorer",
 	"command.revealRepositoryFolder": "Reveal Repository Folder in Explorer",
 	"command.reattachRepository": "Add Repository Folder to Workspace…",

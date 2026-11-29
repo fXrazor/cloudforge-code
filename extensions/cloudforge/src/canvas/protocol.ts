@@ -741,6 +741,13 @@ export type ExtensionToWebviewMessage =
 		/** Canvas model from an imported project bundle, laid over the new architecture once. */
 		readonly type: 'applyBundleLayout';
 		readonly architecture: unknown;
+	}
+	| {
+		/** Result of a Studio top-bar rename; on success a refreshed graph with the new name follows. */
+		readonly type: 'architectureRenamed';
+		readonly ok: boolean;
+		readonly name: string;
+		readonly message?: string;
 	};
 
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
@@ -773,7 +780,9 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'useTemplateAsArchitecture'; readonly templateId: string }
-	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction };
+	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction }
+	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
+	| { readonly type: 'renameArchitecture'; readonly name: string };
 
 const MAX_COLLAPSED_GROUPS = 256;
 const MAX_DRAFT_SAVE_CHARS = 512 * 1024;
@@ -1390,6 +1399,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return undefined;
 			}
 			return { type: 'runHostAction', action: value.action };
+		case 'renameArchitecture':
+			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
+				? { type: 'renameArchitecture', name: value.name.trim() }
+				: undefined;
 		default:
 			return undefined;
 	}
