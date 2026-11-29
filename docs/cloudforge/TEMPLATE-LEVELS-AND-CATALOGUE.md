@@ -166,12 +166,12 @@ A source review can establish the declared safeguards. Azure Quick Review and Ke
 
 ### Implementation checkpoint
 
-All ten Basic templates (B1–B10), Intermediate I3, I6 and I10, and Advanced A1 are implemented in the Rust service catalogue. Seven earlier entries remain as experimental templates during the replacement. The wide catalogue target remains 30 graded templates.
+All ten Basic templates (B1–B10), Intermediate I2, I3, I5, I6, I8 and I10, and Advanced A1 are implemented in the Rust service catalogue. Six earlier entries remain as experimental templates during the replacement. The wide catalogue target remains 30 graded templates.
 
 A1 served as the first large fixture for the card preview and details comparison. It shares logging, private DNS, policy and optional platform services across two explicitly named spokes. Firewall, Bastion Standard, the VPN gateway and DDoS protection require opt-in. The package still needs live validation of the selected regional options, policy assignments and routes.
 
 The [private VM diagram](diagrams/cloudforge-private-linux-vm.dot.png) is a TerraVision reference for B2. It shows the operator reaching the private VM through Bastion Developer. The [editable diagram](diagrams/cloudforge-private-linux-vm.drawio) and [source graph](diagrams/cloudforge-private-linux-vm.tvg.json) are in this repository.
 
-Terraform 1.15.8 validated all 14 roots with the mirror as the sole provider source. The signed Windows provider archives selected were AzureRM 5.15.0, AWS 6.74.0, Google 6.50.0, Kubernetes 2.38.0 and Archive 2.8.1. The AWS Lambda templates declare the Archive 2.x provider range for inline source bundling. Validation used a disposable mirror seeded with signed archives and did not touch the user's CloudForge mirror. No cloud deployment or installed Workbench run was performed.
+Terraform 1.15.8 validated all 17 roots with the mirror as the sole provider source. The signed Windows provider archives selected were AzureRM 5.15.0, AWS 6.74.0, Google 6.50.0, Kubernetes 2.38.0 and Archive 2.8.1. The AWS Lambda templates declare the Archive 2.x provider range for inline source bundling. Validation used a disposable mirror seeded with signed archives and did not touch the user's CloudForge mirror. No cloud deployment or installed Workbench run was performed.
 
-Remaining catalogue work is I1, I2, I4, I5, I7–I9 and A2–A10. Follow the offline authoring checklist on each item, complete the all-Advanced preview sweep, then remove the superseded experimental entries and verify the full 30-entry count.
+Remaining catalogue work is I1, I4, I7, I9 and A2–A10. Follow the offline authoring checklist on each item, complete the all-Advanced preview sweep, then remove the superseded experimental entries and verify the full 30-entry count.

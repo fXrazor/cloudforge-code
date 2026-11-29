@@ -483,7 +483,7 @@
 			}).join('');
 			const mine = all.filter(t => t.source === 'local');
 			const downloaded = all.filter(t => t.source === 'remote');
-			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2><span class="sub">Two templates per level</span></div>' + collection(featured, true) + '</section>' : '') +
+			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
 				(mine.length ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span></div>' + collection(sorted(mine)) + '</section>' : '') +
 				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">Templates you download from an online source appear here. The CloudForge official catalogue is not set up yet, so there is nothing to download.</p>') + '</section>' +
 				levelShelves;
