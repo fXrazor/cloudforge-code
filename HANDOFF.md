@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Portable catalogue build fix — Codex, 29 November 2026
+
+The desktop **main** at **Z:/CloudForge-Code** started from **36df1313624**. `extensions/cloudforge/tsconfig.json` enables TypeScript's relative import extension rewriting so the packaging type check accepts the template modules and CommonJS output resolves their emitted JavaScript. The native type check, CommonJS emit and all 176 extension tests passed.
+
+The paired Windows x64 Rust release executable at **Z:/CloudForge** is **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1, SHA-256 **8dec6194f491810b2499cf373b73136573cb9b46ffd99e4a2cfc09fc007181ef**. Its protocol smoke returned all 30 templates and rejected a duplicate scratch import without changing files. Build the portable desktop with `corepack pnpm run gulp vscode-win32-x64-min`, stage and verify the release sidecar with `serviceArtifact.ts`, and check Template Library from a disposable Workbench profile before replacing **Z:/CFStage/VSCode-win32-x64**.
+
 ## Advanced Template Library completion — Codex, 29 November 2026
 
 Codex is the integration owner. Work was done in the desktop **main** at **Z:/CloudForge-Code**, starting from **17b139d787d**, and service **main** at **Z:/CloudForge**, starting from **e93888c**. The paired service revision is **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1. The service owns the A2–A10 packages and exact 30-entry registry. The desktop owns the governance and transit preview containers, their regression test, the [catalogue research and verification](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md), and the TerraVision A6 reference.
