@@ -1,0 +1,51 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
+import { describeExpression, expressionFunctions, expressionParts, expressionPreview, replaceReference, sameTypeResources } from './terraformExpression.ts';
+import { withExtraFieldValue, extraFieldValue } from './additionalTerraform.ts';
+import type { Architecture } from './model.ts';
+import type { VariableDefinition } from './variables.ts';
+
+const node = (type: string, name: string) => ({ id: type + '.' + name, kind: 'resource', resourceType: type, name, label: name, hasSource: true });
+const { architecture: base } = projectGraphSnapshotToArchitecture({ workspaceId: 'w', architectureId: 'a', architectureName: 'x', sourceRevision: '1'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+	nodes: [node('azurerm_network_security_group', 'spoke'), node('azurerm_network_security_group', 'edge'), node('azurerm_subnet', 'workload'), node('azurerm_subnet_network_security_group_association', 'workload')] });
+const prefix: VariableDefinition = { id: 'v1', name: 'prefix', type: 'string', description: '', sensitive: false, defaultValue: 'cloudforge' };
+const secret: VariableDefinition = { id: 'v2', name: 'token', type: 'string', description: '', sensitive: true, defaultValue: 'x' };
+const architecture: Architecture = { ...base, variables: [prefix, secret] };
+
+test('a Terraform-configured value is explained in form terms', () => {
+	const parts = expressionParts('azurerm_network_security_group.spoke.id', architecture);
+	assert.equal(parts.length, 1);
+	assert.equal(parts[0].kind === 'resource' && parts[0].resource?.name, 'spoke');
+	assert.equal(describeExpression('azurerm_network_security_group.spoke.id', parts), 'Uses the ID of spoke (Network security group).');
+	const template = '"${var.prefix}-gateway"';
+	assert.deepEqual(expressionParts(template, architecture).map(part => part.kind), ['variable']);
+	assert.equal(describeExpression(template, expressionParts(template, architecture)), 'Text built from variable prefix.');
+	assert.equal(expressionPreview(template, architecture.variables), 'cloudforge-gateway');
+	assert.equal(expressionPreview('var.prefix', architecture.variables), 'cloudforge');
+	// Sensitive, unknown and resource-dependent values have no preview.
+	assert.equal(expressionPreview('"${var.token}-x"', architecture.variables), undefined);
+	assert.equal(expressionPreview('"${azurerm_subnet.workload.name}-x"', architecture.variables), undefined);
+	const calculated = 'cidrsubnet(one(azurerm_subnet.workload.address_prefixes), 4, 1)';
+	assert.deepEqual(expressionFunctions(calculated), ['cidrsubnet', 'one']);
+	assert.match(describeExpression(calculated, expressionParts(calculated, architecture)), /^Calculated with cidrsubnet\(\), one\(\) from workload/);
+	// Data sources, indexes and locals are recognised; text inside quotes is not a reference.
+	const mixed = 'merge(local.tags, { tenant = data.azurerm_client_config.current.tenant_id, nic = azurerm_network_interface.a[0].id })';
+	assert.deepEqual(expressionParts(mixed, architecture).map(part => part.kind === 'resource' ? part.address : part.kind + ':' + part.name), ['local:tags', 'data.azurerm_client_config.current', 'azurerm_network_interface.a']);
+});
+
+test('using another resource rewrites only that reference, and the field keeps its Terraform value', () => {
+	assert.equal(replaceReference('azurerm_network_security_group.spoke.id', 'azurerm_network_security_group.spoke', 'azurerm_network_security_group.edge'), 'azurerm_network_security_group.edge.id');
+	assert.equal(replaceReference('[azurerm_network_security_group.spoke.id, azurerm_network_security_group.spoke2.id]', 'azurerm_network_security_group.spoke', 'azurerm_network_security_group.edge'), '[azurerm_network_security_group.edge.id, azurerm_network_security_group.spoke2.id]');
+	const nsg = architecture.resources.find(resource => resource.name === 'spoke')!;
+	assert.deepEqual(sameTypeResources(architecture, nsg, nsg).map(resource => resource.name), ['edge']);
+	const association = { ...architecture.resources.find(resource => resource.name === 'workload' && resource.id.includes('association'))!, terraformExtras: { attrs: { network_security_group_id: { $expr: 'azurerm_network_security_group.spoke.id' } }, blocks: [] } };
+	const target = { kind: 'setting' as const, name: 'network_security_group_id' };
+	const next = withExtraFieldValue(association, target, 'azurerm_network_security_group.edge.id')!;
+	assert.deepEqual(extraFieldValue({ ...association, terraformExtras: next }, target), { $expr: 'azurerm_network_security_group.edge.id' });
+	assert.equal(withExtraFieldValue({ ...association, terraformExtras: undefined }, target, 'x'), undefined);
+});

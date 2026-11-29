@@ -47,6 +47,7 @@ test('parseWebviewMessage strictly allowlists runHostAction intents', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'runHostAction', action: 'formatArchitecture' }), { type: 'runHostAction', action: 'formatArchitecture' });
 	assert.deepEqual(parseWebviewMessage({ type: 'runHostAction', action: 'exportPortableBundle' }), { type: 'runHostAction', action: 'exportPortableBundle' });
 	assert.deepEqual(parseWebviewMessage({ type: 'runHostAction', action: 'upgradeProvider' }), { type: 'runHostAction', action: 'upgradeProvider' });
+	assert.deepEqual(parseWebviewMessage({ type: 'runHostAction', action: 'openTemplateLibrary' }), { type: 'runHostAction', action: 'openTemplateLibrary' });
 	assert.equal(parseWebviewMessage({ type: 'runHostAction', action: 'workbench.action.terminal.new' }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'runHostAction', action: '' }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'runHostAction' }), undefined);

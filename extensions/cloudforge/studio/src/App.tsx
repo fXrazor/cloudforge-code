@@ -15,7 +15,8 @@ import {
 	createHistory, historyReducer, type Resource, type BoardItem, type DesignMode,
 	type Position, type Provider, type ResourceKind, type CatalogueEntry, type Architecture, type Action
 } from './model.ts';
-import { providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
+import { blankArchitecture, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
+import { StartScreen } from './StartScreen.tsx';
 import type { CanvasNode } from './ResourceNode.tsx';
 import type { DesignEdgeType } from './DesignEdge.tsx';
 import { ResourceFields } from './ResourceFields.tsx';
@@ -27,6 +28,7 @@ import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, p
 import { estateArchitecture } from './estateFixture.ts';
 import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
+import type { RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
 import { loadCatalogue, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
@@ -37,16 +39,22 @@ import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
 import { visualResourcePlacement } from './resourceHierarchy.ts';
+import { scopeForCaption } from './frameScope.ts';
+import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
+import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
+import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
-import { createHostBridge, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostValidationRun } from './webviewBridge.ts';
+import { createHostBridge, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues } from './resourceValues.ts';
 import { createRekeyer, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
-import { projectResourceFiles } from './terraformProjection.ts';
+import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
+import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
+import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
 
@@ -61,7 +69,7 @@ function detectInitialTheme(isHosted: boolean): 'light' | 'dark' {
 
 export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
-	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(previewSample()));
+	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
 	// Graph presentation (lens, layout, pins, expansion) is never part of architecture history.
 	const [graphPresentation, presentGraph] = useReducer(graphPresentationReducer, defaultGraphPresentation);
 	const [ink, setInk] = useState(() => normaliseInkStyle({}));
@@ -80,6 +88,8 @@ export function Studio() {
 	// Canvas first: on phone-width screens the library starts closed instead of covering the canvas.
 	const [libraryOpen, setLibraryOpen] = useState(() => typeof window === 'undefined' || !window.matchMedia?.('(max-width: 760px)').matches);
 	const [libraryTab, setLibraryTab] = useState<'resources' | 'templates'>('resources');
+	/** Line to show in the Code tab when a field's Edit in Terraform is chosen. */
+	const [codeReveal, setCodeReveal] = useState<RevealCode>();
  const [shapesOpen, setShapesOpen] = useState(false);
  function openShapes() { setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -91,13 +101,19 @@ export function Studio() {
 	const [pendingField,setPendingField]=useState<Diagnostic>();
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
+	const [startContext, setStartContext] = useState<HostStartContext | null>(null);
 	/** The architecture last loaded from the service; the draft is modified when the present differs from it. */
 	const [hostBaseline, setHostBaseline] = useState<Architecture | null>(null);
 	const hostBaselineRef = useRef<Architecture | null>(null);
 	/** The canvas state and file names of the last successful save, adopted into the next baseline. */
 	const savedFilesRef = useRef<{ readonly state: Architecture; readonly files: ReadonlySet<string> } | null>(null);
 	const hostGraphRef = useRef<HostGraphSnapshot | null>(null);
+	/** Resolves the top-bar rename once the host answers (`architectureRenamed`). */
+	const renameReplyRef = useRef<((failure: string | undefined) => void) | null>(null);
 	const sourceValuesRef = useRef<ReturnType<typeof parseResourceValues>>(undefined);
+	// The last file read of the shown architecture. Unlike sourceValuesRef it survives a refresh, so the
+	// next read can tell which attributes and variables were deleted in a code editor.
+	const lastFileValuesRef = useRef<{ readonly architectureId: string; readonly values: NonNullable<ReturnType<typeof parseResourceValues>> } | null>(null);
 	const [sourceValues, setSourceValues] = useState<readonly FileResourceValues[] | undefined>(undefined);
 	const [hasSourceById, setHasSourceById] = useState<Readonly<Record<string, boolean>>>({});
 	const [hostNotice, setHostNotice] = useState<HostNotice | null>(null);
@@ -127,6 +143,18 @@ export function Studio() {
 	const keyboardSaveRef = useRef<() => void>(() => undefined);
 	const reportedDirtyRef = useRef(false);
 	const [saveAllFiles, setSaveAllFiles] = useState<readonly string[]>([]);
+	// What the root module declares besides resources; unknown until the files are read for this revision.
+	const [scaffoldInventory, setScaffoldInventory] = useState<ScaffoldInventory | undefined>(undefined);
+	const [addProjectFiles, setAddProjectFiles] = useState(true);
+	// Organise files: move blocks of a large file into files by purpose (Rust previewBlockMoves).
+	const [organiseOpen, setOrganiseOpen] = useState(false);
+	const [organisePreview, setOrganisePreview] = useState<HostSaveAllPreview | null>(null);
+	const [organiseError, setOrganiseError] = useState<HostDraftSaveError | null>(null);
+	const [organiseBusy, setOrganiseBusy] = useState(false);
+	const movingRef = useRef(false);
+	const [adviceDismissed, setAdviceDismissed] = useState<Record<string, number>>(() => {
+		try { return JSON.parse(localStorage.getItem('cloudforge.organiseAdvice') ?? '{}') as Record<string, number>; } catch { return {}; }
+	});
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
@@ -200,7 +228,9 @@ export function Studio() {
 			try {
 			switch (incoming.type) {
 				case 'graph': {
+					setStartContext(null);
 					sourceValuesRef.current = undefined;
+					setScaffoldInventory(undefined);
 					setSourceValues(undefined);
 					setModuleInspections({});
 					clearFormAttributes();
@@ -223,6 +253,7 @@ export function Studio() {
 					const previousBaseline = rekey(priorBaseline);
 					const projected = projectGraphSnapshotToArchitecture(incoming.graph, {
 						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
+						preferSnapshotName: sameArch && !!hostGraphRef.current && hostGraphRef.current.architectureName !== incoming.graph.architectureName,
 						viewState: incoming.viewState,
 					});
 					if (idMap.size) {
@@ -280,7 +311,11 @@ export function Studio() {
 						});
 					} else if (incoming.viewState?.selectedId && projected.architecture.resources.some(r => r.id === incoming.viewState?.selectedId)) {
 						setSelectedId(incoming.viewState.selectedId);
+					} else {
+						// A resource saved for the first time continues under the service's node id.
+						setSelectedIds(current => current.map(id => projected.idRemap[id] ?? id));
 					}
+					setWorkspaceResourceId(current => projected.idRemap[current] ?? current);
 					setMessage('Loaded ' + incoming.graph.architectureName + ' · rev ' + incoming.graph.sourceRevision.slice(0, 8));
 					break;
 				}
@@ -293,6 +328,23 @@ export function Studio() {
 						setDetailTab('form');
 					}
 					break;
+				case 'jsonDocumentSaved': {
+					const target = architectureRef.current.resources.find(item => item.id === incoming.nodeId);
+					const kind = target && policyKind(resourceDefinition(target).type, incoming.attribute);
+					if (!target || !kind) { setMessage('The resource for this JSON is no longer on the canvas.'); break; }
+					try {
+						dispatch({ type: 'update', id: target.id, patch: applyPolicy(target, incoming.attribute, JSON.parse(incoming.content) as Json) });
+						setMessage('Updated ' + target.name + ' ' + incoming.attribute + ' from the JSON editor. Save writes it to Terraform.');
+					} catch { setMessage('The saved JSON could not be read.'); }
+					break;
+				}
+				case 'architectureRenamed': {
+					const reply = renameReplyRef.current;
+					renameReplyRef.current = null;
+					reply?.(incoming.ok ? undefined : incoming.message ?? 'CloudForge could not rename this architecture.');
+					if (incoming.ok) { setMessage('Renamed architecture to ' + incoming.name); }
+					break;
+				}
 				case 'notice':
 					setHostNotice(incoming.notice);
 					if (incoming.notice?.message) {
@@ -300,7 +352,20 @@ export function Studio() {
 					}
 					break;
 				case 'empty':
-					setMessage(incoming.message);
+					setMessage(incoming.start ? '' : incoming.message);
+					if (incoming.start) {
+						// Nothing is open: clear the last architecture and offer to start one.
+						hostArchitectureIdRef.current = null;
+						hostGraphRef.current = null;
+						hostBaselineRef.current = null;
+						savedFilesRef.current = null;
+						setHostSnapshot(null);
+						setHostBaseline(null);
+						setHasSourceById({});
+						setSelectedIds([]);
+						dispatch({ type: 'replace', architecture: blankArchitecture() });
+						setStartContext(incoming.start);
+					}
 					break;
 				case 'catalogueTypes':
 					registerServiceTypes(incoming.types);
@@ -314,7 +379,10 @@ export function Studio() {
 					if (!graph || !base || !parsed || parsed.sourceRevision !== graph.sourceRevision || incoming.sourceRevision !== graph.sourceRevision) {
 						break;
 					}
-					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables);
+					const last = lastFileValuesRef.current;
+					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs);
+					lastFileValuesRef.current = { architectureId: graph.architectureId, values: parsed };
+					setScaffoldInventory(parseScaffoldInventory((incoming.values as { scaffold?: unknown } | null)?.scaffold));
 					sourceValuesRef.current = parsed;
 					setSourceValues(parsed.resources);
 					if (hydrated !== base) {
@@ -429,8 +497,33 @@ export function Studio() {
 						setSaveAllError(incoming.result.error);
 					}
 					break;
+				case 'blockMovePreview':
+					setOrganiseBusy(false);
+					if (incoming.result.ok) {
+						setOrganisePreview(incoming.result.preview);
+						setOrganiseError(null);
+					} else {
+						setOrganisePreview(null);
+						setOrganiseError(incoming.result.error);
+					}
+					break;
 				case 'saveAllApplied':
 					setSaving(false);
+					if (movingRef.current) {
+						// A file move is a source change only: the refresh brings the new files; nothing
+						// on the canvas was saved, so no file adopts the canvas version.
+						movingRef.current = false;
+						setOrganiseBusy(false);
+						if (incoming.result.ok) {
+							setOrganiseOpen(false);
+							setOrganisePreview(null);
+							setOrganiseError(null);
+							setMessage('Organised files: ' + incoming.result.applied.files.map(file => file.fileName).join(', ') + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
+						} else {
+							setOrganiseError(incoming.result.error);
+						}
+						break;
+					}
 					if (incoming.result.ok) {
 						setSaveAllOpen(false);
 						setSaveAllPreview(null);
@@ -462,9 +555,8 @@ export function Studio() {
 					break;
 				}
 				case 'openTemplates':
-					setShapesOpen(false);
-					setLibraryOpen(true);
-					setLibraryTab('templates');
+					// Templates live in the Template Library.
+					hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' });
 					break;
 				case 'applyBundleLayout':
 					try {
@@ -566,6 +658,24 @@ export function Studio() {
 	}, [setSelectedId]);
 	useEffect(()=>{if(pendingField&&selectedId===pendingField.resourceId&&detailTab==='form'){focusResourceField(document.querySelector('#resource-inspector'),pendingField.path);setPendingField(undefined);}},[pendingField,selectedId,detailTab]);
 	function showIssues(){setInspectorOpen(true);setDetailTab('issues');}
+	/**
+	 * Top-bar rename. In CloudForge it renames the architecture in the project (marker only, no
+	 * files move) and the refreshed graph brings the new name to every view; the sample preview
+	 * just renames the local draft.
+	 */
+	function renameArchitecture(name: string): Promise<string | undefined> {
+		if (!hostBridge.isHosted || !hostSnapshot) {
+			dispatch({ type: 'renameArchitecture', name });
+			return Promise.resolve(undefined);
+		}
+		renameReplyRef.current?.('Superseded by a newer rename.');
+		return new Promise(resolve => {
+			const timer = window.setTimeout(() => { if (renameReplyRef.current === done) { renameReplyRef.current = null; resolve('CloudForge did not answer. Try again.'); } }, 15000);
+			const done = (failure: string | undefined) => { window.clearTimeout(timer); resolve(failure); };
+			renameReplyRef.current = done;
+			hostBridge.post({ type: 'renameArchitecture', name });
+		});
+	}
 	function revealIssue(finding:Diagnostic){
 		// A multi-resource finding fits every target on the canvas, then opens the first one's field.
 		if(finding.targets&&finding.targets.length>1){void flow?.fitView({nodes:finding.targets.map(target=>({id:target.resourceId})),padding:0.3,maxZoom:1.2});}
@@ -680,28 +790,76 @@ export function Studio() {
 		});
 	}, [hostBridge, savePreview, saveContents]);
 
-	const requestSaveAll = useCallback(() => {
+	const projectFileAdditions = useMemo(() => hostSnapshot ? missingProjectFiles(architecture, scaffoldInventory) : [], [architecture, scaffoldInventory, hostSnapshot]);
+
+	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles) => {
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
 		setSaveAllFiles(payloads.map(payload => payload.fileName));
 		setSaveAllPreview(null);
 		setSaveAllError(null);
-		if (!payloads.length) {
+		const files = payloads.map(payload => ({
+			fileName: payload.fileName,
+			contents: payload.contents,
+			...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
+			...(payload.renames.length ? { renames: payload.renames } : {}),
+			...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
+		}));
+		// Missing project files join the same guarded batch. Rust appends their blocks to a file that
+		// already exists and keeps everything in it.
+		for (const addition of includeProjectFiles ? projectFileAdditions : []) {
+			const index = files.findIndex(file => file.fileName.toLowerCase() === addition.fileName.toLowerCase());
+			if (index >= 0) {
+				files[index] = { ...files[index], contents: files[index].contents.trimEnd() + '\n\n' + addition.contents };
+			} else {
+				files.push({ fileName: addition.fileName, contents: addition.contents });
+			}
+		}
+		if (!files.length) {
 			setSaving(false);
 			setSaveAllError({ code: 'NO_CHANGES', message: 'The canvas has no unsaved changes to Terraform files.' });
 			return;
 		}
 		setSaving(true);
-		hostBridge.post({
-			type: 'requestSaveAllPreview',
-			files: payloads.map(payload => ({
-				fileName: payload.fileName,
-				contents: payload.contents,
-				...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
-				...(payload.renames.length ? { renames: payload.renames } : {}),
-				...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
-			})),
+		hostBridge.post({ type: 'requestSaveAllPreview', files: files.slice(0, 16) });
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline, addProjectFiles, projectFileAdditions]);
+
+	const toggleProjectFiles = useCallback((include: boolean) => {
+		setAddProjectFiles(include);
+		requestSaveAll(include);
+	}, [requestSaveAll]);
+
+	const organiseFileBlocks = useMemo(() => hostSnapshot ? organiseBlocks(architecture, hostSnapshot.nodes) : [], [architecture, hostSnapshot]);
+	const organiseAdvice = useMemo(() => splitAdvice(organiseFileBlocks), [organiseFileBlocks]);
+	const canvasDirty = hostBaseline ? history.present !== hostBaseline : false;
+	const adviceKey = hostSnapshot ? hostSnapshot.architectureId + ':' + (organiseAdvice?.fileName ?? '') : '';
+	// Dismissed advice returns once the file has grown by another ten blocks.
+	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && (adviceDismissed[adviceKey] === undefined || organiseAdvice.count >= adviceDismissed[adviceKey] + 10);
+	const dismissOrganiseAdvice = useCallback(() => {
+		if (!organiseAdvice) { return; }
+		setAdviceDismissed(current => {
+			const next = { ...current, [adviceKey]: organiseAdvice.count };
+			try { localStorage.setItem('cloudforge.organiseAdvice', JSON.stringify(next)); } catch { /* per-viewer convenience only */ }
+			return next;
 		});
-	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
+	}, [organiseAdvice, adviceKey]);
+	const openOrganise = useCallback(() => {
+		setOrganisePreview(null);
+		setOrganiseError(null);
+		setOrganiseOpen(true);
+	}, []);
+	const previewOrganise = useCallback((moves: readonly { readonly address: string; readonly toFile: string }[]) => {
+		if (!hostBridge.isHosted || !moves.length) { return; }
+		setOrganiseBusy(true);
+		setOrganisePreview(null);
+		setOrganiseError(null);
+		hostBridge.post({ type: 'requestBlockMovePreview', moves });
+	}, [hostBridge]);
+	const applyOrganise = useCallback(() => {
+		if (!hostBridge.isHosted || !organisePreview) { return; }
+		movingRef.current = true;
+		setOrganiseBusy(true);
+		hostBridge.post({ type: 'applySaveAll', previewToken: organisePreview.previewToken });
+	}, [hostBridge, organisePreview]);
 
 	/** Topbar Save: one changed file opens the single-file save, several open save-all. */
 	const openSave = useCallback(() => {
@@ -709,17 +867,17 @@ export function Studio() {
 			return;
 		}
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
-		if (payloads.length > 1) {
+		if (payloads.length > 1 || projectFileAdditions.length) {
 			setSaveAllOpen(true);
 			requestSaveAll();
 			return;
 		}
 		openDraftSave(payloads[0]?.fileName);
-	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave]);
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave, projectFileAdditions]);
 
 	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
 	keyboardSaveRef.current = () => {
-		if (!changedFilePayloads(architecture, hostSnapshot, hostBaseline).length) {
+		if (!changedFilePayloads(architecture, hostSnapshot, hostBaseline).length && !projectFileAdditions.length) {
 			setMessage('Nothing to save: the Terraform files already match the canvas.');
 			return;
 		}
@@ -889,7 +1047,7 @@ export function Studio() {
 		};
 		const resource:Resource = {
 			id, kind, provider, name: 'new-' + kind + '-' + (resourceCount + 1),
-			...(hostSnapshot ? { sourceFile: defaultTargetTfFile(architecture, selectedId || undefined) } : {}),
+			...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind, provider }) } : {}),
 			region: providerRegions[provider][0], settings: { ...definition.defaults },
 			blocks: [],
 			positions: { visual: placed, technical: placed }
@@ -907,10 +1065,43 @@ export function Studio() {
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
   const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]));
-  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4), ...(hostSnapshot ? { sourceFile: defaultTargetTfFile(architecture, selectedId || undefined) } : {}), region:providerRegions[provider][0], settings, blocks:[], positions:{visual:placed,technical:placed} };
+  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:providerRegions[provider][0], settings, blocks:[], positions:{visual:placed,technical:placed} };
   const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
  },[flow,architecture]);
+
+ /** A library policy becomes its resource (a definition, IAM policy, role or resource policy) with the policy filled in. */
+ const addPolicy = useCallback((template: PolicyTemplate) => {
+  if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+  const provider: Provider = template.creates.startsWith('aws_') ? 'aws' : template.creates.startsWith('google_') ? 'gcp' : 'azure';
+  void loadCatalogue(provider).then(snapshot => {
+   const entry = snapshot.entries.find(item => item.type === template.creates);
+   if (!entry) { setMessage(template.creates + ' is not in the provider catalogue.'); return; }
+   const id = crypto.randomUUID();
+   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
+   const placed = flow && bounds ? flow.screenToFlowPosition({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }) : { x: 100, y: 100 };
+   const settings = Object.fromEntries(entry.fields.filter(field => field.required && !['name', 'location', 'region'].includes(field.name)).map(field => [field.name, field.default === undefined ? '' : String(field.default)]));
+   const taken = new Set(architecture.resources.map(item => item.name));
+   let name = templateName(template); for (let index = 2; taken.has(name); index++) { name = templateName(template) + '_' + index; }
+   const base: Resource = { id, kind: 'generic', catalogue: entry, provider, name, ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind: 'generic', provider, catalogue: entry }) } : {}), region: providerRegions[provider][0], settings, blocks: [], positions: { visual: placed, technical: placed } };
+   const resource: Resource = { ...base, ...applyPolicy(base, templateAttribute(template), template.value, template) };
+   dispatch({ type: 'add', resource });
+   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+   setMessage('Added ' + template.title + ' as ' + template.creates + '.' + (template.creates === 'azurerm_policy_definition' ? ' Assign it to a resource group from its Links section.' : ''));
+  }).catch(() => setMessage('Unable to load the provider catalogue.'));
+ }, [flow, architecture, hostSnapshot]);
+
+ const createAssociation = useCallback((source: Resource, option: AssociationOption, target?: Resource) => {
+  if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+  void loadCatalogue(source.provider).then(snapshot => {
+   const entry = snapshot.entries.find(item => item.type === option.type);
+   if (!entry) { setMessage(option.type + ' is not in the provider catalogue.'); return; }
+   const resource = buildAssociation(architecture, source, option, target, entry, crypto.randomUUID());
+   dispatch({ type: 'add', resource });
+   setSelectedId(resource.id); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+   setMessage('Added ' + option.label + (target ? ' joining ' + source.name + ' and ' + target.name : ' for ' + source.name));
+  }).catch(() => setMessage('Unable to load the provider catalogue.'));
+ }, [architecture]);
 
  function addTemplate(kind:'network'|'platform'|'workflow') {
   if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a template.'); return; }
@@ -931,12 +1122,18 @@ export function Studio() {
   void flow?.fitView({nodes:resources.map(resource=>({id:resource.id})),padding:0.2});
  }
 
+	/** Policy JSON opens beside the canvas in JSON Crack; saving that file updates the argument. */
+	const visualizePolicy = hostBridge.isHosted ? (resourceId: string, attribute: string, title: string, value: Json) => {
+		hostBridge.post({ type: 'openJsonGraph', title, content: JSON.stringify(value), nodeId: resourceId, attribute });
+		setMessage('Opened ' + attribute + ' in JSON Crack. Save the JSON file to bring edits back.');
+	} : undefined;
+
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return; }
 		const id = crypto.randomUUID();
 		const text = { frame: 'New section', note: 'Add an architecture note', text: 'Architecture annotation', shape: 'Label', ink: '' }[kind];
 		dispatch({ type: 'addItem', item: {
-			id, kind, shape, text:caption??text, positions: { visual: position, technical: position },
+			id, kind, shape, text:caption??text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: position, technical: position },
 			width: kind === 'frame' ? 600 : 220, height: kind === 'frame' ? 380 : 140, members: []
 		} });
 		setSelectedId(id);
@@ -974,7 +1171,7 @@ export function Studio() {
      libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={findings.filter(item=>item.severity==='error').length} warnings={findings.filter(item=>item.severity==='warning').length} onIssues={showIssues}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
-				onRename={name => dispatch({ type: 'renameArchitecture', name })}
+				onRename={renameArchitecture}
 				onTechnical={() => switchMode('technical')} onExport={exportSample} onExportBundle={exportProjectBundle} onImportBundle={importProjectBundle}
 				onToggleLibrary={() => setLibraryOpen(value => !value)} onToggleInspector={() => setInspectorOpen(value => !value)}
 				host={hostBridge.isHosted ? {
@@ -983,6 +1180,8 @@ export function Studio() {
 					status: hostSnapshot?.status,
 					notice: hostNotice,
 					isDirty: hostBaseline ? history.present !== hostBaseline : history.past.length > 0,
+					missingProjectFiles: projectFileAdditions.length,
+					onOrganiseFiles: organiseFileBlocks.length > 1 ? openOrganise : undefined,
 					validating,
 					saving,
 					focusMode,
@@ -994,7 +1193,7 @@ export function Studio() {
 					onExportPortableBundle: runHostExportPortableBundle,
 				} : undefined} />
 			<div className="studio-body">
-				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} onAdd={addResource} onAddCatalogue={addCatalogueResource} onTemplate={addTemplate} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
+				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
 					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen} onClose={() => setLibraryOpen(false)}
@@ -1004,6 +1203,12 @@ export function Studio() {
 					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={346} onCommit={setLibraryWidth} />} />
 				<div className="design-area">
 					<div className="canvas-shell">
+						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && (
+							<aside className="organise-advice" role="status" aria-label="Organise Terraform files">
+								<p><strong>{organiseAdvice.fileName} has {organiseAdvice.count} blocks.</strong> Terraform style guides suggest splitting a file this size by purpose, such as network.tf and compute.tf. You choose what moves; comments are kept and nothing changes in your infrastructure.</p>
+								<div><button type="button" className="primary-button" onClick={openOrganise}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
+							</aside>
+						)}
 						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
 							selectedId={selectedId} onSelect={setSelectedId} onOpenDetails={openDetails} onEdit={graphEdit}
 							onInit={instance => setFlow(instance as never)} viewports={viewport}
@@ -1018,6 +1223,7 @@ export function Studio() {
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}
+						{startContext && <StartScreen context={startContext} onAction={(action, architectureId) => hostBridge.post({ type: 'startAction', action, ...(architectureId ? { architectureId } : {}) })} />}
 					</div>
 				</div>
 				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen}>
@@ -1047,7 +1253,7 @@ export function Studio() {
       ) : selected ? (
 						<>
        {detailTab === 'form' && <div>
-							<ResourceFields resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={()=>{setDetailTab('code');setInspectorOpen(true);}} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
+							<ResourceFields resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={query=>{setDetailTab('code');setInspectorOpen(true);if(query){setCodeReveal({id:Date.now(),query});}}} onCreateAssociation={createAssociation} onVisualizePolicy={visualizePolicy} providerConfigs={scaffoldInventory?.providerConfigs} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
 							<div className="inspector-section"><h3>Connections</h3>
 								<p>{architecture.connections.filter(connection => endpointElementId(connection.target) === selected.id).length} incoming · {architecture.connections.filter(connection => endpointElementId(connection.source) === selected.id).length} outgoing</p>
 								<span className="muted">Design relationships</span>
@@ -1065,14 +1271,15 @@ export function Studio() {
 					) : <div className="empty-inspector"><h2>Select an element</h2><p>Choose a resource, note, text, shape or frame on the canvas.</p></div>}
      </>}
      <div className="variable-container" hidden={inspectorCategory !== 'variables' || detailTab === 'issues'}><VariablePanel architecture={architecture} dispatch={dispatch} code={detailTab === 'code'}/></div>
-     <CodePanel resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[resourceDefinition(selected).type] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} />
+     <CodePanel reveal={codeReveal} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[resourceDefinition(selected).type] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} />
      </div>
 				</aside>
 			</div>
 			{message&&<div className="studio-action-status" role="status">{message}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
 			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} hostDiagnostics={hostFindings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
-			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={requestSaveAll} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
-			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectResourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
+			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={canvasDirty} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
+			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={() => requestSaveAll()} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
+			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}
 		</div>
 	);

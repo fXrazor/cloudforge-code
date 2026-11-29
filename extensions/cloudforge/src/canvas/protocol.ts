@@ -158,6 +158,15 @@ export interface SaveAllPreviewResult {
 	readonly sourceRevision: string;
 	readonly files: readonly SaveAllPreviewFile[];
 	readonly previewToken: string;
+	/** Organise files (`previewBlockMoves`): the blocks that move. */
+	readonly moved?: readonly BlockMove[];
+}
+
+/** One block an Organise files preview moves, by Terraform address. */
+export interface BlockMove {
+	readonly address: string;
+	readonly from: string;
+	readonly to: string;
 }
 
 export interface SaveAllApplyResult {
@@ -351,6 +360,16 @@ export interface CanvasEnginePlanReport {
 	readonly outputChanges: readonly CanvasEnginePlanOutputChange[];
 	readonly diagnostics: readonly CanvasEngineValidateDiagnostic[];
 	readonly truncated: boolean;
+	/** Linked cloud accounts the plan ran with, confirmed by a sign-in check (masked); empty when credential-free. */
+	readonly cloudTargets?: readonly CanvasPlanCloudTarget[];
+}
+
+export interface CanvasPlanCloudTarget {
+	readonly provider: 'azure' | 'aws' | 'google';
+	/** A provider alias (`west` for `azurerm.west`) that planned against its own linked account. */
+	readonly alias?: string;
+	readonly signedInAs?: string;
+	readonly targetName?: string;
 }
 
 export interface CanvasMirrorPackageKey {
@@ -609,6 +628,8 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'empty';
 		readonly message: string;
+		/** What the start screen offers when no architecture is open. */
+		readonly start?: CanvasStartContext;
 	}
 	| {
 		readonly type: 'runValidation';
@@ -637,6 +658,12 @@ export type ExtensionToWebviewMessage =
 	}
 	| {
 		readonly type: 'saveAllPreview';
+		readonly result:
+		| { readonly ok: true; readonly preview: SaveAllPreviewResult }
+		| { readonly ok: false; readonly error: DraftSaveError };
+	}
+	| {
+		readonly type: 'blockMovePreview';
 		readonly result:
 		| { readonly ok: true; readonly preview: SaveAllPreviewResult }
 		| { readonly ok: false; readonly error: DraftSaveError };
@@ -741,9 +768,23 @@ export type ExtensionToWebviewMessage =
 		/** Canvas model from an imported project bundle, laid over the new architecture once. */
 		readonly type: 'applyBundleLayout';
 		readonly architecture: unknown;
+	}
+	| {
+		/** Result of a Studio top-bar rename; on success a refreshed graph with the new name follows. */
+		readonly type: 'architectureRenamed';
+		readonly ok: boolean;
+		readonly name: string;
+		readonly message?: string;
+	}
+	| {
+		/** A JSON document opened with `openJsonGraph` for a resource argument was saved. */
+		readonly type: 'jsonDocumentSaved';
+		readonly nodeId: string;
+		readonly attribute: string;
+		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary';
 
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
@@ -761,6 +802,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
+	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| {
@@ -773,12 +815,33 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'useTemplateAsArchitecture'; readonly templateId: string }
-	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction };
+	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
+	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction }
+	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
+	| { readonly type: 'renameArchitecture'; readonly name: string }
+	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
+	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
+
+/** Start-screen buttons; each maps to one fixed CloudForge or workbench command in the host. */
+export type CanvasStartAction = 'createProject' | 'openProject' | 'createArchitecture' | 'switchArchitecture' | 'openArchitecture';
+const START_ACTIONS: ReadonlySet<string> = new Set<CanvasStartAction>(['createProject', 'openProject', 'createArchitecture', 'switchArchitecture', 'openArchitecture']);
+
+/** The canvas start screen: whether a project is open and which architectures it can open. */
+export interface CanvasStartContext {
+	readonly projectOpen: boolean;
+	readonly projectName?: string;
+	readonly architectures: readonly { readonly architectureId: string; readonly name: string }[];
+	readonly moreArchitectures: number;
+}
 
 const MAX_COLLAPSED_GROUPS = 256;
 const MAX_DRAFT_SAVE_CHARS = 512 * 1024;
 /** Mirrors the broker: 16 files, and the whole batch must fit one 2 MiB service request. */
 const MAX_SAVE_ALL_FILES = 16;
+/** Organise files: `resource`, `data` and `module` addresses moved to another top-level `.tf` file. */
+const MAX_BLOCK_MOVES = 256;
+const BLOCK_ADDRESS = /^(?:data\.|module\.)?[A-Za-z_][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,127})?$/;
+const TF_MOVE_TARGET = /^(?!\.)[A-Za-z0-9._-]{1,120}\.tf$/i;
 const MAX_SAVE_ALL_CHARS = 1_800_000;
 const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
 const MAX_FRAMES = 48;
@@ -846,6 +909,9 @@ export function defaultCanvasViewState(): CanvasViewState {
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+/** A policy document is a few kilobytes; AWS caps managed policies at 6,144 characters. */
+const MAX_JSON_GRAPH_BYTES = 1024 * 1024;
 
 function isOpaqueId(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value);
@@ -1294,6 +1360,23 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'applySaveAll':
 			return isOpaqueId(value.previewToken) ? { type: 'applySaveAll', previewToken: value.previewToken } : undefined;
+		case 'requestBlockMovePreview': {
+			if (!Array.isArray(value.moves) || value.moves.length === 0 || value.moves.length > MAX_BLOCK_MOVES) {
+				return undefined;
+			}
+			const moves: { address: string; toFile: string }[] = [];
+			for (const move of value.moves) {
+				if (
+					typeof move !== 'object' || move === null || Array.isArray(move) || Object.keys(move).some(key => key !== 'address' && key !== 'toFile') ||
+					typeof move.address !== 'string' || !BLOCK_ADDRESS.test(move.address) ||
+					typeof move.toFile !== 'string' || !TF_MOVE_TARGET.test(move.toFile)
+				) {
+					return undefined;
+				}
+				moves.push({ address: move.address, toFile: move.toFile });
+			}
+			return { type: 'requestBlockMovePreview', moves };
+		}
 		case 'requestSchema':
 			if ((value.kind !== 'resource' && value.kind !== 'dataSource') || !isTypeName(value.typeName)) {
 				return undefined;
@@ -1381,15 +1464,42 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'useTemplateAsArchitecture':
 			return isOpaqueId(value.templateId) ? { type: 'useTemplateAsArchitecture', templateId: value.templateId } : undefined;
+		case 'startAction': {
+			if (typeof value.action !== 'string' || !START_ACTIONS.has(value.action)) {
+				return undefined;
+			}
+			if (value.action === 'openArchitecture') {
+				return isOpaqueId(value.architectureId) ? { type: 'startAction', action: 'openArchitecture', architectureId: value.architectureId } : undefined;
+			}
+			return value.architectureId === undefined ? { type: 'startAction', action: value.action as CanvasStartAction } : undefined;
+		}
 		case 'runHostAction':
 			if (
 				value.action !== 'formatArchitecture'
 				&& value.action !== 'exportPortableBundle'
 				&& value.action !== 'upgradeProvider'
+				&& value.action !== 'openTemplateLibrary'
 			) {
 				return undefined;
 			}
 			return { type: 'runHostAction', action: value.action };
+		case 'renameArchitecture':
+			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
+				? { type: 'renameArchitecture', name: value.name.trim() }
+				: undefined;
+		case 'openJsonGraph': {
+			if (typeof value.title !== 'string' || value.title.length > 200 || typeof value.content !== 'string' || value.content.length > MAX_JSON_GRAPH_BYTES) {
+				return undefined;
+			}
+			try { JSON.parse(value.content); } catch { return undefined; }
+			const linked = value.nodeId !== undefined || value.attribute !== undefined;
+			if (linked && !(isOpaqueId(value.nodeId) && typeof value.attribute === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value.attribute))) {
+				return undefined;
+			}
+			return linked
+				? { type: 'openJsonGraph', title: value.title, content: value.content, nodeId: value.nodeId as string, attribute: value.attribute as string }
+				: { type: 'openJsonGraph', title: value.title, content: value.content };
+		}
 		default:
 			return undefined;
 	}

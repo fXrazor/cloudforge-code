@@ -62,6 +62,8 @@ export interface ArchNode {
   extra: {
     count?: string;
     for_each?: string;
+    /** `provider = azurerm.west` as written; wins over an alias from a subscription frame. */
+    provider?: string;
     depends_on: string[];
     lifecycle: Lifecycle;
   };

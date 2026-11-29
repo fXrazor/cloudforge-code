@@ -274,6 +274,8 @@ export interface HostSaveAllPreview {
 	readonly sourceRevision: string;
 	readonly files: readonly HostSaveAllPreviewFile[];
 	readonly previewToken: string;
+	/** Organise files: the blocks that move (`previewBlockMoves`). */
+	readonly moved?: readonly { readonly address: string; readonly from: string; readonly to: string }[];
 }
 
 export interface HostSaveAllApplied {
@@ -408,11 +410,12 @@ export type HostInboundMessage =
 	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
-	| { readonly type: 'empty'; readonly message: string }
+	| { readonly type: 'empty'; readonly message: string; readonly start?: HostStartContext }
 	| { readonly type: 'validationRunUpdate'; readonly run: HostValidationRun }
 	| { readonly type: 'draftSavePreview'; readonly result: { readonly ok: true; readonly preview: HostDraftSavePreview } | { readonly ok: false; readonly error: HostDraftSaveError } }
 	| { readonly type: 'draftSaveApplied'; readonly result: { readonly ok: true; readonly applied: HostDraftSaveApplied } | { readonly ok: false; readonly error: HostDraftSaveError } }
 	| { readonly type: 'saveAllPreview'; readonly result: { readonly ok: true; readonly preview: HostSaveAllPreview } | { readonly ok: false; readonly error: HostDraftSaveError } }
+	| { readonly type: 'blockMovePreview'; readonly result: { readonly ok: true; readonly preview: HostSaveAllPreview } | { readonly ok: false; readonly error: HostDraftSaveError } }
 	| { readonly type: 'saveAllApplied'; readonly result: { readonly ok: true; readonly applied: HostSaveAllApplied } | { readonly ok: false; readonly error: HostDraftSaveError } }
 	| { readonly type: 'catalogueSnapshots'; readonly snapshots: readonly HostCatalogueSnapshot[] }
 	| { readonly type: 'liveSchema'; readonly typeName: string; readonly schema: HostFormSchema | null }
@@ -435,12 +438,27 @@ export type HostInboundMessage =
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
-	| { readonly type: 'requestSave' };
+	| { readonly type: 'requestSave' }
+	| { readonly type: 'architectureRenamed'; readonly ok: boolean; readonly name: string; readonly message?: string }
+	/** A JSON document opened with openJsonGraph was saved in its editor. */
+	| { readonly type: 'jsonDocumentSaved'; readonly nodeId: string; readonly attribute: string; readonly content: string };
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
+/** Start-screen buttons; the host maps each one to a fixed CloudForge or workbench command. */
+export type HostStartAction = 'createProject' | 'openProject' | 'createArchitecture' | 'switchArchitecture' | 'openArchitecture';
+
+/** What the canvas start screen offers when no architecture is open. */
+export interface HostStartContext {
+	readonly projectOpen: boolean;
+	readonly projectName?: string;
+	readonly architectures: readonly { readonly architectureId: string; readonly name: string }[];
+	readonly moreArchitectures: number;
+}
+
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary';
 
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }
+	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
@@ -453,6 +471,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
+	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
@@ -461,7 +480,10 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
-	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction };
+	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction }
+	| { readonly type: 'renameArchitecture'; readonly name: string }
+	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
+	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
 
 interface VsCodeWebviewApi {
 	postMessage(message: unknown): void;

@@ -3,9 +3,10 @@ import { shapeDefinition, shapeTextColor, shapeStrokeDash } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { rotatedCorners } from './rotation.ts';
 import { connectionPath, connectionDash, connectionPathBounds } from './connectionGeometry.ts';
-import { connectionAnchor } from './designConnections.ts';
+import { connectionEnds } from './designConnections.ts';
 import type { Architecture, BoardItem } from './model.ts';
 import { sceneOrder } from './canvasOperations.ts';
+import { frameScopeIcon } from './frameScope.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
@@ -14,7 +15,7 @@ import { DRAWING_LINE_HEIGHT, drawingTextBox, resolveDrawingTypography } from '.
 const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!);
 
 /** Portable SVG text with explicit line positions; no HTML foreignObject dependency. */
-function drawingMarkup(item: BoardItem): string {
+function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const { x, y } = item.positions.visual;
 	if (item.kind === 'ink') {
 		// Path data is built by ink.ts; only path commands and numbers are allowed through.
@@ -39,32 +40,38 @@ function drawingMarkup(item: BoardItem): string {
 	const clipId = item.kind === 'note' || item.kind === 'shape' ? 'clip-' + escape(item.id.replace(/[^a-zA-Z0-9_-]/g, '_')) : '';
 	const clipDef = clipId ? `<defs><clipPath id="${clipId}"><rect x="${insetLeft}" y="${insetTop}" width="${boxWidth}" height="${boxHeight}"/></clipPath></defs>` : '';
 	const textEl = `<text x="${textX}" y="${textY}" text-anchor="${alignment === 'center' ? 'middle' : alignment === 'right' ? 'end' : 'start'}" fill="${escape(colour)}" font-family="${family}" font-size="${fontSize}" font-weight="${item.bold ? 700 : 400}" font-style="${item.italic ? 'italic' : 'normal'}" text-decoration="${item.underline ? 'underline' : 'none'}"${clipId ? ` clip-path="url(#${clipId})"` : ''}>${lines.map((line, index) => `<tspan x="${textX}" dy="${index ? lineHeight : 0}">${escape(line)}</tspan>`).join('')}</text>`;
-	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${textEl}</g>`;
+	const scope = scopeIcon ? `<image href="${scopeIcon}" x="0" y="${textY - fontSize - 4}" width="20" height="20"/>` : '';
+	const label = scopeIcon ? `<g transform="translate(26,0)">${textEl}</g>` : textEl;
+	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${scope}${label}</g>`;
+}
+
+async function dataUrl(url: string): Promise<string> {
+ const response = await fetch(url);
+ if (!response.ok) { throw new Error('Unable to load export icon'); }
+ const blob = await response.blob();
+ return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(blob); });
 }
 
 /** Export the presentation projection, independent of viewport, panels or active mode. */
 export async function presentationSvg(architecture: Architecture): Promise<string> {
  const points = [...architecture.resources.map(resource => isResourceContainer(resource)?{...resource.positions.visual,...resourceDimensions(architecture,resource,'visual')}:{ x:resource.positions.visual.x+resourceIconSize(resource)/2-70,y:resource.positions.visual.y,width:140,height:resourceIconSize(resource)+44 }), ...architecture.items.map(item => { if (!item.rotation) { return { ...item.positions.visual, width: item.width, height: item.height }; } const corners = rotatedCorners(item.positions.visual.x, item.positions.visual.y, item.width, item.height, item.rotation); const left = Math.min(...corners.map(c => c.x)); const top = Math.min(...corners.map(c => c.y)); return { x: left, y: top, width: Math.max(...corners.map(c => c.x)) - left, height: Math.max(...corners.map(c => c.y)) - top }; })];
- for (const connection of architecture.connections) {
-  const source = connectionAnchor(architecture, connection.source, 'source', 'visual'); const target = connectionAnchor(architecture, connection.target, 'target', 'visual');
-  if (source && target) { points.push(connectionPathBounds(connection, source.x, source.y, target.x, target.y)); }
+ // Terraform dependencies are hidden on the design until selected, so the export leaves them out too.
+ const drawn = architecture.connections.filter(connection => connection.origin?.kind !== 'service');
+ for (const connection of drawn) {
+  const ends = connectionEnds(architecture, connection, 'visual');
+  if (ends) { points.push(connectionPathBounds(connection, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides)); }
  }
  const x = Math.min(0, ...points.map(point => point.x)) - 40;
  const y = Math.min(0, ...points.map(point => point.y)) - 70;
  const width = Math.max(400, ...points.map(point => point.x + point.width)) - x + 40;
  const height = Math.max(300, ...points.map(point => point.y + point.height)) - y + 40;
- const icons = await Promise.all(architecture.resources.map(async resource => {
-  const graphic = resourceGraphic(resource);
-  const response = await fetch('./assets/' + graphic.icon);
-  if (!response.ok) { throw new Error('Unable to load export icon'); }
-  const blob = await response.blob();
-  return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(blob); });
- }));
- const drawings = new Map(architecture.items.map(item => [item.id, drawingMarkup(item)]));
- const edges = architecture.connections.map((edge, index) => {
-  const source = connectionAnchor(architecture, edge.source, 'source', 'visual'); const target = connectionAnchor(architecture, edge.target, 'target', 'visual');
-  if (!source || !target) { return ''; }
-  const [path, labelX, labelY] = connectionPath(edge, source.x, source.y, target.x, target.y);
+ const icons = await Promise.all(architecture.resources.map(resource => dataUrl('./assets/' + resourceGraphic(resource).icon)));
+ const scopeIcons = new Map(await Promise.all([...new Set(architecture.items.map(frameScopeIcon).filter((icon): icon is string => !!icon))].map(async icon => [icon, await dataUrl('./assets/' + icon)] as const)));
+ const drawings = new Map(architecture.items.map(item => { const icon = frameScopeIcon(item); return [item.id, drawingMarkup(item, icon ? scopeIcons.get(icon) : undefined)]; }));
+ const edges = drawn.map((edge, index) => {
+  const ends = connectionEnds(architecture, edge, 'visual');
+  if (!ends) { return ''; }
+  const [path, labelX, labelY] = connectionPath(edge, ends.source.x, ends.source.y, ends.target.x, ends.target.y, ends.sides);
   const colour = escape(edge.stroke ?? '#7565bd'); const dash = connectionDash(edge);
   return `<g><defs><marker id="connection-arrow-${index}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="${colour}"/></marker></defs><path d="${path}" stroke="${colour}" stroke-width="${edge.width ?? 1.5}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round" fill="none" ${edge.startArrow ? `marker-start="url(#connection-arrow-${index})"` : ''} ${edge.endArrow === false ? '' : `marker-end="url(#connection-arrow-${index})"`}/>${edge.label ? `<text x="${labelX}" y="${labelY + (edge.labelPosition === 'above' ? -18 : edge.labelPosition === 'below' ? 18 : 0)}" text-anchor="middle" dominant-baseline="middle" font-size="${edge.labelFontSize ?? 11}" fill="${escape(edge.labelColor ?? '#203049')}">${escape(edge.label)}</text>` : ''}</g>`;
  }).join('');

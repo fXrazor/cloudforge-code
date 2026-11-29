@@ -9,6 +9,27 @@ const aliases: Record<string, string> = {
 	azurerm_public_ip_address: 'azurerm_public_ip',
 	aws_vpc_security_group: 'aws_security_group',
 };
+/**
+ * Arguments whose name does not say what they point at: IAM attachments name a role by `role` and a
+ * policy by `policy_arn`; resource policies name their bucket, queue or key. [type, attribute].
+ */
+const known: Readonly<Record<string, Readonly<Record<string, readonly [string, string]>>>> = {
+	aws_iam_role_policy_attachment: { role: ['aws_iam_role', 'name'], policy_arn: ['aws_iam_policy', 'arn'] },
+	aws_iam_user_policy_attachment: { user: ['aws_iam_user', 'name'], policy_arn: ['aws_iam_policy', 'arn'] },
+	aws_iam_group_policy_attachment: { group: ['aws_iam_group', 'name'], policy_arn: ['aws_iam_policy', 'arn'] },
+	aws_iam_role_policy: { role: ['aws_iam_role', 'name'] },
+	aws_iam_user_policy: { user: ['aws_iam_user', 'name'] },
+	aws_iam_group_policy: { group: ['aws_iam_group', 'name'] },
+	aws_iam_instance_profile: { role: ['aws_iam_role', 'name'] },
+	aws_s3_bucket_policy: { bucket: ['aws_s3_bucket', 'id'] },
+	aws_sqs_queue_policy: { queue_url: ['aws_sqs_queue', 'url'] },
+	aws_sns_topic_policy: { arn: ['aws_sns_topic', 'arn'] },
+	aws_kms_key_policy: { key_id: ['aws_kms_key', 'id'] },
+	aws_ecr_repository_policy: { repository: ['aws_ecr_repository', 'name'] },
+	aws_secretsmanager_secret_policy: { secret_arn: ['aws_secretsmanager_secret', 'arn'] },
+	aws_lambda_permission: { function_name: ['aws_lambda_function', 'function_name'] },
+};
+
 /** Stems that name an identity or tenant value rather than a resource on the board. */
 const ignored = new Set(['tenant', 'subscription', 'client', 'object', 'principal', 'application', 'user', 'account', 'owner', 'parent', 'resource']);
 
@@ -19,12 +40,15 @@ const ignored = new Set(['tenant', 'subscription', 'client', 'object', 'principa
  */
 export function withInferredReferenceTypes(resourceType: string, definition: AttrDef | undefined): AttrDef | undefined {
 	if (!definition || definition.refTypes?.length || definition.sensitive) { return definition; }
+	const listed = known[resourceType]?.[definition.name];
+	if (listed && definition.type === 'string') { return { ...definition, refTypes: [listed[0]], refAttr: listed[1], refInferred: true }; }
 	const prefix = resourceType.slice(0, resourceType.indexOf('_'));
 	// AzureRM also points at a parent by its name (`resource_group_name`, `virtual_network_name`).
 	const match = /^([a-z][a-z0-9_]*?)_(ids?|name)$/.exec(definition.name);
 	if (!prefix || !match || ignored.has(match[1])) { return definition; }
 	const byName = match[2] === 'name';
 	if (byName ? prefix !== 'azurerm' || definition.type !== 'string' : match[2] === 'id' ? definition.type !== 'string' : definition.type !== 'list') { return definition; }
-	const type = prefix + '_' + match[1];
+	// `source_application_security_group_ids`, `destination_...`, `remote_virtual_network_id`: the role is not part of the type.
+	const type = prefix + '_' + match[1].replace(/^(?:source|destination|remote)_/, '');
 	return { ...definition, refTypes: [aliases[type] ?? type], ...(byName ? { refAttr: 'name' } : {}), refInferred: true };
 }

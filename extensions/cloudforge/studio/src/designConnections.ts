@@ -6,6 +6,10 @@ import type { Architecture, DesignMode } from './model.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
 import { elementEndpoint, endpointElementId, endpointExists, endpointKey, normaliseEndpoint, type DesignEndpoint } from './connectionEndpoints.ts';
+import { floatingAnchors, type ElementBox } from './connectionGeometry.ts';
+import { isFloating } from './designEdgePresentation.ts';
+import type { DesignConnection } from './model.ts';
+import type { Position as SidePosition } from '@xyflow/react';
 
 export function connectableElements(architecture: Architecture) {
 	return [
@@ -53,4 +57,27 @@ export function connectionAnchor(architecture: Architecture, endpoint: DesignEnd
 	if (port === 'top' || port === 'bottom') { const radius = (port === 'bottom' ? 1 : -1) * item.height / 2; return { x: centre.x - radius * Math.sin(angle), y: centre.y + radius * Math.cos(angle) }; }
 	const radius = (right ? 1 : -1) * item.width / 2;
 	return { x: centre.x + radius * Math.cos(angle), y: centre.y + radius * Math.sin(angle) };
+}
+
+/** The world-space box an element occupies on the design canvas (a resource icon includes its caption). */
+export function elementBox(architecture: Architecture, id: string, mode: DesignMode): ElementBox | undefined {
+	const resource = architecture.resources.find(item => item.id === id);
+	if (resource) {
+		const origin = resource.positions[mode];
+		if (isResourceContainer(resource)) { return { ...origin, ...resourceDimensions(architecture, resource, mode) }; }
+		const size = mode === 'visual' ? resourceIconSize(resource) : 244;
+		return { x: origin.x, y: origin.y, width: size, height: mode === 'visual' ? size + 40 : 200 };
+	}
+	const item = architecture.items.find(entry => entry.id === id && entry.kind !== 'frame');
+	return item ? { ...item.positions[mode], width: item.width, height: item.height } : undefined;
+}
+
+/** Both ends of a connection, floating ones resolved against the other element as on screen. */
+export function connectionEnds(architecture: Architecture, connection: DesignConnection, mode: DesignMode): { source: { x: number; y: number }; target: { x: number; y: number }; sides?: { source: SidePosition; target: SidePosition } } | undefined {
+	if (isFloating(connection)) {
+		const a = elementBox(architecture, endpointElementId(connection.source)!, mode); const b = elementBox(architecture, endpointElementId(connection.target)!, mode);
+		if (a && b) { const f = floatingAnchors(a, b); return { source: { x: f.sourceX, y: f.sourceY }, target: { x: f.targetX, y: f.targetY }, sides: { source: f.sourcePosition, target: f.targetPosition } }; }
+	}
+	const source = connectionAnchor(architecture, connection.source, 'source', mode); const target = connectionAnchor(architecture, connection.target, 'target', mode);
+	return source && target ? { source, target } : undefined;
 }

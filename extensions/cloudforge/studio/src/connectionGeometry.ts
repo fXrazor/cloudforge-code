@@ -55,10 +55,55 @@ function roundedOrthogonalPath(rawPoints: readonly { readonly x: number; readonl
 	return `${d} L${last.x},${last.y}`;
 }
 
+export interface ElementBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export interface FloatingAnchors {
+	readonly sourceX: number; readonly sourceY: number; readonly sourcePosition: Position;
+	readonly targetX: number; readonly targetY: number; readonly targetPosition: Position;
+	/** One box sits inside the other (a container and something it holds). */
+	readonly nested: boolean;
+}
+
+const inside = (inner: ElementBox, outer: ElementBox) => inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5;
+
+/**
+ * Floating connection points, as draw.io and React Flow's floating edges do: each end leaves from the
+ * side of its element that faces the other element, instead of a fixed left/right port. A line to a
+ * container never starts in its title row, so it cannot run across the resource group or VNet name.
+ * `headerHeight` is the height of a container's title row; nested pairs connect the inner element's
+ * top to the bottom of that row.
+ */
+export function floatingAnchors(source: ElementBox, target: ElementBox, headerHeight = 44): FloatingAnchors {
+	const centre = (box: ElementBox) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+	const sourceInTarget = inside(source, target); const targetInSource = inside(target, source);
+	if (sourceInTarget || targetInSource) {
+		const inner = sourceInTarget ? source : target; const outer = sourceInTarget ? target : source;
+		const x = Math.min(Math.max(centre(inner).x, outer.x + 12), outer.x + outer.width - 12);
+		const innerPoint = { x: centre(inner).x, y: inner.y, position: Position.Top };
+		const outerPoint = { x, y: outer.y + Math.min(headerHeight, outer.height / 2), position: Position.Bottom };
+		const [s, t] = sourceInTarget ? [innerPoint, outerPoint] : [outerPoint, innerPoint];
+		return { sourceX: s.x, sourceY: s.y, sourcePosition: s.position, targetX: t.x, targetY: t.y, targetPosition: t.position, nested: true };
+	}
+	const a = centre(source); const b = centre(target);
+	const gapX = Math.max(target.x - (source.x + source.width), source.x - (target.x + target.width));
+	const gapY = Math.max(target.y - (source.y + source.height), source.y - (target.y + target.height));
+	if (gapX >= gapY) {
+		const right = b.x >= a.x;
+		return {
+			sourceX: right ? source.x + source.width : source.x, sourceY: a.y, sourcePosition: right ? Position.Right : Position.Left,
+			targetX: right ? target.x : target.x + target.width, targetY: b.y, targetPosition: right ? Position.Left : Position.Right, nested: false,
+		};
+	}
+	const down = b.y >= a.y;
+	return {
+		sourceX: a.x, sourceY: down ? source.y + source.height : source.y, sourcePosition: down ? Position.Bottom : Position.Top,
+		targetX: b.x, targetY: down ? target.y : target.y + target.height, targetPosition: down ? Position.Top : Position.Bottom, nested: false,
+	};
+}
+
 /** One geometry implementation for screen and presentation export. */
-export function connectionPath(connection: DesignConnection, sourceX: number, sourceY: number, targetX: number, targetY: number): [string, number, number, number, number] {
-	const sourcePosition = connection.source.kind === 'element' ? portPosition(connection.source.port ?? 'output') : sourceX <= targetX ? Position.Right : Position.Left;
-	const targetPosition = connection.target.kind === 'element' ? portPosition(connection.target.port ?? 'input') : sourceX <= targetX ? Position.Left : Position.Right;
+export function connectionPath(connection: DesignConnection, sourceX: number, sourceY: number, targetX: number, targetY: number, sides?: { readonly source: Position; readonly target: Position }): [string, number, number, number, number] {
+	const sourcePosition = sides?.source ?? (connection.source.kind === 'element' ? portPosition(connection.source.port ?? 'output') : sourceX <= targetX ? Position.Right : Position.Left);
+	const targetPosition = sides?.target ?? (connection.target.kind === 'element' ? portPosition(connection.target.port ?? 'input') : sourceX <= targetX ? Position.Left : Position.Right);
 	const wp = connection.waypoint;
 	if (wp && Number.isFinite(wp.x) && Number.isFinite(wp.y)) {
 		const wx = wp.x;
@@ -115,8 +160,8 @@ export function connectionPath(connection: DesignConnection, sourceX: number, so
 }
 
 /** Conservative SVG path bounds include curve control points, used by export and focus. */
-export function connectionPathBounds(connection: DesignConnection, sourceX: number, sourceY: number, targetX: number, targetY: number) {
-	const values = connectionPath(connection, sourceX, sourceY, targetX, targetY)[0].match(/[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/gi)?.map(Number) ?? [];
+export function connectionPathBounds(connection: DesignConnection, sourceX: number, sourceY: number, targetX: number, targetY: number, sides?: { readonly source: Position; readonly target: Position }) {
+	const values = connectionPath(connection, sourceX, sourceY, targetX, targetY, sides)[0].match(/[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/gi)?.map(Number) ?? [];
 	const xs = values.filter((_, index) => index % 2 === 0); const ys = values.filter((_, index) => index % 2 === 1);
 	const x = Math.min(sourceX, targetX, ...xs); const y = Math.min(sourceY, targetY, ...ys);
 	return { x, y, width: Math.max(sourceX, targetX, ...xs) - x, height: Math.max(sourceY, targetY, ...ys) - y };

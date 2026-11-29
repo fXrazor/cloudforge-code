@@ -1,0 +1,101 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+	accountMatchesBinding, aliasProviderBlock, aliasVariables, bindingForAccount, buildCloudAccountsHtml, declaredAliases, parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck,
+	type CloudAccountsPageInput,
+} from '../src/sidePanel/model.ts';
+
+const SUB = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const TENANT = '11111111-2222-3333-4444-555555555555';
+
+test('provider aliases come from the project\'s provider blocks, by cloud', () => {
+	assert.deepEqual(declaredAliases(['azurerm', 'azurerm.west', 'aws.dr', 'google-beta.beta', 'random.x', 'azurerm.west', 'azurerm.bad.name', 'aws.1x']), {
+		azure: ['west'], aws: ['dr'], google: ['beta'],
+	});
+});
+
+test('an alias reads its account from variables the service fills, with the same names', () => {
+	// The service sets TF_VAR_<alias>_subscription_id and friends; these names must match it.
+	assert.deepEqual(aliasVariables('azure', 'west').map(item => item.variable), ['west_subscription_id', 'west_tenant_id']);
+	assert.deepEqual(aliasVariables('aws', 'eu-west').map(item => item.variable), ['eu_west_aws_profile', 'eu_west_aws_region']);
+	assert.deepEqual(aliasVariables('google', 'beta').map(item => item.variable), ['beta_google_project', 'beta_google_region']);
+	const block = aliasProviderBlock('azure', 'west');
+	assert.match(block, /provider "azurerm" \{\n {2}alias {11}= "west"\n {2}features \{\}\n {2}subscription_id = var\.west_subscription_id\n {2}tenant_id {7}= var\.west_tenant_id\n\}/);
+	// The subscription has no default, so a plan never falls back to another subscription silently.
+	assert.match(block, /variable "west_subscription_id" \{\n {2}type {8}= string\n {2}description/);
+	assert.match(block, /variable "west_tenant_id" \{\n {2}type {8}= string\n {2}default {5}= null/);
+	assert.doesNotMatch(aliasProviderBlock('aws', 'dr'), /features/);
+});
+
+test('a listed account becomes the binding the service stores; links match by masked id', () => {
+	const list = parseCloudAccountList({ provider: 'azure', status: 'ok', accounts: [{ subscriptionId: SUB, tenantId: TENANT, name: 'Production', cloud: 'AzureCloud', isDefault: true }], truncated: false })!;
+	const account = list.accounts[0];
+	assert.deepEqual(bindingForAccount(account), { cloud: 'AzureCloud', tenantId: TENANT, subscriptionId: SUB, label: 'Production' });
+	assert.ok(accountMatchesBinding(account, { subscriptionId: '…eeee' }));
+	assert.ok(!accountMatchesBinding(account, { subscriptionId: '…ffff' }));
+	assert.deepEqual(bindingForAccount({ provider: 'aws', profile: 'dr-admin' }, { region: 'eu-west-2' }), { profile: 'dr-admin', region: 'eu-west-2' });
+});
+
+test('the page accepts only known messages, with valid aliases and fixed sign-in commands', () => {
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'link', provider: 'azure', index: '3', alias: 'west' }), { type: 'link', provider: 'azure', index: 3, alias: 'west' });
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'checkSignIn', provider: 'aws' }), { type: 'checkSignIn', provider: 'aws', alias: '' });
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'signIn', provider: 'google', command: 'gcloudAdc' }), { type: 'signIn', provider: 'google', command: 'gcloudAdc' });
+	assert.equal(parseCloudAccountsMessage({ type: 'signIn', provider: 'azure', command: 'rm -rf /' }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'signIn', provider: 'azure', command: 'toString' }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'link', provider: 'azure', index: 500 }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'link', provider: 'azure', index: 1, alias: 'west"; x' }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'copyBlock', provider: 'azure', alias: '' }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'storeKey', provider: 'google' }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'link', provider: 'oracle', index: 0 }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'runCommand', provider: 'azure' }), undefined);
+});
+
+test('the page shows the default and alias links masked, and explains what linking is for', () => {
+	const connections = parseCloudConnections({
+		connections: [
+			{
+				provider: 'azure', signIn: 'Azure CLI', cliFound: true, linked: true, keyStored: false, binding: { cloud: 'AzureCloud', subscriptionId: '…eeee', tenantId: '…5555', label: 'Prod' },
+				aliases: [
+					{ alias: 'west', binding: { subscriptionId: '…ffff', label: 'DR' }, variables: [{ argument: 'subscription_id', variable: 'west_subscription_id' }] },
+					{ alias: 'bad alias', binding: {} },
+				],
+			},
+			{ provider: 'aws', signIn: 'AWS CLI', cliFound: false, linked: false, keyStored: false },
+			{ provider: 'google', signIn: 'Google Cloud CLI', cliFound: true, linked: false, keyStored: false },
+		],
+	})!;
+	assert.equal(connections[0].aliases.length, 1);
+	const accounts = parseCloudAccountList({ provider: 'azure', status: 'ok', accounts: [{ subscriptionId: SUB, tenantId: TENANT, name: '<b>Prod</b>', cloud: 'AzureCloud', isDefault: true }], truncated: false })!;
+	const input: CloudAccountsPageInput = {
+		provider: 'azure', projectName: '<script>x</script>', projectOpen: true, connections, usedProviders: ['azure', 'aws'],
+		declaredAliases: { azure: ['hub'], aws: [], google: [] }, pendingAliases: { azure: [], aws: [], google: [] },
+		accounts, target: 'west', checks: { 'azure:west': parseSignInCheck({ provider: 'azure', alias: 'west', status: 'ok', detail: '', signedInAs: 'd…@contoso.com' })! }, checking: [],
+		logos: { azure: 'https://x/azure.svg', aws: 'https://x/aws.svg', awsDark: 'https://x/aws-dark.svg', google: 'https://x/google.svg' },
+	};
+	const html = buildCloudAccountsHtml(input, 'n0nce', 'vscode-resource:');
+	assert.ok(!html.includes('<script>x</script>'));
+	assert.ok(!html.includes('<b>Prod</b>'));
+	assert.ok(!html.includes(SUB) && !html.includes(TENANT), 'full IDs never reach the page');
+	assert.match(html, /img-src vscode-resource:;/);
+	// Default, the declared alias and the linked alias are all listed.
+	assert.match(html, /<code>azurerm<\/code> <span class="tag">Default<\/span>/);
+	assert.match(html, /<code>azurerm\.hub<\/code>/);
+	assert.match(html, /<code>azurerm\.west<\/code>/);
+	// A linked alias whose block is not in the files says so; the declared one does not.
+	assert.match(html, /alias = "west"<\/code> in this project yet/);
+	assert.match(html, /Signed in as d…@contoso\.com|signed in as d…@contoso\.com/i);
+	assert.match(html, /Linked to azurerm<\/span>/);
+	assert.match(html, /Link to <code>azurerm\.west<\/code>/);
+	assert.match(html, /You do not need a link to design, save or validate Terraform/);
+	assert.match(html, /AWS[\s\S]*Used here, not linked/);
+	assert.match(html, /How CloudForge keeps your credentials safe/);
+	// Without a project, the page explains and offers sign-in only.
+	const closed = buildCloudAccountsHtml({ ...input, projectOpen: false, connections: undefined, accounts: undefined }, 'n', 'c');
+	assert.match(closed, /Open a CloudForge project to link Azure accounts/);
+	assert.doesNotMatch(closed, /Accounts your sign-in can use/);
+});

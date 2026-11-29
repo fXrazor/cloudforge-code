@@ -57,7 +57,10 @@
 
         "button.background": "#2959aadd",
         "button.hoverBackground": "#2959aaAA",
-        "button.secondaryBackground": "#707280",
+        "button.secondaryBackground": "#f4f5f8",
+        "button.secondaryForeground": "#343b58",
+        "button.secondaryHoverBackground": "#dfe3ee",
+        "button.secondaryBorder": "#b4b8c8",
         "button.foreground": "#ffffff",
         "progressBar.background": "#2959aa",
 

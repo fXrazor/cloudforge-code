@@ -4,13 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { useEffect, useRef } from 'react';
-import { FileCode2, Save, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { FileCode2, FilePlus2, Save, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import type { HostDraftSaveError, HostSaveAllPreview } from './webviewBridge.ts';
+import type { ProjectFileAddition } from './projectFiles.ts';
 import { describeMerge, describeSaveFinding } from './draftSaveMerge.ts';
 
 export interface SaveAllDialogProps {
 	readonly open: boolean;
-	/** The files the canvas changed, in the order they were sent. */
+	/** The files the canvas changed, in the order they were sent (project files are listed separately). */
 	readonly fileNames: readonly string[];
 	readonly busy: boolean;
 	readonly preview: HostSaveAllPreview | null;
@@ -20,14 +21,20 @@ export interface SaveAllDialogProps {
 	readonly onReviewFile: (fileName: string) => void;
 	readonly onApply: () => void;
 	readonly onClose: () => void;
+	/** Project files (versions, providers, variables, outputs) the architecture is missing. */
+	readonly projectFiles?: readonly ProjectFileAddition[];
+	readonly includeProjectFiles?: boolean;
+	readonly onToggleProjectFiles?: (include: boolean) => void;
 }
+
+const blockLabel = (key: string) => key === 'terraform' ? 'terraform block' : key.replace('.', ' ');
 
 /**
  * Saves every Terraform file the canvas changed in one step. Rust merges each file into the file
  * on disk (focused, three-way) and holds the results under one preview token; Apply writes them
  * all, or none if the source changed meanwhile.
  */
-export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefreshPreview, onReviewFile, onApply, onClose }: SaveAllDialogProps) {
+export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefreshPreview, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
 
@@ -58,6 +65,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 	}
 
 	const changed = preview?.files.filter(file => file.changed) ?? [];
+	const canvasFileCount = fileNames.length;
 	const findings = preview?.files.reduce((count, file) => count + file.findings.length, 0) ?? 0;
 
 	return (
@@ -86,13 +94,30 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 			<header className="draft-save-header">
 				<div>
 					<h2 id="save-all-title">Save canvas changes</h2>
-					<p>{fileNames.length} Terraform file{fileNames.length === 1 ? '' : 's'} changed on the canvas. Each is merged into the file on disk; comments and fields the canvas does not show are kept.</p>
+					<p>{canvasFileCount ? `${canvasFileCount} Terraform file${canvasFileCount === 1 ? '' : 's'} changed on the canvas. ` : ''}Each file is merged into the file on disk; comments and fields the canvas does not show are kept.</p>
 				</div>
 				<button type="button" className="quiet-button" aria-label="Close save preview" onClick={onClose}>
 					<X size={16} />
 				</button>
 			</header>
 			<div className="draft-save-body">
+				{projectFiles.length > 0 && onToggleProjectFiles && (
+					<section className="save-project-files" aria-label="Missing project files">
+						<label>
+							<input type="checkbox" checked={includeProjectFiles} disabled={busy} onChange={event => onToggleProjectFiles(event.currentTarget.checked)} />
+							<span><strong>Add missing project files</strong> The architecture has no {projectFiles.map(file => file.fileName).join(', ')} yet. These are the standard root module files, so Terraform can init and plan it on its own.</span>
+						</label>
+						<ul>
+							{projectFiles.map(file => (
+								<li key={file.fileName}>
+									<FilePlus2 size={13} />
+									<strong>{file.fileName}</strong>
+									<span>{file.purpose} · {file.exists ? 'adds to the existing file' : 'new file'} · {file.blocks.map(blockLabel).join(', ')}</span>
+								</li>
+							))}
+						</ul>
+					</section>
+				)}
 				{error && (
 					<div className="draft-save-alert is-error" role="alert">
 						<TriangleAlert size={15} />
@@ -117,7 +142,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 										<FileCode2 size={14} />
 										<strong>{file.fileName}</strong>
 										<span>{!file.changed ? 'no change' : file.created ? 'new file' : `+${file.addedLines} / -${file.removedLines} lines`}</span>
-										<button type="button" className="quiet-button" disabled={busy} onClick={() => onReviewFile(file.fileName)}>Review</button>
+										{fileNames.includes(file.fileName) && <button type="button" className="quiet-button" disabled={busy} onClick={() => onReviewFile(file.fileName)}>Review</button>}
 									</div>
 									{file.merge && file.changed && (
 										<ul className="draft-save-merge">

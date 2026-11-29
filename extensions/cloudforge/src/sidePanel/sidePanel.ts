@@ -10,13 +10,14 @@
 
 import { randomBytes } from 'node:crypto';
 import {
-	commands, EventEmitter, l10n, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, ViewColumn, window, workspace,
+	commands, env, EventEmitter, l10n, ProgressLocation, QuickPickItemKind, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, Uri, ViewColumn, window, workspace,
 	type Disposable, type Event, type ExtensionContext, type TreeDataProvider, type WebviewPanel,
 } from 'vscode';
 import {
-	buildStatusHtml, CLOUD_PROVIDERS, describeConnection, describeSignInCheck, describeState, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
-	providerLabel, providersInUse, signInLabel, stateDrift,
-	type CloudConnection, type CloudProvider, type SignInCheck, type StateSummary,
+	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck, describeState,
+	parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
+	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
+	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type SignInCheck, type StateSummary,
 } from './model';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
@@ -46,6 +47,9 @@ export interface SidePanelHost {
 	projectWorkspaceId(): string | undefined;
 	readonly onDidChangeProject: Event<void>;
 	openNodeSource(graph: SidePanelGraph, nodeId: string): Promise<unknown>;
+	/** The cloud service icon for a Terraform resource type, when its catalogue has loaded. */
+	resourceIcon?(resourceType: string): Uri | undefined;
+	readonly onDidChangeResourceIcons?: Event<void>;
 }
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -70,7 +74,10 @@ class SidePanelData implements Disposable {
 	connections: CloudConnection[] | undefined;
 	/** The last sign-in check per provider, kept for this window and this project only. */
 	readonly signInChecks: Partial<Record<CloudProvider, SignInCheck>> = {};
-	readonly checking = new Set<CloudProvider>();
+	/** The last sign-in check per provider alias link, keyed `provider:alias`. */
+	readonly aliasChecks: Record<string, SignInCheck> = {};
+	/** Checks running now, keyed `provider` or `provider:alias`. */
+	readonly checking = new Set<string>();
 	private loading: Promise<void> | undefined;
 	private again = false;
 	private loadedWorkspaceId: string | undefined;
@@ -96,32 +103,39 @@ class SidePanelData implements Disposable {
 		return this.loading;
 	}
 
-	/** `changed` is the provider whose link or key was just changed: its last check no longer applies. */
-	setConnections(value: unknown, changed?: CloudProvider): void {
+	/** `changed` is the provider (and alias) whose link or key was just changed: its last check no longer applies. */
+	setConnections(value: unknown, changed?: CloudProvider, alias?: string): void {
 		this.connections = parseCloudConnections(value) ?? this.connections;
-		if (changed) {
+		if (changed && alias) {
+			delete this.aliasChecks[`${changed}:${alias}`];
+		} else if (changed) {
 			delete this.signInChecks[changed];
 		}
 		this.changeEmitter.fire();
 	}
 
-	/** Asks the service to run the provider CLI's read-only identity command and compare it with the link. */
-	async checkSignIn(provider: CloudProvider): Promise<{ readonly ok: true; readonly check: SignInCheck } | { readonly ok: false; readonly error: string }> {
+	/** Asks the service to run the provider CLI's read-only identity command and compare it with the link (or an alias's link). */
+	async checkSignIn(provider: CloudProvider, alias = ''): Promise<{ readonly ok: true; readonly check: SignInCheck } | { readonly ok: false; readonly error: string }> {
 		const workspaceId = this.workspaceId();
 		if (!workspaceId) {
 			return { ok: false, error: 'INVALID_STATE' };
 		}
-		this.checking.add(provider);
+		const key = alias ? `${provider}:${alias}` : provider;
+		this.checking.add(key);
 		this.changeEmitter.fire();
 		try {
-			const result = await this.host.callService<unknown>('checkCloudSignIn', { workspaceId, provider });
+			const result = await this.host.callService<unknown>('checkCloudSignIn', { workspaceId, provider, ...(alias ? { alias } : {}) });
 			const check = result.ok ? parseSignInCheck(result.value) : undefined;
 			if (check && this.workspaceId() === workspaceId) {
-				this.signInChecks[provider] = check;
+				if (alias) {
+					this.aliasChecks[key] = check;
+				} else {
+					this.signInChecks[provider] = check;
+				}
 			}
 			return check ? { ok: true, check } : { ok: false, error: result.ok ? 'UNREADABLE' : result.error.code };
 		} finally {
-			this.checking.delete(provider);
+			this.checking.delete(key);
 			this.changeEmitter.fire();
 		}
 	}
@@ -133,6 +147,9 @@ class SidePanelData implements Disposable {
 			this.loadedWorkspaceId = workspaceId;
 			for (const provider of CLOUD_PROVIDERS) {
 				delete this.signInChecks[provider];
+			}
+			for (const key of Object.keys(this.aliasChecks)) {
+				delete this.aliasChecks[key];
 			}
 		}
 		this.state = undefined;
@@ -175,16 +192,22 @@ interface PanelNode {
 	readonly children?: () => PanelNode[];
 }
 
-function leaf(id: string, label: string, options: { description?: string; icon?: string; color?: string; tooltip?: string; command?: TreeItem['command']; contextValue?: string } = {}): PanelNode {
+function leaf(id: string, label: string, options: { description?: string; icon?: string; iconUri?: Uri | { readonly light: Uri; readonly dark: Uri }; color?: string; tooltip?: string; command?: TreeItem['command']; contextValue?: string; children?: () => PanelNode[] } = {}): PanelNode {
 	const item = new TreeItem(label, TreeItemCollapsibleState.None);
 	item.id = id;
 	item.description = options.description;
 	item.tooltip = options.tooltip ?? (options.description ? `${label} · ${options.description}` : label);
-	if (options.icon) {
+	if (options.iconUri) {
+		item.iconPath = options.iconUri;
+	} else if (options.icon) {
 		item.iconPath = new ThemeIcon(options.icon, options.color ? new ThemeColor(options.color) : undefined);
 	}
 	item.command = options.command;
 	item.contextValue = options.contextValue;
+	if (options.children) {
+		item.collapsibleState = TreeItemCollapsibleState.Expanded;
+		return { id, item, children: options.children };
+	}
 	return { id, item };
 }
 
@@ -207,6 +230,11 @@ class PanelTree implements TreeDataProvider<PanelNode>, Disposable {
 		this.subscription = data.onDidChange(() => this.changeEmitter.fire(undefined));
 	}
 
+	/** Redraws the rows without reloading anything (for example once resource icons have loaded). */
+	redraw(): void {
+		this.changeEmitter.fire(undefined);
+	}
+
 	getTreeItem(node: PanelNode): TreeItem {
 		return node.item;
 	}
@@ -221,7 +249,6 @@ class PanelTree implements TreeDataProvider<PanelNode>, Disposable {
 	}
 }
 
-const connectionIcon = (provider: CloudProvider) => provider === 'azure' ? 'azure' : 'cloud';
 
 /** Commands a person can run in a terminal to sign in; they are typed but never run for them. */
 function signInCommand(connection: CloudConnection | undefined, check: SignInCheck): string | undefined {
@@ -242,6 +269,21 @@ function signInCommand(connection: CloudConnection | undefined, check: SignInChe
 export function activateSidePanel(context: ExtensionContext, host: SidePanelHost): void {
 	const data = new SidePanelData(host);
 	let statusPanel: WebviewPanel | undefined;
+	let accountsPanel: WebviewPanel | undefined;
+	// Provider marks (Devicon, MIT; see studio/NOTICES.md). AWS has a white wordmark for dark themes.
+	const logoRoot = Uri.joinPath(context.extensionUri, 'resources', 'cloud');
+	const logoFile = (file: string) => Uri.joinPath(logoRoot, file);
+	const providerLogo = (provider: CloudProvider) => provider === 'aws'
+		? { light: logoFile('aws.svg'), dark: logoFile('aws-dark.svg') }
+		: { light: logoFile(provider + '.svg'), dark: logoFile(provider + '.svg') };
+	/** What the Cloud Accounts page shows: kept while the window is open. */
+	const accounts = {
+		provider: 'azure' as CloudProvider,
+		target: '',
+		lists: {} as Partial<Record<CloudProvider, CloudAccountList | 'loading'>>,
+		declared: undefined as Record<CloudProvider, string[]> | undefined,
+		pending: { azure: [], aws: [], google: [] } as Record<CloudProvider, string[]>,
+	};
 
 	const statusRoots = (): PanelNode[] => {
 		const graph = host.getGraph();
@@ -281,9 +323,11 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			const check = connection.linked ? data.signInChecks[connection.provider] : undefined;
 			nodes.push(leaf(`status.connection.${connection.provider}`, providerLabel(connection.provider), {
 				description: check ? `${describeConnection(connection)} · ${signInLabel(check.status)}` : describeConnection(connection),
-				icon: connection.linked ? (check && check.status !== 'ok' ? 'warning' : 'plug') : 'debug-disconnect',
-				color: !connection.linked || (check && check.status !== 'ok') ? 'problemsWarningIcon.foreground' : undefined,
-				command: { command: connection.linked ? 'cloudforge.connections.focus' : 'cloudforge.linkCloudConnection', title: l10n.t('Link'), arguments: connection.linked ? [] : [connection.provider] },
+				iconUri: providerLogo(connection.provider),
+				tooltip: connection.linked
+					? l10n.t('{0} is linked to this project. Plans can run against it after a sign-in check.', providerLabel(connection.provider))
+					: l10n.t('This architecture uses {0}. Link an account so plans can run against it.', providerLabel(connection.provider)),
+				command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [connection.provider] },
 			}));
 		}
 		return nodes;
@@ -329,6 +373,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				return leaf(`state.resource.${resource.address}`, resource.address, {
 					description: resource.instances === 1 ? resource.provider : `${resource.instances} instances · ${resource.provider}`,
 					icon: resource.mode === 'data' ? 'symbol-interface' : 'symbol-class',
+					iconUri: host.resourceIcon?.(resource.type),
 					command: node ? { command: 'cloudforge.revealStateResource', title: l10n.t('Open Source'), arguments: [node.id] } : undefined,
 				});
 			}), { description: String(local.resources.length) + (local.truncated ? '+' : '') }),
@@ -353,16 +398,30 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			return [leaf('connections.loading', l10n.t('Loading…'), { icon: 'loading~spin' })];
 		}
 		const used = providersInUse(host.getGraph()?.nodes.map(node => node.resourceType) ?? []);
-		return data.connections.map(connection => {
+		const purpose = leaf('connections.purpose', l10n.t('Link accounts to plan against your cloud'), {
+			icon: 'info',
+			tooltip: l10n.t('Linking tells CloudForge which subscription, profile or project this project deploys to, so a plan can run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. You do not need a link to design, save or validate Terraform.'),
+			command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts') },
+		});
+		return [purpose, ...data.connections.map(connection => {
 			const check = connection.linked ? data.signInChecks[connection.provider] : undefined;
 			const checking = data.checking.has(connection.provider);
-			const unwell = (!connection.linked && used.includes(connection.provider)) || (check && check.status !== 'ok');
+			const state = checking ? l10n.t('checking sign-in…') : check ? signInLabel(check.status) : !connection.linked && used.includes(connection.provider) ? l10n.t('used here') : '';
+			const aliasRows = () => connection.aliases.map(link => {
+				const key = `${connection.provider}:${link.alias}`;
+				const aliasCheck = data.aliasChecks[key];
+				return leaf(`connections.${key}`, `${TERRAFORM_PROVIDER[connection.provider]}.${link.alias}`, {
+					description: [describeConnection({ ...connection, linked: true, keyStored: false, binding: link.binding }), data.checking.has(key) ? l10n.t('checking sign-in…') : aliasCheck ? signInLabel(aliasCheck.status) : ''].filter(Boolean).join(' · '),
+					icon: data.checking.has(key) ? 'loading~spin' : aliasCheck ? (aliasCheck.status === 'ok' ? 'pass' : 'warning') : 'symbol-reference',
+					color: aliasCheck && aliasCheck.status !== 'ok' ? 'problemsWarningIcon.foreground' : aliasCheck ? 'testing.iconPassed' : undefined,
+					tooltip: l10n.t('Provider alias {0}.{1}: its provider block reads its account from variables CloudForge fills when it runs a plan.', TERRAFORM_PROVIDER[connection.provider], link.alias),
+					command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [connection.provider] },
+				});
+			});
 			return leaf(`connections.${connection.provider}`, providerLabel(connection.provider), {
-				description: checking
-					? `${describeConnection(connection)} · ${l10n.t('checking sign-in…')}`
-					: check ? `${describeConnection(connection)} · ${signInLabel(check.status)}` : describeConnection(connection),
-				icon: checking ? 'loading~spin' : check ? (check.status === 'ok' ? 'pass' : 'warning') : connectionIcon(connection.provider),
-				color: unwell ? 'problemsWarningIcon.foreground' : check?.status === 'ok' ? 'testing.iconPassed' : undefined,
+				description: [describeConnection(connection), state].filter(Boolean).join(' · '),
+				iconUri: providerLogo(connection.provider),
+				children: connection.aliases.length ? aliasRows : undefined,
 				tooltip: [
 					l10n.t('Sign-in: {0}{1}', connection.signIn, connection.cliFound ? '' : l10n.t(' (not found in its standard install location)')),
 					connection.linked ? describeConnection(connection) : l10n.t('Not linked to this project'),
@@ -370,9 +429,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 					check ? `${describeSignInCheck(check)}${check.status === 'ok' ? '' : `\n${check.detail}`}` : connection.linked ? l10n.t('Use Check Cloud Sign-In to compare your CLI sign-in with this link.') : '',
 				].filter(Boolean).join('\n'),
 				contextValue: `cloudforge.connection.${connection.provider}.${connection.linked ? 'linked' : 'unlinked'}${connection.keyStored ? '.key' : ''}`,
-				command: connection.linked ? undefined : { command: 'cloudforge.linkCloudConnection', title: l10n.t('Link'), arguments: [connection.provider] },
+				command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [connection.provider] },
 			});
-		});
+		})];
 	};
 
 	const statusTree = new PanelTree(data, statusRoots);
@@ -397,7 +456,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			stateError: data.stateError,
 			connections: data.connections,
 			signInChecks: data.signInChecks,
-			checking: [...data.checking],
+			checking: CLOUD_PROVIDERS.filter(provider => data.checking.has(provider)),
 		}, randomBytes(16).toString('base64'), statusPanel.webview.cspSource);
 	};
 
@@ -423,37 +482,90 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			},
 		}).then(value => value?.trim());
 
-	const linkConnection = async (value?: unknown) => {
+	/**
+	 * Offers what the signed-in CLI can use (Azure subscriptions, AWS profiles, Google projects) as a
+	 * pick list. Returns the account, 'manual' to type the details, or undefined when cancelled.
+	 */
+	const pickAccount = async (workspaceId: string, provider: CloudProvider, title: string, current: Readonly<Record<string, string>>): Promise<CloudAccount | 'manual' | undefined> => {
+		const listed = await window.withProgress(
+			{ location: ProgressLocation.Window, title: l10n.t('Asking {0} for your accounts…', providerLabel(provider)) },
+			() => host.callService<unknown>('listCloudAccounts', { workspaceId, provider }));
+		const list = listed.ok ? parseCloudAccountList(listed.value) : undefined;
+		if (!list || list.accounts.length === 0) {
+			const tool = data.connections?.find(item => item.provider === provider)?.signIn ?? providerLabel(provider);
+			const reason = !list || list.status === 'failed' || list.status === 'timedOut'
+				? l10n.t('{0} could not list your accounts, so enter the details by hand.', tool)
+				: list.status === 'cliMissing'
+					? l10n.t('{0} is not installed, so enter the details by hand.', tool)
+					: l10n.t('{0} has no signed-in accounts to pick from. Sign in with it to pick next time, or enter the details by hand.', tool);
+			void window.showInformationMessage(reason);
+			return 'manual';
+		}
+		type Row = { label: string; description?: string; kind?: QuickPickItemKind; account?: CloudAccount; manual?: boolean };
+		const rows: Row[] = [
+			...cloudAccountPickItems(list, current),
+			{ label: '', kind: QuickPickItemKind.Separator },
+			{ label: l10n.t('$(edit) Enter details manually…'), manual: true },
+		];
+		const picked = await window.showQuickPick(rows, {
+			title,
+			placeHolder: provider === 'azure' ? l10n.t('Pick the subscription this project deploys to') : provider === 'aws' ? l10n.t('Pick the AWS CLI profile') : l10n.t('Pick the Google Cloud project'),
+			matchOnDescription: true,
+			ignoreFocusOut: true,
+		});
+		return !picked ? undefined : picked.manual ? 'manual' : picked.account;
+	};
+
+	/** Links an account to the project's default configuration, or with `alias` to that provider alias (`azurerm.west`). */
+	const linkConnection = async (value?: unknown, alias = '') => {
 		const workspaceId = data.workspaceId();
 		if (!workspaceId) {
 			void window.showInformationMessage(l10n.t('Open a CloudForge project before linking a cloud account.'));
 			return;
 		}
 		const provider = await pickProvider(value);
-		if (!provider) {
+		if (!provider || (alias && !PROVIDER_ALIAS.test(alias))) {
 			return;
 		}
-		const existing = data.connections?.find(connection => connection.provider === provider)?.binding ?? {};
-		const title = l10n.t('Link {0} to this project', providerLabel(provider));
+		const row = data.connections?.find(connection => connection.provider === provider);
+		const existing = (alias ? row?.aliases.find(link => link.alias === alias)?.binding : row?.binding) ?? {};
+		const title = alias
+			? l10n.t('Link {0} to {1}.{2}', providerLabel(provider), TERRAFORM_PROVIDER[provider], alias)
+			: l10n.t('Link {0} to this project', providerLabel(provider));
 		let binding: Record<string, string> | undefined;
+		const account = await pickAccount(workspaceId, provider, title, existing);
+		if (!account) {
+			return;
+		}
+		const picked = account === 'manual' ? undefined : account;
 		if (provider === 'azure') {
-			const cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
-			const tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
-			const subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+			let cloud: string | undefined;
+			let tenantId: string | undefined;
+			let subscriptionId: string | undefined;
+			if (picked?.provider === 'azure') {
+				({ cloud, tenantId, subscriptionId } = picked);
+			} else {
+				cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
+				tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+			}
 			if (!cloud || !tenantId || !subscriptionId) {
 				return;
 			}
-			const clientId = await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+			// An alias reads its account through provider block variables; a stored key never reaches it.
+			const clientId = alias ? '' : await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
 			if (clientId === undefined) {
 				return;
 			}
-			const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label, optional: true });
+			const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label ?? (picked?.provider === 'azure' ? picked.name.slice(0, 128) : undefined), optional: true });
 			if (label === undefined) {
 				return;
 			}
 			binding = { cloud, tenantId, subscriptionId, ...(clientId ? { clientId } : {}), ...(label ? { label } : {}) };
 		} else if (provider === 'aws') {
-			const profile = await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
+			const profile = picked?.provider === 'aws'
+				? picked.profile
+				: await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
 			const region = profile && await ask(title, l10n.t('Default region (optional, for example eu-west-2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) });
 			if (!profile || region === undefined) {
 				return;
@@ -464,7 +576,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			}
 			binding = { profile, ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		} else {
-			const projectId = await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
+			const projectId = picked?.provider === 'google'
+				? picked.projectId
+				: await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
 			const configuration = projectId && await ask(title, l10n.t('gcloud configuration (optional)'), { value: existing.configuration, optional: true, validate: name => /^[A-Za-z0-9_-]{1,64}$/.test(name) });
 			const region = configuration !== undefined && projectId ? await ask(title, l10n.t('Default region (optional, for example europe-west2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) }) : undefined;
 			if (!projectId || configuration === undefined || region === undefined) {
@@ -476,12 +590,18 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			}
 			binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		}
-		const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider, binding });
+		const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider, binding, ...(alias ? { alias } : {}) });
 		if (!result.ok) {
 			void window.showErrorMessage(l10n.t('CloudForge could not link {0} ({1}).', providerLabel(provider), result.error.code));
 			return;
 		}
-		data.setConnections(result.value, provider);
+		data.setConnections(result.value, provider, alias);
+		accounts.pending[provider] = accounts.pending[provider].filter(name => name !== alias);
+		if (alias || accountsPanel?.visible) {
+			// The Cloud Accounts page shows the result; check the sign-in straight away (read-only).
+			void data.checkSignIn(provider, alias);
+			return;
+		}
 		const choice = await window.showInformationMessage(
 			l10n.t('{0} is linked to this project. Sign-in stays with {1}.', providerLabel(provider), data.connections?.find(item => item.provider === provider)?.signIn ?? providerLabel(provider)),
 			l10n.t('Check Sign-In'));
@@ -614,10 +734,223 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				case 'linkConnection': void linkConnection(message.provider); break;
 				case 'storeKey': void storeKey(message.provider); break;
 				case 'checkSignIn': void checkSignIn(message.provider); break;
+				case 'openCloudAccounts': void openAccounts(message.provider); break;
 			}
 		});
 		renderStatusPanel();
 		void data.refresh();
+	};
+
+	// ---- Cloud Accounts page -------------------------------------------------------------------
+
+	const renderAccounts = () => {
+		if (!accountsPanel) {
+			return;
+		}
+		const webview = accountsPanel.webview;
+		const uri = (file: string) => webview.asWebviewUri(logoFile(file)).toString();
+		const checks: Record<string, SignInCheck> = { ...data.aliasChecks };
+		for (const provider of CLOUD_PROVIDERS) {
+			const check = data.signInChecks[provider];
+			if (check) {
+				checks[provider] = check;
+			}
+		}
+		webview.html = buildCloudAccountsHtml({
+			provider: accounts.provider,
+			projectName: host.projectName(),
+			projectOpen: !!data.workspaceId(),
+			connections: data.connections,
+			usedProviders: providersInUse(host.getGraph()?.nodes.map(node => node.resourceType) ?? []),
+			declaredAliases: accounts.declared,
+			pendingAliases: accounts.pending,
+			accounts: accounts.lists[accounts.provider],
+			target: accounts.target,
+			checks,
+			checking: [...data.checking],
+			logos: { azure: uri('azure.svg'), aws: uri('aws.svg'), awsDark: uri('aws-dark.svg'), google: uri('google.svg') },
+		}, randomBytes(16).toString('base64'), webview.cspSource);
+	};
+
+	/** The provider aliases (`azurerm.west`) the open architecture's provider blocks declare. */
+	const loadDeclaredAliases = async () => {
+		const graph = host.getGraph();
+		if (!graph) {
+			accounts.declared = undefined;
+			return;
+		}
+		const result = await host.callService<unknown>('readResourceValues', { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
+		const scaffold = result.ok && typeof result.value === 'object' && result.value !== null ? (result.value as { scaffold?: { providerConfigs?: unknown } }).scaffold : undefined;
+		const configs = Array.isArray(scaffold?.providerConfigs) ? scaffold.providerConfigs.filter((item): item is string => typeof item === 'string').slice(0, 256) : undefined;
+		accounts.declared = configs ? declaredAliases(configs) : undefined;
+	};
+
+	const loadAccountList = async (provider: CloudProvider) => {
+		const workspaceId = data.workspaceId();
+		if (!workspaceId || accounts.lists[provider] === 'loading') {
+			return;
+		}
+		accounts.lists[provider] = 'loading';
+		renderAccounts();
+		const result = await host.callService<unknown>('listCloudAccounts', { workspaceId, provider });
+		accounts.lists[provider] = (result.ok ? parseCloudAccountList(result.value) : undefined) ?? { provider, status: 'failed', detail: '', accounts: [], truncated: false };
+		renderAccounts();
+	};
+
+	const typeInTerminal = (command: string) => {
+		if (!workspace.isTrusted) {
+			void window.showInformationMessage(l10n.t('Run this in a terminal: {0}', command));
+			return;
+		}
+		// Typed, not run: the person reads it and presses Enter. Sign-in stays with the CLI.
+		const terminal = window.terminals.find(item => item.name === 'CloudForge sign-in') ?? window.createTerminal({ name: 'CloudForge sign-in' });
+		terminal.show();
+		terminal.sendText(command, false);
+	};
+
+	const onAccountsMessage = async (message: CloudAccountsMessage) => {
+		const workspaceId = data.workspaceId();
+		switch (message.type) {
+			case 'refresh':
+				accounts.lists = {};
+				await Promise.all([data.refresh(), loadDeclaredAliases()]);
+				renderAccounts();
+				return;
+			case 'selectProvider':
+				accounts.provider = message.provider;
+				accounts.target = '';
+				renderAccounts();
+				return;
+			case 'loadAccounts':
+				await loadAccountList(message.provider);
+				return;
+			case 'chooseFor':
+				accounts.provider = message.provider;
+				accounts.target = message.alias;
+				renderAccounts();
+				if (accounts.lists[message.provider] === undefined) {
+					await loadAccountList(message.provider);
+				}
+				return;
+			case 'addAlias': {
+				const provider = message.provider;
+				const known = new Set([...(accounts.declared?.[provider] ?? []), ...(data.connections?.find(row => row.provider === provider)?.aliases.map(link => link.alias) ?? []), ...accounts.pending[provider]]);
+				const alias = await window.showInputBox({
+					title: l10n.t('Add a {0} provider alias', TERRAFORM_PROVIDER[provider]),
+					prompt: l10n.t('The alias name in provider "{0}" {{ alias = "…" }}, for example west or dr. Resources use it as provider = {0}.<alias>.', TERRAFORM_PROVIDER[provider]),
+					ignoreFocusOut: true,
+					validateInput: value => !PROVIDER_ALIAS.test(value.trim()) ? l10n.t('Start with a letter; use letters, digits, _ or -.') : known.has(value.trim()) ? l10n.t('That alias is already listed.') : undefined,
+				});
+				if (!alias) {
+					return;
+				}
+				accounts.pending[provider] = [...accounts.pending[provider], alias.trim()];
+				accounts.provider = provider;
+				accounts.target = alias.trim();
+				renderAccounts();
+				if (accounts.lists[provider] === undefined) {
+					await loadAccountList(provider);
+				}
+				return;
+			}
+			case 'link': {
+				const list = accounts.lists[message.provider];
+				const account = list && list !== 'loading' ? list.accounts[message.index] : undefined;
+				if (!workspaceId || !account) {
+					return;
+				}
+				const row = data.connections?.find(item => item.provider === message.provider);
+				const current = (message.alias ? row?.aliases.find(link => link.alias === message.alias)?.binding : row?.binding) ?? {};
+				const binding = bindingForAccount(account, current);
+				const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider: message.provider, binding, ...(message.alias ? { alias: message.alias } : {}) });
+				if (!result.ok) {
+					void window.showErrorMessage(l10n.t('CloudForge could not link {0} ({1}).', providerLabel(message.provider), result.error.code));
+					return;
+				}
+				accounts.pending[message.provider] = accounts.pending[message.provider].filter(name => name !== message.alias);
+				data.setConnections(result.value, message.provider, message.alias);
+				void data.checkSignIn(message.provider, message.alias);
+				return;
+			}
+			case 'linkManually':
+				await linkConnection(message.provider, accounts.provider === message.provider ? accounts.target : '');
+				return;
+			case 'unlink': {
+				if (!message.alias) {
+					await removeConnection(message.provider);
+					return;
+				}
+				const name = `${TERRAFORM_PROVIDER[message.provider]}.${message.alias}`;
+				const confirm = l10n.t('Unlink');
+				if (!workspaceId || await window.showWarningMessage(l10n.t('Unlink the account from {0}? Your CLI sign-in and your files are not changed.', name), { modal: true }, confirm) !== confirm) {
+					return;
+				}
+				const result = await host.callService<unknown>('removeCloudConnection', { workspaceId, provider: message.provider, alias: message.alias });
+				if (!result.ok) {
+					void window.showErrorMessage(l10n.t('CloudForge could not update the connection ({0}).', result.error.code));
+					return;
+				}
+				data.setConnections(result.value, message.provider, message.alias);
+				return;
+			}
+			case 'checkSignIn': {
+				const result = await data.checkSignIn(message.provider, message.alias);
+				if (!result.ok) {
+					void window.showErrorMessage(l10n.t('CloudForge could not check the {0} sign-in ({1}).', providerLabel(message.provider), result.error));
+				}
+				return;
+			}
+			case 'copyBlock':
+				await env.clipboard.writeText(aliasProviderBlock(message.provider, message.alias));
+				void window.showInformationMessage(l10n.t('Copied the provider block for {0}.{1}. Paste it into providers.tf; resources use it with provider = {0}.{1}.', TERRAFORM_PROVIDER[message.provider], message.alias));
+				return;
+			case 'signIn': {
+				let command: string = SIGN_IN_COMMANDS[message.command];
+				const profile = data.connections?.find(item => item.provider === 'aws')?.binding?.profile;
+				if (message.command === 'awsSsoLogin' && profile && /^[A-Za-z0-9_.-]{1,64}$/.test(profile)) {
+					command += ` --profile ${profile}`;
+				}
+				typeInTerminal(command);
+				return;
+			}
+			case 'installCli':
+				await env.openExternal(Uri.parse(CLI_INSTALL_URLS[message.provider]));
+				return;
+			case 'storeKey':
+				await storeKey(message.provider);
+				return;
+			case 'deleteKey':
+				await removeConnection(message.provider, true);
+				return;
+		}
+	};
+
+	const openAccounts = async (value?: unknown) => {
+		const provider = CLOUD_PROVIDERS.find(item => item === value || (typeof value === 'object' && value !== null && (value as { id?: unknown }).id === `connections.${item}`));
+		if (provider && provider !== accounts.provider) {
+			accounts.provider = provider;
+			accounts.target = '';
+		}
+		if (accountsPanel) {
+			accountsPanel.reveal();
+			renderAccounts();
+		} else {
+			accountsPanel = window.createWebviewPanel('cloudforge.cloudAccounts', l10n.t('Cloud Accounts'), ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: false, localResourceRoots: [logoRoot] });
+			accountsPanel.iconPath = new ThemeIcon('cloud');
+			accountsPanel.onDidDispose(() => { accountsPanel = undefined; });
+			accountsPanel.webview.onDidReceiveMessage(raw => {
+				const message = parseCloudAccountsMessage(raw);
+				if (message) {
+					void onAccountsMessage(message);
+				}
+			});
+			renderAccounts();
+		}
+		await loadDeclaredAliases();
+		renderAccounts();
+		if (!data.connections) {
+			void data.refresh();
+		}
 	};
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -632,11 +965,16 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		window.registerTreeDataProvider('cloudforge.state', stateTree),
 		window.registerTreeDataProvider('cloudforge.connections', connectionTree),
 		data.onDidChange(renderStatusPanel),
+		data.onDidChange(renderAccounts),
 		host.onDidChangeGraph(scheduleRefresh),
+		host.onDidChangeGraph(() => { if (accountsPanel) { void loadDeclaredAliases().then(renderAccounts); } }),
 		host.onDidChangeProject(scheduleRefresh),
+		...(host.onDidChangeResourceIcons ? [host.onDidChangeResourceIcons(() => stateTree.redraw())] : []),
 		{ dispose: () => clearTimeout(timer) },
 		{ dispose: () => statusPanel?.dispose() },
+		{ dispose: () => accountsPanel?.dispose() },
 		commands.registerCommand('cloudforge.openProjectStatus', openStatus),
+		commands.registerCommand('cloudforge.openCloudAccounts', openAccounts),
 		commands.registerCommand('cloudforge.refreshSidePanel', () => data.refresh()),
 		commands.registerCommand('cloudforge.linkCloudConnection', linkConnection),
 		commands.registerCommand('cloudforge.storeCloudKey', storeKey),

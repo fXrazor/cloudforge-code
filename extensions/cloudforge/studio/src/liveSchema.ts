@@ -15,6 +15,7 @@
 import type { AttrDef, AttrType } from './cloudlab-core/catalog/types.ts';
 import type { BlockDefinition } from './formDefinition.ts';
 import type { LiteralShape } from '../../src/canvas/literalSchema.ts';
+import { attributeBlockShape, writesAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 
 export type HostSchemaKind = 'resource' | 'dataSource';
 export type HostFieldAccess = 'required' | 'optional' | 'computedOnly';
@@ -114,8 +115,64 @@ function toAttrDef(attribute: HostFormAttribute, curated?: AttrDef): AttrDef {
 	};
 }
 
+const schemaPath = (path: string) => path.replace(/\[(?:\d*|\*)\]/g, '').split('.').filter(Boolean);
+
+function valueTypeOf(shape: LiteralShape | undefined): HostFieldValueType {
+	switch (shape?.kind) {
+		case 'string': case 'number': case 'bool': return shape.kind;
+		case 'list': case 'set': return shape.element && ['string', 'number'].includes(shape.element.kind) ? 'listString' : 'json';
+		case 'map': return shape.element?.kind === 'string' ? 'mapString' : 'json';
+		default: return 'json';
+	}
+}
+
+/**
+ * SDKv2 list/set-of-object attributes (azurerm `security_rule`, AWS `ingress`...) become
+ * repeatable blocks, so they are edited and written as `security_rule { ... }` (see
+ * attributeBlocks.ts). Curated metadata marks the members the provider requires.
+ */
+export function withAttributeBlocks(schema: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): HostFormSchema {
+	const curatedAt = (path: readonly string[]): AttrDef | undefined => {
+		let attributes = curatedAttributes; let found: AttrDef | undefined;
+		for (const name of path) { found = attributes.find(attribute => attribute.name === name); attributes = found?.children ?? []; }
+		return found;
+	};
+	const added: HostFormBlockType[] = [];
+	const promotable = (attribute: HostFormAttribute) => attribute.access !== 'computedOnly' && !!attributeBlockShape(attribute.literalShape) && writesAsBlocks(schema.typeName, schemaPath(attribute.path || attribute.name));
+	const toBlock = (attribute: HostFormAttribute): void => {
+		const element = attributeBlockShape(attribute.literalShape)!;
+		const path = attribute.path || attribute.name;
+		const curated = curatedAt(schemaPath(path));
+		const attributes: HostFormAttribute[] = [];
+		for (const [name, member] of Object.entries(element.members ?? {})) {
+			const hint = curated?.children?.find(child => child.name === name);
+			const child: HostFormAttribute = {
+				name, path: path + '.' + name, access: hint?.required ? 'required' : 'optional', valueType: valueTypeOf(member.shape),
+				description: member.description ?? '',
+				...(member.shape && !['string', 'number', 'bool'].includes(member.shape.kind) ? { literalShape: member.shape } : {}),
+				...(member.sensitive ? { sensitive: true } : {}),
+				...(hint?.options?.length ? { options: hint.options } : {}),
+			};
+			if (promotable(child)) { toBlock(child); } else { attributes.push(child); }
+		}
+		const order = (curated?.children ?? []).map(child => child.name);
+		const rank = (name: string) => { const index = order.indexOf(name); return index < 0 ? order.length : index; };
+		added.push({
+			name: attribute.name, path, description: attribute.description || curated?.description || '',
+			...(attribute.literalShape?.minItems !== undefined ? { minItems: attribute.literalShape.minItems } : {}),
+			...(attribute.literalShape?.maxItems !== undefined ? { maxItems: attribute.literalShape.maxItems } : {}),
+			attributes: attributes.map((item, index) => ({ item, index })).sort((a, b) => rank(a.item.name) - rank(b.item.name) || a.index - b.index).map(({ item }) => item),
+		});
+	};
+	const keep = (attribute: HostFormAttribute) => { if (!promotable(attribute)) { return true; } toBlock(attribute); return false; };
+	const attributes = schema.attributes.filter(keep);
+	const blocks = schema.blocks.map(block => ({ ...block, attributes: block.attributes.filter(keep) }));
+	return added.length ? { ...schema, attributes, blocks: [...blocks, ...added] } : schema;
+}
+
 /** Convert editable (non-computedOnly) live Rust `FormSchema` attributes to `AttrDef[]`. */
-export function liveSchemaAttributes(schema: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): AttrDef[] {
+export function liveSchemaAttributes(source: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): AttrDef[] {
+	const schema = withAttributeBlocks(source, curatedAttributes);
 	const curatedByName = new Map(curatedAttributes.filter(attr => attr.type !== 'block').map(attr => [attr.name, attr]));
 	const merged = new Map<string, AttrDef>();
 	for (const attr of schema.attributes) {
@@ -128,7 +185,8 @@ export function liveSchemaAttributes(schema: HostFormSchema, curatedAttributes: 
 }
 
 /** Convert live Rust `FormSchema` nested blocks to Studio `BlockDefinition[]`, preserving curated child rules. */
-export function liveSchemaBlocks(schema: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): BlockDefinition[] {
+export function liveSchemaBlocks(source: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): BlockDefinition[] {
+	const schema = withAttributeBlocks(source, curatedAttributes);
 	const definitions = new Map<string, BlockDefinition>();
 	const pathOf = (path: string) => path.replace(/\[(?:\d*|\*)\]/g, '').split('.').filter(Boolean);
 	const curatedAt = (path: string[]): AttrDef | undefined => {
@@ -147,8 +205,9 @@ export function liveSchemaBlocks(schema: HostFormSchema, curatedAttributes: read
 			.map(attr => toAttrDef(attr, curatedChildren.get(attr.name)));
 		const fields = Object.fromEntries(
 			attributes
-				.filter(attr => attr.default !== undefined)
-				.map(attr => [attr.name, typeof attr.default === 'string' ? attr.default : JSON.stringify(attr.default)])
+				.map(attr => [attr.name, attr.default ?? curatedChildren.get(attr.name)?.default] as const)
+				.filter(([, value]) => value !== undefined)
+				.map(([name, value]) => [name, typeof value === 'string' ? value : JSON.stringify(value)])
 		);
 		const max = typeof block.maxItems === 'number' && block.maxItems > 0 ? block.maxItems : Infinity;
 		definitions.set(path.join('.'), {

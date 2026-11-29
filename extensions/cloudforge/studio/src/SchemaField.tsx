@@ -10,6 +10,7 @@ import { isSensitiveProperty, type VariableDefinition } from './variables.ts';
 import { VariablePicker } from './VariablePicker.tsx';
 import { ResourceReferencePicker } from './ResourceReferencePicker.tsx';
 import { ContextPopover } from './ContextPopover.tsx';
+import { ConfiguredValue, type ConfiguredValueProps } from './ConfiguredValue.tsx';
 import { fieldLabel } from './fieldLabel.ts';
 import { resourceAddress, type InheritedReference } from './resourceHierarchy.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -29,7 +30,7 @@ export type FieldResourceReference = {
 export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, inheritance, resourceReference, list, path, impact, terraform }: {
 	name:string; value:string; definition?:AttrDef; onChange:(value:string)=>void; variables?:VariableDefinition[]; binding?:VariableBinding;
 	onBind?:(variableId?:string,path?:string[])=>void; onManageVariables?:()=>void; inheritance?:FieldInheritance; resourceReference?:FieldResourceReference; path?:string; impact?:FieldImpact;
-	terraform?: { expression: string; onConfigure?: () => void };
+	terraform?: { expression: string; onConfigure?: () => void } & Omit<ConfiguredValueProps, 'expression'>;
 	onUnset?: () => void; list?: FieldList;
 }) {
 	const id = useId(); const reference = inheritance?.reference;
@@ -66,7 +67,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 				<VariablePicker onManageVariables={onManageVariables} sensitiveField={isSensitiveProperty(name,definition?.sensitive)} name={name} variables={variables} selectedId={binding?.variableId} selectedPath={binding?.path} definition={definition} onSelect={onBind}/>
 			</div>:<span className="schema-field-type">{definition?.type??'value'}</span>}
 		</div>
-		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><strong>Configured in Terraform</strong><code>{terraform.expression}</code>{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Configure in Terraform</button>}</div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
+		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><strong>Configured in Terraform</strong><ConfiguredValue {...terraform}/><code>{terraform.expression}</code>{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}</div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
 			<span className="inheritance-label"><CornerDownRight size={13}/>Inherited from container</span>
 			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{reference.source.label||reference.source.name}</strong><span>{reference.attribute}</span></button>
 			<code>{reference.expression}</code><button className="inheritance-override" onClick={fixed}>Use own value</button>

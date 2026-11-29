@@ -15,9 +15,11 @@ import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 import { bindingKey, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
-import { hasTerraformExtras, pruneTerraformExtras, type TerraformExtraBody } from './additionalTerraform.ts';
+import { hasTerraformExtras, pruneTerraformExtras, PROVIDER_REFERENCE, type TerraformExtraBody } from './additionalTerraform.ts';
 import { variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
+import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
 
 export type FileValue =
 	| { readonly kind: 'literal'; readonly value: unknown }
@@ -84,7 +86,7 @@ function parseBlocks(value: unknown, depth: number): FileBlockValues[] {
 }
 
 /** Validates a `readResourceValues` result; anything malformed is dropped. */
-export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[] } | undefined {
+export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[]; readonly truncated?: true } | undefined {
 	if (!isRecord(value) || typeof value.sourceRevision !== 'string' || !Array.isArray(value.resources)) {
 		return undefined;
 	}
@@ -109,7 +111,9 @@ export function parseResourceValues(value: unknown): { readonly sourceRevision: 
 				...(parsedDefault ? { default: parsedDefault } : {}),
 			};
 		});
-	return { sourceRevision: value.sourceRevision, resources, variables };
+	// A service without output support sends none: the canvas then leaves outputs alone.
+	const outputs = Array.isArray(value.outputs) ? parseFileOutputs(value.outputs) : undefined;
+	return { sourceRevision: value.sourceRevision, resources, variables, ...(outputs ? { outputs } : {}), ...(value.truncated === true ? { truncated: true as const } : {}) };
 }
 
 /** `var.NAME` or `var.NAME.a.b` (plain attribute access only; indexes and functions stay Terraform expressions). */
@@ -154,6 +158,49 @@ export function variablesFromFiles(existing: readonly VariableDefinition[] | und
 		});
 	}
 	return added;
+}
+
+/**
+ * Canvas variables the files already declare take the files' description, sensitivity, default and
+ * (when it maps to a Studio type) type. A variable the previous read listed but this one does not was
+ * deleted in the files, so it leaves the baseline too. Variables only the canvas has are kept.
+ */
+export function reconcileFileVariables(existing: readonly VariableDefinition[] | undefined, variables: readonly FileVariable[], previous: readonly FileVariable[] | undefined): VariableDefinition[] | undefined {
+	if (!existing?.length) {
+		return undefined;
+	}
+	const byName = new Map(variables.map(item => [item.name, item]));
+	const removed = new Set((previous ?? []).map(item => item.name).filter(name => !byName.has(name)));
+	let changed = false;
+	const next: VariableDefinition[] = [];
+	for (const variable of existing) {
+		if (removed.has(variable.name)) {
+			changed = true;
+			continue;
+		}
+		const file = byName.get(variable.name);
+		if (!file) {
+			next.push(variable);
+			continue;
+		}
+		const updated: VariableDefinition = { ...variable, description: file.description ?? '', sensitive: file.sensitive };
+		const type = variableTypeOf(file.type);
+		if (type !== 'any' && type !== variable.type && !(type === 'object' && variable.typeConstraint)) {
+			updated.type = type;
+		}
+		if (file.default === undefined) {
+			delete updated.defaultValue;
+		} else if (file.default.kind === 'literal' && isVariableValue(file.default.value)) {
+			updated.defaultValue = file.default.value;
+		}
+		if (JSON.stringify(updated) !== JSON.stringify(variable)) {
+			changed = true;
+			next.push(updated);
+		} else {
+			next.push(variable);
+		}
+	}
+	return changed ? next : undefined;
 }
 
 /** The file value at a projection path such as `['ip_configuration', '0', 'name']`. */
@@ -215,6 +262,47 @@ function textFor(value: unknown, original: string): string | undefined {
 	return typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value);
 }
 
+/** HCL text of a file value: expression text as written, literals as JSON (valid HCL). */
+function valueText(value: FileValue | undefined): string | undefined {
+	if (value?.kind === 'expression') { return value.text.trim(); }
+	if (value?.kind === 'literal') { return typeof value.value === 'string' ? JSON.stringify(value.value) : value.value === null ? undefined : JSON.stringify(value.value); }
+	return undefined;
+}
+
+/** `[tags, site_config[0].x]` or `["tags"]` as a list of entries; undefined when it is anything else. */
+function listEntries(value: FileValue | undefined): string[] | undefined {
+	if (value?.kind === 'literal') { return Array.isArray(value.value) && value.value.every(item => typeof item === 'string') ? value.value as string[] : undefined; }
+	if (value?.kind !== 'expression') { return undefined; }
+	const match = /^\[([\s\S]*)\]$/.exec(value.text.trim());
+	if (!match) { return undefined; }
+	const entries = match[1].split(',').map(item => item.trim()).filter(Boolean);
+	return entries.every(item => /^[A-Za-z_][\w.\-\[\]"]*$/.test(item)) ? entries : undefined;
+}
+
+/**
+ * The meta-arguments a file block sets: count, for_each, depends_on (on canvas resources) and the
+ * lifecycle settings the form edits. Anything else stays in the file untouched.
+ */
+export function metaFromFile(file: Pick<FileResourceValues, 'attributes' | 'blocks'>, idByAddress: ReadonlyMap<string, string>): Resource['meta'] {
+	const meta: NonNullable<Resource['meta']> = {};
+	const count = valueText(file.attributes.count);
+	const forEach = valueText(file.attributes.for_each);
+	if (count) { meta.count = /^"\d+"$/.test(count) ? count.slice(1, -1) : count; }
+	else if (forEach) { meta.forEach = forEach; }
+	const provider = valueText(file.attributes.provider);
+	if (provider && PROVIDER_REFERENCE.test(provider)) { meta.provider = provider; }
+	const depends = listEntries(file.attributes.depends_on)?.map(address => idByAddress.get(address));
+	if (depends?.length && depends.every(Boolean)) { meta.dependsOn = depends as string[]; }
+	const lifecycle = file.blocks.find(block => block.name === 'lifecycle');
+	if (lifecycle) {
+		const flag = (name: string) => { const value = lifecycle.attributes[name]; return value?.kind === 'literal' && value.value === true; };
+		const ignore = listEntries(lifecycle.attributes.ignore_changes);
+		const settings = { ...(flag('prevent_destroy') ? { preventDestroy: true } : {}), ...(flag('create_before_destroy') ? { createBeforeDestroy: true } : {}), ...(ignore?.length ? { ignoreChanges: ignore.map(item => item.replace(/^"(.*)"$/, '$1')) } : {}) };
+		if (Object.keys(settings).length) { meta.lifecycle = settings; }
+	}
+	return Object.keys(meta).length ? meta : undefined;
+}
+
 function nodeAddress(node: HostGraphSnapshot['nodes'][number]): string | undefined {
 	if (node.kind === 'resource' && node.resourceType) {
 		return `${node.resourceType}.${node.name}`;
@@ -231,9 +319,17 @@ const regionCode = (name: string) => name.toLowerCase().replace(/\s/g, '');
  * `architecture` with each resource's name, region, settings and block values taken from the
  * files. Returns the same object when nothing changes.
  */
-export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = []): Architecture {
-	const newVariables = variablesFromFiles(architecture.variables, fileVariables);
-	const variables = [...(architecture.variables ?? []), ...newVariables];
+/**
+ * `previous` is the last read of the same architecture's files. With it, an attribute or variable
+ * that the files no longer contain is removed from the baseline (the files are the baseline), so a
+ * deletion made in a code editor reaches the canvas, forms and Code view instead of lingering.
+ */
+export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[] }, fileOutputs?: readonly FileOutput[]): Architecture {
+	const reconciled = reconcileFileVariables(architecture.variables, fileVariables, previous?.variables);
+	const outputs = fileOutputs ? reconcileFileOutputs(architecture.outputs, fileOutputs, previous?.outputs) : undefined;
+	const newVariables = variablesFromFiles(reconciled ?? architecture.variables, fileVariables);
+	const variables = [...(reconciled ?? architecture.variables ?? []), ...newVariables];
+	const previousByAddress = new Map((previous?.resources ?? []).map(item => [item.address, item]));
 	const variableIdByName = new Map(variables.map(item => [item.name, item.id]));
 	const byAddress = new Map(values.map(item => [item.address, item]));
 	const addressById = new Map<string, string>();
@@ -244,6 +340,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		}
 	}
 	const { bindings } = projectTerraform(architecture);
+	const idByAddress = new Map([...addressById].map(([id, address]) => [address, id]));
 	let changed = false;
 	const resources = architecture.resources.map(resource => {
 		const address = addressById.get(resource.id);
@@ -253,6 +350,27 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		}
 		const next: Resource = { ...resource, settings: { ...resource.settings }, blocks: structuredClone(resource.blocks) };
 		let touched = false;
+		// Attributes the files set last time and no longer set were deleted in code: forget them.
+		const before = address ? previousByAddress.get(address) : undefined;
+		if (before && resource.kind !== 'module') {
+			for (const attribute of Object.keys(before.attributes)) {
+				if (Object.hasOwn(file.attributes, attribute) || attribute === 'name' || attribute === 'location' || attribute === 'region') {
+					continue;
+				}
+				const key = (bindings.get(resource.id) ?? []).find(binding => binding.target === 'setting' && binding.path.length === 1 && binding.path[0] === attribute)?.key ?? attribute;
+				const id = bindingKey({ kind: 'setting', name: key });
+				if (next.settings[key] !== undefined) { delete next.settings[key]; touched = true; }
+				if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; touched = true; }
+				if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; touched = true; }
+				if (next.terraformExtras && Object.hasOwn(next.terraformExtras.attrs, attribute)) {
+					const attrs = { ...next.terraformExtras.attrs };
+					delete attrs[attribute];
+					next.terraformExtras = { ...next.terraformExtras, attrs };
+					if (!hasTerraformExtras(next.terraformExtras)) { delete next.terraformExtras; }
+					touched = true;
+				}
+			}
+		}
 		const literal = (path: readonly string[]) => {
 			const found = valueAt(file, path);
 			return found?.kind === 'literal' ? found.value : undefined;
@@ -377,8 +495,23 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 							}
 						}
 					}
+					// A rule list written as `security_rule = [{...}]` reads into the same blocks; the next
+					// save writes it in block syntax (see attributeBlocks.ts).
+					const literalBlocks = (name: string, value: unknown, definitions: readonly AttrDef[]): FileBlockValues[] => (attributeValueAsBlocks(value) ?? []).map(entry => {
+						const children = definitions.find(field => field.type === 'block' && field.name === name)?.children ?? [];
+						const nested = Object.entries(entry).filter(([key]) => children.some(child => child.type === 'block' && child.name === key));
+						return { name, attributes: Object.fromEntries(Object.entries(entry).filter(([key]) => !nested.some(([n]) => n === key)).map(([key, member]) => [key, { kind: 'literal', value: member } as FileValue])), blocks: nested.flatMap(([key, member]) => literalBlocks(key, member, children)) };
+					});
+					const sourceBlocks = [...source.blocks];
+					for (const definition of fields.filter(field => field.type === 'block')) {
+						const written = source.attributes[definition.name];
+						if (written?.kind === 'literal' && !source.blocks.some(block => block.name === definition.name)) {
+							sourceBlocks.push(...literalBlocks(definition.name, written.value, fields));
+							if (!blockId) { delete next.settings[definition.name]; }
+						}
+					}
 					const occurrences = new Map<string, number>();
-					for (const block of source.blocks) {
+					for (const block of sourceBlocks) {
 						const definition = fields.find(field => field.type === 'block' && field.name === block.name);
 						if (!definition) { continue; }
 						const index = occurrences.get(block.name) ?? 0; occurrences.set(block.name, index + 1);
@@ -399,14 +532,28 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 				touched ||= JSON.stringify(next) !== JSON.stringify(resource);
 			}
 		}
+		// Meta-arguments follow the attribute rule: the files set what they write, and what the
+		// previous read had but the files no longer write was deleted in code.
+		const written = metaFromFile(file, idByAddress) ?? {};
+		const earlier = before ? metaFromFile(before, idByAddress) ?? {} : {};
+		const merged: NonNullable<Resource['meta']> = { ...resource.meta };
+		for (const keys of [['count', 'forEach'], ['dependsOn'], ['lifecycle'], ['provider']] as const) {
+			if (keys.some(key => written[key] !== undefined)) { for (const key of keys) { if (written[key] !== undefined) { (merged as Record<string, unknown>)[key] = written[key]; } else { delete merged[key]; } } }
+			else if (keys.some(key => earlier[key] !== undefined)) { for (const key of keys) { delete merged[key]; } }
+		}
+		const meta = Object.keys(merged).length ? merged : undefined;
+		if (JSON.stringify(meta) !== JSON.stringify(resource.meta)) {
+			if (meta) { next.meta = meta; } else { delete next.meta; }
+			touched = true;
+		}
 		if (!touched) {
 			return resource;
 		}
 		changed = true;
 		return next;
 	});
-	if (!changed && newVariables.length === 0) {
+	if (!changed && newVariables.length === 0 && !reconciled && !outputs) {
 		return architecture;
 	}
-	return { ...architecture, resources, ...(newVariables.length ? { variables } : {}) };
+	return { ...architecture, resources: changed ? resources : architecture.resources, ...(newVariables.length || reconciled ? { variables } : {}), ...(outputs ? { outputs } : {}) };
 }

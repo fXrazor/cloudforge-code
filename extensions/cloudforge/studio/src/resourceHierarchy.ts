@@ -120,8 +120,9 @@ export function fitResourceContainers(architecture: Architecture): Architecture 
 		const y = Math.min(original.positions.visual.y,...children.map(item=>item.positions.visual.y-68));
 		const shifted = {...original,positions:{visual:{x,y},technical:{x,y}}};
 		const interim = {...current,resources:resources.map(item=>item.id===container.id?shifted:item)};
-		const visual = resourceDimensions(interim,shifted,'visual'); const technical = resourceDimensions(interim,shifted,'technical');
-		const containerSize = {width:Math.max(visual.width,technical.width),height:Math.max(visual.height,technical.height)};
+		// Design mode draws resources as icons (Technical mode is the Technical Graph, with its own layout),
+		// so containers fit their icon contents rather than 244px configuration cards.
+		const containerSize = resourceDimensions(interim,shifted,'visual');
 		if (x!==original.positions.visual.x || y!==original.positions.visual.y || containerSize.width!==original.containerSize?.width || containerSize.height!==original.containerSize?.height) { resources = resources.map(item=>item.id===container.id?{...shifted,containerSize}:item); }
 	}
 	return resources===architecture.resources?architecture:{...architecture,resources};
