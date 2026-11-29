@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Intermediate Template Library completion — Codex, 29 November 2026
+
+The desktop **main** in **Z:/CloudForge-Code** started at **b69ab91494e**. The paired service **main** in **Z:/CloudForge** started at **8b27824**. Codex is the integration owner. This desktop slice owns [the research and checklist](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md) and the AWS TerraVision diagram under **docs/cloudforge/diagrams**.
+
+The service now embeds all ten Basic and all ten Intermediate templates and A1. I1, I4, I7 and I9 passed mirror-only Terraform validation alongside the existing packages. I4 and I7 replace the corresponding experimental catalogue entries. The topology API still serves those scaffolds. Chromium using the checked-in HCL and layout with a mock Workbench host confirmed all ten graded Intermediate cards, provider filters and the full diagrams and prerequisites for each new package. Desktop implementation files did not change.
+
+Next build A2–A10 on **main**, revisit the four experimental catalogue entries as their replacements become available, and run the full Advanced and installed Workbench checklist.
+
 ## Graded Template Library checkpoint — Codex, 29 November 2026
 
 Codex integration owner. Worked directly in the desktop and service main checkouts at Dale's request. Desktop start was **6eb0c23b132**, service start **3449687**. The desktop owns the existing gallery, webview details and preview. The paired Rust revision owns catalogue packages, levels, static checking and provider metadata.

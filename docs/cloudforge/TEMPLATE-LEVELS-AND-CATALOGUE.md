@@ -164,7 +164,7 @@ A source review can establish the declared safeguards. Azure Quick Review and Ke
 
 [Terraform validate](https://developer.hashicorp.com/terraform/cli/commands/validate) · [Terraform filesystem mirrors](https://developer.hashicorp.com/terraform/cli/config/config-file#provider-installation) · [AzureRM provider registry](https://registry.terraform.io/providers/hashicorp/azurerm/latest)
 
-### Implementation checkpoint
+### Earlier implementation checkpoint
 
 All ten Basic templates (B1–B10), Intermediate I2, I3, I5, I6, I8 and I10, and Advanced A1 are implemented in the Rust service catalogue. Six earlier entries remain as experimental templates during the replacement. The wide catalogue target remains 30 graded templates.
 
@@ -174,4 +174,17 @@ The [private VM diagram](diagrams/cloudforge-private-linux-vm.dot.png) is a Terr
 
 Terraform 1.15.8 validated all 17 roots with the mirror as the sole provider source. The signed Windows provider archives selected were AzureRM 5.15.0, AWS 6.74.0, Google 6.50.0, Kubernetes 2.38.0 and Archive 2.8.1. The AWS Lambda templates declare the Archive 2.x provider range for inline source bundling. Validation used a disposable mirror seeded with signed archives and did not touch the user's CloudForge mirror. No cloud deployment or installed Workbench run was performed.
 
-Remaining catalogue work is I1, I4, I7, I9 and A2–A10. Follow the offline authoring checklist on each item, complete the all-Advanced preview sweep, then remove the superseded experimental entries and verify the full 30-entry count.
+Catalogue work remaining at that checkpoint was I1, I4, I7, I9 and A2–A10. Follow the offline authoring checklist on each item, complete the all-Advanced preview sweep, then remove the superseded experimental entries and verify the full 30-entry count.
+
+### Intermediate completion checkpoint
+
+The service embeds all ten Basic and all ten Intermediate templates, plus Advanced A1. The new packages are I1 Azure Zone-Redundant Web Application, I4 AWS Three-Tier Web Application, I7 Google Cloud Regional Web Application, and I9 Google Cloud Run with Private PostgreSQL. I4 and I7 replace the earlier AWS three-tier VPC and Google Cloud regional load balancer catalogue entries. Their older scaffolds remain accessible through the topology API. Four experimental entries remain outside the 21 graded packages.
+
+- **I1 Azure** uses WAF v2, three-zone private compute, delegated-subnet PostgreSQL with Entra-only authentication, private Key Vault and Azure Monitor diagnostics. The gateway uses a versionless secret URI for an existing PFX certificate. The source review checked v2 management ports, the gateway identity and PostgreSQL network delegation. Certificate access, effective routes and failover still need live validation. [Application Gateway network configuration](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure) · [Key Vault certificates](https://learn.microsoft.com/en-us/azure/application-gateway/key-vault-certs) · [PostgreSQL private access](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private)
+- **I4 AWS** uses two zones, HTTPS ALB, private Auto Scaling, per-zone NAT, Multi-AZ RDS, and account-scoped S3 log delivery. RDS manages the administrator credential in Secrets Manager. The app owner grants a separate database role for real workload code. [ALB access logging](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/enable-access-logging.html) · [RDS administrator credentials](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html)
+- **I7 Google Cloud** uses a dedicated proxy subnet, regional HTTPS load balancer, autoscaled private VMs, Cloud NAT and regional private Cloud SQL. The operator supplies an existing regional certificate. The Secret Manager container starts empty. [Regional external load balancer](https://docs.cloud.google.com/load-balancing/docs/https/setting-up-reg-ext-https-lb) · [Cloud SQL private IP](https://docs.cloud.google.com/sql/docs/postgres/private-ip)
+- **I9 Google Cloud** uses global HTTPS and Cloud Armor, a serverless NEG, Direct VPC egress and regional private Cloud SQL. The runtime can consume a Secret Manager version after the operator provisions the database login. Permitted internal callers can reach the default Cloud Run URL. Cloud Armor applies to load-balanced traffic. [Global serverless load balancer](https://docs.cloud.google.com/load-balancing/docs/https/setup-global-ext-https-serverless) · [Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc) · [Cloud Run ingress](https://docs.cloud.google.com/run/docs/securing/ingress)
+
+The [AWS three-tier reference diagram](diagrams/cloudforge-aws-three-tier-web-app.dot.png) shows the two zones, public load balancer, private workloads, per-zone NAT, PostgreSQL primary and standby, and operations services. The database arrows show network paths available to application code. The included sample page exercises ingress and health. [Editable diagram](diagrams/cloudforge-aws-three-tier-web-app.drawio) · [TerraVision graph](diagrams/cloudforge-aws-three-tier-web-app.tvg.json)
+
+All 21 roots passed mirror-only Terraform validation. The 130 Rust library tests and the MCP integration test passed. Chromium verified the ten Intermediate cards and all four new details diagrams using package source and a mock host. A2–A10, deployed Azure checks and installed Workbench verification remain open.
