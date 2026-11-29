@@ -18,7 +18,9 @@ Dale (29 Nov): continue, but first research reference architectures (Brainboard,
 - `cargo test -p cloudforge-service templates` on Windows;
 - the extension in the real Workbench (Phase 3 checklist: project files `template-library/PHASE3-TEST-CHECKLIST.md`).
 
-**Decided (Dale, 29 Nov 09:08):** **replace** the thin built-ins and keep **12 graded built-ins**, 4 per level, as the brief proposes. Extra templates go to `cloudforge-templates` later.
+**Decided by Dale on 29 Nov:**
+- At 09:08: replace the thin built-ins.
+- At 09:08: "build 30 built in". Ship **30 graded built-ins, 10 per level**, listed as B1–B10, I1–I10 and A1–A10 in section 3 of the brief. This replaces the 8–12 limit from Checkpoint 1. Keep the total under 2 MiB.
 
 **Rules:**
 - commit trailers name the agent;
