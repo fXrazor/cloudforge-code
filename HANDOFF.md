@@ -1,5 +1,62 @@
 # CloudForge Code OSS handoff
 
+## NEXT AGENT: Codex — Template levels and graded built-ins — handed off by Claude, 29 November 2026
+
+Dale (29 Nov): continue, but first research reference architectures (Brainboard, Microsoft Learn, the three clouds' Well-Architected frameworks and solution architects). Basic, Intermediate and Advanced must be **significantly** different in design complexity, usage and level. Dale wants **Codex** to take over from here and to **use skills** while doing it.
+
+**Your brief:** [docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md). It contains the research, the level rubric, a soft check, 12 proposed graded built-ins, the files each template must ship, the UI changes and the order of work.
+
+**Where things are:** start from branch `claude/project-thread-2dm0k0` in both fXrazor/vscode (Phase 3 UI at `b06a6ea0`; this handoff follows) and fXrazor/CloudForge (built-ins in `service/templates/builtin/*` and `service/src/templates/builtin.rs`; the blueprints in `service/src/topologies.rs`).
+
+**Skills to use:**
+- **Impeccable** (`C:/Users/dalep/.agents/skills/impeccable`) for the level meter, level chips and shelves, "Why this level", and the collapsing of large previews in `extensions/cloudforge/resources/templates/library.{js,css}`;
+- any installed Terraform, Azure, AWS or Google Cloud skills for the template content, for example Google's `google-cloud-waf-*` Well-Architected skills if present;
+- check every template against the cloud's own reference architecture linked in the brief.
+
+**Checks you can run that Claude could not:**
+- `terraform fmt -check` and `terraform validate` offline through the CloudForge mirror;
+- `cargo test -p cloudforge-service templates` on Windows;
+- the extension in the real Workbench (Phase 3 checklist: project files `template-library/PHASE3-TEST-CHECKLIST.md`).
+
+**Decided by Dale on 29 Nov:**
+- At 09:08: replace the thin built-ins.
+- At 09:08: "build 30 built in". Ship **30 graded built-ins, 10 per level**, listed as B1–B10, I1–I10 and A1–A10 in section 3 of the brief. This replaces the 8–12 limit from Checkpoint 1. Keep the total under 2 MiB.
+
+**Rules:**
+- commit trailers name the agent;
+- keep this file and the CloudForge `HANDOFF.md` updated in this same place;
+- ask Dale before merges;
+- skip long Playwright and Windows runs unless Dale asks;
+- end with a test checklist.
+
+## Template Library Phase 3, first working build — Claude — 28 November 2026
+
+Checkpoint 3 approved by Dale (28 Nov, "okay continue with next"): all six mock-up recommendations. Branch `claude/project-thread-2dm0k0`, extension only (no Rust or core changes). **What works:**
+- **Template Library editor tab** (`cloudforge.openTemplateLibrary`, also reached from Add Architecture › From a template and from the canvas's Templates entry point via `GraphHost.openTemplates`). The webview script and CSS ship in `extensions/cloudforge/resources/templates/{library.js,library.css}`; nonce-only CSP built in `src/templates/libraryHtml.ts`; every webview message is validated in `src/templates/libraryProtocol.ts`. Library page: search (`/`), sort, grid/list, provider chips incl. Kubernetes, facets from the data, shelves Featured / My Library / Downloaded / All, and a "Fits <architecture>" status per card when an architecture is open.
+- **Generated previews** from the template's Terraform (`src/templates/hclScan.ts` read-only scanner, `src/templates/preview.ts` containment + reference edges, `layout.json` `visualParent` overrides) drawn with the Studio canvas icons (`src/templates/iconCatalogue.ts`; its overrides fill the canvas catalogue gaps noted in round 3). Icons load from `media/studio/assets` in a build or `studio/assets` in a checkout.
+- **Details page**: pan/zoom diagram; tabs Overview, Architecture, Resources, Parameters, Terraform (Open in editor = an untitled document, nothing written), Compatibility (against the active architecture), Safety check, Docs, Source & licence, Costs ("later").
+- **Create wizard** (Name, Providers, Parameters, Review): fields come from `parameters.schema.json` ∩ variables (`src/templates/parameters.ts`); cloud account ids and sensitive variables are never asked for or written; values go to a `terraform.tfvars` (HCL-escaped, `${` → `$${`). Creates through Rust `createArchitecture` via `ProjectController.createArchitectureFromTemplateFiles`, which refuses an existing name. Nothing is initialised or planned automatically; the notification offers Get Ready / Check Providers.
+- **Templates side bar view** (`cloudforge.templates`, its own activity bar icon, optional): Featured, My Library, Downloaded, Sources; context actions Create Architecture, Open, Remove (local only, with a confirmation modal).
+- **Import file** (`cloudforge.templates.importFile`): replacing a package and accepting high-risk content each need an explicit second file choice in a modal.
+- Shared cache `src/templates/store.ts`; wiring in `src/templates/index.ts` (`activateTemplates`), called from `src/extension.ts`.
+
+**Verified here:** extension type check clean; 145/145 extension Node tests (14 new in `test/templateLibraryUi.test.ts`); a Chromium pass of the page against a mock host with the 12 real built-ins (no console errors, no horizontal overflow at 420/1100/1400/1700 px, no card overlaps; search, chips, the wizard's duplicate-name and CIDR errors, and the create message all behave). **Not run:** Windows/installed Workbench, the real Rust service (it does not build on Linux), Electron-main suite, core compile.
+
+**Known gaps / next build:** "Add to current architecture" shows a "next build" message (needs the import planner + focused-save batch); My Library save-as-template; canvas Insert Template and the Studio Templates tab still use the old 2 fixtures; built-in hub-spoke/AKS are still `~> 4.0` (raise to `~> 5.14` as 1.1.0 in Rust); the one-card-per-id higher-version policy waits for the remote catalogue; the list is client-side, up to 200 templates; the 3-tier VPC preview has some edge crossings; remove the old TS `TEMPLATE_LIBRARY` copies; the templates repo, signing key and online fetch still wait for Dale. Windows test checklist: project files `template-library/PHASE3-TEST-CHECKLIST.md`.
+
+## Template Library mock-up, round 3 — Claude — 28 November 2026
+
+Dale asked for a design pass with better cards and titles, and for proper icons and layouts in the previews. The mock-up (same link) now uses the Studio canvas's own icons from `extensions/cloudforge/studio/assets`, mapped through `catalogue/*.json` plus `studio/src/coreIcons.ts`. Nodes are icon-first like canvas `ResourceNode` (112×92); containers have a heading row with the icon, the name, the CIDR and "N inside". Cards have a provider badge, Mona Sans titles, a difficulty indicator, a strip of service icons, a hover lift and Quick look; the page and shelf titles were reworked too. **Icon gaps found in the canvas catalogue (fix in Phase 3 so the canvas and previews match):**
+- the GCP regional load balancer chain (`google_compute_forwarding_rule`, `_region_target_http_proxy`, `_region_url_map`, `_region_backend_service`, `_region_health_check`) all get `gcp-compute-engine.svg`; the mock-up uses `gcp-cloud-load-balancing.svg` and `gcp-cloud-monitoring.svg` instead;
+- `azurerm_public_ip` and `azurerm_subnet_network_security_group_association` still hit the placeholder in the catalogue (`coreIcons` covers them);
+- `kubernetes_*` has no icons at all; the mock-up falls back to a drawn glyph.
+
+The Impeccable design skill was not available in this session.
+
+## Template Library mock-up, round 2 (Dale's feedback) — Claude — 28 November 2026
+
+Dale (28 Nov): keep this direction; make it fill large screens; make it look like Brainboard's template library so each architecture is visible in the preview. The mock-up (https://claude.ai/artifact/FfBc9j3xYDSaHtMJ1S3Usu, copy in project files `template-library/template-library-mockup.html`) now has a full-height window, wider grids at large widths, a sidebar hidden by clicking the Templates activity icon, card previews drawn from each template's layout (provider boundary, resource groups and networks as nested containers, resources as icon nodes, Terraform references as arrows), a large zoomable and draggable diagram on the details page, and Quick look on every card. **For the real build:** the preview must be drawn from `layout.json` plus the HCL references, with the same renderer the canvas uses. Today's built-in `layout.json` files hold positions only, so Phase 3 needs container nesting and sizes in the layout (or derives them from `resource_group_name`/`vnet` references). **Later, not v1:** (1) costs: an estimate on the template's details (a "Costs" tab), coming from the same cost engine as the builder, labelled with the region, the price date and its assumptions; the builder keeps the real per-project figure; (2) community templates: a contributor guide, submission checks and review, so others can publish templates.
+
 ## Branch `claude/project-thread-ksv8z9` merged with `origin/main` for review — Claude — 28 November 2026
 
 - **Branch / owner:** `claude/project-thread-ksv8z9` (vscode) and the same branch in the Rust repo, owner Claude. Both now contain current `main`; PRs are open for Dale to merge. Nothing on `main` changed.
