@@ -47,7 +47,8 @@ import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refresh
 import { projectResourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
-import { missingProjectFiles, newResourceFile, parseScaffoldInventory, type ScaffoldInventory } from './projectFiles.ts';
+import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
+import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
 
@@ -136,6 +137,15 @@ export function Studio() {
 	// What the root module declares besides resources; unknown until the files are read for this revision.
 	const [scaffoldInventory, setScaffoldInventory] = useState<ScaffoldInventory | undefined>(undefined);
 	const [addProjectFiles, setAddProjectFiles] = useState(true);
+	// Organise files: move blocks of a large file into files by purpose (Rust previewBlockMoves).
+	const [organiseOpen, setOrganiseOpen] = useState(false);
+	const [organisePreview, setOrganisePreview] = useState<HostSaveAllPreview | null>(null);
+	const [organiseError, setOrganiseError] = useState<HostDraftSaveError | null>(null);
+	const [organiseBusy, setOrganiseBusy] = useState(false);
+	const movingRef = useRef(false);
+	const [adviceDismissed, setAdviceDismissed] = useState<Record<string, number>>(() => {
+		try { return JSON.parse(localStorage.getItem('cloudforge.organiseAdvice') ?? '{}') as Record<string, number>; } catch { return {}; }
+	});
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
@@ -450,8 +460,33 @@ export function Studio() {
 						setSaveAllError(incoming.result.error);
 					}
 					break;
+				case 'blockMovePreview':
+					setOrganiseBusy(false);
+					if (incoming.result.ok) {
+						setOrganisePreview(incoming.result.preview);
+						setOrganiseError(null);
+					} else {
+						setOrganisePreview(null);
+						setOrganiseError(incoming.result.error);
+					}
+					break;
 				case 'saveAllApplied':
 					setSaving(false);
+					if (movingRef.current) {
+						// A file move is a source change only: the refresh brings the new files; nothing
+						// on the canvas was saved, so no file adopts the canvas version.
+						movingRef.current = false;
+						setOrganiseBusy(false);
+						if (incoming.result.ok) {
+							setOrganiseOpen(false);
+							setOrganisePreview(null);
+							setOrganiseError(null);
+							setMessage('Organised files: ' + incoming.result.applied.files.map(file => file.fileName).join(', ') + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
+						} else {
+							setOrganiseError(incoming.result.error);
+						}
+						break;
+					}
 					if (incoming.result.ok) {
 						setSaveAllOpen(false);
 						setSaveAllPreview(null);
@@ -757,6 +792,39 @@ export function Studio() {
 		requestSaveAll(include);
 	}, [requestSaveAll]);
 
+	const organiseFileBlocks = useMemo(() => hostSnapshot ? organiseBlocks(architecture, hostSnapshot.nodes) : [], [architecture, hostSnapshot]);
+	const organiseAdvice = useMemo(() => splitAdvice(organiseFileBlocks), [organiseFileBlocks]);
+	const canvasDirty = hostBaseline ? history.present !== hostBaseline : false;
+	const adviceKey = hostSnapshot ? hostSnapshot.architectureId + ':' + (organiseAdvice?.fileName ?? '') : '';
+	// Dismissed advice returns once the file has grown by another ten blocks.
+	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && (adviceDismissed[adviceKey] === undefined || organiseAdvice.count >= adviceDismissed[adviceKey] + 10);
+	const dismissOrganiseAdvice = useCallback(() => {
+		if (!organiseAdvice) { return; }
+		setAdviceDismissed(current => {
+			const next = { ...current, [adviceKey]: organiseAdvice.count };
+			try { localStorage.setItem('cloudforge.organiseAdvice', JSON.stringify(next)); } catch { /* per-viewer convenience only */ }
+			return next;
+		});
+	}, [organiseAdvice, adviceKey]);
+	const openOrganise = useCallback(() => {
+		setOrganisePreview(null);
+		setOrganiseError(null);
+		setOrganiseOpen(true);
+	}, []);
+	const previewOrganise = useCallback((moves: readonly { readonly address: string; readonly toFile: string }[]) => {
+		if (!hostBridge.isHosted || !moves.length) { return; }
+		setOrganiseBusy(true);
+		setOrganisePreview(null);
+		setOrganiseError(null);
+		hostBridge.post({ type: 'requestBlockMovePreview', moves });
+	}, [hostBridge]);
+	const applyOrganise = useCallback(() => {
+		if (!hostBridge.isHosted || !organisePreview) { return; }
+		movingRef.current = true;
+		setOrganiseBusy(true);
+		hostBridge.post({ type: 'applySaveAll', previewToken: organisePreview.previewToken });
+	}, [hostBridge, organisePreview]);
+
 	/** Topbar Save: one changed file opens the single-file save, several open save-all. */
 	const openSave = useCallback(() => {
 		if (!hostBridge.isHosted) {
@@ -1038,6 +1106,7 @@ export function Studio() {
 					notice: hostNotice,
 					isDirty: hostBaseline ? history.present !== hostBaseline : history.past.length > 0,
 					missingProjectFiles: projectFileAdditions.length,
+					onOrganiseFiles: organiseFileBlocks.length > 1 ? openOrganise : undefined,
 					validating,
 					saving,
 					focusMode,
@@ -1059,6 +1128,12 @@ export function Studio() {
 					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={346} onCommit={setLibraryWidth} />} />
 				<div className="design-area">
 					<div className="canvas-shell">
+						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && (
+							<aside className="organise-advice" role="status" aria-label="Organise Terraform files">
+								<p><strong>{organiseAdvice.fileName} has {organiseAdvice.count} blocks.</strong> Terraform style guides suggest splitting a file this size by purpose, such as network.tf and compute.tf. You choose what moves; comments are kept and nothing changes in your infrastructure.</p>
+								<div><button type="button" className="primary-button" onClick={openOrganise}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
+							</aside>
+						)}
 						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
 							selectedId={selectedId} onSelect={setSelectedId} onOpenDetails={openDetails} onEdit={graphEdit}
 							onInit={instance => setFlow(instance as never)} viewports={viewport}
@@ -1126,6 +1201,7 @@ export function Studio() {
 			</div>
 			{message&&<div className="studio-action-status" role="status">{message}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
 			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} hostDiagnostics={hostFindings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
+			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={canvasDirty} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={() => requestSaveAll()} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectResourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}

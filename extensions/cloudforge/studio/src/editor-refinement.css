@@ -335,6 +335,26 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .save-project-files li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .save-project-files li svg { flex: none; align-self: center; }
 .save-project-files li span { color: var(--muted); }
+/* Organise files: advisory card and the split dialog. */
+.organise-advice { position: absolute; z-index: 6; top: 64px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); font-size: 12px; line-height: 1.45; }
+.organise-advice p { margin: 0; flex: 1; min-width: 0; }
+.organise-advice > div { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.organise-advice button { white-space: nowrap; }
+.organise-files-dialog { width: min(760px, calc(100vw - 32px)); }
+.organise-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.organise-toolbar label { display: flex; gap: 8px; align-items: center; font-size: 12px; font-weight: 600; }
+.organise-toolbar select { min-height: 30px; }
+.organise-toolbar button { display: inline-flex; gap: 6px; align-items: center; }
+.organise-summary { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.organise-groups { display: flex; flex-direction: column; gap: 12px; }
+.organise-groups h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.organise-groups h3 span { font-weight: 400; margin-left: 4px; }
+.organise-groups ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.organise-groups li { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.organise-groups li > div { display: flex; flex-direction: column; min-width: 0; font-size: 12px; }
+.organise-groups li strong, .organise-groups li code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.organise-groups li code { font-size: 11px; color: var(--muted); font-family: var(--font-code, monospace); }
+.organise-groups li select { min-height: 30px; width: 100%; }
 .save-all-file-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .save-all-file-head strong { font-family: var(--mono, monospace); }
 .save-all-file-head span { color: var(--muted); }

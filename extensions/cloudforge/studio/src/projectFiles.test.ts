@@ -64,3 +64,37 @@ test('new resources follow the architecture file layout', () => {
 	assert.equal(newResourceFile(only(['infra.tf']), vm as never), 'infra.tf');
 	assert.equal(newResourceFile(only(['a.tf', 'b.tf']), vm as never), 'main.tf');
 });
+
+test('a large file is advised and split by purpose; scope, modules and singletons stay', async () => {
+	const { organiseBlocks, proposeSplit, splitAdvice, organiseTargets } = await import('./projectFiles.ts');
+	const node = (id: string, resourceType: string | null, name: string, kind = 'resource', sourceFile = 'main.tf') => ({ id, kind, resourceType, name, label: name, hasSource: true, sourceFile });
+	const nodes = [
+		node('rg', 'azurerm_resource_group', 'rg'),
+		...Array.from({ length: 6 }, (_, i) => node('net' + i, 'azurerm_subnet', 'snet' + i)),
+		node('vnet', 'azurerm_virtual_network', 'hub'),
+		...Array.from({ length: 5 }, (_, i) => node('vm' + i, 'azurerm_linux_virtual_machine', 'vm' + i)),
+		node('kv', 'azurerm_key_vault', 'kv'),
+		node('mod', null, 'shared', 'module'),
+		node('law', 'azurerm_log_analytics_workspace', 'logs'),
+		node('cfg', 'azurerm_client_config', 'current', 'data'),
+	];
+	const blocks = organiseBlocks(sampleArchitecture(), nodes);
+	assert.equal(blocks.length, 17);
+	assert.ok(blocks.some(block => block.address === 'module.shared') && blocks.some(block => block.address === 'data.azurerm_client_config.current'));
+	const advice = splitAdvice(blocks);
+	assert.equal(advice?.fileName, 'main.tf');
+	assert.equal(advice?.count, 17);
+	const plan = proposeSplit(blocks, 'main.tf');
+	assert.equal(plan.get('azurerm_subnet.snet0'), 'network.tf');
+	assert.equal(plan.get('azurerm_virtual_network.hub'), 'network.tf');
+	assert.equal(plan.get('azurerm_linux_virtual_machine.vm0'), 'compute.tf');
+	assert.equal(plan.get('azurerm_resource_group.rg'), 'main.tf', 'scope stays in main.tf');
+	assert.equal(plan.get('module.shared'), 'main.tf', 'module calls stay in main.tf');
+	assert.equal(plan.get('azurerm_key_vault.kv'), 'main.tf', 'a single security block does not get its own file');
+	assert.equal(plan.get('azurerm_log_analytics_workspace.logs'), 'main.tf');
+	// An existing purpose file takes even a single block, under its own name.
+	const withFile = [...blocks, ...organiseBlocks(sampleArchitecture(), [node('x', 'azurerm_monitor_action_group', 'ag', 'resource', 'logging.tf')])];
+	assert.equal(proposeSplit(withFile, 'main.tf').get('azurerm_log_analytics_workspace.logs'), 'logging.tf');
+	assert.equal(splitAdvice(blocks.slice(0, 15)), undefined, 'at the threshold there is no advice');
+	assert.deepEqual(organiseTargets(blocks).slice(0, 3), ['main.tf', 'network.tf', 'compute.tf']);
+});
