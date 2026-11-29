@@ -186,6 +186,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		settings: preserved ? { ...defaultSettings, ...preserved.settings } : defaultSettings,
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
+		...(preserved?.meta ? { meta: structuredClone(preserved.meta) } : {}),
 		...(preserved?.fieldBindings ? { fieldBindings: structuredClone(preserved.fieldBindings) } : {}),
 		...(preserved?.resourceRefs ? { resourceRefs: structuredClone(preserved.resourceRefs) } : {}),
 		...(preserved?.inheritanceOverrides ? { inheritanceOverrides: [...preserved.inheritanceOverrides] } : {}),

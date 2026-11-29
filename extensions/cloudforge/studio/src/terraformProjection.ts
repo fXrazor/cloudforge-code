@@ -12,8 +12,8 @@ import { generate, nodeBlock } from './cloudlab-core/terraform.ts';
 import { blockToConfig, parseHcl, type HclBlock } from './cloudlab-core/hcl.ts';
 import { bindingKey, boundVariable, variableBindingExpression, regionAttribute, fieldAliases as aliases, type FieldTarget, listEntryExpression } from './fieldBindings.ts';
 import { inheritedReferences } from './resourceHierarchy.ts';
-import { includeAdditionalTerraform, resourceFromTerraform } from './additionalTerraform.ts';
-import type { HostFormSchema } from './liveSchema.ts';
+import { attributeSyntaxAsBlocks, includeAdditionalTerraform, resourceFromTerraform } from './additionalTerraform.ts';
+import { liveSchemaDefinitionTree, type HostFormSchema } from './liveSchema.ts';
 
 type Binding = { path: string[]; target: 'name' | 'region' | 'setting' | 'block'; key: string; blockId?: string; original: string };
 type Projected = { project: Project; bindings: Map<string, Binding[]> };
@@ -53,8 +53,34 @@ function valueFor(text: string, attr?: Pick<AttrDef, 'type'>): Value {
 	if (/^var\.[A-Za-z_][A-Za-z0-9_-]*$/.test(text)) { return { $expr: text }; }
 	if (attr?.type === 'number') { const number = Number(text); if (text.trim() && Number.isFinite(number)) { return number; } }
 	if (attr?.type === 'bool') { if (['true', 'Enabled'].includes(text)) { return true; } if (['false', 'Disabled'].includes(text)) { return false; } }
+	// A rule list kept from before its attribute became a block still writes as blocks.
+	if (attr?.type === 'block') { try { const parsed = JSON.parse(text) as Value; if (parsed && typeof parsed === 'object') { return parsed; } } catch { /* not JSON: written as text */ } }
 	if (attr?.type === 'list' || attr?.type === 'map' || attr?.type === 'json') { try { return JSON.parse(text) as Value; } catch { return attr.type === 'list' ? [text] : text; } }
 	return text;
+}
+
+/** `prevent_destroy = false` and `create_before_destroy = false` are Terraform's defaults: the form writes nothing. */
+function withoutDefaultLifecycle(block: HclBlock): HclBlock {
+	const blocks = block.blocks.flatMap(child => {
+		if (child.type !== 'lifecycle') { return [child]; }
+		const attrs = Object.fromEntries(Object.entries(child.attrs).filter(([name, value]) => !(['prevent_destroy', 'create_before_destroy'].includes(name) && value === false)));
+		return Object.keys(attrs).length || child.blocks.length ? [{ ...child, attrs }] : [];
+	});
+	return { ...block, blocks };
+}
+
+/** Resource meta-arguments in the generator's shape. `count` wins over `for_each`, as in the form. */
+function metaExtra(meta: Resource['meta']): ArchNode['extra'] {
+	const lifecycle = meta?.lifecycle;
+	return {
+		...(meta?.count?.trim() ? { count: meta.count.trim() } : meta?.forEach?.trim() ? { for_each: meta.forEach.trim() } : {}),
+		depends_on: [...meta?.dependsOn ?? []],
+		lifecycle: {
+			...(lifecycle?.preventDestroy ? { prevent_destroy: true } : {}),
+			...(lifecycle?.createBeforeDestroy ? { create_before_destroy: true } : {}),
+			...(lifecycle?.ignoreChanges?.length ? { ignore_changes: [...lifecycle.ignoreChanges] } : {}),
+		},
+	};
 }
 
 /** Compute the legacy generator's input; never keep a second editable Project store. */
@@ -82,7 +108,7 @@ export function projectTerraform(architecture: Architecture): Projected {
 		const node: ArchNode = { id: resource.id, kind: resource.kind === 'module' ? 'module' : 'resource', type: metadata.type,
 			parentId:resource.parentId,
 			name: resource.terraformName ?? identifier(resource.name), label: resource.name, x: resource.positions.visual.x, y: resource.positions.visual.y,
-			w: 112, h: 92, config: {}, optional: [], file: resourceSourceFile(resource), extra: { depends_on: [], lifecycle: {} }, outputs: [], hiddenRefs: [] };
+			w: 112, h: 92, config: {}, optional: [], file: resourceSourceFile(resource), extra: metaExtra(resource.meta), outputs: [], hiddenRefs: [] };
 		if (resource.kind === 'module') { node.moduleId = 'custom'; node.module = { source: resource.settings.Source ?? '', version: resource.settings.Version === 'Unpinned' ? '' : resource.settings.Version ?? '', inputs: {} }; }
 		else {
 			if (!def || def.attributes.some(attr => attr.name === 'name')) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
@@ -169,7 +195,7 @@ export function applyTerraformDraft(architecture: Architecture, code: string, re
 			const projected = parseHcl(terraformCode({ ...architecture, resources: architecture.resources.map(resource => resource.id === next.id ? next : resource) }, next.id)).blocks[0];
 			const normalize = (value: unknown): unknown => Array.isArray(value) ? value.map(normalize) : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key, child]) => [key, normalize(child)])) : value;
 			const semanticBlock = (value: HclBlock): unknown => ({ type: value.type, labels: value.labels, attrs: normalize(value.attrs), blocks: [...value.blocks].sort((left, right) => left.type.localeCompare(right.type)).map(semanticBlock) });
-			if (JSON.stringify(semanticBlock(projected)) !== JSON.stringify(semanticBlock(block))) { throw new Error('This Terraform cannot be preserved exactly in the resource model. The unapplied draft is retained.'); }
+			if (JSON.stringify(semanticBlock(projected)) !== JSON.stringify(semanticBlock(withoutDefaultLifecycle(attributeSyntaxAsBlocks(block, options.schema ? liveSchemaDefinitionTree(options.schema, getDef(node.type)?.attributes) : getDef(node.type)?.attributes ?? []))))) { throw new Error('This Terraform cannot be preserved exactly in the resource model. The unapplied draft is retained.'); }
 			return next;
 		}
 		const repeats = new Set<string>(); const collect = (attrs: AttrDef[]) => attrs.forEach(attr => { if (attr.repeat) { repeats.add(attr.name); } collect(attr.children ?? []); }); collect(getDef(node.type)?.attributes ?? []);

@@ -2,6 +2,7 @@ import { awsResources } from "./aws.ts";
 import { azureResources } from "./azure.ts";
 import { googleResources } from "./google.ts";
 import type { AttrDef, ModuleDef, ProviderId, ProviderInfo, ResourceDef } from "./types.ts";
+import { promoteAttributeBlocks } from "./attributeBlocks.ts";
 
 export * from "./types.ts";
 
@@ -219,7 +220,7 @@ export async function ensureTypes(types: Iterable<string | undefined>): Promise<
             const data = (await reader(`${key}.json`)) as { resources: ResourceDef[] };
             for (const def of data.resources) {
               const curated = byType.get(def.type);
-              generated.set(def.type, { ...curated, ...def, ...(curated ? { parents: curated.parents, inherit: curated.inherit, container: curated.container } : {}), generated: true });
+              generated.set(def.type, { ...curated, ...def, attributes: promoteAttributeBlocks(def.type, def.attributes, curated?.attributes), ...(curated ? { parents: curated.parents, inherit: curated.inherit, container: curated.container } : {}), generated: true });
               const form = formSchemas.get(def.type);
               if (form) formSchemas.set(def.type, { ...generated.get(def.type)!, attributes: form.attributes });
             }

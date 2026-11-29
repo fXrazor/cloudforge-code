@@ -54,7 +54,21 @@ export interface Resource {
 	blocks: ResourceBlock[];
 	/** Sparse expressions/dynamic blocks which cannot be represented by ordinary form fields. */
 	terraformExtras?: TerraformExtraBody;
+	/** Terraform meta-arguments: count, for_each, depends_on and lifecycle. */
+	meta?: ResourceMeta;
 	positions: Record<DesignMode, Position>;
+}
+
+/**
+ * Terraform meta-arguments (Brainboard's "Extra attributes"). `count` and `for_each` are HCL
+ * expression text (`2`, `var.zones`), `dependsOn` names canvas resources by id, and
+ * `ignoreChanges` lists argument paths (`tags`, `site_config[0].app_command_line`).
+ */
+export interface ResourceMeta {
+	count?: string;
+	forEach?: string;
+	dependsOn?: string[];
+	lifecycle?: { preventDestroy?: boolean; createBeforeDestroy?: boolean; ignoreChanges?: string[] };
 }
 
 export interface ResourceBlock {
@@ -146,7 +160,7 @@ export type Edit =
 	| { type: 'deleteConnection'; id: string }
 	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
-	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks'>> }
+	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
 	| { type: 'applyResourceCode'; resources: Resource[] }
 	| { type: 'add'; resource: Resource }

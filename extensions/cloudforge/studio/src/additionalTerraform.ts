@@ -11,7 +11,9 @@ import { bindingKey, fieldPath, parseMixedListHclValue, type FieldTarget } from 
 import { liveSchemaDefinitionTree, type HostFormSchema } from './liveSchema.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { isSensitiveProperty } from './variables.ts';
+import { terraformIdentifier } from './resourceHierarchy.ts';
 import { literalIssue } from '../../src/canvas/literalSchema.ts';
+import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 
 /** Only configuration the form cannot represent. Ordinary fields stay in settings/blocks. */
 export interface TerraformExtraBody {
@@ -20,6 +22,10 @@ export interface TerraformExtraBody {
 }
 const empty = (): TerraformExtraBody => ({ attrs: {}, blocks: [] });
 export const hasTerraformExtras = (body: TerraformExtraBody | undefined): boolean => !!body && (Object.keys(body.attrs).length > 0 || body.blocks.some(block => !block.resourceBlockId || hasTerraformExtras(block.body)));
+
+function containsRef(value: Value): boolean {
+	return isRef(value) || (Array.isArray(value) ? value.some(containsRef) : !!value && typeof value === 'object' && !isExpr(value) && Object.values(value).some(containsRef));
+}
 
 function containsExpression(value: Value): boolean {
 	return isExpr(value) || isRef(value) || (Array.isArray(value) ? value.some(containsExpression) : !!value && typeof value === 'object' && Object.values(value).some(containsExpression));
@@ -118,6 +124,26 @@ export function additionalTerraformItems(resource: Resource): { path: string; qu
 	return items;
 }
 
+/**
+ * `security_rule = [{...}]` for an attribute the form edits as blocks reads as those blocks
+ * (see attributeBlocks.ts). `deep` converts nested bodies too, for comparisons.
+ */
+export function attributeSyntaxAsBlocks(source: HclBlock, definitions: readonly AttrDef[], deep = true): HclBlock {
+	const blockDefinition = (name: string) => definitions.find(attribute => attribute.name === name && attribute.type === 'block');
+	const converted: HclBlock[] = [];
+	for (const [name, value] of Object.entries(source.attrs)) {
+		const entries = blockDefinition(name) && !source.blocks.some(child => child.type === name) ? attributeValueAsBlocks(value) : undefined;
+		for (const entry of entries ?? []) {
+			const children = blockDefinition(name)?.children ?? [];
+			const nested: HclBlock = { type: name, labels: [], attrs: entry as Record<string, Value>, blocks: [], order: Object.keys(entry) };
+			converted.push(children.some(child => child.type === 'block') ? attributeSyntaxAsBlocks(nested, children, true) : nested);
+		}
+	}
+	const attrs = converted.length ? Object.fromEntries(Object.entries(source.attrs).filter(([name]) => !converted.some(child => child.type === name))) : source.attrs;
+	const blocks = deep ? source.blocks.map(child => attributeSyntaxAsBlocks(child, blockDefinition(child.type)?.children ?? [], true)) : source.blocks;
+	return converted.length || deep ? { ...source, attrs, blocks: [...blocks, ...converted] } : source;
+}
+
 /** New literal fields/blocks go into forms; only expressions/unknown schema structure stay sparse. */
 export function resourceFromTerraform(resource: Resource, block: HclBlock, baseline: HclBlock, schema?: HostFormSchema, architecture?: Architecture): Resource {
 	const attributes = schema ? liveSchemaDefinitionTree(schema, getDef(block.labels[0])?.attributes) : getDef(block.labels[0])?.attributes ?? [];
@@ -127,6 +153,8 @@ export function resourceFromTerraform(resource: Resource, block: HclBlock, basel
 		const values: Record<string, string> = {};
 		const blocks: ResourceBlock[] = [];
 		const extras = empty();
+		source = attributeSyntaxAsBlocks(source, definitions, false);
+		if (!blockId) { source = takeMeta(source); }
 		for (const [name, value] of Object.entries(source.attrs)) {
 			const definition = withInferredReferenceTypes(resourceDefinition(resource).type, definitions.find(attribute => attribute.name === name && attribute.type !== 'block'));
 			const fullPath = prefix + name;
@@ -182,7 +210,33 @@ export function resourceFromTerraform(resource: Resource, block: HclBlock, basel
 		}
 		return { values, blocks, extras };
 	};
+	// Meta-arguments go to the form's Extra attributes; what it cannot hold stays as written.
+	const meta: NonNullable<Resource['meta']> = {};
+	const addressOf = (item: Resource) => item.kind === 'module' ? 'module.' + terraformIdentifier(item) : resourceDefinition(item).type + '.' + terraformIdentifier(item);
+	const takeMeta = (source: HclBlock): HclBlock => {
+		const attrs = { ...source.attrs };
+		const text = (value: Value | undefined) => { try { return value === undefined || value === null || containsRef(value) ? undefined : terraformValueText(value); } catch { return undefined; } };
+		if (attrs.count !== undefined && text(attrs.count)) { meta.count = text(attrs.count); delete attrs.count; }
+		else if (attrs.for_each !== undefined && text(attrs.for_each)) { meta.forEach = text(attrs.for_each); delete attrs.for_each; }
+		if (Array.isArray(attrs.depends_on) && architecture) {
+			const ids = attrs.depends_on.map(entry => isExpr(entry) ? architecture.resources.find(item => item.id !== resource.id && addressOf(item) === entry.$expr.trim())?.id : undefined);
+			if (ids.length && ids.every(Boolean)) { meta.dependsOn = ids as string[]; delete attrs.depends_on; }
+		}
+		const blocks = source.blocks.filter(child => {
+			if (child.type !== 'lifecycle' || child.labels.length || child.blocks.length) { return true; }
+			const names = Object.keys(child.attrs);
+			const ignore = child.attrs.ignore_changes;
+			const ignored = Array.isArray(ignore) && ignore.every(entry => isExpr(entry) || typeof entry === 'string') ? ignore.map(entry => isExpr(entry) ? entry.$expr.trim() : String(entry)) : undefined;
+			const flags = ['prevent_destroy', 'create_before_destroy'].every(name => child.attrs[name] === undefined || typeof child.attrs[name] === 'boolean');
+			if (!flags || !names.every(name => ['prevent_destroy', 'create_before_destroy', 'ignore_changes'].includes(name)) || (ignore !== undefined && !ignored)) { return true; }
+			const lifecycle = { ...(child.attrs.prevent_destroy === true ? { preventDestroy: true } : {}), ...(child.attrs.create_before_destroy === true ? { createBeforeDestroy: true } : {}), ...(ignored?.length ? { ignoreChanges: ignored } : {}) };
+			if (Object.keys(lifecycle).length) { meta.lifecycle = lifecycle; }
+			return false;
+		});
+		return { ...source, attrs, blocks, order: source.order.filter(name => Object.hasOwn(attrs, name) || blocks.some(child => child.type === name)) };
+	};
 	const converted = convert(block, attributes, resource.blocks, before, '');
+	if (Object.keys(meta).length) { next.meta = meta; } else { delete next.meta; }
 	next.settings = { ...next.settings, ...converted.values };
 	next.blocks = converted.blocks;
 	if (hasTerraformExtras(converted.extras)) { next.terraformExtras = converted.extras; }

@@ -15,6 +15,7 @@ import { projectTerraform } from './terraformProjection.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 import { bindingKey, parseMixedListHclValue, type FieldTarget } from './fieldBindings.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
 import { hasTerraformExtras, pruneTerraformExtras, type TerraformExtraBody } from './additionalTerraform.ts';
 import { variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
@@ -258,6 +259,45 @@ function textFor(value: unknown, original: string): string | undefined {
 	return typeof value === 'number' || typeof value === 'boolean' ? String(value) : JSON.stringify(value);
 }
 
+/** HCL text of a file value: expression text as written, literals as JSON (valid HCL). */
+function valueText(value: FileValue | undefined): string | undefined {
+	if (value?.kind === 'expression') { return value.text.trim(); }
+	if (value?.kind === 'literal') { return typeof value.value === 'string' ? JSON.stringify(value.value) : value.value === null ? undefined : JSON.stringify(value.value); }
+	return undefined;
+}
+
+/** `[tags, site_config[0].x]` or `["tags"]` as a list of entries; undefined when it is anything else. */
+function listEntries(value: FileValue | undefined): string[] | undefined {
+	if (value?.kind === 'literal') { return Array.isArray(value.value) && value.value.every(item => typeof item === 'string') ? value.value as string[] : undefined; }
+	if (value?.kind !== 'expression') { return undefined; }
+	const match = /^\[([\s\S]*)\]$/.exec(value.text.trim());
+	if (!match) { return undefined; }
+	const entries = match[1].split(',').map(item => item.trim()).filter(Boolean);
+	return entries.every(item => /^[A-Za-z_][\w.\-\[\]"]*$/.test(item)) ? entries : undefined;
+}
+
+/**
+ * The meta-arguments a file block sets: count, for_each, depends_on (on canvas resources) and the
+ * lifecycle settings the form edits. Anything else stays in the file untouched.
+ */
+export function metaFromFile(file: Pick<FileResourceValues, 'attributes' | 'blocks'>, idByAddress: ReadonlyMap<string, string>): Resource['meta'] {
+	const meta: NonNullable<Resource['meta']> = {};
+	const count = valueText(file.attributes.count);
+	const forEach = valueText(file.attributes.for_each);
+	if (count) { meta.count = /^"\d+"$/.test(count) ? count.slice(1, -1) : count; }
+	else if (forEach) { meta.forEach = forEach; }
+	const depends = listEntries(file.attributes.depends_on)?.map(address => idByAddress.get(address));
+	if (depends?.length && depends.every(Boolean)) { meta.dependsOn = depends as string[]; }
+	const lifecycle = file.blocks.find(block => block.name === 'lifecycle');
+	if (lifecycle) {
+		const flag = (name: string) => { const value = lifecycle.attributes[name]; return value?.kind === 'literal' && value.value === true; };
+		const ignore = listEntries(lifecycle.attributes.ignore_changes);
+		const settings = { ...(flag('prevent_destroy') ? { preventDestroy: true } : {}), ...(flag('create_before_destroy') ? { createBeforeDestroy: true } : {}), ...(ignore?.length ? { ignoreChanges: ignore.map(item => item.replace(/^"(.*)"$/, '$1')) } : {}) };
+		if (Object.keys(settings).length) { meta.lifecycle = settings; }
+	}
+	return Object.keys(meta).length ? meta : undefined;
+}
+
 function nodeAddress(node: HostGraphSnapshot['nodes'][number]): string | undefined {
 	if (node.kind === 'resource' && node.resourceType) {
 		return `${node.resourceType}.${node.name}`;
@@ -294,6 +334,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		}
 	}
 	const { bindings } = projectTerraform(architecture);
+	const idByAddress = new Map([...addressById].map(([id, address]) => [address, id]));
 	let changed = false;
 	const resources = architecture.resources.map(resource => {
 		const address = addressById.get(resource.id);
@@ -448,8 +489,23 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 							}
 						}
 					}
+					// A rule list written as `security_rule = [{...}]` reads into the same blocks; the next
+					// save writes it in block syntax (see attributeBlocks.ts).
+					const literalBlocks = (name: string, value: unknown, definitions: readonly AttrDef[]): FileBlockValues[] => (attributeValueAsBlocks(value) ?? []).map(entry => {
+						const children = definitions.find(field => field.type === 'block' && field.name === name)?.children ?? [];
+						const nested = Object.entries(entry).filter(([key]) => children.some(child => child.type === 'block' && child.name === key));
+						return { name, attributes: Object.fromEntries(Object.entries(entry).filter(([key]) => !nested.some(([n]) => n === key)).map(([key, member]) => [key, { kind: 'literal', value: member } as FileValue])), blocks: nested.flatMap(([key, member]) => literalBlocks(key, member, children)) };
+					});
+					const sourceBlocks = [...source.blocks];
+					for (const definition of fields.filter(field => field.type === 'block')) {
+						const written = source.attributes[definition.name];
+						if (written?.kind === 'literal' && !source.blocks.some(block => block.name === definition.name)) {
+							sourceBlocks.push(...literalBlocks(definition.name, written.value, fields));
+							if (!blockId) { delete next.settings[definition.name]; }
+						}
+					}
 					const occurrences = new Map<string, number>();
-					for (const block of source.blocks) {
+					for (const block of sourceBlocks) {
 						const definition = fields.find(field => field.type === 'block' && field.name === block.name);
 						if (!definition) { continue; }
 						const index = occurrences.get(block.name) ?? 0; occurrences.set(block.name, index + 1);
@@ -469,6 +525,20 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 				if (!hasTerraformExtras(next.terraformExtras)) { delete next.terraformExtras; }
 				touched ||= JSON.stringify(next) !== JSON.stringify(resource);
 			}
+		}
+		// Meta-arguments follow the attribute rule: the files set what they write, and what the
+		// previous read had but the files no longer write was deleted in code.
+		const written = metaFromFile(file, idByAddress) ?? {};
+		const earlier = before ? metaFromFile(before, idByAddress) ?? {} : {};
+		const merged: NonNullable<Resource['meta']> = { ...resource.meta };
+		for (const keys of [['count', 'forEach'], ['dependsOn'], ['lifecycle']] as const) {
+			if (keys.some(key => written[key] !== undefined)) { for (const key of keys) { if (written[key] !== undefined) { (merged as Record<string, unknown>)[key] = written[key]; } else { delete merged[key]; } } }
+			else if (keys.some(key => earlier[key] !== undefined)) { for (const key of keys) { delete merged[key]; } }
+		}
+		const meta = Object.keys(merged).length ? merged : undefined;
+		if (JSON.stringify(meta) !== JSON.stringify(resource.meta)) {
+			if (meta) { next.meta = meta; } else { delete next.meta; }
+			touched = true;
 		}
 		if (!touched) {
 			return resource;

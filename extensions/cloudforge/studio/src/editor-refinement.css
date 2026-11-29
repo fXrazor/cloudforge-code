@@ -374,3 +374,24 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .resource-ref-picker-item.is-in-use:hover { background: transparent; }
 .resource-ref-picker-item .resource-ref-in-use { color: var(--muted); font-style: italic; white-space: nowrap; }
 .list-entries-add .literal-add:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Extra attributes (Terraform meta-arguments) */
+.meta-arguments .meta-group { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px 10px; margin: 0 0 10px; display: grid; gap: 8px; min-width: 0; }
+.meta-arguments .meta-group legend { padding: 0 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.meta-arguments .meta-choice { display: flex; gap: 14px; flex-wrap: wrap; }
+.meta-arguments .meta-choice label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.meta-arguments input[type=radio], .meta-arguments input[type=checkbox] { width: 15px; height: 15px; min-width: 15px; min-height: 0; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }
+.meta-arguments .meta-check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.meta-arguments .meta-check input { margin-top: 2px; }
+.meta-arguments .meta-check span { display: grid; gap: 2px; }
+.meta-arguments .meta-check strong, .meta-arguments .meta-label { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
+.meta-arguments .meta-check small { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.meta-arguments .meta-ignore { display: grid; gap: 6px; }
+.meta-arguments .meta-ignore-add { display: flex; gap: 6px; }
+.meta-arguments .meta-ignore-add input { flex: 1; min-width: 0; }
+.meta-arguments .meta-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.meta-arguments .meta-chips li { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; background: var(--input); max-width: 100%; }
+.meta-arguments .meta-chips li small { color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta-arguments .meta-chips button { border: 0; background: transparent; color: var(--muted); padding: 2px; display: inline-flex; border-radius: 50%; cursor: pointer; }
+.meta-arguments .meta-chips button:hover { color: var(--text); background: var(--border); }
+.nested-block > summary .nested-block-name { font-style: normal; font-weight: 500; color: var(--muted); margin-left: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: 11px; }

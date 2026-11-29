@@ -185,6 +185,7 @@ function remapArchitectureIds(architecture: Architecture, idRemap: ReadonlyMap<s
 			...(nextParentId !== undefined ? { parentId: nextParentId } : {}),
 			...(resource.visualParentId !== undefined ? { visualParentId: nextVisualParentId } : {}),
 			...(nextResourceRefs ? { resourceRefs: nextResourceRefs } : {}),
+			...(resource.meta?.dependsOn ? { meta: { ...resource.meta, dependsOn: resource.meta.dependsOn.map(mapId) } } : {}),
 		};
 	});
 	const items = architecture.items.map(item => item.members.length > 0

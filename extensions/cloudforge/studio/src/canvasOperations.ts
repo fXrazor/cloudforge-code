@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import type { Architecture, BoardItem, DesignMode, Position, ResourceBlock } from './model.ts';
+import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
 import type { ShapeId } from './shapes.ts';
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, containedDescendants } from './resourceHierarchy.ts';
@@ -219,7 +219,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				else { descendants.forEach(item=>editable.add(item.id)); }
 			}
 			if (!editable.size) { return architecture; }
-			return { ...architecture, resources: architecture.resources.filter(item => !editable.has(item.id)), items: architecture.items.filter(item => !editable.has(item.id)).map(item => ({ ...item, members: item.members.filter(id => !editable.has(id)) })), connections: architecture.connections.filter(link => !connectionElementIds(link).some(id => editable.has(id))), groups: (architecture.groups ?? []).map(group => ({ ...group, members: group.members.filter(id => !editable.has(id)) })).filter(group => group.members.length > 1), layerOrder: sceneOrder(architecture).filter(id => !editable.has(id)) };
+			return { ...architecture, resources: architecture.resources.filter(item => !editable.has(item.id)).map(item => item.meta?.dependsOn?.some(id => editable.has(id)) ? { ...item, meta: withoutDependencies(item.meta, editable) } : item), items: architecture.items.filter(item => !editable.has(item.id)).map(item => ({ ...item, members: item.members.filter(id => !editable.has(id)) })), connections: architecture.connections.filter(link => !connectionElementIds(link).some(id => editable.has(id))), groups: (architecture.groups ?? []).map(group => ({ ...group, members: group.members.filter(id => !editable.has(id)) })).filter(group => group.members.length > 1), layerOrder: sceneOrder(architecture).filter(id => !editable.has(id)) };
 		}
 		case 'group': {
 			if (expanded.length < 2 || expanded.some(id => byId.get(id)?.canvasLocked) || !command.id || (architecture.groups ?? []).some(group => group.id === command.id)) { return architecture; }
@@ -414,4 +414,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			return { ...architecture, items: [...architecture.items, ...command.items], layerOrder: [...sceneOrder(architecture), ...command.items.map(item => item.id)] };
 		}
 	}
+}
+
+/** depends_on without the deleted resources; an emptied meta disappears. */
+function withoutDependencies(meta: NonNullable<Resource['meta']>, deleted: ReadonlySet<string>): Resource['meta'] {
+	const dependsOn = meta.dependsOn?.filter(id => !deleted.has(id));
+	const next = { ...meta, ...(dependsOn?.length ? { dependsOn } : {}) };
+	if (!dependsOn?.length) { delete next.dependsOn; }
+	return Object.keys(next).length ? next : undefined;
 }

@@ -71,7 +71,49 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			for(const item of ranges(resource)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet address range must fit inside its parent network.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
 		}
 	}
+	for(const finding of securityRuleFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	const networks=architecture.resources.filter(resource=>['azurerm_virtual_network','aws_vpc'].includes(resourceDefinition(resource).type));
 	for(let index=0;index<networks.length;index++){for(const other of networks.slice(index+1)){const resource=networks[index];if(resource.provider!==other.provider){continue;}if(ranges(resource).some(a=>a.range&&ranges(other).some(b=>b.range&&a.range!.start<=b.range.end&&b.range.start<=a.range!.end))){const rangePath=(network:Resource)=>{const first=ranges(network)[0];return first?fieldTargetPath(network,{kind:'setting',name:first.name}).join('.'):'address_space';};const path=rangePath(resource);out.push({id:[resource.id,other.id,'overlap'].join(':'),resourceId:resource.id,severity:'warning',message:'Address ranges overlap with '+other.name+'. Review before connecting these networks.',path,source:'local',targets:[{resourceId:resource.id,path},{resourceId:other.id,path:rangePath(other)}]});}}}
 	return [...new Map(out.map(item=>[[item.resourceId,item.severity,item.path,item.message.replace(/^.*?: /,'')].join('|'),item])).values()];
+}
+
+/** Separate rule resources and the field that points at their group, per inline-rule resource type. */
+const separateRules: Record<string, { readonly inline: readonly string[]; readonly rules: Readonly<Record<string, string>> }> = {
+	azurerm_network_security_group: { inline: ['security_rule'], rules: { azurerm_network_security_rule: 'network_security_group_name' } },
+	aws_security_group: { inline: ['ingress', 'egress'], rules: { aws_security_group_rule: 'security_group_id', aws_vpc_security_group_ingress_rule: 'security_group_id', aws_vpc_security_group_egress_rule: 'security_group_id' } },
+	azurerm_route_table: { inline: ['route'], rules: { azurerm_route: 'route_table_name' } },
+	aws_route_table: { inline: ['route'], rules: { aws_route: 'route_table_id' } },
+};
+
+/**
+ * Rule checks Azure and AWS would reject or that Terraform warns about: two NSG rules with the
+ * same priority and direction, and inline rules mixed with separate rule resources for the same
+ * group (the provider documentation: "you cannot use ... in-line rules in conjunction with any
+ * rule resources. Doing so will cause a conflict of rule settings and will overwrite rules").
+ */
+export function securityRuleFindings(architecture: Architecture): { resourceId: string; severity: Diagnostic['severity']; message: string; path: string }[] {
+	const out: { resourceId: string; severity: Diagnostic['severity']; message: string; path: string }[] = [];
+	for (const resource of architecture.resources) {
+		const type = resourceDefinition(resource).type;
+		if (type === 'azurerm_network_security_group') {
+			const seen = new Map<string, number>();
+			for (const rule of resource.blocks.filter(block => block.type === 'security_rule')) {
+				const priority = rule.values.priority?.trim();
+				if (!priority || priority.startsWith('var.')) { continue; }
+				const number = Number(priority);
+				if (!Number.isInteger(number) || number < 100 || number > 4096) { out.push({ resourceId: resource.id, severity: 'error', message: 'security_rule ' + (rule.values.name || priority) + ': priority must be a whole number from 100 to 4096.', path: 'security_rule.priority' }); continue; }
+				const key = (rule.values.direction || 'Inbound') + ' ' + number;
+				seen.set(key, (seen.get(key) ?? 0) + 1);
+			}
+			for (const [key, count] of seen) { if (count > 1) { const [direction, priority] = key.split(' '); out.push({ resourceId: resource.id, severity: 'error', message: 'Priority ' + priority + ' is used by ' + count + ' ' + direction.toLowerCase() + ' security rules. Azure needs a unique priority per direction.', path: 'security_rule.priority' }); } }
+		}
+		const style = separateRules[type];
+		if (!style || !resource.blocks.some(block => style.inline.includes(block.type))) { continue; }
+		const separate = architecture.resources.filter(other => {
+			const field = style.rules[resourceDefinition(other).type];
+			return !!field && !!other.resourceRefs?.[bindingKey({ kind: 'setting', name: field })]?.refs.some(ref => ref.resourceId === resource.id);
+		});
+		if (separate.length) { out.push({ resourceId: resource.id, severity: 'warning', message: 'Inline ' + style.inline.join('/') + ' blocks and ' + separate.length + ' separate rule resource' + (separate.length === 1 ? '' : 's') + ' (' + separate.map(other => other.name).join(', ') + ') both manage these rules. Terraform keeps overwriting one with the other: use one style.', path: style.inline[0] }); }
+	}
+	return out;
 }

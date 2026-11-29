@@ -25,6 +25,7 @@ export function withInferredReferenceTypes(resourceType: string, definition: Att
 	if (!prefix || !match || ignored.has(match[1])) { return definition; }
 	const byName = match[2] === 'name';
 	if (byName ? prefix !== 'azurerm' || definition.type !== 'string' : match[2] === 'id' ? definition.type !== 'string' : definition.type !== 'list') { return definition; }
-	const type = prefix + '_' + match[1];
+	// `source_application_security_group_ids`, `destination_...`: the role is not part of the type.
+	const type = prefix + '_' + match[1].replace(/^(?:source|destination)_/, '');
 	return { ...definition, refTypes: [aliases[type] ?? type], ...(byName ? { refAttr: 'name' } : {}), refInferred: true };
 }
