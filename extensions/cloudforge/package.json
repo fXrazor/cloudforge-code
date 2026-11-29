@@ -572,6 +572,12 @@
 				"icon": "$(refresh)"
 			},
 			{
+				"command": "cloudforge.openCloudAccounts",
+				"title": "%command.openCloudAccounts%",
+				"category": "%displayName%",
+				"icon": "$(cloud)"
+			},
+			{
 				"command": "cloudforge.linkCloudConnection",
 				"title": "%command.linkCloudConnection%",
 				"category": "%displayName%",
@@ -1092,6 +1098,11 @@
 					"command": "cloudforge.refreshSidePanel",
 					"when": "view == cloudforge.status || view == cloudforge.state || view == cloudforge.connections",
 					"group": "navigation@9"
+				},
+				{
+					"command": "cloudforge.openCloudAccounts",
+					"when": "view == cloudforge.connections",
+					"group": "navigation@0"
 				},
 				{
 					"command": "cloudforge.linkCloudConnection",

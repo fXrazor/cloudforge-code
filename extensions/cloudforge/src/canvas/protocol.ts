@@ -366,6 +366,8 @@ export interface CanvasEnginePlanReport {
 
 export interface CanvasPlanCloudTarget {
 	readonly provider: 'azure' | 'aws' | 'google';
+	/** A provider alias (`west` for `azurerm.west`) that planned against its own linked account. */
+	readonly alias?: string;
 	readonly signedInAs?: string;
 	readonly targetName?: string;
 }

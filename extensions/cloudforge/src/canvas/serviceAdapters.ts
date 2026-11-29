@@ -1759,10 +1759,12 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 	const diagnostics = parseValidateDiagnostics(value.diagnostics, MAX_PLAN_DIAGNOSTICS);
 	const formatVersion = isNonEmptyString(value.formatVersion, 32) ? value.formatVersion : undefined;
 	const cloudTargets: CanvasPlanCloudTarget[] = [];
-	for (const item of Array.isArray(value.cloudTargets) ? value.cloudTargets.slice(0, 16) : []) {
-		if (cloudTargets.length < 3 && isRecord(item) && (item.provider === 'azure' || item.provider === 'aws' || item.provider === 'google') && !cloudTargets.some(target => target.provider === item.provider)) {
+	for (const item of Array.isArray(value.cloudTargets) ? value.cloudTargets.slice(0, 128) : []) {
+		const alias = isRecord(item) && typeof item.alias === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(item.alias) ? item.alias : undefined;
+		if (cloudTargets.length < 99 && isRecord(item) && (item.provider === 'azure' || item.provider === 'aws' || item.provider === 'google') && !cloudTargets.some(target => target.provider === item.provider && target.alias === alias)) {
 			cloudTargets.push({
 				provider: item.provider,
+				...(alias ? { alias } : {}),
 				...(isNonEmptyString(item.signedInAs, 128) ? { signedInAs: item.signedInAs } : {}),
 				...(isNonEmptyString(item.targetName, 128) ? { targetName: item.targetName } : {}),
 			});
@@ -1797,7 +1799,8 @@ export function formatEnginePlanReportText(report: CanvasEnginePlanReport, archi
 	];
 	for (const target of report.cloudTargets ?? []) {
 		const provider = target.provider === 'azure' ? 'Azure' : target.provider === 'aws' ? 'AWS' : 'Google Cloud';
-		lines.push(`Cloud: ${provider}${target.targetName ? ` · ${target.targetName}` : ''}${target.signedInAs ? ` · signed in as ${target.signedInAs}` : ''}`);
+		const alias = target.alias ? ` (${target.provider === 'azure' ? 'azurerm' : target.provider}.${target.alias})` : '';
+		lines.push(`Cloud: ${provider}${alias}${target.targetName ? ` · ${target.targetName}` : ''}${target.signedInAs ? ` · signed in as ${target.signedInAs}` : ''}`);
 	}
 	if (report.status === 'planned') {
 		const s = report.summary;

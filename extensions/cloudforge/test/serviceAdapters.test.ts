@@ -622,7 +622,7 @@ test('Stage 9B guarded local engine plan adapters sanitize planned/failed respon
 	assert.ok(formatEnginePlanReportText(failed, 'Hub').includes('credential-free'));
 });
 
-test('Stage 11E plan reports carry at most three unique linked cloud targets', () => {
+test('Stage 11E plan reports carry unique linked cloud targets, one per provider and alias', () => {
 	const base = {
 		sourceRevision: 'c'.repeat(64), engine: 'terraform', engineVersion: '1.15.8', engineInferred: false, status: 'planned', errored: false, durationMs: 9,
 		summary: { create: 0, update: 0, replace: 0, delete: 0, read: 0, noOp: 0, total: 0 }, resourceChanges: [], outputChanges: [], diagnostics: [], truncated: false,
@@ -634,14 +634,18 @@ test('Stage 11E plan reports carry at most three unique linked cloud targets', (
 			{ provider: 'azure', signedInAs: 'duplicate' },
 			{ provider: 'oracle' },
 			{ provider: 'aws', signedInAs: 'x'.repeat(500) },
+			{ provider: 'azure', alias: 'west', targetName: 'Platform DR' },
+			{ provider: 'azure', alias: 'bad alias' },
 		],
 	});
 	assert.ok(report);
 	assert.deepStrictEqual(report.cloudTargets, [
 		{ provider: 'azure', signedInAs: 'dev@contoso.example', targetName: 'Platform Dev' },
 		{ provider: 'aws' },
+		{ provider: 'azure', alias: 'west', targetName: 'Platform DR' },
 	]);
 	const text = formatEnginePlanReportText(report, 'Hub');
+	assert.ok(text.includes('Cloud: Azure (azurerm.west) · Platform DR'));
 	assert.ok(text.includes('with linked cloud accounts, read-only'));
 	assert.ok(text.includes('Cloud: Azure · Platform Dev · signed in as dev@contoso.example'));
 	assert.ok(text.includes('Cloud: AWS'));

@@ -62,6 +62,7 @@
 	"view.connections": "Cloud Connections",
 	"command.openProjectStatus": "Open Project Status",
 	"command.refreshSidePanel": "Refresh",
+	"command.openCloudAccounts": "Open Cloud Accounts",
 	"command.linkCloudConnection": "Link Cloud Account…",
 	"command.storeCloudKey": "Store Key…",
 	"command.deleteCloudKey": "Delete Stored Key",

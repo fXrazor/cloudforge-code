@@ -47,6 +47,7 @@
 	--node-shadow: rgba(16, 24, 40, .08);
 	--card-shadow: 0 10px 28px rgba(16, 24, 40, .10);
 	--edge: #858b94;
+	--edge-quiet: #c2c7cf;
 	--dot: rgba(0, 0, 0, .10);
 	--shadow: 0 8px 28px rgba(0, 0, 0, .16);
 	--scrim: rgba(0, 0, 0, .32);
@@ -57,10 +58,10 @@
 body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) {
 	--azure: #4fa3f0; --aws: #f0a33a; --gcp: #5cc27a; --k8s: #7c9df0; --other: #a0a4ab; --local: #b48ae8;
 	--icon-tile: #eef0f3; --icon-tile-line: #d4d8de; --node-shadow: rgba(0, 0, 0, .45); --card-shadow: 0 10px 28px rgba(0, 0, 0, .5);
-	--edge: #747a83; --dot: rgba(255, 255, 255, .08); --shadow: 0 8px 28px rgba(0, 0, 0, .6); --scrim: rgba(0, 0, 0, .55);
+	--edge: #747a83; --edge-quiet: #4b515b; --dot: rgba(255, 255, 255, .08); --shadow: 0 8px 28px rgba(0, 0, 0, .6); --scrim: rgba(0, 0, 0, .55);
 	color-scheme: dark;
 }
-body.vscode-high-contrast { --border: var(--vscode-contrastBorder, #6fc3df); --border-strong: var(--vscode-contrastBorder, #6fc3df); }
+body.vscode-high-contrast { --border: var(--vscode-contrastBorder, #6fc3df); --border-strong: var(--vscode-contrastBorder, #6fc3df); --edge-quiet: var(--edge); }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -275,9 +276,15 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1p
 .dg.thumb .gl { font-size: 22px; }
 .dg .nk { font-family: var(--font-display); font-size: 12px; font-weight: 600; fill: var(--fg-strong); }
 .dg .nn { font-size: 10.5px; font-family: var(--font-ui); fill: var(--muted); }
-.dg .edge { fill: none; stroke: var(--edge); stroke-width: 1.6; }
-.dg.thumb .edge { stroke-width: 2.8; }
-.dg .ah { fill: var(--edge); }
+.dg .edge { fill: none; stroke: var(--edge-quiet); stroke-width: 1.1; transition: opacity .15s ease; }
+.dg.thumb .edge { stroke-width: 1.9; }
+.dg .ah { fill: var(--edge-quiet); }
+.dg .ah.hot { fill: var(--focus); }
+.dg .edge.aside { display: none; }
+.dg .edge.hot { display: inline; stroke: var(--focus); stroke-width: 1.6; stroke-dasharray: 5 4; animation: dg-flow 1.1s linear infinite; }
+.dg.hovering .edge:not(.hot) { opacity: .3; }
+@keyframes dg-flow { to { stroke-dashoffset: -18; } }
+@media (prefers-reduced-motion: reduce) { .dg .edge.hot { animation: none; } }
 .dg .node rect.box { fill: var(--raised); stroke: var(--border-strong); stroke-width: 1; filter: drop-shadow(0 1px 1.5px var(--node-shadow)); }
 .dg .node.data rect.box { stroke-dasharray: 4 3; }
 .dg .node rect.tile, .dg rect.htile, .dg .node rect.ctile { fill: var(--icon-tile); stroke: var(--icon-tile-line); stroke-width: 1; }

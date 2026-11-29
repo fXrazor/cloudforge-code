@@ -473,6 +473,14 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'oracle' }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listCloudAccounts', { workspaceId, provider: 'google' }), { workspaceId, provider: 'google' });
 		assert.strictEqual(validateCloudForgeServiceParams('listCloudAccounts', { workspaceId, provider: 'aws', args: ['sts'] }), undefined);
+		// Provider aliases (azurerm.west) link their own account, are checked on their own, and never take a key.
+		assert.deepStrictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'azure', alias: 'west', binding: { subscriptionId: 'x' } }), { workspaceId, provider: 'azure', alias: 'west', binding: { subscriptionId: 'x' } });
+		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'azure', alias: 'west.east', binding: {} }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'azure', alias: 'west', key: { clientSecret: 'abcdefgh' } }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'aws', alias: 'dr' }), { workspaceId, provider: 'aws', alias: 'dr' });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'google', alias: 'beta' }), { workspaceId, provider: 'google', alias: 'beta' });
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'google', alias: '1beta' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listCloudAccounts', { workspaceId, provider: 'google', alias: 'beta' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('readResourceValues', { workspaceId, architectureId: `${workspaceId}-architecture-1`, rootPath: 'C:\\Windows' }), undefined);
 		assert.ok(validateCloudForgeServiceParams('inspectDependencies', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256, engine: 'opentofu' }));
 		assert.strictEqual(validateCloudForgeServiceParams('inspectDependencies', { workspaceId, architectureId: `${workspaceId}-architecture-1`, engine: 'pulumi' }), undefined);

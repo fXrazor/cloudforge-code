@@ -123,6 +123,11 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): b
 	return Object.keys(value).every(key => keys.includes(key));
 }
 
+/** A Terraform provider alias (`west` in `azurerm.west`), as the service accepts it. */
+function isProviderAlias(value: unknown): value is string {
+	return typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(value);
+}
+
 function isOpaqueId(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value);
 }
@@ -685,29 +690,38 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'checkCloudSignIn':
 		case 'listCloudAccounts':
 			// Read-only: the service runs the provider CLI's fixed identity or listing command, never a caller-supplied one.
-			return hasOnlyKeys(value, ['workspaceId', 'provider']) && isOpaqueId(value.workspaceId) && cloudProviders.has(value.provider as string)
-				? { workspaceId: value.workspaceId, provider: value.provider }
-				: undefined;
+			if (!hasOnlyKeys(value, method === 'checkCloudSignIn' ? ['workspaceId', 'provider', 'alias'] : ['workspaceId', 'provider']) || !isOpaqueId(value.workspaceId) || !cloudProviders.has(value.provider as string)) {
+				return undefined;
+			}
+			if (value.alias !== undefined && !isProviderAlias(value.alias)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, provider: value.provider, ...(value.alias !== undefined ? { alias: value.alias } : {}) };
 		case 'setCloudConnection':
 		case 'storeCloudKey':
 		case 'removeCloudConnection': {
 			const field = method === 'setCloudConnection' ? 'binding' : method === 'storeCloudKey' ? 'key' : undefined;
-			const keys = ['workspaceId', 'provider', ...(field ? [field] : ['keyOnly'])];
+			// A provider alias (azurerm.west) links its own account; it never takes a stored key.
+			const keys = ['workspaceId', 'provider', ...(field ? [field] : ['keyOnly']), ...(method === 'storeCloudKey' ? [] : ['alias'])];
 			if (!hasOnlyKeys(value, keys) || !isOpaqueId(value.workspaceId) || !cloudProviders.has(value.provider as string)) {
 				return undefined;
 			}
+			if (value.alias !== undefined && !isProviderAlias(value.alias)) {
+				return undefined;
+			}
+			const alias = value.alias !== undefined ? { alias: value.alias } : {};
 			if (field) {
 				// Shape only: the service checks every field. A key is passed through once and never logged.
 				const body = value[field];
 				if (!isRecord(body) || Object.keys(body).length > 8 || !Object.values(body).every(item => item === null || (typeof item === 'string' && item.length <= 512))) {
 					return undefined;
 				}
-				return { workspaceId: value.workspaceId, provider: value.provider, [field]: { ...body } };
+				return { workspaceId: value.workspaceId, provider: value.provider, ...alias, [field]: { ...body } };
 			}
 			if (value.keyOnly !== undefined && typeof value.keyOnly !== 'boolean') {
 				return undefined;
 			}
-			return { workspaceId: value.workspaceId, provider: value.provider, ...(value.keyOnly === true ? { keyOnly: true } : {}) };
+			return { workspaceId: value.workspaceId, provider: value.provider, ...alias, ...(value.keyOnly === true ? { keyOnly: true } : {}) };
 		}
 		case 'readResourceValues': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
