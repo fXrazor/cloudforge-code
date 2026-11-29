@@ -14,7 +14,7 @@
 import type { Architecture, Resource } from './model.ts';
 import type { FileBlockValues, FileResourceValues } from './resourceValues.ts';
 import { resourceDefinition } from './fixture.ts';
-import { infrastructureLayers, resourceIntelligence, type InfrastructureLayer, type RelationshipCategory } from './providerKnowledge.ts';
+import { classifyResourceType, infrastructureLayers, resourceIntelligence, type InfrastructureLayer, type RelationshipCategory } from './providerKnowledge.ts';
 import { documentedHubSpokes, infrastructureRelationships, type InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceAddress, terraformIdentifier } from './resourceHierarchy.ts';
 import {
@@ -157,7 +157,9 @@ export function orderingCycles(ids: readonly string[], edges: readonly Pick<Grap
 
 export function graphLayer(resource: Resource): InfrastructureLayer {
 	const profile = resourceIntelligence(resourceDefinition(resource).type);
-	return profile.layer !== 'unknown' ? profile.layer : kindLayer[resource.kind];
+	if (profile.layer !== 'unknown') { return profile.layer; }
+	const inferred = classifyResourceType(resourceDefinition(resource).type, resource.catalogue?.category);
+	return inferred !== 'unknown' ? inferred : kindLayer[resource.kind];
 }
 
 function escapeRegExp(text: string): string {
@@ -371,7 +373,7 @@ export function traceNode(edges: readonly GraphEdge[], id: string): { upstream: 
 	return { upstream: up.seen, downstream: down.seen, edges: new Set([...up.used, ...down.used]) };
 }
 
-export const layerLabels: Record<InfrastructureLayer, string> = { scope: 'Scope', identity: 'Identity', network: 'Networking', security: 'Security', compute: 'Compute', application: 'Application', data: 'Data', monitoring: 'Monitoring', unknown: 'Unclassified' };
+export const layerLabels: Record<InfrastructureLayer, string> = { scope: 'Scope', identity: 'Identity', network: 'Networking', security: 'Security', compute: 'Compute', application: 'Application & services', data: 'Data & storage', monitoring: 'Monitoring', unknown: 'Other' };
 export { infrastructureLayers };
 
 /**

@@ -176,3 +176,43 @@ export function resourceIntelligence(resourceType: string): ResourceIntelligence
 	return profiles.get(resourceType) ?? { resourceType, platform: 'unknown', reviewStatus: 'unreviewed', fieldSyntax: 'unknown', parentTypes: [], childTypes: [], attachmentTypes: [], commonDependencies: [], commonRuntimeLinks: [], securityRelationships: [], monitoringRelationships: [], costCategory: 'unknown', blastRadiusCategory: 'unknown', layer: 'unknown', rules: [], troubleshooting: ['No reviewed provider relationship rules for this type. Inspect its version-matched schema and configuration.'] };
 }
 export const infrastructureLayers: InfrastructureLayer[] = ['scope', 'identity', 'network', 'security', 'compute', 'application', 'data', 'monitoring', 'unknown'];
+
+/**
+ * Classifies any provider resource type into an infrastructure layer from its type name, so the
+ * Graph and detailed views never leave a resource "unclassified" just because it has no reviewed
+ * profile (e.g. `azurerm_virtual_machine`, `azurerm_managed_disk`,
+ * `azurerm_application_load_balancer`). Reviewed profiles always win over this; it is a fallback.
+ * Rules are ordered: the first layer with a matching `_`-bounded phrase wins.
+ */
+const layerPhrases: readonly (readonly [InfrastructureLayer, readonly string[]])[] = [
+	['scope', ['resource_group', 'subscription', 'management_group', 'organizations_organization', 'organizations_account', 'organizations_organizational_unit', 'project', 'folder', 'namespace_v1', 'namespace']],
+	['monitoring', ['monitor', 'log_analytics', 'application_insights', 'alert', 'alert_policy', 'diagnostic_setting', 'logging', 'cloudwatch', 'dashboard', 'action_group', 'metric', 'insights', 'sentinel', 'network_watcher', 'flow_log', 'logs', 'log_profile', 'grafana', 'prometheus']],
+	['identity', ['identity', 'role_assignment', 'role_definition', 'role', 'iam', 'service_principal', 'user', 'group_member', 'federated_identity_credential', 'policy_attachment', 'service_account', 'service_account_v1', 'cluster_role', 'cluster_role_binding', 'role_binding', 'ad', 'aadb2c', 'b2c', 'cognito']],
+	['security', ['security_group', 'security_rule', 'firewall', 'firewall_policy', 'key_vault', 'kms', 'secret', 'secret_v1', 'certificate', 'waf', 'web_application_firewall_policy', 'defender', 'security_center', 'advanced_threat_protection', 'ddos', 'bastion', 'acm', 'guardduty', 'securityhub', 'shield', 'private_key', 'password', 'network_policy_v1', 'policy', 'policy_assignment', 'policy_definition', 'hsm', 'confidential']],
+	['data', ['disk', 'managed_disk', 'data_disk', 'storage', 'storage_account', 'storage_container', 'storage_blob', 'share', 'sql', 'mssql', 'mysql', 'postgresql', 'mariadb', 'cosmosdb', 'database', 'db', 'redis', 'cache', 'elasticache', 'dynamodb', 's3', 'bucket', 'backup', 'recovery_services', 'snapshot', 'data_lake', 'data_factory', 'synapse', 'databricks', 'kusto', 'search', 'cognitive', 'rds', 'efs', 'ebs', 'volume', 'persistent_volume_claim_v1', 'persistent_volume_v1', 'netapp', 'hpc_cache', 'purview', 'spanner', 'bigquery', 'bigtable', 'firestore', 'filestore', 'stream_analytics', 'machine_learning', 'kinesis', 'glacier', 'elasticsearch', 'opensearch', 'redshift', 'emr', 'glue']],
+	['network', ['network', 'virtual_network', 'subnet', 'subnetwork', 'vnet', 'vpc', 'lb', 'elb', 'alb', 'load_balancer', 'application_load_balancer', 'application_gateway', 'frontdoor', 'cdn', 'cloudfront', 'traffic_manager', 'dns', 'route53', 'private_dns', 'public_ip', 'ip', 'eip', 'address', 'nat', 'nat_gateway', 'route', 'route_table', 'router', 'peering', 'gateway', 'vpn', 'express_route', 'virtual_wan', 'virtual_hub', 'private_endpoint', 'private_link', 'endpoint', 'network_interface', 'nic', 'interface', 'forwarding_rule', 'target_http_proxy', 'url_map', 'backend_service', 'target_group', 'listener', 'ingress_v1', 'service_v1', 'relay', 'transit_gateway', 'direct_connect', 'global_accelerator', 'api_gateway', 'apigatewayv2']],
+	['compute', ['virtual_machine', 'linux_virtual_machine', 'windows_virtual_machine', 'virtual_machine_scale_set', 'vm', 'vmss', 'instance', 'instance_template', 'launch_template', 'autoscaling_group', 'scale_set', 'kubernetes', 'kubernetes_cluster', 'aks', 'eks', 'gke', 'container_cluster', 'node_pool', 'node_group', 'container', 'container_group', 'container_registry', 'ecr', 'ecs', 'batch', 'compute', 'image', 'shared_image', 'gallery', 'dedicated_host', 'availability_set', 'proximity_placement_group', 'capacity_reservation', 'virtual_desktop', 'desktop', 'hpc', 'vmware', 'avs', 'stack_hci', 'arc', 'hybrid', 'spring_cloud', 'deployment_v1', 'stateful_set_v1', 'daemon_set_v1', 'pod_v1', 'job_v1', 'cron_job_v1', 'replica_set_v1', 'horizontal_pod_autoscaler_v2', 'service_fabric', 'red_hat_openshift', 'openshift', 'fargate', 'lightsail', 'beanstalk', 'elastic_beanstalk']],
+	['application', ['app_service', 'service_plan', 'app_service_plan', 'web_app', 'function_app', 'linux_web_app', 'windows_web_app', 'static_site', 'static_web_app', 'logic_app', 'api_management', 'servicebus', 'eventhub', 'eventgrid', 'event_grid', 'notification_hub', 'signalr', 'web_pubsub', 'lambda', 'lambda_function', 'sns', 'sqs', 'cloudfunctions', 'cloudfunctions2', 'cloud_run', 'app_engine', 'pubsub', 'communication_service', 'app_configuration', 'automation', 'dev_center', 'dev_test', 'healthcare', 'iothub', 'iot', 'digital_twins', 'media', 'maps', 'bot', 'config_map_v1', 'step_function', 'sfn', 'app', 'function', 'workflow', 'queue', 'topic', 'email']],
+];
+
+export function inferLayerFromType(resourceType: string): InfrastructureLayer {
+	const rest = '_' + resourceType.toLowerCase().replace(/^(azurerm|azuread|azapi|aws|awscc|google|google-beta|kubernetes|helm)_/, '') + '_';
+	for (const [layer, phrases] of layerPhrases) {
+		if (phrases.some(phrase => rest.includes('_' + phrase + '_'))) { return layer; }
+	}
+	return 'unknown';
+}
+
+/** Palette category (from the provider catalogue snapshot) to layer, used when the type name says nothing. */
+const categoryLayers: Readonly<Record<string, InfrastructureLayer>> = {
+	'Compute': 'compute', 'Network': 'network', 'Networking': 'network', 'Storage': 'data', 'Database': 'data', 'Analytics': 'data',
+	'Security & Identity': 'security', 'Security': 'security', 'Identity': 'identity', 'Monitoring': 'monitoring',
+	'Integration': 'application', 'AI & ML': 'application', 'Management': 'application', 'Containers': 'compute', 'Messaging': 'application', 'Other': 'application',
+};
+
+/** Name first, then the palette category: every catalogue resource lands in a named layer. */
+export function classifyResourceType(resourceType: string, category?: string): InfrastructureLayer {
+	const named = inferLayerFromType(resourceType);
+	if (named !== 'unknown') { return named; }
+	return (category && categoryLayers[category]) || 'unknown';
+}

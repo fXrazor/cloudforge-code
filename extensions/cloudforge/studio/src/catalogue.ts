@@ -36,6 +36,10 @@ export const technologySections = ['Compute', 'Network', 'Storage', 'Database', 
 export function sectionFor(category: string) {
  return ({Networking:'Network', Containers:'Compute', Security:'Security & Identity', Identity:'Security & Identity', Messaging:'Integration'} as Record<string,string>)[category] ?? (technologySections.includes(category) ? category : 'Other');
 }
+/** Palette tiles whose service has an official icon that no single member type's icon matches. */
+const serviceIcons: Readonly<Record<string, string>> = {
+ 'app service': 'catalog-icons/azure/azure-app-services.svg',
+};
 export function groupServices(entries: CatalogueEntry[]) {
  const groups = new Map<string,{key:string;label:string;section:string;icon:string;entries:CatalogueEntry[]}>();
  for (const entry of entries) {
@@ -48,7 +52,7 @@ export function groupServices(entries: CatalogueEntry[]) {
  for (const group of groups.values()) {
   group.entries.sort((a,b)=>Number(!!b.curated)-Number(!!a.curated)||a.label.localeCompare(b.label));
   const best=group.entries.find(entry=>entry.curated)??group.entries.filter(entry=>entry.iconMatch==='type').sort((a,b)=>a.type.length-b.type.length)[0]??group.entries.find(entry=>entry.iconMatch!=='generic')??group.entries[0];
-  group.icon=best.icon;
+  group.icon=serviceIcons[group.key]??best.icon;
  }
  return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label));
 }
