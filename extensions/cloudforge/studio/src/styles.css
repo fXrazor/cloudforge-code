@@ -690,11 +690,12 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .shell-breadcrumb { color:var(--muted); font-size:12px; }
 .cloudlab-topbar > select { width:114px; min-height:30px; padding:4px; }
 .cloudlab-topbar > input, .architecture-name > input { width:180px; min-height:30px; padding:4px 8px; font-weight:600; }
-.architecture-name { position:relative; display:inline-flex; align-items:center; gap:4px; flex-shrink:1; min-width:0; }
+.architecture-name { position:relative; display:inline-flex; align-items:center; gap:8px; flex-shrink:1; min-width:0; }
+.architecture-name.is-editing:has(.architecture-name-actions) { margin-right:6px; }
 .architecture-name.is-editing > input { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
 .architecture-name.is-invalid > input { border-color:var(--danger, #d14343); box-shadow:0 0 0 2px color-mix(in srgb, var(--danger, #d14343) 22%, transparent); }
-.architecture-name-actions { display:inline-flex; gap:2px; }
-.architecture-name-actions button { display:grid; place-items:center; width:26px; height:26px; padding:0; border:1px solid var(--border); border-radius:4px; background:var(--surface); color:var(--muted); cursor:pointer; }
+.architecture-name-actions { display:inline-flex; align-items:center; gap:6px; }
+.architecture-name-actions button { display:grid; place-items:center; width:30px; height:30px; padding:0; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--muted); cursor:pointer; flex:none; }
 .architecture-name-actions button.is-confirm:not(:disabled) { color:#fff; background:var(--accent); border-color:var(--accent); }
 .architecture-name-actions button.is-cancel:hover:not(:disabled) { color:var(--text); border-color:var(--muted); }
 .architecture-name-actions button:disabled { opacity:.45; cursor:default; }
