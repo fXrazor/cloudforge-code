@@ -37,6 +37,7 @@ import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
 import { visualResourcePlacement } from './resourceHierarchy.ts';
+import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
 import { createHostBridge, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostValidationRun } from './webviewBridge.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
@@ -1034,6 +1035,18 @@ export function Studio() {
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
  },[flow,architecture]);
 
+ const createAssociation = useCallback((source: Resource, option: AssociationOption, target?: Resource) => {
+  if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+  void loadCatalogue(source.provider).then(snapshot => {
+   const entry = snapshot.entries.find(item => item.type === option.type);
+   if (!entry) { setMessage(option.type + ' is not in the provider catalogue.'); return; }
+   const resource = buildAssociation(architecture, source, option, target, entry, crypto.randomUUID());
+   dispatch({ type: 'add', resource });
+   setSelectedId(resource.id); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+   setMessage('Added ' + option.label + (target ? ' joining ' + source.name + ' and ' + target.name : ' for ' + source.name));
+  }).catch(() => setMessage('Unable to load the provider catalogue.'));
+ }, [architecture]);
+
  function addTemplate(kind:'network'|'platform'|'workflow') {
   if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a template.'); return; }
   if(kind==='workflow'){
@@ -1177,7 +1190,7 @@ export function Studio() {
       ) : selected ? (
 						<>
        {detailTab === 'form' && <div>
-							<ResourceFields resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={()=>{setDetailTab('code');setInspectorOpen(true);}} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
+							<ResourceFields resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={()=>{setDetailTab('code');setInspectorOpen(true);}} onCreateAssociation={createAssociation} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
 							<div className="inspector-section"><h3>Connections</h3>
 								<p>{architecture.connections.filter(connection => endpointElementId(connection.target) === selected.id).length} incoming · {architecture.connections.filter(connection => endpointElementId(connection.source) === selected.id).length} outgoing</p>
 								<span className="muted">Design relationships</span>

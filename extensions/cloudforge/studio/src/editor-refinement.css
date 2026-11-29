@@ -395,3 +395,16 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .meta-arguments .meta-chips button { border: 0; background: transparent; color: var(--muted); padding: 2px; display: inline-flex; border-radius: 50%; cursor: pointer; }
 .meta-arguments .meta-chips button:hover { color: var(--text); background: var(--border); }
 .nested-block > summary .nested-block-name { font-style: normal; font-weight: 500; color: var(--muted); margin-left: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: 11px; }
+
+/* Links: references and association resources */
+.resource-links .links-incoming { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.resource-links .links-incoming li { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.resource-links .links-incoming li > span { display: grid; flex: 1; min-width: 0; }
+.resource-links .links-incoming small, .resource-links .links-option small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.resource-links .links-associate { display: grid; gap: 8px; }
+.resource-links .links-option { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.resource-links .links-option > div:first-child { display: grid; gap: 2px; min-width: 0; }
+.resource-links .links-option code { font-size: 10px; color: var(--muted); overflow-wrap: anywhere; }
+.resource-links .links-option-action { display: flex; gap: 6px; align-items: center; }
+.resource-links .links-option-action select { flex: 1; min-width: 0; }
+.resource-links .meta-label { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
