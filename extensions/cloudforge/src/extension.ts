@@ -1525,6 +1525,9 @@ export function activate(context: ExtensionContext): void {
 				case 'upgradeProvider':
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
+				case 'openTemplateLibrary':
+					await commands.executeCommand('cloudforge.openTemplateLibrary');
+					return;
 			}
 		},
 		onToggleFocusMode: setCanvasFocusMode,

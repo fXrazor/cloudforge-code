@@ -93,6 +93,24 @@ export function extraFieldValue(resource: Resource, target: FieldTarget): Value 
 	return visit(resource.terraformExtras);
 }
 
+/** The same field with a new Terraform expression; the field must already be configured in Terraform. */
+export function withExtraFieldValue(resource: Resource, target: FieldTarget, expression: string): TerraformExtraBody | undefined {
+	const body = resource.terraformExtras;
+	if (!body || extraFieldValue(resource, target) === undefined) { return undefined; }
+	const value: Value = { $expr: expression };
+	if (target.kind !== 'block') {
+		const name = target.kind === 'name' ? 'name' : target.kind === 'region' ? (getDef(resourceDefinition(resource).type)?.attributes.some(attribute => attribute.name === 'location') ? 'location' : 'region') : resource.catalogue ? target.name : fieldPath(target.name).join('.');
+		return { ...body, attrs: { ...body.attrs, [name]: value } };
+	}
+	const visit = (current: TerraformExtraBody): TerraformExtraBody => ({
+		...current,
+		blocks: current.blocks.map(block => block.resourceBlockId === target.blockId && block.body.attrs[target.name] !== undefined
+			? { ...block, body: { ...block.body, attrs: { ...block.body.attrs, [target.name]: value } } }
+			: { ...block, body: visit(block.body) }),
+	});
+	return visit(body);
+}
+
 export function pruneTerraformExtras(resource: Resource, blocks: readonly ResourceBlock[]): TerraformExtraBody | undefined {
 	const ids = new Set<string>();
 	const collect = (items: readonly ResourceBlock[]) => { for (const block of items) { ids.add(block.id); collect(block.blocks); } };

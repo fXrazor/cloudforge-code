@@ -443,7 +443,7 @@ export type HostInboundMessage =
 	/** A JSON document opened with openJsonGraph was saved in its editor. */
 	| { readonly type: 'jsonDocumentSaved'; readonly nodeId: string; readonly attribute: string; readonly content: string };
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary';
 
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }

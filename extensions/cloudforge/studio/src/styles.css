@@ -62,6 +62,8 @@ h3 { font-size: 13px; font-weight: 650; }
 	--danger: #ba3545;
 	--warning: #94610b;
 	--dependency: #8977b9;
+	/* Unselected Terraform dependency lines: barely there, so the diagram reads first. */
+	--dependency-quiet: #b4bccb;
 	height: 100dvh;
 	min-height: 600px;
 	display: flex;
@@ -88,6 +90,7 @@ h3 { font-size: 13px; font-weight: 650; }
 	--danger: #ff9ca6;
 	--warning: #eac173;
 	--dependency: #b5a4e1;
+	--dependency-quiet: #596276;
 }
 
 .app-header {
@@ -1190,7 +1193,8 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 /* Design connections: Terraform dependencies appear on selection as marching dots; others fade. */
 .react-flow__edge.is-faded { opacity: .22; transition: opacity .15s ease; }
 .react-flow__edge.is-faded:hover { opacity: .7; }
-.react-flow__edge.infrastructure-dependency:not(.is-flowing) .react-flow__edge-path { opacity: .55; }
+.react-flow__edge.infrastructure-dependency:not(.is-flowing) .react-flow__edge-path { opacity: .7; }
+.react-flow__edge.infrastructure-dependency.is-faded .react-flow__edge-path { opacity: .35; }
 .react-flow__edge.infrastructure-dependency.is-flowing .react-flow__edge-path { animation: cf-dependency-flow .9s linear infinite; filter: drop-shadow(0 0 2px color-mix(in srgb, var(--dependency) 45%, transparent)); }
 .react-flow__edge.infrastructure-dependency .react-flow__edge-textbg { stroke: color-mix(in srgb, var(--dependency) 45%, transparent); stroke-width: 1px; }
 .react-flow__edge.infrastructure-dependency .react-flow__edge-text { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10px; }

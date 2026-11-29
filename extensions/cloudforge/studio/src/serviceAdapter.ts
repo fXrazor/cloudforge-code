@@ -23,6 +23,7 @@ import type { Architecture, DesignConnection, Position, Provider, Resource, Reso
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
+import { arrangeArchitecture } from './autoLayout.ts';
 import { fitResourceContainers, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
@@ -713,15 +714,22 @@ export function projectGraphSnapshotToArchitecture(
 		: undefined;
 	const dependencyStyles = remapDependencyStyles(options.previousArchitecture?.dependencyStyles, oldIdToNewId, validResourceIds);
 
-	layoutNewResources(resources, preservedIds);
-
-	const architecture = fitResourceContainers({
+	const assembled: Architecture = {
 		...baseArch,
 		connections,
 		...(groups.length ? { groups } : {}),
 		...(layerOrder ? { layerOrder } : {}),
 		...(dependencyStyles ? { dependencyStyles } : {}),
-	});
+	};
+	// Opened for the first time (a template, an imported project): lay the whole diagram out.
+	// Otherwise only resources new since the last refresh are placed, beside what the user arranged.
+	let architecture: Architecture;
+	if (preservedIds.size === 0 && resources.length > 0) {
+		architecture = fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true, origin: { x: 60, y: 60 } }));
+	} else {
+		layoutNewResources(resources, preservedIds);
+		architecture = fitResourceContainers(assembled);
+	}
 
 	return {
 		architecture,

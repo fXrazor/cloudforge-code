@@ -27,8 +27,10 @@ export const DesignEdge = memo(function DesignEdge(props: EdgeProps<DesignEdgeTy
 		? connectionPath(connection, floating.sourceX, floating.sourceY, floating.targetX, floating.targetY, { source: floating.sourcePosition, target: floating.targetPosition })
 		: connectionPath(connection, props.sourceX, props.sourceY, props.targetX, props.targetY);
 	const dependency = props.data?.dependency;
-	const dash = props.data?.flowing ? '2 7' : props.data?.category === 'attachment' ? '6 5' : props.data?.category === 'ownership' ? undefined : dependency ? (connection.pattern === 'dotted' ? '2 6' : connectionDash(connection)) : connectionDash(connection);
+	// A Terraform dependency nobody has selected is a thin, light, solid line unless its style was chosen.
+	const quiet = dependency && !props.data?.flowing && !props.selected;
+	const dash = props.data?.flowing ? '2 7' : props.data?.category === 'attachment' ? '6 5' : props.data?.category === 'ownership' ? undefined : dependency ? (connection.pattern === 'dotted' ? '2 6' : connection.pattern ? connectionDash(connection) : undefined) : connectionDash(connection);
 	return <BaseEdge id={props.id} path={path} markerStart={props.markerStart} markerEnd={props.markerEnd} interactionWidth={24}
-		style={{ stroke: connection.stroke ?? (dependency ? 'var(--dependency)' : 'var(--accent)'), strokeWidth: connection.width ?? (props.data?.flowing ? 2 : 1.5), strokeDasharray: dash, strokeLinecap: 'round' }}
+		style={{ stroke: connection.stroke ?? (quiet ? 'var(--dependency-quiet)' : dependency ? 'var(--dependency)' : 'var(--accent)'), strokeWidth: connection.width ?? (props.data?.flowing ? 2 : quiet ? 1 : 1.5), strokeDasharray: dash, strokeLinecap: 'round' }}
 		label={props.data!.showLabel || props.selected ? connection.label : undefined} labelX={labelX} labelY={labelY + (connection.labelPosition === 'above' ? -18 : connection.labelPosition === 'below' ? 18 : 0)} labelStyle={{ fill: connection.labelColor ?? 'var(--text)', fontSize: connection.labelFontSize ?? 11 }} labelBgStyle={{ fill: 'var(--panel-solid)' }} labelBgPadding={[6, 3]} labelBgBorderRadius={4}/>;
 });

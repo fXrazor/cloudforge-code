@@ -38,7 +38,7 @@ import {
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -101,7 +101,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const [selectedConnectionId, setSelectedConnectionId] = useState('');
 	const [dependencyPick, setDependencyPick] = useState<{ id: string; left: number; top: number }>();
 	const [showConnections, setShowConnections] = useState(true);
-	const [allDependencies, setAllDependencies] = useState(false);
+	const [allDependencies, setAllDependencies] = useState(true);
 	const [dropFeedback, setDropFeedback] = useState<{target?:string;ok:boolean;reason:string}>();
 	const [showLabels, setShowLabels] = useState(false);
 	const [creatingConnection, setCreatingConnection] = useState(false);
@@ -262,7 +262,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 			if (!typeA || !typeB) { return undefined; }
 			return resourceIntelligence(typeA).rules.find(rule => rule.targets.includes(typeB))?.field ?? resourceIntelligence(typeB).rules.find(rule => rule.targets.includes(typeA))?.field;
 		};
-		return designEdgePresentation(architecture, dependencies, { selectedIds, showConnections, allDependencies, selectedDependencyId: selectedDependency?.id, nested, fieldFor });
+		const isContainer = (id: string) => { const item = byId.get(id); return !!item && isResourceContainer(item); };
+		return designEdgePresentation(architecture, dependencies, { selectedIds, showConnections, allDependencies, selectedDependencyId: selectedDependency?.id, nested, fieldFor, isContainer });
 	}, [architecture, dependencies, selectedIds, showConnections, allDependencies, selectedDependency]);
 	const edges = useMemo<DesignEdgeType[]>(() => [...architecture.connections.filter(connection => !needsConnectionOverlay(connection) && connection.id !== selectedConnectionId).map(connection => {
 		const look = edgePresentation.connections.get(connection.id);
@@ -275,7 +276,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			markerStart: arrow(!!connection.startArrow),
 			markerEnd: arrow(connection.endArrow !== false && (!look?.dependency || !!look.flowing)),
 			data: {
-				connection: look?.dependency ? { ...connection, label: look.label, routing: connection.routing ?? 'curve', pattern: connection.pattern ?? 'dotted' as const } : connection,
+				connection: look?.dependency ? { ...connection, label: look.label, routing: connection.routing ?? 'curve' } : connection,
 				showLabel: showLabels || labelIsAuthored(connection) || !!look?.flowing, dependency: look?.dependency, floating: look?.floating, flowing: look?.flowing,
 			},
 			ariaLabel: (look?.dependency ? 'Terraform dependency: ' : 'Design connection: ') + (connection.label || look?.label || endpointElementId(connection.source) + ' to ' + endpointElementId(connection.target)),
@@ -283,7 +284,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}), ...dependencies.flatMap(dependency => {
 		const look = edgePresentation.dependencies.get(dependency.id);
 		if (!look) { return []; }
-		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),pattern:'dotted' as const,routing:'curve' as const,...dependencyStyle(architecture,dependency.id),label:dependency.fields.join(', '),endArrow:false},showLabel:showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:'Inherited dependency: '+dependency.fields.join(', ')}];
+		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),routing:'curve' as const,...dependencyStyle(architecture,dependency.id),label:dependency.fields.join(', '),endArrow:false},showLabel:showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:'Inherited dependency: '+dependency.fields.join(', ')}];
 		})], [architecture, selectedConnectionId, showLabels, dependencies, edgePresentation, selectedDependency]);
 
 	function createItem(kind: BoardItem['kind'], shape?: ShapeId) {
@@ -699,7 +700,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<label><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} />Snap</label>
 				<label title="Snap to aligned edges and centres, or to equal spacing between neighbours, within 6 screen pixels. Grid snapping takes precedence."><input type="checkbox" checked={guides} onChange={event => {setGuides(event.target.checked);setGuideLines([]);}} />Alignment guides</label>
 				<label><input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} />Show connections</label>
-				<label><input type="checkbox" checked={allDependencies} onChange={event=>setAllDependencies(event.target.checked)}/>Always show Terraform dependencies</label>
+				<label title="Light lines for every Terraform reference. Off: a resource's references show only while it is selected."><input type="checkbox" checked={allDependencies} onChange={event=>setAllDependencies(event.target.checked)}/>Show Terraform dependencies</label>
 				<label><input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} />Show automatic and dependency labels</label>
 				<button aria-pressed={minimap} onClick={() => setMinimap(value => !value)}>Minimap</button>
 				<details className="canvas-shortcuts"><summary>Keyboard shortcuts</summary><p>Ctrl / Cmd + F: find on canvas<br/>Shift + 1 / 2 / 0: fit all / selection / 100%; + / -: zoom<br/>Ctrl / Cmd + V (text lines): paste as sticky-note cluster<br/>Ctrl / Cmd + click: extend selection<br/>Shift + drag: select an area; Alt + drag: clone<br/>Ctrl / Cmd + D: duplicate (repeats last move)<br/>Ctrl / Cmd + Arrows: spawn connected shape / note<br/>Ctrl / Cmd + Alt + C / V: copy / paste style<br/>Ctrl / Cmd + Alt + F: wrap selection in frame<br/>Tab / Shift + Tab on sticky note: spawn adjacent note<br/>PageUp / PageDown: step between frames<br/>Arrows: move 1 px; Shift + arrows: 10 px<br/>Enter: edit; Escape: clear selection<br/>V: select; H: pan; P: pen; T: text; N: note; R/O/D: shapes; L: connect<br/>[ and ]: rotate drawings 15° (Shift: 1°)<br/>F: focus selection; Space + drag: pan<br/>Alt + F10: move to the selection toolbar; Escape: back to the canvas<br/>Copy, duplicate, group and layer actions are in the selection menu.</p></details>
@@ -735,6 +736,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				</select>
 				<button aria-label="Zoom in" title="Zoom in" onClick={() => { autoFit.current = { at: 0 }; void flow?.zoomIn(); }}><Plus /></button>
 				<button aria-label="Fit architecture to view" title="Fit architecture to view" onClick={() => { autoFit.current = { at: 0 }; fitConnectionsAndNodes(); }}><Scan /></button>
+				{mode === 'visual' && architecture.resources.length > 1 && <button aria-label="Arrange diagram" title="Arrange diagram: resources into the subnets and containers they attach to, containers sized to fit, and what each resource uses to its left. Undo puts everything back." onClick={() => { dispatch({ type: 'canvas', command: { kind: 'layout' } }); autoFit.current = { at: 0 }; window.setTimeout(() => void flow?.fitView({ padding: canvasFitPadding, maxZoom: 1, duration: 240 }), 60); }}><LayoutDashboard /></button>}
 			</div>
 		</main>
 		</CanvasActionMenu>

@@ -58,9 +58,8 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
    {onSaveFile && <button type="button" className="quiet-button" disabled={dirty} title={dirty?'Apply the code draft before saving':'Save changes to ' + targetFileName + ' in project'} onClick={() => onSaveFile(targetFileName)}><Save size={13} /><span>Save {targetFileName}</span></button>}
   </div>;
  return <section className={'code-panel'+(compact?' code-panel-focused':'')} hidden={hidden} aria-label="Resource code editor">
-  {!compact && actions}
   <div className="code-content">
-   {compact?<div className="workspace-pane-heading"><Code2 size={17}/><div><h3>Terraform</h3><p>{fileLabel} · Linked project source</p></div></div>:<p className="resource-code-caption">{fileLabel} · {resource ? 'Selected resource' : 'Whole architecture'}</p>}
+   {compact?<div className="workspace-pane-heading"><Code2 size={17}/><div><h3>Terraform</h3><p>{fileLabel} · Linked project source</p></div></div>:<div className="resource-code-head"><p className="resource-code-caption">{fileLabel} · {resource ? 'Selected resource' : 'Whole architecture'}</p>{actions}</div>}
    {compact && actions}
    {compact?<details className="focused-code-help"><summary>Editing code</summary><p>Edit existing field values, then choose Apply to update the canvas draft and Save to write back to {targetFileName} in your project. Unapplied code stays in this editor when you close it. Tab indents inside the editor; press Ctrl+M first to make Tab move focus out.</p></details>:<p className="code-projection-note">Draft Terraform linked to {targetFileName}. Apply updates the canvas draft; Save writes back through Rust guarded save.</p>}
    <details className="resource-editor-appearance"><summary>Editor appearance</summary><EditorAppearance settings={settings} setSettings={setSettings}/></details>

@@ -9,11 +9,11 @@ import type { LiveSchemaMap } from './liveSchema.ts';
 import { loadCatalogue, groupServices, technologySections, serviceOnlyEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
-import { Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, Layers, StickyNote, MapPin } from 'lucide-react';
+import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, MapPin } from 'lucide-react';
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
-export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy }: {
+export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy }: {
  onAddPolicy?: (template: PolicyTemplate) => void;
  shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
@@ -21,6 +21,8 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  onDesignAdd: (kind: BoardItem['kind'],caption?:string, shape?:ShapeId) => void; resizeHandle: ReactNode;
  onAddCatalogue: (entry: CatalogueEntry, provider: Provider) => void;
  onTemplate: (kind: 'network' | 'platform' | 'workflow') => void;
+ /** Opens the Template Library, where templates live (hosted only). */
+ onOpenTemplates?: () => void;
  tab?: 'resources' | 'templates'; onTabChange?: (tab: 'resources' | 'templates') => void;
  liveSchemas?: LiveSchemaMap;
 }) {
@@ -84,7 +86,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  if (shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<ShapeLibrary onWorkflow={()=>onTemplate('workflow')} onBack={() => { onShapesBack(); requestAnimationFrame(() => shapesButton.current?.focus()); }} onAdd={(shape,label) => onDesignAdd('shape',label,shape)} /></aside>; }
  return <Tabs.Root asChild value={tab} onValueChange={setTab}><aside id="resource-library" className="resource-sidebar" hidden={!visible}>
   {resizeHandle}
-  <Tabs.List className="lab-tabs library-title" aria-label="Resource sidebar"><Tabs.Trigger value="resources">Resources</Tabs.Trigger><Tabs.Trigger value="templates">Templates</Tabs.Trigger><span className="spacer"/><span className="lib-count">{entries.length.toLocaleString()} types</span><button aria-label="Close resource library" onClick={onClose}><PanelLeftClose size={15}/></button></Tabs.List>
+  <Tabs.List className="lab-tabs library-title" aria-label="Resource sidebar"><Tabs.Trigger value="resources">Resources</Tabs.Trigger>{onOpenTemplates && <button type="button" className="lib-templates-link" onClick={onOpenTemplates} title="Start from a graded, ready-to-deploy architecture in the Template Library">Templates<ExternalLink size={12} aria-hidden="true"/></button>}<span className="spacer"/><span className="lib-count">{entries.length.toLocaleString()} types</span><button aria-label="Close resource library" onClick={onClose}><PanelLeftClose size={15}/></button></Tabs.List>
   <div className="cat-head">
    <div className="lib-provider"><ProviderMark provider={provider}/><select aria-label="Cloud provider" value={provider} onChange={event=>{setProvider(event.target.value as Provider);onSearch('');}}><option value="azure">Microsoft Azure</option><option value="aws">Amazon Web Services</option><option value="gcp">Google Cloud</option></select><details className="provider-schema"><summary aria-label="Provider version and schema">{snapshot ? 'v'+snapshot.version : '…'}<ChevronDown size={12}/></summary><div><strong>Catalogue snapshot</strong><p>{snapshot ? snapshot.source+' '+snapshot.version : 'Loading…'}</p><strong>Workspace form schemas</strong><p>{activeSchemas.length ? activeSchemas.length+' types · '+activeVersions.join(', ') : 'No live schema loaded for this provider.'}</p><p>Forms use workspace schemas when available. Changing the catalogue provider does not change your Terraform provider version.</p></div></details></div>
    <label className="lab-search"><Search size={14}/><input aria-label="Search resource library" placeholder="Search TF resources" value={search} onChange={event=>{onSearch(event.target.value);setServiceKey('');setLimit(80);}}/></label>
@@ -92,8 +94,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   </div>
   <div className="catalogue-scroll lab-catalogue">
    {failure && <p role="alert" className="lib-note">{failure}</p>}
-   {tab === 'templates' ? <><p className="lib-note faint">Add a sample pattern to the shared graph. Undo removes the pattern.</p>{(['network','platform'] as const).map(kind=><button key={kind} className="res-pick" onClick={()=>onTemplate(kind)}><Layers size={24}/><span className="res-text"><span className="res-name">{kind === 'network' ? 'Private network' : 'Application platform'}</span><span className="res-type">Azure sample · {kind === 'network' ? 'network and subnet' : 'cluster, storage and monitoring'}</span></span></button>)}</> :
-    current ? <><div className="drill-head"><button aria-label="Back to all services" onClick={()=>setServiceKey('')}><ChevronLeft size={16}/></button><img src={'./assets/'+current.icon} alt=""/><strong>{current.label}</strong><span className="spacer"/><span className="faint">{current.entries.length}</span></div><div className="res-list">{current.entries.map(row)}</div></> :
+   {current ? <><div className="drill-head"><button aria-label="Back to all services" onClick={()=>setServiceKey('')}><ChevronLeft size={16}/></button><img src={'./assets/'+current.icon} alt=""/><strong>{current.label}</strong><span className="spacer"/><span className="faint">{current.entries.length}</span></div><div className="res-list">{current.entries.map(row)}</div></> :
     needle ? <>{policyResults.length > 0 && section('policy-results',<><Shield size={14}/>Policies</>,<div className="res-list">{policyResults.map(policyPick)}</div>,policyResults.length)}{section('results',<><Search size={14}/>Results</>,<div className="res-list">{results.slice(0,limit).map(row)}</div>,results.length)}{results.length > limit && <button className="show-more" onClick={()=>setLimit(limit+80)}>Show more resources</button>}{snapshot && !results.length && <p className="lib-note faint">No matching resource. Try a Terraform type such as key_vault.</p>}</> :
     <>
      {favourites.some(value=>value.startsWith(prefix)) && section('fav',<><Star size={14}/>Favourites</>,<div className="resource-grid">{entries.filter(entry=>favourites.includes(prefix+entry.type)).map(tile)}</div>)}
