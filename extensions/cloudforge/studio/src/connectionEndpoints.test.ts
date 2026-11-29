@@ -256,3 +256,37 @@ test('arbitrary perimeter attachments project cleanly, follow moves/rotations, a
 	const svg = await presentationSvg(h.present);
 	assert.ok(svg.includes(',20') && svg.includes(',80'), 'SVG export preserves exact perimeter attachment coordinates');
 });
+
+test('floating lines leave from the facing sides and never from a container title row', async () => {
+	const { floatingAnchors } = await import('./connectionGeometry.ts');
+	const vm = { x: 600, y: 100, width: 64, height: 104 }; const nic = { x: 600, y: 400, width: 64, height: 104 };
+	const down = floatingAnchors(vm, nic);
+	assert.deepEqual([down.sourceX, down.sourceY, down.targetX, down.targetY], [632, 204, 632, 400]);
+	const side = floatingAnchors({ x: 0, y: 0, width: 64, height: 104 }, { x: 400, y: 20, width: 64, height: 104 });
+	assert.equal(side.sourceX, 64); assert.equal(side.targetX, 400);
+	// Subnet inside a VNet: from the subnet's top edge to the bottom of the VNet's title row.
+	const nested = floatingAnchors({ x: 40, y: 200, width: 300, height: 200 }, { x: 0, y: 100, width: 600, height: 400 });
+	assert.equal(nested.nested, true); assert.equal(nested.sourceY, 200); assert.equal(nested.targetY, 144);
+});
+
+test('Terraform dependencies show only for the selected resource; drawn lines fade around a selection', async () => {
+	const { designEdgePresentation } = await import('./designEdgePresentation.ts');
+	const service = { id: 'vm->nic', origin: { kind: 'service' as const, edgeKind: 'reference' }, source: { kind: 'element' as const, elementId: 'vm' }, target: { kind: 'element' as const, elementId: 'nic' } };
+	const drawn = { id: 'c1', source: { kind: 'element' as const, elementId: 'note', port: 'output' as const }, target: { kind: 'element' as const, elementId: 'disk', port: 'input' as const } };
+	const dependencies = [{ id: 'dependency:nic:vm', source: 'nic', target: 'vm', fields: ['network_interface_ids'] }, { id: 'dependency:subnet:nic', source: 'subnet', target: 'nic', fields: ['ip_configuration.subnet_id'] }];
+	const idle = designEdgePresentation({ connections: [service, drawn] }, dependencies, { selectedIds: [], showConnections: true, allDependencies: false });
+	assert.equal(idle.connections.get('vm->nic')!.visible, false);
+	assert.equal(idle.connections.get('c1')!.visible, true);
+	assert.equal(idle.dependencies.has('dependency:nic:vm'), false, 'the service edge already draws this pair');
+	assert.equal(idle.dependencies.get('dependency:subnet:nic')!.visible, false);
+	const picked = designEdgePresentation({ connections: [service, drawn] }, dependencies, { selectedIds: ['nic'], showConnections: true, allDependencies: false });
+	const edge = picked.connections.get('vm->nic')!;
+	assert.equal(edge.visible, true); assert.equal(edge.flowing, true); assert.equal(edge.label, 'network_interface_ids'); assert.equal(edge.floating, true);
+	assert.equal(picked.dependencies.get('dependency:subnet:nic')!.flowing, true);
+	assert.equal(picked.connections.get('c1')!.faded, true);
+	assert.equal(picked.connections.get('c1')!.floating, false, 'a line drawn to a port keeps that port');
+	const inSubnet = { id: 'nic->subnet', origin: { kind: 'service' as const, edgeKind: 'reference' }, source: { kind: 'element' as const, elementId: 'nic' }, target: { kind: 'element' as const, elementId: 'subnet' } };
+	const contained = designEdgePresentation({ connections: [inSubnet] }, [], { selectedIds: ['nic'], showConnections: true, allDependencies: true, nested: (a, b) => a === 'nic' && b === 'subnet', fieldFor: () => 'ip_configuration.subnet_id' });
+	assert.equal(contained.connections.get('nic->subnet')!.visible, false, 'the subnet box already shows that the NIC is in it');
+	assert.equal(contained.connections.get('nic->subnet')!.label, 'ip_configuration.subnet_id');
+});

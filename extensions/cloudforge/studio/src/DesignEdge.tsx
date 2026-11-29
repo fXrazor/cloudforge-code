@@ -1,14 +1,34 @@
 import { memo } from 'react';
-import { BaseEdge, type Edge, type EdgeProps } from '@xyflow/react';
+import { BaseEdge, useInternalNode, type Edge, type EdgeProps, type InternalNode } from '@xyflow/react';
 import type { DesignConnection } from './model.ts';
-import { connectionDash, connectionPath } from './connectionGeometry.ts';
+import { connectionDash, connectionPath, floatingAnchors, type ElementBox } from './connectionGeometry.ts';
 import type { InfrastructureRelationship } from './infrastructureRelationships.ts';
 
-export type DesignEdgeType = Edge<{ connection: DesignConnection; showLabel: boolean; dependency?:boolean; category?: InfrastructureRelationship['category'] }, 'design'>;
+export type DesignEdgeType = Edge<{
+	connection: DesignConnection; showLabel: boolean; dependency?: boolean; category?: InfrastructureRelationship['category'];
+	/** Leave from the side facing the other element (Terraform dependencies and other port-less links). */
+	floating?: boolean;
+	/** Draw as marching dots: the dependency belongs to the selected resource. */
+	flowing?: boolean;
+}, 'design'>;
+
+function nodeBox(node: InternalNode | undefined): ElementBox | undefined {
+	if (!node?.measured?.width || !node.measured.height) { return undefined; }
+	const { x, y } = node.internals.positionAbsolute;
+	return { x, y, width: node.measured.width, height: node.measured.height };
+}
+
 export const DesignEdge = memo(function DesignEdge(props: EdgeProps<DesignEdgeType>) {
 	const connection = props.data!.connection;
-	const [path, labelX, labelY] = connectionPath(connection, props.sourceX, props.sourceY, props.targetX, props.targetY);
+	const sourceBox = nodeBox(useInternalNode(props.source));
+	const targetBox = nodeBox(useInternalNode(props.target));
+	const floating = props.data?.floating && sourceBox && targetBox ? floatingAnchors(sourceBox, targetBox) : undefined;
+	const [path, labelX, labelY] = floating
+		? connectionPath(connection, floating.sourceX, floating.sourceY, floating.targetX, floating.targetY, { source: floating.sourcePosition, target: floating.targetPosition })
+		: connectionPath(connection, props.sourceX, props.sourceY, props.targetX, props.targetY);
+	const dependency = props.data?.dependency;
+	const dash = props.data?.flowing ? '2 7' : props.data?.category === 'attachment' ? '6 5' : props.data?.category === 'ownership' ? undefined : dependency ? (connection.pattern === 'dotted' ? '2 6' : connectionDash(connection)) : connectionDash(connection);
 	return <BaseEdge id={props.id} path={path} markerStart={props.markerStart} markerEnd={props.markerEnd} interactionWidth={24}
-		style={{ stroke: connection.stroke ?? (props.data?.dependency ? 'var(--dependency)' : 'var(--accent)'), strokeWidth: connection.width ?? 1.5, strokeDasharray: props.data?.category === 'attachment' ? '6 5' : props.data?.category === 'ownership' ? undefined : props.data?.dependency ? (connection.pattern === 'dotted' ? '2 6' : connectionDash(connection)) : connectionDash(connection), strokeLinecap: 'round' }}
-		label={props.data!.showLabel || props.selected ? connection.label : undefined} labelX={labelX} labelY={labelY + (connection.labelPosition === 'above' ? -18 : connection.labelPosition === 'below' ? 18 : 0)} labelStyle={{ fill: connection.labelColor ?? 'var(--text)', fontSize: connection.labelFontSize ?? 11 }} labelBgStyle={{ fill: 'var(--panel-solid)' }}/>;
+		style={{ stroke: connection.stroke ?? (dependency ? 'var(--dependency)' : 'var(--accent)'), strokeWidth: connection.width ?? (props.data?.flowing ? 2 : 1.5), strokeDasharray: dash, strokeLinecap: 'round' }}
+		label={props.data!.showLabel || props.selected ? connection.label : undefined} labelX={labelX} labelY={labelY + (connection.labelPosition === 'above' ? -18 : connection.labelPosition === 'below' ? 18 : 0)} labelStyle={{ fill: connection.labelColor ?? 'var(--text)', fontSize: connection.labelFontSize ?? 11 }} labelBgStyle={{ fill: 'var(--panel-solid)' }} labelBgPadding={[6, 3]} labelBgBorderRadius={4}/>;
 });

@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { shapeDefinitions, type ShapeId } from './shapes.ts';
 import { DesignEdge, type DesignEdgeType } from './DesignEdge.tsx';
+import { designEdgePresentation } from './designEdgePresentation.ts';
 import { ConnectionOverlays, labelIsAuthored } from './ConnectionOverlays.tsx';
 import { DependencyTools, dependencyStyle } from './DependencyTools.tsx';
 import { ConnectionCreate } from './ConnectionCreate.tsx';
@@ -25,6 +26,7 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { infrastructureRelationships } from './infrastructureRelationships.ts';
+import { resourceIntelligence } from './providerKnowledge.ts';
 import { dispatchCanvasAction } from './canvasMutationPolicy.ts';
 import { SelectionAnchor } from './SelectionAnchor.tsx';
 import { alignmentGuides, type GuideLine } from './alignmentGuides.ts';
@@ -251,17 +253,38 @@ export const DesignCanvas = memo(function DesignCanvas({
 		setNodes(next);
 	};
 
-	const edges = useMemo<DesignEdgeType[]>(() => [...architecture.connections.filter(connection => !needsConnectionOverlay(connection) && connection.id !== selectedConnectionId).map(connection => ({
-		...connection, source: endpointElementId(connection.source)!, target: endpointElementId(connection.target)!,
-		sourceHandle: connection.source.kind === 'element' ? connection.source.port ?? 'output' : 'output', targetHandle: connection.target.kind === 'element' ? connection.target.port ?? 'input' : 'input',
-		type: 'design' as const, selected: connection.id === selectedConnectionId, hidden: !showConnections,
-		markerStart: connection.startArrow ? { type: MarkerType.ArrowClosed, color: connection.stroke ?? '#7565bd', width: 15, height: 15 } : undefined,
-		markerEnd: connection.endArrow === false ? undefined : { type: MarkerType.ArrowClosed, color: connection.stroke ?? '#7565bd', width: 15, height: 15 },
-		data: { connection, showLabel: showLabels || labelIsAuthored(connection) }, ariaLabel: 'Design connection: ' + (connection.label || endpointElementId(connection.source) + ' to ' + endpointElementId(connection.target))
-	})), ...dependencies.map(dependency=>{
-		const active=selectedIds.includes(dependency.source)||selectedIds.includes(dependency.target);
-			return {...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!showConnections||!active&&!allDependencies&&dependency.id!==selectedDependency?.id,animated:false,className:'infrastructure-dependency',selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),pattern:'dotted' as const,...dependencyStyle(architecture,dependency.id),label:dependency.fields.join(', '),endArrow:false},showLabel:showLabels||active||dependency.id===selectedDependency?.id,dependency:true},ariaLabel:'Inherited dependency: '+dependency.fields.join(', ')};
-		})], [architecture.connections, selectedConnectionId, showConnections, showLabels, dependencies, mode, allDependencies, selectedIds, architecture.dependencyStyles, selectedDependency]);
+	const edgePresentation = useMemo(() => {
+		const byId = new Map(architecture.resources.map(resource => [resource.id, resource]));
+		const ancestors = new Map(architecture.resources.map(resource => [resource.id, new Set(visualAncestors(architecture, resource).map(item => item.id))]));
+		const nested = (a: string, b: string) => !!ancestors.get(a)?.has(b) || !!ancestors.get(b)?.has(a);
+		const fieldFor = (a: string, b: string) => {
+			const typeA = byId.get(a) && resourceDefinition(byId.get(a)!).type; const typeB = byId.get(b) && resourceDefinition(byId.get(b)!).type;
+			if (!typeA || !typeB) { return undefined; }
+			return resourceIntelligence(typeA).rules.find(rule => rule.targets.includes(typeB))?.field ?? resourceIntelligence(typeB).rules.find(rule => rule.targets.includes(typeA))?.field;
+		};
+		return designEdgePresentation(architecture, dependencies, { selectedIds, showConnections, allDependencies, selectedDependencyId: selectedDependency?.id, nested, fieldFor });
+	}, [architecture, dependencies, selectedIds, showConnections, allDependencies, selectedDependency]);
+	const edges = useMemo<DesignEdgeType[]>(() => [...architecture.connections.filter(connection => !needsConnectionOverlay(connection) && connection.id !== selectedConnectionId).map(connection => {
+		const look = edgePresentation.connections.get(connection.id);
+		const arrow = (show: boolean) => show ? { type: MarkerType.ArrowClosed, color: connection.stroke ?? (look?.dependency ? '#8977b9' : '#7565bd'), width: 15, height: 15 } : undefined;
+		return {
+			...connection, source: endpointElementId(connection.source)!, target: endpointElementId(connection.target)!,
+			sourceHandle: connection.source.kind === 'element' ? connection.source.port ?? 'output' : 'output', targetHandle: connection.target.kind === 'element' ? connection.target.port ?? 'input' : 'input',
+			type: 'design' as const, selected: connection.id === selectedConnectionId, hidden: !look?.visible,
+			className: [look?.dependency ? 'infrastructure-dependency' : '', look?.flowing ? 'is-flowing' : '', look?.faded ? 'is-faded' : ''].filter(Boolean).join(' ') || undefined,
+			markerStart: arrow(!!connection.startArrow),
+			markerEnd: arrow(connection.endArrow !== false && (!look?.dependency || !!look.flowing)),
+			data: {
+				connection: look?.dependency ? { ...connection, label: look.label, routing: connection.routing ?? 'curve', pattern: connection.pattern ?? 'dotted' as const } : connection,
+				showLabel: showLabels || labelIsAuthored(connection) || !!look?.flowing, dependency: look?.dependency, floating: look?.floating, flowing: look?.flowing,
+			},
+			ariaLabel: (look?.dependency ? 'Terraform dependency: ' : 'Design connection: ') + (connection.label || look?.label || endpointElementId(connection.source) + ' to ' + endpointElementId(connection.target)),
+		};
+	}), ...dependencies.flatMap(dependency => {
+		const look = edgePresentation.dependencies.get(dependency.id);
+		if (!look) { return []; }
+		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),pattern:'dotted' as const,routing:'curve' as const,...dependencyStyle(architecture,dependency.id),label:dependency.fields.join(', '),endArrow:false},showLabel:showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:'Inherited dependency: '+dependency.fields.join(', ')}];
+		})], [architecture, selectedConnectionId, showLabels, dependencies, edgePresentation, selectedDependency]);
 
 	function createItem(kind: BoardItem['kind'], shape?: ShapeId) {
 		if (mode !== 'visual') { return; }
@@ -676,7 +699,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<label><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} />Snap</label>
 				<label title="Snap to aligned edges and centres, or to equal spacing between neighbours, within 6 screen pixels. Grid snapping takes precedence."><input type="checkbox" checked={guides} onChange={event => {setGuides(event.target.checked);setGuideLines([]);}} />Alignment guides</label>
 				<label><input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} />Show connections</label>
-				<label><input type="checkbox" checked={allDependencies} onChange={event=>setAllDependencies(event.target.checked)}/>All inherited dependencies</label>
+				<label><input type="checkbox" checked={allDependencies} onChange={event=>setAllDependencies(event.target.checked)}/>Always show Terraform dependencies</label>
 				<label><input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} />Show automatic and dependency labels</label>
 				<button aria-pressed={minimap} onClick={() => setMinimap(value => !value)}>Minimap</button>
 				<details className="canvas-shortcuts"><summary>Keyboard shortcuts</summary><p>Ctrl / Cmd + F: find on canvas<br/>Shift + 1 / 2 / 0: fit all / selection / 100%; + / -: zoom<br/>Ctrl / Cmd + V (text lines): paste as sticky-note cluster<br/>Ctrl / Cmd + click: extend selection<br/>Shift + drag: select an area; Alt + drag: clone<br/>Ctrl / Cmd + D: duplicate (repeats last move)<br/>Ctrl / Cmd + Arrows: spawn connected shape / note<br/>Ctrl / Cmd + Alt + C / V: copy / paste style<br/>Ctrl / Cmd + Alt + F: wrap selection in frame<br/>Tab / Shift + Tab on sticky note: spawn adjacent note<br/>PageUp / PageDown: step between frames<br/>Arrows: move 1 px; Shift + arrows: 10 px<br/>Enter: edit; Escape: clear selection<br/>V: select; H: pan; P: pen; T: text; N: note; R/O/D: shapes; L: connect<br/>[ and ]: rotate drawings 15° (Shift: 1°)<br/>F: focus selection; Space + drag: pan<br/>Alt + F10: move to the selection toolbar; Escape: back to the canvas<br/>Copy, duplicate, group and layer actions are in the selection menu.</p></details>

@@ -1185,3 +1185,13 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 	gap: 8px;
 	justify-content: flex-end;
 }
+
+/* Design connections: Terraform dependencies appear on selection as marching dots; others fade. */
+.react-flow__edge.is-faded { opacity: .22; transition: opacity .15s ease; }
+.react-flow__edge.is-faded:hover { opacity: .7; }
+.react-flow__edge.infrastructure-dependency:not(.is-flowing) .react-flow__edge-path { opacity: .55; }
+.react-flow__edge.infrastructure-dependency.is-flowing .react-flow__edge-path { animation: cf-dependency-flow .9s linear infinite; filter: drop-shadow(0 0 2px color-mix(in srgb, var(--dependency) 45%, transparent)); }
+.react-flow__edge.infrastructure-dependency .react-flow__edge-textbg { stroke: color-mix(in srgb, var(--dependency) 45%, transparent); stroke-width: 1px; }
+.react-flow__edge.infrastructure-dependency .react-flow__edge-text { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10px; }
+@keyframes cf-dependency-flow { to { stroke-dashoffset: -18; } }
+@media (prefers-reduced-motion: reduce) { .react-flow__edge.infrastructure-dependency.is-flowing .react-flow__edge-path { animation: none; } }
