@@ -31,7 +31,7 @@ type CloudForgeServiceMethod =
 	| 'chooseTerraformRoot' | 'selectArchitecture' | 'readArchitecture'
 	| 'startValidationRun' | 'pollValidationRun' | 'cancelValidationRun'
 	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'readResourceValues'
-	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch'
+	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
 	| 'summarizeState' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn'
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
@@ -291,7 +291,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'chooseTerraformRoot' && method !== 'selectArchitecture' && method !== 'readArchitecture' &&
 		method !== 'startValidationRun' && method !== 'pollValidationRun' && method !== 'cancelValidationRun' &&
 		method !== 'previewDraftSave' && method !== 'applyDraftSave' && method !== 'previewFocusedSave' && method !== 'applyFocusedSave' &&
-		method !== 'previewFocusedSaveBatch' && method !== 'applyFocusedSaveBatch' &&
+		method !== 'previewFocusedSaveBatch' && method !== 'applyFocusedSaveBatch' && method !== 'previewBlockMoves' &&
 		method !== 'summarizeState' && method !== 'listCloudConnections' && method !== 'setCloudConnection' && method !== 'storeCloudKey' && method !== 'removeCloudConnection' && method !== 'checkCloudSignIn' &&
 		method !== 'inspectDependencies' && method !== 'readResourceValues' &&
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
@@ -349,6 +349,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'applyFocusedSave':
 		case 'previewFocusedSaveBatch':
 		case 'applyFocusedSaveBatch':
+		case 'previewBlockMoves':
 		case 'applyProviderUpgrade':
 			if (!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId || typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)) {
 				return failure('SCOPE_DENIED', 'The requested architecture is not active in this window.');

@@ -1379,6 +1379,24 @@ export function activate(context: ExtensionContext): void {
 			const preview = parseSaveAllPreview(result.value);
 			return preview ? { ok: true, preview } : { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
 		},
+		async onPreviewBlockMoves(workspaceId, architectureId, expectedSourceRevision, moves) {
+			const result = await callService<unknown>('previewBlockMoves', {
+				workspaceId, architectureId, expectedSourceRevision,
+				moves: moves.map(({ address, toFile }) => ({ address, toFile })),
+			});
+			if (!result.ok) {
+				const code = result.error.code;
+				return {
+					ok: false, error: code === 'UNSUPPORTED_FORMAT'
+						? { code, message: l10n.t('A Terraform file in this architecture has syntax errors. Fix it in the code editor before organising files.') }
+						: code === 'INVALID_PARAMS'
+							? { code, message: l10n.t('A block to move was not found, or is declared more than once. Refresh and try again.') }
+							: draftSaveErrorMessage(code)
+				};
+			}
+			const preview = parseSaveAllPreview(result.value);
+			return preview ? { ok: true, preview } : { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
+		},
 		async onApplySaveAll(workspaceId, architectureId, expectedSourceRevision, previewToken) {
 			// The merged text of every file stays in the service; only the token goes back.
 			const result = await callService<unknown>('applyFocusedSaveBatch', { workspaceId, architectureId, expectedSourceRevision, previewToken });

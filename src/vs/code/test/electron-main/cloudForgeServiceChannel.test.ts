@@ -441,6 +441,13 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('previewFocusedSaveBatch', { ...batchBase, files: Array.from({ length: 17 }, (_, index) => ({ fileName: `f${index}.tf`, contents: '' })) }), undefined);
 		assert.ok(validateCloudForgeServiceParams('applyFocusedSaveBatch', { ...batchBase, previewToken: 'save-0123456789abcdef0123456789abcdef' }));
 		assert.strictEqual(validateCloudForgeServiceParams('applyFocusedSaveBatch', { ...batchBase, previewToken: 'save-0123456789abcdef0123456789abcdef', fileName: 'main.tf' }), undefined);
+		const moves = [{ address: 'azurerm_virtual_network.hub', toFile: 'network.tf' }, { address: 'data.azurerm_client_config.current', toFile: 'main.tf' }, { address: 'module.net', toFile: 'network.tf' }];
+		assert.deepStrictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves }), { ...batchBase, moves });
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a.b', toFile: '../x.tf' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a.b', toFile: 'x.tf.json' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a b', toFile: 'x.tf' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a.b', toFile: 'x.tf', extra: 1 }] }), undefined);
 
 		assert.ok(validateCloudForgeServiceParams('readResourceValues', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256 }));
 		assert.ok(validateCloudForgeServiceParams('summarizeState', { workspaceId, architectureId: `${workspaceId}-architecture-1` }));

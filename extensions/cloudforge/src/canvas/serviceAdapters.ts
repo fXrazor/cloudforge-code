@@ -47,7 +47,8 @@ import type {
 	DraftSavePreviewResult,
 	SaveAllApplyResult,
 	SaveAllPreviewFile,
-	SaveAllPreviewResult
+	SaveAllPreviewResult,
+	BlockMove
 } from './protocol';
 import type {
 	FieldAccess,
@@ -1044,7 +1045,15 @@ export function parseSaveAllPreview(value: unknown): SaveAllPreviewResult | unde
 			...optionalMerge(file.merge),
 		});
 	}
-	return { sourceRevision: value.sourceRevision, files, previewToken: value.previewToken };
+	const moved: BlockMove[] = [];
+	if (Array.isArray(value.moved)) {
+		for (const move of value.moved.slice(0, 256)) {
+			if (isRecord(move) && isNonEmptyString(move.address, 512) && isNonEmptyString(move.from, 255) && isNonEmptyString(move.to, 255)) {
+				moved.push({ address: move.address, from: move.from, to: move.to });
+			}
+		}
+	}
+	return { sourceRevision: value.sourceRevision, files, previewToken: value.previewToken, ...(Array.isArray(value.moved) ? { moved } : {}) };
 }
 
 export function parseSaveAllApply(value: unknown): SaveAllApplyResult | undefined {

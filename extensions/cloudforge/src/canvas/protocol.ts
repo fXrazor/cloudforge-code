@@ -158,6 +158,15 @@ export interface SaveAllPreviewResult {
 	readonly sourceRevision: string;
 	readonly files: readonly SaveAllPreviewFile[];
 	readonly previewToken: string;
+	/** Organise files (`previewBlockMoves`): the blocks that move. */
+	readonly moved?: readonly BlockMove[];
+}
+
+/** One block an Organise files preview moves, by Terraform address. */
+export interface BlockMove {
+	readonly address: string;
+	readonly from: string;
+	readonly to: string;
 }
 
 export interface SaveAllApplyResult {
@@ -642,6 +651,12 @@ export type ExtensionToWebviewMessage =
 		| { readonly ok: false; readonly error: DraftSaveError };
 	}
 	| {
+		readonly type: 'blockMovePreview';
+		readonly result:
+		| { readonly ok: true; readonly preview: SaveAllPreviewResult }
+		| { readonly ok: false; readonly error: DraftSaveError };
+	}
+	| {
 		readonly type: 'saveAllApplied';
 		readonly result:
 		| { readonly ok: true; readonly applied: SaveAllApplyResult }
@@ -768,6 +783,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
+	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| {
@@ -788,6 +804,10 @@ const MAX_COLLAPSED_GROUPS = 256;
 const MAX_DRAFT_SAVE_CHARS = 512 * 1024;
 /** Mirrors the broker: 16 files, and the whole batch must fit one 2 MiB service request. */
 const MAX_SAVE_ALL_FILES = 16;
+/** Organise files: `resource`, `data` and `module` addresses moved to another top-level `.tf` file. */
+const MAX_BLOCK_MOVES = 256;
+const BLOCK_ADDRESS = /^(?:data\.|module\.)?[A-Za-z_][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,127})?$/;
+const TF_MOVE_TARGET = /^(?!\.)[A-Za-z0-9._-]{1,120}\.tf$/i;
 const MAX_SAVE_ALL_CHARS = 1_800_000;
 const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
 const MAX_FRAMES = 48;
@@ -1303,6 +1323,23 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'applySaveAll':
 			return isOpaqueId(value.previewToken) ? { type: 'applySaveAll', previewToken: value.previewToken } : undefined;
+		case 'requestBlockMovePreview': {
+			if (!Array.isArray(value.moves) || value.moves.length === 0 || value.moves.length > MAX_BLOCK_MOVES) {
+				return undefined;
+			}
+			const moves: { address: string; toFile: string }[] = [];
+			for (const move of value.moves) {
+				if (
+					typeof move !== 'object' || move === null || Array.isArray(move) || Object.keys(move).some(key => key !== 'address' && key !== 'toFile') ||
+					typeof move.address !== 'string' || !BLOCK_ADDRESS.test(move.address) ||
+					typeof move.toFile !== 'string' || !TF_MOVE_TARGET.test(move.toFile)
+				) {
+					return undefined;
+				}
+				moves.push({ address: move.address, toFile: move.toFile });
+			}
+			return { type: 'requestBlockMovePreview', moves };
+		}
 		case 'requestSchema':
 			if ((value.kind !== 'resource' && value.kind !== 'dataSource') || !isTypeName(value.typeName)) {
 				return undefined;

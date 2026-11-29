@@ -38,7 +38,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
-	'previewFocusedSaveBatch', 'applyFocusedSaveBatch',
+	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
 	'inspectDependencies', 'readResourceValues', 'listCloudRegions', 'readModule',
 	'summarizeState', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
@@ -618,6 +618,35 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				architectureId: value.architectureId,
 				expectedSourceRevision: value.expectedSourceRevision,
 				files
+			};
+		}
+		case 'previewBlockMoves': {
+			// Organise files: move resource/data/module blocks to other .tf files of the architecture.
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'moves']) ||
+				!isOpaqueId(value.workspaceId) ||
+				!isOpaqueId(value.architectureId) ||
+				typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision) ||
+				!Array.isArray(value.moves) || value.moves.length === 0 || value.moves.length > 256
+			) {
+				return undefined;
+			}
+			const moves: { address: string; toFile: string }[] = [];
+			for (const move of value.moves) {
+				if (
+					!isRecord(move) || !hasOnlyKeys(move, ['address', 'toFile']) ||
+					typeof move.address !== 'string' || !/^(?:data\.|module\.)?[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)?$/.test(move.address) || move.address.length > 512 ||
+					!isPathComponent(move.toFile) || move.toFile.startsWith('.') || !move.toFile.toLowerCase().endsWith('.tf') || move.toFile.length <= 3
+				) {
+					return undefined;
+				}
+				moves.push({ address: move.address, toFile: move.toFile });
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				expectedSourceRevision: value.expectedSourceRevision,
+				moves
 			};
 		}
 		case 'applyFocusedSaveBatch': {

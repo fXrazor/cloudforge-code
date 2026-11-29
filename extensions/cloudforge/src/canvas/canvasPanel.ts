@@ -80,6 +80,13 @@ export interface CanvasPanelHost {
 		expectedSourceRevision: string,
 		files: readonly SaveAllFile[]
 	): Promise<{ readonly ok: true; readonly preview: SaveAllPreviewResult } | { readonly ok: false; readonly error: DraftSaveError }>;
+	/** Organise files: previews moving blocks between files byte for byte (`previewBlockMoves`); applied with `onApplySaveAll`. */
+	onPreviewBlockMoves?(
+		workspaceId: string,
+		architectureId: string,
+		expectedSourceRevision: string,
+		moves: readonly { readonly address: string; readonly toFile: string }[]
+	): Promise<{ readonly ok: true; readonly preview: SaveAllPreviewResult } | { readonly ok: false; readonly error: DraftSaveError }>;
 	onApplySaveAll?(
 		workspaceId: string,
 		architectureId: string,
@@ -652,6 +659,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 				}
 				this.post({ type: 'saveAllPreview', result });
+				return;
+			}
+			case 'requestBlockMovePreview': {
+				const graph = this.graph;
+				if (!graph || !this.host.onPreviewBlockMoves) {
+					this.post({
+						type: 'blockMovePreview',
+						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Organising files is not available in this window.') } },
+					});
+					return;
+				}
+				const result = await this.host.onPreviewBlockMoves(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.moves);
+				if (!this.isSameGraph(graph)) {
+					return;
+				}
+				this.post({ type: 'blockMovePreview', result });
 				return;
 			}
 			case 'applySaveAll': {
