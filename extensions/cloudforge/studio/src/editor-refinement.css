@@ -409,6 +409,31 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .resource-links .links-option-action select { flex: 1; min-width: 0; }
 .resource-links .meta-label { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
 
+/* Outputs: output blocks that read this resource, and quick picks for its exported attributes. */
+.resource-outputs .outputs-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.resource-outputs .outputs-list > li { border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: grid; gap: 6px; min-width: 0; }
+.resource-outputs .outputs-list > li.has-error { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
+.resource-outputs .output-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.resource-outputs .output-head > svg { color: var(--muted); flex-shrink: 0; }
+.resource-outputs .output-name { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
+.resource-outputs .output-sensitive { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; margin: 0; }
+.resource-outputs .output-sensitive input { margin: 0; }
+.resource-outputs .output-remove { border: 0; background: transparent; color: var(--muted); padding: 3px; display: inline-flex; border-radius: 50%; cursor: pointer; }
+.resource-outputs .output-remove:hover { color: var(--text); background: var(--border); }
+.resource-outputs .output-field { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 6px; margin: 0; }
+.resource-outputs .output-field > span { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; color: var(--muted); }
+.resource-outputs .output-value { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.resource-outputs .output-findings { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 11.5px; }
+.resource-outputs .output-findings li { display: flex; gap: 6px; align-items: flex-start; line-height: 1.4; }
+.resource-outputs .output-findings li svg { flex-shrink: 0; margin-top: 2px; }
+.resource-outputs .output-findings .is-error { color: var(--danger); }
+.resource-outputs .output-findings .is-warning { color: var(--warning, #b45309); }
+.resource-outputs .outputs-add { display: grid; gap: 8px; }
+.resource-outputs .outputs-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.resource-outputs .outputs-quick .quiet-button { font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; padding: 3px 8px; }
+.resource-outputs .outputs-other { display: flex; gap: 6px; }
+.resource-outputs .outputs-other input { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+
 /* A subscription frame carries Azure's gold key beside its caption, and a gold edge. */
 .studio .board-item.frame.has-scope { border-color: color-mix(in srgb, #e8a600 55%, var(--border)); }
 .studio .board-item.frame.has-scope > .frame-scope-icon { position: absolute; top: 6px; left: 8px; width: 22px; height: 22px; pointer-events: none; z-index: 1; }

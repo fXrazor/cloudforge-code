@@ -24,7 +24,8 @@ import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoi
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
 import { fitResourceContainers, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
-import { projectResourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
+import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
+import { outputSourceFile } from './outputs.ts';
 import type {
 	HostCloudRegionsPayload,
 	HostEngineValidateReport,
@@ -623,6 +624,7 @@ export function projectGraphSnapshotToArchitecture(
 		// architecture is projected without previousArchitecture and takes its service title.
 		name: (options.preferSnapshotName && snapshot.architectureName) || (options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture')),
 		variables: options.previousArchitecture?.variables ? structuredClone(options.previousArchitecture.variables) : [],
+		...(options.previousArchitecture?.outputs ? { outputs: structuredClone(options.previousArchitecture.outputs) } : {}),
 		resources,
 		items: remappedItems,
 		connections: [],
@@ -893,8 +895,22 @@ export function sourceChanges(architecture: Architecture, snapshot: HostGraphSna
 	return { removeAddresses: removeAddresses.slice(0, 256), renames: renames.slice(0, 256) };
 }
 
+/** Outputs renamed on the canvas keep their place in the file: `output.old` becomes `output.new`. */
+function outputRenames(architecture: Architecture, baseline: Architecture, fileName: string): { from: string; to: string }[] {
+	const before = new Map((baseline.outputs ?? []).filter(output => outputSourceFile(baseline, output) === fileName).map(output => [output.id, output.name]));
+	return (architecture.outputs ?? []).flatMap(output => {
+		const name = before.get(output.id);
+		return name && name !== output.name && outputSourceFile(architecture, output) === fileName ? [{ from: 'output.' + name, to: 'output.' + output.name }] : [];
+	}).slice(0, 64);
+}
+
+function withOutputRenames(changes: SourceChanges, architecture: Architecture, baseline: Architecture | null | undefined, fileName: string): SourceChanges {
+	const renames = baseline ? outputRenames(architecture, baseline, fileName) : [];
+	return renames.length ? { ...changes, renames: [...changes.renames, ...renames] } : changes;
+}
+
 function baselineContents(baseline: Architecture, fileName: string): string {
-	return projectResourceFiles(baseline).includes(fileName) ? terraformCode(baseline, undefined, fileName) : terraformCode(baseline);
+	return projectSourceFiles(baseline).includes(fileName) ? terraformCode(baseline, undefined, fileName) : terraformCode(baseline);
 }
 
 export function buildDraftSavePayload(
@@ -907,14 +923,14 @@ export function buildDraftSavePayload(
 	const safeName = fileName && /^[A-Za-z0-9._-]+\.tf$/i.test(fileName) && !fileName.startsWith('.')
 		? fileName
 		: defaultTargetTfFile(architecture, selectedResourceId);
-	const files = projectResourceFiles(architecture);
+	const files = projectSourceFiles(architecture);
 	const contents = files.includes(safeName)
 		? terraformCode(architecture, undefined, safeName)
 		: terraformCode(architecture);
 	return {
 		fileName: safeName,
 		contents,
-		...sourceChanges(architecture, snapshot, safeName),
+		...withOutputRenames(sourceChanges(architecture, snapshot, safeName), architecture, baseline, safeName),
 		// What the canvas generated for this file when it loaded it: the service then applies only
 		// what changed since, so canvas defaults never overwrite values in the file.
 		...(baseline && baseline !== architecture ? { baseContents: baselineContents(baseline, safeName) } : {}),
@@ -982,14 +998,14 @@ export function changedFilePayloads(
 	if (!baseline || baseline === architecture) {
 		return [];
 	}
-	const current = projectResourceFiles(architecture);
-	const before = projectResourceFiles(baseline);
+	const current = projectSourceFiles(architecture);
+	const before = projectSourceFiles(baseline);
 	const names = [...new Set([...current, ...before])].filter(name => /^[A-Za-z0-9._-]+\.tf$/i.test(name) && !name.startsWith('.'));
 	const payloads: DraftSavePayload[] = [];
 	for (const fileName of names) {
 		const contents = current.includes(fileName) ? terraformCode(architecture, undefined, fileName) : '';
 		const baseContents = before.includes(fileName) ? terraformCode(baseline, undefined, fileName) : '';
-		const changes = sourceChanges(architecture, snapshot, fileName);
+		const changes = withOutputRenames(sourceChanges(architecture, snapshot, fileName), architecture, baseline, fileName);
 		if (contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
 			continue;
 		}

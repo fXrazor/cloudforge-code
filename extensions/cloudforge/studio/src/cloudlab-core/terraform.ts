@@ -131,7 +131,8 @@ function metaLines(ctx: Ctx, n: ArchNode): { head: string[]; tail: string[] } {
   else if (n.extra.for_each) head.push(`  for_each = ${n.extra.for_each}`);
   const prov = providerOf(n);
   const alias = effectiveAlias(ctx.p, n);
-  if (alias && prov) head.push(n.kind === "module" ? `  providers = { ${prov} = ${prov}.${alias} }` : `  provider = ${prov}.${alias}`);
+  if (n.extra.provider && n.kind !== "module") head.push(`  provider = ${n.extra.provider}`);
+  else if (alias && prov) head.push(n.kind === "module" ? `  providers = { ${prov} = ${prov}.${alias} }` : `  provider = ${prov}.${alias}`);
   if (head.length) head.push("");
   const deps = n.extra.depends_on.map((d) => nodeById(ctx.p, d)).filter((d): d is ArchNode => !!d && inCode(d));
   if (deps.length) tail.push("", `  depends_on = [${deps.map(address).join(", ")}]`);

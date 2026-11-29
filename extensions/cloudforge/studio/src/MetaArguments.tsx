@@ -6,13 +6,14 @@ import { useState, type Dispatch } from 'react';
 import { X } from 'lucide-react';
 import type { Action, Architecture, Resource, ResourceMeta } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
-import { ignoreChangesIssue, metaExpressionIssue, tidyMeta } from './metaArguments.ts';
+import { ignoreChangesIssue, metaExpressionIssue, resourceProviderName, tidyMeta } from './metaArguments.ts';
+import { PROVIDER_REFERENCE } from './additionalTerraform.ts';
 
 /**
  * Brainboard's "Extra attributes": Terraform meta-arguments every resource accepts. Values that
  * the code editor holds as additional Terraform stay there and are shown as such.
  */
-export function MetaArguments({ resource, architecture, dispatch, fieldNames, onConfigureTerraform }: { resource: Resource; architecture?: Architecture; dispatch: Dispatch<Action>; fieldNames: readonly string[]; onConfigureTerraform?: (query?: string) => void }) {
+export function MetaArguments({ resource, architecture, dispatch, fieldNames, onConfigureTerraform, providerConfigs }: { resource: Resource; architecture?: Architecture; dispatch: Dispatch<Action>; fieldNames: readonly string[]; onConfigureTerraform?: (query?: string) => void; providerConfigs?: readonly string[] }) {
 	const meta = resource.meta ?? {};
 	const [repeat, setRepeat] = useState<'none' | 'count' | 'for_each'>(meta.count !== undefined ? 'count' : meta.forEach !== undefined ? 'for_each' : 'none');
 	const [ignoreDraft, setIgnoreDraft] = useState('');
@@ -31,11 +32,17 @@ export function MetaArguments({ resource, architecture, dispatch, fieldNames, on
 		const entries = ignoreDraft.split(',').map(entry => entry.trim()).filter(entry => entry && !ignore.includes(entry));
 		if (entries.length && !ignoreChangesIssue(entries)) { setLifecycle({ ignoreChanges: [...ignore, ...entries] }); setIgnoreDraft(''); }
 	};
-	const configured = [meta.count !== undefined || meta.forEach !== undefined, !!meta.dependsOn?.length, !!meta.lifecycle].filter(Boolean).length;
+	const configured = [meta.count !== undefined || meta.forEach !== undefined, !!meta.dependsOn?.length, !!meta.lifecycle, !!meta.provider].filter(Boolean).length;
+	const providerName = resourceProviderName(resource);
+	// The provider configurations the files declare for this provider (google-beta counts for google).
+	const configs = [...new Set([...(providerConfigs ?? []).filter(config => config.split('.')[0] === providerName || (providerName === 'google' && config.split('.')[0] === 'google-beta')), ...(meta.provider ? [meta.provider] : [])])].filter(config => config !== providerName);
+	const [providerDraft, setProviderDraft] = useState('');
+	const providerIssue = providerDraft.trim() && !PROVIDER_REFERENCE.test(providerDraft.trim()) ? 'Name a provider configuration, such as ' + providerName + '.secondary.' : undefined;
+	const missingConfig = meta.provider && providerConfigs && !providerConfigs.includes(meta.provider) ? meta.provider : undefined;
 	const inCode = (name: string) => coded.has(name) && <p className="field-help meta-in-code">Set in Terraform as additional configuration.{onConfigureTerraform && <> <button type="button" className="literal-ghost" onClick={() => onConfigureTerraform(name)}>Open in Terraform</button></>}</p>;
 	return (
 		<details className="form-section meta-arguments" open={configured > 0 || undefined}>
-			<summary>Extra attributes<span className="schema-type">{configured ? configured + ' set' : 'count · for_each · depends_on · lifecycle'}</span></summary>
+			<summary>Extra attributes<span className="schema-type">{configured ? configured + ' set' : 'count · for_each · depends_on · lifecycle · provider'}</span></summary>
 			<div className="form-section-body">
 				<p className="field-help">Terraform meta-arguments. Every resource accepts them; they change how Terraform creates, orders and replaces it, not the cloud settings.</p>
 
@@ -63,6 +70,24 @@ export function MetaArguments({ resource, architecture, dispatch, fieldNames, on
 						<small className="field-help">Only for a dependency Terraform cannot see. A reference (such as subnet_id) already orders resources.</small>
 					</>}
 				</fieldset>
+
+				{!isModule && <fieldset className="meta-group">
+					<legend>Provider configuration</legend>
+					{coded.has('provider') ? inCode('provider') : <>
+						<select aria-label="Provider configuration" value={meta.provider ?? ''} onChange={event => { if (event.target.value === ':other') { setProviderDraft(providerName + '.'); return; } write({ ...meta, provider: event.target.value || undefined }); }}>
+							<option value="">Default ({providerName})</option>
+							{configs.map(config => <option key={config} value={config}>{config}</option>)}
+							<option value={':other'}>Another configuration…</option>
+						</select>
+						{providerDraft && <div className="meta-ignore-add">
+							<input aria-label="Provider configuration name" value={providerDraft} spellCheck={false} aria-invalid={!!providerIssue || undefined} onChange={event => setProviderDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !providerIssue && providerDraft.trim()) { event.preventDefault(); write({ ...meta, provider: providerDraft.trim() }); setProviderDraft(''); } if (event.key === 'Escape') { setProviderDraft(''); } }} />
+							<button type="button" className="quiet-button" disabled={!!providerIssue || !providerDraft.trim() || providerDraft.trim().endsWith('.')} onClick={() => { write({ ...meta, provider: providerDraft.trim() }); setProviderDraft(''); }}>Use</button>
+						</div>}
+						{providerIssue ? <small className="schema-field-error">{providerIssue}</small>
+							: missingConfig ? <small className="schema-field-error">No provider block declares {missingConfig}. Add provider "{missingConfig.split('.')[0]}" {'{'} alias = "{missingConfig.split('.')[1] ?? ''}" {'}'} to providers.tf, or plan fails.</small>
+							: <small className="field-help">Which provider block creates this resource. Use an alias for a second subscription, account, project or region; each alias is a provider block with alias = "name".</small>}
+					</>}
+				</fieldset>}
 
 				{!isModule && <fieldset className="meta-group">
 					<legend>Lifecycle</legend>

@@ -58,6 +58,8 @@ export interface ScaffoldInventory {
 	readonly requiredProviders: readonly string[];
 	readonly hasBackend: boolean;
 	readonly unparsed: readonly string[];
+	/** Each `provider` block as `NAME` or `NAME.ALIAS`; absent from older services. */
+	readonly providerConfigs?: readonly string[];
 }
 
 const MAX_ENTRIES = 512;
@@ -68,7 +70,8 @@ export function parseScaffoldInventory(value: unknown): ScaffoldInventory | unde
 	const names = (key: string) => Array.isArray(record[key]) ? (record[key] as unknown[]).filter((item): item is string => typeof item === 'string' && item.length <= 256).slice(0, MAX_ENTRIES) : undefined;
 	const files = names('files'), blocks = names('blocks'), requiredProviders = names('requiredProviders'), unparsed = names('unparsed');
 	if (!files || !blocks || !requiredProviders || !unparsed || typeof record.hasBackend !== 'boolean') { return undefined; }
-	return { files, blocks, requiredProviders, hasBackend: record.hasBackend, unparsed };
+	const providerConfigs = names('providerConfigs')?.filter(name => /^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)?$/.test(name));
+	return { files, blocks, requiredProviders, hasBackend: record.hasBackend, unparsed, ...(providerConfigs ? { providerConfigs } : {}) };
 }
 
 /** One project file Save would create, or add blocks to when the file already exists. */
@@ -187,8 +190,8 @@ export function missingProjectFiles(architecture: Architecture, inventory: Scaff
 	}
 	variables.sort((a, b) => a.key.localeCompare(b.key));
 	add('variables.tf', 'Input variables', variables, '# Inputs of this architecture. Set values in terraform.tfvars or with -var; never commit secrets.');
-	// outputs.tf: only when the files declare no outputs at all; the ids of the main resources.
-	if (resourceCount && ![...declared].some(key => key.startsWith('output.'))) {
+	// outputs.tf: only when neither the files nor the canvas declare outputs; the ids of the main resources.
+	if (resourceCount && !architecture.outputs?.length && ![...declared].some(key => key.startsWith('output.'))) {
 		const outputs = topBlocks(generated['outputs.tf'] ?? '');
 		add('outputs.tf', 'Outputs', outputs.blocks.filter(block => block.key.startsWith('output.')).sort((a, b) => a.key.localeCompare(b.key)), outputs.header);
 	}

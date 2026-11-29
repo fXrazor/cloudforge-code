@@ -14,6 +14,7 @@ import { bindingKey, boundVariable, variableBindingExpression, regionAttribute, 
 import { inheritedReferences } from './resourceHierarchy.ts';
 import { attributeSyntaxAsBlocks, includeAdditionalTerraform, resourceFromTerraform } from './additionalTerraform.ts';
 import { liveSchemaDefinitionTree, type HostFormSchema } from './liveSchema.ts';
+import { outputFiles, outputsText } from './outputs.ts';
 
 type Binding = { path: string[]; target: 'name' | 'region' | 'setting' | 'block'; key: string; blockId?: string; original: string };
 type Projected = { project: Project; bindings: Map<string, Binding[]> };
@@ -31,6 +32,12 @@ export function projectResourceFiles(architecture: Architecture): string[] {
 		files.add(resourceSourceFile(resource));
 	}
 	return [...files].sort((a, b) => a === 'main.tf' ? -1 : b === 'main.tf' ? 1 : a.localeCompare(b));
+}
+
+/** Files the canvas writes: those holding its resources, then those holding its outputs. */
+export function projectSourceFiles(architecture: Architecture): string[] {
+	const files = projectResourceFiles(architecture);
+	return [...files, ...outputFiles(architecture).filter(file => !files.includes(file))];
 }
 const identifier = (name: string) => /^[A-Za-z_]/.test(name) ? name.replace(/[^A-Za-z0-9_-]/g, '_') : '_' + name.replace(/[^A-Za-z0-9_-]/g, '_');
 const regionCode = (name: string) => name.toLowerCase().replace(/\s/g, '');
@@ -74,6 +81,7 @@ function metaExtra(meta: Resource['meta']): ArchNode['extra'] {
 	const lifecycle = meta?.lifecycle;
 	return {
 		...(meta?.count?.trim() ? { count: meta.count.trim() } : meta?.forEach?.trim() ? { for_each: meta.forEach.trim() } : {}),
+		...(meta?.provider?.trim() ? { provider: meta.provider.trim() } : {}),
 		depends_on: [...meta?.dependsOn ?? []],
 		lifecycle: {
 			...(lifecycle?.preventDestroy ? { prevent_destroy: true } : {}),
@@ -155,10 +163,14 @@ export function terraformCode(architecture: Architecture, resourceId?: string, f
 	}
 	const files = generate(project).files;
 	if (fileName) {
-		if (files[fileName]) {
-			return includeAdditionalTerraform(files[fileName], architecture.resources);
-		}
-		return includeAdditionalTerraform(files['main.tf'] ?? '# No resources in ' + fileName + '.\n', architecture.resources);
+		// Output blocks the file holds follow its resources, so Save writes both.
+		const outputs = outputsText(architecture, fileName);
+		const holdsResources = projectResourceFiles(architecture).includes(fileName);
+		if (outputs && !holdsResources) { return outputs + '\n'; }
+		const resources = files[fileName]
+			? includeAdditionalTerraform(files[fileName], architecture.resources)
+			: includeAdditionalTerraform(files['main.tf'] ?? '# No resources in ' + fileName + '.\n', architecture.resources);
+		return outputs ? resources.trimEnd() + '\n\n' + outputs + '\n' : resources;
 	}
 	const resourceFiles = projectResourceFiles(architecture);
 	if (resourceFiles.length <= 1) {

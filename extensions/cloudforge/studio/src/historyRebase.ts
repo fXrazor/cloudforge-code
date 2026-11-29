@@ -295,6 +295,15 @@ export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incom
 	if (alignedSnapshot.variables || incoming.variables) {
 		merged.variables = mergeKeyed(alignedSnapshot.variables, alignedBase.variables, incoming.variables);
 	}
+	if (alignedSnapshot.outputs || incoming.outputs) {
+		// An output saved from the canvas comes back from the files under its own id; the canvas copy
+		// of the same name then gives way to it instead of doubling up.
+		const outputs = mergeKeyed(alignedSnapshot.outputs, alignedBase.outputs, incoming.outputs);
+		const arrived = new Set((incoming.outputs ?? []).filter(output => !alignedBase.outputs?.some(item => item.id === output.id)).map(output => output.name));
+		const fromFiles = new Set((incoming.outputs ?? []).map(output => output.id));
+		const known = new Set((alignedBase.outputs ?? []).map(output => output.id));
+		merged.outputs = outputs.filter(output => fromFiles.has(output.id) || known.has(output.id) || !arrived.has(output.name));
+	}
 	const groups = mergeKeyed(alignedSnapshot.groups, alignedBase.groups, incoming.groups)
 		.map(group => ({ ...group, members: group.members.filter(id => endpointIds.has(id)) }))
 		.filter(group => group.members.length > 1);

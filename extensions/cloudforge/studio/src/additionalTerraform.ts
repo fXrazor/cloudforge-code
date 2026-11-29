@@ -15,6 +15,9 @@ import { terraformIdentifier } from './resourceHierarchy.ts';
 import { literalIssue } from '../../src/canvas/literalSchema.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 
+/** A resource's `provider` meta-argument: `azurerm.west`, `google-beta`. */
+export const PROVIDER_REFERENCE = /^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)?$/;
+
 /** Only configuration the form cannot represent. Ordinary fields stay in settings/blocks. */
 export interface TerraformExtraBody {
 	attrs: Record<string, Value>;
@@ -218,6 +221,7 @@ export function resourceFromTerraform(resource: Resource, block: HclBlock, basel
 		const text = (value: Value | undefined) => { try { return value === undefined || value === null || containsRef(value) ? undefined : terraformValueText(value); } catch { return undefined; } };
 		if (attrs.count !== undefined && text(attrs.count)) { meta.count = text(attrs.count); delete attrs.count; }
 		else if (attrs.for_each !== undefined && text(attrs.for_each)) { meta.forEach = text(attrs.for_each); delete attrs.for_each; }
+		if (isExpr(attrs.provider) && PROVIDER_REFERENCE.test(attrs.provider.$expr.trim())) { meta.provider = attrs.provider.$expr.trim(); delete attrs.provider; }
 		if (Array.isArray(attrs.depends_on) && architecture) {
 			const ids = attrs.depends_on.map(entry => isExpr(entry) ? architecture.resources.find(item => item.id !== resource.id && addressOf(item) === entry.$expr.trim())?.id : undefined);
 			if (ids.length && ids.every(Boolean)) { meta.dependsOn = ids as string[]; delete attrs.depends_on; }

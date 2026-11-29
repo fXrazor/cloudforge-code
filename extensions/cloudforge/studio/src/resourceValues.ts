@@ -17,8 +17,9 @@ import { bindingKey, parseMixedListHclValue, type FieldTarget } from './fieldBin
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { attributeValueAsBlocks } from './cloudlab-core/catalog/attributeBlocks.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
-import { hasTerraformExtras, pruneTerraformExtras, type TerraformExtraBody } from './additionalTerraform.ts';
+import { hasTerraformExtras, pruneTerraformExtras, PROVIDER_REFERENCE, type TerraformExtraBody } from './additionalTerraform.ts';
 import { variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
+import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
 
 export type FileValue =
 	| { readonly kind: 'literal'; readonly value: unknown }
@@ -85,7 +86,7 @@ function parseBlocks(value: unknown, depth: number): FileBlockValues[] {
 }
 
 /** Validates a `readResourceValues` result; anything malformed is dropped. */
-export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly truncated?: true } | undefined {
+export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[]; readonly truncated?: true } | undefined {
 	if (!isRecord(value) || typeof value.sourceRevision !== 'string' || !Array.isArray(value.resources)) {
 		return undefined;
 	}
@@ -110,7 +111,9 @@ export function parseResourceValues(value: unknown): { readonly sourceRevision: 
 				...(parsedDefault ? { default: parsedDefault } : {}),
 			};
 		});
-	return { sourceRevision: value.sourceRevision, resources, variables, ...(value.truncated === true ? { truncated: true as const } : {}) };
+	// A service without output support sends none: the canvas then leaves outputs alone.
+	const outputs = Array.isArray(value.outputs) ? parseFileOutputs(value.outputs) : undefined;
+	return { sourceRevision: value.sourceRevision, resources, variables, ...(outputs ? { outputs } : {}), ...(value.truncated === true ? { truncated: true as const } : {}) };
 }
 
 /** `var.NAME` or `var.NAME.a.b` (plain attribute access only; indexes and functions stay Terraform expressions). */
@@ -286,6 +289,8 @@ export function metaFromFile(file: Pick<FileResourceValues, 'attributes' | 'bloc
 	const forEach = valueText(file.attributes.for_each);
 	if (count) { meta.count = /^"\d+"$/.test(count) ? count.slice(1, -1) : count; }
 	else if (forEach) { meta.forEach = forEach; }
+	const provider = valueText(file.attributes.provider);
+	if (provider && PROVIDER_REFERENCE.test(provider)) { meta.provider = provider; }
 	const depends = listEntries(file.attributes.depends_on)?.map(address => idByAddress.get(address));
 	if (depends?.length && depends.every(Boolean)) { meta.dependsOn = depends as string[]; }
 	const lifecycle = file.blocks.find(block => block.name === 'lifecycle');
@@ -319,8 +324,9 @@ const regionCode = (name: string) => name.toLowerCase().replace(/\s/g, '');
  * that the files no longer contain is removed from the baseline (the files are the baseline), so a
  * deletion made in a code editor reaches the canvas, forms and Code view instead of lingering.
  */
-export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[] }): Architecture {
+export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[] }, fileOutputs?: readonly FileOutput[]): Architecture {
 	const reconciled = reconcileFileVariables(architecture.variables, fileVariables, previous?.variables);
+	const outputs = fileOutputs ? reconcileFileOutputs(architecture.outputs, fileOutputs, previous?.outputs) : undefined;
 	const newVariables = variablesFromFiles(reconciled ?? architecture.variables, fileVariables);
 	const variables = [...(reconciled ?? architecture.variables ?? []), ...newVariables];
 	const previousByAddress = new Map((previous?.resources ?? []).map(item => [item.address, item]));
@@ -531,7 +537,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		const written = metaFromFile(file, idByAddress) ?? {};
 		const earlier = before ? metaFromFile(before, idByAddress) ?? {} : {};
 		const merged: NonNullable<Resource['meta']> = { ...resource.meta };
-		for (const keys of [['count', 'forEach'], ['dependsOn'], ['lifecycle']] as const) {
+		for (const keys of [['count', 'forEach'], ['dependsOn'], ['lifecycle'], ['provider']] as const) {
 			if (keys.some(key => written[key] !== undefined)) { for (const key of keys) { if (written[key] !== undefined) { (merged as Record<string, unknown>)[key] = written[key]; } else { delete merged[key]; } } }
 			else if (keys.some(key => earlier[key] !== undefined)) { for (const key of keys) { delete merged[key]; } }
 		}
@@ -546,8 +552,8 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		changed = true;
 		return next;
 	});
-	if (!changed && newVariables.length === 0 && !reconciled) {
+	if (!changed && newVariables.length === 0 && !reconciled && !outputs) {
 		return architecture;
 	}
-	return { ...architecture, resources, ...(newVariables.length || reconciled ? { variables } : {}) };
+	return { ...architecture, resources: changed ? resources : architecture.resources, ...(newVariables.length || reconciled ? { variables } : {}), ...(outputs ? { outputs } : {}) };
 }

@@ -12,6 +12,7 @@ import { bindingKey, acceptsResourceRefs, attachesHeldReference, acceptsVariable
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
+import { followResourceChanges } from './outputs.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
 import { pruneTerraformExtras } from './additionalTerraform.ts';
 export type DesignMode = 'visual' | 'technical';
@@ -69,6 +70,21 @@ export interface ResourceMeta {
 	forEach?: string;
 	dependsOn?: string[];
 	lifecycle?: { preventDestroy?: boolean; createBeforeDestroy?: boolean; ignoreChanges?: string[] };
+	/** The provider configuration this resource uses: `azurerm.west`, or `google-beta`. Unset is the default one. */
+	provider?: string;
+}
+
+/**
+ * A root module output (`output "name" { value = ... }`). `value` is HCL expression text, so an
+ * output that reads one resource follows it by address; `file` is where the files declare it.
+ */
+export interface OutputDefinition {
+	id: string;
+	name: string;
+	value: string;
+	description?: string;
+	sensitive?: boolean;
+	file?: string;
 }
 
 export interface ResourceBlock {
@@ -83,6 +99,8 @@ export interface Architecture {
 	layerOrder?: string[];
 	name: string;
 	variables?: VariableDefinition[];
+	/** Root module outputs, read from and written to the files. */
+	outputs?: OutputDefinition[];
 	resources: Resource[];
 	items: BoardItem[];
 	connections: DesignConnection[];
@@ -183,6 +201,8 @@ export type Edit =
 	| { type: 'addVariables'; variables: VariableDefinition[] }
 	| { type: 'saveVariable'; variable: VariableDefinition }
 	| { type: 'deleteVariable'; id: string }
+	| { type: 'saveOutput'; output: OutputDefinition }
+	| { type: 'deleteOutput'; id: string }
 	| { type: 'renameArchitecture'; name: string }
 	| { type: 'connect'; source: string; target: string };
 
@@ -404,6 +424,14 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 			if (action.resources.some(resource => !architecture.resources.some(existing => existing.id === resource.id))) { return architecture; }
 			return { ...architecture, resources: architecture.resources.map(resource => updates.get(resource.id) ?? resource) };
 		}
+		case 'saveOutput': {
+			const outputs = architecture.outputs ?? [];
+			const index = outputs.findIndex(output => output.id === action.output.id);
+			if (index >= 0 && JSON.stringify(outputs[index]) === JSON.stringify(action.output)) { return architecture; }
+			return { ...architecture, outputs: index >= 0 ? outputs.map((output, at) => at === index ? action.output : output) : [...outputs, action.output] };
+		}
+		case 'deleteOutput':
+			return architecture.outputs?.some(output => output.id === action.id) ? { ...architecture, outputs: architecture.outputs.filter(output => output.id !== action.id) } : architecture;
 		case 'renameArchitecture':
 			return { ...architecture, name: action.name };
 		case 'update':
@@ -497,7 +525,7 @@ export function historyReducer(history: History, action: Action): History {
 			future: history.future.slice(1)
 		} : history;
 	}
-	const next = editArchitecture(history.present, action);
+	const next = followResourceChanges(history.present, editArchitecture(history.present, action));
 	if (next === history.present) {
 		return history;
 	}

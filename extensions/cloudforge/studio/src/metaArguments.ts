@@ -2,7 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import type { ResourceMeta } from './model.ts';
+import type { Resource, ResourceMeta } from './model.ts';
+import { resourceDefinition } from './fixture.ts';
 import { parseHcl } from './cloudlab-core/hcl.ts';
 
 /** `count = 2`, `for_each = var.zones`: one HCL expression on one line. */
@@ -32,6 +33,20 @@ export function tidyMeta(meta: ResourceMeta): ResourceMeta | undefined {
 		...(meta.count?.trim() ? { count: meta.count.trim() } : meta.forEach?.trim() ? { forEach: meta.forEach.trim() } : {}),
 		...(meta.dependsOn?.length ? { dependsOn: meta.dependsOn } : {}),
 		...(lifecycle && Object.keys(lifecycle).length ? { lifecycle } : {}),
+		...(meta.provider?.trim() ? { provider: meta.provider.trim() } : {}),
 	};
 	return Object.keys(next).length ? next : undefined;
+}
+
+/** The provider local name a resource type belongs to: `azurerm_subnet` → azurerm. */
+export function resourceProviderName(resource: Resource): string {
+	const type = resourceDefinition(resource).type;
+	return /^[a-z0-9]+(?=_)/.exec(type)?.[0] ?? (resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : resource.provider);
+}
+
+/** A resource names a provider configuration that no provider block declares. */
+export function providerConfigIssue(resource: Resource, providerConfigs: readonly string[] | undefined): string | undefined {
+	const provider = resource.meta?.provider;
+	if (!provider || !providerConfigs) { return undefined; }
+	return providerConfigs.includes(provider) ? undefined : 'provider = ' + provider + ' names a provider configuration no provider block declares; plan fails until one is added.';
 }
