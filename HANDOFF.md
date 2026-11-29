@@ -18,7 +18,7 @@ Dale (29 Nov): continue, but first research reference architectures (Brainboard,
 - `cargo test -p cloudforge-service templates` on Windows;
 - the extension in the real Workbench (Phase 3 checklist: project files `template-library/PHASE3-TEST-CHECKLIST.md`).
 
-**Open decision:** whether to replace the thin built-ins, keeping 12 as approved at Checkpoint 1, or keep them and add more. Claude recommended replacing; Dale's answer goes into this entry.
+**Decided (Dale, 29 Nov 09:08):** **replace** the thin built-ins and keep **12 graded built-ins**, 4 per level, as the brief proposes. Extra templates go to `cloudforge-templates` later.
 
 **Rules:**
 - commit trailers name the agent;

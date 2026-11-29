@@ -40,7 +40,9 @@ The manifest values stay `beginner | intermediate | advanced`, because the forma
 
 Rust `validate` computes metrics from the package: resource count, distinct network boundaries (VNet, VPC or network), cross-boundary links (peering, Transit Gateway attachments, Shared VPC), and the presence of policy, logging, private DNS and firewall types. It **warns** when the declared level does not fit, for example `advanced` with one network and no inspection or logging. This is a warning so that the locked format does not change. The library shows the same metrics on the details page under **Why this level**.
 
-## 3. Proposed built-in set (keeps the approved 8–12)
+## 3. Built-in set (keeps the approved 8–12)
+
+**Decided by Dale on 29 Nov: replace the thin built-ins and keep 12 graded ones.**
 
 Checkpoint 1 approved 8–12 built-ins of 2 MiB or less. The proposal is to **replace** the thin ones rather than add more, so there are 12 built-ins graded by the rubric. Anything extra goes to `cloudforge-templates` once Dale creates that repo.
 
