@@ -48,3 +48,16 @@ test('creating an association wires both ends, sits in its subnet, and shows as 
 	assert.match(code, /subnet_id\s+= azurerm_subnet\.snet\.id/);
 	assert.match(code, /network_security_group_id\s+= azurerm_network_security_group\.nsg\.id/);
 });
+
+test('policies link to what they govern: assignments for Azure definitions, attachments for IAM policies', async () => {
+	setCatalogReader(async file => json('../assets/provider-forms/' + file));
+	const definition = await options('azurerm_policy_definition', 'azurerm');
+	const assignment = definition.find(option => option.type === 'azurerm_resource_group_policy_assignment');
+	assert.equal(assignment?.self.field, 'policy_definition_id');
+	assert.deepEqual(assignment?.other?.refTypes, ['azurerm_resource_group']);
+	const policy = await options('aws_iam_policy', 'aws');
+	const attachment = policy.find(option => option.type === 'aws_iam_role_policy_attachment');
+	assert.equal(attachment?.self.refAttr, 'arn');
+	assert.deepEqual(attachment?.other && [attachment.other.field, attachment.other.refAttr, ...attachment.other.refTypes], ['role', 'name', 'aws_iam_role']);
+	assert.ok((await options('azurerm_virtual_network', 'azurerm')).some(option => option.type === 'azurerm_virtual_network_peering' && option.other?.refTypes.includes('azurerm_virtual_network')));
+});

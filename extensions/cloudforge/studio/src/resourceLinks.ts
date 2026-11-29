@@ -29,6 +29,15 @@ export const ASSOCIATION_TYPE = /_(association|associations|attachment|attachmen
 
 /** Fields an association inherits from its container rather than asking for a second resource. */
 const ambient = new Set(['resource_group_name', 'location', 'region', 'project', 'zone']);
+/** `name` is the resource's own name on the canvas, so an association that needs one still fits. */
+const filled = new Set(['name']);
+/** Joins whose name does not repeat the type's stem: a policy definition is assigned, a policy attached. */
+const related: Readonly<Record<string, RegExp>> = {
+	azurerm_policy_definition: /_policy_assignment$/,
+	azurerm_policy_set_definition: /_policy_assignment$/,
+	aws_iam_policy: /^aws_iam_(role|user|group)_policy_attachment$/,
+	aws_iam_role: /^aws_iam_role_policy_attachment$/,
+};
 
 export interface IncomingLink {
 	readonly from: Resource;
@@ -68,7 +77,7 @@ export function stemKeys(type: string): string[] {
 /** Association types to load for `type`: names that mention its stem. Their schemas decide the rest. */
 export function associationCandidates(type: string, provider: ProviderId): string[] {
 	const keys = stemKeys(type);
-	return catalogEntries(provider).map(entry => entry.type).filter(name => name !== type && ASSOCIATION_TYPE.test(name) && keys.some(key => name.includes(key)));
+	return catalogEntries(provider).map(entry => entry.type).filter(name => name !== type && ASSOCIATION_TYPE.test(name) && (keys.some(key => name.includes(key)) || !!related[type]?.test(name)));
 }
 
 export interface AssociationEnd {
@@ -101,7 +110,7 @@ export function associationOptions(type: string, candidates: readonly string[]):
 	for (const candidate of candidates) {
 		const def = getDef(candidate);
 		if (!def) { continue; }
-		const required = def.attributes.filter(attribute => attribute.required && !attribute.readOnly && attribute.type !== 'block' && !ambient.has(attribute.name));
+		const required = def.attributes.filter(attribute => attribute.required && !attribute.readOnly && attribute.type !== 'block' && !ambient.has(attribute.name) && !filled.has(attribute.name));
 		const ends = required.map(attribute => ({ attribute, end: end(candidate, attribute) }));
 		const self = ends.find(item => item.end?.refTypes.includes(type))?.end;
 		if (!self) { continue; }

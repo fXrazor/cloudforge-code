@@ -212,3 +212,13 @@ test('view state keeps resource addresses so renumbered node ids can be followed
 	assert.deepEqual(state.addresses, { 'node-1': 'azurerm_resource_group.rg', 'node-2': 'module.network' });
 	assert.equal(sanitizeViewState({}).addresses, undefined);
 });
+
+test('openJsonGraph accepts JSON for a resource argument and rejects anything else', () => {
+	const content = JSON.stringify({ Version: '2012-10-17', Statement: [] });
+	assert.deepEqual(parseWebviewMessage({ type: 'openJsonGraph', title: 'IAM policy · app', content, nodeId: 'n1', attribute: 'policy' }), { type: 'openJsonGraph', title: 'IAM policy · app', content, nodeId: 'n1', attribute: 'policy' });
+	assert.deepEqual(parseWebviewMessage({ type: 'openJsonGraph', title: 'Graph', content: '[1, 2]' }), { type: 'openJsonGraph', title: 'Graph', content: '[1, 2]' });
+	assert.equal(parseWebviewMessage({ type: 'openJsonGraph', title: 'Bad', content: '{ not json' }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'openJsonGraph', title: 'Bad', content, nodeId: 'n1', attribute: '../policy' }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'openJsonGraph', title: 'Bad', content, nodeId: 'n1' }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'openJsonGraph', title: 'x'.repeat(201), content }), undefined);
+});

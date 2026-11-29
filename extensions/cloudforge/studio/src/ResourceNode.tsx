@@ -6,6 +6,7 @@ import { resourceGraphic } from './resourceGraphic.ts';
 import { shapeDefinition, shapeStrokeDash } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
 import { DrawingText } from './DrawingText.tsx';
+import { frameScopeIcon } from './frameScope.ts';
 import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
 import { LockKeyhole, TriangleAlert, Variable } from 'lucide-react';
@@ -81,12 +82,14 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 	const { item, dispatch } = data;
 	const [turning, setTurning] = useState<number>();
 	const rotation = turning ?? item.rotation ?? 0;
+	const scopeIcon = frameScopeIcon(item);
 	return (<>
 		<NodeResizer isVisible={data.mode === 'visual' && drawingResizeVisible(item, selected, rotation)} minWidth={item.kind === 'ink' ? 16 : 140} minHeight={item.kind === 'ink' ? 16 : 80}
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
-		<div className={'board-item ' + item.kind + (selected ? ' is-selected' : '')}
+		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}) }}>
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}
+   {scopeIcon && <img className="frame-scope-icon" src={'./assets/' + scopeIcon} alt="" title="Subscription" draggable={false}/>}
 			{item.kind === 'shape' && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} fill={item.fill ?? '#eef2ff'} stroke={item.strokeColor ?? '#7565bd'} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.kind === 'ink' && <svg className="board-ink-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={item.path} fill="none" stroke={item.strokeColor ?? inkDefaults.strokeColor} strokeWidth={item.strokeWidth ?? inkDefaults.strokeWidth} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" /></svg>}
 {item.kind !== 'ink' && (data.mode === 'technical' ? <span className="drawing-text-readonly">{item.text}</span> : <DrawingText item={item} dispatch={dispatch} editToken={data.editToken}/>)}{item.canvasLocked && <span className="drawing-lock"><LockKeyhole size={12}/></span>}

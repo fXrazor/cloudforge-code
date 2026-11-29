@@ -439,7 +439,9 @@ export type HostInboundMessage =
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
 	| { readonly type: 'requestSave' }
-	| { readonly type: 'architectureRenamed'; readonly ok: boolean; readonly name: string; readonly message?: string };
+	| { readonly type: 'architectureRenamed'; readonly ok: boolean; readonly name: string; readonly message?: string }
+	/** A JSON document opened with openJsonGraph was saved in its editor. */
+	| { readonly type: 'jsonDocumentSaved'; readonly nodeId: string; readonly attribute: string; readonly content: string };
 
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
 
@@ -467,7 +469,9 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction }
-	| { readonly type: 'renameArchitecture'; readonly name: string };
+	| { readonly type: 'renameArchitecture'; readonly name: string }
+	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
+	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
 
 interface VsCodeWebviewApi {
 	postMessage(message: unknown): void;

@@ -9,6 +9,8 @@ import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
 import { additionalBlocks, editableFields, fieldIssue, type BlockDefinition } from './formDefinition.ts';
 import { SchemaField } from './SchemaField.tsx';
+import { PolicyDocumentField } from './PolicyDocumentField.tsx';
+import { policyKind, type Json } from './policyDocuments.ts';
 import { MetaArguments } from './MetaArguments.tsx';
 import { ResourceLinks } from './ResourceLinks.tsx';
 import type { AssociationOption } from './resourceLinks.ts';
@@ -61,13 +63,16 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 		inheritance:available?{available,reference:architecture&&inheritedReference(architecture,resource,path),onInherit:(enabled:boolean)=>dispatch({type:'useInheritance',id:resource.id,target,enabled}),onReveal:onRevealResource}:undefined};
 }
 
-export function ResourceFields({ resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation }: { onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+/** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
+const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
+
+export function ResourceFields({ resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy }: { onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
 	const documented = getDef(typeName);
 	const formEvidence = providerFormEvidence(typeName);
-	const additional = additionalTerraformItems(resource);
+	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
 	function binding(target: FieldTarget) {
@@ -75,6 +80,8 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 	}
 
  function field(name:string,value:string) {
+  const policy=policyKind(typeName,name);
+  if (policy) { return <PolicyDocumentField key={name} resource={resource} attribute={name} kind={policy} architecture={architecture} dispatch={dispatch} onConfigureTerraform={onConfigureTerraform} onVisualize={onVisualizePolicy?(title,json,attribute)=>onVisualizePolicy(resource.id,attribute,title,json):undefined}/>; }
   const definition=fieldDefinition(resource,{kind:'setting',name},liveSchemas);
   const path = fieldTargetPath(resource,{kind:'setting',name}).join('.');
   if (isComputedField(liveSchema, path, resource)) { return <ProviderOutput key={name} name={name} value={value}/>; }
@@ -90,6 +97,7 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 	const settings = Object.entries(resource.settings);
 	const paths = new Set(settings.map(([name])=>fieldTargetPath(resource,{kind:'setting',name}).join('.')));
 	for (const property of properties) { if ((property.required || primaryParameters[typeName]?.includes(property.name)) && !['name','location','region'].includes(property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
+	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
 	return (
 		<div className="resource-fields">
@@ -122,7 +130,7 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 				<div className="form-section-body">
 					{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
 					{!properties.length && !Object.keys(resource.settings).length && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
-					{settings.filter(([name]) => !poolFields.includes(name)).map(([name, value]) => field(name, value))}
+					{settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b)).map(([name, value]) => field(name, value))}
 					{settings.some(([name]) => poolFields.includes(name)) && <details className="nested-block" open>
 						<summary>Default Node Pool<span>{poolFields.length} fields</span></summary>
 						<div className="nested-block-body">{settings.filter(([name]) => poolFields.includes(name)).map(([name, value]) => field(name, value))}</div>

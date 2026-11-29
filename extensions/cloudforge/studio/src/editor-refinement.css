@@ -408,3 +408,111 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .resource-links .links-option-action { display: flex; gap: 6px; align-items: center; }
 .resource-links .links-option-action select { flex: 1; min-width: 0; }
 .resource-links .meta-label { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
+
+/* A subscription frame carries Azure's gold key beside its caption, and a gold edge. */
+.studio .board-item.frame.has-scope { border-color: color-mix(in srgb, #e8a600 55%, var(--border)); }
+.studio .board-item.frame.has-scope > .frame-scope-icon { position: absolute; top: 6px; left: 8px; width: 22px; height: 22px; pointer-events: none; z-index: 1; }
+.studio .board-item.frame.has-scope > .frame-label,
+.studio .board-item.frame.has-scope > .drawing-text-readonly { left: 36px; }
+
+/* Policy documents: the field in the form, the editor and the library. */
+.policy-field { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--accent) 3%, var(--panel-solid, var(--surface))); }
+.policy-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.policy-field-name { display: flex; align-items: baseline; gap: 8px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
+.policy-field-name small { font-family: inherit; font-weight: 400; color: var(--muted); font-size: 11px; }
+.policy-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; white-space: nowrap; }
+.policy-badge.is-ok { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
+.policy-badge.is-warning { color: var(--warning, #b45309); background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent); }
+.policy-badge.is-error { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.policy-field-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.policy-field-actions .quiet-button, .policy-tabs .quiet-button { display: inline-flex; align-items: center; gap: 5px; }
+.policy-expression code { display: block; padding: 6px 8px; border-radius: 6px; background: var(--input); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+.policy-summary { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.policy-summary > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 5px 8px; border-left: 3px solid var(--success); border-radius: 4px; background: var(--input); }
+.policy-summary > li.is-deny { border-left-color: var(--danger); }
+.policy-summary em { font-style: normal; color: var(--muted); font-size: 11px; }
+.policy-summary code { font-size: 11px; }
+.policy-summary small { color: var(--muted); }
+.policy-params > li { border-left-color: var(--accent); justify-content: space-between; }
+.policy-rule-summary { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 4px; background: var(--input); font-family: var(--mono, ui-monospace, monospace); font-size: 11px; line-height: 1.5; word-break: break-word; }
+.policy-effect-pill { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.is-deny .policy-effect-pill { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.policy-findings { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.policy-findings li { display: flex; align-items: flex-start; gap: 6px; line-height: 1.45; }
+.policy-findings li svg { flex-shrink: 0; margin-top: 2px; }
+.policy-findings .is-error { color: var(--danger); }
+.policy-findings .is-warning { color: var(--warning, #b45309); }
+.policy-findings .is-info { color: var(--muted); }
+.policy-findings.compact { font-size: 11px; }
+.policy-findings-ok { margin: 0; font-size: 12px; color: var(--success); }
+
+.policy-editor { width: min(920px, calc(100vw - 32px)); max-height: min(90vh, 860px); }
+.policy-tabs { display: flex; align-items: center; gap: 4px; padding: 8px 20px; border-bottom: 1px solid var(--border); }
+.policy-tabs [role=tab] { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 6px 10px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.policy-tabs [role=tab][aria-selected=true] { color: var(--text); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; }
+.policy-tabs .spacer { flex: 1; }
+.policy-count { font-size: 10px; padding: 0 6px; border-radius: 999px; background: var(--input); }
+.policy-editor-body { gap: 12px; }
+.policy-editor-footer { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px 16px; border-top: 1px solid var(--border); max-height: 34vh; overflow-y: auto; }
+.policy-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.policy-editor-actions small { margin-right: auto; }
+.policy-json { display: flex; flex-direction: column; gap: 8px; }
+.policy-json textarea { width: 100%; min-height: 320px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; tab-size: 2; resize: vertical; }
+.policy-json-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.policy-json-tools .quiet-button { display: inline-flex; align-items: center; gap: 5px; }
+.policy-builder { display: flex; flex-direction: column; gap: 12px; }
+.policy-builder label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.policy-builder .policy-inline { flex-direction: row; align-items: center; gap: 8px; }
+.policy-builder .meta-label { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; font-weight: 600; color: var(--muted); }
+.policy-statement, .policy-parameter { margin: 0; padding: 10px 12px 12px; border: 1px solid var(--border); border-left: 4px solid var(--success); border-radius: 8px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.policy-statement.is-deny { border-left-color: var(--danger); }
+.policy-parameter { border-left-color: var(--accent); }
+.policy-statement legend, .policy-parameter legend { display: flex; align-items: center; gap: 8px; padding: 0 4px; width: 100%; }
+.policy-parameter legend input { font-family: var(--mono, ui-monospace, monospace); font-weight: 600; }
+.policy-effect { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.policy-effect label { display: inline-flex; align-items: center; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.policy-effect input { position: absolute; opacity: 0; pointer-events: none; }
+.policy-effect label:has(input:checked) { background: var(--success); color: white; font-weight: 600; }
+.is-deny .policy-effect label:has(input:checked) { background: var(--danger); }
+.policy-effect label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.policy-sid { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.policy-statement-tools { display: inline-flex; gap: 2px; margin-left: auto; }
+.policy-statement-tools button, .policy-condition > button, .policy-leaf > button[aria-label], .policy-group-head > button[aria-label], .policy-parameter legend > button { border: 0; background: transparent; color: var(--muted); padding: 4px; border-radius: 4px; display: inline-flex; cursor: pointer; }
+.policy-statement-tools button:hover:not(:disabled), .policy-condition > button:hover, .policy-leaf > button[aria-label]:hover { color: var(--text); background: var(--input); }
+.policy-statement-tools button:disabled { opacity: 0.35; cursor: default; }
+.policy-values { display: flex; flex-direction: column; gap: 6px; }
+.policy-values .meta-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.policy-values .meta-chips li { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border-strong); border-radius: 999px; padding: 1px 3px 1px 9px; background: var(--input); max-width: 100%; }
+.policy-values .meta-chips code { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.policy-values .meta-chips button { border: 0; background: transparent; color: var(--muted); padding: 2px; display: inline-flex; border-radius: 50%; cursor: pointer; }
+.policy-values-add { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.policy-values-add input { flex: 1; min-width: 160px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.policy-values-add select { max-width: 220px; }
+.policy-principal, .policy-conditions { display: flex; flex-direction: column; gap: 6px; }
+.policy-principal .meta-check { flex-direction: row; align-items: center; gap: 6px; }
+.policy-condition { display: grid; grid-template-columns: minmax(120px, 0.9fr) minmax(140px, 1.2fr) minmax(120px, 1fr) auto; gap: 6px; align-items: center; }
+.policy-condition input, .policy-leaf input { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; min-width: 0; }
+.policy-rule-part { display: flex; flex-direction: column; gap: 8px; }
+.policy-rule-part h3 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.policy-group { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--border-strong); border-radius: 8px; background: color-mix(in srgb, var(--accent) 3%, transparent); }
+.policy-group.depth-1 { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.policy-group.depth-2, .policy-group.depth-3 { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.policy-group-head, .policy-group-add { display: flex; align-items: center; gap: 6px; }
+.policy-group-head .spacer { flex: 1; }
+.policy-leaf { display: grid; grid-template-columns: 76px minmax(140px, 1.4fr) 128px minmax(120px, 1fr) auto auto auto; gap: 6px; align-items: center; }
+.policy-not { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 3px solid var(--danger); }
+.policy-not-label { font-size: 10px; font-weight: 700; color: var(--danger); letter-spacing: 0.06em; }
+.policy-library { display: flex; flex-direction: column; gap: 12px; }
+.policy-library h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.policy-library ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.policy-library li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.policy-library li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.policy-library li strong { font-size: 13px; }
+.policy-library li small { font-size: 11px; color: var(--muted); }
+.policy-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; }
+.lib-subhead { display: block; margin: 8px 4px 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+@media (max-width: 640px) {
+	.policy-condition, .policy-leaf { grid-template-columns: 1fr 1fr; }
+}
+.policy-builder .literal-ghost, .policy-field .literal-ghost { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; padding: 2px 4px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.policy-builder .literal-ghost:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }

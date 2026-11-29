@@ -6,6 +6,7 @@ import { connectionPath, connectionDash, connectionPathBounds } from './connecti
 import { connectionEnds } from './designConnections.ts';
 import type { Architecture, BoardItem } from './model.ts';
 import { sceneOrder } from './canvasOperations.ts';
+import { frameScopeIcon } from './frameScope.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
@@ -14,7 +15,7 @@ import { DRAWING_LINE_HEIGHT, drawingTextBox, resolveDrawingTypography } from '.
 const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!);
 
 /** Portable SVG text with explicit line positions; no HTML foreignObject dependency. */
-function drawingMarkup(item: BoardItem): string {
+function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const { x, y } = item.positions.visual;
 	if (item.kind === 'ink') {
 		// Path data is built by ink.ts; only path commands and numbers are allowed through.
@@ -39,7 +40,16 @@ function drawingMarkup(item: BoardItem): string {
 	const clipId = item.kind === 'note' || item.kind === 'shape' ? 'clip-' + escape(item.id.replace(/[^a-zA-Z0-9_-]/g, '_')) : '';
 	const clipDef = clipId ? `<defs><clipPath id="${clipId}"><rect x="${insetLeft}" y="${insetTop}" width="${boxWidth}" height="${boxHeight}"/></clipPath></defs>` : '';
 	const textEl = `<text x="${textX}" y="${textY}" text-anchor="${alignment === 'center' ? 'middle' : alignment === 'right' ? 'end' : 'start'}" fill="${escape(colour)}" font-family="${family}" font-size="${fontSize}" font-weight="${item.bold ? 700 : 400}" font-style="${item.italic ? 'italic' : 'normal'}" text-decoration="${item.underline ? 'underline' : 'none'}"${clipId ? ` clip-path="url(#${clipId})"` : ''}>${lines.map((line, index) => `<tspan x="${textX}" dy="${index ? lineHeight : 0}">${escape(line)}</tspan>`).join('')}</text>`;
-	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${textEl}</g>`;
+	const scope = scopeIcon ? `<image href="${scopeIcon}" x="0" y="${textY - fontSize - 4}" width="20" height="20"/>` : '';
+	const label = scopeIcon ? `<g transform="translate(26,0)">${textEl}</g>` : textEl;
+	return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text)}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${clipDef}${geometry}${scope}${label}</g>`;
+}
+
+async function dataUrl(url: string): Promise<string> {
+ const response = await fetch(url);
+ if (!response.ok) { throw new Error('Unable to load export icon'); }
+ const blob = await response.blob();
+ return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(blob); });
 }
 
 /** Export the presentation projection, independent of viewport, panels or active mode. */
@@ -55,14 +65,9 @@ export async function presentationSvg(architecture: Architecture): Promise<strin
  const y = Math.min(0, ...points.map(point => point.y)) - 70;
  const width = Math.max(400, ...points.map(point => point.x + point.width)) - x + 40;
  const height = Math.max(300, ...points.map(point => point.y + point.height)) - y + 40;
- const icons = await Promise.all(architecture.resources.map(async resource => {
-  const graphic = resourceGraphic(resource);
-  const response = await fetch('./assets/' + graphic.icon);
-  if (!response.ok) { throw new Error('Unable to load export icon'); }
-  const blob = await response.blob();
-  return new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(blob); });
- }));
- const drawings = new Map(architecture.items.map(item => [item.id, drawingMarkup(item)]));
+ const icons = await Promise.all(architecture.resources.map(resource => dataUrl('./assets/' + resourceGraphic(resource).icon)));
+ const scopeIcons = new Map(await Promise.all([...new Set(architecture.items.map(frameScopeIcon).filter((icon): icon is string => !!icon))].map(async icon => [icon, await dataUrl('./assets/' + icon)] as const)));
+ const drawings = new Map(architecture.items.map(item => { const icon = frameScopeIcon(item); return [item.id, drawingMarkup(item, icon ? scopeIcons.get(icon) : undefined)]; }));
  const edges = drawn.map((edge, index) => {
   const ends = connectionEnds(architecture, edge, 'visual');
   if (!ends) { return ''; }

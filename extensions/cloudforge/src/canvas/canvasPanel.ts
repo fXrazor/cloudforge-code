@@ -175,6 +175,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private pendingOpenExport = false;
 	private pendingOpenTemplates = false;
 	private readonly disposables: Disposable[] = [];
+	/** JSON documents opened from a resource argument, by file URI. */
+	private readonly jsonDocuments = new Map<string, { readonly nodeId: string; readonly attribute: string }>();
+	private jsonWatcher: Disposable | undefined;
 
 	constructor(
 		private readonly context: ExtensionContext,
@@ -858,6 +861,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onRunHostAction?.(message.action);
 				return;
 			}
+			case 'openJsonGraph': {
+				await this.openJsonGraph(message.title, message.content, message.nodeId && message.attribute ? { nodeId: message.nodeId, attribute: message.attribute } : undefined);
+				return;
+			}
 			case 'renameArchitecture': {
 				const graph = this.graph;
 				if (!graph || !this.host.onRenameArchitecture) {
@@ -987,6 +994,53 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 			}).catch(() => { });
 		}
+	}
+
+	/**
+	 * Opens JSON beside the canvas and shows it in JSON Crack (the built-in graph viewer). The file
+	 * lives in the extension's storage; saving it sends the JSON back to the resource argument.
+	 */
+	private async openJsonGraph(title: string, content: string, link: { readonly nodeId: string; readonly attribute: string } | undefined): Promise<void> {
+		const folder = Uri.joinPath(this.context.globalStorageUri, 'json-graphs');
+		await workspace.fs.createDirectory(folder);
+		const stem = title.normalize('NFKD').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'document';
+		const tag = link ? '-' + randomBytes(3).toString('hex') : '';
+		const known = link ? [...this.jsonDocuments].find(([, value]) => value.nodeId === link.nodeId && value.attribute === link.attribute)?.[0] : undefined;
+		const uri = known ? Uri.parse(known) : Uri.joinPath(folder, stem + tag + '.json');
+		await workspace.fs.writeFile(uri, Buffer.from(JSON.stringify(JSON.parse(content), null, 2) + '\n', 'utf8'));
+		if (link) {
+			this.jsonDocuments.set(uri.toString(), link);
+			this.watchJsonDocuments();
+		}
+		const document = await workspace.openTextDocument(uri);
+		await window.showTextDocument(document, { viewColumn: ViewColumn.Beside, preview: false });
+		const commandsAvailable = await commands.getCommands(true);
+		if (commandsAvailable.includes('jsoncrack-vscode.start')) {
+			await commands.executeCommand('jsoncrack-vscode.start');
+		} else {
+			void window.showInformationMessage(l10n.t('JSON Crack is not installed, so the JSON opened as text. Save it to update the canvas.'));
+		}
+	}
+
+	private watchJsonDocuments(): void {
+		if (this.jsonWatcher) {
+			return;
+		}
+		this.jsonWatcher = workspace.onDidSaveTextDocument(document => {
+			const link = this.jsonDocuments.get(document.uri.toString());
+			if (!link) {
+				return;
+			}
+			const text = document.getText();
+			try {
+				JSON.parse(text);
+			} catch {
+				void window.showWarningMessage(l10n.t('{0} is not valid JSON, so the canvas was not updated.', document.fileName.split(/[\\/]/).pop() ?? 'The document'));
+				return;
+			}
+			this.post({ type: 'jsonDocumentSaved', nodeId: link.nodeId, attribute: link.attribute, content: text });
+		});
+		this.disposables.push(this.jsonWatcher);
 	}
 
 	private post(message: ExtensionToWebviewMessage): void {

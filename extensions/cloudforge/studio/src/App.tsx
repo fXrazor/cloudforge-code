@@ -37,6 +37,9 @@ import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
 import { visualResourcePlacement } from './resourceHierarchy.ts';
+import { scopeForCaption } from './frameScope.ts';
+import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
+import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
 import { createHostBridge, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostValidationRun } from './webviewBridge.ts';
@@ -315,6 +318,16 @@ export function Studio() {
 						setDetailTab('form');
 					}
 					break;
+				case 'jsonDocumentSaved': {
+					const target = architectureRef.current.resources.find(item => item.id === incoming.nodeId);
+					const kind = target && policyKind(resourceDefinition(target).type, incoming.attribute);
+					if (!target || !kind) { setMessage('The resource for this JSON is no longer on the canvas.'); break; }
+					try {
+						dispatch({ type: 'update', id: target.id, patch: applyPolicy(target, incoming.attribute, JSON.parse(incoming.content) as Json) });
+						setMessage('Updated ' + target.name + ' ' + incoming.attribute + ' from the JSON editor. Save writes it to Terraform.');
+					} catch { setMessage('The saved JSON could not be read.'); }
+					break;
+				}
 				case 'architectureRenamed': {
 					const reply = renameReplyRef.current;
 					renameReplyRef.current = null;
@@ -1035,6 +1048,27 @@ export function Studio() {
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
  },[flow,architecture]);
 
+ /** A library policy becomes its resource (a definition, IAM policy, role or resource policy) with the policy filled in. */
+ const addPolicy = useCallback((template: PolicyTemplate) => {
+  if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+  const provider: Provider = template.creates.startsWith('aws_') ? 'aws' : template.creates.startsWith('google_') ? 'gcp' : 'azure';
+  void loadCatalogue(provider).then(snapshot => {
+   const entry = snapshot.entries.find(item => item.type === template.creates);
+   if (!entry) { setMessage(template.creates + ' is not in the provider catalogue.'); return; }
+   const id = crypto.randomUUID();
+   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
+   const placed = flow && bounds ? flow.screenToFlowPosition({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }) : { x: 100, y: 100 };
+   const settings = Object.fromEntries(entry.fields.filter(field => field.required && !['name', 'location', 'region'].includes(field.name)).map(field => [field.name, field.default === undefined ? '' : String(field.default)]));
+   const taken = new Set(architecture.resources.map(item => item.name));
+   let name = templateName(template); for (let index = 2; taken.has(name); index++) { name = templateName(template) + '_' + index; }
+   const base: Resource = { id, kind: 'generic', catalogue: entry, provider, name, ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind: 'generic', provider, catalogue: entry }) } : {}), region: providerRegions[provider][0], settings, blocks: [], positions: { visual: placed, technical: placed } };
+   const resource: Resource = { ...base, ...applyPolicy(base, templateAttribute(template), template.value, template) };
+   dispatch({ type: 'add', resource });
+   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+   setMessage('Added ' + template.title + ' as ' + template.creates + '.' + (template.creates === 'azurerm_policy_definition' ? ' Assign it to a resource group from its Links section.' : ''));
+  }).catch(() => setMessage('Unable to load the provider catalogue.'));
+ }, [flow, architecture, hostSnapshot]);
+
  const createAssociation = useCallback((source: Resource, option: AssociationOption, target?: Resource) => {
   if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
   void loadCatalogue(source.provider).then(snapshot => {
@@ -1066,12 +1100,18 @@ export function Studio() {
   void flow?.fitView({nodes:resources.map(resource=>({id:resource.id})),padding:0.2});
  }
 
+	/** Policy JSON opens beside the canvas in JSON Crack; saving that file updates the argument. */
+	const visualizePolicy = hostBridge.isHosted ? (resourceId: string, attribute: string, title: string, value: Json) => {
+		hostBridge.post({ type: 'openJsonGraph', title, content: JSON.stringify(value), nodeId: resourceId, attribute });
+		setMessage('Opened ' + attribute + ' in JSON Crack. Save the JSON file to bring edits back.');
+	} : undefined;
+
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return; }
 		const id = crypto.randomUUID();
 		const text = { frame: 'New section', note: 'Add an architecture note', text: 'Architecture annotation', shape: 'Label', ink: '' }[kind];
 		dispatch({ type: 'addItem', item: {
-			id, kind, shape, text:caption??text, positions: { visual: position, technical: position },
+			id, kind, shape, text:caption??text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: position, technical: position },
 			width: kind === 'frame' ? 600 : 220, height: kind === 'frame' ? 380 : 140, members: []
 		} });
 		setSelectedId(id);
@@ -1131,7 +1171,7 @@ export function Studio() {
 					onExportPortableBundle: runHostExportPortableBundle,
 				} : undefined} />
 			<div className="studio-body">
-				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} onAdd={addResource} onAddCatalogue={addCatalogueResource} onTemplate={addTemplate} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
+				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
 					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen} onClose={() => setLibraryOpen(false)}
@@ -1190,7 +1230,7 @@ export function Studio() {
       ) : selected ? (
 						<>
        {detailTab === 'form' && <div>
-							<ResourceFields resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={()=>{setDetailTab('code');setInspectorOpen(true);}} onCreateAssociation={createAssociation} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
+							<ResourceFields resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={()=>{setDetailTab('code');setInspectorOpen(true);}} onCreateAssociation={createAssociation} onVisualizePolicy={visualizePolicy} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
 							<div className="inspector-section"><h3>Connections</h3>
 								<p>{architecture.connections.filter(connection => endpointElementId(connection.target) === selected.id).length} incoming · {architecture.connections.filter(connection => endpointElementId(connection.source) === selected.id).length} outgoing</p>
 								<span className="muted">Design relationships</span>

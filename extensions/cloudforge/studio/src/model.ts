@@ -122,6 +122,8 @@ export interface BoardItem {
 	id: string;
 	kind: 'frame' | 'note' | 'text' | 'shape' | 'ink';
 	shape?: ShapeId;
+	/** A frame drawn as a cloud scope, with that scope's official icon (an Azure subscription's gold key). */
+	scope?: 'subscription';
 	/** Clockwise degrees about the element's centre; drawings only (frames and resources stay upright). */
 	rotation?: number;
 	/** Freehand stroke for `ink` drawings, in a 0–100 viewBox stretched to the element. */
@@ -160,7 +162,7 @@ export type Edit =
 	| { type: 'deleteConnection'; id: string }
 	| { type: 'connectEndpoints'; id: string; source: DesignEndpoint; target: DesignEndpoint }
 	| { type: 'reconnectConnection'; id: string; side: 'source' | 'target'; endpoint: DesignEndpoint }
-	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta'>> }
+	| { type: 'update'; id: string; patch: Partial<Pick<Resource, 'name' | 'terraformName' | 'label' | 'iconKind' | 'iconOverride' | 'region' | 'settings' | 'blocks' | 'meta' | 'terraformExtras'>> }
 	| { type: 'move'; id: string; mode: DesignMode; position: Position }
 	| { type: 'applyResourceCode'; resources: Resource[] }
 	| { type: 'add'; resource: Resource }

@@ -763,6 +763,13 @@ export type ExtensionToWebviewMessage =
 		readonly ok: boolean;
 		readonly name: string;
 		readonly message?: string;
+	}
+	| {
+		/** A JSON document opened with `openJsonGraph` for a resource argument was saved. */
+		readonly type: 'jsonDocumentSaved';
+		readonly nodeId: string;
+		readonly attribute: string;
+		readonly content: string;
 	};
 
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
@@ -798,7 +805,9 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'useTemplateAsArchitecture'; readonly templateId: string }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
-	| { readonly type: 'renameArchitecture'; readonly name: string };
+	| { readonly type: 'renameArchitecture'; readonly name: string }
+	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
+	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
 
 const MAX_COLLAPSED_GROUPS = 256;
 const MAX_DRAFT_SAVE_CHARS = 512 * 1024;
@@ -875,6 +884,9 @@ export function defaultCanvasViewState(): CanvasViewState {
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+/** A policy document is a few kilobytes; AWS caps managed policies at 6,144 characters. */
+const MAX_JSON_GRAPH_BYTES = 1024 * 1024;
 
 function isOpaqueId(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value);
@@ -1440,6 +1452,19 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }
 				: undefined;
+		case 'openJsonGraph': {
+			if (typeof value.title !== 'string' || value.title.length > 200 || typeof value.content !== 'string' || value.content.length > MAX_JSON_GRAPH_BYTES) {
+				return undefined;
+			}
+			try { JSON.parse(value.content); } catch { return undefined; }
+			const linked = value.nodeId !== undefined || value.attribute !== undefined;
+			if (linked && !(isOpaqueId(value.nodeId) && typeof value.attribute === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value.attribute))) {
+				return undefined;
+			}
+			return linked
+				? { type: 'openJsonGraph', title: value.title, content: value.content, nodeId: value.nodeId as string, attribute: value.attribute as string }
+				: { type: 'openJsonGraph', title: value.title, content: value.content };
+		}
 		default:
 			return undefined;
 	}
