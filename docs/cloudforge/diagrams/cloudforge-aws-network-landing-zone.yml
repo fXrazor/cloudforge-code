@@ -1,0 +1,37 @@
+update:
+  aws_vpc.inspection:
+    cidr_block: 10.160.0.0/16
+  aws_vpc.egress:
+    cidr_block: 10.161.0.0/16
+  aws_vpc.workload_a:
+    cidr_block: 10.162.0.0/16
+  aws_vpc.workload_b:
+    cidr_block: 10.163.0.0/16
+  tv_aws_az.inspection_a:
+    label: Zone A
+  tv_aws_az.inspection_b:
+    label: Zone B
+  tv_aws_az.egress_a:
+    label: Zone A
+  tv_aws_az.egress_b:
+    label: Zone B
+  aws_networkfirewall_firewall.inspection~1:
+    label: Firewall endpoint A
+  aws_networkfirewall_firewall.inspection~2:
+    label: Firewall endpoint B
+  aws_ec2_transit_gateway.platform:
+    label: Transit Gateway
+  aws_ec2_transit_gateway_vpc_attachment.workload_a:
+    label: TGW attachment A
+  aws_ec2_transit_gateway_vpc_attachment.workload_b:
+    label: TGW attachment B
+  aws_ec2_transit_gateway_vpc_attachment.inspection~1:
+    label: TGW inspection A
+  aws_ec2_transit_gateway_vpc_attachment.inspection~2:
+    label: TGW inspection B
+  aws_ec2_transit_gateway_vpc_attachment.egress~1:
+    label: TGW egress A
+  aws_ec2_transit_gateway_vpc_attachment.egress~2:
+    label: TGW egress B
+  aws_cloudwatch_log_group.network_firewall:
+    label: Firewall logs

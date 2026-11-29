@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Advanced Template Library completion — Codex, 29 November 2026
+
+Codex is the integration owner. Work was done in the desktop **main** at **Z:/CloudForge-Code**, starting from **17b139d787d**, and service **main** at **Z:/CloudForge**, starting from **e93888c**. The paired service revision is **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1. The service owns the A2–A10 packages and exact 30-entry registry. The desktop owns the governance and transit preview containers, their regression test, the [catalogue research and verification](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md), and the TerraVision A6 reference.
+
+All 30 Terraform roots passed format and disposable filesystem-mirror validation. The service package tests checked the three ten-entry shelves, layout coverage, safety findings and the 2 MiB archive budget. The 130 Rust library tests, MCP integration, 176 extension tests and extension type check passed. Graphify indexed the committed service source. Chromium rendered all ten Advanced cards and full details from package sources using a mock Workbench host.
+
+A framed protocol-1 smoke against the new service binary verified the 30-entry inventory, all Advanced detail payloads, topology API continuity, and A5’s hidden subscription inputs. Copying A8 into two scratch architectures succeeded. Reusing the first name returned **ALREADY_EXISTS** with matching file hashes and no Terraform initialization artifacts.
+
+For release verification, package this desktop revision with the pinned service revision, then open Template Library in the installed Workbench and repeat keyboard, filter, details and scratch import checks. The available staged desktop payloads predate the library. Deployed platform checks and recovery drills require separately approved cloud scopes.
+
 ## Intermediate Template Library completion — Codex, 29 November 2026
 
 The desktop **main** in **Z:/CloudForge-Code** started at **b69ab91494e**. The paired service **main** in **Z:/CloudForge** started at **8b27824**. Codex is the integration owner. This desktop slice owns [the research and checklist](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md) and the AWS TerraVision diagram under **docs/cloudforge/diagrams**.
