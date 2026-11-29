@@ -16,13 +16,14 @@ import { sampleArchitecture } from './fixture.ts';
 import { additionalBlocks, blockDefinitions, fieldIssue, resourceFormIssues } from './formDefinition.ts';
 import { connectionDash, connectionPath } from './connectionGeometry.ts';
 import { canConnect, connectionAnchor, connectableElements } from './designConnections.ts';
-import { applyCanvasCommand, expandGroups, sceneOrder, selectionFragment } from './canvasOperations.ts';
-import { layoutSelection, selectionUnits } from './selectionGeometry.ts';
+import { applyCanvasCommand, connectedElementIds, expandGroups, sceneOrder, selectionFragment, stickyClusterFromText } from './canvasOperations.ts';
+import { applyUniformSpacing, detectSpacingLayout, layoutSelection, selectionUnitBoxes, selectionUnits } from './selectionGeometry.ts';
 import type { Architecture, Action } from './model.ts';
 import { bindingKey, variableBindingIssue, variablePreview, type FieldTarget } from './fieldBindings.ts';
 import { inheritedDependencies } from './resourceHierarchy.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { alignmentGuides } from './alignmentGuides.ts';
+import { resolveDrawingTypography } from './drawingTextFit.ts';
 import { inheritedReferences, resourcePlacement, resourceDimensions, resourceDescendants } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { projectTerraform } from './terraformProjection.ts';
@@ -777,4 +778,234 @@ test('list fields mix typed values, variables and resource references entry by e
 	assert.equal(plain.settings.network_interface_ids, '["a","b"]');
 	history = historyReducer(history, { type: 'undo' });
 	assert.equal(history.present.resources.find(resource => resource.id === 'vm')!.resourceRefs?.[bindingKey(target)]?.items?.length, 3);
+});
+
+test('duplicate supports independent X/Y drag deltas (Alt+Drag clone) across items, resources, waypoints, and 1-step Undo', () => {
+	const note: BoardItem = { id: 'n1', kind: 'note', text: 'Original', width: 160, height: 100, positions: { visual: { x: 100, y: 200 }, technical: { x: 100, y: 200 } }, members: [] };
+	const arch: Architecture = {
+		name: 'AltDrag',
+		resources: [],
+		items: [note],
+		connections: [{ id: 'c1', source: elementEndpoint('n1'), target: { kind: 'point', position: { x: 350, y: 250 } }, waypoint: { x: 240, y: 180 } }],
+	};
+	const fragment = selectionFragment(arch, ['n1'], ['c1']);
+	let history = historyReducer(createHistory(arch), {
+		type: 'canvas',
+		command: { kind: 'duplicate', fragment, idMap: { n1: 'n2', c1: 'c2' }, offset: 180, offsetY: -60 },
+	});
+	assert.equal(history.past.length, 1);
+	assert.equal(history.present.items.length, 2);
+	assert.deepEqual(history.present.items.find(i => i.id === 'n1')?.positions.visual, { x: 100, y: 200 }, 'original stays untouched');
+	assert.deepEqual(history.present.items.find(i => i.id === 'n2')?.positions.visual, { x: 280, y: 140 }, 'clone lands at exact (dx, dy)');
+	const clonedLink = history.present.connections.find(c => c.id === 'c2')!;
+	assert.deepEqual(clonedLink.target, { kind: 'point', position: { x: 530, y: 190 } });
+	assert.deepEqual(clonedLink.waypoint, { x: 420, y: 120 });
+	// Invalid NaN offsetY consumes zero history
+	assert.equal(historyReducer(history, { type: 'canvas', command: { kind: 'duplicate', fragment, idMap: { n1: 'n3', c1: 'c3' }, offset: 10, offsetY: Number.NaN } }), history);
+	// 1-step Undo removes clone cleanly
+	history = historyReducer(history, { type: 'undo' });
+	assert.equal(history.present.items.length, 1);
+	assert.equal(history.present.connections.length, 1);
+});
+
+test('Miro tidy-up, interactive uniform spacing, and horizontal/vertical flip arrange elements atomically', () => {
+	const mkNote = (id: string, x: number, y: number, width = 100, height = 80): BoardItem => ({
+		id, kind: 'note', text: id, width, height, positions: { visual: { x, y }, technical: { x, y } }, members: [],
+	});
+	// 1) Irregular row -> Tidy up equalizes gaps to 24px and aligns centres
+	const rowArch: Architecture = { name: 'Row', resources: [], items: [mkNote('a', 0, 10), mkNote('b', 180, 34), mkNote('c', 310, 4)], connections: [] };
+	const sizes = { a: { width: 100, height: 80 }, b: { width: 100, height: 80 }, c: { width: 100, height: 80 } };
+	const tidyRow = layoutSelection(rowArch, ['a', 'b', 'c'], 'visual', 'tidy', sizes);
+	assert.equal(tidyRow.a.x, 0);
+	assert.equal(tidyRow.b.x, 124);
+	assert.equal(tidyRow.c.x, 248);
+	assert.equal(tidyRow.a.y, tidyRow.b.y);
+	assert.equal(tidyRow.b.y, tidyRow.c.y);
+
+	// 2) Detect spacing handles & adjust uniform gap to 48px
+	const tidiedArch = applyCanvasCommand(rowArch, { kind: 'move', mode: 'visual', positions: tidyRow });
+	const units = selectionUnitBoxes(tidiedArch, ['a', 'b', 'c'], 'visual', sizes);
+	const detected = detectSpacingLayout(units);
+	assert.ok(detected?.x && detected.x.handles.length === 2 && detected.x.gap === 24);
+	const spaced = applyUniformSpacing(tidiedArch, ['a', 'b', 'c'], 'visual', 'x', 48, sizes);
+	assert.equal(spaced.a.x, 0);
+	assert.equal(spaced.b.x, 148);
+	assert.equal(spaced.c.x, 296);
+
+	// 3) 2D grid -> Tidy up aligns rows and columns, detects BOTH X and Y gap handles
+	const gridArch: Architecture = {
+		name: 'Grid',
+		resources: [],
+		items: [mkNote('g1', 10, 10), mkNote('g2', 190, 18), mkNote('g3', 18, 160), mkNote('g4', 210, 175)],
+		connections: [],
+	};
+	const gridSizes = { g1: { width: 100, height: 80 }, g2: { width: 100, height: 80 }, g3: { width: 100, height: 80 }, g4: { width: 100, height: 80 } };
+	const tidyGrid = layoutSelection(gridArch, ['g1', 'g2', 'g3', 'g4'], 'visual', 'tidy', gridSizes);
+	assert.equal(tidyGrid.g1.x, tidyGrid.g3.x);
+	assert.equal(tidyGrid.g2.x, tidyGrid.g4.x);
+	assert.equal(tidyGrid.g1.y, tidyGrid.g2.y);
+	assert.equal(tidyGrid.g3.y, tidyGrid.g4.y);
+	const tidiedGridArch = applyCanvasCommand(gridArch, { kind: 'move', mode: 'visual', positions: tidyGrid });
+	const gridSpacing = detectSpacingLayout(selectionUnitBoxes(tidiedGridArch, ['g1', 'g2', 'g3', 'g4'], 'visual', gridSizes));
+	assert.ok(gridSpacing?.x?.handles.length === 1 && gridSpacing?.y?.handles.length === 1, '2x2 grid exposes both X and Y gap handles');
+
+	// 4) Flip horizontal & flip vertical mirror positions about selection bounds in 1 undo step
+	const flippedH = layoutSelection(tidiedArch, ['a', 'b', 'c'], 'visual', 'flip-h', sizes);
+	assert.equal(flippedH.a.x, 248);
+	assert.equal(flippedH.b.x, 124);
+	assert.equal(flippedH.c.x, 0);
+	const flippedV = layoutSelection(tidiedGridArch, ['g1', 'g2', 'g3', 'g4'], 'visual', 'flip-v', gridSizes);
+	assert.equal(flippedV.g1.y, tidiedGridArch.items.find(i => i.id === 'g3')!.positions.visual.y);
+	assert.equal(flippedV.g3.y, tidiedGridArch.items.find(i => i.id === 'g1')!.positions.visual.y);
+});
+
+test('Miro Wrap in Frame and Fit Frame to Contents create/resize frames atomically with 1-step Undo', () => {
+	const mkNote = (id: string, x: number, y: number): BoardItem => ({
+		id, kind: 'note', text: id, width: 140, height: 90, positions: { visual: { x, y }, technical: { x, y } }, members: [],
+	});
+	const base: Architecture = { name: 'FrameWrap', resources: [], items: [mkNote('a', 100, 120), mkNote('b', 320, 200)], connections: [] };
+	let history = historyReducer(createHistory(base), {
+		type: 'canvas',
+		command: { kind: 'frameSelection', ids: ['a', 'b'], id: 'f1', mode: 'visual' },
+	});
+	assert.equal(history.past.length, 1);
+	const frame = history.present.items.find(item => item.id === 'f1')!;
+	assert.equal(frame.kind, 'frame');
+	assert.deepEqual(frame.members.sort(), ['a', 'b']);
+	assert.deepEqual(frame.positions.visual, { x: 64, y: 80 });
+	assert.equal(frame.width, 432);
+	assert.equal(frame.height, 246);
+
+	// Move a member outward and call fitFrame -> frame expands tightly in 1 atomic Undo step
+	history = historyReducer(history, { type: 'canvas', command: { kind: 'move', mode: 'visual', positions: { b: { x: 500, y: 200 } } } });
+	history = historyReducer(history, { type: 'canvas', command: { kind: 'fitFrame', id: 'f1', mode: 'visual' } });
+	const fitted = history.present.items.find(item => item.id === 'f1')!;
+	assert.equal(fitted.width, 612);
+	// Calling fitFrame again when already fitted consumes zero history
+	assert.equal(historyReducer(history, { type: 'canvas', command: { kind: 'fitFrame', id: 'f1', mode: 'visual' } }), history);
+	// Undo reverts fitFrame cleanly
+	history = historyReducer(history, { type: 'undo' });
+	assert.equal(history.present.items.find(item => item.id === 'f1')!.width, 432);
+});
+
+test('Miro Switch Type (convertItem) and Quick-Add Connected Copy (spawnConnected) preserve content and undo atomically', () => {
+	const note: BoardItem = { id: 'n1', kind: 'note', text: 'API Gateway', fill: '#fff0b5', width: 180, height: 100, positions: { visual: { x: 100, y: 100 }, technical: { x: 100, y: 100 } }, members: [] };
+	const base: Architecture = { name: 'SwitchAndSpawn', resources: [], items: [note], connections: [] };
+
+	// Convert sticky note -> diamond shape keeping text & geometry in 1 undo step
+	let history = historyReducer(createHistory(base), {
+		type: 'canvas',
+		command: { kind: 'convertItem', ids: ['n1'], targetKind: 'shape', shape: 'diamond' },
+	});
+	const converted = history.present.items[0];
+	assert.equal(converted.kind, 'shape');
+	assert.equal(converted.shape, 'diamond');
+	assert.equal(converted.text, 'API Gateway');
+	assert.equal(history.past.length, 1);
+
+	// Ctrl+ArrowRight -> spawns matching diamond to the right with exact output->input directional link in 1 undo step
+	history = historyReducer(history, {
+		type: 'canvas',
+		command: { kind: 'spawnConnected', sourceId: 'n1', id: 'n2', connectionId: 'link-1', direction: 'right', mode: 'visual' },
+	});
+	assert.equal(history.present.items.length, 2);
+	const spawned = history.present.items.find(item => item.id === 'n2')!;
+	assert.equal(spawned.kind, 'shape');
+	assert.equal(spawned.shape, 'diamond');
+	assert.deepEqual(spawned.positions.visual, { x: 100 + 180 + 72, y: 100 });
+	const link = history.present.connections.find(c => c.id === 'link-1')!;
+	assert.deepEqual(link.source, elementEndpoint('n1', 'output'));
+	assert.deepEqual(link.target, elementEndpoint('n2', 'input'));
+
+	// 1-step Undo removes both spawned shape and its connector together
+	history = historyReducer(history, { type: 'undo' });
+	assert.equal(history.present.items.length, 1);
+	assert.equal(history.present.connections.length, 0);
+});
+
+test('Miro paste-lines-as-sticky-notes cluster and Select Connected traverse subgraphs atomically', () => {
+	let seq = 0;
+	const notes = stickyClusterFromText('- Ingress gateway\n- Auth service\n1. Order API\n2. Postgres DB\n\n', { x: 400, y: 300 }, () => 'p-' + (++seq));
+	assert.equal(notes.length, 4);
+	assert.deepEqual(notes.map(n => n.text), ['Ingress gateway', 'Auth service', 'Order API', 'Postgres DB']);
+	// 2x2 grid: row 0 shares Y, row 1 shares Y, col 0 shares X
+	assert.equal(notes[0].positions.visual.y, notes[1].positions.visual.y);
+	assert.equal(notes[2].positions.visual.y, notes[3].positions.visual.y);
+	assert.equal(notes[0].positions.visual.x, notes[2].positions.visual.x);
+
+	const base: Architecture = { name: 'PasteCluster', resources: [], items: [], connections: [] };
+	let history = historyReducer(createHistory(base), { type: 'canvas', command: { kind: 'addItems', items: notes } });
+	assert.equal(history.present.items.length, 4);
+	assert.equal(history.past.length, 1);
+	assert.equal(historyReducer(history, { type: 'undo' }).present.items.length, 0);
+
+	// Select Connected BFS across p-1 -> p-2 -> p-3 leaves disconnected p-4 unselected
+	const linked: Architecture = {
+		...history.present,
+		connections: [
+			{ id: 'e1', source: elementEndpoint('p-1'), target: elementEndpoint('p-2') },
+			{ id: 'e2', source: elementEndpoint('p-3'), target: elementEndpoint('p-2') },
+		],
+	};
+	assert.deepEqual(connectedElementIds(linked, ['p-1']).sort(), ['p-1', 'p-2', 'p-3']);
+	assert.deepEqual(connectedElementIds(linked, ['p-4']), ['p-4']);
+});
+
+test('Miro sticky-note and shape text scaling fits bounds without overflow and supports Auto reset', () => {
+	// Sticky note with explicit 64px font on a 220x130 card scales down so "Double-click" never splits mid-word or spills out
+	const oversized = resolveDrawingTypography({ kind: 'note', text: 'Double-click to add text', fontSize: 64, width: 220, height: 130 });
+	assert.ok(oversized.fontSize < 64 && oversized.fontSize >= 14, `expected fitted size < 64, got ${oversized.fontSize}`);
+	assert.ok(oversized.lines.some(line => line.includes('Double-click')), 'word stays intact rather than splitting mid-word');
+
+	// Short word in Auto mode scales larger than a long paragraph in the same sticky note
+	const shortAuto = resolveDrawingTypography({ kind: 'note', text: 'API', width: 220, height: 130 });
+	const longAuto = resolveDrawingTypography({ kind: 'note', text: 'Validate ingress certificates, rotate managed identities, and archive audit logs every 90 days.', width: 220, height: 130 });
+	assert.ok(shortAuto.fontSize > longAuto.fontSize, `short (${shortAuto.fontSize}) should scale larger than long (${longAuto.fontSize})`);
+
+	// Enlarging the sticky note allows text to grow back toward its requested size
+	const largerBox = resolveDrawingTypography({ kind: 'note', text: 'Double-click to add text', fontSize: 64, width: 520, height: 320 });
+	assert.ok(largerBox.fontSize > oversized.fontSize, 'larger box grows fitted font size');
+
+	// Standalone text boxes keep their explicit font size
+	const heading = resolveDrawingTypography({ kind: 'text', text: 'Architecture Title', fontSize: 64, width: 220, height: 130 });
+	assert.equal(heading.fontSize, 64);
+
+	// Narrow shapes (diamond / triangle) use tighter inscribed insets than rectangles so text stays inside the outline
+	const rectFit = resolveDrawingTypography({ kind: 'shape', shape: 'rectangle', text: 'Route traffic', fontSize: 32, width: 180, height: 120 });
+	const diamondFit = resolveDrawingTypography({ kind: 'shape', shape: 'diamond', text: 'Route traffic', fontSize: 32, width: 180, height: 120 });
+	const triangleFit = resolveDrawingTypography({ kind: 'shape', shape: 'triangle', text: 'Route traffic', fontSize: 32, width: 180, height: 120 });
+	assert.ok(diamondFit.fontSize < rectFit.fontSize, `diamond (${diamondFit.fontSize}) should fit tighter than rectangle (${rectFit.fontSize})`);
+	assert.ok(triangleFit.fontSize < rectFit.fontSize, `triangle (${triangleFit.fontSize}) should fit tighter than rectangle (${rectFit.fontSize})`);
+
+	// Setting fontSize back to undefined returns a sticky note to Auto mode in 1 atomic Undo step
+	const base: Architecture = {
+		name: 'AutoNote',
+		resources: [],
+		items: [{ id: 'n1', kind: 'note', text: 'Hello', fontSize: 64, width: 220, height: 130, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, members: [] }],
+		connections: [],
+	};
+	const toAuto = historyReducer(createHistory(base), { type: 'canvas', command: { kind: 'style', ids: ['n1'], patch: { fontSize: undefined } } });
+	assert.equal(toAuto.past.length, 1);
+	assert.equal(toAuto.present.items[0].fontSize, undefined);
+	assert.equal(Object.hasOwn(toAuto.present.items[0], 'fontSize'), false);
+	assert.equal(historyReducer(toAuto, { type: 'undo' }).present.items[0].fontSize, 64);
+});
+
+test('addConnectedItem preserves non-default dragged sourcePort with matching opposite target port in 1 undo step', () => {
+	const base: Architecture = {
+		name: 'PortDrop',
+		resources: [],
+		items: [{ id: 'a', kind: 'note', text: 'Top', width: 200, height: 120, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } }, members: [] }],
+		connections: [],
+	};
+	const child: BoardItem = { id: 'b', kind: 'note', text: 'Below', width: 200, height: 120, positions: { visual: { x: 0, y: 200 }, technical: { x: 0, y: 200 } }, members: [] };
+	const next = historyReducer(createHistory(base), { type: 'addConnectedItem', source: 'a', sourcePort: 'bottom', item: child });
+	assert.equal(next.past.length, 1);
+	assert.equal(next.present.items.length, 2);
+	assert.equal(next.present.connections.length, 1);
+	assert.deepEqual(next.present.connections[0].source, elementEndpoint('a', 'bottom'));
+	assert.deepEqual(next.present.connections[0].target, elementEndpoint('b', 'top'));
+	const undone = historyReducer(next, { type: 'undo' });
+	assert.equal(undone.present.items.length, 1);
+	assert.equal(undone.present.connections.length, 0);
 });

@@ -5,6 +5,7 @@
 	"version": "0.0.1",
 	"publisher": "cloudforge",
 	"license": "MIT",
+	"icon": "resources/cloudforge-icon.png",
 	"engines": {
 		"vscode": "^1.74.0"
 	},
@@ -51,6 +52,118 @@
 					"type": "boolean",
 					"default": true,
 					"description": "%config.editor.codeLens%"
+				},
+				"cloudforge.ai.autoDiscoverLocal": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.ai.autoDiscoverLocal%"
+				},
+				"cloudforge.ai.providers": {
+					"type": "array",
+					"default": [],
+					"description": "%config.ai.providers%",
+					"items": {
+						"type": "object",
+						"required": [
+							"id",
+							"name",
+							"baseUrl"
+						],
+						"properties": {
+							"id": {
+								"type": "string",
+								"description": "Unique lowercase provider identifier (e.g. ollama, lmstudio, openai, vllm-local)."
+							},
+							"name": {
+								"type": "string",
+								"description": "Display name shown in CloudForge and VS Code model picker."
+							},
+							"baseUrl": {
+								"type": "string",
+								"description": "HTTPS endpoint URL or loopback http://127.0.0.1 / http://localhost URL for local models."
+							},
+							"apiFormat": {
+								"type": "string",
+								"enum": [
+									"openai",
+									"anthropic"
+								],
+								"default": "openai"
+							},
+							"authKind": {
+								"type": "string",
+								"enum": [
+									"none",
+									"apiKey",
+									"githubOAuth"
+								],
+								"default": "apiKey",
+								"description": "API keys are stored encrypted in OS SecretStorage — never put keys in settings.json."
+							},
+							"enabled": {
+								"type": "boolean",
+								"default": true
+							}
+						}
+					}
+				},
+				"cloudforge.ai.customModels": {
+					"type": "array",
+					"default": [],
+					"description": "%config.ai.customModels%",
+					"items": {
+						"type": "object",
+						"required": [
+							"id"
+						],
+						"properties": {
+							"id": {
+								"type": "string",
+								"description": "Model ID sent to the API (e.g. qwen2.5-coder:14b, llama-3.3-70b)."
+							},
+							"name": {
+								"type": "string",
+								"description": "Friendly display name shown in the Chat / Agent View model picker."
+							},
+							"providerId": {
+								"type": "string",
+								"default": "custom",
+								"description": "Matching provider ID (ollama, lmstudio, openai, anthropic, gemini, openrouter, or custom)."
+							},
+							"baseUrl": {
+								"type": "string",
+								"description": "Optional endpoint override (https:// or local loopback http://127.0.0.1 / localhost)."
+							},
+							"apiFormat": {
+								"type": "string",
+								"enum": [
+									"openai",
+									"anthropic"
+								],
+								"default": "openai"
+							},
+							"authKind": {
+								"type": "string",
+								"enum": [
+									"none",
+									"apiKey",
+									"githubOAuth"
+								]
+							},
+							"maxInputTokens": {
+								"type": "integer",
+								"default": 65536
+							},
+							"maxOutputTokens": {
+								"type": "integer",
+								"default": 8192
+							},
+							"toolCalling": {
+								"type": "boolean",
+								"default": true
+							}
+						}
+					}
 				},
 				"cloudforge.startup.preload": {
 					"type": "boolean",
@@ -316,6 +429,12 @@
 				"icon": "$(screen-full)"
 			},
 			{
+				"command": "cloudforge.saveStudio",
+				"title": "%command.saveStudio%",
+				"category": "%displayName%",
+				"icon": "$(save)"
+			},
+			{
 				"command": "cloudforge.validateArchitecture",
 				"title": "%command.validateArchitecture%",
 				"category": "%displayName%",
@@ -505,9 +624,133 @@
 				"title": "%command.templates.remove%",
 				"category": "CloudForge",
 				"icon": "$(trash)"
+			},
+			{
+				"command": "cloudforge.openLearningStudio",
+				"title": "%command.openLearningStudio%",
+				"category": "%displayName%",
+				"icon": "$(mortar-board)"
+			},
+			{
+				"command": "cloudforge.refreshLearning",
+				"title": "%command.refreshLearning%",
+				"category": "%displayName%",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "cloudforge.copyMcpConfig",
+				"title": "%command.copyMcpConfig%",
+				"category": "%displayName%",
+				"icon": "$(plug)"
+			},
+			{
+				"command": "cloudforge.revokeMcpGrants",
+				"title": "%command.revokeMcpGrants%",
+				"category": "%displayName%",
+				"icon": "$(debug-disconnect)"
+			},
+			{
+				"command": "cloudforge.addResourceNote",
+				"title": "%command.addResourceNote%",
+				"category": "%displayName%",
+				"icon": "$(note)"
+			},
+			{
+				"command": "cloudforge.exportStudyGuide",
+				"title": "%command.exportStudyGuide%",
+				"category": "%displayName%",
+				"icon": "$(markdown)"
+			},
+			{
+				"command": "cloudforge.configureAiProviders",
+				"title": "%command.configureAiProviders%",
+				"category": "%displayName%",
+				"icon": "$(sparkle)"
+			},
+			{
+				"command": "cloudforge.scanLocalModels",
+				"title": "%command.scanLocalModels%",
+				"category": "%displayName%",
+				"icon": "$(search)"
+			},
+			{
+				"command": "cloudforge.addCustomModel",
+				"title": "%command.addCustomModel%",
+				"category": "%displayName%",
+				"icon": "$(add)"
+			},
+			{
+				"command": "cloudforge.formatArchitecture",
+				"title": "%command.formatArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(symbol-ruler)"
+			},
+			{
+				"command": "cloudforge.exportPortableBundle",
+				"title": "%command.exportPortableBundle%",
+				"category": "%displayName%",
+				"icon": "$(package)"
+			},
+			{
+				"command": "cloudforge.upgradeProvider",
+				"title": "%command.upgradeProvider%",
+				"category": "%displayName%",
+				"icon": "$(arrow-up)"
+			},
+			{
+				"command": "cloudforge.recoverProviderUpgrade",
+				"title": "%command.recoverProviderUpgrade%",
+				"category": "%displayName%",
+				"icon": "$(history)"
+			}
+		],
+		"languageModelChatProviders": [
+			{
+				"vendor": "cloudforge",
+				"displayName": "%lm.provider%",
+				"icon": "$(sparkle)"
+			}
+		],
+		"mcpServerDefinitionProviders": [
+			{
+				"id": "cloudforge.mcp",
+				"label": "%mcp.provider%"
+			}
+		],
+		"chatParticipants": [
+			{
+				"id": "cloudforge.assistant",
+				"name": "cloudforge",
+				"fullName": "CloudForge",
+				"description": "%chat.description%",
+				"isSticky": true,
+				"commands": [
+					{
+						"name": "topology",
+						"description": "%chat.command.topology%"
+					},
+					{
+						"name": "skills",
+						"description": "%chat.command.skills%"
+					},
+					{
+						"name": "explain",
+						"description": "%chat.command.explain%"
+					},
+					{
+						"name": "proposals",
+						"description": "%chat.command.proposals%"
+					}
+				]
 			}
 		],
 		"keybindings": [
+			{
+				"command": "cloudforge.saveStudio",
+				"key": "ctrl+s",
+				"mac": "cmd+s",
+				"when": "activeWebviewPanelId == 'cloudforge.architectureCanvas'"
+			},
 			{
 				"command": "cloudforge.toggleCanvasFocusMode",
 				"key": "ctrl+alt+f",
@@ -569,6 +812,10 @@
 				{
 					"id": "cloudforge.connections",
 					"name": "%view.connections%"
+				},
+				{
+					"id": "cloudforge.learn",
+					"name": "%view.learn%"
 				}
 			],
 			"cloudforge-templates": [
@@ -806,6 +1053,21 @@
 					"group": "1_tools@3"
 				},
 				{
+					"command": "cloudforge.exportPortableBundle",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "1_tools@4"
+				},
+				{
+					"command": "cloudforge.formatArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "1_tools@5"
+				},
+				{
+					"command": "cloudforge.upgradeProvider",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "1_tools@6"
+				},
+				{
 					"command": "cloudforge.openProjectStatus",
 					"when": "view == cloudforge.status",
 					"group": "navigation@1"
@@ -819,6 +1081,26 @@
 					"command": "cloudforge.linkCloudConnection",
 					"when": "view == cloudforge.connections",
 					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.openLearningStudio",
+					"when": "view == cloudforge.learn",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.copyMcpConfig",
+					"when": "view == cloudforge.learn",
+					"group": "navigation@2"
+				},
+				{
+					"command": "cloudforge.exportStudyGuide",
+					"when": "view == cloudforge.learn",
+					"group": "navigation@3"
+				},
+				{
+					"command": "cloudforge.refreshLearning",
+					"when": "view == cloudforge.learn",
+					"group": "navigation@9"
 				},
 				{
 					"command": "cloudforge.getReady",
@@ -849,6 +1131,16 @@
 					"command": "cloudforge.providers.initOffline",
 					"when": "view == cloudforge.providers",
 					"group": "3_engine@1"
+				},
+				{
+					"command": "cloudforge.upgradeProvider",
+					"when": "view == cloudforge.providers && cloudforge.projectOpen",
+					"group": "3_engine@2"
+				},
+				{
+					"command": "cloudforge.recoverProviderUpgrade",
+					"when": "view == cloudforge.providers && cloudforge.projectOpen",
+					"group": "3_engine@3"
 				},
 				{
 					"command": "cloudforge.providers.importArchive",
@@ -1046,6 +1338,11 @@
 					"command": "cloudforge.templates.remove",
 					"when": "view == cloudforge.templates && viewItem == cloudforge.template.local",
 					"group": "9_remove@1"
+				},
+				{
+					"command": "cloudforge.upgradeProvider",
+					"when": "view == cloudforge.providers && viewItem =~ /^providerProject.*\\.registry/",
+					"group": "1_more@2"
 				}
 			],
 			"editor/context": [
@@ -1058,6 +1355,16 @@
 					"command": "cloudforge.explainResource",
 					"when": "resourceLangId == terraform || resourceLangId == hcl",
 					"group": "cloudforge@2"
+				},
+				{
+					"command": "cloudforge.addResourceNote",
+					"when": "resourceLangId == terraform || resourceLangId == hcl",
+					"group": "cloudforge@3"
+				},
+				{
+					"command": "cloudforge.formatArchitecture",
+					"when": "resourceLangId == terraform || resourceLangId == hcl",
+					"group": "cloudforge@4"
 				}
 			]
 		},

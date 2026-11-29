@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { withInferredReferenceTypes } from './referenceInference.ts';
 import { key, parseHcl, quote, type HclBlock } from './cloudlab-core/hcl.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -59,12 +60,16 @@ function mergeBody(block: HclBlock, extras: TerraformExtraBody, resourceBlocks: 
 /** Merge sparse additional configuration into a generated file, preserving labelled dynamic blocks. */
 export function includeAdditionalTerraform(code: string, resources: readonly Resource[]): string {
 	if (!resources.some(resource => hasTerraformExtras(resource.terraformExtras))) { return code; }
-	const file = parseHcl(code);
-	const blocks = file.blocks.map(block => {
-		const resource = resources.find(item => block.type === 'resource' && block.labels[0] === resourceDefinition(item).type && block.labels[1] === (item.terraformName ?? item.name));
-		return resource?.terraformExtras ? mergeBody(block, resource.terraformExtras, resource.blocks) : block;
-	});
-	return [...Object.entries(file.attrs).map(([name, value]) => key(name) + ' = ' + terraformValueText(value)), ...blocks.map(block => writeBlock(block))].join('\n\n');
+	try {
+		const file = parseHcl(code);
+		const blocks = file.blocks.map(block => {
+			const resource = resources.find(item => block.type === 'resource' && block.labels[0] === resourceDefinition(item).type && block.labels[1] === (item.terraformName ?? item.name));
+			return resource?.terraformExtras ? mergeBody(block, resource.terraformExtras, resource.blocks) : block;
+		});
+		return [...Object.entries(file.attrs).map(([name, value]) => key(name) + ' = ' + terraformValueText(value)), ...blocks.map(block => writeBlock(block))].join('\n\n');
+	} catch {
+		return code;
+	}
 }
 
 export function extraFieldValue(resource: Resource, target: FieldTarget): Value | undefined {
@@ -123,7 +128,7 @@ export function resourceFromTerraform(resource: Resource, block: HclBlock, basel
 		const blocks: ResourceBlock[] = [];
 		const extras = empty();
 		for (const [name, value] of Object.entries(source.attrs)) {
-			const definition = definitions.find(attribute => attribute.name === name && attribute.type !== 'block');
+			const definition = withInferredReferenceTypes(resourceDefinition(resource).type, definitions.find(attribute => attribute.name === name && attribute.type !== 'block'));
 			const fullPath = prefix + name;
 			if (definition?.readOnly) { throw new Error(fullPath + ' is a provider output and cannot be configured.'); }
 			if (schema && [...schema.attributes, ...schema.blocks.flatMap(item => item.attributes)].some(attribute => attribute.path === fullPath && attribute.access === 'computedOnly')) { throw new Error(fullPath + ' is a provider output and cannot be configured.'); }

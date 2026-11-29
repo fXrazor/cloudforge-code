@@ -37,7 +37,8 @@
 .tg-lane { border-top: 1px solid var(--tg-lane-line); background: linear-gradient(90deg, var(--tg-lane), transparent 78%); border-radius: 0; }
 .tg-lane span { position: absolute; left: 20px; top: 14px; font-size: 13px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .tg-lane-scope { background: none; border: 1px dashed var(--tg-lane-line); border-radius: 14px; }
-.tg-lane-scope span { left: 16px; top: 12px; text-transform: none; letter-spacing: 0; font-size: 12.5px; color: var(--text); }
+.tg-lane-scope span { left: 16px; right: 16px; top: 12px; text-transform: none; letter-spacing: 0; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+.tg-lane-scope .tg-lane-type { font-size: inherit; color: var(--muted); font-weight: 500; }
 
 .tg-card { position: relative; width: 248px; overflow: visible; background: var(--node); border: 1px solid color-mix(in srgb, var(--tg-layer, var(--border)) 28%, var(--border)); border-radius: 10px; box-shadow: 0 1px 2px #1a1b2610, 0 4px 14px -8px #1a1b2626; color: var(--text); font-size: 12px; transition: opacity .18s ease, box-shadow .18s ease, border-color .18s ease; }
 .tg-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; border-radius: 10px 0 0 10px; background: var(--tg-layer, var(--border)); }
@@ -124,7 +125,8 @@
 .tg-zoom span { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
 .tg-why { position: absolute; top: 62px; right: 14px; z-index: 6; width: min(320px, calc(100% - 28px)); max-height: calc(100% - 140px); overflow: auto; padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 10px 30px -14px #0006; font-size: 12px; color: var(--text); }
 .tg-why header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
-.tg-why header strong { display: block; font-size: 13.5px; } .tg-why header code { font-size: 10.5px; color: var(--muted); word-break: break-all; }
+.tg-why header > div { min-width: 0; }
+.tg-why header strong { display: block; font-size: 13.5px; overflow-wrap: anywhere; } .tg-why header code { font-size: 10.5px; color: var(--muted); word-break: break-all; }
 .tg-why dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; } .tg-why dt { color: var(--muted); } .tg-why dd { margin: 0; }
 .tg-why-kind { font-weight: 650; color: var(--tg-cat); }
 .tg-why-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; }
@@ -170,6 +172,18 @@
 .tg-why-module-list { display: grid; gap: 2px; }
 .tg-why-module-list ul { margin: 2px 0 0; padding-left: 16px; display: grid; gap: 2px; }
 .tg-why-module-list li { line-height: 1.35; }
+.tg-why-pathfind { margin: 8px 0 4px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--accent) 4%, var(--input)); }
+.tg-why-pathfind > summary { cursor: pointer; padding: 6px 9px; font-size: 11.5px; font-weight: 600; color: var(--text); user-select: none; }
+.tg-why-pathfind[open] > summary { border-bottom: 1px solid var(--border); color: var(--accent); }
+.tg-why-pathfind-body { display: grid; gap: 6px; padding: 7px 9px; font-size: 11.5px; }
+.tg-why-pathfind-body > p { margin: 0; line-height: 1.35; }
+.tg-why-pathfind-pick { display: flex; align-items: center; gap: 4px; }
+.tg-why-pathfind-pick select { flex: 1; min-width: 0; height: 26px; min-height: 0; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 11.5px; }
+.tg-why-pathfind-hops { margin: 0; padding-left: 16px; display: grid; gap: 6px; }
+.tg-why-pathfind-hops li { line-height: 1.35; }
+.tg-why-pathfind-step { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.tg-why-pathfind-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 2px; font-size: 10.5px; }
+.tg-why-pathfind-meta .tg-why-expr { width: 100%; color: var(--muted); word-break: break-all; }
 .tg-why-boundaries { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 4px; }
 .tg-banner-info { color: var(--text); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .tg-banner + .tg-banner { top: 96px; }
@@ -205,7 +219,8 @@
 .technical-graph.is-compact-view .tg-edge { stroke-width: 2.5; }
 .tg-edge-label { font-size: 11.5px; padding: 3px 9px; }
 .technical-graph.is-compact-view .tg-lane-layer span { font-size: 17px; top: 12px; }
-.technical-graph.is-compact-view .tg-lane-scope span { font-size: 26px; }
+.technical-graph.is-compact-view .tg-lane-scope span { font-size: 22px; }
+.technical-graph.is-compact-view .tg-lane-scope .tg-lane-type { display: none; }
 
 /* Ghost inputs: var., local. and data. are read, not managed, so they are dashed and unfilled. */
 .tg-ghost { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 10px; border: 1.5px dashed var(--tg-edge-input); border-radius: 10px; background: color-mix(in srgb, var(--surface) 70%, transparent); color: var(--text); transition: opacity .15s; }
@@ -226,7 +241,7 @@
 .tg-chip-module { border: 1px dashed var(--tg-layer, var(--border)); font-family: var(--mono, Consolas, monospace); }
 
 /* Bundled (radial hierarchical edge bundling) view. */
-.tg-bundle { position: absolute; inset: 64px 0 52px 0; overflow: hidden; background: var(--canvas); cursor: grab; touch-action: none; }
+.tg-bundle { position: absolute; inset: 0; overflow: hidden; background: var(--canvas); cursor: grab; touch-action: none; }
 .tg-bundle:active { cursor: grabbing; }
 .tg-bundle > svg { width: 100%; height: 100%; transform-origin: 50% 50%; }
 .tg-bundle-group path:first-child { fill: none; stroke: var(--tg-layer); stroke-width: 6; stroke-linecap: round; opacity: .55; }
@@ -276,7 +291,7 @@
 .tg-card.is-compact .tg-tree-toggle { top: 50%; transform: translateY(-50%); height: 32px; min-width: 34px; border-radius: 16px; font-size: 15px; line-height: 30px; }
 
 /* Network (force-directed) view. */
-.tg-force { position: absolute; inset: 64px 0 52px 0; overflow: hidden; background: var(--canvas); touch-action: none; }
+.tg-force { position: absolute; inset: 0; overflow: hidden; background: var(--canvas); touch-action: none; }
 .tg-force > svg { width: 100%; height: 100%; cursor: grab; user-select: none; }
 .tg-force > svg:active { cursor: grabbing; }
 .tg-force-link { stroke: var(--tg-cat, var(--tg-edge-unclassified)); stroke-width: 1.6; opacity: .62; transition: opacity .15s, stroke-width .15s; }
@@ -318,8 +333,9 @@
 .tg-force.is-still .tg-force-link.is-flow { animation: none; }
 @media (prefers-reduced-motion: reduce) { .tg-force-link.is-flow { animation: none; } }
 .tg-force-size-key { display: inline-flex; align-items: center; gap: 4px; }
-.tg-force-size-key i { display: inline-block; border-radius: 50%; border: 1.5px solid var(--muted); width: 7px; height: 7px; }
-.tg-force-size-key i + i { width: 12px; height: 12px; margin-right: 3px; }
+.tg-force-size-key i { display: inline-block; border-radius: 50%; border: 1.5px solid var(--muted); width: 6px; height: 6px; }
+.tg-force-size-key i + i { width: 9px; height: 9px; }
+.tg-force-size-key i + i + i { width: 13px; height: 13px; margin-right: 3px; }
 .tg-spread { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .tg-spread input[type="range"] { width: 110px; accent-color: var(--accent); }
 .tg-spread output { min-width: 3.2em; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11.5px; }
@@ -327,12 +343,12 @@
 @media (max-width: 1360px) { .tg-spread input[type="range"] { width: 76px; } }
 @media (max-width: 1180px) { .tg-spread input[type="range"] { width: 60px; } .tg-spread output { display: none; } }
 
-/* Scope spotlight: everything outside the chosen scope dims softly while keeping icon and ring colour. */
-.tg-card.is-outside { opacity: .22; }
+/* Scope spotlight: everything outside the chosen scope greys out in every layout. */
+.tg-card.is-outside { opacity: .22; filter: grayscale(1); }
 .react-flow__edge.is-outside { opacity: .12; }
-.tg-bundle-leaf.is-outside, .tg-force-node.is-outside { opacity: .22; }
-.tg-bundle-path.is-outside, .tg-force-link.is-outside { opacity: .08; }
-.tg-force-hull.is-outside { opacity: .3; }
+.tg-bundle-leaf.is-outside, .tg-force-node.is-outside { opacity: .16; filter: grayscale(1); }
+.tg-bundle-path.is-outside, .tg-force-link.is-outside { opacity: .05; }
+.tg-force-hull.is-outside { opacity: .25; filter: grayscale(1); }
 .tg-force-hull.is-lit path { stroke-width: 2; stroke-dasharray: none; fill: color-mix(in srgb, var(--accent) 7%, transparent); stroke: color-mix(in srgb, var(--accent) 55%, transparent); }
 .tg-force-hull text.is-clickable { cursor: pointer; pointer-events: auto; }
 .tg-force-hull text.is-clickable:hover { fill: var(--accent); text-decoration: underline; }
@@ -367,6 +383,8 @@
 .tg-rail [data-tip]:hover::after, .tg-rail [data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); z-index: 30; width: max-content; max-width: 260px; padding: 5px 8px; border-radius: 6px; background: var(--text); color: var(--surface); font-size: 11.5px; font-weight: 500; line-height: 1.35; white-space: normal; text-align: left; pointer-events: none; box-shadow: 0 6px 18px -8px #0008; }
 .tg-rail .tg-segment [data-tip]:hover::after { left: calc(100% + 13px); }
 .tg-rail .tg-search:focus-within::after, .tg-rail .tg-view-menu[open] > summary::after { display: none; }
-.tg-spread-float { position: absolute; top: 14px; left: 66px; z-index: 8; }
-.tg-spread-float .tg-spread { font-size: 11.5px !important; gap: 6px !important; }
+/* The Network and Bundled canvases fill the whole graph area; the Spread dial floats in the same boxed style as the rail and legend. */
+.tg-spread-float { position: absolute; top: 14px; left: 66px; z-index: 8; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 8px; background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid var(--border); box-shadow: 0 2px 8px -6px #0004; color: var(--muted); }
+.tg-spread-float .tg-spread { font-size: 11.5px !important; gap: 6px !important; font-weight: 600; }
+.tg-spread-float .tg-spread input[type="range"] { width: 110px; }
 .tg-spread-float .tg-spread output { font-size: 11px; }

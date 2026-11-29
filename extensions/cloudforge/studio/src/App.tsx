@@ -28,7 +28,8 @@ import { estateArchitecture } from './estateFixture.ts';
 import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
-import { loadCatalogue, registerServiceTypes } from './catalogue.ts';
+import { loadCatalogue, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
+import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
 import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2 } from 'lucide-react';
@@ -41,6 +42,7 @@ import { createHostBridge, type HostCloudRegionsPayload, type HostDependencyRepo
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues } from './resourceValues.ts';
+import { createRekeyer, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectResourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
@@ -122,6 +124,8 @@ export function Studio() {
 	const [saveError, setSaveError] = useState<HostDraftSaveError | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveAllOpen, setSaveAllOpen] = useState(false);
+	const keyboardSaveRef = useRef<() => void>(() => undefined);
+	const reportedDirtyRef = useRef(false);
 	const [saveAllFiles, setSaveAllFiles] = useState<readonly string[]>([]);
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
@@ -158,6 +162,18 @@ export function Studio() {
 		const hydrated = hydrateResourceValues(base, graph, values.resources, values.variables);
 		if (hydrated !== base) { dispatch({ type: 'rebase', architecture: hydrated, base }); setHostBaseline(hydrated); hostBaselineRef.current = hydrated; }
 	}, [providerMetadataRevision]);
+	// Resources rebuilt from the Terraform graph only know their type. Load each provider's catalogue and give them
+	// their catalogue icon instead of the shared placeholder; like provider metadata, this never adds an Undo step.
+	const catalogueIconRevision = useSyncExternalStore(subscribeCatalogueIcons, catalogueIconsSnapshot);
+	const resourceProviders = [...new Set(architecture.resources.filter(resource => resource.catalogue).map(resource => resource.provider))].sort().join(',');
+	useEffect(() => { for (const provider of resourceProviders.split(',').filter(Boolean)) { void loadCatalogue(provider as Provider).catch(() => undefined); } }, [resourceProviders]);
+	useEffect(() => {
+		const fixed = withCatalogueIcons(history.present);
+		if (fixed === history.present) { return; }
+		dispatch({ type: 'rebase', architecture: fixed });
+		const base = hostBaselineRef.current;
+		if (base) { const fixedBase = withCatalogueIcons(base); if (fixedBase !== base) { setHostBaseline(fixedBase); hostBaselineRef.current = fixedBase; } }
+	}, [catalogueIconRevision, history.present]);
 	const selected = architecture.resources.find(resource => resource.id === selectedId);
 	const workspaceResource = architecture.resources.find(resource=>resource.id===workspaceResourceId);
 	const openDetails = useCallback((id:string)=>{setSelectedId(id);setWorkspaceResourceId(id);setWorkspaceOpen(true);},[]);
@@ -181,6 +197,7 @@ export function Studio() {
 			return;
 		}
 		const unsubscribe = hostBridge.subscribe(incoming => {
+			try {
 			switch (incoming.type) {
 				case 'graph': {
 					sourceValuesRef.current = undefined;
@@ -196,13 +213,23 @@ export function Studio() {
 					// are then rebased onto the refresh instead of being folded into the new baseline.
 					const saved = savedFilesRef.current;
 					savedFilesRef.current = null;
-					const previousBaseline = sameArch && hostBaselineRef.current
+					// The service numbers nodes by position, so match resources to the new snapshot by Terraform
+					// address and rename Studio ids before anything is compared by id.
+					const idMap = sameArch ? snapshotIdMap(incoming.graph.nodes, [architectureRef.current, saved?.state, hostBaselineRef.current]) : new Map<string, string>();
+					const rekey = createRekeyer(idMap);
+					const priorBaseline = sameArch && hostBaselineRef.current
 						? (saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current)
 						: null;
+					const previousBaseline = rekey(priorBaseline);
 					const projected = projectGraphSnapshotToArchitecture(incoming.graph, {
-						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, architectureRef.current) : undefined,
+						previousArchitecture: sameArch ? refreshPrevious(previousBaseline, rekey(architectureRef.current)) : undefined,
 						viewState: incoming.viewState,
 					});
+					if (idMap.size) {
+						const id = (value: string) => idMap.get(value) ?? value;
+						setSelectedIds(current => current.some(item => idMap.has(item)) ? current.map(id) : current);
+						setWorkspaceResourceId(current => current && id(current));
+					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
 					setEnginePlanReport(null);
@@ -225,13 +252,33 @@ export function Studio() {
 					if (storedGraph) {
 						presentGraph({ type: 'restore', state: storedGraph });
 					}
+					// Stored graph pins carry the ids of their last save; follow them by address like the canvas does.
+					const graphIdMap = new Map([...viewStateIdMap(incoming.graph.nodes, incoming.viewState?.addresses), ...idMap]);
+					if (graphIdMap.size) {
+						presentGraph({ type: 'rekey', map: graphIdMap });
+					}
 					if (incoming.viewState?.viewports) {
 						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
-					dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(previousBaseline ? { base: previousBaseline } : {}) } : { type: 'replace', architecture: projected.architecture });
+					dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}) } : { type: 'replace', architecture: projected.architecture });
 					setHostBaseline(projected.architecture);
 					hostBaselineRef.current = projected.architecture;
-					if (incoming.viewState?.selectedId && projected.architecture.resources.some(r => r.id === incoming.viewState?.selectedId)) {
+					if (sameArch && (idMap.size > 0 || Object.keys(projected.idRemap).length > 0)) {
+						const validIds = new Set([
+							...projected.architecture.resources.map(r => r.id),
+							...projected.architecture.items.map(i => i.id),
+						]);
+						setSelectedIds(prev => [...new Set(prev.map(id => projected.idRemap[id] ?? id))].filter(id => validIds.has(id)));
+						setWorkspaceResourceId(prev => {
+							if (!prev) { return prev; }
+							const next = projected.idRemap[prev] ?? prev;
+							if (!projected.architecture.resources.some(r => r.id === next)) {
+								setWorkspaceOpen(false);
+								return '';
+							}
+							return next;
+						});
+					} else if (incoming.viewState?.selectedId && projected.architecture.resources.some(r => r.id === incoming.viewState?.selectedId)) {
 						setSelectedId(incoming.viewState.selectedId);
 					}
 					setMessage('Loaded ' + incoming.graph.architectureName + ' · rev ' + incoming.graph.sourceRevision.slice(0, 8));
@@ -368,7 +415,6 @@ export function Studio() {
 						setSaveError(null);
 						savedFilesRef.current = { state: architectureRef.current, files: new Set([incoming.result.applied.fileName]) };
 						setMessage('Saved ' + incoming.result.applied.fileName + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
-						hostBridge.post({ type: 'refresh' });
 					} else {
 						setSaveError(incoming.result.error);
 					}
@@ -391,7 +437,6 @@ export function Studio() {
 						setSaveAllError(null);
 						savedFilesRef.current = { state: architectureRef.current, files: new Set(incoming.result.applied.files.map(file => file.fileName)) };
 						setMessage('Saved ' + incoming.result.applied.files.map(file => file.fileName).join(', ') + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
-						hostBridge.post({ type: 'refresh' });
 					} else {
 						setSaveAllError(incoming.result.error);
 					}
@@ -435,6 +480,16 @@ export function Studio() {
 				case 'focusModeChanged':
 					setFocusMode(incoming.active);
 					break;
+				case 'requestSave':
+					keyboardSaveRef.current();
+					break;
+			}
+			} catch (err) {
+				setSaving(false);
+				setValidating(false);
+				setPlanning(false);
+				setInitializingOffline(false);
+				setMessage(err instanceof Error ? 'Canvas update error: ' + err.message : 'Canvas update failed; refresh to recover.');
 			}
 		});
 		hostBridge.post({ type: 'ready' });
@@ -551,6 +606,27 @@ export function Studio() {
 		hostBridge.post(availableEngine ? { type: 'requestEngineInitOffline', engine: availableEngine } : { type: 'requestEngineInitOffline' });
 	}, [hostBridge, availableEngine]);
 
+	const runHostFormatArchitecture = useCallback(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		hostBridge.post({ type: 'runHostAction', action: 'formatArchitecture' });
+	}, [hostBridge]);
+
+	const runHostExportPortableBundle = useCallback(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		hostBridge.post({ type: 'runHostAction', action: 'exportPortableBundle' });
+	}, [hostBridge]);
+
+	const runHostUpgradeProvider = useCallback(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		hostBridge.post({ type: 'runHostAction', action: 'upgradeProvider' });
+	}, [hostBridge]);
+
 	const openDraftSave = useCallback((requestedFileName?: string) => {
 		if (!hostBridge.isHosted) {
 			return;
@@ -640,6 +716,30 @@ export function Studio() {
 		}
 		openDraftSave(payloads[0]?.fileName);
 	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave]);
+
+	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
+	keyboardSaveRef.current = () => {
+		if (!changedFilePayloads(architecture, hostSnapshot, hostBaseline).length) {
+			setMessage('Nothing to save: the Terraform files already match the canvas.');
+			return;
+		}
+		openSave();
+	};
+
+	// Tell VS Code whether the canvas has Terraform changes the files don't have yet, so its tab shows a dot.
+	useEffect(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			const dirty = changedFilePayloads(architecture, hostSnapshot, hostBaseline).length > 0;
+			if (dirty !== reportedDirtyRef.current) {
+				reportedDirtyRef.current = dirty;
+				hostBridge.post({ type: 'dirtyState', dirty });
+			}
+		}, 400);
+		return () => clearTimeout(timer);
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
 
 	const applySaveAll = useCallback(() => {
 		if (!hostBridge.isHosted || !saveAllPreview) {
@@ -891,6 +991,7 @@ export function Studio() {
 					onSaveDraft: openSave,
 					onToggleFocusMode: () => hostBridge.post({ type: 'toggleFocusMode' }),
 					onExportArtifact: exportHostArtifact,
+					onExportPortableBundle: runHostExportPortableBundle,
 				} : undefined} />
 			<div className="studio-body">
 				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} onAdd={addResource} onAddCatalogue={addCatalogueResource} onTemplate={addTemplate} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
@@ -939,7 +1040,7 @@ export function Studio() {
 						<div className="form-action-row"><span className="form-action-spacer" />{hostBridge.isHosted && hasSourceById[selected.id] && <button aria-label="Open Terraform source" title="Open Terraform source in editor" onClick={() => hostBridge.post({ type: 'openSource', nodeId: selected.id })}><FileCode2 /></button>}<button aria-label="Open focused resource workspace" title="Open focused resource workspace" onClick={() => openDetails(selected.id)}><PanelsTopLeft /></button><button aria-label="Focus selected resource" title="Focus selected resource" onClick={() => { void flow?.fitView({ nodes: [{ id: selected.id }], padding: 0.5, maxZoom: 1.5 }); }}><Scan /></button></div>
      </>}
      <div className={'inspector-content'+(detailTab==='code'&&inspectorCategory==='resources'?' inspector-content-code':'')}>
-     {detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline } : undefined}/> : inspectorCategory === 'variables' ? null : <>
+     {detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider } : undefined}/> : inspectorCategory === 'variables' ? null : <>
 
 					{detailTab === 'code' && !selected ? null : overview ? (
 						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} />

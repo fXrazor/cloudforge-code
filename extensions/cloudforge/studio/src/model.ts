@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 import { variableError, variableUses, type VariableDefinition } from './variables.ts';
 import { canConnect, canConnectEndpoints } from './designConnections.ts';
-import { elementEndpoint, endpointKey, normaliseArchitectureConnections, type ArchitectureInput, type DesignEndpoint } from './connectionEndpoints.ts';
+import { elementEndpoint, endpointKey, normaliseArchitectureConnections, type ArchitectureInput, type DesignEndpoint, type EndpointPort } from './connectionEndpoints.ts';
 export type { DesignEndpoint } from './connectionEndpoints.ts';
 import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvasOperations.ts';
-import { bindingKey, acceptsResourceRefs, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
+import { createRekeyer } from './resourceIdentity.ts';
+import { bindingKey, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
@@ -86,6 +87,8 @@ export interface DesignConnection {
 	labelColor?: string;
 	labelPosition?: 'above' | 'center' | 'below';
 	routing?: 'straight' | 'elbow' | 'curve';
+	/** Optional draggable bend/route point in world coordinates. Never Terraform. */
+	waypoint?: Position;
 	stroke?: string;
 	width?: number;
 	pattern?: 'solid' | 'dashed' | 'dotted';
@@ -155,7 +158,7 @@ export type Edit =
 	| { type: 'delete'; id: string }
 	| { type: 'addItem'; item: BoardItem }
 	/** Drop a connector on empty canvas: create the drawing there and link to it, as one undo step. */
-	| { type: 'addConnectedItem'; source: string; item: BoardItem }
+	| { type: 'addConnectedItem'; source: string; sourcePort?: EndpointPort; item: BoardItem }
 	| { type: 'updateItem'; id: string; patch: Partial<Pick<BoardItem, 'text' | 'width' | 'height' | 'fill' | 'fontSize' | 'bold' | 'shape' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>> }
 	| { type: 'moveItem'; id: string; mode: DesignMode; position: Position }
 	| { type: 'resizeItem'; id: string; mode: DesignMode; position: Position; width: number; height: number }
@@ -169,7 +172,7 @@ export type Edit =
 
 export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'replace'; architecture: Architecture }
 	/** A live refresh of the same architecture: keeps undo/redo, rebased onto the refreshed state. */
-	| { type: 'rebase'; architecture: Architecture; base?: Architecture };
+	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string> };
 
 export function createHistory(architecture: ArchitectureInput): History {
 	return { past: [], present: normaliseArchitectureConnections(architecture), future: [] };
@@ -227,6 +230,7 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 			const definition = fieldDefinition(resource, target);
 			if (refs && !acceptsResourceRefs(architecture, resource, refs, definition)) { return architecture; }
 			const key = bindingKey(target);
+			if (refs && attachesHeldReference(architecture, resource, refs, resource.resourceRefs?.[key]?.refs, definition)) { return architecture; }
 			const resourceRefs = { ...resource.resourceRefs };
 			const fieldBindings = { ...resource.fieldBindings };
 			if (JSON.stringify(resourceRefs[key]?.refs ?? null) === JSON.stringify(refs ?? null) && (!refs || !fieldBindings[key])) { return architecture; }
@@ -260,6 +264,7 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 				if (items.some(entry => entry.kind === 'variable' && !architecture.variables?.some(variable => variable.id === entry.variableId))) { return architecture; }
 				const refs = items.flatMap(entry => entry.kind === 'ref' ? [{ resourceId: entry.resourceId, attribute: entry.attribute }] : []);
 				if (refs.length && !acceptsResourceRefs(architecture, resource, refs, definition)) { return architecture; }
+				if (attachesHeldReference(architecture, resource, refs, resourceRefs[key]?.refs, definition)) { return architecture; }
 				const next = { refs, items: structuredClone(items) };
 				if (JSON.stringify(resourceRefs[key] ?? null) === JSON.stringify(next) && !fieldBindings[key]) { return architecture; }
 				resourceRefs[key] = next; delete fieldBindings[key];
@@ -285,6 +290,17 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 			if (!connection) { return architecture; }
 			const patch = action.patch;
 			if ('source' in patch || 'target' in patch || 'id' in patch || 'origin' in patch) { return architecture; }
+			const hasWaypoint = Object.hasOwn(patch, 'waypoint');
+			let nextWaypoint: Position | undefined = connection.waypoint;
+			if (hasWaypoint) {
+				if (patch.waypoint === undefined) {
+					nextWaypoint = undefined;
+				} else if (!patch.waypoint || typeof patch.waypoint !== 'object' || !Number.isFinite(patch.waypoint.x) || !Number.isFinite(patch.waypoint.y)) {
+					return architecture;
+				} else {
+					nextWaypoint = { x: Math.round(patch.waypoint.x * 10) / 10, y: Math.round(patch.waypoint.y * 10) / 10 };
+				}
+			}
 			if (patch.width !== undefined && (!Number.isFinite(patch.width) || patch.width < 1 || patch.width > 8)
 				|| patch.stroke !== undefined && !/^#[0-9a-f]{6}$/i.test(patch.stroke)
 				|| patch.routing !== undefined && !['straight', 'elbow', 'curve'].includes(patch.routing)
@@ -293,8 +309,20 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 				|| patch.labelColor !== undefined && !/^#[0-9a-f]{6}$/i.test(patch.labelColor)
 				|| patch.labelPosition !== undefined && !['above', 'center', 'below'].includes(patch.labelPosition)
 				|| patch.label !== undefined && patch.label.length > 200) { return architecture; }
-			if (Object.entries(patch).every(([key, value]) => connection[key as keyof DesignConnection] === value)) { return architecture; }
-			return { ...architecture, connections: architecture.connections.map(item => item.id === action.id ? { ...item, ...patch } : item) };
+			const sameWaypoint = (!nextWaypoint && !connection.waypoint) || (!!nextWaypoint && !!connection.waypoint && nextWaypoint.x === connection.waypoint.x && nextWaypoint.y === connection.waypoint.y);
+			if (sameWaypoint && Object.entries(patch).filter(([key]) => key !== 'waypoint').every(([key, value]) => connection[key as keyof DesignConnection] === value)) { return architecture; }
+			return {
+				...architecture,
+				connections: architecture.connections.map(item => {
+					if (item.id !== action.id) { return item; }
+					const updated: DesignConnection = { ...item, ...patch };
+					if (hasWaypoint) {
+						if (nextWaypoint) { updated.waypoint = nextWaypoint; }
+						else { delete updated.waypoint; }
+					}
+					return updated;
+				}),
+			};
 		}
 		case 'styleDependency': {
 			const styles = { ...architecture.dependencyStyles };
@@ -392,7 +420,12 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 			return { ...architecture, items: [...architecture.items, action.item] };
 		case 'addConnectedItem': {
 			if (architecture.items.some(item => item.id === action.item.id) || !canvasElements(architecture).some(element => element.id === action.source)) { return architecture; }
-			return editArchitecture({ ...architecture, items: [...architecture.items, action.item] }, { type: 'connect', source: action.source, target: action.item.id });
+			const withItem = { ...architecture, items: [...architecture.items, action.item] };
+			if (action.sourcePort && action.sourcePort !== 'output') {
+				const opposite: Record<EndpointPort, EndpointPort> = { output: 'input', input: 'output', top: 'bottom', bottom: 'top' };
+				return editArchitecture(withItem, { type: 'connectEndpoints', id: action.source + '-' + action.item.id + '-' + action.sourcePort, source: elementEndpoint(action.source, action.sourcePort), target: elementEndpoint(action.item.id, opposite[action.sourcePort]) });
+			}
+			return editArchitecture(withItem, { type: 'connect', source: action.source, target: action.item.id });
 		}
 		case 'updateItem':
 			if (architecture.items.find(item => item.id === action.id)?.canvasLocked) { return architecture; }
@@ -427,7 +460,10 @@ export function historyReducer(history: History, action: Action): History {
 		return createHistory(action.architecture);
 	}
 	if (action.type === 'rebase') {
-		return rebaseHistory(history, normaliseArchitectureConnections(action.architecture), action.base && normaliseArchitectureConnections(action.base));
+		// Ids the service renumbered are renamed through the whole history first, so undo stays on the right resource.
+		const rekey = createRekeyer(action.rekey ?? new Map());
+		const renamed = action.rekey?.size ? { ...history, past: history.past.map(rekey), present: rekey(history.present), future: history.future.map(rekey) } : history;
+		return rebaseHistory(renamed, normaliseArchitectureConnections(action.architecture), action.base && normaliseArchitectureConnections(rekey(action.base)));
 	}
 	if (action.type === 'undo') {
 		const previous = history.past.at(-1);

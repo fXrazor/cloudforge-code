@@ -59,10 +59,14 @@ export type CloudForgeServiceMethod =
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch'
 	| 'summarizeState' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn'
 	| 'inspectDependencies' | 'listCloudRegions' | 'readModule'
-	| 'diffCatalogueSnapshots' | 'auditExportReadiness'
-	| 'detectEngines' | 'runEngineValidate' | 'runEnginePlan'
+	| 'diffCatalogueSnapshots' | 'auditExportReadiness' | 'exportPortableBundle'
+	| 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal'
+	| 'detectEngines' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'listMirrorPackages' | 'checkOfflineMirrorReadiness' | 'runEngineInitOffline' | 'extractProviderSchemaFromMirror'
-	| 'importMirrorPackage' | 'downloadProviderPackage' | 'listProviderVersions' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup'
+	| 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup'
+	| 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint'
+	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal'
+	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant'
 	| 'listTemplates' | 'getTemplateDetails' | 'checkTemplateCompatibility' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate';
 
 export class CloudForgeServiceError extends Error {

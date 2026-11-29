@@ -458,6 +458,69 @@ export interface CanvasViewState {
 	 * `nodePositions` so the graph can never move a resource in the Architecture design.
 	 */
 	readonly graph?: CanvasGraphViewState;
+	/** Per-resource icon choices (Library icon, Replace icon, icon size), which Terraform does not record. */
+	readonly appearance?: Readonly<Record<string, CanvasResourceAppearance>>;
+	/** Resource id → Terraform address when the state was written, so the Studio can follow renumbered node ids. */
+	readonly addresses?: Readonly<Record<string, string>>;
+}
+
+export interface CanvasResourceAppearance {
+	readonly icon?: string;
+	readonly iconSize?: number;
+	readonly iconKind?: string;
+	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
+}
+
+const MAX_APPEARANCE_ENTRIES = 512;
+const isIconPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 200 && /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg$/.test(value) && !value.includes('..');
+
+/** Keeps only well-formed icon paths, sizes and kinds; unknown keys are dropped. */
+const TERRAFORM_ADDRESS = /^(?:module\.[A-Za-z_][A-Za-z0-9_-]{0,127}|[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})$/;
+
+/** At most 512 `id → type.name` / `module.name` pairs; anything else is dropped. */
+export function sanitizeResourceAddresses(value: unknown): Record<string, string> | undefined {
+	if (!isRecord(value)) {
+		return undefined;
+	}
+	const result: Record<string, string> = {};
+	let count = 0;
+	for (const [id, address] of Object.entries(value)) {
+		if (count >= 512) {
+			break;
+		}
+		if (isOpaqueId(id) && typeof address === 'string' && TERRAFORM_ADDRESS.test(address)) {
+			result[id] = address;
+			count++;
+		}
+	}
+	return count ? result : undefined;
+}
+
+export function sanitizeResourceAppearance(value: unknown): Record<string, CanvasResourceAppearance> | undefined {
+	if (!isRecord(value)) {
+		return undefined;
+	}
+	const out: Record<string, CanvasResourceAppearance> = {};
+	let count = 0;
+	for (const [id, raw] of Object.entries(value)) {
+		if (count >= MAX_APPEARANCE_ENTRIES) {
+			break;
+		}
+		if (!isOpaqueId(id) || !isRecord(raw)) {
+			continue;
+		}
+		const icon = isIconPath(raw.icon) ? raw.icon : undefined;
+		const iconSize = typeof raw.iconSize === 'number' && Number.isFinite(raw.iconSize) && raw.iconSize >= 16 && raw.iconSize <= 256 ? Math.round(raw.iconSize) : undefined;
+		const iconKind = typeof raw.iconKind === 'string' && /^[A-Za-z]{1,32}$/.test(raw.iconKind) ? raw.iconKind : undefined;
+		const o = raw.override;
+		const label = isRecord(o) ? sanitizeShortText(o.label, 120) : undefined;
+		const override = isRecord(o) && (o.provider === 'azure' || o.provider === 'aws' || o.provider === 'gcp') && isIconPath(o.icon) && label ? { provider: o.provider as 'azure' | 'aws' | 'gcp', icon: o.icon, label } : undefined;
+		if (icon || iconSize || iconKind || override) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}) };
+			count++;
+		}
+	}
+	return Object.keys(out).length ? out : undefined;
 }
 
 export interface CanvasGraphViewState {
@@ -671,10 +734,16 @@ export type ExtensionToWebviewMessage =
 		readonly active: boolean;
 	}
 	| {
+		/** Ctrl+S / Cmd+S while the Studio has focus: save the canvas changes to the Terraform files. */
+		readonly type: 'requestSave';
+	}
+	| {
 		/** Canvas model from an imported project bundle, laid over the new architecture once. */
 		readonly type: 'applyBundleLayout';
 		readonly architecture: unknown;
 	};
+
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider';
 
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
@@ -684,6 +753,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'openSourceLocation'; readonly sourceRevision: string; readonly fileName: string; readonly line?: number; readonly column?: number }
 	| { readonly type: 'refresh' }
 	| { readonly type: 'toggleFocusMode'; readonly active?: boolean }
+	| { readonly type: 'dirtyState'; readonly dirty: boolean }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
@@ -702,7 +772,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
-	| { readonly type: 'useTemplateAsArchitecture'; readonly templateId: string };
+	| { readonly type: 'useTemplateAsArchitecture'; readonly templateId: string }
+	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction };
 
 const MAX_COLLAPSED_GROUPS = 256;
 const MAX_DRAFT_SAVE_CHARS = 512 * 1024;
@@ -945,6 +1016,8 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 	}
 
 	const graph = sanitizeGraphViewState(value.graph);
+	const appearance = sanitizeResourceAppearance(value.appearance);
+	const addresses = sanitizeResourceAddresses(value.addresses);
 	const nodePositions: Partial<Record<CanvasViewMode, Readonly<Record<string, CanvasPoint>>>> = {};
 	if (isRecord(value.nodePositions)) {
 		const visualPos = sanitizeNodePositionMap(value.nodePositions.visual);
@@ -1071,6 +1144,8 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		checkpoints,
 		sampleContext,
 		...(graph ? { graph } : {}),
+		...(appearance ? { appearance } : {}),
+		...(addresses ? { addresses } : {}),
 	};
 }
 
@@ -1129,6 +1204,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'viewState':
 			return isRecord(value.state) ? { type: 'viewState', state: sanitizeViewState(value.state) } : undefined;
+		case 'dirtyState':
+			return typeof value.dirty === 'boolean' ? { type: 'dirtyState', dirty: value.dirty } : undefined;
 		case 'requestValidation': {
 			if (value.scope !== 'architecture' && value.scope !== 'resource') {
 				return undefined;
@@ -1193,7 +1270,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			const names = new Set<string>();
 			let total = 0;
 			for (const file of value.files) {
-				if (typeof file !== 'object' || file === null || Array.isArray(file) || 'type' in file) {
+				if (typeof file !== 'object' || file === null || Array.isArray(file) || Object.hasOwn(file, 'type')) {
 					return undefined;
 				}
 				const parsed = parseWebviewMessage({ ...file, type: 'requestDraftSavePreview' });
@@ -1304,6 +1381,15 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'useTemplateAsArchitecture':
 			return isOpaqueId(value.templateId) ? { type: 'useTemplateAsArchitecture', templateId: value.templateId } : undefined;
+		case 'runHostAction':
+			if (
+				value.action !== 'formatArchitecture'
+				&& value.action !== 'exportPortableBundle'
+				&& value.action !== 'upgradeProvider'
+			) {
+				return undefined;
+			}
+			return { type: 'runHostAction', action: value.action };
 		default:
 			return undefined;
 	}

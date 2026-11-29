@@ -842,6 +842,227 @@ suite('CloudForgeServiceChannel', () => {
 		await Promise.all([cancelled, unc, local].map(item => item.broker.stop()));
 	});
 
+	test('validates Stage 12A skills, blueprints, learning, proposals, and scoped MCP grant parameters and attaches broker mcpCommand', async () => {
+		const rev = 'c'.repeat(64);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('selectTerraformSkills', { taskKind: 'topology', prompt: 'Azure hub spoke', runtime: 'openTofu' }), { taskKind: 'topology', prompt: 'Azure hub spoke', runtime: 'openTofu' });
+		assert.strictEqual(validateCloudForgeServiceParams('selectTerraformSkills', { taskKind: 'deploy' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listBuiltinSkills', {}), {});
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listBuiltinSkills', { category: 'cloudforge-diagram' }), { category: 'cloudforge-diagram' });
+		assert.strictEqual(validateCloudForgeServiceParams('listBuiltinSkills', { category: 'arbitrary' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('getTopologyBlueprint', {}), {});
+		assert.deepStrictEqual(validateCloudForgeServiceParams('getTopologyBlueprint', { blueprintId: 'azure-hub-spoke' }), { blueprintId: 'azure-hub-spoke' });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('getTopologyBlueprint', { blueprintId: 'aws-landing-zone', prefix: 'prod-uk', region: 'eu-west-2', cidrBaseOctet: 20 }), { blueprintId: 'aws-landing-zone', prefix: 'prod-uk', region: 'eu-west-2', cidrBaseOctet: 20 });
+		assert.strictEqual(validateCloudForgeServiceParams('getTopologyBlueprint', { prefix: 'prod-uk' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('getTopologyBlueprint', { blueprintId: 'azure-hub-spoke', cidrBaseOctet: 255 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('getTopologyBlueprint', { blueprintId: '../escape' }), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('getLearningRecord', { workspaceId, architectureId: `${workspaceId}-architecture-1` }), { workspaceId, architectureId: `${workspaceId}-architecture-1` });
+		assert.strictEqual(validateCloudForgeServiceParams('getLearningRecord', { workspaceId, architectureId: `${workspaceId}-architecture-1`, path: 'C:\\x' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('saveLearningRecord', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			task: { title: 'Hub lab', mode: 'guided', objective: 'Build a VNet', requirements: [], assumptions: [], skillIds: ['terraform-style-guide'] },
+			notes: {}
+		}));
+		assert.strictEqual(validateCloudForgeServiceParams('saveLearningRecord', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			task: { title: 'Bad mode', mode: 'auto', objective: 'x' }
+		}), undefined);
+
+		const validProposal = {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			origin: 'mcp:codex',
+			title: 'Add subnet',
+			summary: 'Adds snet-app',
+			baseSourceRevision: rev,
+			skillIds: ['cloudforge-diagram-authoring'],
+			requirementIds: ['req-1'],
+			files: [{ fileName: 'network.tf', contents: 'resource "azurerm_subnet" "app" {}\n', rationale: 'App tier' }]
+		};
+		assert.deepStrictEqual(validateCloudForgeServiceParams('submitProposal', validProposal), validProposal);
+		assert.strictEqual(validateCloudForgeServiceParams('submitProposal', { ...validProposal, files: [{ fileName: '../escape.tf', contents: 'a' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('submitProposal', { ...validProposal, files: [{ fileName: 'secrets.tfvars', contents: 'a' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('submitProposal', { ...validProposal, files: [{ fileName: 'main.tf', contents: 'a' }, { fileName: 'MAIN.tf', contents: 'b' }] }), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('reviewProposal', { workspaceId, architectureId: `${workspaceId}-architecture-1`, proposalId: 'prop-1', action: 'markAccepted' }), { workspaceId, architectureId: `${workspaceId}-architecture-1`, proposalId: 'prop-1', action: 'markAccepted' });
+		assert.strictEqual(validateCloudForgeServiceParams('reviewProposal', { workspaceId, architectureId: `${workspaceId}-architecture-1`, proposalId: 'prop-1', action: 'apply' }), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('issueMcpGrant', { workspaceId, architectureId: `${workspaceId}-architecture-1`, clientLabel: 'vscode-agent', ttlMinutes: 60 }), { workspaceId, architectureId: `${workspaceId}-architecture-1`, clientLabel: 'vscode-agent', ttlMinutes: 60 });
+		assert.strictEqual(validateCloudForgeServiceParams('issueMcpGrant', { workspaceId, architectureId: `${workspaceId}-architecture-1`, ttlMinutes: 2 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('issueMcpGrant', { workspaceId, architectureId: `${workspaceId}-architecture-1`, ttlMinutes: 9999 }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listMcpGrants', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('listMcpGrants', { workspaceId }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('revokeMcpGrant', { grantId: 'cfmcp-1234' }), { grantId: 'cfmcp-1234' });
+
+		const { broker, call } = createBroker([contosoWindow], {
+			reply: () => ({
+				grantId: 'cfmcp-deadbeef',
+				grantIdPreview: 'cfmcp-de…ef',
+				displayName: 'Contoso Hub',
+				clientLabel: 'vscode-agent',
+				readOnly: false,
+				createdAt: '2026-11-26T00:00:00Z',
+				expiresAtEpoch: 1999999999,
+				active: true,
+				revoked: false,
+				mcpArgs: ['--mcp', '--grant', 'cfmcp-deadbeef']
+			})
+		});
+		const issued = await call(1, 'issueMcpGrant', { workspaceId, architectureId: `${workspaceId}-architecture-1`, clientLabel: 'vscode-agent' });
+		assert.strictEqual(issued.ok, true);
+		if (issued.ok) {
+			const payload = issued.value as Record<string, unknown>;
+			assert.strictEqual(payload.grantId, 'cfmcp-deadbeef');
+			assert.strictEqual(typeof payload.mcpCommand, 'string');
+			assert.ok(String(payload.mcpCommand).endsWith('cloudforge-service.exe'));
+		}
+		await broker.stop();
+	});
+
+	test('validates exportPortableBundle (with native folder picker) and runEngineFmt parameters', async () => {
+		const rev = 'e'.repeat(64);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('runEngineFmt', { workspaceId, architectureId: `${workspaceId}-architecture-1`, mode: 'check', engine: 'openTofu' }), { workspaceId, architectureId: `${workspaceId}-architecture-1`, mode: 'check', engine: 'openTofu' });
+		assert.strictEqual(validateCloudForgeServiceParams('runEngineFmt', { workspaceId, architectureId: `${workspaceId}-architecture-1`, mode: 'apply' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('runEngineFmt', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: rev, mode: 'apply' }), { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: rev, mode: 'apply' });
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('exportPortableBundle', { workspaceId, architectureId: `${workspaceId}-architecture-1`, bundleName: 'contoso-export', platforms: ['windows_amd64', 'linux_amd64'] }), { workspaceId, architectureId: `${workspaceId}-architecture-1`, bundleName: 'contoso-export', platforms: ['windows_amd64', 'linux_amd64'] });
+		assert.strictEqual(validateCloudForgeServiceParams('exportPortableBundle', { workspaceId, architectureId: `${workspaceId}-architecture-1`, bundleName: 'contoso-export', destinationPath: 'C:\\Windows' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('exportPortableBundle', { workspaceId, architectureId: `${workspaceId}-architecture-1`, bundleName: '../escape' }), undefined);
+
+		const local = createBroker([contosoWindow], {
+			picked: ['D:\\Exports'],
+			reply: () => ({ bundleName: 'contoso-export', verificationStatus: 'verified', bundleSha256: rev })
+		});
+		const exported = await local.call(1, 'exportPortableBundle', { workspaceId, architectureId: `${workspaceId}-architecture-1`, bundleName: 'contoso-export' });
+		assert.strictEqual(exported.ok, true);
+		assert.deepStrictEqual(local.callsByWindow(), {
+			1: [{ method: 'exportPortableBundle', params: { workspaceId, architectureId: `${workspaceId}-architecture-1`, bundleName: 'contoso-export', destinationPath: 'D:\\Exports' } }]
+		});
+		await local.broker.stop();
+	});
+
+	test('validates Stage 8C transactional provider upgrade and journal recovery parameters', async () => {
+		const rev = 'f'.repeat(64);
+		const proposalId = 'upgrade-' + 'a'.repeat(32);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('previewProviderUpgrade', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			providerAddress: 'hashicorp/azurerm',
+			targetVersion: '6.0.0',
+			targetConstraint: '~> 6.0',
+			engine: 'openTofu',
+			platforms: ['windows_amd64', 'linux_amd64']
+		}), {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			providerAddress: 'hashicorp/azurerm',
+			targetVersion: '6.0.0',
+			targetConstraint: '~> 6.0',
+			engine: 'openTofu',
+			platforms: ['windows_amd64', 'linux_amd64']
+		});
+		assert.strictEqual(validateCloudForgeServiceParams('previewProviderUpgrade', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			providerAddress: '../escape',
+			targetVersion: '6.0.0'
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewProviderUpgrade', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			providerAddress: 'hashicorp/azurerm',
+			targetVersion: '6.0.0-beta1'
+		}), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('applyProviderUpgrade', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			expectedSourceRevision: rev,
+			proposalId
+		}), {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			expectedSourceRevision: rev,
+			proposalId
+		});
+		assert.strictEqual(validateCloudForgeServiceParams('applyProviderUpgrade', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			expectedSourceRevision: rev,
+			proposalId: 'not-an-upgrade-id'
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('applyProviderUpgrade', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			proposalId
+		}), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('recoverUpgradeJournal', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`
+		}), {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`
+		});
+		assert.strictEqual(validateCloudForgeServiceParams('recoverUpgradeJournal', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			extra: true
+		}), undefined);
+	});
+
+	test('validates listProviderVersions, downloadProviderPackage, and runEngineInitOffline createLockFile parity', () => {
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listProviderVersions', {
+			address: 'registry.opentofu.org/hashicorp/azurerm',
+			refresh: true,
+			engine: 'openTofu'
+		}), {
+			address: 'registry.opentofu.org/hashicorp/azurerm',
+			refresh: true,
+			engine: 'openTofu'
+		});
+		assert.strictEqual(validateCloudForgeServiceParams('listProviderVersions', { address: 'hashicorp/azurerm' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listProviderVersions', { address: 'registry.opentofu.org/hashicorp/azurerm', refresh: 'yes' }), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('downloadProviderPackage', {
+			address: 'registry.opentofu.org/hashicorp/azurerm',
+			version: '5.14.0',
+			platforms: ['windows_amd64', 'linux_amd64'],
+			engine: 'openTofu'
+		}), {
+			address: 'registry.opentofu.org/hashicorp/azurerm',
+			version: '5.14.0',
+			platforms: ['windows_amd64', 'linux_amd64'],
+			engine: 'openTofu'
+		});
+		assert.strictEqual(validateCloudForgeServiceParams('downloadProviderPackage', {
+			address: 'registry.opentofu.org/hashicorp/azurerm',
+			version: '../escape'
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('downloadProviderPackage', {
+			address: 'registry.opentofu.org/hashicorp/azurerm',
+			version: '5.14.0',
+			platforms: []
+		}), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('runEngineInitOffline', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			createLockFile: true
+		}), {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			createLockFile: true
+		});
+		assert.strictEqual(validateCloudForgeServiceParams('runEngineInitOffline', {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			createLockFile: 'true'
+		}), undefined);
+	});
+
 	test('isolates separate CloudForge sidecar instances across multiple open windows and stops only closed windows', async () => {
 		const onOpen = new Emitter<{ readonly id: number }>();
 		const onDestroy = new Emitter<{ readonly id: number }>();

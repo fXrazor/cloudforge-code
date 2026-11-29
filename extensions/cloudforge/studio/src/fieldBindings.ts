@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
+import { withInferredReferenceTypes } from './referenceInference.ts';
+import { exclusiveReferenceHolder } from './exclusiveReferences.ts';
 import { isExpr, type Value } from './cloudlab-core/model.ts';
 import { isObjectValue, isSensitiveProperty, variableValueAt, type VariableDefinition } from './variables.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
@@ -25,7 +27,8 @@ export function listEntryExpression(entry: ListEntry, architecture?: Architectur
 	const source = architecture?.resources.find(item => item.id === entry.resourceId);
 	return source ? resourceAddress(source) + '.' + entry.attribute : 'Missing resource';
 }
-export type ResourceRefCandidate = { resource: Resource; attribute: string; expression: string };
+/** `inUseBy` is set when the target is already attached exclusively elsewhere (a NIC on another VM): it is shown but cannot be picked. */
+export type ResourceRefCandidate = { resource: Resource; attribute: string; expression: string; inUseBy?: Resource };
 export const fieldAliases: Record<string, string> = {
 	'Address space': 'address_space', 'Address prefix': 'address_prefixes', SKU: 'sku.name', Capacity: 'sku.capacity',
 	'Node count': 'default_node_pool.node_count', 'VM size': 'default_node_pool.vm_size', 'Private cluster': 'private_cluster_enabled',
@@ -84,9 +87,9 @@ export function fieldDefinition(resource: Resource, target: FieldTarget, liveSch
 		: curatedAttrs;
 	const lookup = (attributes: AttrDef[], path: string[]): AttrDef | undefined => { const field = attributes.find(item => item.name === path[0]); return path.length > 1 ? lookup(field?.children ?? [], path.slice(1)) : field; };
 	if (target.kind === 'name' || target.kind === 'region') { return { name: target.kind, type: 'string', description: '' }; }
-	if (target.kind === 'setting') { const field = lookup(attrs, resource.catalogue ? [target.name] : fieldPath(target.name)); const descriptor = resource.catalogue?.fields.find(field => field.name === target.name); return field ?? (!live && descriptor ? { ...descriptor, description: descriptor.description ?? '' } : undefined); }
+	if (target.kind === 'setting') { const field = lookup(attrs, resource.catalogue ? [target.name] : fieldPath(target.name)); const descriptor = resource.catalogue?.fields.find(field => field.name === target.name); return withInferredReferenceTypes(typeName, field ?? (!live && descriptor ? { ...descriptor, description: descriptor.description ?? '' } : undefined)); }
 	const visit = (blocks: ResourceBlock[], attributes: AttrDef[]): AttrDef | undefined => {
-		for (const block of blocks) { const definition = attributes.find(item => item.name === block.type); if (block.id === target.blockId) { return lookup(definition?.children ?? [], fieldPath(target.name)); } const found = visit(block.blocks, definition?.children ?? []); if (found) { return found; } }
+		for (const block of blocks) { const definition = attributes.find(item => item.name === block.type); if (block.id === target.blockId) { return withInferredReferenceTypes(typeName, lookup(definition?.children ?? [], fieldPath(target.name))); } const found = visit(block.blocks, definition?.children ?? []); if (found) { return found; } }
 		return undefined;
 	};
 	return visit(resource.blocks, attrs);
@@ -176,17 +179,27 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
 			if (candidate.id === resource.id || candidate.kind === 'module' || candidate.provider !== resource.provider) { return false; }
 			const candidateType = resourceDefinition(candidate).type;
 			if (!definition.refTypes!.includes(candidateType)) { return false; }
-			const candidateDef = getDef(candidateType);
-			const liveOutputs = liveSchemaOutputs(liveSchemas?.[candidateType]);
-			const exported = liveOutputs.length ? [...new Set([...liveOutputs, ...(candidateDef?.exported ?? ['id'])])] : (candidateDef?.exported ?? ['id']);
-			if (!exported.includes(attribute)) { return false; }
+			if (!referenceableAttribute(candidateType, attribute, definition, liveSchemas)) { return false; }
 			return !wouldCreateReferenceCycle(architecture, resource.id, candidate.id);
 		})
-		.map(candidate => ({
-			resource: candidate,
-			attribute,
-			expression: resourceAddress(candidate) + '.' + attribute,
-		}));
+		.map(candidate => {
+			const inUseBy = exclusiveReferenceHolder(architecture, resource, definition.name, candidate);
+			return {
+				resource: candidate,
+				attribute,
+				expression: resourceAddress(candidate) + '.' + attribute,
+				...(inUseBy ? { inUseBy } : {}),
+			};
+		});
+}
+
+/**
+ * Every Terraform resource exports `id`, even a type that is only known from an imported schema (whose definition
+ * lists no exports). A reference inferred from a `*_name` argument reads the target's `name`.
+ */
+function referenceableAttribute(type: string, attribute: string, definition: AttrDef, liveSchemas?: LiveSchemaMap): boolean {
+	if (attribute === 'id' || (definition.refInferred && attribute === 'name')) { return true; }
+	return (getDef(type)?.exported ?? []).includes(attribute) || liveSchemaOutputs(liveSchemas?.[type]).includes(attribute);
 }
 
 export function acceptsResourceRefs(architecture: Architecture, resource: Resource, refs: readonly ResourceRefEntry[], definition?: AttrDef): boolean {
@@ -201,6 +214,19 @@ export function acceptsResourceRefs(architecture: Architecture, resource: Resour
 		if (!eligible.some(candidate => candidate.resource.id === entry.resourceId && candidate.attribute === entry.attribute)) { return false; }
 	}
 	return true;
+}
+
+/**
+ * Whether `refs` newly attaches a target that another resource already holds exclusively (a second VM taking a NIC).
+ * Entries already in `previous` are left alone, so a conflict read from a file is reported, never silently dropped.
+ */
+export function attachesHeldReference(architecture: Architecture, resource: Resource, refs: readonly ResourceRefEntry[], previous: readonly ResourceRefEntry[] | undefined, definition?: AttrDef): boolean {
+	if (!definition) { return false; }
+	return refs.some(entry => {
+		if (previous?.some(item => item.resourceId === entry.resourceId && item.attribute === entry.attribute)) { return false; }
+		const target = architecture.resources.find(item => item.id === entry.resourceId);
+		return !!target && !!exclusiveReferenceHolder(architecture, resource, definition.name, target);
+	});
 }
 
 export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined, architecture: Architecture | undefined, resource: Resource, definition?: AttrDef): string | undefined {
@@ -227,9 +253,12 @@ export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined,
 		if (!definition.refTypes.includes(targetType) || target.provider !== resource.provider) {
 			return 'The referenced resource type does not match this field.';
 		}
-		const exported = getDef(targetType)?.exported ?? ['id'];
-		if (!exported.includes(entry.attribute)) {
+		if (!referenceableAttribute(targetType, entry.attribute, definition)) {
 			return 'The referenced attribute is not exported by this resource.';
+		}
+		const holder = exclusiveReferenceHolder(architecture, resource, definition.name, target);
+		if (holder) {
+			return (target.label || target.name) + ' is already attached to ' + (holder.label || holder.name) + '. Choose another one or remove it there first.';
 		}
 	}
 	return undefined;

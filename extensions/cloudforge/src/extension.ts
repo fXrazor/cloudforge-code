@@ -48,6 +48,19 @@ import {
 	groupUpgradeableSnapshots,
 	sanitizeExportStem
 } from './project/architectureTools';
+import {
+	defaultUpgradeConstraint,
+	formatEngineFmtSummary,
+	formatPortableBundleSummaryMarkdown,
+	formatProviderUpgradePreviewMarkdown,
+	isValidBundleName,
+	isValidSemverVersion,
+	parseEngineFmtResult,
+	parsePortableBundleExport,
+	parseProviderUpgradeApply,
+	parseProviderUpgradePreview,
+	parseUpgradeJournalRecovery
+} from './project/architectureWorkflows';
 import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type WorkspacePresetId } from './project/workspacePresets';
 import { explainResource } from './canvas/advisorRecipes';
 import { CloudForgeCanvasPanel } from './canvas/canvasPanel';
@@ -60,6 +73,7 @@ import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTy
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { findTemplateById } from './canvas/templateLibrary';
 import { activateSidePanel } from './sidePanel/sidePanel';
+import { activateLearning } from './learning/learningPanel';
 import {
 	draftSaveErrorMessage,
 	formatEnginePlanReportText,
@@ -91,6 +105,7 @@ import {
 import {
 	confirmAndEvictMirrorPackage,
 	runGuidedMirrorCleanup,
+	runGuidedMirrorImport,
 	runOfflineProviderMirrorManager,
 	runVerifiedMirrorIntegrityCheck,
 	type OfflineMirrorHost
@@ -197,9 +212,17 @@ class CloudForgeGraphProvider implements TreeDataProvider<GraphTreeItem> {
 	private readonly changeEmitter = new EventEmitter<GraphTreeItem | undefined>();
 	readonly onDidChangeTreeData: Event<GraphTreeItem | undefined> = this.changeEmitter.event;
 	private graph: ArchitectureGraph | undefined;
+	private nodeById = new Map<string, GraphNode>();
+	private connectedNodeIds = new Set<string>();
 
 	setGraph(graph: ArchitectureGraph | undefined): void {
 		this.graph = graph;
+		this.nodeById = new Map((graph?.nodes ?? []).map(node => [node.id, node]));
+		this.connectedNodeIds = new Set<string>();
+		for (const edge of graph?.edges ?? []) {
+			this.connectedNodeIds.add(edge.fromId);
+			this.connectedNodeIds.add(edge.toId);
+		}
 		this.changeEmitter.fire(undefined);
 	}
 
@@ -218,8 +241,7 @@ class CloudForgeGraphProvider implements TreeDataProvider<GraphTreeItem> {
 			return item;
 		}
 		if (element.type === 'resource') {
-			const edges = this.graph?.edges ?? [];
-			const hasConnections = edges.some(edge => edge.fromId === element.node.id || edge.toId === element.node.id);
+			const hasConnections = this.connectedNodeIds.has(element.node.id);
 			const item = new TreeItem(element.node.label, hasConnections ? TreeItemCollapsibleState.Collapsed : TreeItemCollapsibleState.None);
 			const typeLabel = element.node.resourceType ?? element.node.kind;
 			const sourceLabel = element.node.sourceFile
@@ -263,12 +285,12 @@ class CloudForgeGraphProvider implements TreeDataProvider<GraphTreeItem> {
 		const connections: ConnectionTreeItem[] = [];
 		for (const edge of graph.edges) {
 			if (edge.fromId === element.node.id) {
-				const target = graph.nodes.find(node => node.id === edge.toId);
+				const target = this.nodeById.get(edge.toId);
 				if (target) {
 					connections.push(new ConnectionTreeItem(edge.kind + ': ' + target.label, l10n.t('outgoing')));
 				}
 			} else if (edge.toId === element.node.id) {
-				const source = graph.nodes.find(node => node.id === edge.fromId);
+				const source = this.nodeById.get(edge.fromId);
 				if (source) {
 					connections.push(new ConnectionTreeItem(edge.kind + ': ' + source.label, l10n.t('incoming')));
 				}
@@ -404,7 +426,9 @@ function errorMessage(code: string): string {
 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
 		case 'SCOPE_DENIED': return l10n.t('This workspace is no longer active in this window.');
 		case 'REGISTRY_UNAVAILABLE': return l10n.t('The provider registry could not be reached, or it has no release for that version and platform.');
-		case 'ALREADY_EXISTS': return l10n.t('A different archive for that provider version is already downloaded.');
+		case 'ALREADY_EXISTS': return l10n.t('A different archive or folder with that name already exists.');
+		case 'INVALID_STATE': return l10n.t('The requested action cannot run in the current architecture state.');
+		case 'ENGINE_UNAVAILABLE': return l10n.t('Neither OpenTofu nor Terraform was found on PATH. Install an engine to run this operation.');
 		default: return l10n.t('The CloudForge service could not complete the request.');
 	}
 }
@@ -1320,16 +1344,21 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
 			}
 			// Re-read the architecture so both the native CloudForge Graph tree and Canvas reflect
-			// the newly saved file and updated sourceRevision.
+			// the newly saved file and updated sourceRevision. Return the refreshed snapshot so the
+			// canvas posts `draftSaveApplied` before projecting the new revision.
 			const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
 			if (refreshed) {
 				updateStatusBar(refreshed);
 				syncProblems(refreshed);
-				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
-				canvas.setNotice({
-					kind: 'info',
-					message: l10n.t('Saved {0} ({1} bytes) and refreshed architecture to revision {2}.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8)),
-				});
+				return {
+					ok: true,
+					applied,
+					refreshedGraph: toCanvasSnapshot(refreshed, currentArchitectureName),
+					notice: {
+						kind: 'info' as const,
+						message: l10n.t('Saved {0} ({1} bytes) and refreshed architecture to revision {2}.', applied.fileName, applied.bytesWritten, applied.newSourceRevision.slice(0, 8)),
+					},
+				};
 			}
 			return { ok: true, applied };
 		},
@@ -1364,11 +1393,15 @@ export function activate(context: ExtensionContext): void {
 			if (refreshed) {
 				updateStatusBar(refreshed);
 				syncProblems(refreshed);
-				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
-				canvas.setNotice({
-					kind: 'info',
-					message: l10n.t('Saved {0} files and refreshed architecture to revision {1}.', applied.files.length, applied.newSourceRevision.slice(0, 8)),
-				});
+				return {
+					ok: true,
+					applied,
+					refreshedGraph: toCanvasSnapshot(refreshed, currentArchitectureName),
+					notice: {
+						kind: 'info' as const,
+						message: l10n.t('Saved {0} files and refreshed architecture to revision {1}.', applied.files.length, applied.newSourceRevision.slice(0, 8)),
+					},
+				};
 			}
 			return { ok: true, applied };
 		},
@@ -1455,6 +1488,19 @@ export function activate(context: ExtensionContext): void {
 				return;
 			}
 			await projectControllerRef.current?.createArchitectureFromTemplate(template.defaultArchName, template.starterMainTf);
+		},
+		async onRunHostAction(action) {
+			switch (action) {
+				case 'formatArchitecture':
+					await commands.executeCommand('cloudforge.formatArchitecture');
+					return;
+				case 'exportPortableBundle':
+					await commands.executeCommand('cloudforge.exportPortableBundle');
+					return;
+				case 'upgradeProvider':
+					await commands.executeCommand('cloudforge.upgradeProvider');
+					return;
+			}
 		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
@@ -1689,6 +1735,12 @@ export function activate(context: ExtensionContext): void {
 			}
 		}
 	});
+	// Ctrl+S / Cmd+S in the Studio tab saves canvas changes to the .tf files, the same as its Save button.
+	context.subscriptions.push(commands.registerCommand('cloudforge.saveStudio', async () => {
+		if (!canvas.requestSave()) {
+			await commands.executeCommand('workbench.action.files.save');
+		}
+	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.validateArchitecture', () => {
 		const graph = provider.getGraph();
 		if (!graph) {
@@ -2427,6 +2479,43 @@ export function activate(context: ExtensionContext): void {
 		const result = await callService<unknown>('listProviderVersions', { address, ...(refresh ? { refresh: true } : {}) });
 		return result.ok ? parseProviderVersions(result.value) : undefined;
 	});
+	const checkedUpgradeRecovery = new Set<string>();
+	const checkInterruptedUpgradeJournal = (graph: ArchitectureGraph | undefined): void => {
+		if (!graph) {
+			return;
+		}
+		const key = `${graph.workspaceId}:${graph.architectureId}`;
+		if (checkedUpgradeRecovery.has(key)) {
+			return;
+		}
+		checkedUpgradeRecovery.add(key);
+		void (async () => {
+			const result = await callService<unknown>('recoverUpgradeJournal', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+			});
+			if (!result.ok) {
+				return;
+			}
+			const recovery = parseUpgradeJournalRecovery(result.value);
+			if (!recovery?.recovered) {
+				return;
+			}
+			const current = provider.getGraph();
+			if (current?.workspaceId === graph.workspaceId && current.architectureId === graph.architectureId) {
+				const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+				if (refreshed) {
+					updateStatusBar(refreshed);
+					syncProblems(refreshed);
+					canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+				}
+			}
+			void providersView.refresh();
+			void window.showInformationMessage(
+				l10n.t('Recovered an interrupted provider upgrade for {0} and restored {1} file(s): {2}.', currentArchitectureName, recovery.restoredFiles.length, recovery.restoredFiles.join(', '))
+			);
+		})();
+	};
 	const providersTree = window.createTreeView('cloudforge.providers', { treeDataProvider: providersView, showCollapseAll: true });
 	context.subscriptions.push(
 		providersTree,
@@ -2436,7 +2525,10 @@ export function activate(context: ExtensionContext): void {
 				? { value: model.attentionCount, tooltip: l10n.t('{0} providers need attention in this architecture', model.attentionCount) }
 				: undefined;
 		}),
-		provider.onDidChangeTreeData(() => { void providersView.refresh(); }),
+		provider.onDidChangeTreeData(() => {
+			void providersView.refresh();
+			checkInterruptedUpgradeJournal(provider.getGraph());
+		}),
 		commands.registerCommand('cloudforge.providers.refresh', () => { providersView.refreshVersions(); return providersView.refresh(); }),
 		commands.registerCommand('cloudforge.providers.extractSchema', async (node?: ProvidersNode) => {
 			const target = node?.type === 'project' || node?.type === 'version' ? node.row : undefined;
@@ -2515,7 +2607,8 @@ export function activate(context: ExtensionContext): void {
 		}),
 		commands.registerCommand('cloudforge.providers.openRegistry', async (node?: ProvidersNode) => {
 			const target = node?.type === 'project' || node?.type === 'version' ? node.row : node?.type === 'provider' ? node.row : undefined;
-			const url = target?.address ? registryPageUrl(target.address, 'version' in target ? target.version : undefined) : undefined;
+			const version = target && Object.hasOwn(target, 'version') ? (target as { version?: string }).version : undefined;
+			const url = target?.address ? registryPageUrl(target.address, version) : undefined;
 			if (url) {
 				await env.openExternal(Uri.parse(url));
 			}
@@ -2526,6 +2619,325 @@ export function activate(context: ExtensionContext): void {
 		commands.registerCommand('cloudforge.providers.importSchemaFile', async () => {
 			await commands.executeCommand('cloudforge.importProviderSchema');
 			void providersView.refresh();
+		}),
+		commands.registerCommand('cloudforge.formatArchitecture', async () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				void window.showInformationMessage(l10n.t('Open an architecture before formatting Terraform files.'));
+				return;
+			}
+			const checkResult = await window.withProgress(
+				{
+					location: ProgressLocation.Notification,
+					title: l10n.t('Checking Terraform formatting for {0}…', currentArchitectureName),
+					cancellable: false,
+				},
+				() => callService<unknown>('runEngineFmt', {
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					expectedSourceRevision: graph.sourceRevision,
+					mode: 'check',
+				})
+			);
+			if (!checkResult.ok) {
+				showServiceError(checkResult.error);
+				return;
+			}
+			const checked = parseEngineFmtResult(checkResult.value);
+			if (!checked) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected engine formatting response.'));
+				return;
+			}
+			if (checked.formatted || checked.changedFiles.length === 0) {
+				void window.showInformationMessage(formatEngineFmtSummary(checked));
+				return;
+			}
+			const applyLabel = l10n.t('Format {0} File(s)', checked.changedFiles.length);
+			const choice = await window.showInformationMessage(formatEngineFmtSummary(checked), { modal: true }, applyLabel);
+			if (choice !== applyLabel) {
+				return;
+			}
+			const applyResult = await window.withProgress(
+				{
+					location: ProgressLocation.Notification,
+					title: l10n.t('Formatting {0} Terraform file(s)…', checked.changedFiles.length),
+					cancellable: false,
+				},
+				() => callService<unknown>('runEngineFmt', {
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					expectedSourceRevision: graph.sourceRevision,
+					engine: checked.engine,
+					mode: 'apply',
+				})
+			);
+			if (!applyResult.ok) {
+				showServiceError(applyResult.error);
+				return;
+			}
+			const applied = parseEngineFmtResult(applyResult.value);
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			}
+			void window.showInformationMessage(applied ? formatEngineFmtSummary(applied) : l10n.t('Formatted Terraform files for {0}.', currentArchitectureName));
+		}),
+		commands.registerCommand('cloudforge.exportPortableBundle', async () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				void window.showInformationMessage(l10n.t('Open an architecture before exporting a portable Terraform bundle.'));
+				return;
+			}
+			const defaultName = `${sanitizeExportStem(currentArchitectureName)}-bundle`;
+			const bundleName = await window.showInputBox({
+				title: l10n.t('Export Portable Terraform Bundle ({0})', currentArchitectureName),
+				prompt: l10n.t('Enter a folder name for the exported secret-free Terraform bundle. Next, choose the destination folder.'),
+				value: defaultName,
+				validateInput: value => isValidBundleName(value)
+					? undefined
+					: l10n.t('Use a single folder name without slashes, leading dots, or reserved Windows names.'),
+			});
+			if (!bundleName) {
+				return;
+			}
+			const exported = await window.withProgress(
+				{
+					location: ProgressLocation.Notification,
+					title: l10n.t('Exporting portable bundle "{0}"…', bundleName.trim()),
+					cancellable: false,
+				},
+				() => callService<unknown>('exportPortableBundle', {
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					expectedSourceRevision: graph.sourceRevision,
+					bundleName: bundleName.trim(),
+				})
+			);
+			if (!exported.ok) {
+				if (exported.error.code === 'CANCELLED') {
+					return;
+				}
+				showServiceError(exported.error);
+				return;
+			}
+			const parsed = parsePortableBundleExport(exported.value);
+			if (!parsed) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected portable bundle export result.'));
+				return;
+			}
+			const viewManifestLabel = l10n.t('View Export Summary');
+			const choice = await window.showInformationMessage(
+				l10n.t('Exported portable bundle "{0}" ({1} files, {2} excluded artifacts, sha256 {3}).', parsed.bundleName, parsed.fileCount, parsed.excludedCount, parsed.bundleSha256.slice(0, 12)),
+				viewManifestLabel
+			);
+			if (choice === viewManifestLabel) {
+				const doc = await workspace.openTextDocument({
+					content: formatPortableBundleSummaryMarkdown(parsed, currentArchitectureName),
+					language: 'markdown',
+				});
+				await window.showTextDocument(doc, { preview: true });
+			}
+		}),
+		commands.registerCommand('cloudforge.upgradeProvider', async (node?: ProvidersNode) => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				void window.showInformationMessage(l10n.t('Open an architecture before upgrading a provider version.'));
+				return;
+			}
+			let providerAddress = node?.type === 'project' ? node.row.address : undefined;
+			let currentVersion = node?.type === 'project' ? node.row.version : undefined;
+			if (!providerAddress) {
+				const depReport = await inspectArchitectureDependencies(graph.workspaceId, graph.architectureId, graph.sourceRevision);
+				const candidates = (depReport?.providers ?? []).filter(item => !!item.address);
+				if (candidates.length === 0) {
+					void window.showInformationMessage(l10n.t('No declared Terraform providers were found in {0}.', currentArchitectureName));
+					return;
+				}
+				const pickedProvider = await window.showQuickPick(
+					candidates.map(item => ({
+						label: item.display,
+						description: item.lockedVersion ? l10n.t('locked {0}', item.lockedVersion) : l10n.t('unlocked'),
+						detail: item.address,
+						item,
+					})),
+					{
+						title: l10n.t('Upgrade Provider Version ({0})', currentArchitectureName),
+						placeHolder: l10n.t('Select a provider declared in required_providers'),
+					}
+				);
+				if (!pickedProvider?.item.address) {
+					return;
+				}
+				providerAddress = pickedProvider.item.address;
+				currentVersion = pickedProvider.item.lockedVersion ?? undefined;
+			}
+
+			const versionList = await providersView.versionsFor(providerAddress).catch(() => undefined);
+			const customSentinel = '__custom__';
+			let targetVersion: string | undefined;
+			if (versionList && versionList.versions.length > 0) {
+				const picks = [
+					...versionList.versions.slice(0, 25).map((version, index) => ({
+						label: version,
+						description: [
+							...(index === 0 ? [l10n.t('latest')] : []),
+							...(version === currentVersion ? [l10n.t('current')] : []),
+						].join(' · '),
+						value: version,
+					})),
+					{ label: l10n.t('Enter another version…'), description: 'major.minor.patch', value: customSentinel },
+				];
+				const pickedVersion = await window.showQuickPick(picks, {
+					title: l10n.t('Target Version for {0}', providerAddress),
+					placeHolder: currentVersion
+						? l10n.t('Current version: {0}. Choose the target provider release.', currentVersion)
+						: l10n.t('Choose the target provider release.'),
+				});
+				if (!pickedVersion) {
+					return;
+				}
+				targetVersion = pickedVersion.value === customSentinel ? undefined : pickedVersion.value;
+			}
+			if (!targetVersion) {
+				targetVersion = await window.showInputBox({
+					title: l10n.t('Target Version for {0}', providerAddress),
+					prompt: l10n.t('Enter a stable provider release version (major.minor.patch).'),
+					placeHolder: '5.14.0',
+					validateInput: value => isValidSemverVersion(value)
+						? undefined
+						: l10n.t('Enter a stable semantic version such as 5.14.0.'),
+				});
+				if (!targetVersion) {
+					return;
+				}
+			}
+
+			const constraintInput = await window.showInputBox({
+				title: l10n.t('Version Constraint for {0}', providerAddress),
+				prompt: l10n.t('Confirm or edit the required_providers version constraint.'),
+				value: defaultUpgradeConstraint(targetVersion),
+				validateInput: value => value.trim().length > 0 && value.length <= 128 && !/["\\\u0000-\u001f\u007f]/.test(value)
+					? undefined
+					: l10n.t('Enter a valid Terraform version constraint (for example ~> 5.14).'),
+			});
+			if (!constraintInput) {
+				return;
+			}
+
+			const previewResult = await window.withProgress(
+				{
+					location: ProgressLocation.Notification,
+					title: l10n.t('Previewing upgrade of {0} to {1}…', providerAddress, targetVersion),
+					cancellable: false,
+				},
+				() => callService<unknown>('previewProviderUpgrade', {
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					expectedSourceRevision: graph.sourceRevision,
+					providerAddress,
+					targetVersion: targetVersion.trim(),
+					targetConstraint: constraintInput.trim(),
+				})
+			);
+			if (!previewResult.ok) {
+				showServiceError(previewResult.error);
+				return;
+			}
+			const preview = parseProviderUpgradePreview(previewResult.value);
+			if (!preview) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected provider upgrade preview.'));
+				return;
+			}
+
+			const doc = await workspace.openTextDocument({
+				content: formatProviderUpgradePreviewMarkdown(preview, currentArchitectureName),
+				language: 'markdown',
+			});
+			await window.showTextDocument(doc, { preview: true });
+
+			const applyLabel = preview.hasArchitectureBreakingChanges
+				? l10n.t('Apply Upgrade (Breaking Changes Detected)')
+				: l10n.t('Apply Provider Upgrade');
+			const summary = preview.hasArchitectureBreakingChanges
+				? l10n.t('Upgrade {0} to {1} ({2})? Breaking schema changes affect resources in {3}. Review the preview document first.', preview.providerAddress, preview.targetVersion, preview.targetConstraint, currentArchitectureName)
+				: l10n.t('Apply upgrade of {0} to {1} ({2}) across {3} file(s)?', preview.providerAddress, preview.targetVersion, preview.targetConstraint, preview.fileChanges.length);
+			const confirm = await window.showInformationMessage(summary, { modal: true }, applyLabel);
+			if (confirm !== applyLabel) {
+				return;
+			}
+
+			const applyResult = await window.withProgress(
+				{
+					location: ProgressLocation.Notification,
+					title: l10n.t('Applying transactional provider upgrade…'),
+					cancellable: false,
+				},
+				() => callService<unknown>('applyProviderUpgrade', {
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					expectedSourceRevision: preview.sourceRevision,
+					proposalId: preview.proposalId,
+				})
+			);
+			if (!applyResult.ok) {
+				showServiceError(applyResult.error);
+				return;
+			}
+			const applied = parseProviderUpgradeApply(applyResult.value);
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			}
+			void providersView.refresh();
+
+			const getReadyLabel = l10n.t('Run Get Ready');
+			const doneChoice = await window.showInformationMessage(
+				applied
+					? l10n.t('Upgraded {0} ({1} updated · rev {2}). Run Get Ready to download the new provider and refresh .terraform.lock.hcl.', preview.providerAddress, applied.updatedFiles.join(', '), applied.newSourceRevision.slice(0, 8))
+					: l10n.t('Applied provider upgrade for {0}.', preview.providerAddress),
+				getReadyLabel
+			);
+			if (doneChoice === getReadyLabel) {
+				await commands.executeCommand('cloudforge.getReady');
+			}
+		}),
+		commands.registerCommand('cloudforge.recoverProviderUpgrade', async () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				void window.showInformationMessage(l10n.t('Open an architecture before checking for an interrupted provider upgrade.'));
+				return;
+			}
+			const result = await callService<unknown>('recoverUpgradeJournal', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+			});
+			if (!result.ok) {
+				showServiceError(result.error);
+				return;
+			}
+			const recovery = parseUpgradeJournalRecovery(result.value);
+			if (!recovery) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected upgrade recovery response.'));
+				return;
+			}
+			if (!recovery.recovered) {
+				void window.showInformationMessage(l10n.t('No interrupted provider upgrade journal was found for {0}.', currentArchitectureName));
+				return;
+			}
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			}
+			void providersView.refresh();
+			void window.showInformationMessage(
+				l10n.t('Recovered interrupted provider upgrade and restored {0} file(s): {1}.', recovery.restoredFiles.length, recovery.restoredFiles.join(', '))
+			);
 		}),
 	);
 	context.subscriptions.push(commands.registerCommand('cloudforge.extractMirrorSchema', async (rawKey?: unknown) => {
@@ -2619,79 +3031,11 @@ export function activate(context: ExtensionContext): void {
 				suggestedPlatform = firstMissing.platform;
 			}
 		}
-		const address = await window.showInputBox({
-			title: l10n.t('Provider Address (hostname/namespace/type)'),
-			value: suggestedAddress,
-			placeHolder: 'registry.terraform.io/hashicorp/azurerm',
-			validateInput: text => {
-				const parts = text.trim().split('/');
-				return parts.length === 3 && parts.every(p => /^[A-Za-z0-9._+-]+$/.test(p) && p !== '.' && p !== '..')
-					? undefined
-					: l10n.t('Enter a full 3-segment provider address such as registry.terraform.io/hashicorp/azurerm.');
-			},
+		await runGuidedMirrorImport(offlineMirrorHost, {
+			address: suggestedAddress,
+			version: suggestedVersion,
+			platform: suggestedPlatform,
 		});
-		if (!address) {
-			return;
-		}
-		const version = await window.showInputBox({
-			title: l10n.t('Provider Version for {0}', address.trim()),
-			value: suggestedVersion,
-			placeHolder: '5.14.0',
-			validateInput: text => /^[A-Za-z0-9._+-]+$/.test(text.trim()) ? undefined : l10n.t('Enter a provider release version such as 5.14.0.'),
-		});
-		if (!version) {
-			return;
-		}
-		const platformPick = await window.showQuickPick(
-			[
-				{ label: 'windows_amd64', description: l10n.t('Required for local Windows offline init & schema extraction') },
-				{ label: 'linux_amd64', description: l10n.t('CI / Linux offline mirror target') },
-			],
-			{
-				title: l10n.t('Target Platform for {0} {1}', address.trim(), version.trim()),
-				placeHolder: suggestedPlatform,
-			}
-		);
-		if (!platformPick) {
-			return;
-		}
-		const expectedSha256 = await window.showInputBox({
-			title: l10n.t('Expected SHA-256 Digest (64 hex characters)'),
-			placeHolder: '0123456789abcdef...',
-			validateInput: text => /^[0-9a-fA-F]{64}$/.test(text.trim())
-				? undefined
-				: l10n.t('Enter the verified 64-character SHA-256 hex digest for the provider .zip archive.'),
-		});
-		if (!expectedSha256) {
-			return;
-		}
-		const imported = await window.withProgress(
-			{
-				location: ProgressLocation.Notification,
-				title: l10n.t('Verifying and importing {0} {1} ({2}) into local mirror…', address.trim(), version.trim(), platformPick.label),
-				cancellable: false,
-			},
-			() => callService<unknown>('importMirrorPackage', {
-				address: address.trim(),
-				version: version.trim(),
-				platform: platformPick.label,
-				expectedSha256: expectedSha256.trim().toLowerCase(),
-			})
-		);
-		if (!imported.ok) {
-			if (imported.error.code !== 'CANCELLED') {
-				showServiceError(imported.error);
-			}
-			return;
-		}
-		const currentGraph = provider.getGraph();
-		if (currentGraph) {
-			canvas.updateIfOpen(toCanvasSnapshot(currentGraph, currentArchitectureName));
-		}
-		void providersView.refresh();
-		void window.showInformationMessage(
-			l10n.t('Verified and imported {0} {1} ({2}) into the local offline provider mirror.', address.trim(), version.trim(), platformPick.label)
-		);
 	}));
 	const offlineMirrorHost: OfflineMirrorHost = {
 		callService,
@@ -2851,6 +3195,27 @@ export function activate(context: ExtensionContext): void {
 		projectWorkspaceId: () => projectControllerRef.current?.current?.workspaceId,
 		onDidChangeProject: projectChanged.event,
 		openNodeSource: (graph, nodeId) => openNodeSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, nodeId),
+	});
+
+	// Stage 12B: Learning Studio, 12 baked-in skills, 6 multi-cloud starter blueprints,
+	// guarded proposal review, seamless AI Models & Simple Auth, and VS Code Agent View MCP auto-discovery.
+	activateLearning(context, {
+		callService,
+		getGraph: () => provider.getGraph(),
+		onDidChangeGraph: provider.onDidChangeTreeData,
+		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined,
+		async reloadActiveArchitecture() {
+			const current = provider.getGraph();
+			if (!current) {
+				return;
+			}
+			const refreshed = await showGraph(provider, treeView, current.workspaceId, current.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			}
+		}
 	});
 
 	void runStartupSequence();
