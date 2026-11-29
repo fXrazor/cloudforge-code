@@ -3,7 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { EventEmitter, l10n, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, workspace, type Event, type TreeDataProvider } from 'vscode';
+import { commands, EventEmitter, l10n, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, workspace, type CancellationToken, type DataTransfer, type Event, type TreeDataProvider, type TreeDragAndDropController } from 'vscode';
+import { parseTemplateDrop, TEMPLATE_TREE_MIME } from '../templates/libraryProtocol';
 import type { ProjectController } from './controller';
 import type { ProjectArchitecture, ProjectRepository } from './model';
 
@@ -15,12 +16,26 @@ type ProjectNode =
 	| { readonly type: 'folder'; readonly index: number };
 
 /** D6: the project's repositories, architectures, and folders not yet imported. */
-export class ProjectsViewProvider implements TreeDataProvider<ProjectNode> {
+export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, TreeDragAndDropController<ProjectNode> {
+	readonly dragMimeTypes = [];
+	readonly dropMimeTypes = [TEMPLATE_TREE_MIME];
 	private readonly changeEmitter = new EventEmitter<ProjectNode | undefined>();
 	readonly onDidChangeTreeData: Event<ProjectNode | undefined> = this.changeEmitter.event;
 
 	constructor(private readonly controller: ProjectController) {
 		controller.onDidChange(() => this.changeEmitter.fire(undefined));
+	}
+
+	async handleDrop(target: ProjectNode | undefined, transfer: DataTransfer, token: CancellationToken): Promise<void> {
+		const workspaceId = this.controller.current?.workspaceId;
+		if (!workspaceId || (target && target.type !== 'local')) {
+			return;
+		}
+		const item = transfer.get(TEMPLATE_TREE_MIME);
+		const draft = item && parseTemplateDrop(await item.asString());
+		if (draft && !token.isCancellationRequested && this.controller.current?.workspaceId === workspaceId) {
+			await commands.executeCommand('cloudforge.templates.createDraft', draft.templateId, draft.version);
+		}
 	}
 
 	getChildren(element?: ProjectNode): ProjectNode[] {
@@ -30,9 +45,7 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode> {
 		}
 		if (!element) {
 			const nodes: ProjectNode[] = project.repositories.map(repository => ({ type: 'repository', repository }));
-			if (project.architectures.some(architecture => architecture.source === 'local')) {
-				nodes.push({ type: 'local' });
-			}
+			nodes.push({ type: 'local' });
 			if (project.unimportedFolders.length > 0) {
 				nodes.push({ type: 'folders' });
 			}
@@ -71,9 +84,13 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode> {
 			}
 			case 'local': {
 				const localCount = project?.architectures.filter(arch => arch.source === 'local').length ?? 0;
-				const item = new TreeItem(l10n.t('Project architectures'), TreeItemCollapsibleState.Expanded);
+				const item = new TreeItem(l10n.t('Project architectures'), localCount ? TreeItemCollapsibleState.Expanded : TreeItemCollapsibleState.None);
 				item.iconPath = new ThemeIcon('folder');
 				item.description = localCount === 1 ? l10n.t('1 architecture') : l10n.t('{0} architectures', localCount);
+				item.tooltip = l10n.t('Drop a template here to create a new draft architecture.');
+				if (!localCount) {
+					item.command = { command: 'cloudforge.addArchitecture', title: l10n.t('Add Architecture') };
+				}
 				return item;
 			}
 			case 'architecture': {

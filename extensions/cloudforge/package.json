@@ -184,6 +184,12 @@
 		},
 		"commands": [
 			{
+				"command": "cloudforge.openProviderLibrary",
+				"title": "%command.openProviderLibrary%",
+				"category": "CloudForge",
+				"icon": "$(library)"
+			},
+			{
 				"command": "cloudforge.providers.refresh",
 				"title": "%command.providers.refresh%",
 				"category": "CloudForge",
@@ -1103,19 +1109,24 @@
 					"group": "navigation@9"
 				},
 				{
+					"command": "cloudforge.openProviderLibrary",
+					"when": "view == cloudforge.providers",
+					"group": "navigation@0"
+				},
+				{
 					"command": "cloudforge.getReady",
 					"when": "view == cloudforge.providers && cloudforge.projectOpen",
-					"group": "navigation@0"
+					"group": "navigation@1"
 				},
 				{
 					"command": "cloudforge.providers.download",
 					"when": "view == cloudforge.providers",
-					"group": "navigation@1"
+					"group": "navigation@2"
 				},
 				{
 					"command": "cloudforge.providers.refresh",
 					"when": "view == cloudforge.providers",
-					"group": "navigation@2"
+					"group": "navigation@3"
 				},
 				{
 					"command": "cloudforge.providers.verify",
@@ -1378,12 +1389,12 @@
 				{
 					"id": "cloudforge-providers",
 					"title": "%viewContainer.providers%",
-					"icon": "resources/providers-activity.svg"
+					"icon": "resources/providers/terraform-mark.svg"
 				},
 				{
 					"id": "cloudforge-templates",
 					"title": "%viewContainer.templates%",
-					"icon": "resources/templates-activity.svg"
+					"icon": "resources/templates/templates-mark.svg"
 				}
 			]
 		}

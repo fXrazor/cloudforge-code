@@ -10,7 +10,7 @@ import { isTemplateId, isTemplateVersion } from './model.ts';
 
 export type LibraryMessage =
 	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' }
-	| { readonly type: 'details' | 'compatibility' | 'remove' | 'addToArchitecture'; readonly templateId: string; readonly version: string }
+	| { readonly type: 'details' | 'compatibility' | 'remove'; readonly templateId: string; readonly version: string }
 	| { readonly type: 'validate'; readonly templateId: string; readonly version: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'create'; readonly templateId: string; readonly version: string; readonly name: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'openFile'; readonly templateId: string; readonly version: string; readonly fileName: string }
@@ -30,14 +30,30 @@ function parseValues(value: unknown): Record<string, string> | undefined {
 	if (entries.length > MAX_VALUES) {
 		return undefined;
 	}
-	const out: Record<string, string> = {};
+	const out: Record<string, string> = Object.create(null);
 	for (const [key, item] of entries) {
 		if (!/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/.test(key) || typeof item !== 'string' || item.length > 4096) {
 			return undefined;
 		}
 		out[key] = item;
 	}
-	return out;
+	return { ...out };
+}
+
+export const TEMPLATE_TREE_MIME = 'application/vnd.code.tree.cloudforge.templates';
+
+export function parseTemplateDrop(text: string): { readonly templateId: string; readonly version: string } | undefined {
+	if (text.length > 512) {
+		return undefined;
+	}
+	try {
+		const value: unknown = JSON.parse(text);
+		return isRecord(value) && isTemplateId(value.templateId) && isTemplateVersion(value.version)
+			? { templateId: value.templateId, version: value.version }
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 export function parseLibraryMessage(value: unknown): LibraryMessage | undefined {
@@ -56,7 +72,7 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 	const templateId = value.templateId;
 	const version = value.version;
 	switch (value.type) {
-		case 'details': case 'compatibility': case 'remove': case 'addToArchitecture':
+		case 'details': case 'compatibility': case 'remove':
 			return { type: value.type, templateId, version };
 		case 'validate': {
 			const values = parseValues(value.values);
@@ -64,7 +80,7 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 		}
 		case 'create': {
 			const values = parseValues(value.values);
-			return values && typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 255
+			return values && typeof value.name === 'string' && value.name.length <= 255
 				? { type: 'create', templateId, version, name: value.name, values }
 				: undefined;
 		}

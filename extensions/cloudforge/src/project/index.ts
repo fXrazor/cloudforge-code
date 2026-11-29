@@ -37,7 +37,8 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 	const controller = new ProjectController(context, graph);
 	const view = new ProjectsViewProvider(controller);
 	const gallery = new ProjectGalleryPanel(controller);
-	context.subscriptions.push(controller, view, gallery, window.registerTreeDataProvider('cloudforge.projects', view), window.registerTreeDataProvider('cloudforge.panel.projects', view));
+	const projectTree = { treeDataProvider: view, dragAndDropController: view };
+	context.subscriptions.push(controller, view, gallery, window.createTreeView('cloudforge.projects', projectTree), window.createTreeView('cloudforge.panel.projects', projectTree));
 
 	context.subscriptions.push(
 		commands.registerCommand('cloudforge.cloneRepository', (provider?: unknown) =>

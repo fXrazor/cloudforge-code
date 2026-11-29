@@ -10,9 +10,9 @@ import { test } from 'node:test';
 import { matchingBrace, parseLiteral, readAttributes, scanTerraformBlocks } from '../src/templates/hclScan.ts';
 import { parseCatalogueIcons, PROVIDER_MARKS, TEMPLATE_ICON_OVERRIDES } from '../src/templates/iconCatalogue.ts';
 import { buildLibraryHtml } from '../src/templates/libraryHtml.ts';
-import { parseLibraryMessage, templateKey } from '../src/templates/libraryProtocol.ts';
+import { parseLibraryMessage, parseTemplateDrop, templateKey } from '../src/templates/libraryProtocol.ts';
 import type { TemplateSummary } from '../src/templates/model.ts';
-import { hclString, parameterFields, renderTfvars, validateParameter, validateParameters } from '../src/templates/parameters.ts';
+import { hclString, parameterFields, renderTfvars, suggestTemplateDraftName, validateParameter, validateParameters } from '../src/templates/parameters.ts';
 import { buildTemplateDiagram, referencedAddresses, shortLabel, templateVariables } from '../src/templates/preview.ts';
 import { sectionTemplates, templateDescription } from '../src/templates/sections.ts';
 
@@ -284,6 +284,7 @@ variable "not_in_schema" { default = "x" }
 	const cidr = fields.find(f => f.name === 'address_space')!;
 	assert.equal(validateParameter(cidr, '10.0.0.0/16'), undefined);
 	assert.match(validateParameter(cidr, '10.0.0.0/33')!, /address range/);
+	assert.equal(validateParameter(cidr, ''), undefined, 'a required Terraform input can be deferred');
 	assert.match(validateParameter(fields[0], 'Bad Prefix')!, /lowercase/);
 	assert.equal(validateParameter(fields.find(f => f.name === 'admin_password')!, ''), undefined, 'skipped fields are never required');
 	assert.deepEqual(Object.keys(validateParameters(fields, { prefix: '', location: 'uk south' })), ['location'], 'an empty value falls back to the default');
@@ -296,14 +297,26 @@ test('terraform.tfvars escapes every value so nothing becomes an expression, and
 	const text = renderTfvars({ id: 'cloudforge.azure.basic-vnet', version: '1.0.0' }, fields, { prefix: 'x${y}', tags: 'env=dev\ncost centre=42', cidrs: '10.0.0.0/24, 10.0.1.0/24', secret: 'hunter2' })!;
 	assert.match(text, /^# Values for this architecture, from CloudForge template cloudforge\.azure\.basic-vnet 1\.0\.0\./);
 	assert.match(text, /^prefix = "x\$\$\{y\}"$/m);
-	assert.match(text, /^count = 2$/m);
-	assert.match(text, /^on = true$/m);
+	assert.doesNotMatch(text, /^(count|on) =/m);
 	assert.match(text, /^tags = \{\n {2}env = "dev"\n {2}"cost centre" = "42"\n\}$/m);
 	assert.match(text, /^cidrs = \["10\.0\.0\.0\/24", "10\.0\.1\.0\/24"\]$/m);
 	assert.ok(!text.includes('hunter2'));
 	assert.match(text, /# secret: sensitive/);
-	assert.match(text, /# project_id: set this yourself/);
+	assert.match(text, /# project_id: supply the cloud account ID before planning/);
 	assert.equal(renderTfvars({ id: 'a.b', version: '1.0.0' }, [], {}), undefined);
+});
+
+test('blank draft values preserve defaults and leave a planning reminder for required variables', () => {
+	const variables = templateVariables([{ fileName: 'variables.tf', contents:
+		'variable "hostname" { type = string }\nvariable "suffix" { default = "" }\nvariable "public" { default = false }' }]);
+	const fields = parameterFields(undefined, variables);
+	assert.equal(fields[1].hasDefault, true);
+	assert.equal(Object.keys(validateParameters(fields, {})).length, 0);
+	const vars = renderTfvars({ id: 'cloudforge.gcp.web-app', version: '1.0.0' }, fields, {});
+	assert.match(vars!, /# hostname: provide this value before planning/);
+	assert.doesNotMatch(vars!, /^(hostname|suffix|public) =/m);
+	assert.equal(suggestTemplateDraftName('cloudforge.gcp.web-app', ['WEB-APP', 'web-app-2']), 'web-app-3');
+	assert.equal(suggestTemplateDraftName('cloudforge.gcp.con', []), 'template');
 });
 
 test('webview messages are validated before the extension acts on them', () => {
@@ -311,7 +324,10 @@ test('webview messages are validated before the extension acts on them', () => {
 	assert.deepEqual(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: '../etc', version: '1.0.0' }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: 'latest' }), undefined);
-	assert.equal(parseLibraryMessage({ type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: '', values: {} }), undefined);
+	const blankDraft = { type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: '', values: {} };
+	assert.deepEqual(parseLibraryMessage(blankDraft), blankDraft);
+	assert.deepEqual(parseTemplateDrop(JSON.stringify(blankDraft)), { templateId: blankDraft.templateId, version: blankDraft.version });
+	assert.equal(parseTemplateDrop('{"templateId":"../malformed","version":"1.0.0"}'), undefined);
 	assert.equal(parseLibraryMessage({ type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: 'hub', values: { 'bad key': 'x' } }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: 'hub', values: { a: 1 } }), undefined);
 	assert.deepEqual(parseLibraryMessage({ type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: 'hub', values: { prefix: 'cf' } }),

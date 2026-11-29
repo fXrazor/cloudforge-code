@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Template drafts and Provider Library — Codex, 29 November 2026
+
+Desktop **main** at **Z:/CloudForge-Code** started from **2cc2a6c1dc9** and pairs with Rust **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1. The desktop owns template creation, both library webviews, project-tree drag and drop, and the sidebar artwork. The existing Name, Providers, Parameters and Review steps accept blanks. Template creation assigns a unique folder name when left blank. Terraform defaults stay in source. Input labels and help explain what Terraform needs before planning. The wizard checks values the user enters. Drops create a new project architecture. The desktop broker accepts the exact `terraform.tfvars` starter file when creating a draft.
+
+The Provider Library shows local package and schema status for each version, the active architecture’s locked versions, and registry releases. Its downloads, schema extraction, and imports reuse the existing service-backed provider commands. The activity bar uses the supplied Lightning T and Terraform artwork.
+
+The 178 extension tests and native type check passed. Chromium exercised blank draft creation, drag and drop, exact-version actions, cached registry status, and the narrow layout. The portable build verification opens both libraries in a disposable Workbench profile before the shared stage is replaced.
+
 ## Portable catalogue build fix — Codex, 29 November 2026
 
 The desktop **main** at **Z:/CloudForge-Code** started from **36df1313624**. `extensions/cloudforge/tsconfig.json` enables TypeScript's relative import extension rewriting so the packaging type check accepts the template modules and CommonJS output resolves their emitted JavaScript. The native type check, CommonJS emit and all 176 extension tests passed.

@@ -185,18 +185,22 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(rejected.map(([method, params]) => validateCloudForgeServiceParams(method, params)), rejected.map(() => undefined));
 	});
 
-	test('accepts createArchitecture names and .tf starter files and rejects anything else', () => {
+	test('accepts Terraform starter files and the draft input file', () => {
 		const starter = { fileName: 'main.tf', contents: '# Hub\n' };
+		const variables = { fileName: 'terraform.tfvars', contents: '# Set your endpoint name before planning.\n' };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Network' }), { workspaceId, name: 'Network' });
 		assert.deepStrictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Legacy', adoptRootFiles: ['main.tf', 'outputs.tf'] }), { workspaceId, name: 'Legacy', adoptRootFiles: ['main.tf', 'outputs.tf'] });
 		assert.strictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Legacy', adoptRootFiles: ['..\\x.tf'] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Legacy', adoptRootFiles: ['notes.txt'] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Legacy', adoptRootFiles: ['terraform.tfvars'] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Legacy', adoptRootFiles: [] }), undefined);
 		assert.deepStrictEqual(
-			validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Network', files: [starter, { fileName: 'variables.tf.json', contents: '{}' }] }),
-			{ workspaceId, name: 'Network', files: [starter, { fileName: 'variables.tf.json', contents: '{}' }] }
+			validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Network', files: [starter, { fileName: 'variables.tf.json', contents: '{}' }, variables] }),
+			{ workspaceId, name: 'Network', files: [starter, { fileName: 'variables.tf.json', contents: '{}' }, variables] }
 		);
 		const rejected: unknown[] = [
+			{ workspaceId, name: 'Network', files: [{ ...variables, fileName: '..\\terraform.tfvars' }] },
+			{ workspaceId, name: 'Network', files: [{ ...variables, fileName: 'unexpected.auto.tfvars' }] },
 			{ workspaceId, name: '..' },
 			{ workspaceId, name: 'nested\\name' },
 			{ workspaceId, name: 'Network', path: 'C:\\Elsewhere' },

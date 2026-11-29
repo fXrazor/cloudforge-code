@@ -120,6 +120,7 @@ import {
 } from './providerMirror/model';
 import { buildProvidersModel, isProviderAddress, LOCAL_PLATFORM, newestMatchingVersion, parseProviderVersions, shortProviderName, type ProvidersModel } from './providers/model';
 import { ProvidersViewProvider, registryPageUrl, type ProvidersNode } from './providers/providersView';
+import { ProviderLibraryPanel } from './providers/libraryPanel';
 
 interface WorkspaceArchitecture {
 	readonly architectureId: string;
@@ -2517,8 +2518,11 @@ export function activate(context: ExtensionContext): void {
 		})();
 	};
 	const providersTree = window.createTreeView('cloudforge.providers', { treeDataProvider: providersView, showCollapseAll: true });
+	const providerLibrary = new ProviderLibraryPanel(context, providersView);
 	context.subscriptions.push(
 		providersTree,
+		providerLibrary,
+		commands.registerCommand('cloudforge.openProviderLibrary', () => providerLibrary.show()),
 		providersView.onDidChangeModel(model => {
 			offerMissingProviders(model);
 			providersTree.badge = model?.attentionCount
@@ -2577,6 +2581,7 @@ export function activate(context: ExtensionContext): void {
 			if (address) {
 				providersView.addBrowseProvider(address);
 			}
+			return address;
 		}),
 		commands.registerCommand('cloudforge.providers.refreshVersions', (node?: ProvidersNode) => {
 			providersView.refreshVersions(node?.type === 'browseProvider' ? node.provider.address : undefined);

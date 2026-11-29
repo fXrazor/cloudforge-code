@@ -13,7 +13,7 @@ import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, ty
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
 import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
-import { renderTfvars, validateParameters } from './parameters';
+import { renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import type { TemplateStore, TemplateView } from './store';
 
 export interface LibraryProjectInfo {
@@ -49,6 +49,7 @@ export class TemplateLibraryPanel implements Disposable {
 	private ready = false;
 	private pendingFocus: LibraryFocus | undefined;
 	private previewRun = 0;
+	private creating = false;
 	private readonly subscriptions: Disposable[] = [];
 
 	constructor(private readonly context: ExtensionContext, private readonly host: TemplateLibraryHost) {
@@ -84,6 +85,7 @@ export class TemplateLibraryPanel implements Disposable {
 			cspSource: webview.cspSource,
 			scriptUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.js')).toString(),
 			styleUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.css')).toString(),
+			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'templates-mark.svg')).toString(),
 			...(this.host.assetsRoot ? { fontUri: webview.asWebviewUri(Uri.joinPath(this.host.assetsRoot, 'mona-sans-variable.woff2')).toString() } : {}),
 		});
 		panel.onDidDispose(() => {
@@ -191,7 +193,7 @@ export class TemplateLibraryPanel implements Disposable {
 				return;
 			}
 			case 'create':
-				await this.create(message.templateId, message.version, message.name, message.values);
+				await this.createDraft(message.templateId, message.version, message.name, message.values);
 				return;
 			case 'importFile':
 				await commands.executeCommand('cloudforge.templates.importFile');
@@ -212,11 +214,6 @@ export class TemplateLibraryPanel implements Disposable {
 				await env.clipboard.writeText(message.text);
 				await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Copied {0}.', message.text) });
 				return;
-			case 'addToArchitecture':
-				void window.showInformationMessage(
-					l10n.t('Adding a template to an open architecture comes in the next build. For now, create it as a new architecture; it gets its own folder and lock file.'),
-				);
-				return;
 			case 'createFromArchitecture':
 				return;
 		}
@@ -235,26 +232,53 @@ export class TemplateLibraryPanel implements Disposable {
 			: { type: 'compatibility', key, error: result.message });
 	}
 
-	private async create(templateId: string, version: string, rawName: string, values: Readonly<Record<string, string>>): Promise<void> {
+	async createDraft(templateId: string, version: string, rawName = '', values: Readonly<Record<string, string>> = {}): Promise<void> {
 		const key = templateKey(templateId, version);
-		const fail = (text: string, errors?: Record<string, string>) => this.post({ type: 'createFailed', key, message: text, ...(errors ? { errors } : {}) });
+		const fail = async (text: string, errors?: Record<string, string>) => {
+			if (this.ready && this.panel?.visible) {
+				await this.post({ type: 'createFailed', key, message: text, ...(errors ? { errors } : {}) });
+			} else {
+				void window.showWarningMessage(text);
+			}
+		};
 		const project = this.host.project();
-		const name = rawName.trim();
 		if (!project) {
 			await fail(l10n.t('Open a CloudForge project first. The new architecture is created inside it.'));
 			return;
 		}
+		if (this.creating) {
+			await fail(l10n.t('A template draft is already being created.'));
+			return;
+		}
+		this.creating = true;
+		try {
+			await this.writeDraft(project, templateId, version, rawName.trim(), values, fail);
+		} catch {
+			await fail(l10n.t('CloudForge could not create this draft. Refresh the library and try again.'));
+		} finally {
+			this.creating = false;
+		}
+	}
+
+	private async writeDraft(project: LibraryProjectInfo, templateId: string, version: string, customName: string, values: Readonly<Record<string, string>>, fail: (text: string, errors?: Record<string, string>) => Promise<void>): Promise<void> {
+		const view = await this.host.store.view(templateId, version);
+		if (!view.ok) {
+			await fail(view.message);
+			return;
+		}
+		const current = this.host.project();
+		if (current?.workspaceId !== project.workspaceId) {
+			await fail(l10n.t('The active CloudForge project changed. Choose the template again.'));
+			return;
+		}
+		const existing = current.architectures.map(item => item.displayName);
+		const name = customName || suggestTemplateDraftName(templateId, existing);
 		if (!this.host.isValidArchitectureName(name)) {
 			await fail(l10n.t('Use a valid folder name for the architecture.'));
 			return;
 		}
-		if (project.architectures.some(item => item.displayName.toLowerCase() === name.toLowerCase())) {
+		if (existing.some(item => item.toLowerCase() === name.toLowerCase())) {
 			await fail(l10n.t('An architecture called {0} already exists. Choose another name; CloudForge never overwrites one.', name));
-			return;
-		}
-		const view = await this.host.store.view(templateId, version);
-		if (!view.ok) {
-			await fail(view.message);
 			return;
 		}
 		const { details, fields } = view.value;
@@ -277,7 +301,7 @@ export class TemplateLibraryPanel implements Disposable {
 			await fail(l10n.t('CloudForge could not create {0}. Nothing was written.', name));
 			return;
 		}
-		await this.post({ type: 'created', key, message: l10n.t('Created {0} from {1}. {2} files written; nothing was run.', name, details.summary.name, files.length) });
+		await this.post({ type: 'created', key: templateKey(templateId, version), message: l10n.t('Created {0} from {1}.', name, details.summary.name) });
 	}
 
 	dispose(): void {

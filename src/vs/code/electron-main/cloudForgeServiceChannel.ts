@@ -363,7 +363,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			for (const file of value.files) {
 				if (
 					!isRecord(file) || !hasOnlyKeys(file, ['fileName', 'contents']) ||
-					!isPathComponent(file.fileName) || !/\.tf(\.json)?$/i.test(file.fileName) ||
+					!isPathComponent(file.fileName) || !/(\.tf(\.json)?$|^terraform\.tfvars$)/i.test(file.fileName) ||
 					typeof file.contents !== 'string' || Buffer.byteLength(file.contents, 'utf8') > maxStarterBytes
 				) {
 					return undefined;

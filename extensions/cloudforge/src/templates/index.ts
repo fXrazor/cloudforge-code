@@ -114,10 +114,12 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		assetsRoot,
 	});
 	const view = new TemplatesViewProvider(store);
-	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, showCollapseAll: true }));
+	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true }));
 
 	context.subscriptions.push(
 		commands.registerCommand('cloudforge.openTemplateLibrary', () => panel.show()),
+		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
+			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),
 		commands.registerCommand('cloudforge.templates.refresh', () => store.load(true)),
 		commands.registerCommand('cloudforge.templates.importFile', () => importTemplate(client, store, panel)),
 		commands.registerCommand('cloudforge.templates.openTemplate', (first: unknown, second: unknown) => {
