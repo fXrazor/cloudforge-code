@@ -1,5 +1,32 @@
 # CloudForge Code OSS handoff
 
+## NEXT AGENT: Codex — Template levels and graded built-ins — handed off by Claude, 29 November 2026
+
+Dale (29 Nov): continue, but first research reference architectures (Brainboard, Microsoft Learn, the three clouds' Well-Architected frameworks and solution architects). Basic, Intermediate and Advanced must be **significantly** different in design complexity, usage and level. Dale wants **Codex** to take over from here and to **use skills** while doing it.
+
+**Your brief:** [docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md). It contains the research, the level rubric, a soft check, 12 proposed graded built-ins, the files each template must ship, the UI changes and the order of work.
+
+**Where things are:** start from branch `claude/project-thread-2dm0k0` in both fXrazor/vscode (Phase 3 UI at `b06a6ea0`; this handoff follows) and fXrazor/CloudForge (built-ins in `service/templates/builtin/*` and `service/src/templates/builtin.rs`; the blueprints in `service/src/topologies.rs`).
+
+**Skills to use:**
+- **Impeccable** (`C:/Users/dalep/.agents/skills/impeccable`) for the level meter, level chips and shelves, "Why this level", and the collapsing of large previews in `extensions/cloudforge/resources/templates/library.{js,css}`;
+- any installed Terraform, Azure, AWS or Google Cloud skills for the template content, for example Google's `google-cloud-waf-*` Well-Architected skills if present;
+- check every template against the cloud's own reference architecture linked in the brief.
+
+**Checks you can run that Claude could not:**
+- `terraform fmt -check` and `terraform validate` offline through the CloudForge mirror;
+- `cargo test -p cloudforge-service templates` on Windows;
+- the extension in the real Workbench (Phase 3 checklist: project files `template-library/PHASE3-TEST-CHECKLIST.md`).
+
+**Open decision:** whether to replace the thin built-ins, keeping 12 as approved at Checkpoint 1, or keep them and add more. Claude recommended replacing; Dale's answer goes into this entry.
+
+**Rules:**
+- commit trailers name the agent;
+- keep this file and the CloudForge `HANDOFF.md` updated in this same place;
+- ask Dale before merges;
+- skip long Playwright and Windows runs unless Dale asks;
+- end with a test checklist.
+
 ## Template Library Phase 3, first working build — Claude — 28 November 2026
 
 Checkpoint 3 approved by Dale (28 Nov, "okay continue with next"): all six mock-up recommendations. Branch `claude/project-thread-2dm0k0`, extension only (no Rust or core changes). **What works:**
