@@ -683,3 +683,30 @@ test('uncatalogued resources keep their Library icon through reload, and placeho
 	assert.equal(reopenedAks.iconSize, 72);
 	assert.deepEqual(reopenedAks.iconOverride, { provider: 'azure', icon: 'catalog-icons/azure/azure-container-instances.svg', label: 'Container instances' });
 });
+
+test('an attribute or variable deleted in a code editor leaves the canvas after the refresh', () => {
+	const rev = (c: string) => c.repeat(64);
+	const snapshot = (revision: string) => ({ workspaceId: 'w', architectureId: 'a', architectureName: 'a', sourceRevision: revision, status: 'complete' as const, edges: [], diagnostics: [],
+		nodes: [{ id: 'n1', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'vnet', label: 'vnet', hasSource: true, sourceFile: 'main.tf' }] });
+	const values = (revision: string, extra: Record<string, unknown>, variables: unknown[]) => parseResourceValues({ sourceRevision: revision, variables, resources: [{ address: 'azurerm_virtual_network.vnet', file: 'main.tf', attributes: { name: { kind: 'literal', value: 'vnet-a' }, location: { kind: 'literal', value: 'westeurope' }, ...extra }, blocks: [] }] })!;
+	const first = snapshot(rev('a'));
+	const projected = projectGraphSnapshotToArchitecture(first, {}).architecture;
+	const read1 = values(rev('a'), { dns_servers: { kind: 'literal', value: ['1.1.1.1'] } }, [
+		{ name: 'space', file: 'variables.tf', type: 'string', description: 'Old', sensitive: false, default: { kind: 'literal', value: 'x' } },
+		{ name: 'gone', file: 'variables.tf', sensitive: false },
+	]);
+	const base1 = hydrateResourceValues(projected, first, read1.resources, read1.variables);
+	assert.match(codeFor(base1, base1.resources[0].id), /dns_servers/);
+	let history = historyReducer(createHistory(projected), { type: 'rebase', architecture: base1, base: projected });
+	// The user deletes dns_servers and the `gone` variable in the .tf files and edits `space`.
+	const second = snapshot(rev('b'));
+	const refreshed = projectGraphSnapshotToArchitecture(second, { previousArchitecture: refreshPrevious(base1, history.present) }).architecture;
+	history = historyReducer(history, { type: 'rebase', architecture: refreshed, base: base1 });
+	const read2 = values(rev('b'), {}, [{ name: 'space', file: 'variables.tf', type: 'number', description: 'New', sensitive: true, default: { kind: 'literal', value: 3 } }]);
+	const base2 = hydrateResourceValues(refreshed, second, read2.resources, read2.variables, read1);
+	history = historyReducer(history, { type: 'rebase', architecture: base2, base: refreshed });
+	assert.doesNotMatch(codeFor(history.present, history.present.resources[0].id), /dns_servers/);
+	assert.deepEqual(history.present.variables?.map(item => [item.name, item.type, item.description, item.sensitive, item.defaultValue]), [['space', 'number', 'New', true, 3]]);
+	// Without the previous read nothing is removed: a first read never deletes canvas values.
+	assert.match(codeFor(hydrateResourceValues(refreshed, second, read2.resources, read2.variables), refreshed.resources[0].id), /dns_servers/);
+});

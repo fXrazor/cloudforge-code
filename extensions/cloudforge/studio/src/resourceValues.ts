@@ -84,7 +84,7 @@ function parseBlocks(value: unknown, depth: number): FileBlockValues[] {
 }
 
 /** Validates a `readResourceValues` result; anything malformed is dropped. */
-export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[] } | undefined {
+export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly truncated?: true } | undefined {
 	if (!isRecord(value) || typeof value.sourceRevision !== 'string' || !Array.isArray(value.resources)) {
 		return undefined;
 	}
@@ -109,7 +109,7 @@ export function parseResourceValues(value: unknown): { readonly sourceRevision: 
 				...(parsedDefault ? { default: parsedDefault } : {}),
 			};
 		});
-	return { sourceRevision: value.sourceRevision, resources, variables };
+	return { sourceRevision: value.sourceRevision, resources, variables, ...(value.truncated === true ? { truncated: true as const } : {}) };
 }
 
 /** `var.NAME` or `var.NAME.a.b` (plain attribute access only; indexes and functions stay Terraform expressions). */
@@ -154,6 +154,49 @@ export function variablesFromFiles(existing: readonly VariableDefinition[] | und
 		});
 	}
 	return added;
+}
+
+/**
+ * Canvas variables the files already declare take the files' description, sensitivity, default and
+ * (when it maps to a Studio type) type. A variable the previous read listed but this one does not was
+ * deleted in the files, so it leaves the baseline too. Variables only the canvas has are kept.
+ */
+export function reconcileFileVariables(existing: readonly VariableDefinition[] | undefined, variables: readonly FileVariable[], previous: readonly FileVariable[] | undefined): VariableDefinition[] | undefined {
+	if (!existing?.length) {
+		return undefined;
+	}
+	const byName = new Map(variables.map(item => [item.name, item]));
+	const removed = new Set((previous ?? []).map(item => item.name).filter(name => !byName.has(name)));
+	let changed = false;
+	const next: VariableDefinition[] = [];
+	for (const variable of existing) {
+		if (removed.has(variable.name)) {
+			changed = true;
+			continue;
+		}
+		const file = byName.get(variable.name);
+		if (!file) {
+			next.push(variable);
+			continue;
+		}
+		const updated: VariableDefinition = { ...variable, description: file.description ?? '', sensitive: file.sensitive };
+		const type = variableTypeOf(file.type);
+		if (type !== 'any' && type !== variable.type && !(type === 'object' && variable.typeConstraint)) {
+			updated.type = type;
+		}
+		if (file.default === undefined) {
+			delete updated.defaultValue;
+		} else if (file.default.kind === 'literal' && isVariableValue(file.default.value)) {
+			updated.defaultValue = file.default.value;
+		}
+		if (JSON.stringify(updated) !== JSON.stringify(variable)) {
+			changed = true;
+			next.push(updated);
+		} else {
+			next.push(variable);
+		}
+	}
+	return changed ? next : undefined;
 }
 
 /** The file value at a projection path such as `['ip_configuration', '0', 'name']`. */
@@ -231,9 +274,16 @@ const regionCode = (name: string) => name.toLowerCase().replace(/\s/g, '');
  * `architecture` with each resource's name, region, settings and block values taken from the
  * files. Returns the same object when nothing changes.
  */
-export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = []): Architecture {
-	const newVariables = variablesFromFiles(architecture.variables, fileVariables);
-	const variables = [...(architecture.variables ?? []), ...newVariables];
+/**
+ * `previous` is the last read of the same architecture's files. With it, an attribute or variable
+ * that the files no longer contain is removed from the baseline (the files are the baseline), so a
+ * deletion made in a code editor reaches the canvas, forms and Code view instead of lingering.
+ */
+export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[] }): Architecture {
+	const reconciled = reconcileFileVariables(architecture.variables, fileVariables, previous?.variables);
+	const newVariables = variablesFromFiles(reconciled ?? architecture.variables, fileVariables);
+	const variables = [...(reconciled ?? architecture.variables ?? []), ...newVariables];
+	const previousByAddress = new Map((previous?.resources ?? []).map(item => [item.address, item]));
 	const variableIdByName = new Map(variables.map(item => [item.name, item.id]));
 	const byAddress = new Map(values.map(item => [item.address, item]));
 	const addressById = new Map<string, string>();
@@ -253,6 +303,27 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		}
 		const next: Resource = { ...resource, settings: { ...resource.settings }, blocks: structuredClone(resource.blocks) };
 		let touched = false;
+		// Attributes the files set last time and no longer set were deleted in code: forget them.
+		const before = address ? previousByAddress.get(address) : undefined;
+		if (before && resource.kind !== 'module') {
+			for (const attribute of Object.keys(before.attributes)) {
+				if (Object.hasOwn(file.attributes, attribute) || attribute === 'name' || attribute === 'location' || attribute === 'region') {
+					continue;
+				}
+				const key = (bindings.get(resource.id) ?? []).find(binding => binding.target === 'setting' && binding.path.length === 1 && binding.path[0] === attribute)?.key ?? attribute;
+				const id = bindingKey({ kind: 'setting', name: key });
+				if (next.settings[key] !== undefined) { delete next.settings[key]; touched = true; }
+				if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; touched = true; }
+				if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; touched = true; }
+				if (next.terraformExtras && Object.hasOwn(next.terraformExtras.attrs, attribute)) {
+					const attrs = { ...next.terraformExtras.attrs };
+					delete attrs[attribute];
+					next.terraformExtras = { ...next.terraformExtras, attrs };
+					if (!hasTerraformExtras(next.terraformExtras)) { delete next.terraformExtras; }
+					touched = true;
+				}
+			}
+		}
 		const literal = (path: readonly string[]) => {
 			const found = valueAt(file, path);
 			return found?.kind === 'literal' ? found.value : undefined;
@@ -405,8 +476,8 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		changed = true;
 		return next;
 	});
-	if (!changed && newVariables.length === 0) {
+	if (!changed && newVariables.length === 0 && !reconciled) {
 		return architecture;
 	}
-	return { ...architecture, resources, ...(newVariables.length ? { variables } : {}) };
+	return { ...architecture, resources, ...(newVariables.length || reconciled ? { variables } : {}) };
 }

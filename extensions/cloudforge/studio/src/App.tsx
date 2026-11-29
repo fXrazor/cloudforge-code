@@ -100,6 +100,9 @@ export function Studio() {
 	/** Resolves the top-bar rename once the host answers (`architectureRenamed`). */
 	const renameReplyRef = useRef<((failure: string | undefined) => void) | null>(null);
 	const sourceValuesRef = useRef<ReturnType<typeof parseResourceValues>>(undefined);
+	// The last file read of the shown architecture. Unlike sourceValuesRef it survives a refresh, so the
+	// next read can tell which attributes and variables were deleted in a code editor.
+	const lastFileValuesRef = useRef<{ readonly architectureId: string; readonly values: NonNullable<ReturnType<typeof parseResourceValues>> } | null>(null);
 	const [sourceValues, setSourceValues] = useState<readonly FileResourceValues[] | undefined>(undefined);
 	const [hasSourceById, setHasSourceById] = useState<Readonly<Record<string, boolean>>>({});
 	const [hostNotice, setHostNotice] = useState<HostNotice | null>(null);
@@ -324,7 +327,9 @@ export function Studio() {
 					if (!graph || !base || !parsed || parsed.sourceRevision !== graph.sourceRevision || incoming.sourceRevision !== graph.sourceRevision) {
 						break;
 					}
-					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables);
+					const last = lastFileValuesRef.current;
+					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined);
+					lastFileValuesRef.current = { architectureId: graph.architectureId, values: parsed };
 					sourceValuesRef.current = parsed;
 					setSourceValues(parsed.resources);
 					if (hydrated !== base) {
