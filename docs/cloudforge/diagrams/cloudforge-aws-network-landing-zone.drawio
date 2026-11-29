@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="TerraVision" agent="TerraVision" version="1.0">
+  <diagram id="terravision" name="Architecture">
+    <mxGraphModel dx="1326" dy="798" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" math="0" shadow="0">
+      <root>
+            <mxCell id="0" />
+            <mxCell id="1" parent="0" />
+            <mxCell id="2" value="AWS Cloud" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_aws_cloud;strokeColor=#232F3E;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#232F3E;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="32.7" y="119.1" width="1405.6" height="3044.8" as="geometry" />
+            </mxCell>
+            <mxCell id="3" value="Account Network" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#e7157b;dashed=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=5;fontStyle=1;fontSize=14;container=1;collapsible=0;fontColor=#2D3436;" vertex="1" parent="1">
+                  <mxGeometry x="87.3" y="756.7" width="1296.4" height="2352.6" as="geometry" />
+            </mxCell>
+            <mxCell id="4" value="VPC Inspection (10.160.0.0/16)" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;strokeColor=#8C4FFF;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#AAB7B8;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="141.9" y="1020.6" width="685.3" height="826.6" as="geometry" />
+            </mxCell>
+            <mxCell id="5" value="Zone A" style="fillColor=none;strokeColor=#147EBA;dashed=1;verticalAlign=top;fontStyle=0;fontColor=#147EBA;whiteSpace=wrap;html=1;container=1;collapsible=0;" vertex="1" parent="1">
+                  <mxGeometry x="169.1" y="1103.5" width="269.0" height="716.4" as="geometry" />
+            </mxCell>
+            <mxCell id="6" value="Subnet Inspection Transit A" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="223.7" y="1194.1" width="159.9" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="7" value="Subnet Firewall A" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="284.3" y="1579.1" width="99.3" height="186.3" as="geometry" />
+            </mxCell>
+            <mxCell id="8" value="Zone B" style="fillColor=none;strokeColor=#147EBA;dashed=1;verticalAlign=top;fontStyle=0;fontColor=#147EBA;whiteSpace=wrap;html=1;container=1;collapsible=0;" vertex="1" parent="1">
+                  <mxGeometry x="530.9" y="1103.5" width="269.0" height="716.4" as="geometry" />
+            </mxCell>
+            <mxCell id="9" value="Subnet Inspection Transit B" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="585.5" y="1194.1" width="159.9" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="10" value="Subnet Firewall B" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="585.5" y="1579.1" width="99.3" height="186.3" as="geometry" />
+            </mxCell>
+            <mxCell id="11" value="VPC Egress (10.161.0.0/16)" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;strokeColor=#8C4FFF;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#AAB7B8;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="167.5" y="1929.1" width="1026.9" height="1137.6" as="geometry" />
+            </mxCell>
+            <mxCell id="12" value="Zone A" style="fillColor=none;strokeColor=#147EBA;dashed=1;verticalAlign=top;fontStyle=0;fontColor=#147EBA;whiteSpace=wrap;html=1;container=1;collapsible=0;" vertex="1" parent="1">
+                  <mxGeometry x="194.8" y="2012.0" width="243.4" height="708.6" as="geometry" />
+            </mxCell>
+            <mxCell id="13" value="Subnet Egress Transit A" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="249.4" y="2102.6" width="134.2" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="14" value="Subnet Egress Public A" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="254.3" y="2495.5" width="129.3" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="15" value="Zone B" style="fillColor=none;strokeColor=#147EBA;dashed=1;verticalAlign=top;fontStyle=0;fontColor=#147EBA;whiteSpace=wrap;html=1;container=1;collapsible=0;" vertex="1" parent="1">
+                  <mxGeometry x="530.9" y="2012.0" width="243.4" height="708.6" as="geometry" />
+            </mxCell>
+            <mxCell id="16" value="Subnet Egress Transit B" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="585.5" y="2102.6" width="134.2" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="17" value="Subnet Egress Public B" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="585.5" y="2495.5" width="129.3" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="18" value="Audit Group" style="fillColor=none;strokeColor=#5A6C86;dashed=1;verticalAlign=top;fontStyle=0;fontColor=#5A6C86;whiteSpace=wrap;html=1;container=1;collapsible=0;" vertex="1" parent="1">
+                  <mxGeometry x="947.2" y="1560.8" width="381.9" height="231.8" as="geometry" />
+            </mxCell>
+            <mxCell id="19" value="Account Workload A" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#e7157b;dashed=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=5;fontStyle=1;fontSize=14;container=1;collapsible=0;fontColor=#2D3436;" vertex="1" parent="1">
+                  <mxGeometry x="265.2" y="229.3" width="324.1" height="445.6" as="geometry" />
+            </mxCell>
+            <mxCell id="20" value="VPC Workload A (10.162.0.0/16)" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;strokeColor=#8C4FFF;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#AAB7B8;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="319.7" y="339.5" width="215.0" height="280.8" as="geometry" />
+            </mxCell>
+            <mxCell id="21" value="Subnet Transit A" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="408.1" y="422.5" width="99.3" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="22" value="Account Workload B" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#e7157b;dashed=0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=5;fontStyle=1;fontSize=14;container=1;collapsible=0;fontColor=#2D3436;" vertex="1" parent="1">
+                  <mxGeometry x="709.3" y="229.3" width="324.1" height="445.6" as="geometry" />
+            </mxCell>
+            <mxCell id="23" value="VPC Workload B (10.163.0.0/16)" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc2;strokeColor=#8C4FFF;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#AAB7B8;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="763.9" y="339.5" width="215.0" height="280.8" as="geometry" />
+            </mxCell>
+            <mxCell id="24" value="Subnet Transit B" style="sketch=0;outlineConnect=0;gradientColor=none;html=1;whiteSpace=wrap;fontSize=12;fontStyle=0;shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_security_group;strokeColor=#7AA116;fillColor=none;verticalAlign=top;align=left;spacingLeft=30;fontColor=#248814;dashed=0;container=1;collapsible=0;recursiveResize=0;pointerEvents=0;" vertex="1" parent="1">
+                  <mxGeometry x="791.2" y="422.5" width="99.3" height="170.6" as="geometry" />
+            </mxCell>
+            <mxCell id="25" value="TGW inspection A" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.transit_gateway_attachment;" vertex="1" parent="6">
+                  <mxGeometry x="71.2" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="26" value="Firewall&#10;endpoint A" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#DD344C;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.network_firewall;" vertex="1" parent="7">
+                  <mxGeometry x="10.7" y="70.2" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="27" value="TGW inspection B" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.transit_gateway_attachment;" vertex="1" parent="9">
+                  <mxGeometry x="10.7" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="28" value="Firewall&#10;endpoint B" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#DD344C;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.network_firewall;" vertex="1" parent="10">
+                  <mxGeometry x="10.7" y="70.2" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="29" value="TGW egress A" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.transit_gateway_attachment;" vertex="1" parent="13">
+                  <mxGeometry x="45.6" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="30" value="NAT Gateway Egress" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.nat_gateway;" vertex="1" parent="14">
+                  <mxGeometry x="40.7" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="31" value="TGW egress B" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.transit_gateway_attachment;" vertex="1" parent="16">
+                  <mxGeometry x="10.7" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="32" value="NAT Gateway Egress" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.nat_gateway;" vertex="1" parent="17">
+                  <mxGeometry x="10.7" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="33" value="Internet Gateway&#10;Egress" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.internet_gateway;" vertex="1" parent="11">
+                  <mxGeometry x="278.0" y="1021.6" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="34" value="Route53 Resolver&#10;Endpoint Inbound" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.route_53_resolver;" vertex="1" parent="11">
+                  <mxGeometry x="710.2" y="235.9" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="35" value="Route53 Resolver&#10;Endpoint Outbound" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.route_53_resolver;" vertex="1" parent="11">
+                  <mxGeometry x="938.2" y="235.9" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="36" value="S3 Bucket&#10;Flow Logs" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#7AA116;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;" vertex="1" parent="18">
+                  <mxGeometry x="37.9" y="88.5" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="37" value="Firewall logs" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#E7157B;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.cloudwatch_logs;" vertex="1" parent="18">
+                  <mxGeometry x="266.0" y="98.5" width="78.0" height="58.0" as="geometry" />
+            </mxCell>
+            <mxCell id="38" value="Transit Gateway" style="sketch=0;points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;fillColor=#8C4FFF;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.transit_gateway;" vertex="1" parent="3">
+                  <mxGeometry x="358.2" y="113.1" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="39" value="TGW attachment A" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.transit_gateway_attachment;" vertex="1" parent="21">
+                  <mxGeometry x="10.7" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="40" value="TGW attachment B" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#8C4FFF;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.transit_gateway_attachment;" vertex="1" parent="24">
+                  <mxGeometry x="10.7" y="62.4" width="78.0" height="78.0" as="geometry" />
+            </mxCell>
+            <mxCell id="41" value="Internet" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.internet;" vertex="1" parent="1">
+                  <mxGeometry x="445.5" y="3346.6" width="78.0" height="48.0" as="geometry" />
+            </mxCell>
+            <mxCell id="42" value="AWS Network Landing Zone with Inspection" style="text;html=1;align=center;verticalAlign=middle;resizable=0;points=[];autosize=1;strokeColor=none;fillColor=none;fontSize=28;fontStyle=1;fontColor=#2D3436;" vertex="1" parent="1">
+                  <mxGeometry x="186.9" y="-17.3" width="1097.5" height="76.2" as="geometry" />
+            </mxCell>
+            <mxCell id="44" value="Machine generated using TerraVision v0.56.4 &amp;nbsp;|&amp;nbsp; Timestamp: 2026-11-29 10:52:56.451617 &amp;nbsp;|&amp;nbsp; Source: docs/cloudforge/diagrams/cloudforge-aws-network-landing-zone.tvg.json" style="text;html=1;align=center;verticalAlign=top;resizable=0;points=[];autosize=1;strokeColor=none;fillColor=none;fontSize=16;fontColor=#999999;" vertex="1" parent="1">
+                  <mxGeometry x="435.6" y="63.9" width="600" height="30" as="geometry" />
+            </mxCell>
+            <mxCell id="45" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="25" target="26">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="46" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="27" target="28">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="47" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="29" target="30">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="48" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="31" target="32">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="49" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="30" target="33">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="50" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="32" target="33">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="51" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="26" target="29">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="52" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="38" target="25">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="53" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="28" target="31">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="54" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="38" target="27">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="55" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="39" target="38">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="56" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="40" target="38">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+            <mxCell id="57" value="" style="html=1;edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;strokeColor=#7B8894;endArrow=classic;endFill=1;" edge="1" parent="1" source="33" target="41">
+                  <mxGeometry relative="1" as="geometry" />
+            </mxCell>
+      </root>
+</mxGraphModel>
+  </diagram>
+</mxfile>

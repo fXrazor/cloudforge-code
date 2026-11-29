@@ -120,6 +120,8 @@ textarea.input { height: auto; min-height: 64px; padding: 6px 8px; resize: verti
 .seg button[aria-pressed="true"] { background: var(--select); color: var(--fg-strong); }
 .filters-btn { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.level-chips { align-items: center; }
+.level-chips > .note { margin-right: 4px; }
 .chip { height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--editor); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .chip .n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--fg-strong); }
@@ -332,3 +334,5 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1p
 
 .toast { position: fixed; z-index: 30; bottom: 24px; right: 24px; max-width: min(420px, calc(100vw - 32px)); background: var(--raised); border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: var(--shadow); padding: 10px 12px; display: flex; gap: 10px; align-items: flex-start; }
 .toast .ic.ok { color: var(--ok); } .toast .ic.info { color: var(--info); } .toast .ic.warn { color: var(--warn); } .toast .ic.err { color: var(--err); }
+
+.dg .stack-count { fill: var(--fg-strong); paint-order: stroke; stroke: var(--editor); stroke-width: 3px; font-size: 19px; font-weight: 700; }

@@ -1,0 +1,76 @@
+{
+  "tv_aws_users.clients": [
+    "aws_alb.https~1",
+    "aws_alb.https~2"
+  ],
+  "aws_vpc.workload": [
+    "tv_aws_az.a",
+    "tv_aws_az.b",
+    "aws_internet_gateway.edge"
+  ],
+  "tv_aws_az.a": [
+    "aws_subnet.public_a",
+    "aws_subnet.app_a",
+    "aws_subnet.data_a"
+  ],
+  "tv_aws_az.b": [
+    "aws_subnet.public_b",
+    "aws_subnet.app_b",
+    "aws_subnet.data_b"
+  ],
+  "aws_subnet.public_a": [
+    "aws_alb.https~1",
+    "aws_nat_gateway.egress_a"
+  ],
+  "aws_subnet.public_b": [
+    "aws_alb.https~2",
+    "aws_nat_gateway.egress_b"
+  ],
+  "aws_subnet.app_a": [
+    "aws_instance.autoscaled_app~1"
+  ],
+  "aws_subnet.app_b": [
+    "aws_instance.autoscaled_app~2"
+  ],
+  "aws_subnet.data_a": [
+    "aws_rds_postgres.primary"
+  ],
+  "aws_subnet.data_b": [
+    "aws_rds_postgres.standby"
+  ],
+  "aws_alb.https~1": [
+    "aws_instance.autoscaled_app~1",
+    "aws_instance.autoscaled_app~2",
+    "aws_s3_bucket.access_logs"
+  ],
+  "aws_alb.https~2": [
+    "aws_instance.autoscaled_app~1",
+    "aws_instance.autoscaled_app~2",
+    "aws_s3_bucket.access_logs"
+  ],
+  "aws_instance.autoscaled_app~1": [
+    "aws_rds_postgres.primary",
+    "aws_nat_gateway.egress_a"
+  ],
+  "aws_instance.autoscaled_app~2": [
+    "aws_rds_postgres.primary",
+    "aws_nat_gateway.egress_b"
+  ],
+  "aws_rds_postgres.primary": [
+    "aws_rds_postgres.standby"
+  ],
+  "aws_nat_gateway.egress_a": [
+    "aws_internet_gateway.edge"
+  ],
+  "aws_nat_gateway.egress_b": [
+    "aws_internet_gateway.edge"
+  ],
+  "aws_group.operations": [
+    "aws_s3_bucket.access_logs",
+    "aws_cloudwatch_metric_alarm.workload",
+    "aws_sns_topic.alarm_topic"
+  ],
+  "aws_cloudwatch_metric_alarm.workload": [
+    "aws_sns_topic.alarm_topic"
+  ]
+}

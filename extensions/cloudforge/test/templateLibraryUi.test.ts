@@ -163,6 +163,26 @@ test('references are limited to known addresses and ignore attributes and var/lo
 	assert.deepEqual(referencedAddresses('x = data.aws_caller_identity.current.id\ny = module.tags.value', known), ['data.aws_caller_identity.current', 'module.tags']);
 });
 
+test('governance preview preserves nested units and breaks cyclic layout parents', () => {
+	const root = 'aws_organizations_organizational_unit.workloads';
+	const child = 'aws_organizations_organizational_unit.production';
+	const policy = 'aws_organizations_policy_attachment.production';
+	const terraform = [{ fileName: 'governance.tf', contents: `
+resource "aws_organizations_organizational_unit" "workloads" {}
+resource "aws_organizations_organizational_unit" "production" {}
+resource "aws_organizations_policy_attachment" "production" {}` }];
+	const resources = { [child]: { visualParent: root }, [policy]: { visualParent: child } };
+	const diagram = buildTemplateDiagram(terraform, undefined, { resources });
+	assert.equal(diagram.nodes.find(node => node.id === child)?.parent, root);
+	assert.equal(diagram.nodes.find(node => node.id === policy)?.parent, child);
+	assert.ok(diagram.nodes.find(node => node.id === child)?.container);
+
+	const cyclic = buildTemplateDiagram(terraform, undefined, {
+		resources: { ...resources, [root]: { visualParent: child } },
+	});
+	assert.equal(cyclic.nodes.filter(node => !node.parent).length, 1);
+});
+
 test('the preview nests resources in the containers they reference and draws other references as arrows', () => {
 	const icons = (type: string) => type === 'azurerm_virtual_network' ? { icon: 'catalog-icons/azure/azure-virtual-networks.svg', label: 'Virtual network' } : undefined;
 	const dg = buildTemplateDiagram(HUB_SPOKE, icons, undefined, 'azure');
@@ -344,9 +364,11 @@ function summary(id: string, source: TemplateSummary['source'], extra: Partial<T
 test('Templates view sections: featured built-ins, My Library and downloads', () => {
 	const list = [
 		summary('a.one', 'builtin'), summary('a.two', 'builtin', { lifecycle: 'deprecated' }), summary('a.three', 'local'),
-		summary('a.four', 'remote'), ...['a.b1', 'a.b2', 'a.b3', 'a.b4', 'a.b5', 'a.b6'].map(id => summary(id, 'builtin')),
+		summary('a.four', 'remote'), ...['a.b1', 'a.b2'].map(id => summary(id, 'builtin')),
+		...['a.i1', 'a.i2', 'a.i3'].map(id => summary(id, 'builtin', { difficulty: 'intermediate' })),
+		...['a.a1', 'a.a2', 'a.a3'].map(id => summary(id, 'builtin', { difficulty: 'advanced' })),
 	];
-	assert.deepEqual(sectionTemplates(list, 'featured').map(t => t.id), ['a.one', 'a.b1', 'a.b2', 'a.b3', 'a.b4', 'a.b5']);
+	assert.deepEqual(sectionTemplates(list, 'featured').map(t => t.id), ['a.one', 'a.b1', 'a.i1', 'a.i2', 'a.a1', 'a.a2']);
 	assert.deepEqual(sectionTemplates(list, 'mine').map(t => t.id), ['a.three']);
 	assert.deepEqual(sectionTemplates(list, 'downloaded').map(t => t.id), ['a.four']);
 	assert.equal(templateDescription(summary('a.x', 'builtin', { providers: ['aws', 'gcp'], resourceCount: 9 })), 'AWS + Google Cloud · 9');

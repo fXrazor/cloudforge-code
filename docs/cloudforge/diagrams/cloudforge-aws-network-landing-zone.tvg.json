@@ -1,0 +1,122 @@
+{
+  "aws_account.network": [
+    "aws_ec2_transit_gateway.platform",
+    "aws_vpc.inspection",
+    "aws_vpc.egress",
+    "aws_group.audit"
+  ],
+  "aws_account.workload_a": [
+    "aws_vpc.workload_a"
+  ],
+  "aws_account.workload_b": [
+    "aws_vpc.workload_b"
+  ],
+  "aws_vpc.workload_a": [
+    "aws_subnet.transit_a",
+    "aws_subnet.workload_a"
+  ],
+  "aws_vpc.workload_b": [
+    "aws_subnet.transit_b",
+    "aws_subnet.workload_b"
+  ],
+  "aws_subnet.transit_a": [
+    "aws_ec2_transit_gateway_vpc_attachment.workload_a"
+  ],
+  "aws_subnet.transit_b": [
+    "aws_ec2_transit_gateway_vpc_attachment.workload_b"
+  ],
+  "aws_subnet.workload_a": [],
+  "aws_subnet.workload_b": [],
+  "aws_ec2_transit_gateway_vpc_attachment.workload_a": [
+    "aws_ec2_transit_gateway.platform"
+  ],
+  "aws_ec2_transit_gateway_vpc_attachment.workload_b": [
+    "aws_ec2_transit_gateway.platform"
+  ],
+  "aws_ec2_transit_gateway.platform": [
+    "aws_ec2_transit_gateway_vpc_attachment.inspection~1",
+    "aws_ec2_transit_gateway_vpc_attachment.inspection~2"
+  ],
+  "aws_vpc.inspection": [
+    "tv_aws_az.inspection_a",
+    "tv_aws_az.inspection_b"
+  ],
+  "tv_aws_az.inspection_a": [
+    "aws_subnet.inspection_transit_a",
+    "aws_subnet.firewall_a"
+  ],
+  "tv_aws_az.inspection_b": [
+    "aws_subnet.inspection_transit_b",
+    "aws_subnet.firewall_b"
+  ],
+  "aws_subnet.inspection_transit_a": [
+    "aws_ec2_transit_gateway_vpc_attachment.inspection~1"
+  ],
+  "aws_subnet.inspection_transit_b": [
+    "aws_ec2_transit_gateway_vpc_attachment.inspection~2"
+  ],
+  "aws_subnet.firewall_a": [
+    "aws_networkfirewall_firewall.inspection~1"
+  ],
+  "aws_subnet.firewall_b": [
+    "aws_networkfirewall_firewall.inspection~2"
+  ],
+  "aws_ec2_transit_gateway_vpc_attachment.inspection~1": [
+    "aws_networkfirewall_firewall.inspection~1"
+  ],
+  "aws_ec2_transit_gateway_vpc_attachment.inspection~2": [
+    "aws_networkfirewall_firewall.inspection~2"
+  ],
+  "aws_networkfirewall_firewall.inspection~1": [
+    "aws_ec2_transit_gateway_vpc_attachment.egress~1"
+  ],
+  "aws_networkfirewall_firewall.inspection~2": [
+    "aws_ec2_transit_gateway_vpc_attachment.egress~2"
+  ],
+  "aws_vpc.egress": [
+    "tv_aws_az.egress_a",
+    "tv_aws_az.egress_b",
+    "aws_internet_gateway.egress",
+    "aws_route53_resolver_endpoint.inbound",
+    "aws_route53_resolver_endpoint.outbound"
+  ],
+  "tv_aws_az.egress_a": [
+    "aws_subnet.egress_transit_a",
+    "aws_subnet.egress_public_a"
+  ],
+  "tv_aws_az.egress_b": [
+    "aws_subnet.egress_transit_b",
+    "aws_subnet.egress_public_b"
+  ],
+  "aws_subnet.egress_transit_a": [
+    "aws_ec2_transit_gateway_vpc_attachment.egress~1"
+  ],
+  "aws_subnet.egress_transit_b": [
+    "aws_ec2_transit_gateway_vpc_attachment.egress~2"
+  ],
+  "aws_subnet.egress_public_a": [
+    "aws_nat_gateway.egress~1"
+  ],
+  "aws_subnet.egress_public_b": [
+    "aws_nat_gateway.egress~2"
+  ],
+  "aws_ec2_transit_gateway_vpc_attachment.egress~1": [
+    "aws_nat_gateway.egress~1"
+  ],
+  "aws_ec2_transit_gateway_vpc_attachment.egress~2": [
+    "aws_nat_gateway.egress~2"
+  ],
+  "aws_nat_gateway.egress~1": [
+    "aws_internet_gateway.egress"
+  ],
+  "aws_nat_gateway.egress~2": [
+    "aws_internet_gateway.egress"
+  ],
+  "aws_internet_gateway.egress": [
+    "tv_aws_internet.internet"
+  ],
+  "aws_group.audit": [
+    "aws_s3_bucket.flow_logs",
+    "aws_cloudwatch_log_group.network_firewall"
+  ]
+}

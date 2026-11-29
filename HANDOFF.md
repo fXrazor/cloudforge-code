@@ -1,5 +1,33 @@
 # CloudForge Code OSS handoff
 
+## Advanced Template Library completion — Codex, 29 November 2026
+
+Codex is the integration owner. Work was done in the desktop **main** at **Z:/CloudForge-Code**, starting from **17b139d787d**, and service **main** at **Z:/CloudForge**, starting from **e93888c**. The paired service revision is **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1. The service owns the A2–A10 packages and exact 30-entry registry. The desktop owns the governance and transit preview containers, their regression test, the [catalogue research and verification](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md), and the TerraVision A6 reference.
+
+All 30 Terraform roots passed format and disposable filesystem-mirror validation. The service package tests checked the three ten-entry shelves, layout coverage, safety findings and the 2 MiB archive budget. The 130 Rust library tests, MCP integration, 176 extension tests and extension type check passed. Graphify indexed the committed service source. Chromium rendered all ten Advanced cards and full details from package sources using a mock Workbench host.
+
+A framed protocol-1 smoke against the new service binary verified the 30-entry inventory, all Advanced detail payloads, topology API continuity, and A5’s hidden subscription inputs. Copying A8 into two scratch architectures succeeded. Reusing the first name returned **ALREADY_EXISTS** with matching file hashes and no Terraform initialization artifacts.
+
+For release verification, package this desktop revision with the pinned service revision, then open Template Library in the installed Workbench and repeat keyboard, filter, details and scratch import checks. The available staged desktop payloads predate the library. Deployed platform checks and recovery drills require separately approved cloud scopes.
+
+## Intermediate Template Library completion — Codex, 29 November 2026
+
+The desktop **main** in **Z:/CloudForge-Code** started at **b69ab91494e**. The paired service **main** in **Z:/CloudForge** started at **8b27824**. Codex is the integration owner. This desktop slice owns [the research and checklist](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md) and the AWS TerraVision diagram under **docs/cloudforge/diagrams**.
+
+The service now embeds all ten Basic and all ten Intermediate templates and A1. I1, I4, I7 and I9 passed mirror-only Terraform validation alongside the existing packages. I4 and I7 replace the corresponding experimental catalogue entries. The topology API still serves those scaffolds. Chromium using the checked-in HCL and layout with a mock Workbench host confirmed all ten graded Intermediate cards, provider filters and the full diagrams and prerequisites for each new package. Desktop implementation files did not change.
+
+Next build A2–A10 on **main**, revisit the four experimental catalogue entries as their replacements become available, and run the full Advanced and installed Workbench checklist.
+
+## Graded Template Library checkpoint — Codex, 29 November 2026
+
+Codex integration owner. Worked directly in the desktop and service main checkouts at Dale's request. Desktop start was **6eb0c23b132**, service start **3449687**. The desktop owns the existing gallery, webview details and preview. The paired Rust revision owns catalogue packages, levels, static checking and provider metadata.
+
+- Added Basic / Intermediate / Advanced labels, a keyboard-operable level filter, learning shelves, two featured entries per available level, detail evidence and authored cost notes. Card diagrams stack and cap leaves per container for large sources. Details retain the full diagram.
+- Authored the ten Basic templates, I2, I3, I5, I6, I8, I10 and A1 in the service repo. A1 was brought forward to verify the Advanced preview against a real package. The research, checklist, scope tradeoffs, declared resource counts and TerraVision example are in [Template levels and catalogue](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md).
+- Verified the extension Node suite (175 tests), extension type checking with **allowImportingTsExtensions**, and a short Chromium smoke using the real authored HCL and a mock Workbench host. The smoke checked the level and provider filters, keyboard focus, details, full A1 diagram and 420 px layout. Full installed Workbench verification and the A2–A10 preview sweep remain open.
+
+Next build I1, I2, I4, I5 and I7–I9, then A2–A10 against the approved catalogue. Recheck authoring, package scanning and mirror validation after each package. Keep the paired revisions together for packaging.
+
 ## NEXT AGENT: Codex — Template levels and graded built-ins — handed off by Claude, 29 November 2026
 
 Dale (29 Nov): continue, but first research reference architectures (Brainboard, Microsoft Learn, the three clouds' Well-Architected frameworks and solution architects). Basic, Intermediate and Advanced must be **significantly** different in design complexity, usage and level. Dale wants **Codex** to take over from here and to **use skills** while doing it.

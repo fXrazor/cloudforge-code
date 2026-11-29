@@ -1,5 +1,7 @@
 # Template levels and the built-in catalogue
 
+See [reference review and verification](#7-reference-review-and-verification) for the current implementation status and acceptance checks.
+
 Claude, 29 November 2026. Dale asked for research into reference architectures before the next build, and for Basic, Intermediate and Advanced to be clearly different levels in design complexity, usage and skill. This document is the brief for the next agent (Codex). It is a companion to [CLOUD-FORGE-TEMPLATE-LIBRARY-SPECIFICATION.md](CLOUD-FORGE-TEMPLATE-LIBRARY-SPECIFICATION.md).
 
 ## 1. What the sources say
@@ -124,3 +126,88 @@ Architectures already created from these are unaffected, because nothing links b
 5. Update `builtin.rs` metadata, the tests (`cargo test -p cloudforge-service templates`, `node --test extensions/cloudforge/test/*.test.ts`), the handoff and the test checklist.
 
 Constraints from the original brief still apply. Do not create a new repo without approval. Never initialise or deploy imported IaC automatically. Never overwrite silently. No undocumented proprietary APIs. No secrets in packages. Keep the Graphify mappings current.
+
+## 7. Reference review and verification
+
+### How the level decision is made
+
+- **Basic** covers one learning objective and one administrative boundary. A regional serverless API or a single Kubernetes namespace can meet this level without declaring a VPC. A public static site publishes only the intended site content. [Google Cloud Well-Architected Framework](https://docs.cloud.google.com/architecture/framework) · [Azure Storage static websites](https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blob-static-website) · [Kubernetes multi-tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/)
+- **Intermediate** covers the operating responsibilities of one workload or workload environment. Separate failure paths, scoped identities, observable health and a recovery story carry more weight than the number of boxes. For managed services, queue isolation and retry handling can provide resilience without customer-managed networks or zones. [AWS Lambda with SQS](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html) · [Azure Well-Architected Framework](https://learn.microsoft.com/en-us/azure/well-architected/) · [Azure VM baseline in a landing zone](https://learn.microsoft.com/en-us/azure/architecture/virtual-machines/baseline-landing-zone)
+- **Advanced** covers shared operations and explicit ownership across workload boundaries. A multi-region reference app earns this level when it demonstrates a reusable shared platform capability such as ingress, observability, regional recovery or organisational controls, with the application as a consumer. A4, A8 and A10 need to identify the platform operator and the workload team and document the failover dependencies and recovery objectives before release. [Azure landing zones](https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/) · [AWS transit gateway connectivity](https://docs.aws.amazon.com/whitepapers/latest/aws-vpc-connectivity-options/aws-transit-gateway.html) · [Google Cloud landing-zone network design](https://cloud.google.com/architecture/landing-zones/decide-network-design)
+
+Azure's framework has five pillars. AWS and Google Cloud include sustainability as a sixth pillar. Document the applicable pillars and the decisions that serve them in each package. Capture operational assumptions such as quota, regional capability, expected recovery behaviour and the services that continue billing while idle. [Microsoft Azure Well-Architected Framework](https://learn.microsoft.com/en-us/azure/well-architected/) · [AWS Well-Architected Framework](https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html) · [Google Cloud Well-Architected Framework](https://docs.cloud.google.com/architecture/framework)
+
+The service counts managed Terraform **declarations**. It does not expand **count**, **for_each**, or modules. A switchable block appears in the diagram and contributes to the count even when it is off by default. Network, firewall, policy, logging and DNS measures describe declarations. Deployment evidence comes from separately run checks for the selected inputs and environment. The level rule is advisory and keeps the manifest shape compatible.
+
+### Static security and compliance review
+
+| Scope | Check during authoring | Evidence needed after an authorised deployment |
+| --- | --- | --- |
+| Azure B1 and B2 | Check subnet NSG associations and private addressing. B1 retains Azure's default intra-VNet rule. B2 uses a caller-supplied SSH public key and Bastion Developer. | Confirm effective NSG rules, connectivity through Bastion and the approved OS patching route. |
+| Azure B3 | Require TLS 1.2 for the account. Disable public access on ordinary blob containers. The static web endpoint intentionally serves public content. Front Door Standard adds a public HTTPS edge when enabled. | Confirm the classification of files in the web container, HTTPS behaviour, and billing with the edge enabled. |
+| Azure Intermediate | Review managed identities, subnet delegation, private endpoint DNS, WAF and diagnostic categories for each target. Record failure domains and deployment prerequisites in the README. | Check effective private resolution and public access settings, monitor ingestion, review runtime identity roles, and rehearse service recovery. |
+| Azure Advanced | Review platform and workload role boundaries, actual route next hops, policy scope, logging destinations, regional availability and cost switches. | Scope an Azure Quick Review assessment using Reader permissions, record applicable policy findings, verify forced egress, and check Key Vault key, certificate and secret expiry where applicable. |
+
+A source review can establish the declared safeguards. Azure Quick Review and Key Vault expiry audits require a deployed scope and authorised access, and were outside this authoring pass. [Microsoft cloud security benchmark](https://learn.microsoft.com/en-us/azure/security/benchmarks/mcsb-overview) · [Azure Quick Review](https://azure.github.io/azqr/docs/) · [Azure Bastion SKU comparison](https://learn.microsoft.com/en-us/azure/bastion/bastion-sku-comparison)
+
+### Source locations and verification checklist
+
+| Check | Expected result |
+| --- | --- |
+| Package authoring | The Rust repository owns **service/templates/builtin**. Each graded package provides a README, layout, grouped parameter schema, HCL and the shared MIT licence. Rust derives the manifest file hashes, versions and resource counts at package time. |
+| Offline validation | Run Terraform format, initialise a disposable copy with **-backend=false** and a CLI configuration with only a filesystem mirror, then run Terraform validate. Keep the mirrored binaries, state and lock files outside the catalogue. |
+| Rust service | Run **cargo test -p cloudforge-service templates** in the service workspace. Verify package integrity, scanner findings, level warnings, details payload and the catalogue byte budget. |
+| Desktop | Run the CloudForge extension Node tests. Open the library in Workbench and exercise keyboard focus, level and provider filtering, the level shelves, and the cost and prerequisites shown in template details. |
+| Advanced previews | For each A1–A10 compare the card with the full details diagram. Confirm container counts, collapsed repeat types, arrows between groups and preservation of full source addresses in details. |
+| Import | Confirm two independently named architectures can be created from a template and that duplicate names fail without writes. Import stays a file operation. The user initiates Get Ready separately. |
+| Publishing | Release paired desktop and service revisions together. Verify the full 30-entry inventory (10 per level) and the under-2-MiB limit before packaging. |
+
+[Terraform validate](https://developer.hashicorp.com/terraform/cli/commands/validate) · [Terraform filesystem mirrors](https://developer.hashicorp.com/terraform/cli/config/config-file#provider-installation) · [AzureRM provider registry](https://registry.terraform.io/providers/hashicorp/azurerm/latest)
+
+### Earlier implementation checkpoint
+
+All ten Basic templates (B1–B10), Intermediate I2, I3, I5, I6, I8 and I10, and Advanced A1 are implemented in the Rust service catalogue. Six earlier entries remain as experimental templates during the replacement. The wide catalogue target remains 30 graded templates.
+
+A1 served as the first large fixture for the card preview and details comparison. It shares logging, private DNS, policy and optional platform services across two explicitly named spokes. Firewall, Bastion Standard, the VPN gateway and DDoS protection require opt-in. The package still needs live validation of the selected regional options, policy assignments and routes.
+
+The [private VM diagram](diagrams/cloudforge-private-linux-vm.dot.png) is a TerraVision reference for B2. It shows the operator reaching the private VM through Bastion Developer. The [editable diagram](diagrams/cloudforge-private-linux-vm.drawio) and [source graph](diagrams/cloudforge-private-linux-vm.tvg.json) are in this repository.
+
+Terraform 1.15.8 validated all 17 roots with the mirror as the sole provider source. The signed Windows provider archives selected were AzureRM 5.15.0, AWS 6.74.0, Google 6.50.0, Kubernetes 2.38.0 and Archive 2.8.1. The AWS Lambda templates declare the Archive 2.x provider range for inline source bundling. Validation used a disposable mirror seeded with signed archives and did not touch the user's CloudForge mirror. No cloud deployment or installed Workbench run was performed.
+
+Catalogue work remaining at that checkpoint was I1, I4, I7, I9 and A2–A10. Follow the offline authoring checklist on each item, complete the all-Advanced preview sweep, then remove the superseded experimental entries and verify the full 30-entry count.
+
+### Intermediate completion checkpoint
+
+The service embeds all ten Basic and all ten Intermediate templates, plus Advanced A1. The new packages are I1 Azure Zone-Redundant Web Application, I4 AWS Three-Tier Web Application, I7 Google Cloud Regional Web Application, and I9 Google Cloud Run with Private PostgreSQL. I4 and I7 replace the earlier AWS three-tier VPC and Google Cloud regional load balancer catalogue entries. Their older scaffolds remain accessible through the topology API. Four experimental entries remain outside the 21 graded packages.
+
+- **I1 Azure** uses WAF v2, three-zone private compute, delegated-subnet PostgreSQL with Entra-only authentication, private Key Vault and Azure Monitor diagnostics. The gateway uses a versionless secret URI for an existing PFX certificate. The source review checked v2 management ports, the gateway identity and PostgreSQL network delegation. Certificate access, effective routes and failover still need live validation. [Application Gateway network configuration](https://learn.microsoft.com/en-us/azure/application-gateway/configuration-infrastructure) · [Key Vault certificates](https://learn.microsoft.com/en-us/azure/application-gateway/key-vault-certs) · [PostgreSQL private access](https://learn.microsoft.com/en-us/azure/postgresql/network/concepts-networking-private)
+- **I4 AWS** uses two zones, HTTPS ALB, private Auto Scaling, per-zone NAT, Multi-AZ RDS, and account-scoped S3 log delivery. RDS manages the administrator credential in Secrets Manager. The app owner grants a separate database role for real workload code. [ALB access logging](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/enable-access-logging.html) · [RDS administrator credentials](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html)
+- **I7 Google Cloud** uses a dedicated proxy subnet, regional HTTPS load balancer, autoscaled private VMs, Cloud NAT and regional private Cloud SQL. The operator supplies an existing regional certificate. The Secret Manager container starts empty. [Regional external load balancer](https://docs.cloud.google.com/load-balancing/docs/https/setting-up-reg-ext-https-lb) · [Cloud SQL private IP](https://docs.cloud.google.com/sql/docs/postgres/private-ip)
+- **I9 Google Cloud** uses global HTTPS and Cloud Armor, a serverless NEG, Direct VPC egress and regional private Cloud SQL. The runtime can consume a Secret Manager version after the operator provisions the database login. Permitted internal callers can reach the default Cloud Run URL. Cloud Armor applies to load-balanced traffic. [Global serverless load balancer](https://docs.cloud.google.com/load-balancing/docs/https/setup-global-ext-https-serverless) · [Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc) · [Cloud Run ingress](https://docs.cloud.google.com/run/docs/securing/ingress)
+
+The [AWS three-tier reference diagram](diagrams/cloudforge-aws-three-tier-web-app.dot.png) shows the two zones, public load balancer, private workloads, per-zone NAT, PostgreSQL primary and standby, and operations services. The database arrows show network paths available to application code. The included sample page exercises ingress and health. [Editable diagram](diagrams/cloudforge-aws-three-tier-web-app.drawio) · [TerraVision graph](diagrams/cloudforge-aws-three-tier-web-app.tvg.json)
+
+All 21 roots passed mirror-only Terraform validation. The 130 Rust library tests and the MCP integration test passed. Chromium verified the ten Intermediate cards and all four new details diagrams using package source and a mock host. A2–A10, deployed Azure checks and installed Workbench verification remain open.
+
+### Advanced completion checkpoint
+
+The service embeds exactly 30 graded packages, ten per level. A2 and A6 replace earlier catalogue versions. Azure Secure Workload Spoke and Azure Edge Perimeter have been removed from the built-in list. The topology API continues to serve its own scaffolds.
+
+| Template | Declared resources | Reference design and operator check |
+| --- | ---: | --- |
+| A1 Azure Hub & Spoke | 52 | Check isolated spokes, Azure Firewall routing and shared DNS after the optional services are enabled. [Azure hub-spoke architecture](https://learn.microsoft.com/en-us/azure/architecture/networking/architecture/hub-spoke) |
+| A2 Azure AKS Baseline | 72 | Bind an approved Key Vault certificate, register a private application backend and test AKS image pulls through the hub firewall. [Azure AKS baseline](https://learn.microsoft.com/en-us/azure/architecture/reference-architectures/containers/aks/baseline-aks) |
+| A3 Azure Virtual WAN | 45 | Verify propagated routes and effective next hops in both hubs when enabling firewall routing intent or branch VPN. [Virtual WAN routing policies](https://learn.microsoft.com/en-us/azure/virtual-wan/how-to-routing-policies) |
+| A4 Azure Multi-Region Web | 61 | Approve Front Door private links to both origins. Verify health-based traffic failover and rehearse Azure SQL writer failover independently. [Azure multi-region App Service](https://learn.microsoft.com/en-us/azure/architecture/web-apps/guides/multi-region-app-service/multi-region-app-service#active-passive-architecture) |
+| A5 Azure Management Groups | 45 | Review target scopes and exemptions in a test hierarchy before enforcement, Defender or subscription placement. Supply subscription IDs outside the wizard. [Azure landing zone organisation](https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-area/management-group-and-subscription-organization) |
+| A6 AWS Network Landing Zone | 74 | Check both directions of the inspected path in each zone, independent workload routing and central DNS forwarding. [AWS Transit Gateway](https://docs.aws.amazon.com/whitepapers/latest/aws-vpc-connectivity-options/aws-transit-gateway.html) |
+| A7 AWS Multi-Account Baseline | 42 | Pilot SCPs in a test OU. Verify CloudTrail delivery and review the delegated security services by region before enabling them. [AWS SCP management](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html) · [CloudTrail organisation trails](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/creating-trail-organization.html) |
+| A8 AWS Multi-Region Active–Passive | 89 | Rehearse Aurora writer promotion, Route 53 health-based failover and one-way S3 replication as separate recovery steps. Terraform 1.11 or later keeps the bootstrap database password out of saved state. [Aurora Global Database](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html) · [S3 replication](https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html) |
+| A9 Google Cloud Shared VPC | 44 | Verify subnet IAM in both service projects, PSC DNS, folder log delivery, and optional BGP and organisation constraints. [Google Cloud landing zone network design](https://docs.cloud.google.com/architecture/landing-zones/decide-network-design) · [PSC for Google APIs](https://docs.cloud.google.com/vpc/docs/configure-private-service-connect-apis) |
+| A10 Google Cloud Multi-Region Web | 56 | Test traffic away from a failed MIG region and separately rehearse Cloud SQL replica promotion and application reconnection. Publish only designated public assets to the CDN bucket. [Global external load balancing](https://docs.cloud.google.com/load-balancing/docs/https/setup-global-ext-https-compute) · [Cloud SQL cross-region replicas](https://docs.cloud.google.com/sql/docs/postgres/replication/cross-region-replicas) |
+
+The [AWS network landing zone diagram](diagrams/cloudforge-aws-network-landing-zone.dot.png) shows A6 with the optional inspection path enabled. It traces the hop from each workload VPC through Transit Gateway, the firewall endpoint and central NAT to the internet. [Editable diagram](diagrams/cloudforge-aws-network-landing-zone.drawio) · [TerraVision graph](diagrams/cloudforge-aws-network-landing-zone.tvg.json) · [Annotations](diagrams/cloudforge-aws-network-landing-zone.yml)
+
+All 30 roots passed Terraform 1.15.8 format and validation against a disposable filesystem mirror. The Rust tests verified the exact inventory, complete Advanced layout entries, package safety and the 2 MiB catalogue limit. The 130 Rust library tests, MCP integration and 176 extension tests passed. Chromium exercised all ten Advanced cards with the authored HCL and layout, including provider filters, collapsed stacks, container boundaries and cross-container arrows. The details diagrams retained every source address represented in the diagram, including 94 nodes in A8. The browser used a mock Workbench host. Installed Workbench and post-deployment checks remain release gates.
+
+The protocol-1 service binary listed all 30 entries and returned ten usable Advanced details payloads with no package findings. It copied A8 into two independently named scratch architectures, rejected a duplicate name, preserved the existing files byte for byte, and created no initialization artifacts. A5’s subscription ID fields are supplied through Terraform inputs outside the wizard.
