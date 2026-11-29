@@ -11,6 +11,8 @@ export interface TopbarHostProps {
 	readonly status?: 'complete' | 'partial';
 	readonly notice?: HostNotice | null;
 	readonly isDirty: boolean;
+	/** Project files (versions, providers...) Save would add; shows Save even without canvas edits. */
+	readonly missingProjectFiles?: number;
 	readonly validating: boolean;
 	readonly saving: boolean;
 	readonly focusMode?: boolean;
@@ -49,7 +51,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
   <div className="shell-actions">
    {host?.isHosted && <button aria-label="Refresh from workspace" title="Refresh from workspace" onClick={host.onRefresh}><RefreshCw size={15} /></button>}
    {host?.isHosted && <button aria-label="Validate architecture" title={host.sourceRevision ? 'Validate architecture with CloudForge service' : 'Open an architecture in CloudForge Project to validate'} disabled={host.validating || !host.sourceRevision} onClick={host.onValidate}><ShieldCheck size={15} /></button>}
-   {host?.isHosted && host.sourceRevision && host.isDirty && <button className="shell-save-button" aria-label="Preview and save Terraform draft" title="Preview and save Terraform draft" disabled={host.saving} onClick={host.onSaveDraft}><Save size={14} /><span>{host.saving ? 'Previewing…' : 'Save'}</span></button>}
+   {host?.isHosted && host.sourceRevision && (host.isDirty || !!host.missingProjectFiles) && <button className="shell-save-button" aria-label="Preview and save Terraform draft" title={host.isDirty ? 'Preview and save Terraform draft' : 'Add the missing project files (versions, providers, variables, outputs)'} disabled={host.saving} onClick={host.onSaveDraft}><Save size={14} /><span>{host.saving ? 'Previewing…' : 'Save'}</span></button>}
    {host?.isHosted && host.onToggleFocusMode && <button className={host.focusMode ? 'shell-focus-button is-active' : 'shell-focus-button'} aria-label={host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'} title={host.focusMode ? 'Exit Canvas Focus Mode (Ctrl+Alt+F)' : 'Focus Canvas — full-screen workspace (Ctrl+Alt+F)'} aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? <><Minimize2 size={14} /><span>Exit Focus</span></> : <Maximize2 size={15} />}</button>}
    <button aria-label="Undo" disabled={!revisions} onClick={onUndo}><Undo2 /></button>
    <button aria-label="Redo" disabled={!canRedo} onClick={onRedo}><Redo2 /></button>
@@ -74,7 +76,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
   <details className="shell-compact-menu" onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary aria-label="Workspace actions"><Menu size={18}/></summary><div onClick={event => { const menu = event.currentTarget.parentElement as HTMLDetailsElement; menu.open = false; menu.querySelector('summary')?.focus(); }}>
    {host?.isHosted && <button onClick={host.onRefresh}>Refresh from workspace</button>}
    {host?.isHosted && <button disabled={host.validating || !host.sourceRevision} onClick={host.onValidate}>Validate architecture</button>}
-   {host?.isHosted && host.sourceRevision && host.isDirty && <button disabled={host.saving} onClick={host.onSaveDraft}>Preview and save Terraform draft</button>}
+   {host?.isHosted && host.sourceRevision && (host.isDirty || !!host.missingProjectFiles) && <button disabled={host.saving} onClick={host.onSaveDraft}>Preview and save Terraform draft</button>}
    {host?.isHosted && host.onToggleFocusMode && <button aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'}</button>}
    <button disabled={!revisions} onClick={onUndo}>Undo</button><button disabled={!canRedo} onClick={onRedo}>Redo</button>
    <button aria-expanded={libraryOpen} onClick={onToggleLibrary}>{libraryOpen?'Hide':'Show'} resource library</button><button aria-expanded={inspectorOpen} onClick={onToggleInspector}>{inspectorOpen?'Hide':'Show'} resource inspector</button><button onClick={onIssues}>Local checks · {errors} errors · {warnings} warnings</button>

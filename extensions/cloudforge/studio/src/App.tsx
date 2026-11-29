@@ -47,6 +47,7 @@ import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refresh
 import { projectResourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
+import { missingProjectFiles, newResourceFile, parseScaffoldInventory, type ScaffoldInventory } from './projectFiles.ts';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
 
@@ -132,6 +133,9 @@ export function Studio() {
 	const keyboardSaveRef = useRef<() => void>(() => undefined);
 	const reportedDirtyRef = useRef(false);
 	const [saveAllFiles, setSaveAllFiles] = useState<readonly string[]>([]);
+	// What the root module declares besides resources; unknown until the files are read for this revision.
+	const [scaffoldInventory, setScaffoldInventory] = useState<ScaffoldInventory | undefined>(undefined);
+	const [addProjectFiles, setAddProjectFiles] = useState(true);
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
@@ -206,6 +210,7 @@ export function Studio() {
 			switch (incoming.type) {
 				case 'graph': {
 					sourceValuesRef.current = undefined;
+					setScaffoldInventory(undefined);
 					setSourceValues(undefined);
 					setModuleInspections({});
 					clearFormAttributes();
@@ -330,6 +335,7 @@ export function Studio() {
 					const last = lastFileValuesRef.current;
 					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined);
 					lastFileValuesRef.current = { architectureId: graph.architectureId, values: parsed };
+					setScaffoldInventory(parseScaffoldInventory((incoming.values as { scaffold?: unknown } | null)?.scaffold));
 					sourceValuesRef.current = parsed;
 					setSourceValues(parsed.resources);
 					if (hydrated !== base) {
@@ -713,28 +719,43 @@ export function Studio() {
 		});
 	}, [hostBridge, savePreview, saveContents]);
 
-	const requestSaveAll = useCallback(() => {
+	const projectFileAdditions = useMemo(() => hostSnapshot ? missingProjectFiles(architecture, scaffoldInventory) : [], [architecture, scaffoldInventory, hostSnapshot]);
+
+	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles) => {
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
 		setSaveAllFiles(payloads.map(payload => payload.fileName));
 		setSaveAllPreview(null);
 		setSaveAllError(null);
-		if (!payloads.length) {
+		const files = payloads.map(payload => ({
+			fileName: payload.fileName,
+			contents: payload.contents,
+			...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
+			...(payload.renames.length ? { renames: payload.renames } : {}),
+			...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
+		}));
+		// Missing project files join the same guarded batch. Rust appends their blocks to a file that
+		// already exists and keeps everything in it.
+		for (const addition of includeProjectFiles ? projectFileAdditions : []) {
+			const index = files.findIndex(file => file.fileName.toLowerCase() === addition.fileName.toLowerCase());
+			if (index >= 0) {
+				files[index] = { ...files[index], contents: files[index].contents.trimEnd() + '\n\n' + addition.contents };
+			} else {
+				files.push({ fileName: addition.fileName, contents: addition.contents });
+			}
+		}
+		if (!files.length) {
 			setSaving(false);
 			setSaveAllError({ code: 'NO_CHANGES', message: 'The canvas has no unsaved changes to Terraform files.' });
 			return;
 		}
 		setSaving(true);
-		hostBridge.post({
-			type: 'requestSaveAllPreview',
-			files: payloads.map(payload => ({
-				fileName: payload.fileName,
-				contents: payload.contents,
-				...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
-				...(payload.renames.length ? { renames: payload.renames } : {}),
-				...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
-			})),
-		});
-	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
+		hostBridge.post({ type: 'requestSaveAllPreview', files: files.slice(0, 16) });
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline, addProjectFiles, projectFileAdditions]);
+
+	const toggleProjectFiles = useCallback((include: boolean) => {
+		setAddProjectFiles(include);
+		requestSaveAll(include);
+	}, [requestSaveAll]);
 
 	/** Topbar Save: one changed file opens the single-file save, several open save-all. */
 	const openSave = useCallback(() => {
@@ -742,17 +763,17 @@ export function Studio() {
 			return;
 		}
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
-		if (payloads.length > 1) {
+		if (payloads.length > 1 || projectFileAdditions.length) {
 			setSaveAllOpen(true);
 			requestSaveAll();
 			return;
 		}
 		openDraftSave(payloads[0]?.fileName);
-	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave]);
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave, projectFileAdditions]);
 
 	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
 	keyboardSaveRef.current = () => {
-		if (!changedFilePayloads(architecture, hostSnapshot, hostBaseline).length) {
+		if (!changedFilePayloads(architecture, hostSnapshot, hostBaseline).length && !projectFileAdditions.length) {
 			setMessage('Nothing to save: the Terraform files already match the canvas.');
 			return;
 		}
@@ -922,7 +943,7 @@ export function Studio() {
 		};
 		const resource:Resource = {
 			id, kind, provider, name: 'new-' + kind + '-' + (resourceCount + 1),
-			...(hostSnapshot ? { sourceFile: defaultTargetTfFile(architecture, selectedId || undefined) } : {}),
+			...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind, provider }) } : {}),
 			region: providerRegions[provider][0], settings: { ...definition.defaults },
 			blocks: [],
 			positions: { visual: placed, technical: placed }
@@ -940,7 +961,7 @@ export function Studio() {
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
   const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]));
-  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4), ...(hostSnapshot ? { sourceFile: defaultTargetTfFile(architecture, selectedId || undefined) } : {}), region:providerRegions[provider][0], settings, blocks:[], positions:{visual:placed,technical:placed} };
+  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:providerRegions[provider][0], settings, blocks:[], positions:{visual:placed,technical:placed} };
   const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
  },[flow,architecture]);
@@ -1016,6 +1037,7 @@ export function Studio() {
 					status: hostSnapshot?.status,
 					notice: hostNotice,
 					isDirty: hostBaseline ? history.present !== hostBaseline : history.past.length > 0,
+					missingProjectFiles: projectFileAdditions.length,
 					validating,
 					saving,
 					focusMode,
@@ -1104,7 +1126,7 @@ export function Studio() {
 			</div>
 			{message&&<div className="studio-action-status" role="status">{message}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
 			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} hostDiagnostics={hostFindings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
-			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={requestSaveAll} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
+			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={() => requestSaveAll()} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectResourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}
 		</div>
