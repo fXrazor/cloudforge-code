@@ -163,6 +163,26 @@ test('references are limited to known addresses and ignore attributes and var/lo
 	assert.deepEqual(referencedAddresses('x = data.aws_caller_identity.current.id\ny = module.tags.value', known), ['data.aws_caller_identity.current', 'module.tags']);
 });
 
+test('governance preview preserves nested units and breaks cyclic layout parents', () => {
+	const root = 'aws_organizations_organizational_unit.workloads';
+	const child = 'aws_organizations_organizational_unit.production';
+	const policy = 'aws_organizations_policy_attachment.production';
+	const terraform = [{ fileName: 'governance.tf', contents: `
+resource "aws_organizations_organizational_unit" "workloads" {}
+resource "aws_organizations_organizational_unit" "production" {}
+resource "aws_organizations_policy_attachment" "production" {}` }];
+	const resources = { [child]: { visualParent: root }, [policy]: { visualParent: child } };
+	const diagram = buildTemplateDiagram(terraform, undefined, { resources });
+	assert.equal(diagram.nodes.find(node => node.id === child)?.parent, root);
+	assert.equal(diagram.nodes.find(node => node.id === policy)?.parent, child);
+	assert.ok(diagram.nodes.find(node => node.id === child)?.container);
+
+	const cyclic = buildTemplateDiagram(terraform, undefined, {
+		resources: { ...resources, [root]: { visualParent: child } },
+	});
+	assert.equal(cyclic.nodes.filter(node => !node.parent).length, 1);
+});
+
 test('the preview nests resources in the containers they reference and draws other references as arrows', () => {
 	const icons = (type: string) => type === 'azurerm_virtual_network' ? { icon: 'catalog-icons/azure/azure-virtual-networks.svg', label: 'Virtual network' } : undefined;
 	const dg = buildTemplateDiagram(HUB_SPOKE, icons, undefined, 'azure');

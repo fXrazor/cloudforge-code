@@ -51,13 +51,19 @@ export interface TemplateVariable {
 	readonly file: string;
 }
 
-/** How deep a container type nests. A container only goes inside a shallower one. */
+/** Inferred containment prefers shallower containers. Layouts can express deeper hierarchies. */
 const CONTAINER_DEPTH: Readonly<Record<string, number>> = {
 	azurerm_resource_group: 1,
+	azurerm_management_group: 1,
+	azurerm_virtual_wan: 1,
+	azurerm_virtual_hub: 2,
 	azurerm_virtual_network: 2,
 	azurerm_subnet: 3,
+	aws_organizations_organizational_unit: 1,
+	aws_ec2_transit_gateway: 1,
 	aws_vpc: 2,
 	aws_subnet: 3,
+	google_compute_shared_vpc_host_project: 1,
 	google_compute_network: 2,
 	google_compute_subnetwork: 3,
 	kubernetes_namespace: 1,
@@ -67,6 +73,8 @@ const CONTAINER_DEPTH: Readonly<Record<string, number>> = {
 /** Short labels, as the canvas and mock-up show them. Others fall back to the catalogue label. */
 const SHORT_LABEL: Readonly<Record<string, string>> = {
 	resource_group: 'Resource group', virtual_network: 'VNet', subnet: 'Subnet', virtual_network_peering: 'VNet peering',
+	management_group: 'Management group', organizations_organizational_unit: 'Organisational unit',
+	virtual_wan: 'Virtual WAN', virtual_hub: 'Virtual hub', compute_shared_vpc_host_project: 'Shared VPC host',
 	network_security_group: 'NSG', subnet_network_security_group_association: 'NSG link', route_table: 'Route table',
 	subnet_route_table_association: 'Route table link', public_ip: 'Public IP', kubernetes_cluster: 'AKS cluster',
 	network_interface: 'Network interface', linux_virtual_machine: 'Linux VM', windows_virtual_machine: 'Windows VM',
@@ -296,6 +304,9 @@ export function buildTemplateDiagram(
 					}
 				}
 			}
+		}
+		if (parent && (visiting.has(parent) || ancestors(parent).includes(address))) {
+			parent = undefined;
 		}
 		visiting.delete(address);
 		parents.set(address, parent);

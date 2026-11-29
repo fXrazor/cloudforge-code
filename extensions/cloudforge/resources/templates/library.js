@@ -161,7 +161,7 @@
 	function groupKind(e) {
 		if (e.cloud) { return 'cloud'; }
 		const type = e.node.type;
-		if (/resource_group$/.test(type)) { return 'rg'; }
+		if (/(resource_group|management_group|organizational_unit|shared_vpc_host_project)$/.test(type)) { return 'rg'; }
 		if (/namespace/.test(type)) { return 'ns'; }
 		if (/subnet(work)?$/.test(type)) { return 'subnet'; }
 		return 'net';
@@ -295,7 +295,7 @@
 		const { root, D, boxes, groups, nodes } = layoutDiagram(dg, mode);
 		const M = card ? 12 : 28, W = Math.max(root.w, 40) + M * 2, H = Math.max(root.h, 40) + M * 2, id = 'ah' + (++dgSeq);
 		const provider = dg.providers.length === 1 ? dg.providers[0] : 'other';
-		let s = '<svg class="dg' + (card ? ' thumb' : '') + ' p-' + esc(provider) + '" viewBox="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" data-vb="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + esc('Architecture of ' + t.name + ': ' + plural(fullCount, 'resource', 'resources')) + '">' +
+		let s = '<svg class="dg' + (card ? ' thumb' : '') + ' p-' + esc(provider) + '" viewBox="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" data-vb="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + esc('Architecture of ' + t.name + ' with ' + plural(fullCount, 'diagram node', 'diagram nodes')) + '">' +
 			'<defs><marker id="' + id + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="' + (card ? 3.6 : 5) + '" markerHeight="' + (card ? 3.6 : 5) + '" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" class="ah"/></marker></defs>';
 		groups.forEach(gr => {
 			const kind = groupKind(gr), style = GSTYLE[kind], name = groupName(gr), detail = groupDetail(gr);
