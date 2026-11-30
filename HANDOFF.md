@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Studio icons and Cloud Accounts are on the live stage — Grok, 30 November 2026
+
+Dale asked to build the unmerged Studio work and replace the live app. The packaged desktop commit is **c0410c48f1a15fecb468f57596cca97470782bec** on **fXrazor/yellowtail**. That commit merges vscode#15 (`origin/claude/project-thread-7z870h` at **64fa10cce80**) onto the splash removal **0542d4d688e**. This handoff note is a later commit and is not inside the executable. Nothing was pushed. vscode#16 and CloudForge#5 were not included.
+
+The paired service is local **main** **c28c479c0f35585b20d9436882e0584b2c397185** (CloudForge#4 at **ee6e624**, plus a catalogue list test that asks for the official source on one page). Protocol stays 1. The release executable is 9,278,464 bytes, SHA-256 **22931c9537c789825e6711ddc09bfa44365b78028cf1a626eb38391f30a3caf3**. It is not Authenticode signed.
+
+Run **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. The installer is **Z:/CFStage/CloudForgeSetup-x64.exe**, 332,565,631 bytes, SHA-256 **ef9ed333a60a595ab0da6fca0456e9fbc9a24b5d3a2f16ba2c60e4604b4b7bd4**. The same payload is in **Z:/CFStage/stage-c0410c48-c28c479** (3,423 files). **Z:/CFStage/stage-7ce5d9c-f23581f** is still there. Startup keeps the plain background and the lower-left loading dialog. The packaged `workbench.js` does not mention `cloudforge-splash-light`.
+
+Checks on this merge: `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/*.test.ts` was 199 pass, 0 fail. Studio `node --test` was 298 pass, 0 fail. Service `cargo test --locked --offline` exited 0: 147 library tests and the integration suites, 0 fail. One library test had failed first because the default page is 50 and imported packages share that list. It now requests the official source with limit 200. Trivy was not run. No Workbench click-through. No template has been applied to a real cloud account.
+
+The template wizard and add-to-current behaviour from main stayed in `library.js`. The 30 imported packages remain in this PC's local library. They are not inside the service executable.
+
 ## Stage folder restored, splash artwork removed — Grok, 30 November 2026
 
 The cleanup had moved the build onto **Z:/CFStage/VSCode-win32-x64** and deleted **Z:/CFStage/stage-7ce5d9c-f23581f** and **Z:/CFStage/templates-2d668e6**. Those two paths are restored. The stage app is a copy of the live payload, 3,416 files. The installer beside it is the same **CloudForgeSetup-x64.exe**, 332,456,355 bytes. `python tools/cftemplate.py build` wrote 30 packages and `index.json` back into **Z:/CFStage/templates-2d668e6**.
