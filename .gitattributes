@@ -9,3 +9,6 @@ ThirdPartyNotices.txt eol=crlf
 *.sh eol=lf
 *.rtf -text
 **/*.json linguist-language=jsonc
+
+# Vendored icon library: keep the SVGs byte for byte (some licences forbid changes).
+extensions/cloudforge/studio/assets/icon-library/thesvg/*.svg -text

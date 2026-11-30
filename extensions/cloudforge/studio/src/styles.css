@@ -878,6 +878,21 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .graphic-icon-grid button { display: grid; place-items: center; min-height: 44px; padding: 6px; background: var(--input); }
 .graphic-icon-grid button[aria-pressed="true"] { border-color: var(--accent-ink); background: var(--selection); }
 .graphic-icon-grid img { width: 28px; height: 28px; object-fit: contain; }
+.graphic-source-mark { width: 20px; height: 20px; object-fit: contain; }
+/* Icons & Logos library (theSVG): sidebar section and Replace icon picker. */
+.icon-library-browser { display: grid; gap: 10px; min-width: 0; }
+.icon-library-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.icon-library-chip { display: inline-flex; gap: 6px; align-items: center; padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--input); font-size: 12px; }
+.icon-library-chip[aria-pressed="true"] { border-color: var(--accent-ink); background: var(--selection); }
+.icon-library-category { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.icon-library-category select { min-width: 0; flex: 1; }
+.icon-library .icon-library-grid { max-height: none; overflow: visible; }
+.icon-library-grid button { cursor: grab; }
+.board-item.icon:not(.is-selected) .drawing-placeholder { visibility: hidden; }
+.board-item.icon { position: relative; border: 0; padding: 0; background: transparent; }
+.board-item.icon > .board-icon-graphic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.board-item.icon > .drawing-content,
+.board-item.icon > .drawing-text-readonly { position: absolute; inset: calc(100% + 8px) -60px auto; text-align: center; align-items: center; overflow: visible; }
 .field-impact { display: flex; align-items: flex-start; gap: 8px; padding: 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 5px; font-size: 11px; line-height: 1.5; }
 .field-impact > svg { flex: none; color: var(--warning, var(--warn)); margin-top: 1px; }
 .field-impact strong { font-size: 11px; font-weight: 600; }

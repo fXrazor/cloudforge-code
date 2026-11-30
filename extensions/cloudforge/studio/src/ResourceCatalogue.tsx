@@ -1,4 +1,6 @@
 import { ShapeLibrary } from './ShapeLibrary.tsx';
+import { IconLibrary } from './IconLibrary.tsx';
+import { libraryIconPath } from './iconLibrary.ts';
 import type { ShapeId } from './shapes.ts';
 import { Fragment, memo, useEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -9,7 +11,7 @@ import type { LiveSchemaMap } from './liveSchema.ts';
 import { loadCatalogue, groupServices, technologySections, serviceOnlyEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
-import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, MapPin } from 'lucide-react';
+import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, MapPin, Images } from 'lucide-react';
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
@@ -18,7 +20,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
  search: string; onSearch: (value: string) => void; onImportModule: () => void; visible: boolean; onClose: () => void;
- onDesignAdd: (kind: BoardItem['kind'],caption?:string, shape?:ShapeId) => void; resizeHandle: ReactNode;
+ onDesignAdd: (kind: BoardItem['kind'],caption?:string, shape?:ShapeId, icon?: string) => void; resizeHandle: ReactNode;
  onAddCatalogue: (entry: CatalogueEntry, provider: Provider) => void;
  onTemplate: (kind: 'network' | 'platform' | 'workflow') => void;
  /** Opens the Template Library, where templates live (hosted only). */
@@ -27,6 +29,8 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  liveSchemas?: LiveSchemaMap;
 }) {
  const shapesButton = useRef<HTMLButtonElement>(null);
+ const iconsButton = useRef<HTMLButtonElement>(null);
+ const [iconsOpen, setIconsOpen] = useState(false);
  const [provider, setProvider] = useState<Provider>('azure');
  const [localTab, setLocalTab] = useState<'resources' | 'templates'>('resources');
  const tab = controlledTab ?? localTab;
@@ -83,6 +87,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   </button></div>;
  }
  const moduleCount = architecture.resources.filter(resource => resource.kind === 'module').length;
+ if (iconsOpen && !shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<IconLibrary onBack={() => { setIconsOpen(false); requestAnimationFrame(() => iconsButton.current?.focus()); }} onAdd={icon => onDesignAdd('icon', icon.title, undefined, libraryIconPath(icon.slug))} /></aside>; }
  if (shapesOpen) { return <aside id="resource-library" className="resource-sidebar" hidden={!visible}>{resizeHandle}<ShapeLibrary onWorkflow={()=>onTemplate('workflow')} onBack={() => { onShapesBack(); requestAnimationFrame(() => shapesButton.current?.focus()); }} onAdd={(shape,label) => onDesignAdd('shape',label,shape)} /></aside>; }
  return <Tabs.Root asChild value={tab} onValueChange={setTab}><aside id="resource-library" className="resource-sidebar" hidden={!visible}>
   {resizeHandle}
@@ -100,7 +105,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
      {favourites.some(value=>value.startsWith(prefix)) && section('fav',<><Star size={14}/>Favourites</>,<div className="resource-grid">{entries.filter(entry=>favourites.includes(prefix+entry.type)).map(tile)}</div>)}
      {recent.some(value=>value.startsWith(prefix)) && section('recent',<><History size={14}/>Recently used</>,<div className="resource-grid">{recent.filter(value=>value.startsWith(prefix)).map(value=>entries.find(entry=>value === prefix+entry.type)).filter((entry):entry is CatalogueEntry=>!!entry).map(tile)}</div>)}
      {section('modules',<><Package size={14}/>Modules</>,<div className="lib-modules"><span className="faint">{moduleCount ? moduleCount+' module references in this architecture' : 'Registry, Git or local module references'}</span><button onClick={onImportModule}><Package size={12}/>Import</button></div>)}
-     {section('design',<><Shapes size={14}/>Design</>,<div className="resource-grid">{([{kind:'frame',name:'Group box',Icon:Square},{kind:'text',name:'Text',Icon:Type},{kind:'shape',name:'Shapes',Icon:Shapes},{kind:'note',name:'Sticky note',Icon:StickyNote}] as const).map(({kind,name,Icon})=><div className="resource-tile" key={kind}><button className="tile-pick" ref={kind === 'shape' ? shapesButton : undefined} onClick={()=>kind === 'shape' ? onShapesOpen() : onDesignAdd(kind)}><Icon size={26}/><span className="t-name">{name}</span></button></div>)}</div>)}
+     {section('design',<><Shapes size={14}/>Design</>,<div className="resource-grid">{([{kind:'frame',name:'Group box',Icon:Square},{kind:'text',name:'Text',Icon:Type},{kind:'shape',name:'Shapes',Icon:Shapes},{kind:'icon',name:'Icons & logos',Icon:Images},{kind:'note',name:'Sticky note',Icon:StickyNote}] as const).map(({kind,name,Icon})=><div className="resource-tile" key={kind}><button className="tile-pick" ref={kind === 'shape' ? shapesButton : kind === 'icon' ? iconsButton : undefined} title={kind === 'icon' ? 'Brand logos, cloud and Kubernetes icons (theSVG library)' : undefined} onClick={()=>kind === 'shape' ? onShapesOpen() : kind === 'icon' ? setIconsOpen(true) : onDesignAdd(kind)}><Icon size={26}/><span className="t-name">{name}</span></button></div>)}</div>)}
      {section('containers',<><Square size={14}/>Containers</>,<div className="res-list">
       <button className="res-pick" onClick={()=>onDesignAdd('frame','Subscription')} title="Visual subscription grouping"><img src={'./assets/'+frameScopeIcons.subscription} alt=""/><span className="res-text"><span className="res-name">Subscription</span><span className="res-type">Visual grouping · provider wiring pending</span></span></button>
       <button className="res-pick" onClick={()=>onDesignAdd('frame','Region')}><MapPin size={24}/><span className="res-text"><span className="res-name">Region</span><span className="res-type">Group regions and resources visually</span></span></button>

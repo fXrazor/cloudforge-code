@@ -78,7 +78,7 @@ export function drawingTextBox(item: Pick<BoardItem, 'kind' | 'shape' | 'width' 
 export function drawingTargetFontSize(item: Pick<BoardItem, 'kind' | 'fontSize' | 'text' | 'width' | 'height'>): number {
 	if (item.fontSize !== undefined) { return item.fontSize; }
 	if (item.kind === 'text') { return 20; }
-	if (item.kind === 'frame') { return 12; }
+	if (item.kind === 'frame' || item.kind === 'icon') { return 12; }
 	if (item.kind === 'note') {
 		if (!item.text.trim()) { return 16; }
 		const { height } = drawingTextBox(item);

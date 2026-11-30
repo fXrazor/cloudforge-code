@@ -8,6 +8,9 @@ import type { Action, BoardItem } from './model.ts';
 import type { TextAppearance } from './canvasOperations.ts';
 import { shapeDefinitions, shapeTextColor, type ShapeId } from './shapes.ts';
 import { inkDefaults } from './ink.ts';
+import { ContextPopover } from './ContextPopover.tsx';
+import { IconLibraryBrowser } from './IconLibrary.tsx';
+import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 
 const noteSizePresets = [
 	{ label: 'S', title: 'Small sticky note (160×110)', width: 160, height: 110 },
@@ -31,7 +34,7 @@ export function ElementAppearance({ item, ids, dispatch }: { item: BoardItem; id
 	const style = (patch: Partial<TextAppearance>) => dispatch({ type:'canvas',command:{kind:'style',ids,patch} });
 	const single = ids.length === 1;
 	const dimensions = single && (['width', 'height'] as const).map(dimension => {
-		const minimum = item.kind === 'ink' ? 16 : dimension === 'width' ? 140 : 80;
+		const minimum = item.kind === 'ink' ? 16 : item.kind === 'icon' ? 24 : dimension === 'width' ? 140 : 80;
 		return <label key={dimension}>{dimension === 'width' ? 'Width' : 'Height'}<input aria-label={'Element ' + dimension} type="number" min={minimum} max={4000} value={Math.round(item[dimension])} onChange={event => {
 			const value = Number(event.target.value);
 			if (Number.isFinite(value) && value >= minimum && value <= 4000) { dispatch({ type: 'updateItem', id: item.id, patch: { [dimension]: value } }); }
@@ -42,6 +45,20 @@ export function ElementAppearance({ item, ids, dispatch }: { item: BoardItem; id
 		if (Number.isFinite(value)) { dispatch({ type: 'canvas', command: { kind: 'rotate', ids, angle: value } }); }
 	}}/></label>;
 	const resizeHelp = single && !!item.rotation && <p className="appearance-wide field-help">Use Width and Height to resize this rotated drawing, or set Rotation to 0° to use canvas handles.</p>;
+	if (item.kind === 'icon') {
+		const opacity = <label>Opacity<select aria-label="Element opacity" value={item.opacity??1} onChange={event=>style({opacity:Number(event.target.value)})}>{[1,.75,.5,.25].map(value=><option key={value} value={value}>{value*100}%</option>)}</select></label>;
+		return <div className="element-appearance-grid">
+			{single && <label className="appearance-wide">Caption<input aria-label="Icon caption" value={item.text} placeholder="No caption" onChange={event=>dispatch({type:'updateItem',id:item.id,patch:{text:event.target.value}})}/></label>}
+			{single && <div className="appearance-wide resource-icon-control"><ContextPopover label="Replace icon" icon={isLibraryIconPath(item.icon) ? <img className="graphic-picker-trigger" src={'./assets/' + item.icon} alt=""/> : undefined} description="Choose another icon or logo from the bundled library.">
+				<div className="graphic-catalogue"><IconLibraryBrowser autoFocus selected={item.icon} onPick={icon => dispatch({ type: 'updateItem', id: item.id, patch: { icon: libraryIconPath(icon.slug) } })}/></div>
+			</ContextPopover></div>}
+			<label>Caption size<select aria-label="Element font size" value={item.fontSize ?? 12} onChange={event => style({ fontSize: Number(event.target.value) })}>{[10,12,14,16,18,20,24,32].map(size=><option key={size} value={size}>{size}</option>)}</select></label>
+			<label>Caption colour<input aria-label="Element text colour" type="color" value={item.textColor ?? '#203049'} onChange={event=>style({textColor:event.target.value})}/></label>
+			<div className="appearance-wide appearance-toggle-row" role="group" aria-label="Text style"><button aria-label="Bold element text" aria-pressed={!!item.bold} onClick={()=>style({bold:!item.bold})}><Bold size={16}/></button><button aria-label="Italic element text" aria-pressed={!!item.italic} onClick={()=>style({italic:!item.italic})}><Italic size={16}/></button></div>
+			{opacity}{rotation}{dimensions}{resizeHelp}
+			{!single && <p className="appearance-wide field-help">Applies to all selected drawings. Controls show the first drawing’s values.</p>}
+		</div>;
+	}
 	if (item.kind === 'ink') {
 		return <div className="element-appearance-grid">
 			<label>Pen colour<input aria-label="Pen colour" type="color" value={item.strokeColor ?? inkDefaults.strokeColor} onChange={event=>style({strokeColor:event.target.value})}/></label>

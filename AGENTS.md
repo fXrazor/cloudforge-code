@@ -35,6 +35,10 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 - Update `HANDOFF.md` with the branch/worktree, source revision, files changed, checks, remaining gaps, and exact next action. Product releases also record the Rust commit, protocol version, extension inventory, and installer checksum.
 
 
+## Icons and logos
+
+CloudForge bundles the theSVG icon and logo library (about 6,300 brand logos, AWS/Azure/Google Cloud architecture icons and the official Kubernetes resource icons) in `extensions/cloudforge/studio/assets/icon-library/`. Before drawing, downloading or inventing an icon, search `index.json` there. The [cloudforge-icons skill](.agents/skills/cloudforge-icons/SKILL.md) explains the paths, search, licence rules and how to update it.
+
 ## CloudForge canvas-first design rule
 
 Continuously challenge persistent UI across every CloudForge workflow. A header, toolbar, panel, notification area or navigation section must directly support the current task. Otherwise make it contextual, collapsible, auto-hidden or removable. Prioritise canvas space and workflow efficiency over feature visibility. Keep essential actions keyboard discoverable and preserve focus when surfaces close.

@@ -7,6 +7,7 @@ import { connectionEnds } from './designConnections.ts';
 import type { Architecture, BoardItem } from './model.ts';
 import { sceneOrder } from './canvasOperations.ts';
 import { frameScopeIcon } from './frameScope.ts';
+import { isLibraryIconPath } from './iconLibrary.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { resourceDefinition } from './fixture.ts';
 import { isResourceContainer, resourceDimensions } from './resourceHierarchy.ts';
@@ -17,6 +18,12 @@ const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&':
 /** Portable SVG text with explicit line positions; no HTML foreignObject dependency. */
 function drawingMarkup(item: BoardItem, scopeIcon?: string): string {
 	const { x, y } = item.positions.visual;
+	if (item.kind === 'icon') {
+		// `scopeIcon` carries the library icon's data URL for icon drawings.
+		const fontSize = item.fontSize ?? 12;
+		const caption = item.text ? `<text x="${item.width / 2}" y="${item.height + fontSize + 6}" text-anchor="middle" fill="${escape(item.textColor ?? '#203049')}" font-size="${fontSize}" font-weight="${item.bold ? 700 : 400}" font-style="${item.italic ? 'italic' : 'normal'}">${escape(item.text)}</text>` : '';
+		return `<g data-element="${escape(item.id)}" aria-label="${escape(item.text || 'Icon')}" transform="translate(${x},${y})${item.rotation ? ` rotate(${item.rotation} ${item.width / 2} ${item.height / 2})` : ''}" opacity="${item.opacity ?? 1}">${scopeIcon ? `<image href="${scopeIcon}" width="${item.width}" height="${item.height}" preserveAspectRatio="xMidYMid meet"/>` : ''}${caption}</g>`;
+	}
 	if (item.kind === 'ink') {
 		// Path data is built by ink.ts; only path commands and numbers are allowed through.
 		const path = /^[MLQl0-9 .\-]*$/.test(item.path ?? '') ? item.path ?? '' : '';
@@ -66,8 +73,9 @@ export async function presentationSvg(architecture: Architecture): Promise<strin
  const width = Math.max(400, ...points.map(point => point.x + point.width)) - x + 40;
  const height = Math.max(300, ...points.map(point => point.y + point.height)) - y + 40;
  const icons = await Promise.all(architecture.resources.map(resource => dataUrl('./assets/' + resourceGraphic(resource).icon)));
- const scopeIcons = new Map(await Promise.all([...new Set(architecture.items.map(frameScopeIcon).filter((icon): icon is string => !!icon))].map(async icon => [icon, await dataUrl('./assets/' + icon)] as const)));
- const drawings = new Map(architecture.items.map(item => { const icon = frameScopeIcon(item); return [item.id, drawingMarkup(item, icon ? scopeIcons.get(icon) : undefined)]; }));
+ const itemIcon = (item: BoardItem) => item.kind === 'icon' ? (isLibraryIconPath(item.icon) ? item.icon : undefined) : frameScopeIcon(item);
+ const scopeIcons = new Map(await Promise.all([...new Set(architecture.items.map(itemIcon).filter((icon): icon is string => !!icon))].map(async icon => [icon, await dataUrl('./assets/' + icon)] as const)));
+ const drawings = new Map(architecture.items.map(item => { const icon = itemIcon(item); return [item.id, drawingMarkup(item, icon ? scopeIcons.get(icon) : undefined)]; }));
  const edges = drawn.map((edge, index) => {
   const ends = connectionEnds(architecture, edge, 'visual');
   if (!ends) { return ''; }

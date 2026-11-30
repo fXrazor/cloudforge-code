@@ -138,8 +138,10 @@ export interface BoardItem {
 	verticalAlign?: 'top' | 'middle' | 'bottom';
 	opacity?: number;
 	id: string;
-	kind: 'frame' | 'note' | 'text' | 'shape' | 'ink';
+	kind: 'frame' | 'note' | 'text' | 'shape' | 'ink' | 'icon';
 	shape?: ShapeId;
+	/** `icon` drawings: a bundled Icons & Logos library path (`icon-library/thesvg/<slug>.svg`); the caption is `text`. */
+	icon?: string;
 	/** A frame drawn as a cloud scope, with that scope's official icon (an Azure subscription's gold key). */
 	scope?: 'subscription';
 	/** Clockwise degrees about the element's centre; drawings only (frames and resources stay upright). */
@@ -193,7 +195,7 @@ export type Edit =
 	| { type: 'addItem'; item: BoardItem }
 	/** Drop a connector on empty canvas: create the drawing there and link to it, as one undo step. */
 	| { type: 'addConnectedItem'; source: string; sourcePort?: EndpointPort; item: BoardItem }
-	| { type: 'updateItem'; id: string; patch: Partial<Pick<BoardItem, 'text' | 'width' | 'height' | 'fill' | 'fontSize' | 'bold' | 'shape' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>> }
+	| { type: 'updateItem'; id: string; patch: Partial<Pick<BoardItem, 'text' | 'width' | 'height' | 'fill' | 'fontSize' | 'bold' | 'shape' | 'icon' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>> }
 	| { type: 'moveItem'; id: string; mode: DesignMode; position: Position }
 	| { type: 'resizeItem'; id: string; mode: DesignMode; position: Position; width: number; height: number }
 	| { type: 'deleteItem'; id: string }
