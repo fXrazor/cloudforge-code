@@ -1,5 +1,23 @@
 # CloudForge Code OSS handoff
 
+## Template Library leftovers: My Library, add-to values, CIDR moves, Problems panel — Claude, 30 November 2026
+
+Dale asked for open work nobody else had. Branch **claude/project-thread-7ls60b** in fXrazor/vscode and fXrazor/CloudForge (merge the two PRs together: the desktop calls two new service methods).
+
+**Add to an open architecture** (`src/templates/importPlan.ts`, `resources/templates/library.js`). The Add flow now asks for the template's values first. A value becomes the `default` of the variable the template adds (`setVariableDefault`); a variable the architecture already declares keeps its own value and the review says so. CIDR planning (`planCidrMoves`) works widest first: a template network that moves takes its subnets along by the same offset; a subnet template may sit inside an existing *network* but not on an existing subnet; a template network may not land inside any existing range. Ranges are rewritten whole only (no `10.0.1.0/24` inside `110.0.1.0/24`). Field errors come back to the values step.
+
+**My Library** (`src/templates/authoring.ts`, `src/templates/myLibrary.ts`; Rust `service/src/templates/author.rs`). Save Architecture as Template (Templates view title, Template Library page's My Library shelf, Studio Export menu, Command Palette): name, summary, categories, tags, level, then a modal review of what is left out. The sanitiser removes state backends and `cloud` blocks, literal credentials/ids/profiles in provider blocks, defaults of sensitive and account-id variables, `/subscriptions/<guid>` paths, GUIDs in `*_id` arguments (built-in role ids stay), AWS account numbers in ARNs, and `.tfvars`/`.tf.json` files. Rust `saveLocalTemplate` builds the manifest from the HCL (providers, constraints, counts), writes CHANGELOG.md (a new version prepends to the previous version's), opens the package with every check and refuses one with a literal secret or high-risk content. Versions are stored side by side; the page shows one card per id (highest version). Item actions: Save Open Architecture as New Version (minor/patch/major + changelog line), Edit Template Details (same Terraform, new patch version), Export Template Package (Rust `exportTemplatePackage` returns the stored bytes, so the SHA-256 matches). Ids are `mine.<slug>`. Layout is not saved yet (Studio arranges on open).
+
+**Removed:** the canvas's retired `src/canvas/templateLibrary.ts` (`TEMPLATE_LIBRARY`) and the `useTemplateAsArchitecture` message; nothing sent it.
+
+**Credential check in the Problems panel.** New core command `_cloudforge.sourceFileUris` (workbench contribution) maps finding file names to the active architecture's verified folder for the current revision. `sidePanel.ts` publishes findings (high/warning as warnings, notices as information; title + advice, never a value) and clears them on architecture change or failure. Setting `cloudforge.credentialCheck.problems` (default on). Needs a core rebuild.
+
+**Studio:** an Insert template button (opens the Template Library) and Export › Save as template….
+
+**Checks run here:** extension 210/210 and `tsc` clean; Studio `tsc --noEmit` clean and 306/306; Rust template module 53/53 in a standalone harness on Linux (author tests included), `cargo clippy --target x86_64-pc-windows-gnu --all-targets` clean for the changed files, `cargo fmt`. Core files type-check apart from modules missing in this container (electron). **Not run:** full Rust suite on Windows, core broker test, installed Workbench click-through. Checklist: project files `template-library/my-library/TEST-CHECKLIST.md`.
+
+**Open next:** save canvas layout with a template (needs the Studio viewState by address from the host), "Save selection as template", a Versions tab on the details page, placement of added templates on the canvas, signing key and online fetch.
+
 ## Icons & Logos library (theSVG) and official Kubernetes icons — Claude, 30 November 2026
 
 Dale asked for the [theSVG](https://github.com/GLINCKER/thesvg) library as a new section next to Shapes, in the canvas Replace icon picker (categorised and searchable), available to agents across the project, and for official Kubernetes icons. Branch `claude/project-thread-uzadxs` (vscode only; no Rust change).

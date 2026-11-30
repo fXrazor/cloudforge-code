@@ -150,3 +150,25 @@ test('the credential check is parsed strictly and shown as where to look, never 
 	assert.match(clean, /No secrets, key files or unprotected state found in 4 files, and Git ignores state/);
 	assert.doesNotMatch(buildCloudAccountsHtml(base, 'n', 'c'), /id="credentials"/);
 });
+
+test('credential findings become Problems-panel entries grouped by file, without values', async () => {
+	const { credentialProblems } = await import('../src/sidePanel/model.ts');
+	const problems = credentialProblems({
+		findings: [
+			{ code: 'PROVIDER_CREDENTIAL', severity: 'high', file: 'main.tf', line: 4, subject: 'client_secret' },
+			{ code: 'LOCAL_STATE', severity: 'warning', file: 'terraform.tfstate' },
+			{ code: 'VARIABLE_NOT_SENSITIVE', severity: 'notice', file: 'main.tf', line: 9, subject: 'db_password' },
+		],
+		counts: { high: 1, warning: 1, notice: 1 },
+		checkedFiles: 3,
+		inGit: false,
+		truncated: false,
+	});
+	assert.deepEqual([...problems.keys()], ['main.tf', 'terraform.tfstate']);
+	const main = problems.get('main.tf')!;
+	assert.equal(main[0].line, 3);
+	assert.equal(main[0].severity, 'warning');
+	assert.match(main[0].message, /provider block \(client_secret\)\. Delete it/);
+	assert.equal(main[1].severity, 'information');
+	assert.equal(problems.get('terraform.tfstate')![0].line, 0);
+});

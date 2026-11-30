@@ -77,7 +77,6 @@ import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/lay
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
 import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
-import { findTemplateById } from './canvas/templateLibrary';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
 import { activateLearning } from './learning/learningPanel';
@@ -1621,13 +1620,6 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, message: l10n.t('Could not write the exported file.') };
 			}
 		},
-		async onUseTemplateAsArchitecture(templateId) {
-			const template = findTemplateById(templateId);
-			if (!template) {
-				return;
-			}
-			await projectControllerRef.current?.createArchitectureFromTemplate(template.defaultArchName, template.starterMainTf);
-		},
 		async onRenameArchitecture(_workspaceId, architectureId, name) {
 			const controller = projectControllerRef.current;
 			if (!controller) {
@@ -1674,6 +1666,9 @@ export function activate(context: ExtensionContext): void {
 					return;
 				case 'openTemplateLibrary':
 					await commands.executeCommand('cloudforge.openTemplateLibrary');
+					return;
+				case 'saveAsTemplate':
+					await commands.executeCommand('cloudforge.templates.saveArchitecture');
 					return;
 			}
 		},

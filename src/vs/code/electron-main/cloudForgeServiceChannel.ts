@@ -50,7 +50,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
-	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate'
+	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage'
 ]);
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
@@ -117,6 +117,61 @@ function isTemplateVersion(value: unknown): value is string {
 
 function isFacetList(value: unknown): value is string[] {
 	return Array.isArray(value) && value.length <= 32 && value.every(item => typeof item === 'string' && /^[a-z0-9-]{1,64}$/.test(item));
+}
+
+const templatePackagePath = /^(?:terraform\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}\.(?:tf|tf\.json|tfvars\.example)|docs\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}\.md|layout\.json|parameters\.schema\.json|README\.md|LICENSE)$/;
+const templateKebab = /^[a-z0-9-]{1,64}$/;
+
+function boundedText(value: unknown, max: number, required: boolean): value is string {
+	return typeof value === 'string' && value.length <= max && (!required || value.trim().length > 0);
+}
+
+/** My Library authoring: package paths only, bounded text, and the whole request under one batch. */
+function validateSaveLocalTemplate(value: Record<string, unknown>): Record<string, unknown> | undefined {
+	const keys = ['templateId', 'version', 'name', 'summary', 'description', 'templateType', 'providers', 'categories', 'tags', 'difficulty', 'license', 'changelog', 'previousChangelog', 'files', 'replace'];
+	if (!hasOnlyKeys(value, keys) || !isTemplateId(value.templateId) || !isTemplateVersion(value.version)
+		|| !boundedText(value.name, 120, true) || !boundedText(value.summary, 400, true)
+		|| (value.description !== undefined && !boundedText(value.description, 4000, false))
+		|| (value.templateType !== undefined && !(typeof value.templateType === 'string' && ['component', 'pattern', 'architecture', 'environment'].includes(value.templateType)))
+		|| (value.difficulty !== undefined && !(typeof value.difficulty === 'string' && ['beginner', 'intermediate', 'advanced'].includes(value.difficulty)))
+		|| (value.license !== undefined && !boundedText(value.license, 64, true))
+		|| (value.changelog !== undefined && !boundedText(value.changelog, 2000, false))
+		|| (value.previousChangelog !== undefined && !boundedText(value.previousChangelog, 256 * 1024, false))
+		|| (value.replace !== undefined && typeof value.replace !== 'boolean')) {
+		return undefined;
+	}
+	for (const [key, max] of [['providers', 4], ['categories', 32], ['tags', 32]] as const) {
+		const list = value[key];
+		if (list !== undefined && !(Array.isArray(list) && list.length <= max && list.every(item => typeof item === 'string' && templateKebab.test(item)))) {
+			return undefined;
+		}
+	}
+	if (!Array.isArray(value.categories) || value.categories.length === 0) {
+		return undefined;
+	}
+	const files = value.files;
+	if (!Array.isArray(files) || files.length === 0 || files.length > 40) {
+		return undefined;
+	}
+	let bytes = 0;
+	const seen = new Set<string>();
+	for (const file of files) {
+		if (!isRecord(file) || !hasOnlyKeys(file, ['path', 'contents']) || typeof file.path !== 'string' || !templatePackagePath.test(file.path) || seen.has(file.path) || typeof file.contents !== 'string' || file.contents.length > maxStarterBytes) {
+			return undefined;
+		}
+		seen.add(file.path);
+		bytes += file.contents.length;
+	}
+	if (bytes > maxBatchBytes) {
+		return undefined;
+	}
+	const out: Record<string, unknown> = {};
+	for (const key of keys) {
+		if (value[key] !== undefined) {
+			out[key] = key === 'files' ? files.map(file => ({ path: file.path, contents: file.contents })) : Array.isArray(value[key]) ? [...value[key] as string[]] : value[key];
+		}
+	}
+	return out;
 }
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -1085,12 +1140,15 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(value.acceptHighRisk === undefined ? {} : { acceptHighRisk: value.acceptHighRisk })
 			};
 		}
-		case 'removeCachedTemplate': {
+		case 'removeCachedTemplate':
+		case 'exportTemplatePackage': {
 			if (!hasOnlyKeys(value, ['templateId', 'version']) || !isTemplateId(value.templateId) || !isTemplateVersion(value.version)) {
 				return undefined;
 			}
 			return { templateId: value.templateId, version: value.version };
 		}
+		case 'saveLocalTemplate':
+			return validateSaveLocalTemplate(value);
 		case 'checkTemplateCompatibility': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'templateId', 'version']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) || !isTemplateId(value.templateId)) {
 				return undefined;

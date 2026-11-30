@@ -6,11 +6,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	filterTemplates,
-	findTemplateById,
-	TEMPLATE_LIBRARY
-} from '../src/canvas/templateLibrary.ts';
-import {
 	generateTargetIac,
 	GENERATOR_PROVENANCE
 } from '../src/canvas/generators.ts';
@@ -62,29 +57,6 @@ function sampleMultiCloudGraph(): CanvasGraphSnapshot {
 		diagnostics: [],
 	};
 }
-
-test('Template Library exposes offline multi-cloud templates with search, provider filter, and sort', () => {
-	assert.ok(TEMPLATE_LIBRARY.length >= 6);
-	const providers = new Set(TEMPLATE_LIBRARY.map(t => t.provider));
-	assert.deepEqual([...providers].sort(), ['aws', 'azure', 'gcp', 'kubernetes']);
-
-	for (const tpl of TEMPLATE_LIBRARY) {
-		assert.ok(tpl.starterMainTf.includes('resource "'), `template ${tpl.id} should include Terraform resources`);
-		assert.ok(tpl.thumbnailNodes.length >= 3, `template ${tpl.id} should define thumbnail nodes`);
-		assert.equal(findTemplateById(tpl.id)?.name, tpl.name);
-	}
-
-	const azureOnly = filterTemplates(TEMPLATE_LIBRARY, '', 'azure', 'name');
-	assert.equal(azureOnly.length, 3);
-	assert.ok(azureOnly.every(t => t.provider === 'azure'));
-
-	const byTag = filterTemplates(TEMPLATE_LIBRARY, 'firewall', 'all', 'name');
-	assert.equal(byTag.length, 1);
-	assert.equal(byTag[0].id, 'tpl-gcp-custom-vpc');
-
-	const byResources = filterTemplates(TEMPLATE_LIBRARY, '', 'all', 'resources');
-	assert.ok(byResources[0].resourceCount >= byResources[byResources.length - 1].resourceCount);
-});
 
 test('Multi-target generator produces deterministic Azure Bicep and ARM JSON with draft overrides and honest loss reporting', () => {
 	const graph = sampleAzureGraph();
@@ -146,7 +118,7 @@ test('Multi-target generator produces AWS CloudFormation YAML and Kubernetes YAM
 	assert.ok(k8s.lossNotes.some(n => n.includes('3 non-Kubernetes')));
 });
 
-test('Protocol validates multi-target export formats and useTemplateAsArchitecture messages', () => {
+test('Protocol validates multi-target export formats and drops the retired useTemplateAsArchitecture message', () => {
 	const validBicep = parseWebviewMessage({
 		type: 'exportArtifact',
 		format: 'bicep',
@@ -178,11 +150,6 @@ test('Protocol validates multi-target export formats and useTemplateAsArchitectu
 		type: 'useTemplateAsArchitecture',
 		templateId: 'tpl-azure-hub-network',
 	});
-	assert.deepEqual(validTpl, { type: 'useTemplateAsArchitecture', templateId: 'tpl-azure-hub-network' });
-
-	const badTpl = parseWebviewMessage({
-		type: 'useTemplateAsArchitecture',
-		templateId: '',
-	});
-	assert.equal(badTpl, undefined);
+	// Templates come from the Template Library now; the canvas no longer creates them.
+	assert.equal(validTpl, undefined);
 });

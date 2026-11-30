@@ -785,7 +785,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate';
 
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
@@ -815,7 +815,6 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
-	| { readonly type: 'useTemplateAsArchitecture'; readonly templateId: string }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
@@ -1464,8 +1463,6 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				encoding: value.encoding,
 			};
 		}
-		case 'useTemplateAsArchitecture':
-			return isOpaqueId(value.templateId) ? { type: 'useTemplateAsArchitecture', templateId: value.templateId } : undefined;
 		case 'startAction': {
 			if (typeof value.action !== 'string' || !START_ACTIONS.has(value.action)) {
 				return undefined;
@@ -1481,6 +1478,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.action !== 'exportPortableBundle'
 				&& value.action !== 'upgradeProvider'
 				&& value.action !== 'openTemplateLibrary'
+				&& value.action !== 'saveAsTemplate'
 			) {
 				return undefined;
 			}

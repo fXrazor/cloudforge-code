@@ -13,6 +13,7 @@ import { createTemplateClient, isTemplateId, isTemplateVersion, type ServiceCall
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
 import { TemplatesViewProvider, type TemplatesNode } from './templatesView';
+import { editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, type MyLibraryHost } from './myLibrary';
 
 export interface TemplatesHost {
 	readonly callService: ServiceCall;
@@ -117,6 +118,16 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		isValidArchitectureName: name => host.isValidArchitectureName(name),
 		assetsRoot,
 	});
+	const myLibrary: MyLibraryHost = {
+		client,
+		store,
+		readActiveArchitecture: () => host.readActiveArchitecture(),
+		openDetails: (templateId, version) => panel.show({ templateId, version, mode: 'details' }),
+	};
+	const templateFor = (first: unknown, second: unknown) => {
+		const args = templateArgs(first, second);
+		return args && store.find(args.templateId, args.version);
+	};
 	const view = new TemplatesViewProvider(store);
 	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true }));
 
@@ -133,6 +144,28 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		commands.registerCommand('cloudforge.templates.createArchitecture', (first: unknown, second: unknown) => {
 			const args = templateArgs(first, second);
 			panel.show(args ? { ...args, mode: 'create' } : undefined);
+		}),
+		commands.registerCommand('cloudforge.templates.saveArchitecture', () => saveArchitectureAsTemplate(myLibrary)),
+		commands.registerCommand('cloudforge.templates.newVersion', async (first: unknown, second: unknown) => {
+			await store.load();
+			const template = templateFor(first, second);
+			if (template) {
+				await saveArchitectureAsTemplate(myLibrary, template);
+			}
+		}),
+		commands.registerCommand('cloudforge.templates.editDetails', async (first: unknown, second: unknown) => {
+			await store.load();
+			const template = templateFor(first, second);
+			if (template) {
+				await editTemplateDetails(myLibrary, template);
+			}
+		}),
+		commands.registerCommand('cloudforge.templates.exportPackage', async (first: unknown, second: unknown) => {
+			await store.load();
+			const template = templateFor(first, second);
+			if (template) {
+				await exportTemplatePackage(myLibrary, template);
+			}
 		}),
 		commands.registerCommand('cloudforge.templates.remove', async (first: unknown, second: unknown) => {
 			const args = templateArgs(first, second);

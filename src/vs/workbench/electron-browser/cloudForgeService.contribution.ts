@@ -36,13 +36,13 @@ type CloudForgeServiceMethod =
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility';
-type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate';
+type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage';
 type CloudForgeProjectMethod = 'createProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
 
 const catalogueMethods: ReadonlySet<string> = new Set<CloudForgeCatalogueMethod>([
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot', 'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft', 'listCloudRegions', 'diffCatalogueSnapshots', 'detectEngines', 'listMirrorPackages', 'extractProviderSchemaFromMirror', 'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint', 'listMcpGrants', 'revokeMcpGrant',
-	'listTemplates', 'getTemplateDetails', 'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate'
+	'listTemplates', 'getTemplateDetails', 'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage'
 ]);
 
 /**
@@ -482,6 +482,26 @@ CommandsRegistry.registerCommand('_cloudforge.openSource', async (accessor, work
 		}
 	});
 	return { ok: true, value: true };
+});
+
+/**
+ * Where an architecture's files are on disk, as URIs, so the extension can put the credential
+ * check's findings in the Problems panel. Only single file names inside the active architecture's
+ * verified root, at most 200, for the current revision. Nothing is read or opened.
+ */
+CommandsRegistry.registerCommand('_cloudforge.sourceFileUris', async (accessor, workspaceId: unknown, architectureId: unknown, sourceRevision: unknown, fileNames: unknown): Promise<CloudForgeCallResult> => {
+	if (!Array.isArray(fileNames) || fileNames.length > 200 || !fileNames.every(isSourceSegment)) {
+		return failure('SCOPE_DENIED', 'The requested source is not active in this window.');
+	}
+	const resolved = await resolveArchitectureSource(accessor, workspaceId, architectureId, sourceRevision);
+	if (isFailure(resolved)) {
+		return resolved;
+	}
+	const uris: Record<string, string> = {};
+	for (const fileName of fileNames as string[]) {
+		uris[fileName] = URI.joinPath(resolved.root, ...resolved.graph.sourceRoot, fileName).toString();
+	}
+	return { ok: true, value: uris };
 });
 
 /**

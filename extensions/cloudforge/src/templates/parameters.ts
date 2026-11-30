@@ -296,6 +296,22 @@ function hclValue(field: ParameterField, value: string): string {
 }
 
 /**
+ * HCL expressions for the values the user typed, keyed by variable name. Blank, sensitive,
+ * cloud-account and complex fields are left out, so their Terraform defaults stay as they are.
+ * Used when a template is added to an open architecture: the values become variable defaults.
+ */
+export function parameterDefaults(fields: readonly ParameterField[], values: Readonly<Record<string, string>>): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const field of fields) {
+		const value = Object.hasOwn(values, field.name) ? values[field.name].trim() : '';
+		if (!field.skip && value) {
+			out[field.name] = hclValue(field, value);
+		}
+	}
+	return out;
+}
+
+/**
  * Draft inputs for the new architecture. Blank values retain their Terraform defaults or get a
  * reminder when Terraform needs a value. Sensitive values are never written here.
  */

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { Architecture, DesignMode } from './model.ts';
 import { exportPresentation } from './exportPresentation.ts';
-import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2 } from 'lucide-react';
+import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2, LayoutTemplate } from 'lucide-react';
 import type { HostNotice } from './webviewBridge.ts';
 import { ArchitectureNameField } from './ArchitectureNameField.tsx';
 
@@ -24,6 +24,10 @@ export interface TopbarHostProps {
 	readonly onExportPortableBundle?: () => void;
 	/** Organise files: split a large file into files by purpose. */
 	readonly onOrganiseFiles?: () => void;
+	/** Opens the Template Library, where a template's details page offers Add to this architecture. */
+	readonly onInsertTemplate?: () => void;
+	/** Saves this architecture's Terraform to My Library as a template. */
+	readonly onSaveAsTemplate?: () => void;
 }
 
 export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onToggleLibrary, onToggleInspector, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, host }: {
@@ -57,6 +61,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
    {host?.isHosted && host.onToggleFocusMode && <button className={host.focusMode ? 'shell-focus-button is-active' : 'shell-focus-button'} aria-label={host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'} title={host.focusMode ? 'Exit Canvas Focus Mode (Ctrl+Alt+F)' : 'Focus Canvas — full-screen workspace (Ctrl+Alt+F)'} aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? <><Minimize2 size={14} /><span>Exit Focus</span></> : <Maximize2 size={15} />}</button>}
    <button aria-label="Undo" disabled={!revisions} onClick={onUndo}><Undo2 /></button>
    <button aria-label="Redo" disabled={!canRedo} onClick={onRedo}><Redo2 /></button>
+   {host?.isHosted && host.sourceRevision && host.onInsertTemplate && <button aria-label="Insert template" title="Insert a template into this architecture: pick one in the Template Library, then Add to this architecture" onClick={host.onInsertTemplate}><LayoutTemplate size={15} /></button>}
    <button aria-label="Toggle resource library" title={libraryOpen?'Hide resource library':'Show resource library'} aria-controls="resource-library" aria-expanded={libraryOpen} aria-pressed={libraryOpen} onClick={onToggleLibrary}><PanelLeft /></button>
    <button aria-label="Toggle resource inspector" title={inspectorOpen?'Hide resource inspector':'Show resource inspector'} aria-controls="resource-inspector" aria-expanded={inspectorOpen} aria-pressed={inspectorOpen} onClick={onToggleInspector}><PanelRight /></button>
    <div className="shell-modes" role="group" aria-label="Infrastructure design mode">
@@ -69,7 +74,8 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
     {onExportBundle && <button title="Terraform, canvas layout, drawings, variables and diagram in one portable .zip" onClick={event => { closeMenus(event.currentTarget); onExportBundle(); }}>Project bundle (.zip)</button>}
     {onImportBundle && <button title="Open a CloudForge project bundle (.cloudforge.zip)" onClick={event => { closeMenus(event.currentTarget); bundleInput.current?.click(); }}>Import project bundle…</button>}
     {host?.onOrganiseFiles && <button title="Split a large .tf file into files by purpose (network.tf, compute.tf…), keeping comments" onClick={event => { closeMenus(event.currentTarget); host.onOrganiseFiles?.(); }}>Organise Terraform files…</button>}
-    {(onExportBundle || onImportBundle || host?.onOrganiseFiles || (host?.isHosted && host.sourceRevision && host.onExportPortableBundle)) && <hr aria-hidden="true" />}
+    {host?.isHosted && host.sourceRevision && host.onSaveAsTemplate && <button title="Save this architecture's Terraform to My Library as a reusable template. Account ids, credentials and state settings are left out." onClick={event => { closeMenus(event.currentTarget); host.onSaveAsTemplate?.(); }}>Save as template…</button>}
+    {(onExportBundle || onImportBundle || host?.onOrganiseFiles || (host?.isHosted && host.sourceRevision && (host.onExportPortableBundle || host.onSaveAsTemplate))) && <hr aria-hidden="true" />}
     <button onClick={onExport}>Graph JSON</button>
     <button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('svg'); } else { void exportPresentation(architecture, 'svg'); } }}>SVG image</button>
     <button onClick={() => { if (host?.onExportArtifact) { host.onExportArtifact('png'); } else { void exportPresentation(architecture, 'png'); } }}>PNG image</button>

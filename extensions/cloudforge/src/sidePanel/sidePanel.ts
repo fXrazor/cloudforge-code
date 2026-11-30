@@ -10,11 +10,11 @@
 
 import { randomBytes } from 'node:crypto';
 import {
-	commands, env, EventEmitter, l10n, ProgressLocation, QuickPickItemKind, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, Uri, ViewColumn, window, workspace,
+	commands, Diagnostic, DiagnosticSeverity, env, EventEmitter, l10n, languages, Range, ProgressLocation, QuickPickItemKind, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, Uri, ViewColumn, window, workspace,
 	type Disposable, type Event, type ExtensionContext, type TreeDataProvider, type WebviewPanel,
 } from 'vscode';
 import {
-	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck, describeState,
+	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, credentialProblems, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck, describeState,
 	parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
 	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
 	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type SignInCheck, type StateSummary,
@@ -794,6 +794,46 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 	};
 	const currentCredentials = () => accounts.credentialsFor && accounts.credentialsFor === credentialKey() ? accounts.credentials : undefined;
 
+	/**
+	 * The check's findings in the Problems panel, on the architecture's own files. The core maps
+	 * file names to the architecture's folder for the current revision; a stale or failed check
+	 * clears the entries instead of leaving old ones behind.
+	 */
+	const credentialDiagnostics = languages.createDiagnosticCollection('cloudforge-credentials');
+	context.subscriptions.push(credentialDiagnostics);
+	let diagnosticsRun = 0;
+	const publishCredentialDiagnostics = async () => {
+		const run = ++diagnosticsRun;
+		const graph = host.getGraph();
+		const check = currentCredentials();
+		if (!graph || !check || check === 'checking' || check === 'failed' || !check.findings.length || !workspace.getConfiguration('cloudforge').get<boolean>('credentialCheck.problems', true)) {
+			credentialDiagnostics.clear();
+			return;
+		}
+		const byFile = credentialProblems(check);
+		const result = await commands.executeCommand<unknown>('_cloudforge.sourceFileUris', graph.workspaceId, graph.architectureId, graph.sourceRevision, [...byFile.keys()]);
+		if (run !== diagnosticsRun) {
+			return;
+		}
+		credentialDiagnostics.clear();
+		const value = typeof result === 'object' && result !== null && (result as { ok?: unknown }).ok === true ? (result as { value?: unknown }).value : undefined;
+		if (typeof value !== 'object' || value === null) {
+			return;
+		}
+		for (const [file, problems] of byFile) {
+			const target = (value as Record<string, unknown>)[file];
+			if (typeof target !== 'string' || !target.startsWith('file:')) {
+				continue;
+			}
+			credentialDiagnostics.set(Uri.parse(target), problems.map(problem => {
+				const diagnostic = new Diagnostic(new Range(problem.line, 0, problem.line, Number.MAX_SAFE_INTEGER), problem.message, problem.severity === 'warning' ? DiagnosticSeverity.Warning : DiagnosticSeverity.Information);
+				diagnostic.source = l10n.t('CloudForge credential check');
+				diagnostic.code = problem.code;
+				return diagnostic;
+			}));
+		}
+	};
+
 	/** Runs the service's read-only credential check of the open architecture. */
 	let credentialRun = 0;
 	const loadCredentialCheck = async () => {
@@ -804,6 +844,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			accounts.credentials = undefined;
 			accounts.credentialsFor = '';
 			connectionTree.redraw();
+			void publishCredentialDiagnostics();
 			return;
 		}
 		if (accounts.credentialsFor !== key || accounts.credentials === 'failed') {
@@ -820,6 +861,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		accounts.credentialsFor = key;
 		connectionTree.redraw();
 		renderAccounts();
+		void publishCredentialDiagnostics();
 	};
 	let credentialTimer: ReturnType<typeof setTimeout> | undefined;
 	const scheduleCredentialCheck = () => {

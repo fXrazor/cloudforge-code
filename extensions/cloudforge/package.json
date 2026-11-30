@@ -58,6 +58,11 @@
 					"default": true,
 					"description": "%config.plan.useLinkedCloudAccounts%"
 				},
+				"cloudforge.credentialCheck.problems": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.credentialCheck.problems%"
+				},
 				"cloudforge.ai.autoDiscoverLocal": {
 					"type": "boolean",
 					"default": true,
@@ -649,6 +654,28 @@
 				"icon": "$(trash)"
 			},
 			{
+				"command": "cloudforge.templates.saveArchitecture",
+				"title": "%command.templates.saveArchitecture%",
+				"category": "CloudForge",
+				"icon": "$(save-as)"
+			},
+			{
+				"command": "cloudforge.templates.newVersion",
+				"title": "%command.templates.newVersion%",
+				"category": "CloudForge"
+			},
+			{
+				"command": "cloudforge.templates.editDetails",
+				"title": "%command.templates.editDetails%",
+				"category": "CloudForge"
+			},
+			{
+				"command": "cloudforge.templates.exportPackage",
+				"title": "%command.templates.exportPackage%",
+				"category": "CloudForge",
+				"icon": "$(export)"
+			},
+			{
 				"command": "cloudforge.openLearningStudio",
 				"title": "%command.openLearningStudio%",
 				"category": "%displayName%",
@@ -992,6 +1019,22 @@
 				{
 					"command": "cloudforge.templates.createArchitecture",
 					"when": "false"
+				},
+				{
+					"command": "cloudforge.templates.saveArchitecture",
+					"when": "cloudforge.projectOpen"
+				},
+				{
+					"command": "cloudforge.templates.newVersion",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.templates.editDetails",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.templates.exportPackage",
+					"when": "false"
 				}
 			],
 			"view/title": [
@@ -1196,6 +1239,11 @@
 					"group": "navigation@1"
 				},
 				{
+					"command": "cloudforge.templates.saveArchitecture",
+					"when": "view == cloudforge.templates && cloudforge.projectOpen",
+					"group": "navigation@1"
+				},
+				{
 					"command": "cloudforge.templates.refresh",
 					"when": "view == cloudforge.templates",
 					"group": "navigation@2"
@@ -1376,6 +1424,21 @@
 					"command": "cloudforge.templates.createArchitecture",
 					"when": "view == cloudforge.templates && viewItem =~ /^cloudforge\\.template/",
 					"group": "1_open@2"
+				},
+				{
+					"command": "cloudforge.templates.newVersion",
+					"when": "view == cloudforge.templates && viewItem == cloudforge.template.local && cloudforge.projectOpen",
+					"group": "2_library@1"
+				},
+				{
+					"command": "cloudforge.templates.editDetails",
+					"when": "view == cloudforge.templates && viewItem == cloudforge.template.local",
+					"group": "2_library@2"
+				},
+				{
+					"command": "cloudforge.templates.exportPackage",
+					"when": "view == cloudforge.templates && viewItem =~ /^cloudforge\\.template/",
+					"group": "2_library@3"
 				},
 				{
 					"command": "cloudforge.templates.remove",

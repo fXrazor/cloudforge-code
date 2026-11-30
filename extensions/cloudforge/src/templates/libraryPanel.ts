@@ -14,7 +14,7 @@ import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPla
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
 import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
-import { renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
+import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import type { TemplateStore, TemplateView } from './store';
 
 export interface LibraryProjectInfo {
@@ -247,6 +247,16 @@ export class TemplateLibraryPanel implements Disposable {
 				await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Copied {0}.', message.text) });
 				return;
 			case 'createFromArchitecture':
+				await commands.executeCommand('cloudforge.templates.saveArchitecture');
+				return;
+			case 'exportPackage':
+				await commands.executeCommand('cloudforge.templates.exportPackage', message.templateId, message.version);
+				return;
+			case 'newVersion':
+				await commands.executeCommand('cloudforge.templates.newVersion', message.templateId, message.version);
+				return;
+			case 'editDetails':
+				await commands.executeCommand('cloudforge.templates.editDetails', message.templateId, message.version);
 				return;
 		}
 	}
@@ -271,7 +281,7 @@ export class TemplateLibraryPanel implements Disposable {
 			if (this.reviewedAdd?.key === key) {
 				this.reviewedAdd = undefined;
 			}
-			await this.post({ type: 'addFailed', key, message: built.message });
+			await this.post({ type: 'addFailed', key, message: built.message, ...(built.errors ? { errors: built.errors } : {}) });
 			return;
 		}
 		this.reviewedAdd = { key, sourceRevision: built.sourceRevision, stamp: addPlanStamp(built.plan) };
@@ -323,7 +333,7 @@ export class TemplateLibraryPanel implements Disposable {
 	}
 
 	/** Plans against the architecture as it is now. The page's earlier review is not trusted. */
-	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string } | { ok: false; message: string }> {
+	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string } | { ok: false; message: string; errors?: Record<string, string> }> {
 		const view = await this.host.store.view(templateId, version);
 		if (!view.ok) {
 			return { ok: false, message: view.message };
@@ -331,8 +341,9 @@ export class TemplateLibraryPanel implements Disposable {
 		if (!view.value.details.usable) {
 			return { ok: false, message: l10n.t('This template has safety problems and cannot be used.') };
 		}
-		if (Object.keys(validateParameters(view.value.fields, values)).length) {
-			return { ok: false, message: l10n.t('Some parameters need attention.') };
+		const errors = validateParameters(view.value.fields, values);
+		if (Object.keys(errors).length) {
+			return { ok: false, message: l10n.t('Some values need attention.'), errors };
 		}
 		const architecture = await this.host.readActiveArchitecture();
 		if (!architecture.ok) {
@@ -345,6 +356,7 @@ export class TemplateLibraryPanel implements Disposable {
 			templateVersion: version,
 			existing: architecture.files,
 			template: view.value.details.terraformFiles.map(file => ({ fileName: file.fileName, contents: file.contents })),
+			defaults: parameterDefaults(view.value.fields, values),
 		});
 		return { ok: true, plan, sourceRevision: architecture.sourceRevision };
 	}
