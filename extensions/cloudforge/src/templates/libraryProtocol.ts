@@ -11,7 +11,7 @@ import { isTemplateId, isTemplateVersion } from './model.ts';
 export type LibraryMessage =
 	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' }
 	| { readonly type: 'details' | 'compatibility' | 'remove'; readonly templateId: string; readonly version: string }
-	| { readonly type: 'validate'; readonly templateId: string; readonly version: string; readonly values: Readonly<Record<string, string>> }
+	| { readonly type: 'validate' | 'planAdd' | 'applyAdd'; readonly templateId: string; readonly version: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'create'; readonly templateId: string; readonly version: string; readonly name: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'openFile'; readonly templateId: string; readonly version: string; readonly fileName: string }
 	| { readonly type: 'copy'; readonly text: string };
@@ -74,9 +74,9 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 	switch (value.type) {
 		case 'details': case 'compatibility': case 'remove':
 			return { type: value.type, templateId, version };
-		case 'validate': {
+		case 'validate': case 'planAdd': case 'applyAdd': {
 			const values = parseValues(value.values);
-			return values ? { type: 'validate', templateId, version, values } : undefined;
+			return values ? { type: value.type, templateId, version, values } : undefined;
 		}
 		case 'create': {
 			const values = parseValues(value.values);

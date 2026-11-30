@@ -523,6 +523,12 @@
 		if (d && d.details && !d.details.usable) { return 'This template has safety problems and cannot be used. See Safety check.'; }
 		return '';
 	}
+	function addBlocker(t, d) {
+		if (!S.project) { return 'Open a CloudForge project first.'; }
+		if (!S.project.activeName) { return 'Open an architecture first. This adds the template into the one that is open.'; }
+		if (d && d.details && !d.details.usable) { return 'This template has safety problems and cannot be used. See Safety check.'; }
+		return '';
+	}
 	function hclHtml(text) {
 		const KW = /^(\s*)(resource|data|variable|output|module|provider|terraform|locals|moved|import|check|required_providers|backend)\b/;
 		return text.split('\n').map(line => {
@@ -662,15 +668,18 @@
 		}
 		const d = S.details[S.key];
 		const blocker = createBlocker(t, d);
+		const addWhy = addBlocker(t, d);
 		const c = compatSummary(t);
 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
 			'<p>' + esc(t.summary) + '</p>' +
 			'<div class="det-actions"><button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
+			'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>' +
 			'<button type="button" class="btn ghost" data-menu aria-haspopup="menu" aria-expanded="' + S.menu + '" title="More actions" aria-label="More actions">⋯</button>' +
 			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + (t.source === 'local' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : '') + '</div>' : '') +
 			(blocker ? '<span class="why" id="why-create">' + st('info', blocker) + '</span>' : '') +
+			(addWhy && addWhy !== blocker ? '<span class="why">' + st('info', addWhy) + '</span>' : '') +
 			'</div>' +
 			(c.kind && c.long ? '<div class="banner ' + c.kind + '"><span class="ic">' + ICON[c.kind] + '</span><p>' + esc(c.long) + '</p></div>' : '') +
 			'<dl class="kv"><dt>Type</dt><dd>' + esc(cap(t.templateType)) + '</dd><dt>Categories</dt><dd>' + esc(t.categories.map(cap).join(', ')) + '</dd><dt>Level</dt><dd>' + esc(LEVEL_LABEL[t.difficulty]) + '</dd><dt>Resources</dt><dd>' + t.resourceCount + (d && d.details ? ' in ' + plural(d.details.terraformFiles.length, 'file', 'files') : '') + '</dd><dt>Provider</dt><dd><code>' + esc(constraintText(t)) + '</code></dd><dt>Parameters</dt><dd>' + (d && d.fields ? (d.fields.filter(f => !f.skip).length || 'None') : '…') + '</dd><dt>Publisher</dt><dd>' + esc(t.publisher) + '</dd></dl>' +
@@ -700,7 +709,7 @@
 	}
 	function closeModal() {
 		$('#modal-root').innerHTML = '';
-		S.modal = undefined; S.quick = undefined; S.wizard = undefined;
+		S.modal = undefined; S.quick = undefined; S.wizard = undefined; S.add = undefined;
 		if (lastFocus && lastFocus.focus && document.body.contains(lastFocus)) { lastFocus.focus(); }
 	}
 	const modalOpen = () => !!$('#modal-root .modal');
@@ -840,7 +849,7 @@
 		const active = document.activeElement;
 		const keep = focusId || (active && active.id);
 		const pos = active && typeof active.selectionStart === 'number' ? active.selectionStart : null;
-		const html = S.modal === 'create' ? wizardHtml() : S.modal === 'quick' && S.quick ? quickHtml(byKey(S.quick)) : '';
+		const html = S.modal === 'create' ? wizardHtml() : S.modal === 'add' ? addHtml() : S.modal === 'quick' && S.quick ? quickHtml(byKey(S.quick)) : '';
 		if (!html) { closeModal(); return; }
 		$('#modal-root .modal').innerHTML = html;
 		sizePanAreas();
@@ -864,6 +873,44 @@
 		S.wizard = { key, step: 1, name: '', values: Object.create(null), errors: Object.create(null), validationPending: false };
 		S.modal = 'create';
 		openModal(wizardHtml());
+	}
+	function addRows(items) {
+		return items.length ? '<ul class="note">' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
+	}
+	function addHtml() {
+		const A = S.add, t = A && byKey(A.key);
+		if (!t) { return ''; }
+		const title = 'Add ' + esc(t.name) + ' to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'the open architecture');
+		const head = '<div class="m-head"><div class="top"><h2 id="m-title">' + title + '</h2><button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>';
+		if (A.pending && !A.plan) {
+			return head + '<div class="m-body"><p>Reading the open architecture…</p></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button></div>';
+		}
+		if (A.error) {
+			return head + '<div class="m-body"><div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.error) + '</p></div></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Close</button>' +
+				'<button type="button" class="btn primary" data-add="' + esc(A.key) + '">Review again</button></div>';
+		}
+		const plan = A.plan || {};
+		const files = Array.isArray(plan.files) ? plan.files : [];
+		const remaps = Array.isArray(plan.addressRemaps) ? plan.addressRemaps : [];
+		const variables = (Array.isArray(plan.variables) ? plan.variables : []).filter(item => item.action !== 'reuse');
+		const ranges = Array.isArray(plan.cidrConflicts) ? plan.cidrConflicts : [];
+		const body = '<p>' + esc(plan.summary || '') + '</p>' +
+			'<div><strong>Files to add</strong><div class="files">' + (files.length ? files.map(file => '<span class="pill mono">' + esc(file.fileName) + '</span>').join('') : '<span class="note">Nothing to add</span>') + '</div></div>' +
+			(remaps.length ? '<p><strong>Renamed so they do not collide</strong></p>' + addRows(remaps.map(item => esc(item.from) + ' → ' + esc(item.to))) : '') +
+			(variables.length ? '<p><strong>Variables</strong></p>' + addRows(variables.map(item => esc(item.from) + (item.action === 'rename' ? ' → ' + esc(item.to) : ' added'))) : '') +
+			(ranges.length ? '<p><strong>Address ranges</strong></p>' + addRows(ranges.map(item => esc(item.message))) : '') +
+			'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> Existing variables are kept. New variables use the template defaults. CloudForge does not run terraform init, plan or apply.</p></div>';
+		const busy = !!A.applying;
+		return head + '<div class="m-body">' + body + '</div><div class="m-foot"><span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>' +
+			'<button type="button" class="btn primary" data-addapply' + (busy || !files.length ? ' disabled' : '') + '>' + (busy ? 'Adding…' : 'Add to architecture') + '</button></div>';
+	}
+	function openAdd(key) {
+		const t = byKey(key);
+		if (!t || addBlocker(t, S.details[key])) { return; }
+		S.add = { key, pending: true };
+		S.modal = 'add';
+		post({ type: 'planAdd', templateId: t.id, version: t.version, values: {} });
+		openModal(addHtml());
 	}
 	function openQuick(key) {
 		needDetails(key);
@@ -960,6 +1007,22 @@
 				render();
 				toast(m.message || 'Draft created.', 'ok');
 				break;
+			case 'addPlan':
+				if (S.add && S.add.key === m.key) {
+					S.add = { key: m.key, plan: m.plan };
+					if (S.modal === 'add') { refreshModal(); }
+				}
+				break;
+			case 'addFailed':
+				if (S.add && S.add.key === m.key) {
+					S.add = { key: m.key, error: m.message || 'CloudForge could not add this template.' };
+					if (S.modal === 'add') { refreshModal(); } else { toast(S.add.error, 'err'); }
+				} else { toast(m.message, 'err'); }
+				break;
+			case 'added':
+				if (S.modal === 'add') { closeModal(); }
+				toast(m.message || 'Added to the architecture.', 'ok');
+				break;
 			case 'createFailed':
 				if (S.creatingKey === m.key) { S.creatingKey = undefined; }
 				render();
@@ -992,7 +1055,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1013,6 +1076,15 @@
 		if (d.closeModal !== undefined) { closeModal(); return; }
 		if (d.quick) { e.stopPropagation(); openQuick(d.quick); return; }
 		if (d.wizard) { e.stopPropagation(); if (!el.disabled) { openWizard(d.wizard); } return; }
+		if (d.add && d.addapply === undefined) { e.stopPropagation(); if (!el.disabled) { openAdd(d.add); } return; }
+		if (d.addapply !== undefined && S.add && S.add.plan && !el.disabled) {
+			const t = byKey(S.add.key);
+			if (!t) { return; }
+			S.add = { key: S.add.key, plan: S.add.plan, applying: true };
+			post({ type: 'applyAdd', templateId: t.id, version: t.version, values: {} });
+			refreshModal();
+			return;
+		}
 		if (d.open) { if (modalOpen()) { closeModal(); } go('details', d.open); return; }
 		if (d.go) { go(d.go); return; }
 		if (d.refresh !== undefined) { S.previews = {}; S.details = {}; S.compat = {}; S.loading = true; post({ type: 'refresh' }); render(); return; }

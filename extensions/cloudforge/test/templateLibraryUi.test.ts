@@ -368,6 +368,12 @@ test('webview messages are validated before the extension acts on them', () => {
 	assert.equal(parseLibraryMessage({ type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: 'hub', values: { a: 1 } }), undefined);
 	assert.deepEqual(parseLibraryMessage({ type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: 'hub', values: { prefix: 'cf' } }),
 		{ type: 'create', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', name: 'hub', values: { prefix: 'cf' } });
+	assert.deepEqual(parseLibraryMessage({ type: 'planAdd', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', values: { location: 'uksouth' } }),
+		{ type: 'planAdd', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', values: { location: 'uksouth' } });
+	assert.deepEqual(parseLibraryMessage({ type: 'applyAdd', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', values: {} }),
+		{ type: 'applyAdd', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', values: {} });
+	assert.equal(parseLibraryMessage({ type: 'planAdd', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), undefined);
+	assert.equal(parseLibraryMessage({ type: 'applyAdd', templateId: '../x', version: '1.0.0', values: {} }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'openFile', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0', fileName: '../main.tf' }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'copy', text: 'x'.repeat(600) }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'deleteEverything' }), undefined);

@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Wizard guidance, online templates, and add to current — Grok, 30 November 2026
+
+`fXrazor/yellowtail` contains desktop **032ea46f042**, the wizard merge **6816e21751d**, and add-to-current in the commit that follows. The three pull requests stayed open on GitHub (vscode#17, CloudForge#6, cloudforge-templates#1). Nothing was pushed. Service **Z:/CloudForge** fast-forwarded to **6d810f62610a9f6fdff2767132af172ccc9835e3** (CloudForge#6). Both template checkouts fast-forwarded to **2d668e6** (cloudforge-templates#1). Protocol stays 1.
+
+Desktop checks on this tree: `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/*.test.ts` reported 184 tests, 183 pass, 1 skipped, 0 fail. The service template tests are run from **Z:/CloudForge**. The service release binary and the Z: stage are not built in this commit.
+
+Template details still creates a blank-capable draft, and now also has **Add to &lt;open architecture&gt;**. Each wizard field shows Required or Optional, why a required field is required, and "Where do I find this?". A blank field keeps the template default, or waits until planning when the template has none. Adding a template reads the open local architecture and writes one new `template-&lt;slug&gt;.tf` through `previewFocusedSaveBatch` / `applyFocusedSaveBatch`. Repository architectures stay read-only. File bodies stay on the host. Confirm plans again and refuses a changed architecture. CloudForge does not run Terraform.
+
+The 30 new templates live in **Z:/cloudforge-templates** and **Z:/CloudForge-Templates**, ready to pack and import. They are not built into the service. The 30 built-ins in the service now carry field guidance. Entered parameter values are still not written by add-to-current. A suggested address range can sit inside a wider existing network. There is no canvas placement step. The signing key and Trivy run are still open. No template has been applied to a real cloud account.
+
 ## Template wizard field guidance and 30 online templates — Claude, 30 November 2026
 
 Dale asked for 30 more templates, better versions of the 30 built-ins, and a wizard that says what every field is for, how to find the value, and, next to "Required", why it is required. Work is on branch **claude/project-thread-8bnjr9** in three repos: fXrazor/vscode (this file), fXrazor/CloudForge and fXrazor/cloudforge-templates.

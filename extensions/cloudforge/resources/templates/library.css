@@ -256,6 +256,7 @@ textarea.input { height: auto; min-height: 64px; padding: 6px 8px; resize: verti
 .tbl .ty img { width: 20px; height: 20px; }
 pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; overflow: auto; max-height: 70vh; font: 12px/1.55 var(--font-mono); tab-size: 2; }
 .code .k { color: var(--vscode-symbolIcon-keywordForeground, var(--accent)); } .code .s { color: var(--vscode-debugTokenExpression-string, var(--ok)); } .code .c { color: var(--muted); }
+.m-body ul.note { margin: 4px 0 12px; padding-left: 18px; }
 .files { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .files button { border: 1px solid var(--border-strong); background: var(--editor); border-radius: 4px; padding: 2px 8px; cursor: pointer; font-family: var(--font-mono); font-size: 12px; }
 .files button[aria-pressed="true"] { background: var(--select); border-color: var(--accent); }

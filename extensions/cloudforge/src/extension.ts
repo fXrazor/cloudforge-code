@@ -11,6 +11,7 @@ import {
 	DiagnosticSeverity,
 	env,
 	EventEmitter,
+	FileType,
 	l10n,
 	languages,
 	Position,
@@ -29,6 +30,8 @@ import {
 	type TreeView
 } from 'vscode';
 import { activateProjects } from './project/index';
+import { isPathComponent } from './project/model';
+import { isArchitectureSourceName } from './templates/importPlan';
 import { activateTemplates } from './templates/index';
 import { isValidArchitectureName } from './importSelections';
 import { StartupSequence } from './startup/startupSequence';
@@ -3176,6 +3179,103 @@ export function activate(context: ExtensionContext): void {
 
 	// Template Library: the Templates view, the library page and create-from-template.
 	const templatesController = projectControllerRef.current;
+	const ARCHITECTURE_SOURCE_BYTES = 1_048_576;
+	const readActiveArchitecture = async () => {
+		const project = templatesController.current;
+		const architectureId = templatesController.activeArchitectureId;
+		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
+		const folder = templatesController.projectFolder();
+		if (!project || !architecture || !folder) {
+			return { ok: false as const, message: l10n.t('Open an architecture before adding a template to it.') };
+		}
+		if (architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+			return { ok: false as const, message: l10n.t('Templates can be added only to a local architecture. Repository architectures stay read-only.') };
+		}
+		let graph = provider.getGraph();
+		if (!graph || graph.workspaceId !== project.workspaceId || graph.architectureId !== architecture.architectureId) {
+			const opened = await templatesController.openArchitecture(architecture.architectureId);
+			graph = provider.getGraph();
+			if (!opened || !graph || graph.architectureId !== architecture.architectureId) {
+				return { ok: false as const, message: l10n.t('Open {0} before adding a template to it.', architecture.displayName) };
+			}
+		}
+		let entries: [string, FileType][];
+		try {
+			entries = await workspace.fs.readDirectory(Uri.joinPath(folder, 'architectures', architecture.displayName));
+		} catch {
+			return { ok: false as const, message: l10n.t('CloudForge could not read {0}.', architecture.displayName) };
+		}
+		const names = entries
+			.filter(([name, type]) => (type & FileType.File) !== 0 && isArchitectureSourceName(name))
+			.map(([name]) => name)
+			.sort((a, b) => a.localeCompare(b));
+		if (names.length > 64) {
+			return { ok: false as const, message: l10n.t('{0} has too many Terraform files to check before adding a template.', architecture.displayName) };
+		}
+		const files: { fileName: string; contents: string }[] = [];
+		for (const name of names) {
+			let bytes: Uint8Array;
+			try {
+				bytes = await workspace.fs.readFile(Uri.joinPath(folder, 'architectures', architecture.displayName, name));
+			} catch {
+				return { ok: false as const, message: l10n.t('CloudForge could not read {0}.', name) };
+			}
+			if (bytes.byteLength > ARCHITECTURE_SOURCE_BYTES) {
+				return { ok: false as const, message: l10n.t('{0} is too large to check before adding a template.', name) };
+			}
+			try {
+				files.push({ fileName: name, contents: new TextDecoder('utf-8', { fatal: true }).decode(bytes) });
+			} catch {
+				return { ok: false as const, message: l10n.t('{0} is not UTF-8, so CloudForge will not add a template beside it.', name) };
+			}
+		}
+		return { ok: true as const, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
+	};
+	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string }[]) => {
+		const project = templatesController.current;
+		const graph = provider.getGraph();
+		if (!project || !graph || graph.workspaceId !== project.workspaceId || graph.architectureId !== templatesController.activeArchitectureId) {
+			return { ok: false as const, message: l10n.t('Open the architecture again before adding this template.') };
+		}
+		if (graph.sourceRevision !== sourceRevision) {
+			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
+		}
+		if (!files.length || files.length > 16 || files.some(file => !isArchitectureSourceName(file.fileName))) {
+			return { ok: false as const, message: l10n.t('CloudForge could not add this template. Review the plan again.') };
+		}
+		const previewed = await callService<unknown>('previewFocusedSaveBatch', {
+			workspaceId: graph.workspaceId,
+			architectureId: graph.architectureId,
+			expectedSourceRevision: sourceRevision,
+			files: files.map(file => ({ fileName: file.fileName, contents: file.contents })),
+		});
+		if (!previewed.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(previewed.error.code).message };
+		}
+		const preview = parseSaveAllPreview(previewed.value);
+		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
+			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
+		}
+		const applied = await callService<unknown>('applyFocusedSaveBatch', {
+			workspaceId: graph.workspaceId,
+			architectureId: graph.architectureId,
+			expectedSourceRevision: sourceRevision,
+			previewToken: preview.previewToken,
+		});
+		if (!applied.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(applied.error.code).message };
+		}
+		if (!parseSaveAllApply(applied.value)) {
+			return { ok: false as const, message: l10n.t('CloudForge could not confirm the save. Refresh the architecture before trying again.') };
+		}
+		const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+		if (refreshed) {
+			updateStatusBar(refreshed);
+			syncProblems(refreshed);
+			canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+		}
+		return { ok: true as const };
+	};
 	activateTemplates(context, {
 		callService,
 		project: () => {
@@ -3189,6 +3289,8 @@ export function activate(context: ExtensionContext): void {
 		},
 		onDidChangeProject: projectChanged.event,
 		createArchitecture: (name, files) => templatesController.createArchitectureFromTemplateFiles(name, files),
+		readActiveArchitecture,
+		applyNewArchitectureFiles,
 		isValidArchitectureName,
 	});
 	activateSidePanel(context, {
