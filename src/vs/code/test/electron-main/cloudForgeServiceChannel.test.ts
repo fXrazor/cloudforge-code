@@ -460,6 +460,8 @@ suite('CloudForgeServiceChannel', () => {
 		assert.ok(validateCloudForgeServiceParams('readResourceValues', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256 }));
 		assert.ok(validateCloudForgeServiceParams('summarizeState', { workspaceId, architectureId: `${workspaceId}-architecture-1` }));
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeState', { workspaceId, architectureId: `${workspaceId}-architecture-1`, path: 'C:\\x' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('checkCredentialSafety', { workspaceId, architectureId: `${workspaceId}-architecture-1` }));
+		assert.strictEqual(validateCloudForgeServiceParams('checkCredentialSafety', { workspaceId, architectureId: `${workspaceId}-architecture-1`, path: 'C:\\x' }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listCloudConnections', { workspaceId }), { workspaceId });
 		assert.deepStrictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', binding: { profile: 'dev' } }), { workspaceId, provider: 'aws', binding: { profile: 'dev' } });
 		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'oracle', binding: {} }), undefined);
