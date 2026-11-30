@@ -123,11 +123,16 @@
 .tg-zoom button { width: 26px; height: 26px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; background: none; border-radius: 5px; color: var(--text); cursor: pointer; }
 .tg-zoom button:hover { background: var(--hover); }
 .tg-zoom span { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
-.tg-why { position: absolute; top: 62px; right: 14px; z-index: 6; width: min(320px, calc(100% - 28px)); max-height: calc(100% - 140px); overflow: auto; padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 10px 30px -14px #0006; font-size: 12px; color: var(--text); }
+.tg-why { position: absolute; top: 62px; right: 14px; z-index: 6; width: min(var(--tg-why-width, 340px), calc(100% - 28px)); max-height: calc(100% - 140px); overflow: hidden auto; overflow-wrap: anywhere; padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 10px 30px -14px #0006; font-size: 12px; color: var(--text); }
 .tg-why header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
 .tg-why header > div { min-width: 0; }
 .tg-why header strong { display: block; font-size: 13.5px; overflow-wrap: anywhere; } .tg-why header code { font-size: 10.5px; color: var(--muted); word-break: break-all; }
-.tg-why dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; } .tg-why dt { color: var(--muted); } .tg-why dd { margin: 0; }
+.tg-why dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0 0 8px; } .tg-why dt { color: var(--muted); } .tg-why dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* Long Terraform addresses wrap inside the card instead of scrolling it sideways. */
+.tg-why .tg-link, .tg-why code, .tg-why select { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; text-align: left; white-space: normal; }
+.tg-why .tg-why-peers .tg-link { display: block; padding-right: 0; }
+.tg-why-resize { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; cursor: ew-resize; touch-action: none; border-radius: 10px 0 0 10px; }
+.tg-why-resize:hover, .tg-why-resize:focus-visible { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: none; }
 .tg-why-kind { font-weight: 650; color: var(--tg-cat); }
 .tg-why-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; }
 .tg-why-path button { border: 1px solid var(--border); background: var(--input); color: var(--text); border-radius: 5px; padding: 2px 7px; min-height: 0; font-size: 12px; cursor: pointer; }

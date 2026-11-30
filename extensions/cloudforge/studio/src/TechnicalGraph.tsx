@@ -10,7 +10,7 @@
  * Dragging, layout, pins, expansion, lens, routes and selection live in GraphPresentation and can
  * never move, reparent, resize, create or delete project elements, or enter project Undo.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import {
 	Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, Handle, MiniMap, Position as HandlePosition, ReactFlow,
 	getBezierPath, getSmoothStepPath, getStraightPath, useViewport,
@@ -513,12 +513,43 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	</main>;
 });
 
+const WHY_WIDTH_KEY = 'cloudforge.technicalGraph.detailsWidth';
+const WHY_MIN_WIDTH = 280;
+const WHY_MAX_WIDTH = 640;
+/** Wider on large screens, where a 320 px card cut long Terraform addresses off. */
+const WHY_DEFAULT_WIDTH = typeof window !== 'undefined' && window.innerWidth >= 1600 ? 400 : 340;
+
 function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onClose: () => void }) {
+	// The card can be widened or narrowed by dragging its left edge; the width is remembered per browser.
+	const [panelWidth, setPanelWidth] = useState<number>(() => {
+		try { const saved = Number(localStorage.getItem(WHY_WIDTH_KEY)); return saved >= WHY_MIN_WIDTH && saved <= WHY_MAX_WIDTH ? saved : WHY_DEFAULT_WIDTH; } catch { return WHY_DEFAULT_WIDTH; }
+	});
+	const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+		event.preventDefault();
+		const startX = event.clientX;
+		const startWidth = panelWidth;
+		let latest = startWidth;
+		const move = (moveEvent: PointerEvent) => { latest = Math.round(Math.min(WHY_MAX_WIDTH, Math.max(WHY_MIN_WIDTH, startWidth + startX - moveEvent.clientX))); setPanelWidth(latest); };
+		const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); try { localStorage.setItem(WHY_WIDTH_KEY, String(latest)); } catch { /* storage unavailable */ } };
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	};
+	const nudgeWidth = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		const step = event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0;
+		if (!step) { return; }
+		event.preventDefault();
+		const next = Math.min(WHY_MAX_WIDTH, Math.max(WHY_MIN_WIDTH, panelWidth + step));
+		setPanelWidth(next);
+		try { localStorage.setItem(WHY_WIDTH_KEY, String(next)); } catch { /* storage unavailable */ }
+	};
+	const resizeHandle = <div className="tg-why-resize" role="separator" aria-orientation="vertical" aria-label="Resize details" aria-valuemin={WHY_MIN_WIDTH} aria-valuemax={WHY_MAX_WIDTH} aria-valuenow={panelWidth} tabIndex={0} onPointerDown={startResize} onKeyDown={nudgeWidth} />;
+	const panelStyle = { '--tg-why-width': panelWidth + 'px' } as CSSProperties;
 	const [modulePath, setModulePath] = useState<readonly string[]>(() => node?.module ? [node.name] : []);
 	useEffect(() => { setModulePath(node?.module ? [node.name] : []); }, [node?.id, node?.name, node?.module]);
 	const label = (id: string) => snapshot.nodes.find(item => item.id === id)?.label ?? id;
 	if (edge) {
-		return <aside className="tg-why" aria-label="Why this relationship exists">
+		return <aside className="tg-why" aria-label="Why this relationship exists" style={panelStyle}>
+			{resizeHandle}
 			<header><span className={'tg-why-kind tg-cat-' + edge.category}>{categoryNames[edge.category]}</span><button className="tg-icon-button" aria-label="Close" onClick={onClose}>×</button></header>
 			<p className="tg-why-path"><button onClick={() => onSelect(edge.source)}>{label(edge.source)}</button><span>→</span><button onClick={() => onSelect(edge.target)}>{label(edge.target)}</button></p>
 			<p className="tg-why-facet">{edge.ordering ? 'Creates Terraform ordering: the prerequisite is created first.' : 'No ordering facet.'} {edge.confidence === 'configured' ? 'From configured fields in this draft.' : edge.confidence === 'source-graph' ? 'From the Terraform source graph.' : 'Edge kind not classified.'}</p>
@@ -544,7 +575,8 @@ function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus
 	const nodeCycle = snapshot.cycles.find(cycle => cycle.includes(node.id));
 	const directUses = [...new Set(snapshot.edges.filter(item => item.target === node.id && !item.membership).map(item => item.source))];
 	const directUsedBy = [...new Set(snapshot.edges.filter(item => item.source === node.id && !item.membership).map(item => item.target))];
-	return <aside className="tg-why" aria-label={'Relationships of ' + node.label}>
+	return <aside className="tg-why" aria-label={'Relationships of ' + node.label} style={panelStyle}>
+		{resizeHandle}
 		<header><div><strong>{node.label}</strong><code>{node.address}</code></div><button className="tg-icon-button" aria-label="Close" onClick={onClose}>×</button></header>
 		<dl>
 			<dt>Role</dt><dd>{layerLabels[node.layer]}{scope ? ' · in ' + scope : ''}</dd>

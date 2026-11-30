@@ -52,6 +52,8 @@ import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues } from './resourceValues.ts';
 import { createRekeyer, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { serialiseBoard } from './boardState.ts';
+import type { HostBoardState } from './webviewBridge.ts';
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -164,6 +166,8 @@ export function Studio() {
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
 	const hostArchitectureIdRef = useRef<string | null>(null);
+	const savedBoardRef = useRef<HostBoardState | undefined>(undefined);
+	const boardWarnedRef = useRef(false);
 	useEffect(()=>{if(!message){return;}const timer=setTimeout(()=>setMessage(''),5000);return()=>clearTimeout(timer);},[message]);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
@@ -241,6 +245,10 @@ export function Studio() {
 					setSchemaPreviews({});
 					requestedSchemasRef.current.clear();
 					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId;
+					if (!sameArch) {
+						savedBoardRef.current = incoming.viewState?.board;
+						boardWarnedRef.current = false;
+					}
 					hostArchitectureIdRef.current = incoming.graph.architectureId;
 					// Project from what the files said last time, not from the canvas: unsaved canvas edits
 					// are then rebased onto the refresh instead of being folded into the new baseline.
@@ -619,20 +627,31 @@ export function Studio() {
 			return;
 		}
 		const timer = setTimeout(() => {
-			hostBridge.post({
-				type: 'viewState',
-				state: buildHostViewState({
-					architecture,
-					mode,
-					theme,
-					selectedId,
-					focusedWorkspaceOpen: workspaceOpen,
-					inspectorOpen,
-					libraryOpen,
-					viewports: viewport.current,
-					graph: serialiseGraphPresentation(graphPresentation),
-				}),
+			const state = buildHostViewState({
+				architecture,
+				mode,
+				theme,
+				selectedId,
+				focusedWorkspaceOpen: workspaceOpen,
+				inspectorOpen,
+				libraryOpen,
+				viewports: viewport.current,
+				graph: serialiseGraphPresentation(graphPresentation),
 			});
+			// Drawings over the storage cap are left out of the view state; keep the last board that fitted
+			// rather than erase it, and say so once.
+			let board = state.board;
+			if (!board && serialiseBoard(architecture)) {
+				board = savedBoardRef.current;
+				if (!boardWarnedRef.current) {
+					boardWarnedRef.current = true;
+					setMessage('This canvas has too many drawings to keep when it is reopened. Remove large pen strokes or images to keep new ones.');
+				}
+			} else {
+				savedBoardRef.current = board;
+				boardWarnedRef.current = false;
+			}
+			hostBridge.post({ type: 'viewState', state: board === state.board ? state : { ...state, ...(board ? { board } : {}) } });
 		}, 350);
 		return () => clearTimeout(timer);
 	}, [hostBridge, hostSnapshot, architecture, mode, theme, selectedId, workspaceOpen, inspectorOpen, libraryOpen, graphPresentation]);

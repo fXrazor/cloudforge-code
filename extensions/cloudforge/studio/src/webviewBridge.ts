@@ -14,6 +14,7 @@
 
 import type { ResourceDraft } from './resourceDraft.ts';
 import type { HostFormSchema } from './liveSchema.ts';
+import type { BoardItem, DesignConnection, DependencyStyle } from './model.ts';
 
 export interface HostNodeSummary {
 	readonly id: string;
@@ -83,6 +84,25 @@ export interface HostViewState {
 	readonly appearance?: Readonly<Record<string, HostResourceAppearance>>;
 	/** Resource id → Terraform address when this state was written, so renumbered ids can be followed. */
 	readonly addresses?: Readonly<Record<string, string>>;
+	/** Drawings, connectors, groups, layer order and container sizes, which Terraform does not record. */
+	readonly board?: HostBoardState;
+}
+
+/** Studio-only presentation of an architecture; resource ids are those of the view state it is saved in. */
+export interface HostBoardState {
+	readonly items: readonly BoardItem[];
+	readonly connections: readonly DesignConnection[];
+	readonly groups?: readonly { readonly id: string; readonly label: string; readonly members: readonly string[] }[];
+	readonly layerOrder?: readonly string[];
+	readonly dependencyStyles?: Readonly<Record<string, DependencyStyle>>;
+	readonly resources?: Readonly<Record<string, HostBoardResource>>;
+}
+
+export interface HostBoardResource {
+	readonly containerSize?: { readonly width: number; readonly height: number };
+	readonly label?: string;
+	readonly visualParentId?: string | null;
+	readonly canvasLocked?: boolean;
 }
 
 export interface HostResourceAppearance {
