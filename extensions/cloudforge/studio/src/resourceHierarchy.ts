@@ -7,29 +7,92 @@ import { resourceDefinition } from './fixture.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { bindingTarget, fieldTargetPath } from './fieldBindings.ts';
+import { forgetReferenceIndex } from './exclusiveReferences.ts';
 
-export const isResourceContainer = (resource: Resource) => !!getDef(resourceDefinition(resource).type)?.container;
+const containerCache = new WeakMap<Resource, boolean>();
+/** Cached per resource object: resources are immutable, and this sits on every canvas hot path. */
+export const isResourceContainer = (resource: Resource) => {
+	let value = containerCache.get(resource);
+	if (value === undefined) { value = !!getDef(resourceDefinition(resource).type)?.container; containerCache.set(resource, value); }
+	return value;
+};
 export const terraformIdentifier = (resource: Resource) => resource.terraformName ?? resource.name.replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[^A-Za-z_])/, '_');
 export const resourceAddress = (resource: Resource) => resourceDefinition(resource).type + '.' + terraformIdentifier(resource);
 
+/**
+ * Lookups over one resources array, built once and cached by array identity. Every edit makes a new
+ * array, so the index never goes stale; the length check also covers an array still being built.
+ * Without it, ancestor/descendant walks rebuilt an id map per call and large diagrams went cubic.
+ */
+interface HierarchyIndex {
+	readonly length: number;
+	readonly byId: ReadonlyMap<string, Resource>;
+	readonly visualChildren: ReadonlyMap<string, readonly Resource[]>;
+	readonly ancestors: Map<string, Resource[]>;
+	readonly visualAncestors: Map<string, Resource[]>;
+	visualDescendants?: ReadonlyMap<string, readonly Resource[]>;
+}
+const hierarchyCache = new WeakMap<readonly Resource[], HierarchyIndex>();
+function hierarchy(resources: readonly Resource[]): HierarchyIndex {
+	const cached = hierarchyCache.get(resources);
+	if (cached && cached.length === resources.length) { return cached; }
+	const byId = new Map<string, Resource>(); const visualChildren = new Map<string, Resource[]>();
+	for (const resource of resources) { byId.set(resource.id, resource); }
+	for (const resource of resources) { const parent = visualParentId(resource); if (parent) { const list = visualChildren.get(parent); if (list) { list.push(resource); } else { visualChildren.set(parent, [resource]); } } }
+	const index: HierarchyIndex = { length: resources.length, byId, visualChildren, ancestors: new Map(), visualAncestors: new Map() };
+	hierarchyCache.set(resources, index);
+	return index;
+}
+/**
+ * Drops the cached index for an array whose resources were changed in place (parentId,
+ * visualParentId or resourceRefs). Only builders that mutate a fresh array need this.
+ */
+export function forgetResourceIndex(resources: readonly Resource[]): void { hierarchyCache.delete(resources); forgetReferenceIndex(resources); }
+/** The resource with this id, by map lookup rather than a scan. */
+export function resourceById(architecture: Pick<Architecture, 'resources'>, id: string | undefined): Resource | undefined {
+	return id === undefined ? undefined : hierarchy(architecture.resources).byId.get(id);
+}
+/** Resources whose visual parent (explicit or inherited) is this id, in model order. */
+export function visualChildren(architecture: Pick<Architecture, 'resources'>, id: string): readonly Resource[] {
+	return hierarchy(architecture.resources).visualChildren.get(id) ?? [];
+}
+
 export function resourceAncestors(architecture: Architecture, resource: Resource): Resource[] {
-	const byId = new Map(architecture.resources.map(item=>[item.id,item])); const result: Resource[] = []; const seen = new Set([resource.id]);
+	const index = hierarchy(architecture.resources);
+	const known = index.byId.get(resource.id) === resource ? index.ancestors.get(resource.id) : undefined;
+	if (known) { return [...known]; }
+	const result: Resource[] = []; const seen = new Set([resource.id]);
 	let parent = resource.parentId;
-	while (parent && !seen.has(parent)) { seen.add(parent); const item = byId.get(parent); if (!item) { break; } result.push(item); parent = item.parentId; }
-	return result;
+	while (parent && !seen.has(parent)) { seen.add(parent); const item = index.byId.get(parent); if (!item) { break; } result.push(item); parent = item.parentId; }
+	if (index.byId.get(resource.id) === resource) { index.ancestors.set(resource.id, result); }
+	return [...result];
 }
 export function resourceDescendants(architecture: Architecture, id: string): Resource[] {
 	return architecture.resources.filter(resource=>resourceAncestors(architecture,resource).some(parent=>parent.id===id));
 }
 export const visualParentId = (resource: Resource) => resource.visualParentId === undefined ? resource.parentId : resource.visualParentId ?? undefined;
 export function visualAncestors(architecture: Architecture, resource: Resource): Resource[] {
-	const byId = new Map(architecture.resources.map(item => [item.id, item])); const result: Resource[] = []; const seen = new Set([resource.id]);
+	const index = hierarchy(architecture.resources);
+	const own = index.byId.get(resource.id) === resource;
+	const known = own ? index.visualAncestors.get(resource.id) : undefined;
+	if (known) { return [...known]; }
+	const result: Resource[] = []; const seen = new Set([resource.id]);
 	let parent = visualParentId(resource);
-	while (parent && !seen.has(parent)) { seen.add(parent); const item = byId.get(parent); if (!item || !isResourceContainer(item) || item.provider !== resource.provider) { break; } result.push(item); parent = visualParentId(item); }
-	return result;
+	while (parent && !seen.has(parent)) { seen.add(parent); const item = index.byId.get(parent); if (!item || !isResourceContainer(item) || item.provider !== resource.provider) { break; } result.push(item); parent = visualParentId(item); }
+	if (own) { index.visualAncestors.set(resource.id, result); }
+	return [...result];
 }
 export function visualDescendants(architecture: Architecture, id: string): Resource[] {
-	return architecture.resources.filter(resource => visualAncestors(architecture, resource).some(parent => parent.id === id));
+	const index = hierarchy(architecture.resources);
+	if (!index.visualDescendants) {
+		// Inverted once from every resource's ancestor chain, so the answer matches visualAncestors exactly.
+		const descendants = new Map<string, Resource[]>();
+		for (const resource of architecture.resources) {
+			for (const ancestor of visualAncestors(architecture, resource)) { const list = descendants.get(ancestor.id); if (list) { list.push(resource); } else { descendants.set(ancestor.id, [resource]); } }
+		}
+		index.visualDescendants = descendants;
+	}
+	return [...(index.visualDescendants.get(id) ?? [])];
 }
 /** Container deletion includes both owned resources and visual contents, including locked checks. */
 export function containedDescendants(architecture: Architecture, id: string): Resource[] {
@@ -83,7 +146,7 @@ export function explicitResourceReferences(architecture: Architecture, resource:
 		if (!target) { continue; }
 		const path = fieldTargetPath(resource, target);
 		for (const entry of binding.refs) {
-			const source = architecture.resources.find(item => item.id === entry.resourceId);
+			const source = resourceById(architecture, entry.resourceId);
 			if (source) {
 				out.push({ path, source, attribute: entry.attribute, expression: resourceAddress(source) + '.' + entry.attribute });
 			}
@@ -104,7 +167,7 @@ export function resourceDimensions(architecture: Architecture, resource: Resourc
 	if (!isResourceContainer(resource) || visited.has(resource.id)) { return mode==='visual'?{width:resourceIconSize(resource),height:resourceIconSize(resource)}:{width:244,height:310}; }
 	const seen = new Set(visited).add(resource.id); const position = resource.positions[mode];
 	let width = resource.containerSize?.width??440; let height = resource.containerSize?.height??300;
-	for (const child of architecture.resources.filter(item=>visualParentId(item)===resource.id)) {
+	for (const child of visualChildren(architecture, resource.id)) {
 		const size = resourceDimensions(architecture,child,mode,seen);
 		width = Math.max(width,child.positions[mode].x-position.x+size.width+32);
 		height = Math.max(height,child.positions[mode].y-position.y+size.height+(mode==='visual'&&!isResourceContainer(child)?64:32));

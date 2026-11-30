@@ -8,6 +8,8 @@ import path from 'node:path';
 
 const directory = import.meta.dirname;
 const stageMedia = process.argv.includes('--stage-media');
+/** `--production` builds the browser preview like the shipped webview, for performance checks. */
+const production = process.argv.includes('--production');
 const outdirFlagIndex = process.argv.indexOf('--outdir');
 const explicitOutdir = outdirFlagIndex >= 0 ? process.argv[outdirFlagIndex + 1] : undefined;
 const output = explicitOutdir
@@ -63,7 +65,9 @@ const build = await context({
 	target: 'es2022',
 	loader: { '.woff2': 'file' },
 	sourcemap: !stageMedia,
-	minify: stageMedia,
+	minify: stageMedia || production,
+	// Explicit so the shipped webview never falls back to React's much slower development build.
+	define: { 'process.env.NODE_ENV': JSON.stringify(stageMedia || production ? 'production' : 'development') },
 	logLevel: 'info'
 });
 if (process.argv.includes('--serve')) {

@@ -1,0 +1,74 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
+import { legacyDesignCanvasNodes, legacyVisualAncestors, legacyVisualDescendants } from './canvasProjectionLegacy.test-support.ts';
+import { estateArchitecture } from './estateFixture.ts';
+import { largeEstateArchitecture } from './largeEstateFixture.ts';
+import { hubSpokeArchitecture } from './graphFixtures.ts';
+import { sampleArchitecture } from './fixture.ts';
+import { fitResourceContainers, visualAncestors, visualDescendants } from './resourceHierarchy.ts';
+import { fieldExpression } from './fieldBindings.ts';
+import { infrastructureRelationships } from './infrastructureRelationships.ts';
+import type { Architecture } from './model.ts';
+import type { CanvasNode } from './ResourceNode.tsx';
+
+function shape(node: CanvasNode) {
+	const base = { id: node.id, type: node.type, parentId: node.parentId, position: node.position, style: node.style, selected: node.selected, draggable: node.draggable, zIndex: node.zIndex, ariaLabel: node.ariaLabel };
+	if (node.type === 'board') { return { ...base, item: node.data.item }; }
+	return { ...base, resource: node.data.resource, origin: node.data.origin, childCount: node.data.childCount, dependencies: node.data.dependencies, findings: node.data.findings.map(item => item.id) };
+}
+function equivalent(architecture: Architecture, selected: string[]) {
+	for (const mode of ['visual', 'technical'] as const) {
+		assert.deepEqual(designCanvasNodes(architecture, mode, selected).map(shape), legacyDesignCanvasNodes(architecture, mode, selected).map(shape), mode);
+	}
+}
+const samples: [string, () => Architecture][] = [
+	['sample', sampleArchitecture], ['hub-spoke', hubSpokeArchitecture], ['estate', estateArchitecture],
+	['nested estate', () => fitResourceContainers(largeEstateArchitecture(1))], ['two nested estates', () => fitResourceContainers(largeEstateArchitecture(2))],
+];
+for (const [name, build] of samples) {
+	test('the projection matches the previous canvas nodes: ' + name, () => {
+		const architecture = build();
+		equivalent(architecture, []);
+		equivalent(architecture, architecture.resources.slice(0, 3).map(item => item.id));
+	});
+}
+
+test('resource nodes carry precomputed counts and bound expressions instead of the whole model', () => {
+	const architecture = estateArchitecture();
+	const relationships = infrastructureRelationships(architecture);
+	for (const node of designCanvasNodes(architecture, 'technical', [])) {
+		if (node.type !== 'resource') { continue; }
+		const id = node.data.resource.id;
+		assert.equal(node.data.incomingCount, new Set(relationships.filter(link => link.target === id).map(link => link.source)).size);
+		assert.equal(node.data.outgoingCount, new Set(relationships.filter(link => link.source === id).map(link => link.target)).size);
+		assert.equal(node.data.boundRegion, fieldExpression(node.data.resource, { kind: 'region' }, architecture.variables, architecture));
+		assert.ok(!('architecture' in node.data) && !('relationships' in node.data));
+	}
+});
+
+test('an edit to one resource leaves the other node objects untouched', () => {
+	const architecture = fitResourceContainers(largeEstateArchitecture(2));
+	const cache = new CanvasNodeCache();
+	const first = designCanvasNodes(architecture, 'visual', [], { cache }); cache.remember(first);
+	const target = architecture.resources.find(item => item.kind !== 'group' && !item.parentId)!;
+	const moved = { ...architecture, resources: architecture.resources.map(item => item === target ? { ...item, positions: { ...item.positions, visual: { x: item.positions.visual.x + 40, y: item.positions.visual.y } } } : item) };
+	const second = designCanvasNodes(moved, 'visual', [], { cache });
+	const changed = second.filter((node, index) => node !== first[index]).map(node => node.id);
+	assert.deepEqual(changed, [target.id]);
+	const reselected = designCanvasNodes(moved, 'visual', [target.id], { cache });
+	assert.equal(reselected.filter((node, index) => node !== second[index]).length, 1);
+});
+
+test('the hierarchy index answers like a full scan', () => {
+	for (const architecture of [largeEstateArchitecture(2), estateArchitecture(), hubSpokeArchitecture()]) {
+		for (const resource of architecture.resources) {
+			assert.deepEqual(visualAncestors(architecture, resource), legacyVisualAncestors(architecture, resource));
+			assert.deepEqual(visualDescendants(architecture, resource.id), legacyVisualDescendants(architecture, resource.id));
+		}
+	}
+});

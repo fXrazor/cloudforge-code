@@ -10,7 +10,7 @@ import { DependencyTools, dependencyStyle } from './DependencyTools.tsx';
 import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, sceneOrder, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
+import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
@@ -23,7 +23,7 @@ import { elementEndpoint, endpointElementId, endpointPorts, needsConnectionOverl
 import { connectionPathBounds } from './connectionGeometry.ts';
 import { resizeBounds } from './resizeGeometry.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
-import { inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId } from './resourceHierarchy.ts';
+import { inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId, resourceById } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { infrastructureRelationships } from './infrastructureRelationships.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
@@ -36,6 +36,7 @@ import {
 	useNodesState, useViewport, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
+import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
 import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard } from 'lucide-react';
@@ -53,6 +54,19 @@ function CanvasBackground({ grid }: { grid: 'dots' | 'lines' | 'none' }) {
   gap={gap} size={1 / zoom} lineWidth={0.7} color="var(--grid-pattern)" bgColor="var(--canvas)" />;
 }
 
+/**
+ * Level of detail for huge diagrams: below these zooms text is a few pixels tall and connection
+ * handles are specks, so CSS stops painting them (see `[data-detail]` in styles.css). It writes an
+ * attribute on the canvas element instead of React state, so zooming never re-renders a node.
+ */
+export const canvasDetailZoom = { far: 0.35, mid: 0.6 } as const;
+export function canvasDetail(zoom: number): 'far' | 'mid' | 'near' { return zoom < canvasDetailZoom.far ? 'far' : zoom < canvasDetailZoom.mid ? 'mid' : 'near'; }
+function CanvasDetail({ target }: { target: RefObject<HTMLElement | null> }) {
+	const { zoom } = useViewport();
+	const detail = canvasDetail(zoom);
+	useEffect(() => { const element = target.current; if (element && element.dataset.detail !== detail) { element.dataset.detail = detail; } }, [detail, target]);
+	return null;
+}
 const zoomPresets = [0.1, 0.25, 0.5, 0.7, 1, 2, 4, 12, 20];
 
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
@@ -143,7 +157,6 @@ export const DesignCanvas = memo(function DesignCanvas({
 		return () => { cancelAnimationFrame(frame); observer.disconnect(); };
 	}, [flow, mode, viewports]);
 	useEffect(() => { if (selectedIds.length) { setSelectedConnectionId(''); } }, [selectedIds]);
-	const order = useMemo(() => sceneOrder(architecture), [architecture]);
 	const frames = useMemo(() => architecture.items.filter(item => item.kind === 'frame'), [architecture.items]);
 	const [activeFrameIndex, setActiveFrameIndex] = useState(0);
 	const jumpToFrame = useCallback((frame: BoardItem, index: number) => {
@@ -197,42 +210,36 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const relationships = useMemo(() => infrastructureRelationships(architecture), [architecture]);
 	const selectedDependency = dependencyPick && dependencies.find(dependency => dependency.id === dependencyPick.id);
 	// The Technical Graph is a separate renderer (TechnicalGraph.tsx); this canvas only authors the design.
-	const resourcePosition = (id: string): Position => architecture.resources.find(resource => resource.id === id)?.positions[mode] ?? { x: 0, y: 0 };
+	const resourcePosition = (id: string): Position => resourceById(architecture, id)?.positions[mode] ?? { x: 0, y: 0 };
 
-	const resourceNodes = useMemo<CanvasNode[]>(() => architecture.resources.map(resource => {
-		const parent = architecture.resources.find(item=>item.id===visualParentId(resource)) ?? architecture.items.find(item => item.kind === 'frame' && item.members.includes(resource.id));
-		const parentPosition = parent ? parent.positions[mode] : { x: 0, y: 0 };
-		const position = resourcePosition(resource.id);
-		const container = isResourceContainer(resource);
-		return {
-			id: resource.id, type: 'resource', parentId: parent?.id,
-			style: container ? resourceDimensions(architecture,resource,mode) : mode === 'visual' ? {width:resourceIconSize(resource),height:resourceIconSize(resource)} : undefined,
-			position: { x: position.x - parentPosition.x, y: position.y - parentPosition.y },
-			data: { resource, mode, dispatch, architecture, autoSpacing: false, onConnections: onOpenDetails, relationships, onReview:onOpen, origin: parentPosition, variables: architecture.variables, childCount:architecture.resources.filter(item=>visualParentId(item)===resource.id).length, dependencies: dependencies.filter(edge => edge.target === resource.id).map(edge => architecture.resources.find(candidate => candidate.id === edge.source)?.name ?? edge.source), findings: diagnostics.filter(finding => finding.resourceId === resource.id) }, ariaLabel: resource.name + ', ' + resourceDefinition(resource).label
-		};
-	}), [architecture, mode, dispatch, dependencies, diagnostics, onOpen, onOpenDetails, relationships]);
-
-	const boardNodes = useMemo<CanvasNode[]>(() => architecture.items.map(item => ({
-		id: item.id, type: 'board', position: item.positions[mode],
-		data: { item, mode, dispatch, editToken: editRequest.id === item.id ? editRequest.token : 0 },
-		style: {
-			width: item.width,
-			height: item.height
-		},
-		zIndex: item.kind === 'frame' ? -1 : 1, 
-		ariaLabel: item.kind === 'ink' ? 'Freehand drawing' : item.kind + ', ' + item.text
-	})), [architecture.items, mode, dispatch, editRequest]);
-
-	const displayNodes = useMemo(() => [...boardNodes, ...resourceNodes].map(node => ({
-		...node, selected: selectedIds.includes(node.id), draggable: mode === 'visual' && !(node.type === 'board' ? node.data.item.canvasLocked : node.data.resource.canvasLocked||isResourceContainer(node.data.resource)&&visualDescendants(architecture,node.id).some(child=>child.canvasLocked)), connectable: mode === 'visual', deletable: mode === 'visual',
-		zIndex: node.type === 'board' && node.data.item.kind === 'frame' ? -100 : node.type==='resource' && isResourceContainer(node.data.resource) ? -80+visualAncestors(architecture,node.data.resource).length : order.indexOf(node.id) + 1
-	})).sort((a, b) => {
-		const depth = (node: CanvasNode) => { let parent = node.parentId; let count = 0; const seen = new Set<string>(); while (parent && !seen.has(parent)) { seen.add(parent); count++; parent = [...boardNodes, ...resourceNodes].find(node => node.id === parent)?.parentId; } return count; };
-		return depth(a) - depth(b);
-	}), [boardNodes, resourceNodes, selectedIds, order, architecture, mode]);
+	// One pass over the model with map lookups; unchanged nodes keep their object, so they skip re-rendering.
+	const nodeCache = useRef(new CanvasNodeCache());
+	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, cache: nodeCache.current }),
+		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest]);
+	useEffect(() => { nodeCache.current.remember(displayNodes); }, [displayNodes]);
 
 	// Synchronise committed edits while React Flow owns transient drag positions.
-	useEffect(() => { setNodes(displayNodes); }, [displayNodes, setNodes]);
+	// A node that did not change keeps React Flow's current object (with its measured size), so a large
+	// diagram is not re-measured and re-laid out after every edit.
+	const pushedNodes = useRef(new Map<string, CanvasNode>());
+	useEffect(() => {
+		const pushed = pushedNodes.current;
+		setNodes(current => {
+			const live = new Map(current.map(node => [node.id, node]));
+			return displayNodes.map(node => pushed.get(node.id) === node ? live.get(node.id) ?? node : node);
+		});
+		pushedNodes.current = new Map(displayNodes.map(node => [node.id, node]));
+	}, [displayNodes, setNodes]);
+	// Only the drop-target container gets a new object; every other node keeps its identity, so React Flow
+	// does not rebuild 1,000 internal nodes on each drag step.
+	const flowNodes = useMemo(() => {
+		const source = nodes[0]?.data.mode === mode ? nodes : displayNodes;
+		const dropClass = dropFeedback?.target ? 'container-drop-' + (dropFeedback.ok ? 'valid' : 'invalid') : undefined;
+		return source.map(node => {
+			const className = node.id === dropFeedback?.target ? dropClass : undefined;
+			return node.className === className ? node : { ...node, className };
+		});
+	}, [nodes, displayNodes, mode, dropFeedback]);
 	function guidedNodes(next: CanvasNode[], movingIds: string[]) {
 		const current = new Map(next.map(node => [node.id, node]));
 		const boxes = next.map(node => {
@@ -401,8 +408,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const excluded=new Set([node.id,...visualDescendants(architecture,node.id).map(item=>item.id)]);
 		// Hit-test current rendered bounds: opening a panel or a viewport move can change
 		// screen geometry during a drag. The domain model still validates the candidate.
+		// One DOM query per drag step rather than one per container.
+		const rendered=new Map<string,HTMLElement>();bounds.current?.querySelectorAll<HTMLElement>('.react-flow__node[data-id]').forEach(element=>rendered.set(element.dataset.id!,element));
 		const target=architecture.resources.filter(item=>isResourceContainer(item)&&!excluded.has(item.id)).filter(item=>{
-			const element=bounds.current?.querySelector<HTMLElement>('.react-flow__node[data-id="'+CSS.escape(item.id)+'"]');const rectangle=element?.getBoundingClientRect();
+			const rectangle=rendered.get(item.id)?.getBoundingClientRect();
 			return rectangle&&client.clientX>=rectangle.left&&client.clientX<=rectangle.right&&client.clientY>=rectangle.top&&client.clientY<=rectangle.bottom;
 		}).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)[0];
 		const placement=visualResourcePlacement(architecture,node.data.resource,target?.id);
@@ -603,7 +612,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				key={mode} defaultViewport={viewports.current[mode]} fitView={!viewports.current[mode]} fitViewOptions={{padding:canvasFitPadding,maxZoom:1}}
 				forceColorMode={theme}
 				zIndexMode="manual"
-				nodes={(nodes[0]?.data.mode===mode ? nodes : displayNodes).map(node=>({...node,className:dropFeedback?.target===node.id?'container-drop-'+(dropFeedback.ok?'valid':'invalid'):undefined}))} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
+				nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
 				onInit={instance => { setFlow(instance); setZoom(instance.getZoom()); onInit(instance); if(!viewports.current[mode]){autoFit.current={mode,at:performance.now()};requestAnimationFrame(()=>{if(autoFit.current.mode!==mode){return;}void instance.fitView({padding:canvasFitPadding,maxZoom:1}).then(()=>{viewports.current[mode]=instance.getViewport();setZoom(instance.getZoom());});});} }}
 				onMoveStart={event => { if (event) { autoFit.current = { at: 0 }; } }}
 				onConnect={connection => {
@@ -646,7 +655,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				}else{setDependencyPick(undefined); setSelectedConnectionId(edge.id); onSelect('');} }}
 				onNodeDoubleClick={(_, node) => { if (node.type === 'resource') { onOpenDetails(node.id); } }}
 				onNodeDragStart={(event, node, moved) => { autoFit.current = { at: 0 }; altCloneDrag.current = 'altKey' in event && !!event.altKey; onSelectionChange(expandGroups(architecture, (moved.length ? moved : [node]).map(item=>item.id))); }}
-				onNodeDrag={(event,node,moved)=>{if(!altCloneDrag.current&&moved.length<=1&&'clientX' in event){setDropFeedback(placementAt(node,event));}}}
+				onNodeDrag={(event,node,moved)=>{if(!altCloneDrag.current&&moved.length<=1&&'clientX' in event){const next=placementAt(node,event);setDropFeedback(current=>current&&next&&current.target===next.target&&current.ok===next.ok&&current.reason===next.reason?current:next);}}}
 				onNodeDragStop={(event, node, moved) => commitDrag(moved.length ? moved : [node], 'clientX' in event ? event : undefined)}
 				onSelectionDragStart={event => { altCloneDrag.current = 'altKey' in event && !!event.altKey; }}
 				onSelectionDragStop={(event, moved) => commitDrag(moved,'clientX' in event?event:undefined)}
@@ -658,7 +667,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
 				deleteKeyCode={null} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
 			>
-				<CanvasBackground grid={grid} />
+				<CanvasDetail target={bounds} /><CanvasBackground grid={grid} />
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}

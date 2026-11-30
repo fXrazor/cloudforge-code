@@ -15,6 +15,8 @@ import {
 	createHistory, historyReducer, type Resource, type BoardItem, type DesignMode,
 	type Position, type Provider, type ResourceKind, type CatalogueEntry, type Architecture, type Action
 } from './model.ts';
+import { largeEstateArchitecture } from './largeEstateFixture.ts';
+import { fitResourceContainers } from './resourceHierarchy.ts';
 import { blankArchitecture, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { StartScreen } from './StartScreen.tsx';
 import type { CanvasNode } from './ResourceNode.tsx';
@@ -1287,6 +1289,6 @@ export function Studio() {
 
 /** Preview-only sample selection; the hosted webview always receives the project from the extension. */
 function previewSample() {
-	try { const sample = new URLSearchParams(location.search).get('sample') ?? (location.hash.match(/^#(hub-spoke|estate)$/)?.[1] ?? null); if (sample === 'hub-spoke') { return hubSpokeArchitecture(); } if (sample === 'estate') { return estateArchitecture(); } } catch { /* Non-browser test environments use the default sample. */ }
+	try { const sample = new URLSearchParams(location.search).get('sample') ?? (location.hash.match(/^#(hub-spoke|estate)$/)?.[1] ?? null); if (sample === 'hub-spoke') { return hubSpokeArchitecture(); } if (sample === 'estate') { return estateArchitecture(); } if (sample === 'estate-large') { const copies = Number(new URLSearchParams(location.search).get('copies')) || 8; return fitResourceContainers(largeEstateArchitecture(Math.min(64, Math.max(1, copies)))); } } catch { /* Non-browser test environments use the default sample. */ }
 	return sampleArchitecture();
 }

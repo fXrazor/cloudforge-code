@@ -1,5 +1,33 @@
 # CloudForge Code OSS handoff
 
+## Large-diagram performance — Claude, 30 November 2026
+
+Dale asked for better CPU and memory use on large diagrams. Branch `claude/project-thread-cqq4xd` in both repos (vscode #16, CloudForge #5), up to date with main after #15 and #4 merged.
+
+**Studio (desktop repo, `extensions/cloudforge/studio`).** Hierarchy lookups rebuilt an id map per call, and the Design canvas node projection scanned the model per node, so large diagrams went cubic.
+- `src/resourceHierarchy.ts` caches an index per `resources` array (by id, visual children, ancestor chains, inverted descendants). Every edit makes a new array, so the cache never goes stale. Builders that mutate a fresh array in place must call `forgetResourceIndex(resources)` afterwards, as `serviceAdapter.projectGraphSnapshotToArchitecture` now does.
+- `src/canvasProjection.ts` (`designCanvasNodes`, `CanvasNodeCache`) is the node projection as a pure function. Unchanged nodes keep their object, and `DesignCanvas` keeps React Flow's measured node for them, so edits no longer re-measure every node. Resource node data no longer carries `architecture` or `relationships`: counts, bound name/region and technical setting text are precomputed. `src/canvasProjection.test.ts` checks the result against the old projection (`canvasProjectionLegacy.test-support.ts`).
+- `technicalGraph.ts` and `exclusiveReferences.ts` group edges and references once.
+- Level of detail: below 60% zoom handles and connector labels stop painting, and below 35% node text, captions, shadows and the flowing animation stop too (`canvasDetail`, `[data-detail]` in `styles.css`). Selected elements keep their handles.
+- `build.ts` defines `NODE_ENV` explicitly (production for `--stage-media`) and takes `--production` for preview checks. Preview a scaled estate with `?sample=estate-large&copies=8` (1,008 resources). `node scripts/bench-large-diagrams.ts 1 4 8 16` times the per-edit work without a browser.
+
+Measured in headless Chromium with a production build, before → after:
+
+| 1,008 resources | Before | After |
+| --- | --- | --- |
+| Open | 18.1 s | 3.8 s |
+| Select a resource | 12.4 s | 0.45 s |
+| 20-step drag | 44.1 s | 3.6 s |
+| Drag at 10% zoom | 18.9 s | 2.8 s |
+| Script time during interaction | 53.5 s | 1.6 s |
+| JS heap | 323 MB | 247 MB |
+
+At 504 resources, a 20-step drag went from 8.1 s to 2.0 s and select from 1.9 s to 0.24 s. Small diagrams are unchanged. Studio tests passed 306/306 (new: `canvasProjection.test.ts`), and `tsc --noEmit` is clean.
+
+**Engine (service repo).** `src-tauri/src/terraform_graph.rs` parses files on all cores for roots over 256 KB and replays per-file steps in file order, so the output is identical. It's about 2.2× faster on 4 cores. `readResourceValues` parsed every file twice; it now parses once, in parallel (`service/src/parallel.rs`). The graph tests passed (8/8, including a new file-order test), as did the resource value and parallel tests, run standalone on Linux. `cargo check --target x86_64-pc-windows-gnu --all-targets` and clippy are clean. **Not yet run:** the full service suite on Windows, and the installed Workbench.
+
+**Open / next:** the service caps a preview at 1,200 declarations and 6,000 edges (`MAX_NODES`, `MAX_EDGES`, from the 17 Nov spike). Raising them is now affordable but is Dale's call. A Web Worker for webview diagnostics was considered and left out: after these fixes they take ~40 ms at 1,000 resources, and a worker would duplicate the catalogue in memory. The test checklist is in the project files at `large-diagrams/TEST-CHECKLIST.md`.
+
 ## Studio icons and Cloud Accounts are on the live stage — Grok, 30 November 2026
 
 Dale asked to build the unmerged Studio work and replace the live app. The packaged desktop commit is **c0410c48f1a15fecb468f57596cca97470782bec** on **fXrazor/yellowtail**. That commit merges vscode#15 (`origin/claude/project-thread-7z870h` at **64fa10cce80**) onto the splash removal **0542d4d688e**. This handoff note is a later commit and is not inside the executable. Nothing was pushed. vscode#16 and CloudForge#5 were not included.

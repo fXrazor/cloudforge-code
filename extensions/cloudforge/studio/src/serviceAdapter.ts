@@ -25,7 +25,7 @@ import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoi
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
 import { arrangeArchitecture } from './autoLayout.ts';
-import { fitResourceContainers, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
 import type {
@@ -638,6 +638,7 @@ export function projectGraphSnapshotToArchitecture(
 
 	// Assign the most specific compatible container first (e.g. Subnet > VNet > Resource Group),
 	// verifying cycle safety via `resourcePlacement`.
+	forgetResourceIndex(resources); // References and parents were rewritten in place above.
 	const baseArch: Architecture = {
 		// Like edge appearance, a locally edited title survives service refreshes. A different
 		// architecture is projected without previousArchitecture and takes its service title.
@@ -656,6 +657,7 @@ export function projectGraphSnapshotToArchitecture(
 		const previousParent = rawPreviousParent ? (oldIdToNewId.get(rawPreviousParent) ?? rawPreviousParent) : undefined;
 		if (previousParent && byId.has(previousParent) && resourcePlacement(baseArch, resource, previousParent).ok) {
 			resource.parentId = previousParent;
+			forgetResourceIndex(resources);
 			continue;
 		}
 		// A summary edge carries no source field. It may suggest diagram nesting, but cannot
@@ -665,6 +667,7 @@ export function projectGraphSnapshotToArchitecture(
 		for (const candidate of candidates) {
 			if (visualResourcePlacement(baseArch, resource, candidate.id).ok) {
 				resource.visualParentId = candidate.id;
+				forgetResourceIndex(resources);
 				break;
 			}
 		}
@@ -672,7 +675,7 @@ export function projectGraphSnapshotToArchitecture(
 
 	// Preserve typed local field bindings and retain source-summary edges with their original kind.
 	for (const resource of resources) {
-		if (resource.visualParentId && (!byId.has(resource.visualParentId) || !visualResourcePlacement(baseArch, resource, resource.visualParentId).ok)) { delete resource.visualParentId; }
+		if (resource.visualParentId && (!byId.has(resource.visualParentId) || !visualResourcePlacement(baseArch, resource, resource.visualParentId).ok)) { delete resource.visualParentId; forgetResourceIndex(resources); }
 	}
 	const connections: DesignConnection[] = [];
 	const seenConnections = new Set<string>();

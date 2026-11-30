@@ -1,5 +1,9 @@
 # Studio continuation checkpoint — 25 November 2026
 
+## Checkpoint: large-diagram performance — Claude — 30 November 2026
+
+Branch `claude/project-thread-cqq4xd`. The details and before/after numbers are at the top of the repo-root `HANDOFF.md`. In short, there is a cached hierarchy index (`resourceHierarchy.ts`, with `forgetResourceIndex` for in-place builders), the pure `canvasProjection.ts` with a node cache, React Flow keeps measured nodes for unchanged elements, zoom-based level of detail (`canvasDetail`) and a production preview build. Preview with `?sample=estate-large&copies=8`, and benchmark with `node scripts/bench-large-diagrams.ts`. Rule for new code: never scan `architecture.resources` per resource on a render path. Use `resourceById`, `visualChildren` or a map built once per call.
+
 ## Checkpoint: Studio fixes from Dale's testing: rename, App Service icon, design connections, classification — Claude — 29 November 2026
 
 Branch `claude/project-thread-7z870h` in fXrazor/vscode and fXrazor/CloudForge (both from main after vscode#13 / CloudForge#3). Not merged; Dale reviews.
