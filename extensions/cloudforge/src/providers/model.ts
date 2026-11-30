@@ -254,6 +254,39 @@ export interface BrowseGroup {
 	readonly providers: readonly BrowseProvider[];
 }
 
+export type ProviderLibraryMessage =
+	| { readonly type: 'ready' | 'refresh' | 'importSchema' | 'browseOther' }
+	| { readonly type: 'versions'; readonly address: string; readonly refresh: boolean }
+	| { readonly type: 'chooseVersion'; readonly address: string }
+	| { readonly type: 'download' | 'extract' | 'registry'; readonly address: string; readonly version: string };
+
+export function parseProviderLibraryMessage(value: unknown): ProviderLibraryMessage | undefined {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) {
+		return undefined;
+	}
+	const { type, address, version, refresh } = value as Record<string, unknown>;
+	switch (type) {
+		case 'ready': case 'refresh': case 'importSchema': case 'browseOther':
+			return { type };
+	}
+	if (typeof address !== 'string' || address.length > 256 || !isProviderAddress(address)) {
+		return undefined;
+	}
+	const normalized = address.toLowerCase();
+	switch (type) {
+		case 'versions':
+			return { type, address: normalized, refresh: refresh === true };
+		case 'chooseVersion':
+			return { type, address: normalized };
+		case 'download': case 'extract': case 'registry':
+			return typeof version === 'string' && version.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)
+				? { type, address: normalized, version }
+				: undefined;
+		default:
+			return undefined;
+	}
+}
+
 /** Common providers for the Browse section; any other address can be added by hand. */
 export const BROWSE_GROUPS: readonly BrowseGroup[] = [
 	{ id: 'cloud', label: 'Cloud platforms', providers: [

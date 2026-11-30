@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs';
 import { commands, l10n, Uri, window, type Event, type ExtensionContext } from 'vscode';
 import { loadIconCatalogue } from './iconCatalogue';
-import { TemplateLibraryPanel, type LibraryProjectInfo } from './libraryPanel';
+import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo } from './libraryPanel';
 import { createTemplateClient, isTemplateId, isTemplateVersion, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
@@ -19,6 +19,8 @@ export interface TemplatesHost {
 	project(): LibraryProjectInfo | undefined;
 	readonly onDidChangeProject: Event<void>;
 	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[]): Promise<boolean>;
+	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
+	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
 }
 
@@ -110,14 +112,18 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		project: () => host.project(),
 		onDidChangeProject: host.onDidChangeProject,
 		createArchitecture: (name, files) => host.createArchitecture(name, files),
+		readActiveArchitecture: () => host.readActiveArchitecture(),
+		applyNewArchitectureFiles: (sourceRevision, files) => host.applyNewArchitectureFiles(sourceRevision, files),
 		isValidArchitectureName: name => host.isValidArchitectureName(name),
 		assetsRoot,
 	});
 	const view = new TemplatesViewProvider(store);
-	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, showCollapseAll: true }));
+	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true }));
 
 	context.subscriptions.push(
 		commands.registerCommand('cloudforge.openTemplateLibrary', () => panel.show()),
+		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
+			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),
 		commands.registerCommand('cloudforge.templates.refresh', () => store.load(true)),
 		commands.registerCommand('cloudforge.templates.importFile', () => importTemplate(client, store, panel)),
 		commands.registerCommand('cloudforge.templates.openTemplate', (first: unknown, second: unknown) => {

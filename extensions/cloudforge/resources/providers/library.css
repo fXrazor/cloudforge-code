@@ -1,0 +1,39 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.provider-library { max-width: 1500px; margin-inline: auto; }
+.provider-library .lib-hero .t { min-width: min(100%, 240px); }
+.provider-tabs, .provider-actions, .provider-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.provider-tabs { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.provider-tabs button[aria-pressed="true"] { background: var(--select); border-color: var(--focus); color: var(--fg-strong); }
+.provider-search, .provider-version-search { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; max-width: 500px; }
+.provider-search input, .provider-version-search input { flex: 1 1 180px; }
+.provider-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.provider-panel h2 { margin: 0; overflow-wrap: anywhere; }
+.provider-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-panel-head > div { flex: 1 1 180px; overflow-wrap: anywhere; }
+.provider-panel .tbl { overflow-x: auto; }
+.provider-panel td, .provider-panel th { vertical-align: middle; }
+.provider-badge.ready { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+.provider-badge.pending { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.provider-badge.used { color: var(--info); background: var(--info-soft); border-color: transparent; }
+.provider-browse { display: grid; align-items: start; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 14px; }
+.provider-index { display: grid; gap: 12px; min-width: 0; }
+.provider-group { display: grid; gap: 3px; }
+.provider-group h2 { margin: 0 0 4px; color: var(--muted); font-size: 12px; }
+.provider-choice { display: flex; flex-direction: column; gap: 2px; text-align: start; border: 1px solid transparent; border-radius: 4px; background: none; cursor: pointer; padding: 6px 8px; overflow-wrap: anywhere; }
+.provider-choice:hover { background: var(--hover); }
+.provider-choice[aria-pressed="true"] { background: var(--select); border-color: var(--border-strong); color: var(--fg-strong); }
+.provider-choice .mono { color: var(--muted); }
+@container view (max-width: 700px) { .provider-browse { grid-template-columns: 1fr; } }
+@container view (max-width: 560px) {
+	.provider-panel table, .provider-panel tbody { display: block; }
+	.provider-panel thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+	.provider-panel tbody tr { display: grid; gap: 2px; border-block-end: 1px solid var(--border); padding: 6px 10px; }
+	.provider-panel tbody tr:last-child { border-block-end: 0; }
+	.provider-panel tbody td { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 3px 0; border: 0; overflow-wrap: anywhere; }
+	.provider-panel td[data-label]::before { content: attr(data-label); min-width: 86px; color: var(--muted); font: 12px var(--font-ui); }
+	.provider-panel td[data-label="Actions"]::before { content: none; }
+}

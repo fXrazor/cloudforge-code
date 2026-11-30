@@ -7,7 +7,8 @@
 // Sources, modelled on the Providers view. It is optional: everything here is also on the
 // Template Library page and in the Command Palette.
 
-import { EventEmitter, l10n, MarkdownString, ThemeIcon, TreeItem, TreeItemCollapsibleState, type Event, type TreeDataProvider } from 'vscode';
+import { DataTransferItem, EventEmitter, l10n, MarkdownString, ThemeIcon, TreeItem, TreeItemCollapsibleState, type DataTransfer, type Event, type TreeDataProvider, type TreeDragAndDropController } from 'vscode';
+import { TEMPLATE_TREE_MIME } from './libraryProtocol';
 import type { TemplateSourceInfo, TemplateSummary } from './model';
 import { sectionTemplates, templateDescription, type TemplateSection } from './sections';
 import type { TemplateStore } from './store';
@@ -20,12 +21,21 @@ export type TemplatesNode =
 	| { readonly kind: 'source'; readonly source: TemplateSourceInfo }
 	| { readonly kind: 'message'; readonly text: string };
 
-export class TemplatesViewProvider implements TreeDataProvider<TemplatesNode> {
+export class TemplatesViewProvider implements TreeDataProvider<TemplatesNode>, TreeDragAndDropController<TemplatesNode> {
+	readonly dragMimeTypes = [TEMPLATE_TREE_MIME];
+	readonly dropMimeTypes = [];
 	private readonly changeEmitter = new EventEmitter<TemplatesNode | undefined>();
 	readonly onDidChangeTreeData: Event<TemplatesNode | undefined> = this.changeEmitter.event;
 
 	constructor(private readonly store: TemplateStore) {
 		store.onDidChange(() => this.changeEmitter.fire(undefined));
+	}
+
+	handleDrag(source: readonly TemplatesNode[], transfer: DataTransfer): void {
+		if (source.length === 1 && source[0].kind === 'template') {
+			const { id: templateId, version } = source[0].template;
+			transfer.set(TEMPLATE_TREE_MIME, new DataTransferItem(JSON.stringify({ templateId, version })));
+		}
 	}
 
 	async getChildren(node?: TemplatesNode): Promise<TemplatesNode[]> {

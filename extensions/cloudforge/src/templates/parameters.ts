@@ -3,14 +3,16 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// Create-from-template parameters: which of a template's variables the wizard asks for, how they
+// Create-from-template parameters: which of a template's variables the draft form offers, how they
 // are checked, and the terraform.tfvars written into the new architecture. When the package has a
 // parameters.schema.json only the fields it declares appear (spec §3.5); otherwise every variable
 // does. Cloud account ids are never asked for here (they belong to Cloud Connections) and
 // sensitive values are never written. Zero vscode imports; tested directly in Node.
 
 import { parseLiteral } from './hclScan.ts';
+import { DEFAULT_WHY_REQUIRED, guideFor } from './parameterGuide.ts';
 import type { TemplateVariable } from './preview.ts';
+import { isValidArchitectureName } from '../importSelections.ts';
 
 export type ParameterKind = 'string' | 'number' | 'bool' | 'map' | 'list';
 export type ParameterSkip = 'cloudAccount' | 'sensitive' | 'complex';
@@ -22,8 +24,16 @@ export interface ParameterField {
 	readonly format?: string;
 	readonly group?: string;
 	readonly description?: string;
+	/** Where to find the value or how to choose one (schema x-cloudforge-help, else built-in guidance). */
+	readonly help?: string;
+	/** An example value (schema examples[0], else built-in guidance). */
+	readonly example?: string;
+	/** Set when the wizard needs a value from the user: why the template cannot be created without it. */
+	readonly whyRequired?: string;
 	readonly required: boolean;
-	/** The default, as the text the field starts with. */
+	/** Whether Terraform has a default, including an empty or computed default. */
+	readonly hasDefault: boolean;
+	/** Display text for a literal Terraform default. */
 	readonly defaultText: string;
 	/** Set when the wizard shows the field but does not ask for a value. */
 	readonly skip?: ParameterSkip;
@@ -32,8 +42,20 @@ export interface ParameterField {
 }
 
 const CLOUD_ACCOUNT = /^(?:project(?:_id)?|subscription(?:_id)?|tenant(?:_id)?|account(?:_id)?|billing_account(?:_id)?|organization(?:_id)?|org_id|client_id|client_secret)$/;
+const PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 const MAX_FIELDS = 64;
 const MAX_VALUE = 4096;
+
+export function suggestTemplateDraftName(templateId: string, existing: readonly string[]): string {
+	const slug = (templateId.split('.').pop() ?? '').replace(/[^a-z0-9-]/gi, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+	const base = isValidArchitectureName(slug) ? slug : 'template';
+	const taken = new Set(existing.map(name => name.toLowerCase()));
+	let name = base;
+	for (let index = 2; taken.has(name.toLowerCase()); index++) {
+		name = `${base}-${index}`;
+	}
+	return name;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -116,14 +138,27 @@ export function parameterFields(schema: unknown, variables: readonly TemplateVar
 	const groups = isRecord(schema) && Array.isArray(schema['x-cloudforge-groups']) ? schema['x-cloudforge-groups'].filter((item): item is string => typeof item === 'string') : [];
 	const names = properties ? Object.keys(properties).filter(name => byName.has(name)) : variables.map(variable => variable.name);
 	const fields: (ParameterField & { readonly sortGroup: number; readonly sortOrder: number; readonly sortIndex: number })[] = [];
-	names.slice(0, MAX_FIELDS).forEach((name, index) => {
+	names.filter(name => PARAMETER_NAME.test(name)).slice(0, MAX_FIELDS).forEach((name, index) => {
 		const variable = byName.get(name);
 		const property = properties && isRecord(properties[name]) ? properties[name] as Record<string, unknown> : undefined;
 		const variableKind = kindFromVariable(variable);
 		const kind = kindFromSchema(property?.type) ?? (variableKind === 'complex' ? 'string' : variableKind);
-		const group = typeof property?.['x-cloudforge-group'] === 'string' ? property['x-cloudforge-group'] as string : undefined;
+		const groupValue = property?.['x-cloudforge-group'] ?? property?.['x-group'];
+		const group = typeof groupValue === 'string' ? groupValue : undefined;
 		const order = typeof property?.['x-cloudforge-order'] === 'number' ? property['x-cloudforge-order'] as number : 1000;
-		const description = typeof property?.description === 'string' ? property.description as string : variable?.description;
+		const format = typeof property?.format === 'string' ? property.format as string : undefined;
+		const guide = guideFor(name, format);
+		const text = (key: string) => typeof property?.[key] === 'string' && (property[key] as string).trim() ? (property[key] as string).trim() : undefined;
+		const authored = text('description') ?? variable?.description?.trim();
+		// A description that only repeats the title says nothing; prefer the guide's purpose then.
+		const title = typeof property?.title === 'string' ? property.title as string : humanize(name);
+		const description = authored && authored.toLowerCase() !== title.toLowerCase() ? authored : guide.purpose ?? authored;
+		const help = text('x-cloudforge-help') ?? guide.help;
+		const examples = Array.isArray(property?.examples) ? (property!.examples as unknown[]).filter((item): item is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof item)) : [];
+		const example = examples.length ? String(examples[0]) : guide.example;
+		const isRequired = required.has(name) || variable?.defaultRaw === undefined;
+		const startsEmpty = defaultText(variable, kindFromSchema(property?.type) ?? (variableKind === 'complex' ? 'string' : variableKind)) === '';
+		const whyRequired = isRequired && startsEmpty ? text('x-cloudforge-why-required') ?? guide.whyRequired ?? DEFAULT_WHY_REQUIRED : undefined;
 		const options = Array.isArray(property?.enum) ? (property!.enum as unknown[]).filter((item): item is string => typeof item === 'string').slice(0, 64) : undefined;
 		const skip: ParameterSkip | undefined = CLOUD_ACCOUNT.test(name)
 			? 'cloudAccount'
@@ -132,12 +167,16 @@ export function parameterFields(schema: unknown, variables: readonly TemplateVar
 				: variableKind === 'complex' && !kindFromSchema(property?.type) ? 'complex' : undefined;
 		fields.push({
 			name,
-			title: typeof property?.title === 'string' ? property.title as string : humanize(name),
+			title,
 			kind,
-			...(typeof property?.format === 'string' ? { format: property.format as string } : {}),
+			...(format ? { format } : {}),
 			...(group ? { group } : {}),
 			...(description ? { description } : {}),
-			required: required.has(name) || variable?.defaultRaw === undefined,
+			...(help ? { help } : {}),
+			...(example ? { example } : {}),
+			...(whyRequired ? { whyRequired } : {}),
+			required: isRequired,
+			hasDefault: variable?.defaultRaw !== undefined,
 			defaultText: defaultText(variable, kind),
 			...(skip ? { skip } : {}),
 			...(options && options.length ? { options } : {}),
@@ -186,7 +225,7 @@ export function validateParameter(field: ParameterField, text: string): string |
 		return 'This value is too long.';
 	}
 	if (!value) {
-		return field.required && !field.defaultText ? field.title + ' is required.' : undefined;
+		return undefined;
 	}
 	if (field.options && !field.options.includes(value)) {
 		return 'Choose one of: ' + field.options.join(', ') + '.';
@@ -214,9 +253,9 @@ export function validateParameter(field: ParameterField, text: string): string |
 }
 
 export function validateParameters(fields: readonly ParameterField[], values: Readonly<Record<string, string>>): Record<string, string> {
-	const errors: Record<string, string> = {};
+	const errors: Record<string, string> = Object.create(null);
 	for (const field of fields) {
-		const problem = validateParameter(field, values[field.name] ?? field.defaultText);
+		const problem = validateParameter(field, Object.hasOwn(values, field.name) ? values[field.name] : '');
 		if (problem) {
 			errors[field.name] = problem;
 		}
@@ -257,8 +296,8 @@ function hclValue(field: ParameterField, value: string): string {
 }
 
 /**
- * terraform.tfvars for the new architecture, or undefined when there is nothing to write. Values
- * equal to the template default are still written, so the file shows what the architecture uses.
+ * Draft inputs for the new architecture. Blank values retain their Terraform defaults or get a
+ * reminder when Terraform needs a value. Sensitive values are never written here.
  */
 export function renderTfvars(
 	template: { readonly id: string; readonly version: string },
@@ -268,7 +307,9 @@ export function renderTfvars(
 	const lines: string[] = [];
 	for (const field of fields) {
 		if (field.skip === 'cloudAccount') {
-			lines.push(`# ${field.name}: set this yourself. CloudForge does not store cloud account ids in templates.`);
+			if (field.required && !field.hasDefault) {
+				lines.push(`# ${field.name}: supply the cloud account ID before planning.`);
+			}
 			continue;
 		}
 		if (field.skip === 'sensitive') {
@@ -276,11 +317,16 @@ export function renderTfvars(
 			continue;
 		}
 		if (field.skip) {
+			if (field.required && !field.hasDefault) {
+				lines.push(`# ${field.name}: provide this value before planning.`);
+			}
 			continue;
 		}
-		const value = (values[field.name] ?? field.defaultText).trim();
+		const value = Object.hasOwn(values, field.name) ? values[field.name].trim() : '';
 		if (value) {
 			lines.push(field.name + ' = ' + hclValue(field, value));
+		} else if (field.required && !field.hasDefault) {
+			lines.push(`# ${field.name}: provide this value before planning.`);
 		}
 	}
 	if (!lines.length) {

@@ -21,6 +21,7 @@ import {
 } from 'vscode';
 import { BundleReadError, bundleArchitectureName, readProjectBundle, type BundleContents } from './projectBundle';
 import { isValidArchitectureName, validateImportSelections, type ImportSelection, type ImportSelectionError } from '../importSelections';
+import { suggestTemplateDraftName } from '../templates/parameters';
 import { findProjectRootTerraformFiles, findTerraformImportCandidates } from '../terraformDetection';
 import { ensureGit, repositoryRemote } from './git';
 import {
@@ -987,41 +988,11 @@ export class ProjectController implements Disposable {
 		return true;
 	}
 
-	/** Creates a new local architecture under architectures/<name>/ initialized from a curated offline template. */
+	/** Creates a draft from Studio's small offline template picker. */
 	async createArchitectureFromTemplate(defaultName: string, starterMainTf: string): Promise<void> {
-		const project = this.project;
-		const folder = project ? this.projectFolder() : undefined;
-		if (!project || !folder) {
-			void window.showInformationMessage(l10n.t('Open a CloudForge project before creating an architecture from a template.'));
-			return;
-		}
-		const existingNames = new Set(project.architectures.map(a => a.displayName.toLowerCase()));
-		const safeBase = isValidArchitectureName(defaultName) ? defaultName : 'template';
-		let suggested = safeBase;
-		let suffix = 2;
-		while (existingNames.has(suggested.toLowerCase())) {
-			suggested = `${safeBase}-${suffix++}`;
-		}
-		const rawName = await window.showInputBox({
-			title: l10n.t('New Architecture from Template'),
-			prompt: l10n.t('Architecture name (created under architectures/<name>/)'),
-			value: suggested,
-			validateInput: value => {
-				const trimmed = value.trim();
-				if (!isValidArchitectureName(trimmed)) {
-					return l10n.t('Use a valid Windows folder name.');
-				}
-				if (existingNames.has(trimmed.toLowerCase())) {
-					return l10n.t('An architecture with that name already exists.');
-				}
-				return undefined;
-			}
-		});
-		if (rawName === undefined) {
-			return;
-		}
-		const name = rawName.trim();
-		await this.createArchitectureInService(project.workspaceId, name, [{ fileName: 'main.tf', contents: starterMainTf }]);
+		const existing = this.project?.architectures.map(architecture => architecture.displayName) ?? [];
+		const name = suggestTemplateDraftName(defaultName, existing);
+		await this.createArchitectureFromTemplateFiles(name, [{ fileName: 'main.tf', contents: starterMainTf }]);
 	}
 
 	private async readProjectRootTerraformFiles(folder: Uri): Promise<string[]> {

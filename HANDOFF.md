@@ -28,6 +28,68 @@ At 504 resources, a 20-step drag went from 8.1 s to 2.0 s and select from 1.9 s 
 
 **Open / next:** the service caps a preview at 1,200 declarations and 6,000 edges (`MAX_NODES`, `MAX_EDGES`, from the 17 Nov spike). Raising them is now affordable but is Dale's call. A Web Worker for webview diagnostics was considered and left out: after these fixes they take ~40 ms at 1,000 resources, and a worker would duplicate the catalogue in memory. The test checklist is in the project files at `large-diagrams/TEST-CHECKLIST.md`.
 
+## Studio icons and Cloud Accounts are on the live stage — Grok, 30 November 2026
+
+Dale asked to build the unmerged Studio work and replace the live app. The packaged desktop commit is **c0410c48f1a15fecb468f57596cca97470782bec** on **fXrazor/yellowtail**. That commit merges vscode#15 (`origin/claude/project-thread-7z870h` at **64fa10cce80**) onto the splash removal **0542d4d688e**. This handoff note is a later commit and is not inside the executable. Nothing was pushed. vscode#16 and CloudForge#5 were not included.
+
+The paired service is local **main** **c28c479c0f35585b20d9436882e0584b2c397185** (CloudForge#4 at **ee6e624**, plus a catalogue list test that asks for the official source on one page). Protocol stays 1. The release executable is 9,278,464 bytes, SHA-256 **22931c9537c789825e6711ddc09bfa44365b78028cf1a626eb38391f30a3caf3**. It is not Authenticode signed.
+
+Run **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. The installer is **Z:/CFStage/CloudForgeSetup-x64.exe**, 332,565,631 bytes, SHA-256 **ef9ed333a60a595ab0da6fca0456e9fbc9a24b5d3a2f16ba2c60e4604b4b7bd4**. The same payload is in **Z:/CFStage/stage-c0410c48-c28c479** (3,423 files). **Z:/CFStage/stage-7ce5d9c-f23581f** is still there. Startup keeps the plain background and the lower-left loading dialog. The packaged `workbench.js` does not mention `cloudforge-splash-light`.
+
+Checks on this merge: `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/*.test.ts` was 199 pass, 0 fail. Studio `node --test` was 298 pass, 0 fail. Service `cargo test --locked --offline` exited 0: 147 library tests and the integration suites, 0 fail. One library test had failed first because the default page is 50 and imported packages share that list. It now requests the official source with limit 200. Trivy was not run. No Workbench click-through. No template has been applied to a real cloud account.
+
+The template wizard and add-to-current behaviour from main stayed in `library.js`. The 30 imported packages remain in this PC's local library. They are not inside the service executable.
+
+## Stage folder restored, splash artwork removed — Grok, 30 November 2026
+
+The cleanup had moved the build onto **Z:/CFStage/VSCode-win32-x64** and deleted **Z:/CFStage/stage-7ce5d9c-f23581f** and **Z:/CFStage/templates-2d668e6**. Those two paths are restored. The stage app is a copy of the live payload, 3,416 files. The installer beside it is the same **CloudForgeSetup-x64.exe**, 332,456,355 bytes. `python tools/cftemplate.py build` wrote 30 packages and `index.json` back into **Z:/CFStage/templates-2d668e6**.
+
+The startup artwork is removed in source (`cloudForgeStartupScreen.ts`, `cloudforge-splash-light.webp` deleted) and in the on-disk workbench bundles at the live path, the restored stage path, and **E:/Orca/CloudForge-Code/VSCode-win32-x64**. Startup keeps the plain background and the lower-left loading dialog. `node --check` passed on the patched `workbench.js`. Its product checksum is **YaD+EiZzuefnQYgO7lh93umFswgCPBR15uV4zBNei30**. The recorded product commit is still **7ce5d9c432918983692c9427aa8fe01eb7781a02**. This splash edit is not committed.
+
+## Wizard guidance, online templates, and add to current — Grok, 30 November 2026
+
+`fXrazor/yellowtail` add-to-current is **e88100d2d50f6c762c80052f61a342edb95f2e0f**, on the wizard merge **6816e21751d** and desktop **032ea46f042**. The three pull requests stayed open on GitHub (vscode#17, CloudForge#6, cloudforge-templates#1). Nothing was pushed. Both template checkouts are **2d668e6** (cloudforge-templates#1). Protocol stays 1.
+
+Service local main is **f23581f069cc930fe1e44c2ed79f1f948677fc47**, one commit past CloudForge#6 **6d810f62610a9f6fdff2767132af172ccc9835e3**. That commit only updates the catalogue test to the patch bumps already in the built-ins. The release executable is **Z:/CFStage/service-f23581f/cloudforge-service.exe**, 9,132,032 bytes, SHA-256 **199a4f26ebcb45dbfc06e06b35e69a4251c73be1a45c4408c3c0c05b467741a2**. `cargo test --locked --manifest-path service/Cargo.toml templates --lib` is 49 pass, 0 fail.
+
+The 30 new packages are unpacked sources at **2d668e6** and packed for Import file at **Z:/CFStage/templates-2d668e6** (30 uncompressed `.cftemplate.zip` files and `index.json`). `python tools/cftemplate.py check` passed, including the JSON Schema check. They are not signed.
+
+Desktop checks on **e88100d2d50**: `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/*.test.ts` reported 184 tests, 183 pass, 1 skipped, 0 fail. Trivy was not run. No template has been applied to a real cloud account.
+
+The packaged desktop is **7ce5d9c432918983692c9427aa8fe01eb7781a02**. It is now the live payload at **Z:/CFStage/VSCode-win32-x64**. The installer is **Z:/CFStage/CloudForgeSetup-x64.exe**, 332,456,355 bytes, SHA-256 **84d678396196cce1230aa9d9c2f2363c87adf4a72e4848a1d8c28eb628a9df94**. The service inside the payload matches **199a4f26ebcb45dbfc06e06b35e69a4251c73be1a45c4408c3c0c05b467741a2**. The installer is not Authenticode signed. The 30 new packages were imported into the local template store. `listTemplates` returned 60 templates: 30 built-in and 30 local. Old stage copies, service archives, installers, smoke logs and cargo target caches were removed. Git worktrees under **Z:/CFStage** were left in place.
+
+Template details still creates a blank-capable draft, and now also has **Add to &lt;open architecture&gt;**. Each wizard field shows Required or Optional, why a required field is required, and "Where do I find this?". A blank field keeps the template default, or waits until planning when the template has none. Adding a template reads the open local architecture and writes one new `template-&lt;slug&gt;.tf` through `previewFocusedSaveBatch` / `applyFocusedSaveBatch`. Repository architectures stay read-only. File bodies stay on the host. Confirm plans again and refuses a changed architecture. CloudForge does not run Terraform.
+
+The 30 new templates live in **Z:/cloudforge-templates** and **Z:/CloudForge-Templates**, ready to pack and import. They are not built into the service. The 30 built-ins in the service now carry field guidance. Entered parameter values are still not written by add-to-current. A suggested address range can sit inside a wider existing network. There is no canvas placement step. The signing key and Trivy run are still open. No template has been applied to a real cloud account.
+
+## Template wizard field guidance and 30 online templates — Claude, 30 November 2026
+
+Dale asked for 30 more templates, better versions of the 30 built-ins, and a wizard that says what every field is for, how to find the value, and, next to "Required", why it is required. Work is on branch **claude/project-thread-8bnjr9** in three repos: fXrazor/vscode (this file), fXrazor/CloudForge and fXrazor/cloudforge-templates.
+
+**Wizard (this repo).** **extensions/cloudforge/src/templates/parameterGuide.ts** adds built-in guidance for common variable names (subscription, tenant, project and organisation IDs, AWS account ID, region, CIDR, SSH key, kubeconfig, namespace, ARNs, Entra object IDs, certificates, bucket and globally unique names, host names, enable_ and create_ switches, retention and tags). **parameters.ts** reads the schema's **description**, **x-cloudforge-help**, **examples** and **x-cloudforge-why-required** first and falls back to that guide. **resources/templates/library.js** and **library.css** show a Required, Optional, Set before plan, Set in terminal or Set after creating badge, the reason a field is required, what happens if an optional one is left as it is, a "Where do I find this?" disclosure with an example, and a count banner. Fields use aria-describedby and aria-required. The details Parameters tab has the same columns. A new test in **test/templateLibraryUi.test.ts** covers it. All 177 extension tests pass and a strict type check of the two TypeScript files is clean.
+
+**Built-ins (CloudForge repo).** Every property in the 30 built-in parameter schemas now has a description, help, an example, a format where it fits, and a why-required for fields with no default. Variable descriptions and READMEs ("Values you need") match, and every version took a patch bump. The schema doc in **docs/protocol/schemas/templates/template-parameters.schema.json** documents the three new keys. **LevelMetrics** now counts VPC Lattice and NCC spokes as links and recognises more firewall, policy and logging types.
+
+**Online catalogue (cloudforge-templates repo).** The scaffold from project files is merged onto Dale's first commit, and **tools/cftemplate.py check** now fails on a level mismatch with the same rules as the service. There are 30 new templates, all distinct from the built-ins: 10 Basic, 10 Intermediate and 10 Advanced across Azure (10), AWS (10), Google Cloud (7) and Kubernetes (3). They are listed in section 8 of [Template levels and catalogue](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md). Each passes **terraform fmt** and **validate** offline with Terraform 1.17.2 (AzureRM 5.15.0, AWS 6.74.0, Google 6.50.0, Kubernetes 2.38.0, Archive 2.8.1), the level check, the package and schema checks, and the wizard field check (251 fields, no gaps). CI now pins Terraform 1.17.2, because the templates require 1.10 or later. Trivy could not be downloaded here, so its first run is in CI.
+
+**Not done here.** The minisign key must be generated on Dale's PC (CONTRIBUTING.md, Signing key) and **keys/official.pub** committed before the first signed release. Cargo tests need Windows. No template has been applied to a real cloud.
+
+**Next.** Run the Windows checklist in project files **template-library/wizard-and-online-templates/TEST-CHECKLIST.md**, then merge the three PRs together. After the signing key exists, tag a release in cloudforge-templates and point the desktop catalogue source at it.
+
+## Template drafts and Provider Library — Codex, 29 November 2026
+
+Desktop **main** at **Z:/CloudForge-Code** started from **2cc2a6c1dc9** and pairs with Rust **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1. The desktop owns template creation, both library webviews, project-tree drag and drop, and the sidebar artwork. The existing Name, Providers, Parameters and Review steps accept blanks. Template creation assigns a unique folder name when left blank. Terraform defaults stay in source. Input labels and help explain what Terraform needs before planning. The wizard checks values the user enters. Drops create a new project architecture. The desktop broker accepts the exact `terraform.tfvars` starter file when creating a draft.
+
+The Provider Library shows local package and schema status for each version, the active architecture’s locked versions, and registry releases. Its downloads, schema extraction, and imports reuse the existing service-backed provider commands. The activity bar uses the supplied Lightning T and Terraform artwork.
+
+The 178 extension tests and native type check passed. Chromium exercised blank draft creation, drag and drop, exact-version actions, cached registry status, and the narrow layout. The portable build verification opens both libraries in a disposable Workbench profile before the shared stage is replaced.
+
+## Portable catalogue build fix — Codex, 29 November 2026
+
+The desktop **main** at **Z:/CloudForge-Code** started from **36df1313624**. `extensions/cloudforge/tsconfig.json` enables TypeScript's relative import extension rewriting so the packaging type check accepts the template modules and CommonJS output resolves their emitted JavaScript. The native type check, CommonJS emit and all 176 extension tests passed.
+
+The paired Windows x64 Rust release executable at **Z:/CloudForge** is **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1, SHA-256 **8dec6194f491810b2499cf373b73136573cb9b46ffd99e4a2cfc09fc007181ef**. Its protocol smoke returned all 30 templates and rejected a duplicate scratch import without changing files. Build the portable desktop with `corepack pnpm run gulp vscode-win32-x64-min`, stage and verify the release sidecar with `serviceArtifact.ts`, and check Template Library from a disposable Workbench profile before replacing **Z:/CFStage/VSCode-win32-x64**.
+
 ## Advanced Template Library completion — Codex, 29 November 2026
 
 Codex is the integration owner. Work was done in the desktop **main** at **Z:/CloudForge-Code**, starting from **17b139d787d**, and service **main** at **Z:/CloudForge**, starting from **e93888c**. The paired service revision is **44fa9bc02848d7e0056254391adfce949475a9e1**, protocol 1. The service owns the A2–A10 packages and exact 30-entry registry. The desktop owns the governance and transit preview containers, their regression test, the [catalogue research and verification](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md), and the TerraVision A6 reference.

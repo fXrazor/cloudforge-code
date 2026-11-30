@@ -91,6 +91,7 @@
 	"chat.command.proposals": "Inspect pending AI and blueprint proposals for the active architecture.",
 	"viewContainer.providers": "Providers",
 	"view.providers": "Providers",
+	"command.openProviderLibrary": "Open Provider Library",
 	"command.providers.refresh": "Refresh Providers",
 	"command.providers.download": "Download Provider Version…",
 	"command.providers.extractSchema": "Extract Schema",

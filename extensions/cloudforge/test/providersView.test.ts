@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BROWSE_GROUPS, buildProvidersModel, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderVersions, projectNextAction, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
+import { BROWSE_GROUPS, buildProvidersModel, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderLibraryMessage, parseProviderVersions, projectNextAction, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
 import type { CanvasDependencyReport } from '../src/canvas/protocol.ts';
 
 const AZ = 'registry.terraform.io/hashicorp/azurerm';
@@ -13,6 +13,14 @@ const RANDOM = 'registry.terraform.io/hashicorp/random';
 const GOOGLE = 'registry.terraform.io/hashicorp/google';
 const pkg = (address: string, version: string, platform = 'windows_amd64') => ({ key: { address, version, platform }, sizeBytes: 1000, sha256: 'a'.repeat(64), recordedAt: '2026-11-26T00:00:00Z' });
 const snap = (address: string, version: string) => ({ address, version, formatVersion: '1.0', sha256: 'b'.repeat(64), resourceCount: 10, dataSourceCount: 2 });
+
+test('the provider library only accepts named actions and exact versions for downloads and extraction', () => {
+	assert.deepEqual(parseProviderLibraryMessage({ type: 'versions', address: AZ.toUpperCase(), refresh: true }), { type: 'versions', address: AZ, refresh: true });
+	assert.deepEqual(parseProviderLibraryMessage({ type: 'download', address: AZ, version: '5.15.0' }), { type: 'download', address: AZ, version: '5.15.0' });
+	assert.equal(parseProviderLibraryMessage({ type: 'download', address: AZ, version: 'latest' }), undefined);
+	assert.equal(parseProviderLibraryMessage({ type: 'extract', address: 'https://' + AZ, version: '5.15.0' }), undefined);
+	assert.equal(parseProviderLibraryMessage({ type: 'execute', address: AZ, version: '5.15.0' }), undefined);
+});
 
 const report: CanvasDependencyReport = {
 	sourceRevision: 'c'.repeat(64), engine: 'terraform', engineInferred: false, lockState: 'valid',

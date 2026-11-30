@@ -15,6 +15,8 @@
 	/* ---------- Small helpers ---------- */
 	const $ = (s, r = document) => r.querySelector(s);
 	const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
+	const markUri = $('meta[name="cloudforge-library-mark"]')?.content;
+	const libraryHeading = '<h1 class="library-heading">' + (markUri ? '<img src="' + esc(markUri) + '" alt="">' : '') + 'Template Library</h1>';
 	const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const keyOf = t => t.id + '@' + t.version;
@@ -50,7 +52,7 @@
 		q: '', sort: saved.sort || 'recommended', layout: saved.layout === 'list' ? 'list' : 'grid', provider: 'all', level: 'all',
 		facets: { templateType: new Set(), categories: new Set(), difficulty: new Set(), trust: new Set(), source: new Set() },
 		drawer: false, menu: false, previews: {}, details: {}, compat: {}, wizard: undefined, quick: undefined, heroVB: undefined,
-		modal: undefined, pending: undefined,
+		modal: undefined, pending: undefined, creatingKey: undefined,
 	};
 	function remember() {
 		try { vscode.setState({ route: S.route, key: S.key, detailTab: S.detailTab, sort: S.sort, layout: S.layout }); } catch { /* ignore */ }
@@ -423,7 +425,7 @@
 	function cardHtml(t) {
 		const key = keyOf(t);
 		const tags = t.categories.map(x => '<span class="tag">' + esc(cap(x)) + '</span>').join('') + trustPill(t);
-		return '<article class="card" data-open="' + esc(key) + '" aria-label="' + esc(cardLabel(t)) + '">' +
+		return '<article class="card" data-open="' + esc(key) + '" aria-label="' + esc(cardLabel(t)) + '"' + (S.project ? ' draggable="true" data-template-drag="' + esc(key) + '"' : '') + '>' +
 			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button><button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div></div>' +
 			'<div class="card-body">' +
 			'<div class="card-head">' + providerBadge(t, 26) + '<h3><button type="button" class="card-title" data-open="' + esc(key) + '">' + esc(t.name) + '</button></h3></div>' +
@@ -448,11 +450,11 @@
 		const all = templates();
 		const view = $('#view');
 		if (S.loading && !S.page) {
-			view.innerHTML = '<div class="lib"><div class="lib-hero"><div class="t"><h1>Template Library</h1><p>Loading templates…</p></div></div><div class="grid">' + [1, 2, 3, 4, 5, 6].map(() => '<div class="card"><div class="preview"><div class="skel"></div></div><div class="card-body"><div class="skel">&nbsp;</div><div class="skel">&nbsp;</div></div></div>').join('') + '</div></div>';
+			view.innerHTML = '<div class="lib"><div class="lib-hero"><div class="t">' + libraryHeading + '<p>Loading templates…</p></div></div><div class="grid">' + [1, 2, 3, 4, 5, 6].map(() => '<div class="card"><div class="preview"><div class="skel"></div></div><div class="card-body"><div class="skel">&nbsp;</div><div class="skel">&nbsp;</div></div></div>').join('') + '</div></div>';
 			return;
 		}
 		if (S.error && !S.page) {
-			view.innerHTML = '<div class="lib"><div class="lib-hero"><div class="t"><h1>Template Library</h1></div></div><div class="banner err"><span class="ic">' + ICON.err + '</span><p><strong>The template library could not load.</strong> ' + esc(S.error) + '</p></div><div><button type="button" class="btn secondary" data-refresh>' + ICON.refresh + 'Try again</button></div></div>';
+			view.innerHTML = '<div class="lib"><div class="lib-hero"><div class="t">' + libraryHeading + '</div></div><div class="banner err"><span class="ic">' + ICON.err + '</span><p><strong>The template library could not load.</strong> ' + esc(S.error) + '</p></div><div><button type="button" class="btn secondary" data-refresh>' + ICON.refresh + 'Try again</button></div></div>';
 			return;
 		}
 		const shown = filtered();
@@ -503,7 +505,7 @@
 		const activeChip = S.provider;
 		view.innerHTML =
 			'<div class="lib">' +
-			'<div class="lib-hero"><div class="t"><h1>Template Library</h1><p>Start from an architecture that already works. Every template is checked on this computer before you use it, and nothing is ever run.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button></div>' +
+			'<div class="lib-hero"><div class="t">' + libraryHeading + '<p>Start from an architecture that already works. Every template is checked on this computer before you use it, and nothing is ever run.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button></div>' +
 			'<p class="fresh">' + freshness() + (S.project && S.project.activeName ? '<span>' + st('info', 'Fit is checked against ' + S.project.activeName) + '</span>' : '') + '</p>' +
 			'<div class="toolbar"><div class="search">' + ICON.search + '<input class="input" id="q" type="search" placeholder="Search names, tags or resource types" aria-label="Search templates" value="' + esc(S.q) + '">' + (S.q ? '' : '<span class="kbd" aria-hidden="true">/</span>') + '</div>' +
 			'<label for="sort" class="note">Sort</label><select class="input" id="sort">' +
@@ -518,17 +520,24 @@
 
 	/* ---------- Details ---------- */
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
-	function canCreate() { return !!S.project; }
+	function canCreate() { return !!S.project && !S.creatingKey; }
 	/** A free architecture name from the template id: hub-spoke, then hub-spoke-2 and so on. */
 	function suggestName(t) {
-		const base = (t.id.split('.').pop() || 'architecture').replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '') || 'architecture';
+		const slug = (t.id.split('.').pop() || '').replace(/[^a-z0-9-]/gi, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+		const base = slug && !RESERVED.test(slug) ? slug : 'template';
 		const taken = new Set(((S.project && S.project.architectures) || []).map(a => a.toLowerCase()));
-		if (!taken.has(base)) { return base; }
-		for (let n = 2; n < 1000; n++) { if (!taken.has(base + '-' + n)) { return base + '-' + n; } }
-		return base + '-copy';
+		let name = base;
+		for (let index = 2; taken.has(name.toLowerCase()); index++) { name = base + '-' + index; }
+		return name;
 	}
 	function createBlocker(t, d) {
 		if (!S.project) { return 'Open a CloudForge project first. The new architecture is created inside it.'; }
+		if (d && d.details && !d.details.usable) { return 'This template has safety problems and cannot be used. See Safety check.'; }
+		return '';
+	}
+	function addBlocker(t, d) {
+		if (!S.project) { return 'Open a CloudForge project first.'; }
+		if (!S.project.activeName) { return 'Open an architecture first. This adds the template into the one that is open.'; }
 		if (d && d.details && !d.details.usable) { return 'This template has safety problems and cannot be used. See Safety check.'; }
 		return '';
 	}
@@ -623,7 +632,7 @@
 				return '<div class="panel"><div class="tbl"><table><thead><tr><th>Address</th><th>Kind</th><th>File</th></tr></thead><tbody>' + dg.nodes.map(n => '<tr><td class="mono">' + esc(n.id) + '</td><td><span class="ty">' + (n.icon && S.assets ? '<img src="' + esc(iconUrl(n.icon)) + '" alt="">' : '') + esc(n.label) + '</span></td><td class="mono">' + esc(n.file + ':' + n.line) + '</td></tr>').join('') + '</tbody></table></div></div>';
 			case 'parameters':
 				return d.fields.length
-					? '<div class="panel"><div class="tbl"><table><thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead><tbody>' + d.fields.map(f => '<tr><td class="mono">' + esc(f.name) + '</td><td class="mono">' + esc(f.kind) + '</td><td class="mono">' + esc(f.skip === 'sensitive' ? '(sensitive)' : f.defaultText || (f.required ? '(required)' : '')) + '</td><td>' + esc(f.description || '') + (f.skip === 'cloudAccount' ? ' <span class="note">Not asked for: cloud account ids belong to Cloud Connections.</span>' : f.skip === 'complex' ? ' <span class="note">Set this in terraform.tfvars after creating.</span>' : '') + '</td></tr>').join('') + '</tbody></table></div><p class="note">Passwords, keys and tokens are always sensitive variables. A template never carries their values, and CloudForge never writes them.</p></div>'
+					? '<div class="panel"><div class="tbl"><table><thead><tr><th>Name</th><th>Needed</th><th>Default</th><th>What it is for and where to find it</th></tr></thead><tbody>' + d.fields.map(f => '<tr><td class="mono">' + esc(f.name) + '<br><span class="note">' + esc(f.kind) + '</span></td><td>' + fieldBadge(f) + '</td><td class="mono">' + esc(f.skip === 'sensitive' ? '(sensitive)' : f.defaultText || (needsValue(f) ? '(needed before planning)' : '')) + '</td><td>' + esc(f.description || '') + (needsValue(f) || (f.skip && f.whyRequired) ? '<br><span class="why"><strong>Why required:</strong> ' + esc(f.whyRequired || '') + '</span>' : '') + (f.help ? '<br><span class="note">' + esc(f.help) + '</span>' : '') + (f.skip === 'cloudAccount' ? ' <span class="note">Not asked for: set it in terraform.tfvars before you plan.</span>' : f.skip === 'complex' ? ' <span class="note">Set this in terraform.tfvars after creating.</span>' : '') + '</td></tr>').join('') + '</tbody></table></div><p class="note">Passwords, keys and tokens are always sensitive variables. A template never carries their values, and CloudForge never writes them.</p></div>'
 					: '<div class="panel"><p>This template has no parameters. Its values are written into the Terraform, so edit them on the canvas after you create it.</p></div>';
 			case 'terraform': {
 				const files = det.terraformFiles;
@@ -671,16 +680,18 @@
 		}
 		const d = S.details[S.key];
 		const blocker = createBlocker(t, d);
+		const addWhy = addBlocker(t, d);
 		const c = compatSummary(t);
 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
 			'<p>' + esc(t.summary) + '</p>' +
-			'<div class="det-actions"><button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : '') + '>Create architecture</button>' +
-			'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '">Add to current architecture</button>' +
+			'<div class="det-actions"><button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
+			'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>' +
 			'<button type="button" class="btn ghost" data-menu aria-haspopup="menu" aria-expanded="' + S.menu + '" title="More actions" aria-label="More actions">⋯</button>' +
 			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + (t.source === 'local' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : '') + '</div>' : '') +
 			(blocker ? '<span class="why" id="why-create">' + st('info', blocker) + '</span>' : '') +
+			(addWhy && addWhy !== blocker ? '<span class="why">' + st('info', addWhy) + '</span>' : '') +
 			'</div>' +
 			(c.kind && c.long ? '<div class="banner ' + c.kind + '"><span class="ic">' + ICON[c.kind] + '</span><p>' + esc(c.long) + '</p></div>' : '') +
 			'<dl class="kv"><dt>Type</dt><dd>' + esc(cap(t.templateType)) + '</dd><dt>Categories</dt><dd>' + esc(t.categories.map(cap).join(', ')) + '</dd><dt>Level</dt><dd>' + esc(LEVEL_LABEL[t.difficulty]) + '</dd><dt>Resources</dt><dd>' + t.resourceCount + (d && d.details ? ' in ' + plural(d.details.terraformFiles.length, 'file', 'files') : '') + '</dd><dt>Provider</dt><dd><code>' + esc(constraintText(t)) + '</code></dd><dt>Parameters</dt><dd>' + (d && d.fields ? (d.fields.filter(f => !f.skip).length || 'None') : '…') + '</dd><dt>Publisher</dt><dd>' + esc(t.publisher) + '</dd></dl>' +
@@ -710,7 +721,7 @@
 	}
 	function closeModal() {
 		$('#modal-root').innerHTML = '';
-		S.modal = undefined; S.quick = undefined; S.wizard = undefined;
+		S.modal = undefined; S.quick = undefined; S.wizard = undefined; S.add = undefined;
 		if (lastFocus && lastFocus.focus && document.body.contains(lastFocus)) { lastFocus.focus(); }
 	}
 	const modalOpen = () => !!$('#modal-root .modal');
@@ -724,44 +735,89 @@
 	const RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 	function nameProblem(name) {
 		const n = name.trim();
-		if (!n) { return 'Give the architecture a name.'; }
+		if (!n) { return ''; }
 		if (n.length > 255 || NAME_BAD.test(n) || n.endsWith('.') || RESERVED.test(n.split('.')[0])) { return 'Use a valid folder name: no < > : " / \\ | ? * and no trailing dot.'; }
 		if (((S.project && S.project.architectures) || []).some(a => a.toLowerCase() === n.toLowerCase())) { return 'An architecture with that name already exists. Choose another name; CloudForge never overwrites one.'; }
 		return '';
 	}
-	const STEPS = ['Name', 'Providers', 'Parameters', 'Review'];
-	function fieldHtml(f, W) {
-		const value = W.values[f.name] ?? f.defaultText;
-		const problem = W.errors[f.name];
-		const id = 'p-' + f.name;
-		const ty = '<span class="ty mono"> ' + esc(f.kind) + (f.required && !f.defaultText ? ' · required' : '') + '</span>';
-		if (f.skip) {
-			const why = f.skip === 'cloudAccount' ? 'Not asked for here. Cloud account ids belong to Cloud Connections; set it yourself before you plan.' : f.skip === 'sensitive' ? 'Sensitive. Set it in your terminal (TF_VAR_' + f.name + '); CloudForge never writes it.' : 'A complex value. Set it in terraform.tfvars after creating.';
-			return '<div class="field skipped"><span class="label">' + esc(f.title) + ty + '</span><span class="help">' + esc(why) + '</span></div>';
-		}
-		let input;
-		if (f.kind === 'bool') {
-			input = '<select class="input" id="' + esc(id) + '" data-param="' + esc(f.name) + '"><option value="true"' + (value === 'true' ? ' selected' : '') + '>On</option><option value="false"' + (value !== 'true' ? ' selected' : '') + '>Off</option></select>';
-		} else if (f.options) {
-			input = '<select class="input" id="' + esc(id) + '" data-param="' + esc(f.name) + '">' + f.options.map(o => '<option' + (o === value ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
-		} else if (f.kind === 'map') {
-			input = '<textarea class="input mono" id="' + esc(id) + '" data-param="' + esc(f.name) + '" rows="3" placeholder="key=value, one per line"' + (problem ? ' aria-invalid="true"' : '') + '>' + esc(value) + '</textarea>';
-		} else {
-			input = '<input class="input mono" id="' + esc(id) + '" data-param="' + esc(f.name) + '" value="' + esc(value) + '"' + (f.kind === 'number' ? ' inputmode="decimal"' : '') + (f.required && !f.defaultText ? ' placeholder="Required"' : f.kind === 'list' ? ' placeholder="Comma separated"' : '') + (problem ? ' aria-invalid="true" aria-describedby="' + esc(id) + '-err"' : '') + '>';
-		}
-		return '<div class="field"><label for="' + esc(id) + '">' + esc(f.title) + ty + '</label>' + input +
-			(f.description ? '<span class="help">' + esc(f.description) + '</span>' : '') +
-			(problem ? '<span class="problem" id="' + esc(id) + '-err">' + ICON.err + esc(problem) + '</span>' : '') + '</div>';
+	// Required means Terraform has no default and the wizard does not supply the value elsewhere.
+	const needsValue = f => !f.skip && f.required && !f.hasDefault;
+	function fieldGuideHtml(f, id) {
+		const parts = [];
+		if (f.help) { parts.push('<p>' + esc(f.help) + '</p>'); }
+		if (f.example) { parts.push('<p class="ex">Example: <code class="mono">' + esc(f.example) + '</code></p>'); }
+		return parts.length ? '<details class="find" id="' + esc(id) + '-find"><summary>Where do I find this?</summary>' + parts.join('') + '</details>' : '';
 	}
+	function requirementHtml(f, id) {
+		if (f.skip) { return ''; }
+		if (needsValue(f)) {
+			return '<span class="why" id="' + esc(id) + '-why"><strong>Why required:</strong> ' + esc(f.whyRequired || 'The template has no default for this value, because it is specific to you or your account.') + '</span>';
+		}
+		const text = f.hasDefault && f.defaultText
+			? 'Optional. Leave this blank to keep the template default.'
+			: f.hasDefault ? 'Optional. Leave this blank to keep the template default.'
+				: 'Optional. Leave it empty to skip this.';
+		return '<span class="opt-note" id="' + esc(id) + '-why">' + esc(text) + '</span>';
+	}
+	function fieldBadge(f) {
+		if (f.skip === 'cloudAccount') { return '<span class="badge acct">Set before plan</span>'; }
+		if (f.skip === 'sensitive') { return '<span class="badge acct">Set in terminal</span>'; }
+		if (f.skip) { return '<span class="badge opt">Set after creating</span>'; }
+		return needsValue(f) ? '<span class="badge req">Required</span>' : '<span class="badge opt">Optional</span>';
+	}
+	function fieldHtml(f, W) {
+		const value = W.values[f.name] ?? '';
+		const problem = W.errors[f.name];
+		const id = 'draft-' + f.name;
+		const ty = '<span class="ty mono">' + esc(f.kind) + '</span>';
+		const purpose = f.description ? '<span class="help" id="' + esc(id) + '-help">' + esc(f.description) + '</span>' : '';
+		if (f.skip) {
+			const why = f.skip === 'cloudAccount' ? 'Not asked for here. Cloud account IDs are never stored in a template: set ' + f.name + ' in terraform.tfvars, or as TF_VAR_' + f.name + ', before you plan.' : f.skip === 'sensitive' ? 'Sensitive. Set it in your terminal as TF_VAR_' + f.name + ' before you plan; CloudForge never writes it to a file.' : 'A complex value. Set it in terraform.tfvars after creating.';
+			return '<div class="field skipped"><span class="label">' + esc(f.title) + ' ' + fieldBadge(f) + ty + '</span>' + purpose +
+				(f.whyRequired ? '<span class="why"><strong>Why it is needed:</strong> ' + esc(f.whyRequired) + '</span>' : '') +
+				'<span class="opt-note">' + esc(why) + '</span>' + fieldGuideHtml(f, id) + '</div>';
+		}
+		const described = [f.description ? id + '-help' : '', id + '-why', (f.help || f.example) ? id + '-find' : '', problem ? id + '-err' : ''].filter(Boolean).join(' ');
+		const aria = ' aria-describedby="' + esc(described) + '"' + (needsValue(f) ? ' aria-required="true"' : '') + (problem ? ' aria-invalid="true"' : '');
+		const empty = f.hasDefault ? 'Use template default' : 'Set later';
+		const attributes = ' class="input mono" id="' + esc(id) + '" data-param="' + esc(f.name) + '" maxlength="4096"' + aria;
+		let control;
+		if (f.kind === 'bool' || f.options) {
+			const options = f.kind === 'bool' ? [['true', 'On'], ['false', 'Off']] : f.options.map(option => [option, option]);
+			control = '<select' + attributes + '><option value="">' + esc(empty) + '</option>' + options.map(([key, label]) =>
+				'<option value="' + esc(key) + '"' + (key === value ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select>';
+		} else if (f.kind === 'map') {
+			control = '<textarea' + attributes + ' rows="3" placeholder="' + esc(f.example ? 'e.g. ' + f.example : 'key=value, one per line') + '">' + esc(value) + '</textarea>';
+		} else {
+			const placeholder = f.example ? 'e.g. ' + f.example : f.kind === 'list' ? 'Comma-separated values' : empty;
+			control = '<input' + attributes + ' value="' + esc(value) + '" placeholder="' + esc(placeholder) + '"' + (f.kind === 'number' ? ' inputmode="decimal"' : '') + '>';
+		}
+		return '<div class="field' + (needsValue(f) ? ' required' : '') + '"><label for="' + esc(id) + '">' + esc(f.title) + ' ' + fieldBadge(f) + ty + '</label>' + control + purpose +
+			requirementHtml(f, id) +
+			(problem ? '<span class="problem" id="' + esc(id) + '-err">' + ICON.err + esc(problem) + '</span>' : '') + fieldGuideHtml(f, id) + '</div>';
+	}
+	function parameterSummaryHtml(fields) {
+		const asked = fields.filter(f => !f.skip);
+		const need = asked.filter(needsValue).length;
+		const later = fields.length - asked.length;
+		const text = (need ? plural(need, 'value is', 'values are') + ' required: the template cannot guess them, and each one says why. Leave a required field blank to set it before planning. ' : 'Nothing is required. ') +
+			(asked.length - need ? plural(asked.length - need, 'field is', 'fields are') + ' optional. Leave one blank to keep its template default. ' : '') +
+			(later ? plural(later, 'value is', 'values are') + ' set outside the wizard, as shown below. ' : '') +
+			'Open "Where do I find this?" under any field for steps.';
+		return '<div class="banner info param-summary"><span class="ic">' + ICON.info + '</span><p>' + esc(text) + '</p></div>';
+	}
+	const STEPS = ['Name', 'Providers', 'Parameters', 'Review'];
 	function wizardHtml() {
 		const W = S.wizard, t = byKey(W.key), d = S.details[W.key];
 		if (!t) { return ''; }
 		let body = '';
 		const ready = d && d.details;
+		const busy = W.validationPending || S.creatingKey === W.key;
+		const suggestedName = suggestName(t);
 		if (W.step === 1) {
 			const problem = nameProblem(W.name);
-			body = '<div class="field"><label for="w-name">Architecture name</label><input class="input" id="w-name" value="' + esc(W.name) + '" autofocus' + (problem ? ' aria-invalid="true" aria-describedby="w-name-err"' : '') + '><span class="help">Created as architectures/&lt;name&gt;/ in ' + esc(S.project ? S.project.name : 'this project') + '. It must be new; CloudForge never writes into an existing folder.</span>' +
-				(problem ? '<span class="problem" id="w-name-err">' + ICON.err + esc(problem) + '</span>' : '<span class="st ok">' + ICON.ok + 'Name is free</span>') + '</div>';
+			body = '<div class="field"><label for="w-name">Architecture name <span class="ty">· Optional</span></label><input class="input" id="w-name" value="' + esc(W.name) + '" placeholder="' + esc(suggestedName) + '" maxlength="255" autofocus' + (problem ? ' aria-invalid="true" aria-describedby="w-name-err"' : '') + '><span class="help">Created as architectures/&lt;name&gt;/ in ' + esc(S.project ? S.project.name : 'this project') + '. Leave it blank to use the suggested name.</span>' +
+				(problem ? '<span class="problem" id="w-name-err">' + ICON.err + esc(problem) + '</span>' : '') + '</div>';
 		} else if (W.step === 2) {
 			const entry = S.compat[W.key];
 			body = '<p>The new architecture gets its own provider lock file the first time you run init, so it keeps the versions the author tested.</p>' +
@@ -770,35 +826,42 @@
 				'<p class="note">CloudForge does not download providers here. Get Ready does that when you choose, and runs init and plan offline.</p>';
 		} else if (W.step === 3) {
 			if (!ready) {
-				body = '<p>Reading the template…</p>';
+				body = d?.error ? '<p role="alert">' + esc(d.error) + '</p>' : '<p>Reading the template…</p>';
 			} else if (!d.fields.length) {
 				body = '<p>This template has no parameters. Its values are written into the Terraform; edit them on the canvas after you create it.</p>';
 			} else {
 				let group;
-				body = d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, W); }).join('') +
-					'<p class="note">Values go into terraform.tfvars in the new folder. Sensitive values are never written there.</p>';
+				body = parameterSummaryHtml(d.fields) + d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, W); }).join('') +
+					'<p class="note">Enter any values you have. A blank field keeps the template default, or waits until you plan when the template has no default. Sensitive values are never written.</p>';
 			}
 		} else {
 			const files = ready ? d.details.terraformFiles.map(f => f.fileName) : [];
-			const writesVars = ready && d.fields.some(f => !f.skip || f.skip === 'cloudAccount' || f.skip === 'sensitive');
-			body = '<dl class="kv"><dt>Template</dt><dd>' + esc(t.name) + ' <span class="mono">v' + esc(t.version) + '</span></dd><dt>Name</dt><dd>' + esc(W.name.trim()) + '</dd><dt>Folder</dt><dd class="mono">architectures/' + esc(W.name.trim()) + '/</dd><dt>Providers</dt><dd class="mono">' + esc(constraintText(t)) + '</dd></dl>' +
+			const writesVars = ready && d.fields.some(f => f.skip === 'sensitive' || f.required && !f.hasDefault || !f.skip && W.values[f.name]?.trim());
+			body = '<dl class="kv"><dt>Template</dt><dd>' + esc(t.name) + ' <span class="mono">v' + esc(t.version) + '</span></dd><dt>Name</dt><dd>' + esc(W.name.trim() || suggestedName) + '</dd><dt>Folder</dt><dd class="mono">architectures/' + esc(W.name.trim() || suggestedName) + '/</dd><dt>Providers</dt><dd class="mono">' + esc(constraintText(t)) + '</dd></dl>' +
 				'<div><strong>Files to write</strong><div class="files">' + files.concat(writesVars ? ['terraform.tfvars'] : []).map(f => '<span class="pill mono">' + esc(f) + '</span>').join('') + '</div></div>' +
 				(W.failure ? '<div class="banner err"><span class="ic">' + ICON.err + '</span><p>' + esc(W.failure) + '</p></div>' : '') +
 				'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> CloudForge writes these files and opens the canvas. It does not run terraform init, plan or apply.</p></div>';
 		}
-		const nextDisabled = (W.step === 1 && !!nameProblem(W.name)) || (W.step === 3 && (!ready || W.busy));
+		const nextDisabled = (W.step === 1 && !!nameProblem(W.name)) || (W.step === 3 && (!ready || busy));
 		return '<div class="m-head"><div class="top"><h2 id="m-title">Create architecture from ' + esc(t.name) + '</h2><button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div>' +
 			'<ol class="steps">' + STEPS.map((s, i) => '<li' + (i + 1 === W.step ? ' aria-current="step"' : i + 1 < W.step ? ' class="done"' : '') + '><b>' + (i + 1 < W.step ? '✓' : i + 1) + '</b>' + s + '</li>').join('') + '</ol></div>' +
 			'<div class="m-body">' + body + '</div>' +
-			'<div class="m-foot"><span class="note">Step ' + W.step + ' of 4</span><span class="sp"></span>' + (W.step > 1 ? '<button type="button" class="btn secondary" data-wstep="-1"' + (W.busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal>Cancel</button>') +
-			(W.step < 4 ? '<button type="button" class="btn primary" data-wstep="1"' + (nextDisabled ? ' disabled' : '') + '>Next</button>' : '<button type="button" class="btn primary" data-wcreate' + (W.busy || !ready ? ' disabled' : '') + '>' + (W.busy ? 'Creating…' : 'Create architecture') + '</button>') + '</div>';
+			'<div class="m-foot"><span class="note">Step ' + W.step + ' of 4</span><span class="sp"></span>' + (W.step > 1 ? '<button type="button" class="btn secondary" data-wstep="-1"' + (busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal>Cancel</button>') +
+			(W.step < 4 ? '<button type="button" class="btn primary" data-wstep="1"' + (nextDisabled ? ' disabled' : '') + '>Next</button>' : '<button type="button" class="btn primary" data-wcreate' + (busy || !ready || !S.project || !d.details.usable ? ' disabled' : '') + '>' + (busy ? 'Creating…' : 'Create architecture') + '</button>') + '</div>';
+	}
+	function createDraft(key, name = '', values = {}) {
+		const template = byKey(key);
+		if (!template || !canCreate() || createBlocker(template, S.details[key])) { return; }
+		S.creatingKey = key;
+		post({ type: 'create', templateId: template.id, version: template.version, name, values });
+		if (S.modal) { refreshModal(); } else { render(); }
 	}
 	function refreshModal(focusId) {
 		const body = $('#modal-root .m-body'); const top = body ? body.scrollTop : 0;
 		const active = document.activeElement;
 		const keep = focusId || (active && active.id);
 		const pos = active && typeof active.selectionStart === 'number' ? active.selectionStart : null;
-		const html = S.modal === 'create' ? wizardHtml() : S.modal === 'quick' && S.quick ? quickHtml(byKey(S.quick)) : '';
+		const html = S.modal === 'create' ? wizardHtml() : S.modal === 'add' ? addHtml() : S.modal === 'quick' && S.quick ? quickHtml(byKey(S.quick)) : '';
 		if (!html) { closeModal(); return; }
 		$('#modal-root .modal').innerHTML = html;
 		sizePanAreas();
@@ -819,9 +882,47 @@
 		if (!t || !canCreate(t)) { return; }
 		needDetails(key);
 		needCompat(key);
-		S.wizard = { key, step: 1, name: suggestName(t), values: {}, errors: {}, busy: false };
+		S.wizard = { key, step: 1, name: '', values: Object.create(null), errors: Object.create(null), validationPending: false };
 		S.modal = 'create';
 		openModal(wizardHtml());
+	}
+	function addRows(items) {
+		return items.length ? '<ul class="note">' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
+	}
+	function addHtml() {
+		const A = S.add, t = A && byKey(A.key);
+		if (!t) { return ''; }
+		const title = 'Add ' + esc(t.name) + ' to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'the open architecture');
+		const head = '<div class="m-head"><div class="top"><h2 id="m-title">' + title + '</h2><button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>';
+		if (A.pending && !A.plan) {
+			return head + '<div class="m-body"><p>Reading the open architecture…</p></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button></div>';
+		}
+		if (A.error) {
+			return head + '<div class="m-body"><div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.error) + '</p></div></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Close</button>' +
+				'<button type="button" class="btn primary" data-add="' + esc(A.key) + '">Review again</button></div>';
+		}
+		const plan = A.plan || {};
+		const files = Array.isArray(plan.files) ? plan.files : [];
+		const remaps = Array.isArray(plan.addressRemaps) ? plan.addressRemaps : [];
+		const variables = (Array.isArray(plan.variables) ? plan.variables : []).filter(item => item.action !== 'reuse');
+		const ranges = Array.isArray(plan.cidrConflicts) ? plan.cidrConflicts : [];
+		const body = '<p>' + esc(plan.summary || '') + '</p>' +
+			'<div><strong>Files to add</strong><div class="files">' + (files.length ? files.map(file => '<span class="pill mono">' + esc(file.fileName) + '</span>').join('') : '<span class="note">Nothing to add</span>') + '</div></div>' +
+			(remaps.length ? '<p><strong>Renamed so they do not collide</strong></p>' + addRows(remaps.map(item => esc(item.from) + ' → ' + esc(item.to))) : '') +
+			(variables.length ? '<p><strong>Variables</strong></p>' + addRows(variables.map(item => esc(item.from) + (item.action === 'rename' ? ' → ' + esc(item.to) : ' added'))) : '') +
+			(ranges.length ? '<p><strong>Address ranges</strong></p>' + addRows(ranges.map(item => esc(item.message))) : '') +
+			'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> Existing variables are kept. New variables use the template defaults. CloudForge does not run terraform init, plan or apply.</p></div>';
+		const busy = !!A.applying;
+		return head + '<div class="m-body">' + body + '</div><div class="m-foot"><span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>' +
+			'<button type="button" class="btn primary" data-addapply' + (busy || !files.length ? ' disabled' : '') + '>' + (busy ? 'Adding…' : 'Add to architecture') + '</button></div>';
+	}
+	function openAdd(key) {
+		const t = byKey(key);
+		if (!t || addBlocker(t, S.details[key])) { return; }
+		S.add = { key, pending: true };
+		S.modal = 'add';
+		post({ type: 'planAdd', templateId: t.id, version: t.version, values: {} });
+		openModal(addHtml());
 	}
 	function openQuick(key) {
 		needDetails(key);
@@ -903,23 +1004,49 @@
 				if (S.modal) { refreshModal(); }
 				break;
 			case 'validation':
-				if (S.wizard && S.wizard.key === m.key) {
-					S.wizard.busy = false;
-					S.wizard.errors = m.errors || {};
-					if (!Object.keys(S.wizard.errors).length) { S.wizard.step = 4; }
-					refreshModal();
+				if (S.wizard?.key === m.key) {
+					const W = S.wizard;
+					W.validationPending = false;
+					W.errors = Object.assign(Object.create(null), m.errors);
+					const invalid = Object.keys(W.errors)[0];
+					if (!invalid) { W.step = 4; }
+					refreshModal(invalid ? 'draft-' + invalid : undefined);
 				}
 				break;
 			case 'created':
-				if (S.wizard && S.wizard.key === m.key) { closeModal(); }
-				toast(m.message || 'Architecture created.', 'ok');
+				if (S.creatingKey === m.key) { S.creatingKey = undefined; }
+				if (S.wizard?.key === m.key || S.quick === m.key) { closeModal(); }
+				render();
+				toast(m.message || 'Draft created.', 'ok');
+				break;
+			case 'addPlan':
+				if (S.add && S.add.key === m.key) {
+					S.add = { key: m.key, plan: m.plan };
+					if (S.modal === 'add') { refreshModal(); }
+				}
+				break;
+			case 'addFailed':
+				if (S.add && S.add.key === m.key) {
+					S.add = { key: m.key, error: m.message || 'CloudForge could not add this template.' };
+					if (S.modal === 'add') { refreshModal(); } else { toast(S.add.error, 'err'); }
+				} else { toast(m.message, 'err'); }
+				break;
+			case 'added':
+				if (S.modal === 'add') { closeModal(); }
+				toast(m.message || 'Added to the architecture.', 'ok');
 				break;
 			case 'createFailed':
-				if (S.wizard && S.wizard.key === m.key) {
-					S.wizard.busy = false;
+				if (S.creatingKey === m.key) { S.creatingKey = undefined; }
+				render();
+				if (S.wizard?.key === m.key) {
 					S.wizard.failure = m.message;
-					if (m.errors && Object.keys(m.errors).length) { S.wizard.errors = m.errors; S.wizard.step = 3; }
-					refreshModal();
+					S.wizard.errors = Object.assign(Object.create(null), m.errors);
+					if (Object.keys(S.wizard.errors).length) { S.wizard.step = 3; }
+					const invalid = Object.keys(S.wizard.errors)[0];
+					refreshModal(invalid ? 'draft-' + invalid : undefined);
+				} else {
+					if (S.modal) { refreshModal(); }
+					toast(m.message, 'err');
 				}
 				break;
 			case 'focus':
@@ -940,7 +1067,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -961,7 +1088,15 @@
 		if (d.closeModal !== undefined) { closeModal(); return; }
 		if (d.quick) { e.stopPropagation(); openQuick(d.quick); return; }
 		if (d.wizard) { e.stopPropagation(); if (!el.disabled) { openWizard(d.wizard); } return; }
-		if (d.add) { const t = byKey(d.add); if (t) { post({ type: 'addToArchitecture', templateId: t.id, version: t.version }); } return; }
+		if (d.add && d.addapply === undefined) { e.stopPropagation(); if (!el.disabled) { openAdd(d.add); } return; }
+		if (d.addapply !== undefined && S.add && S.add.plan && !el.disabled) {
+			const t = byKey(S.add.key);
+			if (!t) { return; }
+			S.add = { key: S.add.key, plan: S.add.plan, applying: true };
+			post({ type: 'applyAdd', templateId: t.id, version: t.version, values: {} });
+			refreshModal();
+			return;
+		}
 		if (d.open) { if (modalOpen()) { closeModal(); } go('details', d.open); return; }
 		if (d.go) { go(d.go); return; }
 		if (d.refresh !== undefined) { S.previews = {}; S.details = {}; S.compat = {}; S.loading = true; post({ type: 'refresh' }); render(); return; }
@@ -977,25 +1112,25 @@
 		if (d.dtab) { S.detailTab = d.dtab; render(); const tab = $('#dt-' + d.dtab); if (tab) { tab.focus(); } return; }
 		if (d.tf) { S.tfFile = d.tf; render(); return; }
 		if (d.menu !== undefined) { e.stopPropagation(); S.menu = !S.menu; render(); return; }
-		if (d.wstep && S.wizard) {
-			const W = S.wizard, delta = Number(d.wstep);
-			if (delta > 0 && W.step === 3 && S.details[W.key] && S.details[W.key].fields && S.details[W.key].fields.some(f => !f.skip)) {
-				const t = byKey(W.key);
-				W.busy = true; W.failure = undefined;
-				post({ type: 'validate', templateId: t.id, version: t.version, values: W.values });
-				refreshModal();
-				return;
+		if (d.wstep && S.wizard && !el.disabled) {
+			const W = S.wizard;
+			const delta = Number(d.wstep);
+			W.failure = undefined;
+			if (W.step === 3 && delta === 1 && Object.values(W.values).some(value => value.trim())) {
+				const template = byKey(W.key);
+				W.validationPending = true;
+				post({ type: 'validate', templateId: template.id, version: template.version, values: W.values });
+			} else {
+				W.step = clamp(W.step + delta, 1, 4);
 			}
-			W.step = clamp(W.step + delta, 1, 4); W.failure = undefined;
 			refreshModal();
+			$('#modal-root [data-wstep="1"]:not([disabled]), #modal-root [data-wcreate]:not([disabled])')?.focus();
 			return;
 		}
-		if (d.wcreate !== undefined && S.wizard) {
-			const W = S.wizard, t = byKey(W.key);
-			if (!t || W.busy || nameProblem(W.name)) { return; }
-			W.busy = true; W.failure = undefined;
-			post({ type: 'create', templateId: t.id, version: t.version, name: W.name.trim(), values: W.values });
-			refreshModal();
+		if (d.wcreate !== undefined && S.wizard && !el.disabled) {
+			const W = S.wizard;
+			W.failure = undefined;
+			createDraft(W.key, W.name.trim(), W.values);
 		}
 	});
 	document.addEventListener('input', e => {
@@ -1062,6 +1197,29 @@
 			else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
 		}
 	});
+	const dropZone = $('#template-drop');
+	const templateDragType = 'application/x-cloudforge-template';
+	document.addEventListener('dragstart', event => {
+		const card = event.target.closest?.('[data-template-drag]');
+		if (!card || !event.dataTransfer || !canCreate()) { return; }
+		event.dataTransfer.setData(templateDragType, card.dataset.templateDrag);
+		event.dataTransfer.effectAllowed = 'copy';
+		dropZone.hidden = false;
+	});
+	dropZone.addEventListener('dragover', event => {
+		if (!event.dataTransfer?.types.includes(templateDragType)) { return; }
+		event.preventDefault();
+		event.dataTransfer.dropEffect = 'copy';
+	});
+	dropZone.addEventListener('drop', event => {
+		event.preventDefault();
+		dropZone.hidden = true;
+		const key = event.dataTransfer?.getData(templateDragType);
+		if (key) { createDraft(key); }
+	});
+	document.addEventListener('dragend', () => { dropZone.hidden = true; });
+
+	let drag = null;
 	/* Pointing at a resource lights up its lines (dotted, accent) and dims the rest. */
 	let hotNode = null;
 	function lightLines(node) {
@@ -1086,7 +1244,6 @@
 		const node = e.target.closest && e.target.closest('.dg:not(.thumb) [data-node]');
 		lightLines(node || null);
 	});
-	let drag = null;
 	document.addEventListener('pointerdown', e => {
 		const area = e.target.closest && e.target.closest('[data-pan]');
 		if (!area || e.button !== 0) { return; }

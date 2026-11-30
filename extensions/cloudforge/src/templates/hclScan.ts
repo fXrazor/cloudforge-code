@@ -16,6 +16,10 @@ export interface TerraformBlock {
 	readonly file: string;
 	/** 1-based line of the block keyword. */
 	readonly line: number;
+	/** Inclusive start index of the block keyword in the file. */
+	readonly start: number;
+	/** Exclusive end index just past the closing brace. */
+	readonly end: number;
 }
 
 export type HclLiteral = string | number | boolean | readonly string[] | Readonly<Record<string, string>>;
@@ -213,7 +217,7 @@ export function scanTerraformBlocks(text: string, file: string): TerraformBlock[
 		if (close < 0) {
 			break;
 		}
-		blocks.push({ kind, labels, body: text.slice(open + 1, close), file, line: lineAt(text, start) });
+		blocks.push({ kind, labels, body: text.slice(open + 1, close), file, line: lineAt(text, start), start, end: close + 1 });
 		i = close + 1;
 	}
 	return blocks;

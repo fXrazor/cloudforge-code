@@ -10,7 +10,7 @@
 
 import { EventEmitter, l10n, MarkdownString, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, type Event, type TreeDataProvider } from 'vscode';
 import { formatMirrorBytes } from '../providerMirror/model';
-import { BROWSE_GROUPS, LOCAL_PLATFORM, projectNextAction, projectStatusLabel, shortProviderName, type BrowseProvider, type InstalledProviderRow, type InstalledVersionRow, type ProjectProviderRow, type ProvidersModel } from './model';
+import { BROWSE_GROUPS, LOCAL_PLATFORM, projectNextAction, projectStatusLabel, shortProviderName, type BrowseGroup, type BrowseProvider, type InstalledProviderRow, type InstalledVersionRow, type ProjectProviderRow, type ProvidersModel } from './model';
 
 export type ProvidersNode =
 	| { readonly type: 'section'; readonly section: 'project' | 'installed' | 'browse' }
@@ -46,6 +46,12 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 			this.extraBrowse.push({ address: lower, label: shortProviderName(lower), description: lower.split('/')[0] });
 		}
 		this.changeEmitter.fire(undefined);
+	}
+
+	get browseGroups(): readonly BrowseGroup[] {
+		return this.extraBrowse.length
+			? [...BROWSE_GROUPS, { id: 'added', label: l10n.t('Added'), providers: [...this.extraBrowse] }]
+			: BROWSE_GROUPS;
 	}
 
 	/** Forgets cached version lists so the next expand asks the registry again. */
@@ -97,10 +103,7 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 		switch (element.type) {
 			case 'section':
 				if (element.section === 'browse') {
-					const groups: ProvidersNode[] = BROWSE_GROUPS.map(group => ({ type: 'browseGroup', id: group.id, label: group.label, providers: group.providers }));
-					if (this.extraBrowse.length) {
-						groups.push({ type: 'browseGroup', id: 'added', label: l10n.t('Added'), providers: [...this.extraBrowse] });
-					}
+					const groups: ProvidersNode[] = this.browseGroups.map(group => ({ type: 'browseGroup', ...group }));
 					groups.push({ type: 'message', text: l10n.t('Another provider…'), icon: 'add', command: { id: 'cloudforge.providers.browseOther', title: l10n.t('Another provider…') } });
 					return groups;
 				}

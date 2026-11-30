@@ -3,17 +3,18 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// The Template Library editor tab: browse, details, and create an architecture from a template.
-// The page only asks; this host checks every request, reads templates from the Rust service via
-// the store, and writes nothing itself. Creating goes through the project controller's existing
-// `createArchitecture` path, which never overwrites a folder.
+// The Template Library editor tab: browse, details, create an architecture, or add a template
+// into the open local architecture. The page only asks; this host checks every request and reads
+// templates from the Rust service via the store. Creating goes through `createArchitecture`.
+// Adding plans again at confirm time and writes only through previewFocusedSaveBatch.
 
 import { randomBytes } from 'node:crypto';
 import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, type Event, type ExtensionContext, type WebviewPanel } from 'vscode';
+import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPlan';
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
 import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
-import { renderTfvars, validateParameters } from './parameters';
+import { renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import type { TemplateStore, TemplateView } from './store';
 
 export interface LibraryProjectInfo {
@@ -23,6 +24,19 @@ export interface LibraryProjectInfo {
 	readonly activeArchitectureId?: string;
 }
 
+export interface ArchitectureSourceFile {
+	readonly fileName: string;
+	readonly contents: string;
+}
+
+export type ArchitectureSourceRead =
+	| { readonly ok: true; readonly architectureName: string; readonly sourceRevision: string; readonly files: readonly ArchitectureSourceFile[] }
+	| { readonly ok: false; readonly message: string };
+
+export type ArchitectureApplyResult =
+	| { readonly ok: true }
+	| { readonly ok: false; readonly message: string };
+
 export interface TemplateLibraryHost {
 	readonly client: TemplateClient;
 	readonly store: TemplateStore;
@@ -30,6 +44,10 @@ export interface TemplateLibraryHost {
 	readonly onDidChangeProject: Event<void>;
 	/** Creates architectures/<name>/ with these files and opens it. Returns false if it did not. */
 	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[]): Promise<boolean>;
+	/** Terraform sources of the open local architecture, plus the graph revision a focused save must match. */
+	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
+	/** Writes new files into that architecture. The caller planned them against sourceRevision. */
+	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
 	readonly assetsRoot: Uri | undefined;
@@ -44,11 +62,20 @@ export interface LibraryFocus {
 const PREVIEW_CONCURRENCY = 4;
 const MAX_PREVIEWS = 120;
 
+/** File names and bodies the page reviewed. The page itself never receives the bodies. */
+function addPlanStamp(plan: ImportPlan): string {
+	return plan.files.map(file => file.fileName + '\0' + file.contents).join('\0');
+}
+
 export class TemplateLibraryPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
 	private pendingFocus: LibraryFocus | undefined;
 	private previewRun = 0;
+	private creating = false;
+	private adding = false;
+	/** The plan the page was just shown. Apply refuses a different re-plan. */
+	private reviewedAdd: { readonly key: string; readonly sourceRevision: string; readonly stamp: string } | undefined;
 	private readonly subscriptions: Disposable[] = [];
 
 	constructor(private readonly context: ExtensionContext, private readonly host: TemplateLibraryHost) {
@@ -84,6 +111,7 @@ export class TemplateLibraryPanel implements Disposable {
 			cspSource: webview.cspSource,
 			scriptUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.js')).toString(),
 			styleUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.css')).toString(),
+			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'templates-mark.svg')).toString(),
 			...(this.host.assetsRoot ? { fontUri: webview.asWebviewUri(Uri.joinPath(this.host.assetsRoot, 'mona-sans-variable.woff2')).toString() } : {}),
 		});
 		panel.onDidDispose(() => {
@@ -191,7 +219,13 @@ export class TemplateLibraryPanel implements Disposable {
 				return;
 			}
 			case 'create':
-				await this.create(message.templateId, message.version, message.name, message.values);
+				await this.createDraft(message.templateId, message.version, message.name, message.values);
+				return;
+			case 'planAdd':
+				await this.planAdd(message.templateId, message.version, message.values);
+				return;
+			case 'applyAdd':
+				await this.applyAdd(message.templateId, message.version, message.values);
 				return;
 			case 'importFile':
 				await commands.executeCommand('cloudforge.templates.importFile');
@@ -212,11 +246,6 @@ export class TemplateLibraryPanel implements Disposable {
 				await env.clipboard.writeText(message.text);
 				await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Copied {0}.', message.text) });
 				return;
-			case 'addToArchitecture':
-				void window.showInformationMessage(
-					l10n.t('Adding a template to an open architecture comes in the next build. For now, create it as a new architecture; it gets its own folder and lock file.'),
-				);
-				return;
 			case 'createFromArchitecture':
 				return;
 		}
@@ -235,26 +264,138 @@ export class TemplateLibraryPanel implements Disposable {
 			: { type: 'compatibility', key, error: result.message });
 	}
 
-	private async create(templateId: string, version: string, rawName: string, values: Readonly<Record<string, string>>): Promise<void> {
+	private async planAdd(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<void> {
 		const key = templateKey(templateId, version);
-		const fail = (text: string, errors?: Record<string, string>) => this.post({ type: 'createFailed', key, message: text, ...(errors ? { errors } : {}) });
+		const built = await this.buildAddPlan(templateId, version, values);
+		if (!built.ok) {
+			if (this.reviewedAdd?.key === key) {
+				this.reviewedAdd = undefined;
+			}
+			await this.post({ type: 'addFailed', key, message: built.message });
+			return;
+		}
+		this.reviewedAdd = { key, sourceRevision: built.sourceRevision, stamp: addPlanStamp(built.plan) };
+		await this.post({ type: 'addPlan', key, plan: pageImportPlan(built.plan) });
+	}
+
+	private async applyAdd(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<void> {
+		const key = templateKey(templateId, version);
+		if (this.adding) {
+			await this.post({ type: 'addFailed', key, message: l10n.t('A template is already being added.') });
+			return;
+		}
+		this.adding = true;
+		try {
+			const built = await this.buildAddPlan(templateId, version, values);
+			if (!built.ok) {
+				await this.post({ type: 'addFailed', key, message: built.message });
+				return;
+			}
+			if (!built.plan.files.length) {
+				await this.post({ type: 'addFailed', key, message: l10n.t('This template has no Terraform to add.') });
+				return;
+			}
+			if (built.plan.files.length > 16) {
+				await this.post({ type: 'addFailed', key, message: l10n.t('This template would write more than 16 files. Create a new architecture from it instead.') });
+				return;
+			}
+			const reviewed = this.reviewedAdd;
+			const stamp = addPlanStamp(built.plan);
+			if (!reviewed || reviewed.key !== key || reviewed.sourceRevision !== built.sourceRevision || reviewed.stamp !== stamp) {
+				if (this.reviewedAdd === reviewed) {
+					this.reviewedAdd = undefined;
+				}
+				await this.post({ type: 'addFailed', key, message: l10n.t('The architecture changed. Review the plan again.') });
+				return;
+			}
+			const applied = await this.host.applyNewArchitectureFiles(built.sourceRevision, built.plan.files);
+			if (this.reviewedAdd === reviewed) {
+				this.reviewedAdd = undefined;
+			}
+			await this.post(applied.ok
+				? { type: 'added', key, message: l10n.t('{0} Nothing was run.', built.plan.summary) }
+				: { type: 'addFailed', key, message: applied.message });
+		} catch {
+			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
+		} finally {
+			this.adding = false;
+		}
+	}
+
+	/** Plans against the architecture as it is now. The page's earlier review is not trusted. */
+	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string } | { ok: false; message: string }> {
+		const view = await this.host.store.view(templateId, version);
+		if (!view.ok) {
+			return { ok: false, message: view.message };
+		}
+		if (!view.value.details.usable) {
+			return { ok: false, message: l10n.t('This template has safety problems and cannot be used.') };
+		}
+		if (Object.keys(validateParameters(view.value.fields, values)).length) {
+			return { ok: false, message: l10n.t('Some parameters need attention.') };
+		}
+		const architecture = await this.host.readActiveArchitecture();
+		if (!architecture.ok) {
+			return architecture;
+		}
+		const plan = planTemplateImport({
+			architectureName: architecture.architectureName,
+			templateId,
+			templateName: view.value.details.summary.name,
+			templateVersion: version,
+			existing: architecture.files,
+			template: view.value.details.terraformFiles.map(file => ({ fileName: file.fileName, contents: file.contents })),
+		});
+		return { ok: true, plan, sourceRevision: architecture.sourceRevision };
+	}
+
+	async createDraft(templateId: string, version: string, rawName = '', values: Readonly<Record<string, string>> = {}): Promise<void> {
+		const key = templateKey(templateId, version);
+		const fail = async (text: string, errors?: Record<string, string>) => {
+			if (this.ready && this.panel?.visible) {
+				await this.post({ type: 'createFailed', key, message: text, ...(errors ? { errors } : {}) });
+			} else {
+				void window.showWarningMessage(text);
+			}
+		};
 		const project = this.host.project();
-		const name = rawName.trim();
 		if (!project) {
 			await fail(l10n.t('Open a CloudForge project first. The new architecture is created inside it.'));
 			return;
 		}
+		if (this.creating) {
+			await fail(l10n.t('A template draft is already being created.'));
+			return;
+		}
+		this.creating = true;
+		try {
+			await this.writeDraft(project, templateId, version, rawName.trim(), values, fail);
+		} catch {
+			await fail(l10n.t('CloudForge could not create this draft. Refresh the library and try again.'));
+		} finally {
+			this.creating = false;
+		}
+	}
+
+	private async writeDraft(project: LibraryProjectInfo, templateId: string, version: string, customName: string, values: Readonly<Record<string, string>>, fail: (text: string, errors?: Record<string, string>) => Promise<void>): Promise<void> {
+		const view = await this.host.store.view(templateId, version);
+		if (!view.ok) {
+			await fail(view.message);
+			return;
+		}
+		const current = this.host.project();
+		if (current?.workspaceId !== project.workspaceId) {
+			await fail(l10n.t('The active CloudForge project changed. Choose the template again.'));
+			return;
+		}
+		const existing = current.architectures.map(item => item.displayName);
+		const name = customName || suggestTemplateDraftName(templateId, existing);
 		if (!this.host.isValidArchitectureName(name)) {
 			await fail(l10n.t('Use a valid folder name for the architecture.'));
 			return;
 		}
-		if (project.architectures.some(item => item.displayName.toLowerCase() === name.toLowerCase())) {
+		if (existing.some(item => item.toLowerCase() === name.toLowerCase())) {
 			await fail(l10n.t('An architecture called {0} already exists. Choose another name; CloudForge never overwrites one.', name));
-			return;
-		}
-		const view = await this.host.store.view(templateId, version);
-		if (!view.ok) {
-			await fail(view.message);
 			return;
 		}
 		const { details, fields } = view.value;
@@ -277,7 +418,7 @@ export class TemplateLibraryPanel implements Disposable {
 			await fail(l10n.t('CloudForge could not create {0}. Nothing was written.', name));
 			return;
 		}
-		await this.post({ type: 'created', key, message: l10n.t('Created {0} from {1}. {2} files written; nothing was run.', name, details.summary.name, files.length) });
+		await this.post({ type: 'created', key: templateKey(templateId, version), message: l10n.t('Created {0} from {1}.', name, details.summary.name) });
 	}
 
 	dispose(): void {
