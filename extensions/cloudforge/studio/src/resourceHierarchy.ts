@@ -26,8 +26,9 @@ export const resourceAddress = (resource: Resource) => resourceDefinition(resour
  */
 interface HierarchyIndex {
 	readonly length: number;
-	readonly byId: ReadonlyMap<string, Resource>;
-	readonly visualChildren: ReadonlyMap<string, readonly Resource[]>;
+	readonly byId: Map<string, Resource>;
+	/** Child ids per visual parent, built on first use; ids resolve through `byId` so they see replacements. */
+	visualChildren?: Map<string, string[]>;
 	readonly ancestors: Map<string, Resource[]>;
 	readonly visualAncestors: Map<string, Resource[]>;
 	visualDescendants?: ReadonlyMap<string, readonly Resource[]>;
@@ -36,25 +37,42 @@ const hierarchyCache = new WeakMap<readonly Resource[], HierarchyIndex>();
 function hierarchy(resources: readonly Resource[]): HierarchyIndex {
 	const cached = hierarchyCache.get(resources);
 	if (cached && cached.length === resources.length) { return cached; }
-	const byId = new Map<string, Resource>(); const visualChildren = new Map<string, Resource[]>();
+	const byId = new Map<string, Resource>();
 	for (const resource of resources) { byId.set(resource.id, resource); }
-	for (const resource of resources) { const parent = visualParentId(resource); if (parent) { const list = visualChildren.get(parent); if (list) { list.push(resource); } else { visualChildren.set(parent, [resource]); } } }
-	const index: HierarchyIndex = { length: resources.length, byId, visualChildren, ancestors: new Map(), visualAncestors: new Map() };
+	const index: HierarchyIndex = { length: resources.length, byId, ancestors: new Map(), visualAncestors: new Map() };
 	hierarchyCache.set(resources, index);
 	return index;
 }
+function forgetLinks(index: HierarchyIndex) { index.visualChildren = undefined; index.ancestors.clear(); index.visualAncestors.clear(); index.visualDescendants = undefined; }
 /**
- * Drops the cached index for an array whose resources were changed in place (parentId,
- * visualParentId or resourceRefs). Only builders that mutate a fresh array need this.
+ * Call after changing parentId, visualParentId or resourceRefs of resources in an array in place.
+ * Only builders that mutate a fresh array need this. Cheap: the id map is kept, links are re-derived.
  */
-export function forgetResourceIndex(resources: readonly Resource[]): void { hierarchyCache.delete(resources); forgetReferenceIndex(resources); }
+export function forgetResourceIndex(resources: readonly Resource[]): void {
+	const index = hierarchyCache.get(resources);
+	if (index) { forgetLinks(index); }
+	forgetReferenceIndex(resources);
+}
+/** Replaces `resources[at]` in a working array with a copy whose parents are unchanged, keeping its index current. */
+function replaceIndexed(resources: Resource[], at: number, next: Resource) {
+	resources[at] = next;
+	const index = hierarchyCache.get(resources);
+	// Child ids stay valid (parents did not change); cached chains hold the old objects, so they go.
+	if (index) { index.byId.set(next.id, next); index.ancestors.clear(); index.visualAncestors.clear(); index.visualDescendants = undefined; }
+}
 /** The resource with this id, by map lookup rather than a scan. */
 export function resourceById(architecture: Pick<Architecture, 'resources'>, id: string | undefined): Resource | undefined {
 	return id === undefined ? undefined : hierarchy(architecture.resources).byId.get(id);
 }
 /** Resources whose visual parent (explicit or inherited) is this id, in model order. */
 export function visualChildren(architecture: Pick<Architecture, 'resources'>, id: string): readonly Resource[] {
-	return hierarchy(architecture.resources).visualChildren.get(id) ?? [];
+	const index = hierarchy(architecture.resources);
+	if (!index.visualChildren) {
+		const children = new Map<string, string[]>();
+		for (const resource of architecture.resources) { const parent = visualParentId(resource); if (parent) { const list = children.get(parent); if (list) { list.push(resource.id); } else { children.set(parent, [resource.id]); } } }
+		index.visualChildren = children;
+	}
+	return (index.visualChildren.get(id) ?? []).map(child => index.byId.get(child)!);
 }
 
 export function resourceAncestors(architecture: Architecture, resource: Resource): Resource[] {
@@ -175,20 +193,25 @@ export function resourceDimensions(architecture: Architecture, resource: Resourc
 	return {width,height};
 }
 export function fitResourceContainers(architecture: Architecture): Architecture {
-	let resources = architecture.resources;
-	for (const container of [...resources].filter(isResourceContainer).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)) {
-		const current = {...architecture,resources}; const children = resources.filter(item=>visualParentId(item)===container.id); if (!children.length) { continue; }
-		const original = resources.find(item=>item.id===container.id)!;
+	// One working copy updated in place (with its index kept current), rather than a new array, and so
+	// a rebuilt index, for every container that moves or grows.
+	const working = [...architecture.resources]; const current = { ...architecture, resources: working };
+	const at = new Map(working.map((resource, index) => [resource.id, index]));
+	let changed = false;
+	for (const container of [...working].filter(isResourceContainer).sort((a,b)=>visualAncestors(architecture,b).length-visualAncestors(architecture,a).length)) {
+		const children = visualChildren(current, container.id); if (!children.length) { continue; }
+		const index = at.get(container.id)!; const original = working[index];
 		const x = Math.min(original.positions.visual.x,...children.map(item=>item.positions.visual.x-32));
 		const y = Math.min(original.positions.visual.y,...children.map(item=>item.positions.visual.y-68));
 		const shifted = {...original,positions:{visual:{x,y},technical:{x,y}}};
-		const interim = {...current,resources:resources.map(item=>item.id===container.id?shifted:item)};
+		replaceIndexed(working, index, shifted);
 		// Design mode draws resources as icons (Technical mode is the Technical Graph, with its own layout),
 		// so containers fit their icon contents rather than 244px configuration cards.
-		const containerSize = resourceDimensions(interim,shifted,'visual');
-		if (x!==original.positions.visual.x || y!==original.positions.visual.y || containerSize.width!==original.containerSize?.width || containerSize.height!==original.containerSize?.height) { resources = resources.map(item=>item.id===container.id?{...shifted,containerSize}:item); }
+		const containerSize = resourceDimensions(current,shifted,'visual');
+		if (x!==original.positions.visual.x || y!==original.positions.visual.y || containerSize.width!==original.containerSize?.width || containerSize.height!==original.containerSize?.height) { replaceIndexed(working, index, {...shifted,containerSize}); changed = true; }
+		else { replaceIndexed(working, index, original); }
 	}
-	return resources===architecture.resources?architecture:{...architecture,resources};
+	return changed ? current : architecture;
 }
 export function reparentResource(architecture: Architecture, id: string, parentId: string|undefined, visualContainerId?: string|null): Architecture {
 	const child = architecture.resources.find(item=>item.id===id); if (!child || child.canvasLocked) { return architecture; }

@@ -149,7 +149,7 @@ export function viewStateIdMap(nodes: readonly Pick<HostNodeSummary, 'id' | 'kin
 	return map;
 }
 
-/** Id → Terraform address, saved with the view state so the next load can tell renumbered ids apart. */
+/** Id → Terraform address, saved with the view state so the next load can tell renumbered ids apart. Matches the host's 2,048 cap. */
 export function resourceAddresses(architecture: Architecture): Record<string, string> {
-	return Object.fromEntries(architecture.resources.slice(0, 512).map(resource => [resource.id, resourceIdentity(resource)]));
+	return Object.fromEntries(architecture.resources.slice(0, 2048).map(resource => [resource.id, resourceIdentity(resource)]));
 }

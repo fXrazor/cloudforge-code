@@ -48,7 +48,8 @@ export interface FileResourceValues {
 	readonly blocks: readonly FileBlockValues[];
 }
 
-const MAX_RESOURCES = 1024;
+/** Matches the service, which returns values for up to 2,048 blocks (the graph shows up to 2,000). */
+const MAX_RESOURCES = 2048;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);

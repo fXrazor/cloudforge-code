@@ -490,7 +490,8 @@ export interface CanvasResourceAppearance {
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
 }
 
-const MAX_APPEARANCE_ENTRIES = 512;
+/** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
+const MAX_APPEARANCE_ENTRIES = 2048;
 const isIconPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 200 && /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg$/.test(value) && !value.includes('..');
 
 /** Keeps only well-formed icon paths, sizes and kinds; unknown keys are dropped. */
@@ -504,7 +505,7 @@ export function sanitizeResourceAddresses(value: unknown): Record<string, string
 	const result: Record<string, string> = {};
 	let count = 0;
 	for (const [id, address] of Object.entries(value)) {
-		if (count >= 512) {
+		if (count >= MAX_NODE_POSITIONS) {
 			break;
 		}
 		if (isOpaqueId(id) && typeof address === 'string' && TERRAFORM_ADDRESS.test(address)) {
@@ -846,7 +847,8 @@ const MAX_SAVE_ALL_CHARS = 1_800_000;
 const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
 const MAX_FRAMES = 48;
 const MAX_ANNOTATIONS = 64;
-const MAX_NODE_POSITIONS = 512;
+/** Covers the 2,000-resource graph limit: with 512, positions past the 512th node were dropped on save. */
+const MAX_NODE_POSITIONS = 2048;
 const MAX_CHECKPOINTS = 12;
 const MAX_CHECKPOINT_NODES = 256;
 const MAX_CHECKPOINT_EDGES = 512;
