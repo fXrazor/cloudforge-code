@@ -18,13 +18,16 @@
 
 import { nodeAddress, resourceAddresses } from './resourceIdentity.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
+import { catalogueIconFor } from './catalogue.ts';
 import { coreIcon } from './coreIcons.ts';
 import type { Architecture, DesignConnection, Position, Provider, Resource, ResourceBlock, ResourceKind } from './model.ts';
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
+import { arrangeArchitecture } from './autoLayout.ts';
 import { fitResourceContainers, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
-import { projectResourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
+import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
+import { outputSourceFile } from './outputs.ts';
 import type {
 	HostCloudRegionsPayload,
 	HostEngineValidateReport,
@@ -41,6 +44,8 @@ import type {
 export interface ProjectGraphOptions {
 	/** Only supply the previous model for a refresh of the same architecture (enforced by App). */
 	readonly previousArchitecture?: Architecture;
+	/** The project renamed this architecture since the last snapshot: take the service title. */
+	readonly preferSnapshotName?: boolean;
 	readonly viewState?: Partial<HostViewState>;
 }
 
@@ -97,25 +102,32 @@ export function inferProvider(resourceType: string | null): Provider {
 	return 'azure';
 }
 
-function defaultIconFor(provider: Provider, resourceType: string | null): string {
+/**
+ * Neutral icons for types no loaded catalogue knows yet. They are marked `iconMatch: 'fallback'` so the
+ * node swaps in the palette icon as soon as the provider catalogue loads (never the resource group icon,
+ * which made virtual machines and peerings look like resource groups after a save).
+ */
+export const FALLBACK_ICONS: Readonly<Record<Provider, string>> = {
+	azure: 'catalog-icons/azure/azure-all-resources.svg',
+	aws: 'catalog-icons/aws/aws-management-console.svg',
+	gcp: 'catalog-icons/gcp/gcp-cloud-generic.svg',
+};
+
+function normaliseIconPath(icon: string): string {
+	const fileName = icon.replace(/^\/?icons\//, '');
+	return fileName.includes('/') && !fileName.startsWith('catalog-icons/') ? 'catalog-icons/' + fileName : fileName;
+}
+
+function defaultIconFor(provider: Provider, resourceType: string | null): { readonly icon: string; readonly fallback: boolean } {
 	const def = resourceType ? getDef(resourceType) : undefined;
 	if (def?.icon) {
-		const fileName = def.icon.replace(/^\/?icons\//, '');
-		if (fileName.startsWith('catalog-icons/')) {
-			return fileName;
-		}
-		if (fileName.includes('/')) {
-			return 'catalog-icons/' + fileName;
-		}
-		return fileName;
+		return { icon: normaliseIconPath(def.icon), fallback: false };
 	}
-	if (provider === 'aws') {
-		return 'aws-vpc.svg';
+	const palette = resourceType ? catalogueIconFor(resourceType) : undefined;
+	if (palette) {
+		return { icon: palette, fallback: false };
 	}
-	if (provider === 'gcp') {
-		return 'gcp-project.svg';
-	}
-	return 'azure-resource-groups.svg';
+	return { icon: FALLBACK_ICONS[provider], fallback: true };
 }
 
 function friendlyLabelForType(resourceType: string): string {
@@ -138,14 +150,24 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		? 'module'
 		: (node.resourceType && KNOWN_TYPE_TO_KIND[node.resourceType]) || 'generic';
 	const def = node.resourceType ? getDef(node.resourceType) : undefined;
-	const catalogue = !isModule && mappedKind === 'generic' && node.resourceType
-		? {
+	const icon = node.resourceType ? defaultIconFor(provider, node.resourceType) : undefined;
+	// A resource placed from the palette keeps the palette's entry (icon, label, fields) across saves.
+	const preservedCatalogue = preserved?.catalogue && preserved.catalogue.type === node.resourceType && preserved.catalogue.iconMatch !== 'fallback'
+		? structuredClone(preserved.catalogue)
+		: undefined;
+	// Keep the icon the resource already had (from the Library or Replace icon) instead of a type default.
+	const keptIcon = preserved?.catalogue?.type === node.resourceType && preserved.catalogue.icon && !preserved.catalogue.icon.endsWith('azure-resource-groups.svg') && preserved.catalogue.icon !== FALLBACK_ICONS[provider]
+		? preserved.catalogue.icon
+		: undefined;
+	const catalogueIcon = keptIcon ?? (node.resourceType && icon ? coreIcon(node.resourceType, icon.icon) : undefined);
+	const catalogue = !isModule && mappedKind === 'generic' && node.resourceType && icon && catalogueIcon
+		? preservedCatalogue ?? {
 			type: node.resourceType,
 			label: friendlyLabelForType(node.resourceType),
 			service: def?.service ?? friendlyLabelForType(node.resourceType),
 			category: def?.category ?? 'Other',
-			// Keep the icon the resource already had (from the Library or Replace icon) instead of a type default.
-			icon: preserved?.catalogue?.type === node.resourceType && preserved.catalogue.icon && !preserved.catalogue.icon.endsWith('azure-resource-groups.svg') ? preserved.catalogue.icon : coreIcon(node.resourceType, defaultIconFor(provider, node.resourceType)),
+			icon: catalogueIcon,
+			...(icon.fallback && catalogueIcon === icon.icon ? { iconMatch: 'fallback' } : {}),
 			fields: (def?.attributes ?? [])
 				.filter(attr => attr.type !== 'block' && ['string', 'number', 'bool'].includes(attr.type))
 				.map(attr => ({
@@ -184,6 +206,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		settings: preserved ? { ...defaultSettings, ...preserved.settings } : defaultSettings,
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
+		...(preserved?.meta ? { meta: structuredClone(preserved.meta) } : {}),
 		...(preserved?.fieldBindings ? { fieldBindings: structuredClone(preserved.fieldBindings) } : {}),
 		...(preserved?.resourceRefs ? { resourceRefs: structuredClone(preserved.resourceRefs) } : {}),
 		...(preserved?.inheritanceOverrides ? { inheritanceOverrides: [...preserved.inheritanceOverrides] } : {}),
@@ -618,8 +641,9 @@ export function projectGraphSnapshotToArchitecture(
 	const baseArch: Architecture = {
 		// Like edge appearance, a locally edited title survives service refreshes. A different
 		// architecture is projected without previousArchitecture and takes its service title.
-		name: options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture'),
+		name: (options.preferSnapshotName && snapshot.architectureName) || (options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture')),
 		variables: options.previousArchitecture?.variables ? structuredClone(options.previousArchitecture.variables) : [],
+		...(options.previousArchitecture?.outputs ? { outputs: structuredClone(options.previousArchitecture.outputs) } : {}),
 		resources,
 		items: remappedItems,
 		connections: [],
@@ -708,15 +732,22 @@ export function projectGraphSnapshotToArchitecture(
 		: undefined;
 	const dependencyStyles = remapDependencyStyles(options.previousArchitecture?.dependencyStyles, oldIdToNewId, validResourceIds);
 
-	layoutNewResources(resources, preservedIds);
-
-	const architecture = fitResourceContainers({
+	const assembled: Architecture = {
 		...baseArch,
 		connections,
 		...(groups.length ? { groups } : {}),
 		...(layerOrder ? { layerOrder } : {}),
 		...(dependencyStyles ? { dependencyStyles } : {}),
-	});
+	};
+	// Opened for the first time (a template, an imported project): lay the whole diagram out.
+	// Otherwise only resources new since the last refresh are placed, beside what the user arranged.
+	let architecture: Architecture;
+	if (preservedIds.size === 0 && resources.length > 0) {
+		architecture = fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true, origin: { x: 60, y: 60 } }));
+	} else {
+		layoutNewResources(resources, preservedIds);
+		architecture = fitResourceContainers(assembled);
+	}
 
 	return {
 		architecture,
@@ -836,7 +867,9 @@ export function defaultTargetTfFile(architecture: Architecture, selectedResource
 	if (explicitFiles.length > 0) {
 		return explicitFiles[0];
 	}
-	return sanitizeDraftTfFileName(architecture.name);
+	// Every new architecture starts with a `main.tf` (the service's starter or a template), so the
+	// first resources go there rather than into a second file named after the architecture.
+	return 'main.tf';
 }
 
 /** Generate a guarded `.tf` draft payload scoped to the corresponding project `.tf` file. */
@@ -890,8 +923,22 @@ export function sourceChanges(architecture: Architecture, snapshot: HostGraphSna
 	return { removeAddresses: removeAddresses.slice(0, 256), renames: renames.slice(0, 256) };
 }
 
+/** Outputs renamed on the canvas keep their place in the file: `output.old` becomes `output.new`. */
+function outputRenames(architecture: Architecture, baseline: Architecture, fileName: string): { from: string; to: string }[] {
+	const before = new Map((baseline.outputs ?? []).filter(output => outputSourceFile(baseline, output) === fileName).map(output => [output.id, output.name]));
+	return (architecture.outputs ?? []).flatMap(output => {
+		const name = before.get(output.id);
+		return name && name !== output.name && outputSourceFile(architecture, output) === fileName ? [{ from: 'output.' + name, to: 'output.' + output.name }] : [];
+	}).slice(0, 64);
+}
+
+function withOutputRenames(changes: SourceChanges, architecture: Architecture, baseline: Architecture | null | undefined, fileName: string): SourceChanges {
+	const renames = baseline ? outputRenames(architecture, baseline, fileName) : [];
+	return renames.length ? { ...changes, renames: [...changes.renames, ...renames] } : changes;
+}
+
 function baselineContents(baseline: Architecture, fileName: string): string {
-	return projectResourceFiles(baseline).includes(fileName) ? terraformCode(baseline, undefined, fileName) : terraformCode(baseline);
+	return projectSourceFiles(baseline).includes(fileName) ? terraformCode(baseline, undefined, fileName) : terraformCode(baseline);
 }
 
 export function buildDraftSavePayload(
@@ -904,14 +951,14 @@ export function buildDraftSavePayload(
 	const safeName = fileName && /^[A-Za-z0-9._-]+\.tf$/i.test(fileName) && !fileName.startsWith('.')
 		? fileName
 		: defaultTargetTfFile(architecture, selectedResourceId);
-	const files = projectResourceFiles(architecture);
+	const files = projectSourceFiles(architecture);
 	const contents = files.includes(safeName)
 		? terraformCode(architecture, undefined, safeName)
 		: terraformCode(architecture);
 	return {
 		fileName: safeName,
 		contents,
-		...sourceChanges(architecture, snapshot, safeName),
+		...withOutputRenames(sourceChanges(architecture, snapshot, safeName), architecture, baseline, safeName),
 		// What the canvas generated for this file when it loaded it: the service then applies only
 		// what changed since, so canvas defaults never overwrite values in the file.
 		...(baseline && baseline !== architecture ? { baseContents: baselineContents(baseline, safeName) } : {}),
@@ -979,14 +1026,14 @@ export function changedFilePayloads(
 	if (!baseline || baseline === architecture) {
 		return [];
 	}
-	const current = projectResourceFiles(architecture);
-	const before = projectResourceFiles(baseline);
+	const current = projectSourceFiles(architecture);
+	const before = projectSourceFiles(baseline);
 	const names = [...new Set([...current, ...before])].filter(name => /^[A-Za-z0-9._-]+\.tf$/i.test(name) && !name.startsWith('.'));
 	const payloads: DraftSavePayload[] = [];
 	for (const fileName of names) {
 		const contents = current.includes(fileName) ? terraformCode(architecture, undefined, fileName) : '';
 		const baseContents = before.includes(fileName) ? terraformCode(baseline, undefined, fileName) : '';
-		const changes = sourceChanges(architecture, snapshot, fileName);
+		const changes = withOutputRenames(sourceChanges(architecture, snapshot, fileName), architecture, baseline, fileName);
 		if (contents === baseContents && !changes.removeAddresses.length && !changes.renames.length) {
 			continue;
 		}

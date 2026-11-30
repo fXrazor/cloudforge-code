@@ -9,6 +9,12 @@ import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
 import { additionalBlocks, editableFields, fieldIssue, type BlockDefinition } from './formDefinition.ts';
 import { SchemaField } from './SchemaField.tsx';
+import { PolicyDocumentField } from './PolicyDocumentField.tsx';
+import { policyKind, type Json } from './policyDocuments.ts';
+import { MetaArguments } from './MetaArguments.tsx';
+import { ResourceOutputs } from './ResourceOutputs.tsx';
+import { ResourceLinks } from './ResourceLinks.tsx';
+import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
@@ -18,7 +24,8 @@ import { fieldImpact } from './fieldImpact.ts';
 import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
 import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
-import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, terraformValueText } from './additionalTerraform.ts';
+import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, terraformValueText, withExtraFieldValue } from './additionalTerraform.ts';
+import type { VariableDefinition } from './variables.ts';
 
 // Visibility only: leave optional capacity unset until the user supplies a value.
 const primaryParameters: Readonly<Record<string, readonly string[]>> = {
@@ -54,17 +61,23 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 	const canBind = !!architecture && canBindField(resource, target);
 	const extra = extraFieldValue(resource,target);
 	return {path:path.join('.'),impact:fieldImpact(resource,path,liveSchemas?.[resourceDefinition(resource).type]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
-		...(extra!==undefined?{terraform:{expression:terraformValueText(extra),onConfigure:onConfigureTerraform?()=>onConfigureTerraform(path.at(-1)):undefined}}:{}),
+		...(extra!==undefined?{terraform:{expression:terraformValueText(extra),onConfigure:onConfigureTerraform?()=>onConfigureTerraform(path.at(-1)):undefined,
+			architecture,onRevealResource,onManageVariables,
+			onChange:(expression:string)=>{const terraformExtras=withExtraFieldValue(resource,target,expression);if(terraformExtras){dispatch({type:'update',id:resource.id,patch:{terraformExtras}});}},
+			onSaveVariable:(variable:VariableDefinition)=>dispatch({type:'saveVariable',variable})}}:{}),
 		inheritance:available?{available,reference:architecture&&inheritedReference(architecture,resource,path),onInherit:(enabled:boolean)=>dispatch({type:'useInheritance',id:resource.id,target,enabled}),onReveal:onRevealResource}:undefined};
 }
 
-export function ResourceFields({ resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform }: { resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+/** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
+const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
+
+export function ResourceFields({ resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
 	const documented = getDef(typeName);
 	const formEvidence = providerFormEvidence(typeName);
-	const additional = additionalTerraformItems(resource);
+	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
 	function binding(target: FieldTarget) {
@@ -72,6 +85,8 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 	}
 
  function field(name:string,value:string) {
+  const policy=policyKind(typeName,name);
+  if (policy) { return <PolicyDocumentField key={name} resource={resource} attribute={name} kind={policy} architecture={architecture} dispatch={dispatch} onConfigureTerraform={onConfigureTerraform} onVisualize={onVisualizePolicy?(title,json,attribute)=>onVisualizePolicy(resource.id,attribute,title,json):undefined}/>; }
   const definition=fieldDefinition(resource,{kind:'setting',name},liveSchemas);
   const path = fieldTargetPath(resource,{kind:'setting',name}).join('.');
   if (isComputedField(liveSchema, path, resource)) { return <ProviderOutput key={name} name={name} value={value}/>; }
@@ -87,6 +102,7 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 	const settings = Object.entries(resource.settings);
 	const paths = new Set(settings.map(([name])=>fieldTargetPath(resource,{kind:'setting',name}).join('.')));
 	for (const property of properties) { if ((property.required || primaryParameters[typeName]?.includes(property.name)) && !['name','location','region'].includes(property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
+	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
 	return (
 		<div className="resource-fields">
@@ -119,7 +135,7 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 				<div className="form-section-body">
 					{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
 					{!properties.length && !Object.keys(resource.settings).length && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
-					{settings.filter(([name]) => !poolFields.includes(name)).map(([name, value]) => field(name, value))}
+					{settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b)).map(([name, value]) => field(name, value))}
 					{settings.some(([name]) => poolFields.includes(name)) && <details className="nested-block" open>
 						<summary>Default Node Pool<span>{poolFields.length} fields</span></summary>
 						<div className="nested-block-body">{settings.filter(([name]) => poolFields.includes(name)).map(([name, value]) => field(name, value))}</div>
@@ -184,6 +200,9 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 			)}
 			<NestedBlocks blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
+			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
+			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
+			<MetaArguments key={resource.id} resource={resource} architecture={architecture} dispatch={dispatch} providerConfigs={providerConfigs} onConfigureTerraform={onConfigureTerraform} fieldNames={[...new Set([...properties.map(field => field.name), ...resource.blocks.map(block => block.type)])].filter(name => !['name', 'id'].includes(name))} />
 			{(resource.catalogue || liveSchema) && <details className="form-section advanced-properties"><summary>Advanced properties<span className="schema-type">{liveSchema ? liveSchema.providerSource + ' ' + liveSchema.providerVersion : 'Optional additions'}</span></summary><div className="form-section-body"><p className="field-help">{liveSchema ? 'Add optional arguments from the imported Rust provider schema. Check its version against your architecture lock file. Required arguments stay in Main Parameters.' : 'Add optional arguments from the bundled catalogue. Required arguments stay in Main Parameters.'}</p><label className="add-provider-property">Add property<select aria-label="Add provider property" value="" onChange={event=>{const field=properties.find(field=>field.name===event.target.value);if(field) {dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[field.name]:field.default===undefined?'':typeof field.default==='string'?field.default:JSON.stringify(field.default)}}});}}}><option value="">Choose an optional property…</option>{properties.filter(field=>!field.required&&!['name','location','region'].includes(field.name)&&!paths.has(field.name)).map(field=><option key={field.name} value={field.name} title={field.description}>{fieldLabel(field.name)} ({field.name})</option>)}</select></label></div></details>}
    <p className="form-coverage">{liveSchema ? (liveSchema.selection?.lockedVersionVerified ? "Architecture lock matched · " : "Imported schema · ") + liveSchema.providerSource + " " + liveSchema.providerVersion : formEvidence?.schemaCapture ? "Captured provider schema · " + formEvidence.schemaCapture.provider + " " + formEvidence.schemaCapture.version + ". Compare this version with your architecture lock. Local shape checks do not replace provider validation." : "Schema details unavailable for this resource."}</p>
    {onConfigureTerraform && <details className="form-section additional-configuration" open={additional.length>0}><summary>Additional configuration{additional.length>0&&<span className="schema-type">Configured in Terraform</span>}</summary><div className="form-section-body"><p className="field-help">Use Form for ordinary values, lists, maps and nested blocks. Terraform expressions and dynamic blocks use the same resource-scoped code editor and Undo history.</p>{additional.map(item=><div className="additional-config-item" key={item.path}><strong>{item.path}</strong><p className="field-help">{item.description}</p><button type="button" className="code-action" onClick={()=>onConfigureTerraform(item.query)}><Code2 size={14} aria-hidden="true"/>Configure in Terraform</button></div>)}{additional.length===0&&<button type="button" className="code-action" onClick={()=>onConfigureTerraform()}><Code2 size={14} aria-hidden="true"/>Configure in Terraform</button>}<p className="field-help">Additional code is preserved after Apply. Provider validation is shown only when available; Save still opens the guarded file review.</p>{formEvidence?.url&&<a href={liveSchema?.docsUrl || formEvidence.url} target="_blank" rel="noreferrer">Provider documentation for this resource</a>}{formEvidence?.exampleHcl&&<details className="provider-example"><summary>Provider documentation example</summary><p className="field-help">Captured from the recorded provider documentation and parsed locally. This example has not been executed or adapted to your resource; its compatibility with the selected schema has not been established.</p><pre>{formEvidence.exampleHcl}</pre></details>}</div></details>}
@@ -222,7 +241,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 					onChange(blocks.map(item => item.id === block.id ? next : item));
 				}
 				return <details key={block.id} className="nested-block" data-block-type={block.type} open>
-					<summary>{label}<span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
+					<summary>{label}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
 					<div className="nested-block-body">
 						{definition?.description && <p className="field-help">{definition.description}</p>}
 						{!definition && <p className="field-help">Schema unavailable. Existing values are preserved; review against your provider version.</p>}

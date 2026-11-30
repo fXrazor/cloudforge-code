@@ -33,14 +33,14 @@ export type CloudForgeCallResult = CloudForgeCallSuccess | CloudForgeCallFailure
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
 	'createProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'removeRepository', 'createArchitecture', 'summarizeArchitectures', 'installGit',
+	'inspectRepository', 'importRepository', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures', 'installGit',
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot',
 	'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft',
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
-	'previewFocusedSaveBatch', 'applyFocusedSaveBatch',
+	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
 	'inspectDependencies', 'readResourceValues', 'listCloudRegions', 'readModule',
-	'summarizeState', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn',
+	'summarizeState', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
 	'detectEngines', 'runEngineValidate', 'runEnginePlan', 'runEngineFmt',
@@ -56,7 +56,8 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
 const installGitTimeoutMs = 11 * 60 * 1000;
 /** Stage 9B `runEnginePlan` allows 60 s for `plan` + 30 s for `show -json`; the broker waits 120 s. */
-const enginePlanTimeoutMs = 2 * 60 * 1000;
+// A cloud plan first runs up to three 25 s sign-in checks, then plan (60 s) and show (30 s).
+const enginePlanTimeoutMs = 3 * 60 * 1000;
 /** Stage 10 `runEngineInitOffline` allows 120 s; the broker waits 125 s. */
 const engineInitOfflineTimeoutMs = 125 * 1000;
 /** Stage 10 `extractProviderSchemaFromMirror` allows 120 s init + 120 s schema; the broker waits 245 s. */
@@ -120,6 +121,11 @@ function isFacetList(value: unknown): value is string[] {
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
 	return Object.keys(value).every(key => keys.includes(key));
+}
+
+/** A Terraform provider alias (`west` in `azurerm.west`), as the service accepts it. */
+function isProviderAlias(value: unknown): value is string {
+	return typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(value);
 }
 
 function isOpaqueId(value: unknown): value is string {
@@ -310,7 +316,16 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			return { workspaceId: value.workspaceId, workspaceFolderIndex: index };
 		}
 		case 'importRepository': {
-			if (!hasOnlyKeys(value, ['workspaceId', 'inspectionId', 'selections', 'remote']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.inspectionId)) {
+			if (!hasOnlyKeys(value, ['workspaceId', 'inspectionId', 'selections', 'remote', 'mode', 'includeTfvars']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.inspectionId)) {
+				return undefined;
+			}
+			// `copy` copies the roots into the project; `link` (or no mode) records a link.
+			const mode = value.mode;
+			if (mode !== undefined && mode !== 'copy' && mode !== 'link') {
+				return undefined;
+			}
+			const includeTfvars = value.includeTfvars;
+			if (includeTfvars !== undefined && (typeof includeTfvars !== 'boolean' || (includeTfvars && mode !== 'copy'))) {
 				return undefined;
 			}
 			if (!Array.isArray(value.selections) || value.selections.length === 0 || value.selections.length > maxSelections) {
@@ -331,7 +346,9 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				workspaceId: value.workspaceId,
 				inspectionId: value.inspectionId,
 				selections,
-				...(remote === undefined ? {} : { remote })
+				...(remote === undefined ? {} : { remote }),
+				...(mode === undefined ? {} : { mode }),
+				...(includeTfvars ? { includeTfvars: true } : {})
 			};
 		}
 		case 'removeRepository': {
@@ -342,6 +359,12 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		}
 		case 'summarizeArchitectures': {
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		}
+		case 'renameArchitecture': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'name']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) || !isPathComponent(value.name)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, architectureId: value.architectureId, name: value.name };
 		}
 		case 'createArchitecture': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'name', 'files', 'adoptRootFiles']) || !isOpaqueId(value.workspaceId) || !isPathComponent(value.name)) {
@@ -614,6 +637,35 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				files
 			};
 		}
+		case 'previewBlockMoves': {
+			// Organise files: move resource/data/module blocks to other .tf files of the architecture.
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'moves']) ||
+				!isOpaqueId(value.workspaceId) ||
+				!isOpaqueId(value.architectureId) ||
+				typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision) ||
+				!Array.isArray(value.moves) || value.moves.length === 0 || value.moves.length > 256
+			) {
+				return undefined;
+			}
+			const moves: { address: string; toFile: string }[] = [];
+			for (const move of value.moves) {
+				if (
+					!isRecord(move) || !hasOnlyKeys(move, ['address', 'toFile']) ||
+					typeof move.address !== 'string' || !/^(?:data\.|module\.)?[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)?$/.test(move.address) || move.address.length > 512 ||
+					!isPathComponent(move.toFile) || move.toFile.startsWith('.') || !move.toFile.toLowerCase().endsWith('.tf') || move.toFile.length <= 3
+				) {
+					return undefined;
+				}
+				moves.push({ address: move.address, toFile: move.toFile });
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				expectedSourceRevision: value.expectedSourceRevision,
+				moves
+			};
+		}
 		case 'applyFocusedSaveBatch': {
 			if (
 				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'previewToken']) ||
@@ -636,30 +688,40 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listCloudConnections':
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
 		case 'checkCloudSignIn':
-			// Read-only: the service runs the provider CLI's identity command, never a caller-supplied one.
-			return hasOnlyKeys(value, ['workspaceId', 'provider']) && isOpaqueId(value.workspaceId) && cloudProviders.has(value.provider as string)
-				? { workspaceId: value.workspaceId, provider: value.provider }
-				: undefined;
+		case 'listCloudAccounts':
+			// Read-only: the service runs the provider CLI's fixed identity or listing command, never a caller-supplied one.
+			if (!hasOnlyKeys(value, method === 'checkCloudSignIn' ? ['workspaceId', 'provider', 'alias'] : ['workspaceId', 'provider']) || !isOpaqueId(value.workspaceId) || !cloudProviders.has(value.provider as string)) {
+				return undefined;
+			}
+			if (value.alias !== undefined && !isProviderAlias(value.alias)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, provider: value.provider, ...(value.alias !== undefined ? { alias: value.alias } : {}) };
 		case 'setCloudConnection':
 		case 'storeCloudKey':
 		case 'removeCloudConnection': {
 			const field = method === 'setCloudConnection' ? 'binding' : method === 'storeCloudKey' ? 'key' : undefined;
-			const keys = ['workspaceId', 'provider', ...(field ? [field] : ['keyOnly'])];
+			// A provider alias (azurerm.west) links its own account; it never takes a stored key.
+			const keys = ['workspaceId', 'provider', ...(field ? [field] : ['keyOnly']), ...(method === 'storeCloudKey' ? [] : ['alias'])];
 			if (!hasOnlyKeys(value, keys) || !isOpaqueId(value.workspaceId) || !cloudProviders.has(value.provider as string)) {
 				return undefined;
 			}
+			if (value.alias !== undefined && !isProviderAlias(value.alias)) {
+				return undefined;
+			}
+			const alias = value.alias !== undefined ? { alias: value.alias } : {};
 			if (field) {
 				// Shape only: the service checks every field. A key is passed through once and never logged.
 				const body = value[field];
 				if (!isRecord(body) || Object.keys(body).length > 8 || !Object.values(body).every(item => item === null || (typeof item === 'string' && item.length <= 512))) {
 					return undefined;
 				}
-				return { workspaceId: value.workspaceId, provider: value.provider, [field]: { ...body } };
+				return { workspaceId: value.workspaceId, provider: value.provider, ...alias, [field]: { ...body } };
 			}
 			if (value.keyOnly !== undefined && typeof value.keyOnly !== 'boolean') {
 				return undefined;
 			}
-			return { workspaceId: value.workspaceId, provider: value.provider, ...(value.keyOnly === true ? { keyOnly: true } : {}) };
+			return { workspaceId: value.workspaceId, provider: value.provider, ...alias, ...(value.keyOnly === true ? { keyOnly: true } : {}) };
 		}
 		case 'readResourceValues': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
@@ -747,7 +809,15 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'auditExportReadiness':
 		case 'runEngineValidate':
 		case 'runEnginePlan': {
-			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
+			// Only a plan may name linked cloud connections; Rust checks each one's sign-in first.
+			const allowed = method === 'runEnginePlan'
+				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders']
+				: ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine'];
+			if (!hasOnlyKeys(value, allowed) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
+				return undefined;
+			}
+			const providers = value.cloudProviders;
+			if (providers !== undefined && (!Array.isArray(providers) || providers.length > 3 || new Set(providers).size !== providers.length || !providers.every(provider => typeof provider === 'string' && cloudProviders.has(provider)))) {
 				return undefined;
 			}
 			if (value.expectedSourceRevision !== undefined && (typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision))) {
@@ -760,7 +830,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				workspaceId: value.workspaceId,
 				architectureId: value.architectureId,
 				...(value.expectedSourceRevision === undefined ? {} : { expectedSourceRevision: value.expectedSourceRevision }),
-				...(value.engine === undefined ? {} : { engine: value.engine })
+				...(value.engine === undefined ? {} : { engine: value.engine }),
+				...(Array.isArray(providers) && providers.length > 0 ? { cloudProviders: [...providers] } : {})
 			};
 		}
 		case 'runEngineInitOffline': {

@@ -140,6 +140,8 @@ suite('CloudForgeServiceChannel', () => {
 			validateCloudForgeServiceParams('inspectRepository', { workspaceId, workspaceFolderIndex: 2 }),
 			validateCloudForgeServiceParams('importRepository', { workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections }),
 			validateCloudForgeServiceParams('importRepository', { workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections, remote: 'https://github.com/contoso/infra.git' }),
+			validateCloudForgeServiceParams('importRepository', { workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections, mode: 'copy', includeTfvars: true }),
+			validateCloudForgeServiceParams('importRepository', { workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections, mode: 'link', includeTfvars: false }),
 			validateCloudForgeServiceParams('removeRepository', { workspaceId, repositoryId: `${workspaceId}-repository-1` }),
 		], [
 			{ name: 'Contoso Platform' },
@@ -151,6 +153,8 @@ suite('CloudForgeServiceChannel', () => {
 			{ workspaceId, workspaceFolderIndex: 2 },
 			{ workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections },
 			{ workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections, remote: 'https://github.com/contoso/infra.git' },
+			{ workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections, mode: 'copy', includeTfvars: true },
+			{ workspaceId, inspectionId: `${workspaceId}-inspection-1`, selections, mode: 'link' },
 			{ workspaceId, repositoryId: `${workspaceId}-repository-1` },
 		]);
 	});
@@ -179,13 +183,25 @@ suite('CloudForgeServiceChannel', () => {
 			['importRepository', { workspaceId, inspectionId, selections: [selection], remote: 'https://example.com/\nrepo' }],
 			['importRepository', { workspaceId, inspectionId, selections: [selection], remote: 'x'.repeat(2049) }],
 			['importRepository', { workspaceId, inspectionId, selections: [selection], folderPath: 'C:\\repo' }],
+			['importRepository', { workspaceId, inspectionId, selections: [selection], mode: 'move' }],
+			['importRepository', { workspaceId, inspectionId, selections: [selection], includeTfvars: true }],
+			['importRepository', { workspaceId, inspectionId, selections: [selection], mode: 'link', includeTfvars: true }],
+			['importRepository', { workspaceId, inspectionId, selections: [selection], mode: 'copy', includeTfvars: 'yes' }],
 			['removeRepository', { workspaceId }],
 			['createWorkspaceFile', { workspaceId, projectPath: 'C:\\Projects\\Contoso' }],
 		];
 		assert.deepStrictEqual(rejected.map(([method, params]) => validateCloudForgeServiceParams(method, params)), rejected.map(() => undefined));
 	});
 
-	test('accepts Terraform starter files and the draft input file', () => {
+	test('accepts renameArchitecture with a valid name and rejects anything else', () => {
+		const architectureId = workspaceId + '-architecture-2';
+		assert.deepStrictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: 'Hub network' }), { workspaceId, architectureId, name: 'Hub network' });
+		assert.strictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: '..\\x' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, name: 'Hub' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('renameArchitecture', { workspaceId, architectureId, name: 'Hub', folder: 'x' }), undefined);
+	});
+
+	test('accepts createArchitecture names, starter files, and the draft input file', () => {
 		const starter = { fileName: 'main.tf', contents: '# Hub\n' };
 		const variables = { fileName: 'terraform.tfvars', contents: '# Set your endpoint name before planning.\n' };
 		assert.deepStrictEqual(validateCloudForgeServiceParams('createArchitecture', { workspaceId, name: 'Network' }), { workspaceId, name: 'Network' });
@@ -359,7 +375,7 @@ suite('CloudForgeServiceChannel', () => {
 				{ method: 'createWorkspaceFile', params: { workspaceId } },
 				{ method: 'removeRepository', params: { workspaceId, repositoryId: `${workspaceId}-repository-1` } },
 				{ method: 'installGit', params: {}, timeoutMs: 11 * 60 * 1000 },
-				{ method: 'runEnginePlan', params: { workspaceId, architectureId: `${workspaceId}-architecture-1`, engine: 'openTofu' }, timeoutMs: 2 * 60 * 1000 },
+				{ method: 'runEnginePlan', params: { workspaceId, architectureId: `${workspaceId}-architecture-1`, engine: 'openTofu' }, timeoutMs: 3 * 60 * 1000 },
 			]
 		});
 		await broker.stop();
@@ -437,6 +453,13 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('previewFocusedSaveBatch', { ...batchBase, files: Array.from({ length: 17 }, (_, index) => ({ fileName: `f${index}.tf`, contents: '' })) }), undefined);
 		assert.ok(validateCloudForgeServiceParams('applyFocusedSaveBatch', { ...batchBase, previewToken: 'save-0123456789abcdef0123456789abcdef' }));
 		assert.strictEqual(validateCloudForgeServiceParams('applyFocusedSaveBatch', { ...batchBase, previewToken: 'save-0123456789abcdef0123456789abcdef', fileName: 'main.tf' }), undefined);
+		const moves = [{ address: 'azurerm_virtual_network.hub', toFile: 'network.tf' }, { address: 'data.azurerm_client_config.current', toFile: 'main.tf' }, { address: 'module.net', toFile: 'network.tf' }];
+		assert.deepStrictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves }), { ...batchBase, moves });
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a.b', toFile: '../x.tf' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a.b', toFile: 'x.tf.json' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a b', toFile: 'x.tf' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('previewBlockMoves', { ...batchBase, moves: [{ address: 'a.b', toFile: 'x.tf', extra: 1 }] }), undefined);
 
 		assert.ok(validateCloudForgeServiceParams('readResourceValues', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256 }));
 		assert.ok(validateCloudForgeServiceParams('summarizeState', { workspaceId, architectureId: `${workspaceId}-architecture-1` }));
@@ -452,6 +475,16 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'azure' }), { workspaceId, provider: 'azure' });
 		assert.strictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'azure', command: 'az login' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'oracle' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listCloudAccounts', { workspaceId, provider: 'google' }), { workspaceId, provider: 'google' });
+		assert.strictEqual(validateCloudForgeServiceParams('listCloudAccounts', { workspaceId, provider: 'aws', args: ['sts'] }), undefined);
+		// Provider aliases (azurerm.west) link their own account, are checked on their own, and never take a key.
+		assert.deepStrictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'azure', alias: 'west', binding: { subscriptionId: 'x' } }), { workspaceId, provider: 'azure', alias: 'west', binding: { subscriptionId: 'x' } });
+		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'azure', alias: 'west.east', binding: {} }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'azure', alias: 'west', key: { clientSecret: 'abcdefgh' } }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'aws', alias: 'dr' }), { workspaceId, provider: 'aws', alias: 'dr' });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'google', alias: 'beta' }), { workspaceId, provider: 'google', alias: 'beta' });
+		assert.strictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'google', alias: '1beta' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listCloudAccounts', { workspaceId, provider: 'google', alias: 'beta' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('readResourceValues', { workspaceId, architectureId: `${workspaceId}-architecture-1`, rootPath: 'C:\\Windows' }), undefined);
 		assert.ok(validateCloudForgeServiceParams('inspectDependencies', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256, engine: 'opentofu' }));
 		assert.strictEqual(validateCloudForgeServiceParams('inspectDependencies', { workspaceId, architectureId: `${workspaceId}-architecture-1`, engine: 'pulumi' }), undefined);
@@ -579,6 +612,19 @@ suite('CloudForgeServiceChannel', () => {
 			architectureId: 'workspace-1-architecture-1',
 			engine: 'cmd'
 		}), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('runEnginePlan', {
+			workspaceId: 'workspace-1',
+			architectureId: 'workspace-1-architecture-1',
+			cloudProviders: ['azure']
+		}), {
+			workspaceId: 'workspace-1',
+			architectureId: 'workspace-1-architecture-1',
+			cloudProviders: ['azure']
+		});
+		for (const cloudProviders of [['oracle'], ['azure', 'azure'], 'azure', ['azure', 'aws', 'google', 'azure']]) {
+			assert.strictEqual(validateCloudForgeServiceParams('runEnginePlan', { workspaceId: 'workspace-1', architectureId: 'workspace-1-architecture-1', cloudProviders }), undefined);
+		}
+		assert.strictEqual(validateCloudForgeServiceParams('runEngineValidate', { workspaceId: 'workspace-1', architectureId: 'workspace-1-architecture-1', cloudProviders: ['azure'] }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('runEnginePlan', {
 			workspaceId: 'workspace-1',
 			architectureId: 'workspace-1-architecture-1',

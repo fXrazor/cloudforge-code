@@ -62,6 +62,8 @@ h3 { font-size: 13px; font-weight: 650; }
 	--danger: #ba3545;
 	--warning: #94610b;
 	--dependency: #8977b9;
+	/* Unselected Terraform dependency lines: barely there, so the diagram reads first. */
+	--dependency-quiet: #b4bccb;
 	height: 100dvh;
 	min-height: 600px;
 	display: flex;
@@ -88,6 +90,7 @@ h3 { font-size: 13px; font-weight: 650; }
 	--danger: #ff9ca6;
 	--warning: #eac173;
 	--dependency: #b5a4e1;
+	--dependency-quiet: #596276;
 }
 
 .app-header {
@@ -246,7 +249,8 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .shell-compact-menu { display: none; }
 @media (max-width: 580px) {
  .cloudlab-topbar { gap: 8px; min-width: 0; }
- .cloudlab-topbar > input { flex: 1; min-width: 0; width: 0; }
+ .cloudlab-topbar > input, .cloudlab-topbar > .architecture-name { flex: 1; min-width: 0; width: 0; }
+ .architecture-name > input { flex: 1; min-width: 0; width: 0; }
  .cloudlab-topbar .shell-actions { display: none; }
  .cloudlab-topbar .shell-compact-menu { display: block; flex: none; }
  .shell-compact-menu > summary { list-style: none; display: grid; place-items: center; width: 36px; height: 36px; cursor: pointer; border: 1px solid var(--border); border-radius: 4px; }
@@ -688,7 +692,20 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .workspace-brand img { width:26px; height:26px; }.workspace-brand small { font-size:10px; color:var(--muted); }
 .shell-breadcrumb { color:var(--muted); font-size:12px; }
 .cloudlab-topbar > select { width:114px; min-height:30px; padding:4px; }
-.cloudlab-topbar > input { width:180px; min-height:30px; padding:4px 8px; font-weight:600; }
+.cloudlab-topbar > input, .architecture-name > input { width:180px; min-height:30px; padding:4px 8px; font-weight:600; }
+.architecture-name { position:relative; display:inline-flex; align-items:center; gap:8px; flex-shrink:1; min-width:0; }
+.architecture-name.is-editing:has(.architecture-name-actions) { margin-right:6px; }
+.architecture-name.is-editing > input { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.architecture-name.is-invalid > input { border-color:var(--danger, #d14343); box-shadow:0 0 0 2px color-mix(in srgb, var(--danger, #d14343) 22%, transparent); }
+.architecture-name-actions { display:inline-flex; align-items:center; gap:6px; }
+.architecture-name-actions button { display:grid; place-items:center; width:30px; height:30px; padding:0; border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--muted); cursor:pointer; flex:none; }
+.architecture-name-actions button.is-confirm:not(:disabled) { color:#fff; background:var(--accent); border-color:var(--accent); }
+.architecture-name-actions button.is-cancel:hover:not(:disabled) { color:var(--text); border-color:var(--muted); }
+.architecture-name-actions button:disabled { opacity:.45; cursor:default; }
+.architecture-name-error { position:absolute; top:calc(100% + 6px); left:0; z-index:40; max-width:280px; padding:4px 8px; border-radius:4px; font-size:11px; white-space:normal; color:#fff; background:var(--danger, #d14343); box-shadow:0 4px 12px rgb(0 0 0 / .25); }
+.architecture-name .spin { animation:architecture-name-spin .8s linear infinite; }
+@keyframes architecture-name-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .architecture-name .spin { animation:none; } }
 .shell-count, .shell-preview { padding:2px 6px; font-size:10px; white-space:nowrap; border:1px solid var(--border); border-radius:10px; color:var(--muted); }
 .shell-preview { color:var(--accent); }
 .shell-actions { margin-left:auto; display:flex; align-items:center; gap:5px; }
@@ -766,7 +783,7 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .selection-editbar input { width:150px; min-height:30px; }.selection-editbar select { width:58px; min-height:30px; }
 .selection-editbar button { border:0; background:transparent; padding:6px; }.selection-editbar button[aria-pressed=true] { background:var(--selection); }
 .selection-editbar svg { width:16px; height:16px; }.selection-editbar input[type=color] { width:30px; padding:2px; }
-@media(max-width:1100px) { .shell-count,.shell-preview,.shell-breadcrumb,.workspace-brand small { display:none; } .cloudlab-topbar > input { width:140px; } }
+@media(max-width:1100px) { .shell-count,.shell-preview,.shell-breadcrumb,.workspace-brand small { display:none; } .cloudlab-topbar > input, .architecture-name > input { width:140px; } }
 @media(max-width:800px) { .workspace-brand strong,.cloudlab-topbar > select { display:none; } .studio .resource-sidebar,.studio .inspector { top:48px; } }
 
 .studio .resource-category > summary { display:flex; align-items:center; justify-content:flex-start; gap:8px; }
@@ -1172,3 +1189,14 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 	gap: 8px;
 	justify-content: flex-end;
 }
+
+/* Design connections: Terraform dependencies appear on selection as marching dots; others fade. */
+.react-flow__edge.is-faded { opacity: .22; transition: opacity .15s ease; }
+.react-flow__edge.is-faded:hover { opacity: .7; }
+.react-flow__edge.infrastructure-dependency:not(.is-flowing) .react-flow__edge-path { opacity: .7; }
+.react-flow__edge.infrastructure-dependency.is-faded .react-flow__edge-path { opacity: .35; }
+.react-flow__edge.infrastructure-dependency.is-flowing .react-flow__edge-path { animation: cf-dependency-flow .9s linear infinite; filter: drop-shadow(0 0 2px color-mix(in srgb, var(--dependency) 45%, transparent)); }
+.react-flow__edge.infrastructure-dependency .react-flow__edge-textbg { stroke: color-mix(in srgb, var(--dependency) 45%, transparent); stroke-width: 1px; }
+.react-flow__edge.infrastructure-dependency .react-flow__edge-text { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10px; }
+@keyframes cf-dependency-flow { to { stroke-dashoffset: -18; } }
+@media (prefers-reduced-motion: reduce) { .react-flow__edge.infrastructure-dependency.is-flowing .react-flow__edge-path { animation: none; } }

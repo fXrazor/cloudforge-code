@@ -238,6 +238,8 @@
 	}
 	const countInside = e => e.kids.length;
 	let dgSeq = 0;
+	/** A service with this many incoming lines is shared (logs, key vault): its lines show on hover. */
+	const SHARED_LINES = 5;
 	function layoutDiagram(dg, mode) {
 		const D = mode === 'card' ? DIM.card : DIM.full;
 		const root = buildTree(dg);
@@ -298,7 +300,8 @@
 		const M = card ? 12 : 28, W = Math.max(root.w, 40) + M * 2, H = Math.max(root.h, 40) + M * 2, id = 'ah' + (++dgSeq);
 		const provider = dg.providers.length === 1 ? dg.providers[0] : 'other';
 		let s = '<svg class="dg' + (card ? ' thumb' : '') + ' p-' + esc(provider) + '" viewBox="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" data-vb="' + (-M) + ' ' + (-M) + ' ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + esc('Architecture of ' + t.name + ' with ' + plural(fullCount, 'diagram node', 'diagram nodes')) + '">' +
-			'<defs><marker id="' + id + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="' + (card ? 3.6 : 5) + '" markerHeight="' + (card ? 3.6 : 5) + '" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" class="ah"/></marker></defs>';
+			'<defs><marker id="' + id + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="' + (card ? 3.2 : 4.5) + '" markerHeight="' + (card ? 3.2 : 4.5) + '" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" class="ah"/></marker>' +
+			'<marker id="' + id + 'h" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" class="ah hot"/></marker></defs>';
 		groups.forEach(gr => {
 			const kind = groupKind(gr), style = GSTYLE[kind], name = groupName(gr), detail = groupDetail(gr);
 			const prov = gr.cloud ? gr.provider : gr.node.provider;
@@ -319,7 +322,16 @@
 			}
 			s += '</g>';
 		});
-		dg.edges.forEach(([a, b]) => { if (boxes[a] && boxes[b]) { s += '<path class="edge" d="' + edgePath(boxes[a], boxes[b]) + '" marker-end="url(#' + id + ')"/>'; } });
+		// Light lines, as on the canvas: a line to a container, or one of many into a shared service
+		// (logs, key vault), shows only while you point at one of its ends.
+		const fanIn = new Map();
+		dg.edges.forEach(([, b]) => fanIn.set(b, (fanIn.get(b) || 0) + 1));
+		dg.edges.forEach(([a, b]) => {
+			if (!boxes[a] || !boxes[b]) { return; }
+			const aside = !boxes[a].leaf || !boxes[b].leaf || fanIn.get(b) >= SHARED_LINES;
+			if (aside && card) { return; }
+			s += '<path class="edge' + (aside ? ' aside' : '') + '" data-a="' + esc(a) + '" data-b="' + esc(b) + '" d="' + edgePath(boxes[a], boxes[b]) + '" marker-end="url(#' + id + ')"/>';
+		});
 		nodes.forEach(nd => {
 			const n = nd.node, k = glyphKey(n);
 			const tip = '<title>' + esc(n.stack ? '×' + n.stack + ' ' + n.stackLabel : n.id + ' · ' + n.file) + '</title>';
@@ -344,7 +356,7 @@
 		if (!dg) { return '<div class="pan-wrap" id="' + id + '"><div class="pan-area empty skel" aria-label="Loading the architecture"></div></div>'; }
 		const svg = diagramSvg(t, dg, 'full');
 		const containers = dg.nodes.filter(n => n.container).length;
-		return '<div class="pan-wrap" id="' + id + '"><div class="pan-tools"><button type="button" class="iconbtn big" data-zoom="out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" class="iconbtn big" data-zoom="in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" class="btn ghost" data-zoom="fit">Fit</button><span class="hint">Drag to move · scroll to zoom · click a resource</span></div>' +
+		return '<div class="pan-wrap" id="' + id + '"><div class="pan-tools"><button type="button" class="iconbtn big" data-zoom="out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" class="iconbtn big" data-zoom="in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" class="btn ghost" data-zoom="fit">Fit</button><span class="hint">Drag to move · scroll to zoom · point at a resource to see its lines</span></div>' +
 			(svg ? '<div class="pan-area" data-pan>' + svg + '</div>' : '<div class="pan-area empty">No resources to draw</div>') +
 			'<div class="pan-foot"><span>' + plural(dg.nodes.length, 'resource', 'resources') + '</span><span>' + plural(containers, 'container', 'containers') + '</span><span>' + plural(dg.edges.length, 'connection', 'connections') + '</span><span>Drawn from the template’s Terraform, so it cannot drift from the code.</span></div></div>';
 	}
@@ -614,7 +626,7 @@
 				const rows = containerRows(dg);
 				return '<div class="two"><div class="panel"><h2>Containers</h2>' + (rows ? '<div class="tbl"><table><thead><tr><th>Container</th><th>Holds</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p>No containers; the resources sit directly in the provider.</p>') + '</div>' +
 					'<div class="panel"><h2>Connections</h2>' + (dg.edges.length ? '<div class="tbl"><table><thead><tr><th>From</th><th>Uses</th></tr></thead><tbody>' + dg.edges.map(([a, b]) => '<tr><td class="mono">' + esc(a) + '</td><td class="mono">' + esc(b) + '</td></tr>').join('') + '</tbody></table></div>' : '<p>No references between resources; containment shows how they fit.</p>') +
-					'<p class="note">Arrows are Terraform references, so the diagram cannot drift from the code.</p></div></div>';
+					'<p class="note">Lines are Terraform references, so the diagram cannot drift from the code. Point at a resource to see all of its lines, including those to containers and shared services.</p></div></div>';
 			}
 			case 'resources':
 				return '<div class="panel"><div class="tbl"><table><thead><tr><th>Address</th><th>Kind</th><th>File</th></tr></thead><tbody>' + dg.nodes.map(n => '<tr><td class="mono">' + esc(n.id) + '</td><td><span class="ty">' + (n.icon && S.assets ? '<img src="' + esc(iconUrl(n.icon)) + '" alt="">' : '') + esc(n.label) + '</span></td><td class="mono">' + esc(n.file + ':' + n.line) + '</td></tr>').join('') + '</tbody></table></div></div>';
@@ -1208,6 +1220,30 @@
 	document.addEventListener('dragend', () => { dropZone.hidden = true; });
 
 	let drag = null;
+	/* Pointing at a resource lights up its lines (dotted, accent) and dims the rest. */
+	let hotNode = null;
+	function lightLines(node) {
+		if (node === hotNode) { return; }
+		if (hotNode) {
+			const svg = hotNode.closest('svg');
+			if (svg) {
+				svg.classList.remove('hovering');
+				svg.querySelectorAll('.edge.hot').forEach(edge => { edge.classList.remove('hot'); edge.setAttribute('marker-end', edge.getAttribute('marker-end').replace(/h\)$/, ')')); });
+			}
+		}
+		hotNode = node;
+		if (!node) { return; }
+		const svg = node.closest('svg'), nid = node.dataset.node;
+		svg.classList.add('hovering');
+		svg.querySelectorAll('.edge').forEach(edge => {
+			if (edge.dataset.a === nid || edge.dataset.b === nid) { edge.classList.add('hot'); edge.setAttribute('marker-end', edge.getAttribute('marker-end').replace(/\)$/, 'h)')); }
+		});
+	}
+	document.addEventListener('pointerover', e => {
+		if (drag && drag.moved) { return; }
+		const node = e.target.closest && e.target.closest('.dg:not(.thumb) [data-node]');
+		lightLines(node || null);
+	});
 	document.addEventListener('pointerdown', e => {
 		const area = e.target.closest && e.target.closest('[data-pan]');
 		if (!area || e.button !== 0) { return; }

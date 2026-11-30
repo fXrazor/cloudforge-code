@@ -53,6 +53,11 @@
 					"default": true,
 					"description": "%config.editor.codeLens%"
 				},
+				"cloudforge.plan.useLinkedCloudAccounts": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.plan.useLinkedCloudAccounts%"
+				},
 				"cloudforge.ai.autoDiscoverLocal": {
 					"type": "boolean",
 					"default": true,
@@ -393,6 +398,12 @@
 				"icon": "$(diff)"
 			},
 			{
+				"command": "cloudforge.renameArchitecture",
+				"title": "%command.renameArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(edit)"
+			},
+			{
 				"command": "cloudforge.revealArchitectureFolder",
 				"title": "%command.revealArchitectureFolder%",
 				"category": "%displayName%",
@@ -565,6 +576,12 @@
 				"title": "%command.refreshSidePanel%",
 				"category": "%displayName%",
 				"icon": "$(refresh)"
+			},
+			{
+				"command": "cloudforge.openCloudAccounts",
+				"title": "%command.openCloudAccounts%",
+				"category": "%displayName%",
+				"icon": "$(cloud)"
 			},
 			{
 				"command": "cloudforge.linkCloudConnection",
@@ -751,6 +768,11 @@
 			}
 		],
 		"keybindings": [
+			{
+				"command": "cloudforge.renameArchitecture",
+				"key": "f2",
+				"when": "focusedView =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/"
+			},
 			{
 				"command": "cloudforge.saveStudio",
 				"key": "ctrl+s",
@@ -1084,6 +1106,11 @@
 					"group": "navigation@9"
 				},
 				{
+					"command": "cloudforge.openCloudAccounts",
+					"when": "view == cloudforge.connections",
+					"group": "navigation@0"
+				},
+				{
 					"command": "cloudforge.linkCloudConnection",
 					"when": "view == cloudforge.connections",
 					"group": "navigation@1"
@@ -1194,6 +1221,11 @@
 					"command": "cloudforge.planProjectArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
 					"group": "1_actions@2"
+				},
+				{
+					"command": "cloudforge.renameArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
+					"group": "1_actions@0"
 				},
 				{
 					"command": "cloudforge.revealArchitectureFolder",

@@ -4,6 +4,24 @@ import { coreIcon, registerCatalogueIcons } from './coreIcons.ts';
 export interface CatalogueSnapshot { provider: Provider; version: string; source: string; entries: CatalogueEntry[]; }
 const snapshots = new Map<Provider, Promise<CatalogueSnapshot>>();
 
+/** Palette icon of every resource type in the provider catalogues loaded so far. */
+const iconByType = new Map<string, string>();
+const iconListeners = new Set<() => void>();
+let iconVersion = 0;
+
+/** Records the palette icons of a loaded catalogue so canvas nodes projected from Terraform show the same icon. */
+export function recordCatalogueIcons(entries: readonly Pick<CatalogueEntry, 'type' | 'icon'>[]) {
+ let changed = false;
+ for (const entry of entries) {
+  if (typeof entry.type === 'string' && typeof entry.icon === 'string' && entry.icon && iconByType.get(entry.type) !== entry.icon) { iconByType.set(entry.type, entry.icon); changed = true; }
+ }
+ if (changed) { iconVersion++; for (const listener of iconListeners) { listener(); } }
+}
+/** The palette icon for a resource type, once its provider catalogue has loaded. */
+export function catalogueIconFor(type: string): string | undefined { return iconByType.get(type); }
+export function subscribeCatalogueIcons(listener: () => void) { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }
+export function catalogueIconsVersion() { return iconVersion; }
+
 /** Provider snapshots load independently, without bundling thousands of definitions into startup JS. */
 export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {
  let snapshot = snapshots.get(provider);
@@ -12,7 +30,9 @@ export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {
    if (!response.ok) { throw new Error('The provider catalogue could not be loaded.'); }
    const value = await response.json() as CatalogueSnapshot;
    registerCatalogueIcons(value.entries);
-   return { ...value, entries: value.entries.map(entry => ({ ...entry, icon: coreIcon(entry.type, entry.icon), providerVersion: value.version, providerSource: value.source })) };
+   const loaded = { ...value, entries: value.entries.map(entry => ({ ...entry, icon: coreIcon(entry.type, entry.icon), providerVersion: value.version, providerSource: value.source })) };
+   recordCatalogueIcons(loaded.entries);
+   return loaded;
   }).catch(error => { snapshots.delete(provider); throw error; });
   snapshots.set(provider, snapshot);
  }
@@ -36,6 +56,10 @@ export const technologySections = ['Compute', 'Network', 'Storage', 'Database', 
 export function sectionFor(category: string) {
  return ({Networking:'Network', Containers:'Compute', Security:'Security & Identity', Identity:'Security & Identity', Messaging:'Integration'} as Record<string,string>)[category] ?? (technologySections.includes(category) ? category : 'Other');
 }
+/** Palette tiles whose service has an official icon that no single member type's icon matches. */
+const serviceIcons: Readonly<Record<string, string>> = {
+ 'app service': 'catalog-icons/azure/azure-app-services.svg',
+};
 export function groupServices(entries: CatalogueEntry[]) {
  const groups = new Map<string,{key:string;label:string;section:string;icon:string;entries:CatalogueEntry[]}>();
  for (const entry of entries) {
@@ -48,7 +72,7 @@ export function groupServices(entries: CatalogueEntry[]) {
  for (const group of groups.values()) {
   group.entries.sort((a,b)=>Number(!!b.curated)-Number(!!a.curated)||a.label.localeCompare(b.label));
   const best=group.entries.find(entry=>entry.curated)??group.entries.filter(entry=>entry.iconMatch==='type').sort((a,b)=>a.type.length-b.type.length)[0]??group.entries.find(entry=>entry.iconMatch!=='generic')??group.entries[0];
-  group.icon=best.icon;
+  group.icon=serviceIcons[group.key]??best.icon;
  }
  return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label));
 }

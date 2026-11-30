@@ -7,7 +7,8 @@ import { useInternalNodes, useViewport, ViewportPortal } from '@xyflow/react';
 import type { Action, Architecture, DesignConnection, DesignEndpoint, DesignMode, Position } from './model.ts';
 import { connectionElementIds, elementEndpoint, endpointPorts, type EndpointPort, endpointElementId, needsConnectionOverlay, pointEndpoint, projectPerimeterAnchor } from './connectionEndpoints.ts';
 import { canConnectEndpoints, connectableElements, connectionAnchor } from './designConnections.ts';
-import { connectionDash, connectionPath } from './connectionGeometry.ts';
+import { connectionDash, connectionPath, floatingAnchors } from './connectionGeometry.ts';
+import { isFloating } from './designEdgePresentation.ts';
 import { ConnectionTools } from './ConnectionTools.tsx';
 
 type Projector = { screenToFlowPosition: (point: Position) => Position };
@@ -38,7 +39,17 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 		return () => observer.disconnect();
 	}, [selectedId, canvas, !!selected]);
 
+	/** Port-less links float to the facing sides, exactly as DesignEdge draws them. */
+	function floating(link: DesignConnection, usePreview = true) {
+		if (!isFloating(link) || (usePreview && link.id === selectedId && preview)) { return undefined; }
+		const box = (id: string) => { const node = nodes.find(item => item.id === id); return node?.measured?.width && node.measured.height ? { ...node.internals.positionAbsolute, width: node.measured.width, height: node.measured.height } : undefined; };
+		const a = box(endpointElementId(link.source)!); const b = box(endpointElementId(link.target)!);
+		return a && b ? floatingAnchors(a, b) : undefined;
+	}
+	const sidesOf = (link: DesignConnection, usePreview = true) => { const f = floating(link, usePreview); return f ? { source: f.sourcePosition, target: f.targetPosition } : undefined; };
 	function anchor(link: DesignConnection, side: 'source' | 'target', usePreview = true): Position | undefined {
+		const float = floating(link, usePreview);
+		if (float) { return side === 'source' ? { x: float.sourceX, y: float.sourceY } : { x: float.targetX, y: float.targetY }; }
 		const endpoint = usePreview && link.id === selectedId && preview?.side === side ? preview.endpoint : link[side];
 		const point = connectionAnchor(architecture, endpoint, side, mode);
 		if (!point || endpoint.kind === 'point') { return point; }
@@ -117,7 +128,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 
 	const source = selected && anchor(selected, 'source', false); const target = selected && anchor(selected, 'target', false);
 	const effectiveSelected = selected && waypointPreview ? { ...selected, waypoint: waypointPreview } : selected;
-	const selectedGeometry = effectiveSelected && source && target ? connectionPath(effectiveSelected, source.x, source.y, target.x, target.y) : undefined;
+	const selectedGeometry = effectiveSelected && source && target ? connectionPath(effectiveSelected, source.x, source.y, target.x, target.y, sidesOf(effectiveSelected, false)) : undefined;
 	const midpoint = selectedGeometry ? { x: selectedGeometry[1], y: selectedGeometry[2] } : undefined;
 	const toolWidth = Math.min(900, Math.max(200, area.width - 80));
 	const centreX = source && target ? (source.x + target.x) / 2 * zoom + viewport.x : 80;
@@ -132,7 +143,7 @@ export function ConnectionOverlays({ architecture, mode, selectedId, showLabels,
 			{overlays.map(link => {
 				const start = anchor(link, 'source'); const end = anchor(link, 'target'); if (!start || !end) { return null; }
 				const activeLink = link.id === selectedId && waypointPreview ? { ...link, waypoint: waypointPreview } : link;
-				const [path, labelX, labelY] = connectionPath(activeLink, start.x, start.y, end.x, end.y);
+				const [path, labelX, labelY] = connectionPath(activeLink, start.x, start.y, end.x, end.y, sidesOf(link));
 				const marker = 'loose-arrow-' + encodeURIComponent(link.id); const active = link.id === selectedId;
 				const colour = link.stroke ?? 'var(--accent)'; const font = link.labelFontSize ?? 11;
 				const textY = labelY + (link.labelPosition === 'above' ? -18 : link.labelPosition === 'below' ? 18 : 0);

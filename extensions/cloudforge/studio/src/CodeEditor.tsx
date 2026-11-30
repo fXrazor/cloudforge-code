@@ -119,7 +119,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     let subscription: Disposable | undefined
     void loadMonaco().then((monaco) => {
       if (cancelled || !element.current) return
-      editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, minimap: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
+      editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
       instance.current = editor
       subscription = editor.onDidChangeModelContent(() => { if (!syncing.current) latest.current.onChange(editor!.getValue()) })
       editor.addAction({ id: "forge.applyCode", label: "Apply code to diagram", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onApply?.() } })
@@ -150,7 +150,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     <span className="chip">{language === "hcl" ? "Terraform HCL" : language === "json" ? "JSON" : "Text"}{readOnly ? " · read only" : ""}</span>
     <button className="btn small" disabled={state !== "ready"} title="Find (Ctrl/Cmd+F)" onClick={() => { void instance.current?.getAction("actions.find")?.run() }}>Find</button>
     {!readOnly && <button className="btn small" disabled={state !== "ready"} title="Find and replace (Ctrl/Cmd+H)" onClick={() => { void instance.current?.getAction("editor.action.startFindReplaceAction")?.run() }}>Replace</button>}
-    {!readOnly && onApply && <span className="faint" style={{ fontSize: 11 }}>Ctrl/Cmd+S apply · Ctrl/Cmd+Shift+R discard</span>}
+    {!readOnly && onApply && <span className="faint editor-keys">Ctrl/Cmd+S apply · Ctrl/Cmd+Shift+R discard</span>}
   </div><div className={`forge-code-editor ${compact ? "compact" : ""}`} style={{ background: palette.background, color: palette.foreground }}>
     <div ref={element} className="monaco-host" style={{ visibility: state === "ready" ? "visible" : "hidden" }} />
     {state !== "ready" && <div className="editor-fallback">

@@ -47,3 +47,19 @@ test('regional and global GCP HTTP load-balancing chains remain distinct', () =>
 	}
 	assert.ok(!resourceIntelligence('google_compute_forwarding_rule').rules.some(rule => rule.targets.includes('google_compute_backend_service')));
 });
+
+test('every common provider resource type gets an infrastructure layer from its name', async () => {
+	const { inferLayerFromType, classifyResourceType } = await import('./providerKnowledge.ts');
+	const expected: Record<string, string> = {
+		azurerm_virtual_machine: 'compute', azurerm_windows_virtual_machine: 'compute', azurerm_managed_disk: 'data',
+		azurerm_application_load_balancer: 'network', azurerm_linux_web_app: 'application', azurerm_mssql_database: 'data',
+		azurerm_key_vault_secret: 'security', azurerm_private_endpoint: 'network', azurerm_monitor_action_group: 'monitoring',
+		google_compute_address: 'network', google_compute_instance: 'compute', aws_dynamodb_table: 'data', azurerm_user_assigned_identity: 'identity',
+	};
+	for (const [type, layer] of Object.entries(expected)) { assert.equal(inferLayerFromType(type), layer, type); }
+	for (const provider of ['azure', 'aws', 'gcp']) {
+		const entries = (JSON.parse(readFileSync(new URL('../assets/catalogue/' + provider + '.json', import.meta.url), 'utf8')) as { entries: { type: string; category: string }[] }).entries;
+		const unknown = entries.filter(entry => classifyResourceType(entry.type, entry.category) === 'unknown').map(entry => entry.type);
+		assert.deepEqual(unknown, [], provider + ' catalogue types without a layer');
+	}
+});

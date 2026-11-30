@@ -2,9 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import type { Architecture, BoardItem, DesignMode, Position, ResourceBlock } from './model.ts';
+import type { Architecture, BoardItem, DesignMode, Position, Resource, ResourceBlock } from './model.ts';
 import type { ShapeId } from './shapes.ts';
 import { bindingKey, bindingTarget } from './fieldBindings.ts';
+import { arrangeArchitecture } from './autoLayout.ts';
 import { fitResourceContainers, isResourceContainer, resourceDimensions, visualAncestors, visualDescendants, containedDescendants } from './resourceHierarchy.ts';
 import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { connectionElementIds, elementEndpoint, endpointElementId, pointEndpoint, remapEndpoint, type EndpointPort } from './connectionEndpoints.ts';
@@ -35,7 +36,9 @@ export type CanvasCommand =
 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
 	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: 'right' | 'left' | 'up' | 'down'; mode: DesignMode }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
-	| { kind: 'addItems'; items: BoardItem[] };
+	| { kind: 'addItems'; items: BoardItem[] }
+	/** Arrange diagram: containers fitted to their contents, contents in dependency columns (one undo step). */
+	| { kind: 'layout' };
 
 const pasteNotePalette = ['#fff0b5', '#d3f9d8', '#d0ebff', '#e5dbff', '#ffe3c4', '#ffd6e7'] as const;
 
@@ -219,7 +222,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				else { descendants.forEach(item=>editable.add(item.id)); }
 			}
 			if (!editable.size) { return architecture; }
-			return { ...architecture, resources: architecture.resources.filter(item => !editable.has(item.id)), items: architecture.items.filter(item => !editable.has(item.id)).map(item => ({ ...item, members: item.members.filter(id => !editable.has(id)) })), connections: architecture.connections.filter(link => !connectionElementIds(link).some(id => editable.has(id))), groups: (architecture.groups ?? []).map(group => ({ ...group, members: group.members.filter(id => !editable.has(id)) })).filter(group => group.members.length > 1), layerOrder: sceneOrder(architecture).filter(id => !editable.has(id)) };
+			return { ...architecture, resources: architecture.resources.filter(item => !editable.has(item.id)).map(item => item.meta?.dependsOn?.some(id => editable.has(id)) ? { ...item, meta: withoutDependencies(item.meta, editable) } : item), items: architecture.items.filter(item => !editable.has(item.id)).map(item => ({ ...item, members: item.members.filter(id => !editable.has(id)) })), connections: architecture.connections.filter(link => !connectionElementIds(link).some(id => editable.has(id))), groups: (architecture.groups ?? []).map(group => ({ ...group, members: group.members.filter(id => !editable.has(id)) })).filter(group => group.members.length > 1), layerOrder: sceneOrder(architecture).filter(id => !editable.has(id)) };
 		}
 		case 'group': {
 			if (expanded.length < 2 || expanded.some(id => byId.get(id)?.canvasLocked) || !command.id || (architecture.groups ?? []).some(group => group.id === command.id)) { return architecture; }
@@ -230,6 +233,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			const groups = (architecture.groups ?? []).filter(group => !group.members.some(id => editable.has(id)));
 			return groups.length !== (architecture.groups ?? []).length ? { ...architecture, groups } : architecture;
 		}
+		case 'layout': return arrangeArchitecture(architecture, { refineContainers: true });
 		case 'arrange': {
 			const order = sceneOrder(architecture); const frames = new Set([...architecture.items.filter(item => item.kind === 'frame').map(item => item.id),...architecture.resources.filter(isResourceContainer).map(item=>item.id)]);
 			const selected = new Set([...editable].filter(id => !frames.has(id))); const before = order.join('|');
@@ -414,4 +418,12 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			return { ...architecture, items: [...architecture.items, ...command.items], layerOrder: [...sceneOrder(architecture), ...command.items.map(item => item.id)] };
 		}
 	}
+}
+
+/** depends_on without the deleted resources; an emptied meta disappears. */
+function withoutDependencies(meta: NonNullable<Resource['meta']>, deleted: ReadonlySet<string>): Resource['meta'] {
+	const dependsOn = meta.dependsOn?.filter(id => !deleted.has(id));
+	const next = { ...meta, ...(dependsOn?.length ? { dependsOn } : {}) };
+	if (!dependsOn?.length) { delete next.dependsOn; }
+	return Object.keys(next).length ? next : undefined;
 }

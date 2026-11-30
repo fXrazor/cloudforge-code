@@ -23,6 +23,7 @@ import type {
 	CanvasEnginePlanActionKind,
 	CanvasEnginePlanOutputChange,
 	CanvasEnginePlanReport,
+	CanvasPlanCloudTarget,
 	CanvasEnginePlanResourceChange,
 	CanvasEnginePlanSummary,
 	CanvasEngineValidateDiagnostic,
@@ -47,7 +48,8 @@ import type {
 	DraftSavePreviewResult,
 	SaveAllApplyResult,
 	SaveAllPreviewFile,
-	SaveAllPreviewResult
+	SaveAllPreviewResult,
+	BlockMove
 } from './protocol';
 import type {
 	FieldAccess,
@@ -1044,7 +1046,15 @@ export function parseSaveAllPreview(value: unknown): SaveAllPreviewResult | unde
 			...optionalMerge(file.merge),
 		});
 	}
-	return { sourceRevision: value.sourceRevision, files, previewToken: value.previewToken };
+	const moved: BlockMove[] = [];
+	if (Array.isArray(value.moved)) {
+		for (const move of value.moved.slice(0, 256)) {
+			if (isRecord(move) && isNonEmptyString(move.address, 512) && isNonEmptyString(move.from, 255) && isNonEmptyString(move.to, 255)) {
+				moved.push({ address: move.address, from: move.from, to: move.to });
+			}
+		}
+	}
+	return { sourceRevision: value.sourceRevision, files, previewToken: value.previewToken, ...(Array.isArray(value.moved) ? { moved } : {}) };
 }
 
 export function parseSaveAllApply(value: unknown): SaveAllApplyResult | undefined {
@@ -1061,12 +1071,13 @@ export function parseSaveAllApply(value: unknown): SaveAllApplyResult | undefine
 	return { files, newSourceRevision: value.newSourceRevision };
 }
 
+/** Message for a failed canvas save. SCOPE_DENIED means the canvas holds ids the service no longer grants. */
 export function draftSaveErrorMessage(code: string): DraftSaveError {
 	switch (code) {
 		case 'SCOPE_DENIED':
 			return {
 				code,
-				message: 'Imported repositories are read-only in CloudForge. Save changes in a local project architecture or edit the repository in source control.',
+				message: 'This canvas lost its link to the open project, usually because CloudForge reconnected to the project folder. Reopen the architecture from the CloudForge panel, then save again.',
 			};
 		case 'STALE_SOURCE':
 			return {
@@ -1747,8 +1758,21 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 
 	const diagnostics = parseValidateDiagnostics(value.diagnostics, MAX_PLAN_DIAGNOSTICS);
 	const formatVersion = isNonEmptyString(value.formatVersion, 32) ? value.formatVersion : undefined;
+	const cloudTargets: CanvasPlanCloudTarget[] = [];
+	for (const item of Array.isArray(value.cloudTargets) ? value.cloudTargets.slice(0, 128) : []) {
+		const alias = isRecord(item) && typeof item.alias === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(item.alias) ? item.alias : undefined;
+		if (cloudTargets.length < 99 && isRecord(item) && (item.provider === 'azure' || item.provider === 'aws' || item.provider === 'google') && !cloudTargets.some(target => target.provider === item.provider && target.alias === alias)) {
+			cloudTargets.push({
+				provider: item.provider,
+				...(alias ? { alias } : {}),
+				...(isNonEmptyString(item.signedInAs, 128) ? { signedInAs: item.signedInAs } : {}),
+				...(isNonEmptyString(item.targetName, 128) ? { targetName: item.targetName } : {}),
+			});
+		}
+	}
 
 	return {
+		...(cloudTargets.length > 0 ? { cloudTargets } : {}),
 		sourceRevision: value.sourceRevision,
 		engine: value.engine,
 		engineVersion: value.engineVersion,
@@ -1771,8 +1795,13 @@ export function formatEnginePlanReportText(report: CanvasEnginePlanReport, archi
 	const lines: string[] = [
 		`CloudForge Local Plan (${architectureName})`,
 		`Engine: ${engineLabel} ${report.engineVersion}${report.engineInferred ? ' (inferred)' : ''} · rev ${report.sourceRevision.slice(0, 8)} · ${report.durationMs} ms`,
-		`Status: ${report.status === 'planned' ? (report.errored ? 'planned (errored)' : 'planned') : 'failed'} (credential-free, -refresh=false -lock=false, zero workspace files written)`,
+		`Status: ${report.status === 'planned' ? (report.errored ? 'planned (errored)' : 'planned') : 'failed'} (${report.cloudTargets?.length ? 'with linked cloud accounts, read-only' : 'credential-free'}, -refresh=false -lock=false, zero workspace files written)`,
 	];
+	for (const target of report.cloudTargets ?? []) {
+		const provider = target.provider === 'azure' ? 'Azure' : target.provider === 'aws' ? 'AWS' : 'Google Cloud';
+		const alias = target.alias ? ` (${target.provider === 'azure' ? 'azurerm' : target.provider}.${target.alias})` : '';
+		lines.push(`Cloud: ${provider}${alias}${target.targetName ? ` · ${target.targetName}` : ''}${target.signedInAs ? ` · signed in as ${target.signedInAs}` : ''}`);
+	}
 	if (report.status === 'planned') {
 		const s = report.summary;
 		lines.push(`Summary: +${s.create} create · ~${s.update} update · +/-${s.replace} replace · -${s.delete} delete · ${s.read} read · ${s.noOp} no-op (${s.total} total)`);

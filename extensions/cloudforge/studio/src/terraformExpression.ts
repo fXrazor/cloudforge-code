@@ -1,0 +1,115 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/**
+ * A field "Configured in Terraform" holds an expression the form cannot edit as a plain value, such as
+ * `azurerm_network_security_group.spoke.id` or `"${var.prefix}-gateway"`. This explains it in plain
+ * words and finds its parts, so the form can open the resource it uses, swap it for another of the
+ * same type, or edit the variables it reads, without writing Terraform.
+ */
+import type { Architecture, Resource } from './model.ts';
+import type { VariableDefinition, VariableValue } from './variables.ts';
+import { resourceIdentity } from './resourceIdentity.ts';
+import { resourceDefinition } from './fixture.ts';
+import { fieldLabel } from './fieldLabel.ts';
+
+export type ExpressionPart =
+	| { readonly kind: 'resource'; readonly address: string; readonly attribute?: string; readonly resource?: Resource; readonly data: boolean }
+	| { readonly kind: 'variable'; readonly name: string; readonly variable?: VariableDefinition }
+	| { readonly kind: 'local'; readonly name: string };
+
+const REFERENCE = /(?<![\w.$-])(data\.)?([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][\w-]*)((?:\[[^\]]*\])?)(?:\.([A-Za-z_][\w]*))?/g;
+const NAMED = /(?<![\w.$-])(var|local)\.([A-Za-z_][\w-]*)/g;
+const FUNCTION = /(?<![\w.$-])([a-z][a-z0-9_]*)\s*\(/g;
+
+/** Resources, data sources, variables and locals the expression reads, in order of first use. */
+export function expressionParts(expression: string, architecture: Pick<Architecture, 'resources' | 'variables'>): ExpressionPart[] {
+	const parts: ExpressionPart[] = [];
+	const seen = new Set<string>();
+	const byAddress = new Map(architecture.resources.map(resource => [resourceIdentity(resource), resource]));
+	const found: { index: number; part: ExpressionPart; key: string }[] = [];
+	for (const match of expression.matchAll(REFERENCE)) {
+		const [, data, type, name, , attribute] = match;
+		if (type === 'var' || type === 'local' || type === 'module' || type === 'each' || type === 'count' || type === 'path' || type === 'terraform') { continue; }
+		const address = type + '.' + name;
+		const resource = byAddress.get(address);
+		found.push({ index: match.index, key: (data ? 'data.' : '') + address, part: { kind: 'resource', address: (data ? 'data.' : '') + address, ...(attribute ? { attribute } : {}), ...(resource ? { resource } : {}), data: !!data } });
+	}
+	for (const match of expression.matchAll(NAMED)) {
+		const [, scope, name] = match;
+		const variable = scope === 'var' ? architecture.variables?.find(item => item.name === name) : undefined;
+		found.push({ index: match.index, key: scope + '.' + name, part: scope === 'var' ? { kind: 'variable', name, ...(variable ? { variable } : {}) } : { kind: 'local', name } });
+	}
+	for (const item of found.sort((a, b) => a.index - b.index)) {
+		if (!seen.has(item.key)) { seen.add(item.key); parts.push(item.part); }
+	}
+	return parts;
+}
+
+/** Terraform functions the expression calls, such as cidrsubnet or merge. */
+export function expressionFunctions(expression: string): string[] {
+	const text = expression.replace(/"(?:[^"\\]|\\.)*"/g, value => value.replace(/[^${}]/g, ' '));
+	return [...new Set([...text.matchAll(FUNCTION)].map(match => match[1]).filter(name => !['for', 'if', 'in'].includes(name)))];
+}
+
+const plainValue = (value: VariableValue | undefined): string | undefined =>
+	typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : undefined;
+
+export function variableCurrentValue(variable: VariableDefinition): VariableValue | undefined {
+	return variable.value !== undefined ? variable.value : variable.defaultValue;
+}
+
+/**
+ * The value Terraform will use, when it only depends on variables with known values: `var.name` or a
+ * quoted text with `${var.name}` inside. Anything else (resource attributes, functions) is only known
+ * after apply, so there is no preview.
+ */
+export function expressionPreview(expression: string, variables: readonly VariableDefinition[] | undefined): string | undefined {
+	const text = expression.trim();
+	const lookup = (name: string) => { const variable = variables?.find(item => item.name === name); return variable && !variable.sensitive ? plainValue(variableCurrentValue(variable)) : undefined; };
+	const direct = /^var\.([A-Za-z_][\w-]*)$/.exec(text);
+	if (direct) { return lookup(direct[1]); }
+	if (!/^"(?:[^"\\]|\\.)*"$/.test(text)) { return undefined; }
+	let unresolved = false;
+	const value = text.slice(1, -1).replace(/\$\{\s*([^}]*?)\s*\}/g, (_, inner: string) => {
+		const name = /^var\.([A-Za-z_][\w-]*)$/.exec(inner)?.[1];
+		const resolved = name ? lookup(name) : undefined;
+		if (resolved === undefined) { unresolved = true; return ''; }
+		return resolved;
+	});
+	return unresolved || value === text.slice(1, -1) ? undefined : value.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+}
+
+/** One plain sentence about what the expression does. */
+export function describeExpression(expression: string, parts: readonly ExpressionPart[]): string {
+	const text = expression.trim();
+	const resources = parts.filter((part): part is Extract<ExpressionPart, { kind: 'resource' }> => part.kind === 'resource');
+	const variables = parts.filter(part => part.kind === 'variable');
+	const functions = expressionFunctions(text);
+	const name = (part: Extract<ExpressionPart, { kind: 'resource' }>) => part.resource ? (part.resource.label || part.resource.name) + ' (' + resourceDefinition(part.resource).label + ')' : part.address;
+	const single = resources.length === 1 && !variables.length && !functions.length && new RegExp('^' + resources[0].address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\[[^\\]]*\\])?(?:\\.[A-Za-z_]\\w*)?$').test(text);
+	if (single) {
+		const part = resources[0];
+		return part.attribute ? 'Uses the ' + (part.attribute === 'id' ? 'ID' : fieldLabel(part.attribute).toLowerCase()) + ' of ' + name(part) + '.' : 'Uses ' + name(part) + '.';
+	}
+	if (/^var\.[A-Za-z_][\w-]*$/.test(text)) { return 'Uses the value of variable ' + text.slice(4) + '.'; }
+	if (/^"/.test(text) && variables.length && !resources.length) { return 'Text built from ' + (variables.length === 1 ? 'variable ' : 'variables ') + variables.map(part => part.kind === 'variable' ? part.name : '').join(', ') + '.'; }
+	const pieces: string[] = [];
+	if (resources.length) { pieces.push(resources.length === 1 ? name(resources[0]) : resources.length + ' resources'); }
+	if (variables.length) { pieces.push(variables.length === 1 ? 'a variable' : variables.length + ' variables'); }
+	if (functions.length) { return 'Calculated with ' + functions.map(item => item + '()').join(', ') + (pieces.length ? ' from ' + pieces.join(' and ') : '') + '.'; }
+	return pieces.length ? 'Uses ' + pieces.join(' and ') + '.' : 'A Terraform expression.';
+}
+
+/** Replaces one resource address with another wherever the expression uses it. */
+export function replaceReference(expression: string, from: string, to: string): string {
+	const pattern = new RegExp('(?<![\\w.$-])' + from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=[.\\[\\s,)\\]}]|$)', 'g');
+	return expression.replace(pattern, to);
+}
+
+/** Resources of the same type that could stand in for this one. */
+export function sameTypeResources(architecture: Pick<Architecture, 'resources'>, resource: Resource, self?: Resource): Resource[] {
+	const type = resourceDefinition(resource).type;
+	return architecture.resources.filter(item => item.id !== self?.id && item.kind === resource.kind && resourceDefinition(item).type === type);
+}
