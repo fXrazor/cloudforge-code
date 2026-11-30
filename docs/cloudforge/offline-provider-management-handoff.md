@@ -4,7 +4,7 @@
 
 ## Ownership
 
-- Repository: fXrazor/vscode (`Z:/CloudForge-Code` Git common repository).
+- Repository: fXrazor/cloudforge-code (`Z:/CloudForge-Code` Git common repository).
 - Isolated worktree: `C:/Users/dalep/.codex/worktrees/release-readiness/CloudForge-Code`; retained the tool-created path after Dale selected the offline-provider workstream.
 - Branch: `codex/offline-provider-management-spec`, based on `5b66f85cdba4564d2c4f8cf076714edcd0306785` (the locally available `origin/main` when this work began; no remote freshness claim).
 - This pass owns only these two documentation files and its root HANDOFF entry. No product code, configuration, dependencies, service, protocol or installer changes.
@@ -33,8 +33,8 @@ Desktop links below resolve against this isolated base. Rust links are immutable
 | Native picker and request validation | [cloudForgeServiceChannel.ts](../../src/vs/code/electron-main/cloudForgeServiceChannel.ts), import/evict/cleanup cases and `prepareCloudForgeServiceCall` | `archivePath` is rejected in extension params and supplied by the native picker. Quota bytes must be a non-negative safe integer. Eviction accepts only address/version/platform, with no workspace or lockfile-pin context. |
 | Timeout and native picker tests | [cloudForgeServiceChannel.test.ts](../../src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts), Stage 10 cases | Source tests exist for invalid params, path rejection, cancelled/UNC/native picker behavior and import budget. These Electron tests were not rerun here. |
 | Workbench scope | [cloudForgeService.contribution.ts](../../src/vs/workbench/electron-browser/cloudForgeService.contribution.ts) | Scoped cleanup and architecture operations use the originating window's authorized context. Preserve the bridge. |
-| Canonical Stage 10 contract | [Rust protocol at f6ccff1](https://github.com/fXrazor/CloudForge/blob/f6ccff1af12a8c60911b8e9977f7127700d2df5c/docs/protocol/cloudforge-service-v1.md#stage-10-offline-provider-mirror-offline-init-and-mirror-schema-extraction) | Import/evict/integrity/cleanup already exist. Treat architecture pins and active leases separately. No new protocol method selected. |
-| Rust implementation and tests | [mirror_service.rs](https://github.com/fXrazor/CloudForge/blob/f6ccff1af12a8c60911b8e9977f7127700d2df5c/service/src/mirror_service.rs), [stage10_mirror.rs](https://github.com/fXrazor/CloudForge/blob/f6ccff1af12a8c60911b8e9977f7127700d2df5c/service/tests/stage10_mirror.rs) | Read at this exact Git object using `git show`. Rust owns publication, ZIP checks, leases and engine execution. Tests were inventoried, not executed in this pass. |
+| Canonical Stage 10 contract | [Rust protocol at f6ccff1](https://github.com/fXrazor/cloudforge-backend/blob/f6ccff1af12a8c60911b8e9977f7127700d2df5c/docs/protocol/cloudforge-service-v1.md#stage-10-offline-provider-mirror-offline-init-and-mirror-schema-extraction) | Import/evict/integrity/cleanup already exist. Treat architecture pins and active leases separately. No new protocol method selected. |
+| Rust implementation and tests | [mirror_service.rs](https://github.com/fXrazor/cloudforge-backend/blob/f6ccff1af12a8c60911b8e9977f7127700d2df5c/service/src/mirror_service.rs), [stage10_mirror.rs](https://github.com/fXrazor/cloudforge-backend/blob/f6ccff1af12a8c60911b8e9977f7127700d2df5c/service/tests/stage10_mirror.rs) | Read at this exact Git object using `git show`. Rust owns publication, ZIP checks, leases and engine execution. Tests were inventoried, not executed in this pass. |
 | Native design primitives | [vscode.d.ts](../../src/vscode-dts/vscode.d.ts), QuickInput/QuickPick; existing project command QuickPicks | Reuse actual Workbench controls, localisation and disposable input lifetimes. No raw colour/spacing or replacement webview necessary. |
 
 ## Observed artifact boundary

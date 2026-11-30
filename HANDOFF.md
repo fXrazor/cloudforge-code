@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Windows x64 main build — 30 November 2026
+
+Codex built the published desktop main at 1cac2f622c26ce0ec3a1a8a6f20762991f8e276a and backend main at 460456e02f196e70cb41821a27c1c60c4d3386ed. The active source checkouts are Z:\CloudForge-Code and Z:\CloudForge-Backend. The installer and portable app are in Z:\CFStage\main-1cac2f622c2-460456e. The installer SHA-256 is bedd6c8168d9a6b2b961ebd29644664390c6eb4dec9f9ea77b21057f98767806. The x64 Rust sidecar uses protocol 1 and SHA-256 9498e9bb4f2bd80347896a921145ff2d77d1cccdccf2a4b5f2f205456f17392c. The extension inventory and build verification records are beside the installer.
+
+The packaged CLI reported the pinned desktop revision, and the packaged extension references the updated Azure A marks for both themes. The sidecar completed an offline lookup of 24 Azure regions and exited after the launcher closed its connection. All 96 targeted desktop checks passed. The build produced a local unsigned installer. The next release or installed-product check can use the installer and exact manifest from this build directory.
+
 ## Repository cutover — 30 November 2026
 
 Current checkouts are Z:\CloudForge-Code ([desktop](https://github.com/fXrazor/cloudforge-code)) and Z:\CloudForge-Backend ([Rust service](https://github.com/fXrazor/cloudforge-backend)). The Tauri application was retired to a separate local archive. CloudForge continues to package the commit-pinned service under the packaged app root. Tests locate the canonical fixtures in the adjacent CloudForge-Backend checkout. Set CLOUDFORGE_REPO when building or testing from worktrees in separate locations.
@@ -8,7 +14,7 @@ Integration owner: Codex. Desktop branch codex/backend-repository-routing, manag
 
 ## Template Library leftovers: My Library, add-to values, CIDR moves, Problems panel — Claude, 30 November 2026
 
-Dale asked for open work nobody else had. Branch **claude/project-thread-7ls60b** in fXrazor/vscode and fXrazor/CloudForge (merge the two PRs together: the desktop calls two new service methods).
+Dale asked for open work nobody else had. Branch **claude/project-thread-7ls60b** in fXrazor/cloudforge-code and fXrazor/cloudforge-backend (merge the two PRs together: the desktop calls two new service methods).
 
 **Add to an open architecture** (`src/templates/importPlan.ts`, `resources/templates/library.js`). The Add flow now asks for the template's values first. A value becomes the `default` of the variable the template adds (`setVariableDefault`); a variable the architecture already declares keeps its own value and the review says so. CIDR planning (`planCidrMoves`) works widest first: a template network that moves takes its subnets along by the same offset; a subnet template may sit inside an existing *network* but not on an existing subnet; a template network may not land inside any existing range. Ranges are rewritten whole only (no `10.0.1.0/24` inside `110.0.1.0/24`). Field errors come back to the values step.
 
@@ -114,7 +120,7 @@ The 30 new templates live in **Z:/cloudforge-templates** and **Z:/CloudForge-Tem
 
 ## Template wizard field guidance and 30 online templates — Claude, 30 November 2026
 
-Dale asked for 30 more templates, better versions of the 30 built-ins, and a wizard that says what every field is for, how to find the value, and, next to "Required", why it is required. Work is on branch **claude/project-thread-8bnjr9** in three repos: fXrazor/vscode (this file), fXrazor/CloudForge and fXrazor/cloudforge-templates.
+Dale asked for 30 more templates, better versions of the 30 built-ins, and a wizard that says what every field is for, how to find the value, and, next to "Required", why it is required. Work is on branch **claude/project-thread-8bnjr9** in three repos: fXrazor/cloudforge-code (this file), fXrazor/cloudforge-backend and fXrazor/cloudforge-templates.
 
 **Wizard (this repo).** **extensions/cloudforge/src/templates/parameterGuide.ts** adds built-in guidance for common variable names (subscription, tenant, project and organisation IDs, AWS account ID, region, CIDR, SSH key, kubeconfig, namespace, ARNs, Entra object IDs, certificates, bucket and globally unique names, host names, enable_ and create_ switches, retention and tags). **parameters.ts** reads the schema's **description**, **x-cloudforge-help**, **examples** and **x-cloudforge-why-required** first and falls back to that guide. **resources/templates/library.js** and **library.css** show a Required, Optional, Set before plan, Set in terminal or Set after creating badge, the reason a field is required, what happens if an optional one is left as it is, a "Where do I find this?" disclosure with an example, and a count banner. Fields use aria-describedby and aria-required. The details Parameters tab has the same columns. A new test in **test/templateLibraryUi.test.ts** covers it. All 177 extension tests pass and a strict type check of the two TypeScript files is clean.
 
@@ -174,7 +180,7 @@ Dale (29 Nov): continue, but first research reference architectures (Brainboard,
 
 **Your brief:** [docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md). It contains the research, the level rubric, a soft check, 12 proposed graded built-ins, the files each template must ship, the UI changes and the order of work.
 
-**Where things are:** start from branch `claude/project-thread-2dm0k0` in both fXrazor/vscode (Phase 3 UI at `b06a6ea0`; this handoff follows) and fXrazor/CloudForge (built-ins in `service/templates/builtin/*` and `service/src/templates/builtin.rs`; the blueprints in `service/src/topologies.rs`).
+**Where things are:** start from branch `claude/project-thread-2dm0k0` in both fXrazor/cloudforge-code (Phase 3 UI at `b06a6ea0`; this handoff follows) and fXrazor/cloudforge-backend (built-ins in `service/templates/builtin/*` and `service/src/templates/builtin.rs`; the blueprints in `service/src/topologies.rs`).
 
 **Skills to use:**
 - **Impeccable** (`C:/Users/dalep/.agents/skills/impeccable`) for the level meter, level chips and shelves, "Why this level", and the collapsing of large previews in `extensions/cloudforge/resources/templates/library.{js,css}`;
@@ -199,7 +205,7 @@ Dale (29 Nov): continue, but first research reference architectures (Brainboard,
 
 ## Studio fixes from Dale's testing: rename, App Service icon, design connections, classification — Claude — 29 November 2026
 
-Branch `claude/project-thread-7z870h` in fXrazor/vscode and fXrazor/CloudForge (both from main after vscode#13 / CloudForge#3). Not merged; Dale reviews.
+Branch `claude/project-thread-7z870h` in fXrazor/cloudforge-code and fXrazor/cloudforge-backend (both from main after vscode#13 / CloudForge#3). Not merged; Dale reviews.
 
 - **Rename (vscode + Rust).** Top-bar name is now a draft with a tick (Enter) and a cross (Esc), with inline Windows-name errors (`studio/src/ArchitectureNameField.tsx`, `architectureName.ts`). Confirm posts `renameArchitecture` to the host; `canvasPanel.ts` → `extension.ts onRenameArchitecture` → `ProjectController.renameArchitecture` → new Rust RPC `renameArchitecture { workspaceId, architectureId, name }` (`service/src/workspace/project.rs`, protocol doc row added). It only changes the display name: the local `cloudforge.architecture.json` `name` (guarded replace) or a linked architecture's `linkedArchitectures[].name`; folder, files and architecture ID stay. Projects view: **Rename Architecture** in the context menu and F2. After success `GraphHost.architectureRenamed` updates the canvas tab title, status bar, side panel and Studio (Studio takes the new service name via `preferSnapshotName` without losing unsaved edits). Allowlisted and validated in `cloudForgeServiceChannel.ts` (+ test), workbench bridge applies the project result.
 - **App Service icon.** Official Azure **App Services** globe (V24) for the palette tile and web app types, **Static Apps** for static web apps (`assets/catalog-icons/azure/azure-app-services.svg`, `azure-static-apps.svg`, `catalogue/azure.json`, `catalogue.ts serviceIcons`). Resources saved earlier keep their stored icon until re-added. Provider-form payloads were left alone (digest test).
@@ -256,7 +262,7 @@ Dale (28 Nov): keep this direction; make it fill large screens; make it look lik
 ## Staged & Verified CloudForge Windows x64 Installer (`2be6bbe194f` + Rust `d210d55`) — 27 November 2026
 
 - **Staged installer:** `Z:/CFStage/CloudForgeSetup-x64-2be6bbe194f.exe` (`332,052,852` bytes, SHA-256 `94984d5e000d06a2e10a8faf6d892ba57207119c34eab108d9d91693e45fe61a`) built cleanly via `build/cloudforge/package-win32-x64.ps1` from `Z:/CFStage/Code` at desktop `origin/main` **`2be6bbe194f27a06242977423f58e0f72b44c20f`**.
-- **Bundled Rust service:** commit **`d210d55e8300130cc0b47c72c0b882c1063c61c8`** (latest `fXrazor/CloudForge` `origin/main`, including `aacef4f` disposable Windows home provider download fix and Stage 9C/10C/12G), protocol `1`, `x64`, `7,260,160` bytes, SHA-256 `c95e49d589f4a134af3537bbd556acfc4ee6e1387bdafa40771a36673c488816` (`ServiceSigned: false`).
+- **Bundled Rust service:** commit **`d210d55e8300130cc0b47c72c0b882c1063c61c8`** (latest `fXrazor/cloudforge-backend` `origin/main`, including `aacef4f` disposable Windows home provider download fix and Stage 9C/10C/12G), protocol `1`, `x64`, `7,260,160` bytes, SHA-256 `c95e49d589f4a134af3537bbd556acfc4ee6e1387bdafa40771a36673c488816` (`ServiceSigned: false`).
 - **Bundled built-in extensions:** `AykutSarac.jsoncrack-vscode@5.1.0` (SHA-256 `7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`), `ms-vscode.js-debug@1.140.1` (SHA-256 `7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`), `cloudforge-welcome`, and `extensions/cloudforge` (`dist/extension.js` `492,981` bytes, `media/studio/studio.js` `1,315,063` bytes).
 - **Verified packaged contents (`Z:/CFStage/VSCode-win32-x64/resources/app`):** passed `node build/cloudforge/serviceArtifact.ts --verify` with all flags pinned; confirmed `product.json` (`nameLong: "CloudForge"`, `commit: "2be6bbe194f27a06242977423f58e0f72b44c20f"`), transparent violet Forge F extension icons (`extensions/cloudforge/resources/cloudforge-icon.png` + `extensions/cloudforge-welcome/media/cloudforge-icon.png`), Forge F activity bar icon (`forge-mark`), white-on-violet Studio/Welcome/Startup marks (`cloudforge.png`, `cloudforge-mark.png`), Inno Setup banners (`inno-big-*.bmp`, `inno-small-*.bmp`), multi-res `code.ico`, and **5/5** new Studio feature markers in `media/studio/studio.js`. Left ready for user install after uninstalling previous CloudForge build.
 
@@ -306,7 +312,7 @@ Dale (28 Nov): keep this direction; make it fill large screens; make it look lik
 
 ## Consolidated desktop and service changes — 27 November 2026
 
-The desktop main integration contains the verified **Get Ready** fixes, guided list and map variable inputs, and the shared provider ZIP import wizard with Back navigation. Desktop merges `23ec6f6d1d1` and `b4a32cfd034` retain both feature histories. The paired [Rust service fix](https://github.com/fXrazor/CloudForge/commit/aacef4f99318567571f52cc5fe9e769040c635f6) fixes package authentication in the managed Windows download process.
+The desktop main integration contains the verified **Get Ready** fixes, guided list and map variable inputs, and the shared provider ZIP import wizard with Back navigation. Desktop merges `23ec6f6d1d1` and `b4a32cfd034` retain both feature histories. The paired [Rust service fix](https://github.com/fXrazor/cloudforge-backend/commit/aacef4f99318567571f52cc5fe9e769040c635f6) fixes package authentication in the managed Windows download process.
 
 Fresh checks on the consolidation passed **250 Studio tests**, **150 extension tests**, both TypeScript checks, the Studio build and the extension bundle. The paired service passed **131 Rust tests** and formatting. The earlier Windows UI checks apply to their recorded revisions. See the [variable editor evidence](extensions/cloudforge/studio/research/guided-variable-values.md), [provider import evidence](docs/cloudforge/provider-import-navigation.md), and the staged Get Ready proof below. Next release packaging should include both main revisions and repeat the cold-cache Get Ready and desktop UI checks.
 
@@ -348,7 +354,7 @@ Merged `origin/main` (`407089c3ffe`, PRs #2–#10 including Studio Technical Gra
 ## Installed & verified CloudForge Windows upgrade (`d2349209f76`) — 26 November 2026
 
 - **Staged installer:** `Z:/CFStage/CloudForgeSetup-x64-d2349209f76.exe` (`331,861,009` bytes, SHA-256 `961f10bdca45cd31559f52c4df9089be1ecebea21c446f7fca8d7118eec65754`) built cleanly from `Z:/CFStage/Code` at desktop `origin/main` **`d2349209f76f6b123cc245bf9f964a8e20e5548b`**.
-- **Bundled Rust service:** commit **`68cbe03e5425fa0d55db9cd7144a1178ef38fe77`** (matches `fXrazor/CloudForge` `origin/main`), protocol `1`, `x64`, `6,622,208` bytes, SHA-256 `20ffe53c7c30f140a1016c6f04aa485055d461584a6e35f0e4ef1b4db50dae87` (`ServiceSigned: false`).
+- **Bundled Rust service:** commit **`68cbe03e5425fa0d55db9cd7144a1178ef38fe77`** (matches `fXrazor/cloudforge-backend` `origin/main`), protocol `1`, `x64`, `6,622,208` bytes, SHA-256 `20ffe53c7c30f140a1016c6f04aa485055d461584a6e35f0e4ef1b4db50dae87` (`ServiceSigned: false`).
 - **Bundled built-in extensions:** `AykutSarac.jsoncrack-vscode@5.1.0` (SHA-256 `7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`), `ms-vscode.js-debug@1.140.1` (SHA-256 `7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`), and `extensions/cloudforge` (containing Codex `8f9deda8e4b` mixed-list variable protection, Claude PR #6 `df2168b7270`, Technical Graph `WhyPanel` dependency path tracer + spotlight-aware Layers/Network/Bundled SVG/PNG export + `Alt+←/→` traversal & cycle jump, and the full Miro canvas suite: draggable bend waypoints + Reset Bend, Alt+Drag clone, Tidy Up + pink spacing handles, Flip H/V, Copy/Paste Style, Smart Duplicate, Select Similar & Select Connected, Wrap/Fit Frame, `Tab`/`Shift+Tab` sticky-note clustering, Paste lines → sticky-note grid, Quick-Jump Frames Navigator, Quick Fill Swatches, Switch Type, `Ctrl+F` board find, `Ctrl+Arrow` & floating `+` connected-copy dots, `R`/`O`/`D`/`L` insert keys, and `Shift+1/2/0` zoom shortcuts).
 - **Installed verification:** closed running CloudForge processes, ran silent upgrade (`/VERYSILENT /NORESTART`, exit `0`) into `%LOCALAPPDATA%\Programs\CloudForge`, verified `product.json` (`nameLong: "CloudForge"`, `commit: "d2349209f76f6b123cc245bf9f964a8e20e5548b"`), passed `node build/cloudforge/serviceArtifact.ts --verify` with all flags pinned, verified `AykutSarac.jsoncrack-vscode@5.1.0`, `extensions/cloudforge/dist/extension.js` (`374,244` bytes), `media/studio/studio.js` (`1,285,317` bytes), `media/studio/studio.css` (`194,725` bytes), and confirmed **8/8** new Miro/Technical Graph feature markers present in the installed Studio bundle.
 
@@ -469,7 +475,7 @@ Source **`1a3a54740e68fdc5f1602deb52550e0d53d7ad88`**, branch `codex/studio-hand
   - Added unit tests in [connectionEndpoints.test.ts](extensions/cloudforge/studio/src/connectionEndpoints.test.ts).
 - **Fresh verification (26 November 2026):**
   - Studio `tsc --noEmit`: **PASS**; Studio unit tests: **231/231 PASS** (0 skipped); Studio `build` + `esbuild.webview.mts`: **PASS**
-  - Extension unit tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **125/125 PASS**; OpenVSX pin tests: **4/4 PASS**
+  - Extension unit tests (`CLOUDFORGE_REPO=Z:/CloudForge-Backend`): **125/125 PASS**; OpenVSX pin tests: **4/4 PASS**
   - `build/oxlint.ts` + `build/hygiene.ts` on `connectionGeometry.ts` & `connectionEndpoints.test.ts`: **PASS** (0 errors/warnings)
   - Real Windows Edge (`--channel=msedge`): `loose-connectors-verify.mjs` **16/16 PASS** + midpoint bend drag / double-click reset / 1-step Undo check **PASS** (0 browser errors).
 
@@ -482,7 +488,7 @@ Source **`1a3a54740e68fdc5f1602deb52550e0d53d7ad88`**, branch `codex/studio-hand
   - Added unit coverage in [technicalGraph.test.ts](extensions/cloudforge/studio/src/technicalGraph.test.ts).
 - **Fresh verification:** Studio `tsc --noEmit` **PASS**, **230/230** Studio unit tests PASS (0 skipped), Studio `build` + `esbuild.webview.mts` **PASS**, `oxlint` & `hygiene` **PASS** (0 errors/warnings), Windows Edge `technical-view-verify.mjs` **64/64 PASS** (0 browser errors), and visual screenshot review across 9-resource cluster and 27-resource hub-spoke (light & dark).
 
-## JSON Crack graph viewer — merged to main via fXrazor/vscode#2 — 25 November 2026
+## JSON Crack graph viewer — merged to main via fXrazor/cloudforge-code#2 — 25 November 2026
 
 Dale asked to bundle [JSON Crack](https://github.com/AykutSarac/jsoncrack.com/tree/main/apps/vscode) (`AykutSarac.jsoncrack-vscode`, MIT, fully offline; adds a graph button to the editor title on `.json` files and "Open with JSON Crack" on a selection). It ships as a built-in VSIX the same way as the JavaScript Debugger. The cloud container cannot reach Open VSX, so the hash is **not pinned yet**: run `node build/cloudforge/pinOpenVsx.ts` once on Windows (it picks the newest Open VSX version, checks engine `<=` this build, manifest id/version, MIT licence and licence file, saves `.build/cloudforge/AykutSarac.jsoncrack-vscode.<v>.vsix` and writes the `product.json` entry), then commit `product.json`. `package-win32-x64.ps1` re-downloads the pinned archive when missing, checks the SHA-256, checks the packaged extension's MIT licence, prints `JsonCrackSha256`, and only warns if the entry is absent. Tests: `cd build && node --test lib/test/cloudforgePinOpenVsx.test.ts` 4/4. Not run: the script against Open VSX, PowerShell changes, packaging.
 
@@ -504,23 +510,23 @@ Branch `claude/project-thread-2dm0k0` (from `claude/project-thread-8qd376` `83d0
 
 ## Startup screen and CloudForge startup sequence — Claude — 26 November 2026
 
-Branch `claude/project-thread-8qd376`, merged to main via fXrazor/vscode#5. Follows CloudForge `branding-assets.md`. **Window startup screen:** `src/vs/code/electron-browser/workbench/cloudForgeStartupScreen.ts`, called from `workbench.ts` right after the parts splash. It is added invisible and fades in only if the workbench is still loading after 400 ms; the parts splash contribution (`workbench/contrib/splash/browser/partsSplash.ts`) dispatches `cloudforge-dismiss` on it when the main container lays out, so it never waits for extensions. Light theme uses Dale's artwork (`media/cloudforge-splash-light.webp`, 1152×648, 39 KB from `assets/branding/splash-light.png`); dark uses the built-in dark surface; high contrast uses system colours. Lower-left matte panel: mark, name, live status ("Loading the workbench…", "Restoring your layout…"), indeterminate bar (static with reduced motion). After 20 s it says "This is taking longer than usual" with **Continue to the window**. Skipped for extension tests and the smoke-test driver. Images ship via `build/next/resources.ts` (`media/cloudforge-*.{png,webp}`). Strings are not localized yet (bootstrap has no nls). **In-app sequence:** `extensions/cloudforge/src/startup/{startupSequence,startupStatus}.ts`, run at the end of `activate`: (1) start the service and open the project (done as soon as the last architecture is on screen), (2) load provider schemas and resource-library types into the existing caches, (3) check this architecture's providers (raises the Get Ready prompt). Status bar shows `CloudForge: <step> (n/3)` with a spinner, a tooltip of every step with timings, then "CloudForge ready" for 5 s, or a warning that stays until clicked. **CloudForge: Show Startup Log** opens the `CloudForge Startup` output with per-step timings. Setting `cloudforge.startup.preload` (default on) turns steps 2–3 off. Nothing downloads or reaches the network. Verified: standalone tsc of the screen module, Playwright screenshots (light/dark/HC/narrow/slow), extension tsc clean, 125/125 extension tests. Not run: core `gulp compile`/eslint (no root node_modules here), real Windows cold/warm launch timing. Dale accepted this design for now and may redesign the screen and the startup log later.
+Branch `claude/project-thread-8qd376`, merged to main via fXrazor/cloudforge-code#5. Follows CloudForge `branding-assets.md`. **Window startup screen:** `src/vs/code/electron-browser/workbench/cloudForgeStartupScreen.ts`, called from `workbench.ts` right after the parts splash. It is added invisible and fades in only if the workbench is still loading after 400 ms; the parts splash contribution (`workbench/contrib/splash/browser/partsSplash.ts`) dispatches `cloudforge-dismiss` on it when the main container lays out, so it never waits for extensions. Light theme uses Dale's artwork (`media/cloudforge-splash-light.webp`, 1152×648, 39 KB from `assets/branding/splash-light.png`); dark uses the built-in dark surface; high contrast uses system colours. Lower-left matte panel: mark, name, live status ("Loading the workbench…", "Restoring your layout…"), indeterminate bar (static with reduced motion). After 20 s it says "This is taking longer than usual" with **Continue to the window**. Skipped for extension tests and the smoke-test driver. Images ship via `build/next/resources.ts` (`media/cloudforge-*.{png,webp}`). Strings are not localized yet (bootstrap has no nls). **In-app sequence:** `extensions/cloudforge/src/startup/{startupSequence,startupStatus}.ts`, run at the end of `activate`: (1) start the service and open the project (done as soon as the last architecture is on screen), (2) load provider schemas and resource-library types into the existing caches, (3) check this architecture's providers (raises the Get Ready prompt). Status bar shows `CloudForge: <step> (n/3)` with a spinner, a tooltip of every step with timings, then "CloudForge ready" for 5 s, or a warning that stays until clicked. **CloudForge: Show Startup Log** opens the `CloudForge Startup` output with per-step timings. Setting `cloudforge.startup.preload` (default on) turns steps 2–3 off. Nothing downloads or reaches the network. Verified: standalone tsc of the screen module, Playwright screenshots (light/dark/HC/narrow/slow), extension tsc clean, 125/125 extension tests. Not run: core `gulp compile`/eslint (no root node_modules here), real Windows cold/warm launch timing. Dale accepted this design for now and may redesign the screen and the startup log later.
 
 ## Get Ready: providers, offline init and plan in one step — Claude — 26 November 2026
 
-Branch `claude/project-thread-8qd376`, merged to main via fXrazor/vscode#5. New command **Get Ready** (`cloudforge.getReady`, rocket icon on the Providers view title and the In This Project header). It reads the provider report, stops on a version conflict, then builds one plan shown in a modal: download locked-but-missing versions; for providers with no lock entry (older projects) pick the newest registry release that fits the `required_providers` constraint (`newestMatchingVersion` / `versionMatchesConstraint` in `src/providers/model.ts`, same rules as the Rust `Constraint::matches`; falls back to downloaded versions when offline); extract schemas; run offline init, asking the service to create `.terraform.lock.hcl` only when none exists (new `createLockFile` param); reload the graph; run the credential-free plan (or **Without Plan**). The auto-detect prompt now covers unlocked providers and its main button is Get Ready; Add Architecture › From bundle offers Get Ready too. Dependency adapter now carries the combined constraint (`CanvasProviderDependency.constraint`), shown on unlocked rows. Broker: `runEngineInitOffline` validator accepts boolean `createLockFile` (test added, not run here). Rust: CloudForge repo, same branch. Verified: extension tsc clean, 122/122 extension tests, Rust cross-target clippy clean. Not run: Windows/installed Workbench, a real init.
+Branch `claude/project-thread-8qd376`, merged to main via fXrazor/cloudforge-code#5. New command **Get Ready** (`cloudforge.getReady`, rocket icon on the Providers view title and the In This Project header). It reads the provider report, stops on a version conflict, then builds one plan shown in a modal: download locked-but-missing versions; for providers with no lock entry (older projects) pick the newest registry release that fits the `required_providers` constraint (`newestMatchingVersion` / `versionMatchesConstraint` in `src/providers/model.ts`, same rules as the Rust `Constraint::matches`; falls back to downloaded versions when offline); extract schemas; run offline init, asking the service to create `.terraform.lock.hcl` only when none exists (new `createLockFile` param); reload the graph; run the credential-free plan (or **Without Plan**). The auto-detect prompt now covers unlocked providers and its main button is Get Ready; Add Architecture › From bundle offers Get Ready too. Dependency adapter now carries the combined constraint (`CanvasProviderDependency.constraint`), shown on unlocked rows. Broker: `runEngineInitOffline` validator accepts boolean `createLockFile` (test added, not run here). Rust: CloudForge repo, same branch. Verified: extension tsc clean, 122/122 extension tests, Rust cross-target clippy clean. Not run: Windows/installed Workbench, a real init.
 
 ## Add Architecture flow and new architecture from a bundle — Claude — 26 November 2026
 
-Branch `claude/project-thread-8qd376`, merged to main via fXrazor/vscode#5. One **Add Architecture…** command (`cloudforge.addArchitecture`) replaces the separate create/import entry points: a single quick pick with **Start** (blank, from template), **Bring in existing Terraform** (folder in this project, clone a Git repository) and **Portable** (from a `.cloudforge.zip` bundle). Projects view title button, gallery button/empty state and the empty-project welcome all point at it. **From bundle** (`cloudforge.addArchitectureFromBundle`, also takes a Uri) reads the zip in the extension (`src/project/projectBundle.ts`, Node zlib/crypto, size/entry/path limits, SHA-256 manifest check; a changed `architecture.json` or `terraform/*` is refused), asks for a name, and creates the architecture through Rust `createArchitecture` with the bundle's top-level `.tf`/`.tf.json`/`.tfvars` as starter files (max 16; nested files are reported as skipped). No extension-side file writes. The canvas then receives the bundled model via the new `applyBundleLayout` webview message (`canvasPanel.seedBundleLayout`, flushed after the first `graph`), and Studio `applyBundleLayout` (studio `projectBundle.ts`) lands positions, sizes, labels, nesting, drawings, groups and design connectors on the graph resources by id, then Terraform address, then unique identifier, as one `applyContent` edit. After creation a message offers **Check Providers**. Rust side: `valid_starter_name` accepts `.tfvars` (CloudForge repo, same branch). Tests: `test/projectBundleImport.test.ts` (3), Studio layout test. Verified: extension tsc clean, 119/119 extension tests, Studio check + 228/228 tests + build, Rust cross-target clippy clean. Not run: Windows/installed Workbench.
+Branch `claude/project-thread-8qd376`, merged to main via fXrazor/cloudforge-code#5. One **Add Architecture…** command (`cloudforge.addArchitecture`) replaces the separate create/import entry points: a single quick pick with **Start** (blank, from template), **Bring in existing Terraform** (folder in this project, clone a Git repository) and **Portable** (from a `.cloudforge.zip` bundle). Projects view title button, gallery button/empty state and the empty-project welcome all point at it. **From bundle** (`cloudforge.addArchitectureFromBundle`, also takes a Uri) reads the zip in the extension (`src/project/projectBundle.ts`, Node zlib/crypto, size/entry/path limits, SHA-256 manifest check; a changed `architecture.json` or `terraform/*` is refused), asks for a name, and creates the architecture through Rust `createArchitecture` with the bundle's top-level `.tf`/`.tf.json`/`.tfvars` as starter files (max 16; nested files are reported as skipped). No extension-side file writes. The canvas then receives the bundled model via the new `applyBundleLayout` webview message (`canvasPanel.seedBundleLayout`, flushed after the first `graph`), and Studio `applyBundleLayout` (studio `projectBundle.ts`) lands positions, sizes, labels, nesting, drawings, groups and design connectors on the graph resources by id, then Terraform address, then unique identifier, as one `applyContent` edit. After creation a message offers **Check Providers**. Rust side: `valid_starter_name` accepts `.tfvars` (CloudForge repo, same branch). Tests: `test/projectBundleImport.test.ts` (3), Studio layout test. Verified: extension tsc clean, 119/119 extension tests, Studio check + 228/228 tests + build, Rust cross-target clippy clean. Not run: Windows/installed Workbench.
 
 ## Providers view (side bar) — Claude — 26 November 2026
 
-Branch `claude/project-thread-8qd376`, merged to main via fXrazor/vscode#5. New activity-bar container **Providers** (`cloudforge.providers`, icon `resources/providers-activity.svg`), modelled on the Extensions view. **In This Project** joins the Rust dependency report, the offline mirror inventory and catalogue snapshots into one row per provider with a status (Schema ready, Downloaded · schema not extracted, Not downloaded, Version not locked, Version conflict) and one inline next step; the view badge counts rows needing attention. **Downloaded** groups mirror packages and imported schemas by provider and version (platforms, size, schema ready, used by this project) with Extract Schema, Remove and Show in Registry. Title actions: Download Provider Version, Refresh, Verify, Import Schema Snapshot File, Initialize Offline. Every action reuses the existing service-backed commands (`importMirrorPackage`, `extractMirrorSchema` now accept a preset key, eviction via `confirmAndEvictMirrorPackage`). Files: `extensions/cloudforge/src/providers/{model,providersView}.ts`, `test/providersView.test.ts`, wiring in `src/extension.ts`, `package.json`/`package.nls.json`. Verified: extension tsc clean, 113/113 extension Node tests. Not run: Windows/installed Workbench. Second pass: **Download** now calls the new Rust `downloadProviderPackage` (CloudForge repo, same branch name; engine `providers mirror` into the verified store) and extracts the windows_amd64 schema straight after; **Download Missing Providers** on the In This Project header fetches every locked-but-missing version; an **auto-detect** prompt offers the same once per architecture/revision. The manual `.zip` import stays as **Import Downloaded Provider .zip…**. Broker: `downloadProviderPackage` allowlisted in `cloudForgeServiceChannel.ts` (param validator, 610 s timeout) and `cloudForgeService.contribution.ts`; `-32012 REGISTRY_UNAVAILABLE` mapped in `cloudForgeService.ts`; validator test added to `cloudForgeServiceChannel.test.ts` (not run here). Third pass: **Browse Registry** section (curated groups: cloud platforms, containers, utility, services, plus Browse Another Provider… for any address) expands each provider into its registry versions from the new Rust `listProviderVersions` (cached 24 h, stale fallback offline). Download, Download Another Version… and the title-bar Download all use a version quick pick (latest, used by this project, downloaded) with a typed fallback offline. Broker allowlist/validator/test updated. The Add architecture flow followed (entry above). Design: project file `project-bundle/PROVIDERS-AND-ADD-FLOW-DESIGN.md`.
+Branch `claude/project-thread-8qd376`, merged to main via fXrazor/cloudforge-code#5. New activity-bar container **Providers** (`cloudforge.providers`, icon `resources/providers-activity.svg`), modelled on the Extensions view. **In This Project** joins the Rust dependency report, the offline mirror inventory and catalogue snapshots into one row per provider with a status (Schema ready, Downloaded · schema not extracted, Not downloaded, Version not locked, Version conflict) and one inline next step; the view badge counts rows needing attention. **Downloaded** groups mirror packages and imported schemas by provider and version (platforms, size, schema ready, used by this project) with Extract Schema, Remove and Show in Registry. Title actions: Download Provider Version, Refresh, Verify, Import Schema Snapshot File, Initialize Offline. Every action reuses the existing service-backed commands (`importMirrorPackage`, `extractMirrorSchema` now accept a preset key, eviction via `confirmAndEvictMirrorPackage`). Files: `extensions/cloudforge/src/providers/{model,providersView}.ts`, `test/providersView.test.ts`, wiring in `src/extension.ts`, `package.json`/`package.nls.json`. Verified: extension tsc clean, 113/113 extension Node tests. Not run: Windows/installed Workbench. Second pass: **Download** now calls the new Rust `downloadProviderPackage` (CloudForge repo, same branch name; engine `providers mirror` into the verified store) and extracts the windows_amd64 schema straight after; **Download Missing Providers** on the In This Project header fetches every locked-but-missing version; an **auto-detect** prompt offers the same once per architecture/revision. The manual `.zip` import stays as **Import Downloaded Provider .zip…**. Broker: `downloadProviderPackage` allowlisted in `cloudForgeServiceChannel.ts` (param validator, 610 s timeout) and `cloudForgeService.contribution.ts`; `-32012 REGISTRY_UNAVAILABLE` mapped in `cloudForgeService.ts`; validator test added to `cloudForgeServiceChannel.test.ts` (not run here). Third pass: **Browse Registry** section (curated groups: cloud platforms, containers, utility, services, plus Browse Another Provider… for any address) expands each provider into its registry versions from the new Rust `listProviderVersions` (cached 24 h, stale fallback offline). Download, Download Another Version… and the title-bar Download all use a version quick pick (latest, used by this project, downloaded) with a typed fallback offline. Broker allowlist/validator/test updated. The Add architecture flow followed (entry above). Design: project file `project-bundle/PROVIDERS-AND-ADD-FLOW-DESIGN.md`.
 
 ## Portable project bundle export/import — Claude — 26 November 2026
 
-Branch `claude/project-thread-8qd376`, merged to main via fXrazor/vscode#5. Studio Export menu now has **Project bundle (.zip)** and **Import project bundle…**: one `.cloudforge.zip` with manifest + SHA-256 digests, the canvas model (`architecture.json`), the projected Terraform folder, variables and the SVG diagram. Hosted export uses the existing user Save dialog path (`exportArtifact` format `bundle`); hosted import only loads the model into the canvas, and `.tf` writes still go through Rust Save. Details, files and verification: [Studio continuation](extensions/cloudforge/studio/STUDIO-CONTINUATION-2026-11-25.md#portable-project-bundle-cloudforgezip--claude-26-november-2026). Technical Graph work on `claude/project-thread-2irlth` is separate; this branch touches `App.tsx` only in two small blocks.
+Branch `claude/project-thread-8qd376`, merged to main via fXrazor/cloudforge-code#5. Studio Export menu now has **Project bundle (.zip)** and **Import project bundle…**: one `.cloudforge.zip` with manifest + SHA-256 digests, the canvas model (`architecture.json`), the projected Terraform folder, variables and the SVG diagram. Hosted export uses the existing user Save dialog path (`exportArtifact` format `bundle`); hosted import only loads the model into the canvas, and `.tf` writes still go through Rust Save. Details, files and verification: [Studio continuation](extensions/cloudforge/studio/STUDIO-CONTINUATION-2026-11-25.md#portable-project-bundle-cloudforgezip--claude-26-november-2026). Technical Graph work on `claude/project-thread-2irlth` is separate; this branch touches `App.tsx` only in two small blocks.
 
 ## Technical Graph service-edge field provenance & module drill-down (`requestModule`) — 26 November 2026
 
@@ -544,7 +550,7 @@ Branch `claude/project-thread-8qd376`, merged to main via fXrazor/vscode#5. Stud
   3. **Mixed-list HCL code-apply & source hydration** (closing Claude PR #4's mixed-list code-editor gap and reducing opaque-source extras): added `parseMixedListHclValue` in [fieldBindings.ts](extensions/cloudforge/studio/src/fieldBindings.ts) and wired it into [additionalTerraform.ts](extensions/cloudforge/studio/src/additionalTerraform.ts), [terraformProjection.ts](extensions/cloudforge/studio/src/terraformProjection.ts), and [resourceValues.ts](extensions/cloudforge/studio/src/resourceValues.ts) so lists mixing resource references, variables (including object variable leaves), and string literals parse cleanly back into editable `resourceRefs[key] = { refs, items }` in both the resource Terraform editor and `readResourceValues` hydration while keeping complex expressions (e.g. `coalesce(...)`) safely in `terraformExtras`; added tests in [providerForms.test.ts](extensions/cloudforge/studio/src/providerForms.test.ts).
 - **Fresh verification (26 November 2026):**
   - Studio `tsc --noEmit`: **PASS**; Studio unit tests: **218/218 PASS** (0 skipped); Studio `build` + `esbuild.webview.mts`: **PASS**
-  - Extension `tsc --noEmit` + `esbuild.mts`: **PASS**; Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **110/110 PASS** (0 skipped)
+  - Extension `tsc --noEmit` + `esbuild.mts`: **PASS**; Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge-Backend`): **110/110 PASS** (0 skipped)
   - `build/oxlint.ts` on all 8 modified `.ts` files: **PASS** (0 errors, 0 warnings); `build/hygiene.ts`: **PASS**
   - Real Windows Edge verification (`--channel=msedge`): `technical-view-verify.mjs` **64/64 PASS** (with colour-preservation guard), `hosted-refresh-verify.mjs` **20/20 PASS**, `loose-connectors-verify.mjs` **16/16 PASS** — all with **0 browser errors**.
 - **Remaining next actions:** stage a fresh desktop + Rust (`53539fd9d13e`) release build/manifest to verify native first import into an empty mirror, final removal/reclaimed bytes, active leases, and selected-package extraction end-to-end; continue installed variable/additional-Terraform/AWS/Google verification and Technical Graph module drill-down (`requestModule`) + service-edge field provenance.
@@ -563,9 +569,9 @@ Branch `claude/project-thread-2irlth`, merged to main 26 November 2026: scope sp
 
 ## Approved main merge and complete continuation handoff — 26 November 2026
 
-Dale explicitly requested **push, merge and complete the handoff**, superseding the historical local-only/no-merge notes below for these checkpoints. Integration owner: Codex. Desktop main `4bb840d2718` is merged with installed verification `8b3d5dee698` and readiness repair `cb1c18465b7` in the owned `codex/provider-installed-verification` worktree. The installer upgrade record and all Technical Graph/design work are preserved. Resolve the final desktop integration SHA with `git log -1 --grep="Merge provider mirror workflow fixes"`; the push destination is `fXrazor/vscode` main and the retained feature branch.
+Dale explicitly requested **push, merge and complete the handoff**, superseding the historical local-only/no-merge notes below for these checkpoints. Integration owner: Codex. Desktop main `4bb840d2718` is merged with installed verification `8b3d5dee698` and readiness repair `cb1c18465b7` in the owned `codex/provider-installed-verification` worktree. The installer upgrade record and all Technical Graph/design work are preserved. Resolve the final desktop integration SHA with `git log -1 --grep="Merge provider mirror workflow fixes"`; the push destination is `fXrazor/cloudforge-code` main and the retained feature branch.
 
-**Rust is merged and pushed:** `fXrazor/CloudForge` main and `codex/provider-mirror-long-paths` both resolve to **`53539fd9d13ec5177b7a3f4ef0aa15fae0b10f32`**, including repair `fb68db9…` and current main's engine-plan, variable-secret and state-summary hardening. The service worktree is `C:/Users/dalep/.codex/worktrees/provider-mirror-long-paths/CloudForge`; desktop worktree is `C:/Users/dalep/.codex/worktrees/release-readiness/CloudForge-Code`. Both repository boundaries remain separate; protocol is still 1.
+**Rust is merged and pushed:** `fXrazor/cloudforge-backend` main and `codex/provider-mirror-long-paths` both resolve to **`53539fd9d13ec5177b7a3f4ef0aa15fae0b10f32`**, including repair `fb68db9…` and current main's engine-plan, variable-secret and state-summary hardening. The service worktree is `C:/Users/dalep/.codex/worktrees/provider-mirror-long-paths/CloudForge`; desktop worktree is `C:/Users/dalep/.codex/worktrees/release-readiness/CloudForge-Code`. Both repository boundaries remain separate; protocol is still 1.
 
 **Fresh merged verification:** 52/52 Rust unit tests, 5/5 Stage 10 mirror integration tests, Clippy/formatting; 109/109 extension tests, extension and both runner TypeScript checks, extension bundle, targeted oxlint with warnings denied and whitespace checks. The authentic AzureRM ZIP passed 10/10 service checks against the exact merged Rust build. That debug verification executable has SHA-256 **`313d6be092318674d171a710e90146bb9909ddedc36dfe704b86c9818862c270`**; it is not a packaged release artifact. Evidence: ignored `studio/output/desktop-mirror-merged-53539fd/mirror-service-results.json` under the desktop extension. The earlier 12 UI assertions and 13 empty-mirror/editor assertions are inherited installed observations, not rerun by this merge.
 
@@ -603,7 +609,7 @@ Only the runner and documentation change. Production UI, Technical Graph worktre
   - Running real Windows Edge browser verification caught a 404 on `assets/catalog-icons/catalog-icons/azure/azure-key-vaults.svg` in [serviceAdapter.ts](extensions/cloudforge/studio/src/serviceAdapter.ts) (`defaultIconFor()` prepended `catalog-icons/` a second time on already-prefixed signed-catalogue icon paths). Fixed in `serviceAdapter.ts`, added regression test in [serviceAdapter.test.ts](extensions/cloudforge/studio/src/serviceAdapter.test.ts), and added `<link rel="icon" href="data:,">` to [index.html](extensions/cloudforge/studio/index.html).
 - **Fresh verification (26 November 2026):**
   - Studio `check` (`tsc --noEmit`): **PASS**; Studio `test`: **211/211 PASS** (0 skipped); Studio `build` + `esbuild.webview.mts`: **PASS**
-  - Extension `tsc --noEmit` + `esbuild.mts`: **PASS**; Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **108/108 PASS** (0 skipped)
+  - Extension `tsc --noEmit` + `esbuild.mts`: **PASS**; Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge-Backend`): **108/108 PASS** (0 skipped)
   - `build/hygiene.ts` + `build/oxlint.ts` on all touched files: **PASS** (0 errors/warnings)
   - Real Windows Edge browser suites against merged `fc7a6e675aa` + icon fix: `technical-view-verify.mjs` **60/60 PASS** (zero browser errors), `hosted-refresh-verify.mjs` **20/20 PASS** (zero browser errors)
 
@@ -647,7 +653,7 @@ This pass changes only the two linked docs and this entry. `extensions/cloudforg
   - Studio `test`: **198/198 PASS** (0 skipped; +4 Phase 4/5 suites atop Claude's merged 194/194)
   - Studio `build` + `node extensions/cloudforge/esbuild.webview.mts`: **PASS**
   - `node build/oxlint.ts` + `node --experimental-strip-types build/hygiene.ts` on all pure TS/CSS/JSON targets: **PASS** (0 warnings/errors)
-  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **97/97 PASS** (0 skipped)
+  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge-Backend`): **97/97 PASS** (0 skipped)
 - **Next action:** once Codex's `codex/provider-editor-coverage` lands on `main`, wire `readResourceValues` field-level provenance into `technicalGraph.ts` (promoting `source-graph` edges via `App.tsx`) and run Phase 6 Windows Edge + installed Code OSS save/refresh/Undo proof.
 
 ## Technical Graph UI passes 2–7 (Claude) — merged to main 26 November 2026 — read first
@@ -685,7 +691,7 @@ Branch `claude/project-thread-2irlth` (from main `5b66f85c`). Studio now mounts 
   - Studio `test`: **173/173 PASS** (0 skipped; +7 Phase 2 tests)
   - Studio `build` + `node extensions/cloudforge/esbuild.webview.mts`: **PASS**
   - `node build/oxlint.ts` + `node --experimental-strip-types build/hygiene.ts`: **PASS** (0 warnings/errors)
-  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **97/97 PASS** (0 skipped)
+  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge-Backend`): **97/97 PASS** (0 skipped)
 - **Next action:** once Claude's Graph View UI improvements merge to `main`, wire the Phase 1–2 contract, lens/trace/inspector, and port-routing modules into the UI and proceed to **Phase 3** (dedicated `TechnicalGraph` extraction & renderer benchmark).
 
 ## Studio Technical Graph Rebuild — Phase 1 — 26 November 2026
@@ -699,7 +705,7 @@ Branch `claude/project-thread-2irlth` (from main `5b66f85c`). Studio now mounts 
   - Studio `test`: **166/166 PASS** (0 skipped; +6 Phase 1 tests)
   - Studio `build` + `node extensions/cloudforge/esbuild.webview.mts`: **PASS**
   - `node build/oxlint.ts` + `node --experimental-strip-types build/hygiene.ts`: **PASS**
-  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **97/97 PASS** (0 skipped)
+  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge-Backend`): **97/97 PASS** (0 skipped)
 - **Next action:** **Phase 2 of the Technical Graph rebuild** — engineering inspection workflows (upstream/downstream path tracing, evidence & unknown disclosure, bounded attachment rows, route-style comparison) consuming `projectTechnicalGraph` without mutating the canonical model, before extracting the dedicated `TechnicalGraph` renderer in Phase 3.
 
 ## Current main integration and agent handoff — 25 November 2026
@@ -728,7 +734,7 @@ Dale asked to bundle [JSON Crack](https://github.com/AykutSarac/jsoncrack.com/tr
 
 ## Rust spec gap work — branch `claude/project-thread-ksv8z9` — 25 November 2026
 
-Claude is working through the gaps between the Rust repo's `design.md` and what is built, in both repos on branch `claude/project-thread-ksv8z9` (not merged). The gap list, recommended order and verification table are in the Rust repo's [HANDOFF.md, "Spec gap review and Stage 10A"](https://github.com/fXrazor/CloudForge/blob/claude/project-thread-ksv8z9/HANDOFF.md).
+Claude is working through the gaps between the Rust repo's `design.md` and what is built, in both repos on branch `claude/project-thread-ksv8z9` (not merged). The gap list, recommended order and verification table are in the Rust repo's [HANDOFF.md, "Spec gap review and Stage 10A"](https://github.com/fXrazor/cloudforge-backend/blob/claude/project-thread-ksv8z9/HANDOFF.md).
 
 First slice here: **New Architecture** and **Use Template** now ask the Rust service (`createArchitecture`) to write `architectures/<name>/`, instead of the extension writing it with `workspace.fs`. Touched: `src/vs/code/electron-main/cloudForgeService{,Channel}.ts` (+ test), `src/vs/workbench/electron-browser/cloudForgeService.contribution.ts`, `extensions/cloudforge/src/project/{controller,service}.ts`. Moving project-root `.tf` files into a new architecture is still extension-side. Not yet run: `cloudForgeServiceChannel.test.ts`, extension `tsc`/tests (run in `Z:\CloudForge-Code`). This branch avoids `studio/src` whiteboard files that Codex is changing on `codex/studio-whiteboard-2`.
 
@@ -788,7 +794,7 @@ Start with [STUDIO-CONTINUATION-2026-11-25.md](extensions/cloudforge/studio/STUD
 
 Resuming Codex: **do not continue on `codex/infrastructure-studio-preview`**. Its last commit, `f82e0c12`, is merged into `main`, and `main` has 52 later Studio/desktop commits. On 25 November the Codex worktree `C:/Users/dalep/.codex/worktrees/infrastructure-studio/CloudForge-Code` had no unpushed Studio changes. Every step in the "Exact resume action" list of [CONFIGURATOR-REFINEMENT-2026-11-25.md](extensions/cloudforge/studio/CONFIGURATOR-REFINEMENT-2026-11-25.md) was completed on `main`.
 
-Latest work is on branch `claude/project-thread-dnlp5o` ([PR #1](https://github.com/fXrazor/vscode/pull/1)), based on `main` `156a0fdc`. It adds undo/redo that survives live refreshes, keeps drawing links, groups and layer order through a refresh, and adds menu-driven multi-object resize (scale/match sizes). It also includes two Impeccable (Operate/polish) batches. The first fixed the toolbar/View overlap, the toast covering zoom, the phone-width library covering the canvas, the fit landing under the chrome, and the inspector inset. The second added a refit when panels settle, tooltips on library labels, and Alt+F10/Escape between the canvas and the selection toolbar. A keyboard follow-up made Alt+F10 visible in help, explained Ctrl+M for leaving the code editor, moved focus into the connection tools when they're opened by keyboard, and stopped a Monaco console error on close. Studio check/build passed and 81/81 tests passed. The hosted Code OSS refresh path is not yet verified on Windows. Scope: `extensions/cloudforge/studio` and this file only.
+Latest work is on branch `claude/project-thread-dnlp5o` ([PR #1](https://github.com/fXrazor/cloudforge-code/pull/1)), based on `main` `156a0fdc`. It adds undo/redo that survives live refreshes, keeps drawing links, groups and layer order through a refresh, and adds menu-driven multi-object resize (scale/match sizes). It also includes two Impeccable (Operate/polish) batches. The first fixed the toolbar/View overlap, the toast covering zoom, the phone-width library covering the canvas, the fit landing under the chrome, and the inspector inset. The second added a refit when panels settle, tooltips on library labels, and Alt+F10/Escape between the canvas and the selection toolbar. A keyboard follow-up made Alt+F10 visible in help, explained Ctrl+M for leaving the code editor, moved focus into the connection tools when they're opened by keyboard, and stopped a Monaco console error on close. Studio check/build passed and 81/81 tests passed. The hosted Code OSS refresh path is not yet verified on Windows. Scope: `extensions/cloudforge/studio` and this file only.
 
 Since then, `main` moved to `d7c58cc2`: the classic canvas was removed, Studio is now the only Architecture Canvas, and Canvas Focus Mode plus multi-file `.tf` linking were added (Antigravity; installer `CloudForgeProofSetup-x64-d7c58cc29fe.exe`). That installer does **not** include PR #1. PR #1 has `main` merged in (one CodePanel/App conflict resolved, keeping both sides), and Studio check/build passed with 82/82 tests. Next: after Antigravity's packaged smoke finishes, test PR #1 on Windows (hosted refresh → undo, Modified badge, drawing links/groups through refresh).
 
@@ -844,20 +850,20 @@ Fresh verification: preview TypeScript, 22 tests and production build passed. Br
 
 Exact next action: follow the user's newest VM-form annotations by inspecting CloudLab's Fields/model/reference resolution, then adapt typed inherited resource group/location values with provenance, schema-constrained reference pickers, required/nested block editing and semantic dependency updates on the canvas. Reuse one form in both renderers and the focused resource workspace, on the right. The current string settings and design links do not implement those semantics. Preserve existing backend investments; do not invent service protocol writes. Broader annotation/collaboration, advanced shape connectors, full source round-trip, environment/project variable scopes and installed desktop integration remain open. The earlier bottom-docking instructions are superseded.
 
-The Windows x64 Code OSS baseline passed dependency installation, packaging, a fresh-profile launch, and local open, edit, and save. The cold launch and file save also passed with inbound and outbound firewall rules for all nine packaged executables. The saved file was verified on disk, the process exited with code 0, and all 18 temporary rules were removed. [Baseline evidence](Z:/CloudForge/HANDOFF.md#code-oss-foundation-setup)
+The Windows x64 Code OSS baseline passed dependency installation, packaging, a fresh-profile launch, and local open, edit, and save. The cold launch and file save also passed with inbound and outbound firewall rules for all nine packaged executables. The saved file was verified on disk, the process exited with code 0, and all 18 temporary rules were removed. [Baseline evidence](Z:/CloudForge-Backend/HANDOFF.md#code-oss-foundation-setup)
 
 | Item | Verified value |
 | --- | --- |
-| Product repository | [fXrazor/vscode](https://github.com/fXrazor/vscode), checked out at `Z:\CloudForge-Code` |
+| Product repository | [fXrazor/cloudforge-code](https://github.com/fXrazor/cloudforge-code), checked out at `Z:\CloudForge-Code` |
 | Clean source revision tested | `a3cabfed1ada486415b1d3b4fff66bb2d47771ac`, also the merge base with Microsoft `main` |
 | Upstream reference at baseline | `62c6591a3a5c5cf409cb9cac554f1f1e4879af15`, 16 commits ahead |
-| Rust repository | [fXrazor/CloudForge](https://github.com/fXrazor/CloudForge), adjacent at `Z:\CloudForge`. Inventory at `2a0959410ba5b5eaf73ef53e8cecaab689029693`; preserve the existing uncommitted work |
+| Rust repository | [fXrazor/cloudforge-backend](https://github.com/fXrazor/cloudforge-backend), adjacent at `Z:\CloudForge-Backend`. Inventory at `2a0959410ba5b5eaf73ef53e8cecaab689029693`; preserve the existing uncommitted work |
 | Windows toolchain | Node `24.22.1`, pnpm `12.16.0`, Python `3.15.2`, VS 2026 C++ Build Tools with x64 Spectre libraries, Windows SDK `10.0.26100.0`, and Inno Setup `6.4.1` |
 | Build command | `corepack pnpm run gulp vscode-win32-x64-min` with the Windows SDK x64 tools on `PATH`. Exit code 0 in 8m 52.3s |
 | Portable payload | `Z:\VSCode-win32-x64`, 2,707 files totaling 1,440,484,904 bytes |
 | Baseline executable | `Code - OSS.exe`, SHA-256 `c70cb8ccd1876809841c4d136f01910a67e232b89b556ad9d2fd8b8fe835662b` |
 
-The upstream baseline executable is the portable Code OSS build. The [foundation plan](Z:/CloudForge/docs/superpowers/plans/2026-11-16-code-oss-desktop.md) describes the branded desktop, Rust service, and one Windows installer. The [approved design](Z:/CloudForge/docs/superpowers/specs/2026-11-16-code-oss-cloudforge-ide-design.md) defines the product scope.
+The upstream baseline executable is the portable Code OSS build. The [foundation plan](https://github.com/fXrazor/cloudforge-backend/blob/8e8dcc38f40f7fb288963008977b3ead9080ceeb/docs/superpowers/plans/2026-11-16-code-oss-desktop.md) describes the branded desktop, Rust service, and one Windows installer. The [approved design](https://github.com/fXrazor/cloudforge-backend/blob/8e8dcc38f40f7fb288963008977b3ead9080ceeb/docs/superpowers/specs/2026-11-16-code-oss-cloudforge-ide-design.md) defines the product scope.
 
 ## Repository routing
 
@@ -867,15 +873,15 @@ CloudForge ships one installable Code OSS desktop with a bundled standalone Rust
 
 The user approved a proof limited to a built-in command, service handshake, package provenance, and process lifecycle. Keep the implementation in separate worktrees and stay within that boundary:
 
-1. Build a Tauri-independent `cloudforge-service.exe` from a recorded clean Rust revision. Implement only bounded framing and `initialize` for protocol/service identity from the [draft protocol](Z:/CloudForge/docs/protocol/cloudforge-service-v1.md).
-2. Add the minimum product identity and built-in command needed to demonstrate activation and sidecar handshake/lifecycle in Code OSS. The broker choice, executable path, and manifest/signing order must follow the resolved decisions in the [readiness review](Z:/CloudForge/HANDOFF.md#protocol-and-proof-readiness-review-2026-11-17), not assumptions in this outline.
+1. Build a Tauri-independent `cloudforge-service.exe` from a recorded clean Rust revision. Implement only bounded framing and `initialize` for protocol/service identity from the [draft protocol](Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md).
+2. Add the minimum product identity and built-in command needed to demonstrate activation and sidecar handshake/lifecycle in Code OSS. The broker choice, executable path, and manifest/signing order must follow the resolved decisions in the [readiness review](Z:/CloudForge-Backend/HANDOFF.md#protocol-and-proof-readiness-review-2026-11-17), not assumptions in this outline.
 3. Package and verify service provenance, manifest/hash, notices, startup/handshake, mismatch handling, and cleanup on normal quit and forced desktop termination. Do not add `openWorkspace`, `readArchitecture`, Terraform parsing, graph UI, or other workspace behavior in this proof.
 
 The full product identity, selected broker, and packaging approach are not blanket-approved by this proof; apply only decisions recorded for this bounded scope. The first proof and protocol remain proposals for approval where they extend beyond the handshake-only scope.
 
 ### Readiness review (2026-11-17)
 
-A read-only review checked this proof against the fork at `a3cabfed1ada486415b1d3b4fff66bb2d47771ac` and CloudForge `2a0959410ba5b5eaf73ef53e8cecaab689029693`. The full findings, owner decisions, and acceptance checklist are in the [Rust handoff](Z:/CloudForge/HANDOFF.md#protocol-and-proof-readiness-review-2026-11-17). Points specific to this repository:
+A read-only review checked this proof against the fork at `a3cabfed1ada486415b1d3b4fff66bb2d47771ac` and CloudForge `2a0959410ba5b5eaf73ef53e8cecaab689029693`. The full findings, owner decisions, and acceptance checklist are in the [Rust handoff](Z:/CloudForge-Backend/HANDOFF.md#protocol-and-proof-readiness-review-2026-11-17). Points specific to this repository:
 
 - Step 2 names Electron main as the supervisor but adds a built-in extension, which runs in the extension host. Supervision from Electron main needs a core patch: a main-process service and an IPC channel. The owner chooses the broker.
 - Code OSS has no Job Object, and its `taskkill` tree kill (`src/vs/base/node/processes.ts`) needs a living parent. During shutdown, `extensionHostStarter.ts` gives the extension host up to 6 s and deliberately does not kill it. Prove cleanup after a forced exit through stdin EOF and a service-side parent watchdog. Spawn the service with a scrubbed environment and drain stderr continuously.
@@ -884,7 +890,7 @@ A read-only review checked this proof against the fork at `a3cabfed1ada486415b1d
 - `product.json` still uses Code OSS AppIds, mutex, data folders, built-in Copilot with auto-updates, `voiceWsUrl`, and the `vscode-cdn.net` Webview template. At minimum, give the proof distinct AppIds, mutex, and data folders.
 - `builtInExtensions` accepts a local `vsix` with `sha256` (`build/lib/builtInExtensions.ts`), which suits the one-VSIX bundling check.
 
-The user approved the bounded installer proof and later approved the separate workspace/graph slice. The integration owner owns the shared protocol, packaged service pin, licensing and provenance checks for bundled artifacts, and installed-product smoke. See the [Rust handoff](Z:/CloudForge/HANDOFF.md#read-only-inventories-completed-2026-11-17) and [approved slice design](Z:/CloudForge/docs/superpowers/specs/2026-11-17-workspace-graph-slice-design.md) for scope and safeguards.
+The user approved the bounded installer proof and later approved the separate workspace/graph slice. The integration owner owns the shared protocol, packaged service pin, licensing and provenance checks for bundled artifacts, and installed-product smoke. See the [Rust handoff](Z:/CloudForge-Backend/HANDOFF.md#read-only-inventories-completed-2026-11-17) and [approved slice design](Z:/CloudForge-Backend/docs/superpowers/specs/2026-11-17-workspace-graph-slice-design.md) for scope and safeguards.
 
 ## Verified Windows installer proof
 
@@ -899,7 +905,7 @@ The [Windows x64 per-user installer](Z:/CFProof/Code/.build/win32-x64/user-setup
 
 The installed executable and service manifest matched the build. On a cold launch with 24 firewall rules covering the 12 installed executables, the desktop negotiated protocol 1, the built-in **CloudForge: Show Proof Status** command activated, and a local edit saved correctly. The main log reported both a rejected service commit and a rejected protocol version in separate runs. The sidecar exited after normal desktop quit and after forced desktop termination. The Rust process also exited when a separate test launcher was killed while writing a partial frame. The test installation and firewall rules were removed. [Installed workbench screenshot](Z:/CFProof/Code/.build/cloudforge/installed-workbench.png)
 
-Electron main owns one sidecar per running proof app and verifies the service digest on every startup. The built-in command verifies extension activation independently. The proof has no workspace grant or graph calls. The [service draft](Z:/CloudForge/docs/protocol/cloudforge-service-v1.md) records the follow-on window and workspace boundary. The unchanged Tauri fallback passed its frontend build, 68 Rust tests, formatting, and Clippy.
+Electron main owns one sidecar per running proof app and verifies the service digest on every startup. The built-in command verifies extension activation independently. The proof has no workspace grant or graph calls. The [service draft](Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md) records the follow-on window and workspace boundary. The unchanged Tauri fallback passed its frontend build, 68 Rust tests, formatting, and Clippy.
 
 ## Service artifact staging slice
 
@@ -1001,7 +1007,7 @@ Next action: when a signing step is added, run it before the pre-Inno gate, and 
 
 ## Stage 2 D1: Electron-main broker (2026-11-17)
 
-Worktree `E:\Orca\CloudForge-Code\stingaree`, branch `feature/project-repos-desktop`, based on `main` at `7d54bb08544`. This is task D1 of the [Stage 2 plan](Z:/CloudForge/docs/superpowers/plans/2026-11-17-project-repos-import.md#desktop-featureproject-repos-desktop). It is built against the Phase 0 contract on CloudForge `main` at `ae5785d`. No Rust code or protocol file changed.
+Worktree `E:\Orca\CloudForge-Code\stingaree`, branch `feature/project-repos-desktop`, based on `main` at `7d54bb08544`. This is task D1 of the [Stage 2 plan](Z:/CloudForge-Backend/docs/superpowers/plans/2026-11-17-project-repos-import.md#desktop-featureproject-repos-desktop). It is built against the Phase 0 contract on CloudForge `main` at `ae5785d`. No Rust code or protocol file changed.
 
 - [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts) accepts the nine Stage 2 methods. `validateCloudForgeServiceParams` checks only the parameters the extension may send:
   - `createProject`: `{ name }`.
@@ -1044,7 +1050,7 @@ Not done in D1:
 
 ## Stage 2 extension slice (2026-11-17)
 
-Branch `fxrazor/project-repos-extension` in worktree `Z:\CloudForge-Code\.claude\worktrees\project-repos-extension`, based on `main` at `7d54bb08544`. It implements desktop tasks D2, D4, D5, D6, D7, and D9 from the [Stage 2 plan](Z:/CloudForge/docs/superpowers/plans/2026-11-17-project-repos-import.md#desktop-featureproject-repos-desktop) against the [protocol](Z:/CloudForge/docs/protocol/cloudforge-service-v1.md#stage-2-projects-with-repositories) on CloudForge `main` at `ca09ef6` (Rust R1–R10 merged).
+Branch `fxrazor/project-repos-extension` in worktree `Z:\CloudForge-Code\.claude\worktrees\project-repos-extension`, based on `main` at `7d54bb08544`. It implements desktop tasks D2, D4, D5, D6, D7, and D9 from the [Stage 2 plan](Z:/CloudForge-Backend/docs/superpowers/plans/2026-11-17-project-repos-import.md#desktop-featureproject-repos-desktop) against the [protocol](Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md#stage-2-projects-with-repositories) on CloudForge `main` at `ca09ef6` (Rust R1–R10 merged).
 
 **Ownership split (assigned by the user):**
 
@@ -1105,7 +1111,7 @@ The [Runner View design](docs/cloudforge/runner-view-design.md) is a documentati
    - **Remaining:**
      - Check live remote clones against public GitHub/GitLab/Bitbucket hosts and the `installGit` winget offer on a machine without Git (this workstation has Git installed).
      - Merge `fxrazor/continue-project-handoff-review` (`e89b441716b` plus this handoff commit) into `main` once ready (the main checkout `Z:\CloudForge-Code` currently has uncommitted `HANDOFF.md` and `docs/cloudforge/infrastructure-studio-implementation-plan.md`).
-   - **Contract:** the [protocol's Stage 2 section](Z:/CloudForge/docs/protocol/cloudforge-service-v1.md#stage-2-projects-with-repositories) and [fixtures](Z:/CloudForge/docs/protocol/fixtures/stage2/README.md). Broker-supplied paths (`projectPath`, `workspaceFolders`, `folderPath`, `parentPath`) come from Electron main, never from the extension.
+   - **Contract:** the [protocol's Stage 2 section](Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md#stage-2-projects-with-repositories) and [fixtures](Z:/CloudForge-Backend/docs/protocol/fixtures/stage2/README.md). Broker-supplied paths (`projectPath`, `workspaceFolders`, `folderPath`, `parentPath`) come from Electron main, never from the extension.
    - **Already done on CloudForge `main`:** Phase 0 and the Rust tasks (`ae5785d`, `ca09ef6`).
 2. **Infrastructure Studio preview.** `codex/infrastructure-studio-preview` (`1767da9b534`) is merged into `fxrazor/continue-project-handoff-review` with standalone `check`, 10/10 tests, and `build` passing, excluded from extension packaging via `.vscodeignore`. Next: review the R1 domain/schema/source contract and approve Phase 1/webview integration before mounting in Code OSS.
 3. Before a signed release, sign the service before staging. The pre-Inno `--verify` gate checks the final signed executable against the manifest digest. See the [staging guide](docs/cloudforge/service-artifact.md#signing-and-integration).
@@ -1113,7 +1119,7 @@ The [Runner View design](docs/cloudforge/runner-view-design.md) is a documentati
 ## Stage 1 merged revisions (2026-11-17)
 
 - Desktop `main` at `b36a727d3c6529283ac82116f45d32659088b2c6` includes the Stage 1 workspace command and resource tree (`b9c551d7411`), the x64 executable validation (`60f9d09293b`), and the Tokyo Night themes and walkthrough (`696a213e335`). The theme assets retain the upstream Enkia MIT notices. The walkthrough's **Open Workspace** action uses the merged command.
-- Rust `main` at `898b067fe7f4de56dcbb9bf26c905ce29a2d5b41` includes the guarded read-only service and [protocol](Z:/CloudForge/docs/protocol/cloudforge-service-v1.md). The service stages as protocol 1 with SHA-256 `6155b5c08e5d1526f2df35701b4224af585598c95f934881aaf27e2ee0619a08`.
+- Rust `main` at `898b067fe7f4de56dcbb9bf26c905ce29a2d5b41` includes the guarded read-only service and [protocol](Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md). The service stages as protocol 1 with SHA-256 `6155b5c08e5d1526f2df35701b4224af585598c95f934881aaf27e2ee0619a08`.
 - Validation passed in `Z:\CFArch` and the `workspace-graph-service` worktree. Desktop client build and typecheck, extension typecheck, targeted oxlint, 26 desktop tests, 73 stager tests, 14 locked offline Rust tests, Rust formatting, and Clippy with warnings denied all passed. An RPC smoke test staged the release executable and passed the desktop handshake, graph read, cross-process grant refusal, and stale revision checks against it.
 - The [Windows x64 installer](Z:/CFMerge/CloudForgeProofSetup-x64.exe) is 321,395,983 bytes with SHA-256 `b107bf51b0bddaff9b978ceabdd89b1bd571cb0d06731f2f2e93c037fe43e6ff`. The upstream native dependency metadata step stalled after the desktop payload was assembled. The supported `-UseBuiltDesktop` mode packaged that payload and verified the pinned Rust service before Inno compilation.
 - Packaged-desktop smoke with a fresh profile passed for a direct Terraform root, picker cancellation, explicit nested root choice, project architecture isolation, navigation to source, byte preservation, stale source rejection, handshake, and normal sidecar exit. The user reported an earlier installation and removal, and accepted the installed smoke gate on that basis. The latest installer was verified at build time and the workbench checks ran against its packaged payload.
@@ -1258,7 +1264,7 @@ Next: reconnect existing tabs and finish bounded pane-resize/settings observatio
 
 ### Publication and continuation handoff, 2026-11-21
 
-Requested by the user: push the saved changes and hand off. Publish this branch to `origin/codex/infrastructure-studio-preview` in [fXrazor/vscode](https://github.com/fXrazor/vscode). Worktree: `C:/Users/dalep/.codex/worktrees/infrastructure-studio/CloudForge-Code`. The saved work comprises implementation `e780e4d3b7a`, checkpoint documentation `b8c281808ac`, investigation/design guidance `5de0d1dd606`, and this publication note. No new feature implementation was performed for publication.
+Requested by the user: push the saved changes and hand off. Publish this branch to `origin/codex/infrastructure-studio-preview` in [fXrazor/cloudforge-code](https://github.com/fXrazor/cloudforge-code). Worktree: `C:/Users/dalep/.codex/worktrees/infrastructure-studio/CloudForge-Code`. The saved work comprises implementation `e780e4d3b7a`, checkpoint documentation `b8c281808ac`, investigation/design guidance `5de0d1dd606`, and this publication note. No new feature implementation was performed for publication.
 
 At the pre-publication fetch, `origin/main` was `507c1e8eec3`; the preview branch was three commits ahead and three behind it. Publication targets the feature branch, not `main`. A later integration owner must reconcile current main before merging; no force push or alteration of another worktree is needed here. Desktop UI integration remains owned by the CloudForge desktop task; Rust and user-owned CloudLab reference source are unchanged by this task.
 
@@ -1270,12 +1276,12 @@ Exact next action: reconnect reference browser controls and run the preview from
 
 ## Stage 2 rebuilt installer, installed verification, and studio preview merge (2026-11-21)
 
-Worktree `E:\Orca\CloudForge-Code\dace`, branch `fxrazor/continue-project-handoff-review`, started at `main` (`507c1e8eec3`) and merged `codex/infrastructure-studio-preview` (`1767da9b534`) as `e89b441716b`. Rust repository `Z:\CloudForge` and the main checkout `Z:\CloudForge-Code` (which holds uncommitted `HANDOFF.md` and `docs/cloudforge/infrastructure-studio-implementation-plan.md`) were left untouched.
+Worktree `E:\Orca\CloudForge-Code\dace`, branch `fxrazor/continue-project-handoff-review`, started at `main` (`507c1e8eec3`) and merged `codex/infrastructure-studio-preview` (`1767da9b534`) as `e89b441716b`. Rust repository `Z:\CloudForge-Backend` and the main checkout `Z:\CloudForge-Code` (which holds uncommitted `HANDOFF.md` and `docs/cloudforge/infrastructure-studio-implementation-plan.md`) were left untouched.
 
 ### Merged tree changes and checks
 
 - Resolved merge conflicts in `extensions/cloudforge/.vscodeignore` (retaining both `*.tsbuildinfo` and `studio/**`) and `HANDOFF.md`. No Stage 2 runtime, broker, or extension source files changed.
-- `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts`: 13 passed, 0 skipped.
+- `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts`: 13 passed, 0 skipped.
 - `node --test build/lib/test/cloudforgeServiceArtifact.test.ts`: 73 passed, 0 skipped.
 - Standalone `extensions/cloudforge/studio`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm check`, `corepack pnpm test` (10 passed, 0 skipped), and `corepack pnpm build` all passed.
 
@@ -1324,7 +1330,7 @@ Continued on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Co
 
 ### Phase 1: Read-only Architecture Canvas Webview (2026-11-21)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (branched from `82c3fffb4b6`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`. Uses only supported Code OSS extension APIs (`window.createWebviewPanel`, restrictive CSP with per-panel nonce, `localResourceRoots` restricted to `media/`) and the existing canonical `_cloudforge.callService` (`readArchitecture`) and `_cloudforge.openSource` routes.
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (branched from `82c3fffb4b6`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`. Uses only supported Code OSS extension APIs (`window.createWebviewPanel`, restrictive CSP with per-panel nonce, `localResourceRoots` restricted to `media/`) and the existing canonical `_cloudforge.callService` (`readArchitecture`) and `_cloudforge.openSource` routes.
 
 - **Sanitized Webview protocol ([protocol.ts](extensions/cloudforge/src/canvas/protocol.ts)):** defines `CanvasGraphSnapshot`, `CanvasViewState`, `ExtensionToWebviewMessage`, `WebviewToExtensionMessage`, strict `parseWebviewMessage` (accepts only `ready`, `selectNode`, `openSource`, `refresh`, `viewState` with opaque IDs; never accepts filesystem paths or commands), and `sanitizeViewState`.
 - **Deterministic layered layout & grouping ([layout.ts](extensions/cloudforge/src/canvas/layout.ts)):** pure topological layering (cycle-safe), Visual Design and Technical Design card metrics, collapsible provider/layer groups with summary cross-group edges, scoped search with whole-graph vs visible counts, viewport fit math, and zoom-adaptive power-of-two grid spacing.
@@ -1333,7 +1339,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 | Check (newly run in `E:\Orca\CloudForge-Code\dace`) | Result |
 | --- | --- |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **21/21 passed**, 0 skipped (13 Stage 2 + 8 new `canvasModel.test.ts` cases). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **21/21 passed**, 0 skipped (13 Stage 2 + 8 new `canvasModel.test.ts` cases). |
 | `tsc --noEmit` (TypeScript 7) and `tsc6 --noEmit` (TypeScript 6) on `extensions/cloudforge/tsconfig.json` and `extensions/cloudforge/canvas-src/tsconfig.json` | Passed with 0 errors. |
 | `node extensions/cloudforge/esbuild.mts` and `node extensions/cloudforge/esbuild.webview.mts` | Built `dist/extension.js` (42 KB), `media/canvas.js` (24.9 KB), and `media/canvas-style.css` (10.5 KB). |
 | `node build/oxlint.ts` and `node --experimental-strip-types build/hygiene.ts` on all 10 changed/added files | Passed with 0 errors. |
@@ -1343,31 +1349,31 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 ### Phase 2 (Desktop): Schema-backed configuration forms, typed reference picker & draft HCL preview (2026-11-21)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (on top of `eeeb5a1d2c5`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`. Types mirror the canonical Rust catalogue modules (`Z:\CloudForge\src-tauri\src\catalogue\{form,draft,coverage}.rs`).
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (on top of `eeeb5a1d2c5`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`. Types mirror the canonical Rust catalogue modules (`Z:\CloudForge-Backend\src-tauri\src\catalogue\{form,draft,coverage}.rs`).
 
 - **Schema & draft renderer ([schemaForm.ts](extensions/cloudforge/src/canvas/schemaForm.ts)):** bundles offline version-pinned (`hashicorp/azurerm 5.14.0`) schemas, field help, official Registry doc links, and HCL examples for the initial Azure networking set (`azurerm_resource_group`, `azurerm_virtual_network`, `azurerm_subnet`, `azurerm_network_security_group` with nested `security_rule` blocks, `azurerm_public_ip`, `azurerm_route_table` with nested `route` blocks); renders aligned, clearly labelled `# Unsaved draft preview` HCL with path-level diagnostics; rejects computed-only writes; preserves raw HCL expressions; builds typed reference candidates (`buildReferenceCandidates`) marking apply-time outputs honestly; falls back explicitly for unsupported/schema-absent resource types.
 - **Focused Resource Workspace UI ([canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css)):** upgrades the 3-pane workspace with **Inputs** (upstream resources + clickable typed reference chips), **Parameters (Unsaved Draft Preview)** (Required/Optional/Nested Blocks, per-field Value|Expr toggle, inline validation, stale-revision draft banner with Reset Draft, and `Advanced (Open Source)` native HCL route), and **Results** (`HCL Preview | Findings | Outputs` tabs). Drafts stay strictly in memory and never touch Terraform files on disk.
 
 | Check (newly run in `E:\Orca\CloudForge-Code\dace`) | Result |
 | --- | --- |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **25/25 passed**, 0 skipped (includes 4 new [schemaForm.test.ts](extensions/cloudforge/test/schemaForm.test.ts) suites). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **25/25 passed**, 0 skipped (includes 4 new [schemaForm.test.ts](extensions/cloudforge/test/schemaForm.test.ts) suites). |
 | `tsc --noEmit` (TS 7) & `tsc6 --noEmit` (TS 6) on `extensions/cloudforge/tsconfig.json` and `extensions/cloudforge/canvas-src/tsconfig.json` | Passed with 0 errors. |
 | `node extensions/cloudforge/esbuild.mts` & `node extensions/cloudforge/esbuild.webview.mts` | Built cleanly (`media/canvas.js` + `media/canvas-style.css`). |
 | `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts` on all Phase 2 files | Passed with 0 errors. |
 | Live Edge Playwright verification of compiled Webview bundle | **13/13 passed**, **0 console errors**, **0 page errors**; visually inspected updated [canvas-focused-workspace.png](file:///C:/Users/dalep/.gemini/antigravity-cli/brain/b485a25a-5b7f-463d-a740-47981a091ce1/scratch/canvas-verify-out/canvas-focused-workspace.png). |
 
-**Remaining for Phase 2 cross-repo completion:** Rust owner exposes the scoped `catalogue` schema lookup and `draft::render` service capabilities in `Z:\CloudForge` so live provider snapshots replace/augment the bundled offline Azure networking set.
+**Remaining for Phase 2 cross-repo completion:** Rust owner exposes the scoped `catalogue` schema lookup and `draft::render` service capabilities in `Z:\CloudForge-Backend` so live provider snapshots replace/augment the bundled offline Azure networking set.
 
 ### Phase 3 (Desktop): Resource & Architecture Validation Runner (2026-11-22)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (on top of `28fd23db9fd`, with `28fd23db9fd` pushed to `origin/main`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`. Follows [runner-view-design.md](docs/cloudforge/runner-view-design.md).
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (on top of `28fd23db9fd`, with `28fd23db9fd` pushed to `origin/main`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`. Follows [runner-view-design.md](docs/cloudforge/runner-view-design.md).
 
 - **Deterministic offline runner ([validationRunner.ts](extensions/cloudforge/src/canvas/validationRunner.ts)):** executes the three fixed stages (`Read Architecture`, `Map Dependencies`, `Static Checks`) over one immutable captured `sourceRevision`; detects dependency cycles via Tarjan SCC (`DEPENDENCY_CYCLE`); blocks only dependent downstream work (`skipped` with exact `blockedBy` causes) while independent branches continue executing; integrates Phase 2 schema draft checks and reports explicit `partial` coverage whenever the static graph is partial or a resource type lacks a bundled provider schema (`SCHEMA_UNAVAILABLE`); supports scoped `Validate Resource` (`computePrerequisiteScope`), linked rerun attempts (`attempt`, `previousRunId`), terminal `cancelValidationRun`, and `syncRunWithRevision` stale detection.
 - **Workbench & Canvas Runner UI ([protocol.ts](extensions/cloudforge/src/canvas/protocol.ts), [canvasPanel.ts](extensions/cloudforge/src/canvas/canvasPanel.ts), [extension.ts](extensions/cloudforge/src/extension.ts), [package.json](extensions/cloudforge/package.json), [package.nls.json](extensions/cloudforge/package.nls.json), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css)):** adds **CloudForge: Validate Architecture** (`cloudforge.validateArchitecture`) and **CloudForge: Cancel Validation Run** (`cloudforge.cancelValidation`) in Command Palette and `CloudForge Graph` title bar; displays accessible icon+text status pills on canvas nodes, blocked/passed edge highlighting, a dockable **Runner Timeline** (3 stage cards, coverage notes, Cancel/Rerun, and clickable chronological event rows), and scoped **Validate Resource** inside the Focused Resource Workspace and inspector.
 
 | Check (newly run in `E:\Orca\CloudForge-Code\dace`) | Result |
 | --- | --- |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **29/29 passed**, 0 skipped (includes 4 new [validationRunner.test.ts](extensions/cloudforge/test/validationRunner.test.ts) suites). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **29/29 passed**, 0 skipped (includes 4 new [validationRunner.test.ts](extensions/cloudforge/test/validationRunner.test.ts) suites). |
 | `tsc --noEmit` (TS 7) & `tsc6 --noEmit` (TS 6) on `extensions/cloudforge/tsconfig.json` and `extensions/cloudforge/canvas-src/tsconfig.json` | Passed with 0 errors. |
 | `node extensions/cloudforge/esbuild.mts` & `node extensions/cloudforge/esbuild.webview.mts` | Built cleanly (`dist/extension.js`, `media/canvas.js`, `media/canvas-style.css`). |
 | `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts` on all Phase 3 files | Passed with 0 errors after formatting `validationRunner.ts`. |
@@ -1377,28 +1383,28 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 **Next actions:**
 - Rebuild the Windows x64 installer from `main` (`86cd0782e31` or later) once ready to package Phase 4 (Desktop Foundation) together with Phases 1–3, and verify `readArchitecture` edge orientation (`fromId`/`toId`) for left-to-right dependency layout.
-- Cross-repo (Rust `Z:\CloudForge`): expose scoped `catalogue` schema/draft rendering (Phase 2), background cursor-based validation runs (Phase 3), and revision-checked atomic guarded Terraform save (Phase 4) in the canonical service protocol.
+- Cross-repo (Rust `Z:\CloudForge-Backend`): expose scoped `catalogue` schema/draft rendering (Phase 2), background cursor-based validation runs (Phase 3), and revision-checked atomic guarded Terraform save (Phase 4) in the canonical service protocol.
 
 ### Phase 4 (Desktop Foundation): Shared Draft Document, Semantic Undo/Redo & Reviewable HCL Generation (2026-11-22)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (on top of `ad83d0d6b58`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`. Keeps all edits strictly in memory bound to `baseSourceRevision` until Rust's guarded atomic save capability is approved and connected in `Z:\CloudForge`.
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (on top of `ad83d0d6b58`) with zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`. Keeps all edits strictly in memory bound to `baseSourceRevision` until Rust's guarded atomic save capability is approved and connected in `Z:\CloudForge-Backend`.
 
 - **Shared semantic draft model ([draftDocument.ts](extensions/cloudforge/src/canvas/draftDocument.ts)):** introduces `DraftDocument` as the single architecture model shared across Visual Design, Technical Design, Focused Resource Workspace, and the Validation Runner (`projectDraftGraph`), with a single semantic undo/redo stack (`applyDraftEdit`, `undoDraftEdit`, `redoDraftEdit`, `revertDraftDocument`) covering `addResource`, `duplicateResource`, atomic `deleteResource` (removing and restoring connected edges together), cycle-safe `connectResources` (rejecting self-loops, duplicate edges, and cycles), and `updateDraft`. Presentation state (`theme`, `grid`, `mode`, `viewport`) stays completely outside undo history. `generateTerraformPreview` emits deterministic, read-only Terraform HCL for all added and modified schema-backed resources plus an explicit removal summary without mutating disk files.
 - **Contextual authoring UI ([canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css), [canvas-src/tsconfig.json](extensions/cloudforge/canvas-src/tsconfig.json)):** adds a contextual `+ Add` disclosure for the 6 schema-backed Azure networking types, dashed `Draft` indicators on added nodes, inspector `Duplicate`, `Delete`, and cycle-safe `Connect dependency` controls, a contextual dirty-state header group (`Undo` / `Redo` / `Review HCL` / `Revert Draft`, shown only once draft edits exist, plus `Ctrl/Cmd+Z` and `Ctrl/Cmd+Shift+Z` / `Ctrl+Y`), and an accessible **Review Generated Terraform HCL** modal (`Escape` focus restore). Also formatted [validationRunner.ts](extensions/cloudforge/src/canvas/validationRunner.ts) via `build/lib/formatter.ts --replace` so `build/hygiene.ts` passes with zero notices.
 
 | Check (newly run in `E:\Orca\CloudForge-Code\dace`) | Result |
 | --- | --- |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **32/32 passed**, 0 skipped (includes 3 new [draftDocument.test.ts](extensions/cloudforge/test/draftDocument.test.ts) suites). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **32/32 passed**, 0 skipped (includes 3 new [draftDocument.test.ts](extensions/cloudforge/test/draftDocument.test.ts) suites). |
 | `tsc --noEmit` (TS 7) & `tsc6 --noEmit` (TS 6) on `extensions/cloudforge/tsconfig.json` and `extensions/cloudforge/canvas-src/tsconfig.json` | Passed with 0 errors. |
 | `node extensions/cloudforge/esbuild.mts` & `node extensions/cloudforge/esbuild.webview.mts` | Built cleanly (`dist/extension.js`, `media/canvas.js`, `media/canvas-style.css`). |
 | `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts` on all Phase 4 files + `validationRunner.ts` | Passed with 0 errors and 0 formatting notices. |
 | Live Edge Playwright verification of compiled Webview bundle | **20/20 passed**, **0 console errors**, **0 page errors** (verifies `+ Add`, Visual↔Technical persistence, `Duplicate`, `Delete`, atomic `Undo`, **Review Generated Terraform HCL** modal, `Escape` close, and `Revert Draft`; visually inspected `canvas-phase4-hcl-review.png`). |
 
-**Remaining for Phase 4 cross-repo completion:** Rust owner implements revision-checked, previewed, atomic guarded Terraform save (`saveDraft` / guarded patch) in `Z:\CloudForge` and exposes it through the canonical service protocol before the desktop enables writing drafts to disk.
+**Remaining for Phase 4 cross-repo completion:** Rust owner implements revision-checked, previewed, atomic guarded Terraform save (`saveDraft` / guarded patch) in `Z:\CloudForge-Backend` and exposes it through the canonical service protocol before the desktop enables writing drafts to disk.
 
 ### Auto-open project architecture & Stage 3/4 service broker wiring (2026-11-22)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in isolated worktree `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (rebased onto `86cd0782e31` and fast-forward merged into local `main` at `92625488807`). Coordinates with Rust `Z:\CloudForge` `main` at `3e17be1` (Stage 3 catalogue/draft RPCs `3a9130c` and Stage 4 offline validation runner RPCs `e2332d0`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in isolated worktree `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (rebased onto `86cd0782e31` and fast-forward merged into local `main` at `92625488807`). Coordinates with Rust `Z:\CloudForge-Backend` `main` at `3e17be1` (Stage 3 catalogue/draft RPCs `3a9130c` and Stage 4 offline validation runner RPCs `e2332d0`).
 
 - **Auto-open architecture on project load:**
   - Added pure `selectDefaultArchitecture(project, lastArchitectureName?)` in [model.ts](extensions/cloudforge/src/project/model.ts): skips architectures backed by `missing`/`changed`/`notInWorkspace` repos, prefers the last-opened architecture by display name (case-insensitive across per-grant opaque ID changes), and falls back to the first available architecture.
@@ -1424,7 +1430,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in isolated worktree `Z:\CloudFo
 
 ### Stage 5 guarded draft save broker wiring (2026-11-22)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (rebased onto `3980ac11ea7`, fast-forward merged into `main` at `5b802643203`). Pairs with Rust `Z:\CloudForge` `main` at `9581a4d` (Stage 5 service revision `311ed186308236bd11ad86baf0d965699af34d19`, release `cloudforge-service.exe` 2,632,704 bytes, SHA-256 `1f69b077e1edb62bcde229b66d728c7ef7f0e4960faace1103dab963d7952f9f`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (rebased onto `3980ac11ea7`, fast-forward merged into `main` at `5b802643203`). Pairs with Rust `Z:\CloudForge-Backend` `main` at `9581a4d` (Stage 5 service revision `311ed186308236bd11ad86baf0d965699af34d19`, release `cloudforge-service.exe` 2,632,704 bytes, SHA-256 `1f69b077e1edb62bcde229b66d728c7ef7f0e4960faace1103dab963d7952f9f`).
 
 - Extended [cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), and [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts) with `previewDraftSave` and `applyDraftSave` (enforcing single top-level `.tf` filename, `<= 512 KiB` UTF-8 payload, 64-hex `expectedSourceRevision`, opaque `previewToken` on apply, active workspace/architecture scope check, and unknown-field rejection).
 - Extended [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts) with Stage 5 valid & invalid parameter tests.
@@ -1436,7 +1442,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 ### Live Architecture Canvas wiring for Stage 3, Stage 4, and Stage 5 RPCs (2026-11-22)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` and fast-forward merged into local `main` at `8a6bc8d0037`. Pairs end-to-end with Rust `Z:\CloudForge` `main` at `9581a4d` (`311ed186308236bd11ad86baf0d965699af34d19`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` and fast-forward merged into local `main` at `8a6bc8d0037`. Pairs end-to-end with Rust `Z:\CloudForge-Backend` `main` at `9581a4d` (`311ed186308236bd11ad86baf0d965699af34d19`).
 
 - **Pure-TS service adapters ([serviceAdapters.ts](extensions/cloudforge/src/canvas/serviceAdapters.ts)) & strict Webview protocol ([protocol.ts](extensions/cloudforge/src/canvas/protocol.ts)):**
   - Added validated narrow Webview intents (`requestValidation`, `cancelValidation`, `requestDraftSavePreview`, `applyDraftSave`, `requestSchema`) enforcing top-level `*.tf` filenames, `<= 512 KiB` UTF-8 content, opaque `previewToken`, and safe Terraform type names with zero path-taking parameters.
@@ -1460,7 +1466,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 ### Stage 1–5 Edge Orientation Fix, Windows x64 Installer Rebuild & Live End-to-End Smoke (2026-11-22)
 
-Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`401a948f404`, fast-forwarded to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`.
+Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`401a948f404`, fast-forwarded to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`.
 
 - **Left-to-right edge orientation ([layout.ts](extensions/cloudforge/src/canvas/layout.ts), [extension.ts](extensions/cloudforge/src/extension.ts), [canvasModel.test.ts](extensions/cloudforge/test/canvasModel.test.ts)):** added `orientServiceEdgesForCanvas` to normalize Rust `readArchitecture` `reference`/`explicit` edges (`dependent → prerequisite`) into provision-order dataflow edges (`prerequisite → dependent`) in `toCanvasSnapshot`, aligning canvas layout, inspector Upstream/Downstream lists, and scoped validation prerequisites. Verified with `37/37` extension tests, TS 6 & TS 7, `esbuild`, `oxlint`, and `build/hygiene.ts`.
 - **Stage 1–5 Windows x64 installer rebuild (`401a948f404` + Rust `311ed18`):** built from clean detached `Z:\CFStage\Code` at `401a948f404d88c2a2e58a150e5c9c10bbdf3b25` with Stage 5 Rust `cloudforge-service.exe` (`311ed186308236bd11ad86baf0d965699af34d19`, 2,632,704 bytes, SHA-256 `1f69b077e1edb62bcde229b66d728c7ef7f0e4960faace1103dab963d7952f9f`) and pinned VSIX `ms-vscode.js-debug@1.140.1` (`7accf785...`).
@@ -1481,11 +1487,11 @@ Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Co
 **Remaining gaps & exact next actions:**
 1. **Rebuild Windows x64 installer** from desktop `main` (including `cloudforge.createArchitecture` + root `.tf` adoption) with Rust `311ed18` (`1f69b077...`) and install/upgrade `%LOCALAPPDATA%\Programs\CloudForge Proof` so `Z:\CloudLab Forge\project1` prompts to adopt its root `.tf` files into a local architecture automatically.
 2. **Startup window noise:** upstream Code OSS's Sessions window (`window1`, `sessions.desktop.main.js`) logs `TypeError: Cannot read properties of undefined (reading 'hasMaximizedView')` and does not activate `cloudforge.cloudforge` until a project/workspace is opened; review default window/onboarding startup in `product.json` / workbench config.
-3. **Push Rust `Z:\CloudForge` `main` (`9581a4d`)** to `origin/main` when ready (this session did not modify `Z:\CloudForge`).
+3. **Push Rust `Z:\CloudForge-Backend` `main` (`9581a4d`)** to `origin/main` when ready (this session did not modify `Z:\CloudForge-Backend`).
 
 ### Canvas-First Frontend Design Polish, Installer Rebuild & Installed Upgrade (2026-11-23)
 
-Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`ff70423bf38`, rebased onto `d4d23652223` Sessions startup guard and `9a7bf1728de` New Architecture / root `.tf` adoption, fast-forwarded to `Z:\CloudForge-Code` `main`, and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`.
+Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`ff70423bf38`, rebased onto `d4d23652223` Sessions startup guard and `9a7bf1728de` New Architecture / root `.tf` adoption, fast-forwarded to `Z:\CloudForge-Code` `main`, and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`.
 
 - **Canvas-first UI & layout polish ([layout.ts](extensions/cloudforge/src/canvas/layout.ts), [protocol.ts](extensions/cloudforge/src/canvas/protocol.ts), [canvasModel.test.ts](extensions/cloudforge/test/canvasModel.test.ts), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css)):**
   - Compacted the header into a single 44px row (title + single scannable status chip + clickable validation pill, `Visual Design | Technical Design`, `+ Add`, contextual `Undo`/`Redo`/`Review HCL`/`Revert Draft`, `List`/`Inspector`, consolidated `View` popover, and `Validate`).
@@ -1503,12 +1509,12 @@ Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Co
 | Silent per-user upgrade install (`%LOCALAPPDATA%\Programs\CloudForge Proof`) | Exit code `0`; installed `serviceArtifact.ts --verify` passed (`ff70423bf38` + Rust `311ed18`), `tsconfig.typecheck.tsbuildinfo` absent, `consent.json` preserved. |
 
 **Remaining next actions:**
-1. Push local `Z:\CloudForge` `main` (`01e1b4b`) to `origin/main` when ready (this session did not modify `Z:\CloudForge`).
+1. Push local `Z:\CloudForge-Backend` `main` (`01e1b4b`) to `origin/main` when ready (this session did not modify `Z:\CloudForge-Backend`).
 2. Add Authenticode signing prior to the pre-Inno `serviceArtifact.ts --verify` gate for signed releases, and consider adding a Stage 3 provider schema snapshot download/import workflow for providers beyond the 6 bundled offline Azure networking schemas.
 
 ### Stage 6: Offline Provider Dependencies & Scoped Cloud Region Metadata Integration (2026-11-23)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`4e7b58a64ea` + `2569bd924ad`, fast-forward merged into local `Z:\CloudForge-Code` `main`). Pairs end-to-end with Rust `Z:\CloudForge` `main` at `a3dd202` (Stage 6 service revision `c4ffa00981d3505e965faf9749bde5fded1fbdc4`, release `cloudforge-service.exe` 3,078,144 bytes, SHA-256 `7aa6005e7555b1dcc689fccf0d6907dae07eb874c88005412e22302adc811070`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`4e7b58a64ea` + `2569bd924ad`, fast-forward merged into local `Z:\CloudForge-Code` `main`). Pairs end-to-end with Rust `Z:\CloudForge-Backend` `main` at `a3dd202` (Stage 6 service revision `c4ffa00981d3505e965faf9749bde5fded1fbdc4`, release `cloudforge-service.exe` 3,078,144 bytes, SHA-256 `7aa6005e7555b1dcc689fccf0d6907dae07eb874c88005412e22302adc811070`).
 
 - **Electron-main broker & Workbench bridge (`4e7b58a64ea`):** extended [cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts), and [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts) with `inspectDependencies` (active workspace/architecture scope check, optional `expectedSourceRevision` and `engine`) and `listCloudRegions` (strict `provider`/`scope`/`configuredRegions` validation, unknown-field rejection).
 - **Architecture Canvas UI (`2569bd924ad`):** extended [protocol.ts](extensions/cloudforge/src/canvas/protocol.ts), [serviceAdapters.ts](extensions/cloudforge/src/canvas/serviceAdapters.ts), [canvasPanel.ts](extensions/cloudforge/src/canvas/canvasPanel.ts), [extension.ts](extensions/cloudforge/src/extension.ts), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), and [serviceAdapters.test.ts](extensions/cloudforge/test/serviceAdapters.test.ts):
@@ -1528,12 +1534,12 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 | Silent per-user upgrade install (`%LOCALAPPDATA%\Programs\CloudForge Proof`) | Exit code `0`; installed `serviceArtifact.ts --verify` passed (`5b02f7db16a` + Rust `c4ffa00`), `consent.json` SHA-256 preserved byte-for-byte (`ee409e0c...`). |
 
 **Remaining next actions:**
-1. Push local `main` branches (`Z:\CloudForge` and `Z:\CloudForge-Code`) to `origin/main` when ready. *(Desktop `main` pushed to `origin/main`; Rust `Z:\CloudForge` `main` remains local-only.)*
+1. Push local `main` branches (`Z:\CloudForge-Backend` and `Z:\CloudForge-Code`) to `origin/main` when ready. *(Desktop `main` pushed to `origin/main`; Rust `Z:\CloudForge-Backend` `main` remains local-only.)*
 2. Authenticode signing hook and Stage 3 provider schema snapshot import landed in `70b0f940aad`; package and verify with the matching Rust service build when ready.
 
 ### Phase 5 (Desktop): Architecture Layers, Visual Frames, Annotations, Alignment & SVG/PNG/Markdown Export + Stage 6/Phase 5 Installer & Live Smoke (2026-11-23)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`c05b027706f`, fast-forwarded to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`.
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`c05b027706f`, fast-forwarded to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`.
 
 - **Architecture layers & presentation-only organisation ([protocol.ts](extensions/cloudforge/src/canvas/protocol.ts), [layout.ts](extensions/cloudforge/src/canvas/layout.ts), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css)):**
   - Added 5-layer classification (`Infrastructure`, `Platforms`, `Applications`, `Security`, `Operations`) with persisted `hiddenLayers` toggles inside the `View` popover and a contextual header chip showing hidden layers or hidden validation findings (`Show all` restore).
@@ -1553,11 +1559,11 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 **Remaining next actions:**
 1. **Phase 6 (Modules, Reusable Patterns & Scale):** add Terraform module drill-down with breadcrumb navigation, typed module input/output inspection, reusable starter architecture templates (e.g., Azure Hub-Spoke Network), and bounded group pagination/level-of-detail for large graphs.
-2. **Release & cross-repo backlog:** push local `Z:\CloudForge` `main` to `origin/main` when ready; package `70b0f940aad` (Authenticode signing hook + Stage 3 provider schema snapshot import) once paired with its matching Rust service revision.
+2. **Release & cross-repo backlog:** push local `Z:\CloudForge-Backend` `main` to `origin/main` when ready; package `70b0f940aad` (Authenticode signing hook + Stage 3 provider schema snapshot import) once paired with its matching Rust service revision.
 
 ### Authenticode Signing Hook, Stage 3 Provider Schema Snapshot Import & Combined Packaging (2026-11-23)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`70b0f940aad`, fast-forward merged into `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Pairs end-to-end with Rust `Z:\CloudForge` `main` (`bf2978d`, service revision `18f6ce6410cf09e21c6952151eb09752fc4d7c28`, `3,198,976` bytes, SHA-256 `03ef9f7cff2c613556e3b4b5f92ead5b0ac787db7b81ddaf83e20f708b9205e4`, pushed to `origin/main`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`70b0f940aad`, fast-forward merged into `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Pairs end-to-end with Rust `Z:\CloudForge-Backend` `main` (`bf2978d`, service revision `18f6ce6410cf09e21c6952151eb09752fc4d7c28`, `3,198,976` bytes, SHA-256 `03ef9f7cff2c613556e3b4b5f92ead5b0ac787db7b81ddaf83e20f708b9205e4`, pushed to `origin/main`).
 
 - **Optional Authenticode service signing ahead of `serviceArtifact.ts --verify` ([package-win32-x64.ps1](build/cloudforge/package-win32-x64.ps1), [service-artifact.md](docs/cloudforge/service-artifact.md)):**
   - Added optional `-SignCertificateThumbprint` (`40-hex SHA-1`), `-SignTimestampUrl` (default `https://timestamp.digicert.com`), and `-RequireSignedService`.
@@ -1585,7 +1591,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 ### Stage 7 Live Child Module Drill-Down & Typed I/O Integration (`readModule`, 2026-11-23)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`86478d200cb`, fast-forward merged into `Z:\CloudForge-Code` `main` cleanly on top of Phase 6/7 `65941d7d4ae`). Pairs end-to-end with Rust `Z:\CloudForge` Stage 7 service revision `ad360e3eca5b5c4209931baba21e3369587092ba` (`3,351,552` bytes, SHA-256 `7580b16aae7dfd89d72b5e0cc4bf037365607758683328593343c93533298ec2`, archived at `Z:\CFStage\service-ad360e3\cloudforge-service.exe`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`86478d200cb`, fast-forward merged into `Z:\CloudForge-Code` `main` cleanly on top of Phase 6/7 `65941d7d4ae`). Pairs end-to-end with Rust `Z:\CloudForge-Backend` Stage 7 service revision `ad360e3eca5b5c4209931baba21e3369587092ba` (`3,351,552` bytes, SHA-256 `7580b16aae7dfd89d72b5e0cc4bf037365607758683328593343c93533298ec2`, archived at `Z:\CFStage\service-ad360e3\cloudforge-service.exe`).
 
 - **Electron-main broker & Workbench bridge ([cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts), [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts)):**
   - Wired `readModule` (`{ workspaceId, architectureId, expectedSourceRevision?, modulePath: string[] }`) with active-window scope enforcement and strict `1..=8` safe identifier validation on `modulePath` (zero filesystem paths).
@@ -1605,7 +1611,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 ### Stage 8 Broker & Adapter Wiring: Schema Upgrade Impact Diff & Reproducible Export Audit (2026-11-23)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`6476cd0ecd3`, fast-forward merged into `Z:\CloudForge-Code` `main` cleanly on top of Phase 8/9 `bb85491fa81`). Pairs with Rust `Z:\CloudForge` Stage 8 service revision `a75edf0f42745c57afcaa0df0474b4d2d82f8bbf` (`3,527,680` bytes, SHA-256 `0e1e8d3fa4a472133d6465e6436c9848f756fc8893b74bf72defa1ed640f7767`, archived at `Z:\CFStage\service-a75edf0\cloudforge-service.exe`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`6476cd0ecd3`, fast-forward merged into `Z:\CloudForge-Code` `main` cleanly on top of Phase 8/9 `bb85491fa81`). Pairs with Rust `Z:\CloudForge-Backend` Stage 8 service revision `a75edf0f42745c57afcaa0df0474b4d2d82f8bbf` (`3,527,680` bytes, SHA-256 `0e1e8d3fa4a472133d6465e6436c9848f756fc8893b74bf72defa1ed640f7767`, archived at `Z:\CFStage\service-a75edf0\cloudforge-service.exe`).
 
 - **Electron-main broker & Workbench bridge ([cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts), [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts)):**
   - Added strict parameter & active-window scope validation for `diffCatalogueSnapshots` (validated `fromKey`/`toKey`, optional paired `workspaceId`/`architectureId` + `expectedSourceRevision`) and `auditExportReadiness` (active scope, optional `expectedSourceRevision` and `engine: "openTofu" | "terraform"`). Zero filesystem paths.
@@ -1624,7 +1630,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 ### Phases 6–9 (Desktop): Patterns, Module Drill-Down/Extract, Checkpoints/Experiments, Plan/Policy/Cost/Approval & Explain/Recipes/Playback + Stage 7 Combined Installer & Live Smoke (2026-11-23)
 
-Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`65941d7d4ae` for Phases 6–7 and `bb85491fa81` for Phases 8–9, fast-forwarded to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`.
+Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`65941d7d4ae` for Phases 6–7 and `bb85491fa81` for Phases 8–9, fast-forwarded to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`.
 
 - **Phase 6 — Modules, Reusable Patterns & Scale ([patterns.ts](extensions/cloudforge/src/canvas/patterns.ts), [draftDocument.ts](extensions/cloudforge/src/canvas/draftDocument.ts), [layout.ts](extensions/cloudforge/src/canvas/layout.ts), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css)):**
   - Added versioned, schema-backed **Starter Architecture Patterns** (`Azure Hub Network`, `Azure Secure Spoke`, `Azure Edge Perimeter`) inserted as a single atomic undoable `insertPattern` edit (generating valid Terraform HCL ready for Stage 5 guarded save) via `+ Add` and the Empty Architecture welcome card.
@@ -1653,7 +1659,7 @@ Completed on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Co
 
 ### Stage 8 Live Plan & Policy Review UI + Combined Stages 1–8 / Phases 1–9 Installer, Live Smoke & Installed Upgrade (2026-11-23)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`00e91c5dbc51f51e26ad5c2029c0a5abc5e91bd5`, rebased and fast-forward merged cleanly into `Z:\CloudForge-Code` `main`). Packaged end-to-end with Rust `Z:\CloudForge` Stage 8 service revision `a75edf0f42745c57afcaa0df0474b4d2d82f8bbf` (`3,527,680` bytes, SHA-256 `0e1e8d3fa4a472133d6465e6436c9848f756fc8893b74bf72defa1ed640f7767`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`00e91c5dbc51f51e26ad5c2029c0a5abc5e91bd5`, rebased and fast-forward merged cleanly into `Z:\CloudForge-Code` `main`). Packaged end-to-end with Rust `Z:\CloudForge-Backend` Stage 8 service revision `a75edf0f42745c57afcaa0df0474b4d2d82f8bbf` (`3,527,680` bytes, SHA-256 `0e1e8d3fa4a472133d6465e6436c9848f756fc8893b74bf72defa1ed640f7767`).
 
 - **Live Stage 8 UI wiring ([protocol.ts](extensions/cloudforge/src/canvas/protocol.ts), [serviceAdapters.ts](extensions/cloudforge/src/canvas/serviceAdapters.ts), [canvasPanel.ts](extensions/cloudforge/src/canvas/canvasPanel.ts), [extension.ts](extensions/cloudforge/src/extension.ts), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [serviceAdapters.test.ts](extensions/cloudforge/test/serviceAdapters.test.ts)):**
   - Auto-fetches `auditExportReadiness` alongside `inspectDependencies` on architecture load and renders **Reproducible Export & Lock Audit** (`Reproducible` vs `Unresolved (N)`, engine, lock file state/entry count, module count, and unresolved reason badges) inside `Plan Review, Policy, Cost & Recipes -> Policies`.
@@ -1672,11 +1678,11 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 **Next actions:**
 1. When ready for signed releases, install a Windows Authenticode certificate on the build host and pass `-SignCertificateThumbprint <40-hex>` + `-RequireSignedService` to `build/cloudforge/package-win32-x64.ps1`.
-2. Proceed to the next approved roadmap milestone (e.g., Stage 9 managed Terraform/OpenTofu engine execution & live `terraform plan -json` capture, or AI Builder / Projects & Template Library from `Z:\CloudForge\design.md`).
+2. Proceed to the next approved roadmap milestone (e.g., Stage 9 managed Terraform/OpenTofu engine execution & live `terraform plan -json` capture, or AI Builder / Projects & Template Library from `Z:\CloudForge-Backend\design.md`).
 
 ### Offline Multi-Cloud Template Library, Multi-Target IaC Generators, Status Bar & Clickable Diagnostics + Combined Stage 9A Installer, Live Smoke & Installed Upgrade (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`407d56014c1d964e2697a724d07a89f6c3e989dd`, rebased cleanly onto Stage 9A `0fb2a7fad750eece606a729af21213df02070ef5`, fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`.
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (`407d56014c1d964e2697a724d07a89f6c3e989dd`, rebased cleanly onto Stage 9A `0fb2a7fad750eece606a729af21213df02070ef5`, fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`.
 
 - **Offline Multi-Cloud Template Library ([templateLibrary.ts](extensions/cloudforge/src/canvas/templateLibrary.ts), [controller.ts](extensions/cloudforge/src/project/controller.ts), [canvasPanel.ts](extensions/cloudforge/src/canvas/canvasPanel.ts), [extension.ts](extensions/cloudforge/src/extension.ts), [package.json](extensions/cloudforge/package.json), [package.nls.json](extensions/cloudforge/package.nls.json), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css)):**
   - Added 6 offline multi-cloud starter templates (`Azure Hub Network`, `Azure Secure Workload Spoke`, `Azure Edge Perimeter`, `AWS Two-Tier VPC Foundation`, `Google Cloud Custom VPC & Firewall`, `Kubernetes App Namespace & Policy`) with CSP-safe SVG mini-topology thumbnails, search, provider filter, sort, HCL preview, **Create New Architecture…** (`architectures/<name>/main.tf` + marker), and **Insert into Current Draft** (atomic undoable edit).
@@ -1689,7 +1695,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 | Artifact or check (run on `407d56014c1` + Rust Stage 9A `ef4be9d`) | Verified result |
 | --- | --- |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **57/57 extension tests passed** (`0` skipped; includes [templateAndGenerators.test.ts](extensions/cloudforge/test/templateAndGenerators.test.ts) and Stage 9A `serviceAdapters.test.ts`). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **57/57 extension tests passed** (`0` skipped; includes [templateAndGenerators.test.ts](extensions/cloudforge/test/templateAndGenerators.test.ts) and Stage 9A `serviceAdapters.test.ts`). |
 | TS 6 (`tsc6.cmd`) & TS 7 (`tsc.cmd`) on `extensions/cloudforge/tsconfig.json` & `canvas-src/tsconfig.json` | Passed (`0` errors). |
 | `node extensions/cloudforge/esbuild.mts` & `node extensions/cloudforge/esbuild.webview.mts` | Passed (`dist/extension.js`, `media/canvas.js`, `media/canvas-style.css`). |
 | `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts` (all 9 changed/new files) | Passed (`0` errors, `0` warnings). |
@@ -1706,7 +1712,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 ### Multi-Cloud Schema Authoring, Canvas Copy/Paste & Batch Delete, Native Problems Integration & Accessibility Polish (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** per user instruction; `%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`, and this slice will ship automatically in the next milestone build (e.g., alongside Rust Stage 9B). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge`.
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** per user instruction; `%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`, and this slice will ship automatically in the next milestone build (e.g., alongside Rust Stage 9B). Zero edits to `extensions/cloudforge/studio/**` or `Z:\CloudForge-Backend`.
 
 - **Multi-Cloud Bundled Schemas & `+ Add` Palette ([schemaForm.ts](extensions/cloudforge/src/canvas/schemaForm.ts), [canvas-src/index.ts](extensions/cloudforge/canvas-src/index.ts), [canvas-src/canvas.css](extensions/cloudforge/canvas-src/canvas.css)):**
   - Added bundled offline form schemas, outputs, and HCL previews for **AWS** (`aws_vpc`, `aws_subnet`, `aws_internet_gateway`, `aws_security_group`), **Google Cloud** (`google_compute_network`, `google_compute_subnetwork`, `google_compute_firewall`), and **Kubernetes** (`kubernetes_namespace`, `kubernetes_config_map`, `kubernetes_network_policy`) alongside the 6 Azure schemas, grouped cleanly inside `+ Add` with left-aligned horizontal provider rows.
@@ -1720,7 +1726,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 | Check (no full desktop/installer rebuild) | Verified result |
 | --- | --- |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **60/60 extension tests passed** (`0` skipped; includes [authoringPolish.test.ts](extensions/cloudforge/test/authoringPolish.test.ts)). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **60/60 extension tests passed** (`0` skipped; includes [authoringPolish.test.ts](extensions/cloudforge/test/authoringPolish.test.ts)). |
 | TS 6 (`tsc6.cmd`) & TS 7 (`tsc.cmd`) on `extensions/cloudforge/tsconfig.json` & `canvas-src/tsconfig.json` | Passed (`0` errors). |
 | `node extensions/cloudforge/esbuild.mts` & `node extensions/cloudforge/esbuild.webview.mts` | Passed (`0` errors). |
 | `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts` (all 6 changed/new files) | Passed (`0` errors, `0` warnings). |
@@ -1746,7 +1752,7 @@ Merged `origin/codex/infrastructure-studio-preview` (`f82e0c1200f`) cleanly into
 | `corepack pnpm run check` & `corepack pnpm run build` (in `extensions/cloudforge/studio`) | Passed (`0` errors). |
 | `corepack pnpm run test` (in `extensions/cloudforge/studio`) | **66/66 studio tests passed** (`0` skipped; includes [resourceRefs.test.ts](extensions/cloudforge/studio/src/resourceRefs.test.ts)). |
 | Headless Edge Playwright verification (`studio-configurator-verify.mjs`) | Passed (`0` console/page errors; Variable Configurator desktop/narrow, VM Dark & RG Light workspaces, all 4 close paths + drag-out non-dismissal + draft retention, per-renderer zoom, and live VM -> NIC typed reference verified with 5 screenshots inspected). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **60/60 root extension tests passed** (`0` skipped). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **60/60 root extension tests passed** (`0` skipped). |
 
 **Next actions:**
 1. Wire live Stage 9B (`terraform plan -json` / `tofu plan -json`) once the Rust sidecar adds guarded plan capture, and bridge the verified Studio canvas components (`extensions/cloudforge/studio`) with the Rust service/extension-host Webview boundary (`extensions/cloudforge/src/canvas/protocol.ts`).
@@ -1754,7 +1760,7 @@ Merged `origin/codex/infrastructure-studio-preview` (`f82e0c1200f`) cleanly into
 
 ### Studio Extension-Host Webview Bridge, Live Rust `FormSchema` Adapter & Guarded Save Flow (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** (`%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`; `extensions/cloudforge/studio/src/cloudlab-core/` provenance files and `Z:\CloudForge` remain untouched).
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** (`%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`; `extensions/cloudforge/studio/src/cloudlab-core/` provenance files and `Z:\CloudForge-Backend` remain untouched).
 
 - **Live Version-Matched Rust `FormSchema` Adapter ([liveSchema.ts](extensions/cloudforge/studio/src/liveSchema.ts), [formDefinition.ts](extensions/cloudforge/studio/src/formDefinition.ts), [fieldBindings.ts](extensions/cloudforge/studio/src/fieldBindings.ts), [diagnostics.ts](extensions/cloudforge/studio/src/diagnostics.ts), [ResourceFields.tsx](extensions/cloudforge/studio/src/ResourceFields.tsx), [ResourceWorkspace.tsx](extensions/cloudforge/studio/src/ResourceWorkspace.tsx)):**
   - Converts live Rust `FormSchema` payloads (`getResourceFormSchema`) into Studio `AttrDef[]`, `BlockDefinition[]` (`minItems >= 1` -> required, `maxItems` -> cardinality), and exported outputs while preserving curated `cloudlab-core` `refTypes`/`refAttr`/`inherit` rules and clearing the primitive-only schema warning once a live Rust schema is active.
@@ -1771,7 +1777,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | `corepack pnpm run check` & `corepack pnpm run build` (in `extensions/cloudforge/studio`) | Passed (`0` errors). |
 | `corepack pnpm run test` (in `extensions/cloudforge/studio`) | **70/70 studio tests passed** (`0` skipped; includes [serviceAdapter.test.ts](extensions/cloudforge/studio/src/serviceAdapter.test.ts) with non-overlap container layout, live `FormSchema`, containment/ref inference, CLI/Rust diagnostic unification, and `replace` history reset). |
 | Headless Edge Playwright E2E (`studio-host-bridge-verify.mjs`) | **5/5 passed** (`0` console/page errors; standalone `Sample draft` regression, hosted `CanvasGraphSnapshot` load & zero-overlap bottom-up container layout, live `requestSchema` -> `liveSchema` hydration & `openSource`, Stage 9A `OpenTofu validate` finding reveal, and two-step guarded save `Preview -> Apply -> Refresh`; 4 screenshots visually inspected — caught and fixed topbar `.shell-preview.is-hosted` breakpoint & sibling-over-expanded-VNet overlap). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **60/60 root extension tests passed** (`0` skipped). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **60/60 root extension tests passed** (`0` skipped). |
 
 **Next actions:**
 1. Wire an opt-in desktop command/setting in `extensions/cloudforge` (e.g., `cloudforge.canvasEngine`: `'classic' | 'studio'` or `CloudForge: Open Studio Canvas (Preview)`) bundling `extensions/cloudforge/studio` into the extension Webview with CSP-safe nonce/asset URIs so users can switch to the live React Flow Studio canvas inside Code OSS without breaking existing packaged-desktop flows.
@@ -1779,7 +1785,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 ### Opt-In Desktop Studio Webview Host (`cloudforge.canvasEngine` & `cloudforge.openStudioCanvas`) + Live Code OSS Verification (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** (`%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`; `Z:\CloudForge` untouched).
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** (`%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`; `Z:\CloudForge-Backend` untouched).
 
 - **Opt-In Engine Setting, Command & Seamless Switching ([canvasEngine.ts](extensions/cloudforge/src/canvas/canvasEngine.ts), [canvasPanel.ts](extensions/cloudforge/src/canvas/canvasPanel.ts), [extension.ts](extensions/cloudforge/src/extension.ts), [package.json](extensions/cloudforge/package.json), [package.nls.json](extensions/cloudforge/package.nls.json), [canvasEngine.test.ts](extensions/cloudforge/test/canvasEngine.test.ts)):**
   - Added setting `cloudforge.canvasEngine` (`classic` default, `studio` opt-in) and Command Palette / Graph view overflow command `cloudforge.openStudioCanvas` (`CloudForge: Open Studio Canvas (Preview)`).
@@ -1793,7 +1799,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | --- | --- |
 | Studio `check`, `test`, `build`, `build:webview` (`extensions/cloudforge/studio`) | Passed (**70/70 studio tests**, staged `media/studio/` = `11.20 MB`). |
 | Extension `esbuild.mts`, `esbuild.webview.mts`, TS6 & TS7, `oxlint`, `hygiene` | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **62/62 root extension tests passed** (`0` skipped; includes [canvasEngine.test.ts](extensions/cloudforge/test/canvasEngine.test.ts)). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **62/62 root extension tests passed** (`0` skipped; includes [canvasEngine.test.ts](extensions/cloudforge/test/canvasEngine.test.ts)). |
 | Live isolated Code OSS desktop verification (via `.agents/skills/launch/scripts/launch.ps1` + `@playwright/cli` over CDP) | **Passed** (`0` CloudForge/Webview console or CSP errors; 4 live Code OSS screenshots inspected — confirmed `bodyPadding: 0px`, `vscode-dark` auto-theme, **147/147** provider icons loaded, `1,110 types` offline Azure 5.14.0 catalogue loaded, live **Monaco HCL editor** rendering 26 highlighted lines under strict CSP, and seamless tab switching back to Classic Canvas; cleaned up isolated profile via `cleanup.ps1`). |
 
 **Next actions:**
@@ -1802,7 +1808,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 ### Studio Automated Packaging Pipeline (`esbuild.webview.mts` & `package-win32-x64.ps1`) + Live Desktop Service Parity (`viewState`, Stages 6–8) (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** (`%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`; `Z:\CloudForge` remains at Stage 9A `6814623` / `ef4be9d` and was not edited).
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer build was triggered** (`%LOCALAPPDATA%\Programs\CloudForge Proof` remains verified at `407d56014c1` + Rust Stage 9A `ef4be9d`; `Z:\CloudForge-Backend` remains at Stage 9A `6814623` / `ef4be9d` and was not edited).
 
 - **Turnkey Packaging Integration ([esbuild.webview.mts](extensions/cloudforge/esbuild.webview.mts), [studio/build.ts](extensions/cloudforge/studio/build.ts), [package-win32-x64.ps1](build/cloudforge/package-win32-x64.ps1)):**
   - Added `--outdir <path>` support to `extensions/cloudforge/studio/build.ts` and wired `didBuild(resolvedMediaOutDir)` in `extensions/cloudforge/esbuild.webview.mts` so every local build and every `gulp vscode-win32-x64-min` (`--outputRoot`) build automatically stages slimmed Studio Webview assets (`media/studio/studio.{js,css}`, icons, catalogues, HCL-only Monaco) alongside Classic `media/canvas.{js,css}` when `studio/node_modules` is present (skipping cleanly when absent).
@@ -1819,11 +1825,11 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | Studio `check`, `test`, `build` (`extensions/cloudforge/studio`) | Passed (**72/72 studio tests**, including `buildHostViewState` and `resolveProviderRegions`). |
 | `node extensions/cloudforge/esbuild.webview.mts` + `--outputRoot` packaging dry-run | Passed (verified both Classic `media/canvas.{js,css}` and Studio `media/studio/{studio.js,studio.css,assets/catalogue/azure.json,assets/monaco/vs/loader.js}` staged automatically under `--outputRoot`). |
 | PowerShell AST syntax check (`package-win32-x64.ps1`), `oxlint`, `hygiene` (`esbuild.webview.mts`) | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **62/62 root extension tests passed** (`0` skipped). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **62/62 root extension tests passed** (`0` skipped). |
 | Headless Edge Playwright E2E (`studio-host-bridge-verify.mjs`) | **5/5 passed** (`0` console/page errors; verified outbound `viewState`, live Rust `FormSchema`, Stage 6 `Sweden Central` region hydration, Stage 7 `monitoring` child module inspection, Stage 8 `Reproducible` readiness card, Stage 9A `OpenTofu validate` reveal, and guarded save `Preview -> Apply -> Refresh`; screenshots inspected). |
 
 **Next actions:**
-1. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once the Rust sidecar (`Z:\CloudForge`) adds guarded plan capture.
+1. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once the Rust sidecar (`Z:\CloudForge-Backend`) adds guarded plan capture.
 2. When ready to ship a new combined Windows x64 installer (including Multi-Cloud Authoring Polish + Opt-In Studio Preview + Stage 9A/9B), run `build/cloudforge/package-win32-x64.ps1` (pass `-SignCertificateThumbprint <40-hex>` + `-RequireSignedService` for signed releases).
 
 ### Studio-Only Architecture Canvas Cutover + Combined Windows x64 Installer & 5/5 Live Packaged-Desktop Smoke (2026-11-25)
@@ -1843,11 +1849,11 @@ Per user direction ("there shouldn't be a classic canvas only the new one worked
 
 **Next actions:**
 1. User can run [CloudForgeProofSetup-x64-46049aac53b.exe](Z:/CFStage/CloudForgeProofSetup-x64-46049aac53b.exe) directly as an in-place upgrade over `%LOCALAPPDATA%\Programs\CloudForge Proof` (no uninstall needed; just close any running CloudForge Proof window first).
-2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge`.
+2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge-Backend`.
 
 ### Canvas Focus Mode & Bidirectional Corresponding Project Terraform File Linking (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer rebuild was triggered** (the previously built installer [CloudForgeProofSetup-x64-46049aac53b.exe](Z:/CFStage/CloudForgeProofSetup-x64-46049aac53b.exe) remains verified at `46049aac53b`, and `Z:\CloudForge` / `extensions/cloudforge/studio/src/cloudlab-core/` remain untouched).
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **No unnecessary Windows installer rebuild was triggered** (the previously built installer [CloudForgeProofSetup-x64-46049aac53b.exe](Z:/CFStage/CloudForgeProofSetup-x64-46049aac53b.exe) remains verified at `46049aac53b`, and `Z:\CloudForge-Backend` / `extensions/cloudforge/studio/src/cloudlab-core/` remain untouched).
 
 - **Canvas Focus Mode (Full-Screen Distraction-Free Canvas Workspace) ([extension.ts](extensions/cloudforge/src/extension.ts), [canvasPanel.ts](extensions/cloudforge/src/canvas/canvasPanel.ts), [protocol.ts](extensions/cloudforge/src/canvas/protocol.ts), [package.json](extensions/cloudforge/package.json), [package.nls.json](extensions/cloudforge/package.nls.json), [VisualTopbar.tsx](extensions/cloudforge/studio/src/VisualTopbar.tsx), [App.tsx](extensions/cloudforge/studio/src/App.tsx), [webviewBridge.ts](extensions/cloudforge/studio/src/webviewBridge.ts), [editor-refinement.css](extensions/cloudforge/studio/src/editor-refinement.css)):**
   - Added **CloudForge: Toggle Canvas Focus Mode** (`cloudforge.toggleCanvasFocusMode`, shortcut `Ctrl+Alt+F` / `Cmd+Alt+F`) and a one-click **Focus Canvas** / **Exit Focus** pill in Studio's topbar (and compact menu).
@@ -1861,13 +1867,13 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | --- | --- |
 | Studio `check`, `test`, `build`, TS7 (`studio/tsconfig.json`) | Passed (**73/73 studio tests**, including multi-file `network.tf` / `compute.tf` scoped save verification). |
 | Extension `esbuild.mts`, `esbuild.webview.mts`, TS6 & TS7, `oxlint`, `hygiene` | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **63/63 root extension tests passed** (`0` skipped; includes `toggleFocusMode` protocol validation). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **63/63 root extension tests passed** (`0` skipped; includes `toggleFocusMode` protocol validation). |
 | Headless Edge Playwright E2E (`studio-host-bridge-verify.mjs`) | **5/5 passed** (`0` console/page errors; verified Focus Mode pill sync, multi-file `network.tf`/`compute.tf`/`main.tf` project file chips, scoped `network.tf` HCL preview/apply, and `Open network.tf` jump; `04-hosted-guarded-save-dialog.png` inspected). |
 | Live isolated Code OSS desktop verification (`.agents/skills/launch/scripts/launch.ps1` + `@playwright/cli` over CDP) | **Passed** (`0` page errors; verified `CloudForge: Open Architecture Canvas` -> `Focus Canvas (Full Screen)` entering true edge-to-edge fullscreen (`noauxiliarybar nosidebar noactivitybar nostatusbar fullscreen`, `sidebarW=0`, `auxW=0`, `statusH=0`, `tabsH=0`, `activityW=0`, editor `3064×1689` in `3072×1728`) -> `Exit Focus` restoring exact prior geometry (`editorRect 788×835`, `sidebarW=300`, `auxW=292`, `statusH=28`, `tabsH=32`); `05-live-codeoss-focus-mode.png` visually inspected). |
 
 **Next actions:**
 1. Rebuild the Windows x64 installer with `pwsh -NoProfile -ExecutionPolicy Bypass -File build/cloudforge/package-win32-x64.ps1` whenever ready to package Canvas Focus Mode + Corresponding `.tf` File Linking into an updated `CloudForgeProofSetup-x64-*.exe` (pass `-SignCertificateThumbprint <40-hex>` + `-RequireSignedService` for signed releases).
-2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge`.
+2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge-Backend`.
 
 ### Combined Windows x64 Installer (`d7c58cc29fe`) + 5/5 Live Packaged-Desktop Smoke (2026-11-25)
 
@@ -1881,11 +1887,11 @@ Built and live-smoked the updated Windows x64 installer from `Z:\CloudForge-Code
 
 **Next actions:**
 1. User can run [CloudForgeProofSetup-x64-d7c58cc29fe.exe](Z:/CFStage/CloudForgeProofSetup-x64-d7c58cc29fe.exe) directly (fresh install or in-place upgrade over `%LOCALAPPDATA%\Programs\CloudForge Proof`; no uninstall needed).
-2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge`.
+2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge-Backend`.
 
 ### Project Integrations Hardening, Quick Architecture Switcher & Built-In Workspace Layout Presets (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **Zero overlap with concurrent Claude Rust engine work (`Z:\CloudForge` untouched) or Codex Studio whiteboard work (`extensions/cloudforge/studio/` untouched); no unnecessary Windows installer rebuild triggered.**
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **Zero overlap with concurrent Claude Rust engine work (`Z:\CloudForge-Backend` untouched) or Codex Studio whiteboard work (`extensions/cloudforge/studio/` untouched); no unnecessary Windows installer rebuild triggered.**
 
 - **Project Integration Bug Fixes & Hardening ([importSelections.ts](extensions/cloudforge/src/importSelections.ts), [model.ts](extensions/cloudforge/src/project/model.ts), [git.ts](extensions/cloudforge/src/project/git.ts), [controller.ts](extensions/cloudforge/src/project/controller.ts), [index.ts](extensions/cloudforge/src/project/index.ts)):**
   - Enforced strict Windows reserved-name & staging-prefix validation (`isValidArchitectureName` / `isSafeFolderName` rejecting `CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`, `.cloudforge-staging-*`) across `createProject`, `createArchitecture`, `createArchitectureFromTemplate`, and `suggestArchitectureName`.
@@ -1903,16 +1909,16 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | Check (no full desktop/installer rebuild) | Verified result |
 | --- | --- |
 | `node extensions/cloudforge/esbuild.mts`, TS6 (`tsc6`), TS7 (`tsc`), `oxlint`, `hygiene` (all 9 changed/added TS files) | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **69/69 root extension tests passed** (`0` skipped; includes 6 new test suites in [projectIntegrations.test.ts](extensions/cloudforge/test/projectIntegrations.test.ts)). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **69/69 root extension tests passed** (`0` skipped; includes 6 new test suites in [projectIntegrations.test.ts](extensions/cloudforge/test/projectIntegrations.test.ts)). |
 | Live isolated Code OSS desktop verification (`.agents/skills/launch/scripts/launch.ps1` + `@playwright/cli` over CDP) | **Passed** (`0` page errors; verified `CloudForge: Switch Workspace Layout…` transitioning live through **Architecture + Code (Split View)** (`2` groups `649px / 433px` = exact 60/40, `auxW=0`, `sidebarW=300`), **Canvas Focus (Full Screen)** (`fullscreen=true`, `sidebarW=0`, `auxW=0`, `statusH=0`), and **Project Overview (Default Workbench)** (`1` group, `fullscreen=false`, `sidebarW=300`, `statusH=28`); screenshot visually inspected). |
 
 **Next actions:**
 1. User can keep using [CloudForgeProofSetup-x64-d7c58cc29fe.exe](Z:/CFStage/CloudForgeProofSetup-x64-d7c58cc29fe.exe), or rebuild the installer via `pwsh -NoProfile -ExecutionPolicy Bypass -File build/cloudforge/package-win32-x64.ps1` once Claude's Rust engine improvements and Codex's Studio whiteboard updates merge to package everything in one combined update.
-2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge`.
+2. Wire live Rust Stage 9B (`terraform plan -json` / `tofu plan -json`) once guarded plan capture lands in `Z:\CloudForge-Backend`.
 
 ### Stage 9B Desktop Integration: Guarded Local Engine Plan Capture (`runEnginePlan`) (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`), targeting the newly landed Rust Stage 9B service (`E:\Orca\CloudForge\umibozu`, commit `6d6c71df064760190df89b874bcb369f71c32d6c`, archived at `Z:\CFStage\service-6d6c71d\cloudforge-service.exe`, SHA-256 `b243f0d00ef93bc0243cb915e3083aa5c826e7aae1bd471174b112b6f9be7c10`). **Zero overlap with Claude (`Z:\CloudForge` untouched) or Codex (`extensions/cloudforge/studio/` untouched); no unnecessary Windows installer rebuild triggered.**
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`), targeting the newly landed Rust Stage 9B service (`E:\Orca\CloudForge\umibozu`, commit `6d6c71df064760190df89b874bcb369f71c32d6c`, archived at `Z:\CFStage\service-6d6c71d\cloudforge-service.exe`, SHA-256 `b243f0d00ef93bc0243cb915e3083aa5c826e7aae1bd471174b112b6f9be7c10`). **Zero overlap with Claude (`Z:\CloudForge-Backend` untouched) or Codex (`extensions/cloudforge/studio/` untouched); no unnecessary Windows installer rebuild triggered.**
 
 - **Electron Main Broker & Workbench Bridge ([cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts), [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts)):**
   - Allowlisted `runEnginePlan` across `CloudForgeServiceMethod`, `validateCloudForgeServiceParams` (strict opaque IDs, optional 64-hex `expectedSourceRevision`, optional `engine: 'openTofu' | 'terraform'`, zero paths/extra keys), and `_cloudforge.callService` active-workspace/architecture scope guard.
@@ -1924,7 +1930,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | Check (no full desktop/installer rebuild) | Verified result |
 | --- | --- |
 | `esbuild.mts`, TS6 & TS7 (`extensions/cloudforge/tsconfig.json`), TS7 (`src/tsconfig.json`), `oxlint` & `hygiene` (all 11 changed TS files) | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **70/70 root extension tests passed** (`0` skipped; includes new Stage 9B adapter/formatter/protocol test suite). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **70/70 root extension tests passed** (`0` skipped; includes new Stage 9B adapter/formatter/protocol test suite). |
 | `node build/next/index.ts transpile` + `scripts\test.bat --run src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts --run src/vs/code/test/electron-main/cloudForgeService.test.ts` | **43/43 Electron-main tests passed** (including `runEnginePlan` validation, extra-key/path rejection, and 120 s timeout forwarding). |
 | Live Stage 9B Rust RPC smoke (`stage9b-live-rpc-verify.mjs` against real `Z:\CFStage\service-6d6c71d\cloudforge-service.exe`, commit `6d6c71d`) | **2/2 passed**: live `openTofu 1.13.9` `status: "planned"` (`202 ms`, `env_name` + sensitive `secret_out`, zero secret sentinel leaks, zero workspace files written) and live `status: "failed"` on uninitialized provider (`Inconsistent dependency lock file` sanitized NDJSON diagnostic). |
 
@@ -1934,7 +1940,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 ### Workbench Architecture Tooling Suite: Multi-Target IaC Export, Readiness/Policy/Cost Audit, Provider Upgrade Diff & Explain Resource (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **Zero overlap with Claude (`Z:\CloudForge` untouched) or Codex (`extensions/cloudforge/studio/` untouched); no unnecessary Windows installer rebuild triggered.**
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **Zero overlap with Claude (`Z:\CloudForge-Backend` untouched) or Codex (`extensions/cloudforge/studio/` untouched); no unnecessary Windows installer rebuild triggered.**
 
 - **Pure Report & Upgrade Helpers ([architectureTools.ts](extensions/cloudforge/src/project/architectureTools.ts), [architectureTools.test.ts](extensions/cloudforge/test/architectureTools.test.ts)):**
   - Added `groupUpgradeableSnapshots` (groups imported snapshots by provider with numeric version sorting for 2+ snapshot providers), `sanitizeExportStem`, `formatReadinessReportText`, `formatSchemaDiffReportText`, and `formatResourceExplanationMarkdown`.
@@ -1947,7 +1953,7 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | Check (no full desktop/installer rebuild) | Verified result |
 | --- | --- |
 | `node extensions/cloudforge/esbuild.mts`, TS6 (`tsc6`), TS7 (`tsc`), `oxlint` & `hygiene` | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **74/74 root extension tests passed** (`0` skipped; includes 4 new test suites in [architectureTools.test.ts](extensions/cloudforge/test/architectureTools.test.ts)). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **74/74 root extension tests passed** (`0` skipped; includes 4 new test suites in [architectureTools.test.ts](extensions/cloudforge/test/architectureTools.test.ts)). |
 
 **Next actions:**
 1. Once Codex's Studio whiteboard branch merges into `main`, wire Studio's `IssuesPanel` / topbar to consume the ready `requestEnginePlan` -> `enginePlanReport` Webview protocol (no extension-host or Electron-main changes needed).
@@ -1983,7 +1989,7 @@ Not verified: hosted browser/Code OSS run of the refresh path (`studio-host-brid
 
 ### Stage 9B Guarded Local CLI Plan Capture (`runEnginePlan`) in Studio + Combined Windows x64 Installer, Live Smoke & Installed Upgrade (2026-11-25)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`c61fbaf3eb15142a2dcd508ddc53e98680a79e9a`, fast-forward merged onto `Z:\CloudForge-Code` `main` on top of `cb3f48ca729`). Packaged end-to-end with Rust `Z:\CloudForge` Stage 9B service revision `6d6c71df064760190df89b874bcb369f71c32d6c` (`3,745,280` bytes, SHA-256 `b243f0d00ef93bc0243cb915e3083aa5c826e7aae1bd471174b112b6f9be7c10`, archived at `Z:\CFStage\service-6d6c71d\cloudforge-service.exe`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`c61fbaf3eb15142a2dcd508ddc53e98680a79e9a`, fast-forward merged onto `Z:\CloudForge-Code` `main` on top of `cb3f48ca729`). Packaged end-to-end with Rust `Z:\CloudForge-Backend` Stage 9B service revision `6d6c71df064760190df89b874bcb369f71c32d6c` (`3,745,280` bytes, SHA-256 `b243f0d00ef93bc0243cb915e3083aa5c826e7aae1bd471174b112b6f9be7c10`, archived at `Z:\CFStage\service-6d6c71d\cloudforge-service.exe`).
 
 - **Electron-main broker & Workbench bridge ([cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts), [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts)):**
   - Added strict parameter & active-window scope validation for `runEnginePlan` (`{ workspaceId, architectureId, expectedSourceRevision?, engine?: "openTofu" | "terraform" }`, zero filesystem paths) with a dedicated 95 s broker timeout budget (`enginePlanTimeoutMs`) matching Rust's 60 s plan + 30 s show limits.
@@ -1993,7 +1999,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 | Artifact or check (run on `c61fbaf3eb1` + Rust Stage 9B `6d6c71d`) | Verified result |
 | --- | --- |
 | Studio `check`, `test`, `build` & Extension `tsc`, `esbuild.mts`, `esbuild.webview.mts`, `hygiene`, `oxlint` | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **70/70 root extension tests passed** (`0` skipped). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **70/70 root extension tests passed** (`0` skipped). |
 | `node build/next/index.ts transpile` & `scripts\test.bat --run src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts --run src/vs/code/test/electron-main/cloudForgeService.test.ts` | **43/43 Electron-main tests passed**. |
 | Combined Studio + Whiteboard + Project Hardening + Stage 9B Windows x64 installer | [CloudForgeProofSetup-x64-c61fbaf3eb1.exe](Z:/CFStage/CloudForgeProofSetup-x64-c61fbaf3eb1.exe), unsigned (`ServiceSigned: false`), `324,350,528` bytes, SHA-256 `a4d1879d20f21513d0ad16ca1fa1448215253a7ef28935d0044da59489ba74e5`; Rust Stage 9B `6d6c71df064760190df89b874bcb369f71c32d6c` (`b243f0d0...`), VSIX `7accf785...`. |
 | Payload hygiene & `serviceArtifact.ts --verify` | Passed (`media/studio/{studio.js,studio.css,assets/catalogue/azure.json,assets/monaco/vs/loader.js}` present; `media/canvas.js`, `studio/`, `canvas-src/`, `tsconfig.typecheck.tsbuildinfo` absent; `serviceArtifact.ts --verify` passed on built payload and installed app). |
@@ -2002,11 +2008,11 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 **Next actions:**
 1. When ready for signed releases, install a Windows Authenticode certificate on the build host and pass `-SignCertificateThumbprint <40-hex>` + `-RequireSignedService` to `build/cloudforge/package-win32-x64.ps1`.
-2. Next roadmap slice (on user approval): explicit-opt-in offline provider mirror / `init -backend=false` & `providers schema -json` extraction into the Stage 3 catalogue, or AI Builder vertical slice from `Z:\CloudForge\docs\research\bb-agent-ide.md`.
+2. Next roadmap slice (on user approval): explicit-opt-in offline provider mirror / `init -backend=false` & `providers schema -json` extraction into the Stage 3 catalogue, or AI Builder vertical slice from `Z:\CloudForge-Backend\docs\research\bb-agent-ide.md`.
 
 ### Built-In Terraform / OpenTofu Editor Language & Canvas-Linked Code Intelligence (2026-11-25)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **Zero overlap with Claude (`Z:\CloudForge` untouched) or Codex (`extensions/cloudforge/studio/` untouched); zero core VS Code patches; no unnecessary Windows installer rebuild triggered.**
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` (fast-forward merged to `Z:\CloudForge-Code` `main` and pushed to `origin/main`). **Zero overlap with Claude (`Z:\CloudForge-Backend` untouched) or Codex (`extensions/cloudforge/studio/` untouched); zero core VS Code patches; no unnecessary Windows installer rebuild triggered.**
 
 - **Built-in Terraform / OpenTofu Language Grammar & Editor Configuration ([package.json](extensions/cloudforge/package.json), [package.nls.json](extensions/cloudforge/package.nls.json), [terraform.language-configuration.json](extensions/cloudforge/terraform.language-configuration.json), [terraform.tmLanguage.json](extensions/cloudforge/syntaxes/terraform.tmLanguage.json)):**
   - Registered built-in `terraform` language support for `.tf`, `.tfvars`, `.tofu`, and `.tftest.hcl` (Code OSS previously had no built-in Terraform grammar, opening `.tf` files as Plain Text), complete with `#` / `//` / `/* */` comment toggling, bracket matching, auto-closing pairs, folding markers, indentation rules, and a backtracking-safe HCL2 TextMate grammar.
@@ -2021,16 +2027,16 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 | Check (no full desktop/installer rebuild) | Verified result |
 | --- | --- |
 | `node extensions/cloudforge/esbuild.mts`, TS6 (`tsc6`), TS7 (`tsc`), `oxlint` & `hygiene` | Passed (`0` errors, `0` warnings). |
-| `CLOUDFORGE_REPO=Z:\CloudForge node --test extensions/cloudforge/test/*.test.ts` | **80/80 root extension tests passed** (`0` skipped; includes 6 new test suites in [terraformLanguage.test.ts](extensions/cloudforge/test/terraformLanguage.test.ts)). |
+| `CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts` | **80/80 root extension tests passed** (`0` skipped; includes 6 new test suites in [terraformLanguage.test.ts](extensions/cloudforge/test/terraformLanguage.test.ts)). |
 | Live isolated Code OSS verification (`.agents/skills/launch` + `@playwright/cli` on `tf-workspace/main.tf`) | Passed (`0` page errors; screenshot `07-live-codeoss-terraform-editor.png` visually inspected): confirmed `Terraform` status bar language mode, 5 distinct TextMate syntax token classes, live Breadcrumbs (`main.tf > azurerm_resource_group.hub`), `Ctrl+Shift+O` Go to Symbol (`azurerm_resource_group.hub`, `azurerm_virtual_network.hub`), and rendered CloudForge Schema hover widget. |
 
 **Next actions:**
-1. Continue delivering high-value, conflict-free desktop/Workbench features outside `Z:\CloudForge` (Claude) and `extensions/cloudforge/studio/**` (Codex), e.g., Terraform completion/snippets & HCL diagnostics quick-fixes, or live multi-file Architecture Diff / Checkpoint comparison in native VS Code diff editors.
+1. Continue delivering high-value, conflict-free desktop/Workbench features outside `Z:\CloudForge-Backend` (Claude) and `extensions/cloudforge/studio/**` (Codex), e.g., Terraform completion/snippets & HCL diagnostics quick-fixes, or live multi-file Architecture Diff / Checkpoint comparison in native VS Code diff editors.
 2. When ready to package a new Windows x64 installer incorporating all post-`c61fbaf3eb1` Workbench improvements (Architecture Tooling Suite + Built-in Terraform Editor Intelligence) and Codex's merged Studio whiteboard updates, run `pwsh -NoProfile -ExecutionPolicy Bypass -File build/cloudforge/package-win32-x64.ps1` against the latest verified Rust service artifact.
 
 ### Stage 10 Offline Provider Mirror, Offline `init -backend=false -lockfile=readonly`, & Mirror-to-Catalogue Schema Extraction + Combined Windows x64 Installer, Live Smoke & Installed Upgrade (2026-11-25)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`fbf68e378c07c499a713167b1c72f1e57d282510`, fast-forward merged onto `Z:\CloudForge-Code` `main` on top of `1ee303bf105`, so this packaged installer also carries the Architecture Tooling Suite and Built-in Terraform/OpenTofu Editor Intelligence). Packaged end-to-end with Rust `Z:\CloudForge` Stage 10 service revision `73c5a6590ca3f4f4dc2c5e4d5157f08f783ff1ac` (`3,883,520` bytes, SHA-256 `28b57bb22bf43208653f8a234d90cdcae6cfaa74bcb3951e948281c6ce3598cc`, archived at `Z:\CFStage\service-73c5a65\cloudforge-service.exe`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`fbf68e378c07c499a713167b1c72f1e57d282510`, fast-forward merged onto `Z:\CloudForge-Code` `main` on top of `1ee303bf105`, so this packaged installer also carries the Architecture Tooling Suite and Built-in Terraform/OpenTofu Editor Intelligence). Packaged end-to-end with Rust `Z:\CloudForge-Backend` Stage 10 service revision `73c5a6590ca3f4f4dc2c5e4d5157f08f783ff1ac` (`3,883,520` bytes, SHA-256 `28b57bb22bf43208653f8a234d90cdcae6cfaa74bcb3951e948281c6ce3598cc`, archived at `Z:\CFStage\service-73c5a65\cloudforge-service.exe`).
 
 - **Electron-main broker & Workbench bridge ([cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts), [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts)):**
   - Added strict parameter & active-window scope validation for `listMirrorPackages`, `checkOfflineMirrorReadiness`, `runEngineInitOffline` (125 s broker timeout budget), and `extractProviderSchemaFromMirror` (245 s broker timeout budget) — zero filesystem paths accepted from the extension host or Webview.
@@ -2049,11 +2055,11 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 **Next actions:**
 1. When ready for signed releases, install a Windows Authenticode certificate on the build host and pass `-SignCertificateThumbprint <40-hex>` + `-RequireSignedService` to `build/cloudforge/package-win32-x64.ps1`.
-2. Next roadmap slice (on user approval): explicit-opt-in verified provider archive download/staging into the Stage 10 mirror store (or local ZIP import into `MirrorStore`), or the AI Builder vertical slice from `Z:\CloudForge\docs\research\bb-agent-ide.md`.
+2. Next roadmap slice (on user approval): explicit-opt-in verified provider archive download/staging into the Stage 10 mirror store (or local ZIP import into `MirrorStore`), or the AI Builder vertical slice from `Z:\CloudForge-Backend\docs\research\bb-agent-ide.md`.
 
 ### Stage 10B & 10C Local Mirror Archive Import, Lease-Guarded Eviction, Integrity Audit, & Quota Cleanup Planning (2026-11-25)
 
-Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`d97f8f4a954` Stage 10B → `d1cc562f0c3` Stage 10C, fast-forward merged onto `Z:\CloudForge-Code` `main`), paired with Rust `Z:\CloudForge` Stage 10B/10C service `b1f57acf8a20fb7b6f90a8177c26aab2b2017060` (`4,027,904` bytes, SHA-256 `bb7d2ac833d17e365cb70a7fa9d4a6f980ea309db873dee25396c7f4d71d91e0`, archived at `Z:\CFStage\service-b1f57ac\cloudforge-service.exe`).
+Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\worktrees\auto-open-stage3-4` (`d97f8f4a954` Stage 10B → `d1cc562f0c3` Stage 10C, fast-forward merged onto `Z:\CloudForge-Code` `main`), paired with Rust `Z:\CloudForge-Backend` Stage 10B/10C service `b1f57acf8a20fb7b6f90a8177c26aab2b2017060` (`4,027,904` bytes, SHA-256 `bb7d2ac833d17e365cb70a7fa9d4a6f980ea309db873dee25396c7f4d71d91e0`, archived at `Z:\CFStage\service-b1f57ac\cloudforge-service.exe`).
 
 - **Electron-main broker & Workbench bridge ([cloudForgeService.ts](src/vs/code/electron-main/cloudForgeService.ts), [cloudForgeServiceChannel.ts](src/vs/code/electron-main/cloudForgeServiceChannel.ts), [cloudForgeService.contribution.ts](src/vs/workbench/electron-browser/cloudForgeService.contribution.ts), [cloudForgeServiceChannel.test.ts](src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts)):**
   - Added strict parameter validation for `importMirrorPackage` (rejecting any extension-supplied `archivePath` and supplying it strictly from Electron-main's native `.zip` dialog `pickMirrorArchive`, blocking UNC/device paths with `SCOPE_DENIED`, with a 65 s timeout), `evictMirrorPackage`, `verifyMirrorIntegrity` (65 s timeout), and `planMirrorCleanup` (active-window scope check when scoped to an architecture).
@@ -2069,7 +2075,7 @@ Implemented on `fxrazor/auto-open-and-stage3-4` in `Z:\CloudForge-Code\.claude\w
 
 **Next actions:**
 1. Once `Z:\CFStage` is idle and `CloudForge Proof.exe` is closed, package `d1cc562f0c3` (or latest `main`) with `Z:\CFStage\service-b1f57ac\cloudforge-service.exe` via `build/cloudforge/package-win32-x64.ps1`, run live smoke, and upgrade `%LOCALAPPDATA%\Programs\CloudForge Proof`.
-2. Next roadmap slice (on user approval): signed release build (`-SignCertificateThumbprint` + `-RequireSignedService`) or the AI Builder vertical slice from `Z:\CloudForge\docs\research\bb-agent-ide.md`.
+2. Next roadmap slice (on user approval): signed release build (`-SignCertificateThumbprint` + `-RequireSignedService`) or the AI Builder vertical slice from `Z:\CloudForge-Backend\docs\research\bb-agent-ide.md`.
 
 ### Full CloudForge Desktop Product Package (`CloudForgeSetup-x64.exe`), Codex `studio-whiteboard-2` Merge, Terraform Autocomplete, & Branded Cold-Launch Welcome (2026-11-25 / 2026-11-26)
 
@@ -2101,7 +2107,7 @@ Delivered from `E:\Orca\CloudForge-Code\dace` (`fxrazor/continue-project-handoff
 
 ### Multi-Window Project Support & Windows Taskbar Jump List Fix (2026-11-26)
 
-Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` and pushed to `origin/main`. **Zero overlap with Claude (`Z:\CloudForge` untouched) or Codex (`extensions/cloudforge/studio/**` untouched).**
+Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-Code\dace` and pushed to `origin/main`. **Zero overlap with Claude (`Z:\CloudForge-Backend` untouched) or Codex (`extensions/cloudforge/studio/**` untouched).**
 
 - **Root Cause & Fix for Taskbar "New Window" Opening Bare Electron ([app.ts](src/vs/code/electron-main/app.ts), [workspacesHistoryMainService.ts](src/vs/platform/workspaces/electron-main/workspacesHistoryMainService.ts)):**
   - Unbuilt dev runs (`scripts\code.bat` / `.build\electron\CloudForge.exe`) shared the installed `CloudForge.Desktop` Windows AppUserModelId and wrote `program: .build\electron\CloudForge.exe -n` into Windows's taskbar Jump List, causing right-click -> **New Window** on the installed CloudForge icon to launch bare Electron (`default_app.asar`).
