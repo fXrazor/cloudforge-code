@@ -334,3 +334,28 @@ export function renderTfvars(
 	}
 	return `# Values for this architecture, from CloudForge template ${template.id} ${template.version}.\n# Edit freely. Nothing here is a secret.\n\n${lines.join('\n')}\n`;
 }
+
+/**
+ * Values for an add. Variables the architecture already declares are left out, so this file cannot
+ * override them. Renamed variables are written under the new name. Sensitive values are never written.
+ */
+export function renderAddTfvars(
+	template: { readonly id: string; readonly version: string },
+	fields: readonly ParameterField[],
+	values: Readonly<Record<string, string>>,
+	decisions: readonly { readonly from: string; readonly to: string; readonly action: string }[],
+): string | undefined {
+	const names = new Map(decisions.filter(item => item.action !== 'reuse').map(item => [item.from, item.to]));
+	if (!names.size) {
+		return undefined;
+	}
+	const mappedFields = fields.filter(field => names.has(field.name)).map(field => ({ ...field, name: names.get(field.name)! }));
+	const mappedValues: Record<string, string> = {};
+	for (const field of fields) {
+		const to = names.get(field.name);
+		if (to && Object.hasOwn(values, field.name)) {
+			mappedValues[to] = values[field.name];
+		}
+	}
+	return renderTfvars(template, mappedFields, mappedValues);
+}

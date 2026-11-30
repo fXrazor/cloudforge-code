@@ -13,7 +13,7 @@ import { inputSize, layerOrder, layoutTechnicalGraph, placeInputs, treeLinkPath 
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { buildHostViewState } from './serviceAdapter.ts';
 import { bundledGraphSvg, networkGraphSvg, technicalGraphSvg } from './technicalGraphExport.ts';
-import { basisPath, bundleLayout, straighten } from './technicalGraphBundle.ts';
+import { BUNDLE_LABEL_LIMIT, basisPath, bundleLabelExtent, bundleLabelText, bundleLayout, straighten } from './technicalGraphBundle.ts';
 import { createForceSimulation, forceSettings, hullPath, nodeRadii, parseNetworkOptions, settleForce } from './technicalGraphForce.ts';
 
 const layout = (architecture = hubSpokeArchitecture(), options: Partial<Parameters<typeof layoutTechnicalGraph>[1]> = {}) => {
@@ -252,6 +252,23 @@ test('bundled view places every resource on the circle grouped by layer and bund
 	assert.match(basisPath([[0, 0], [10, 10], [20, 0]]), /^M 0 0 C .* L 20 0$/);
 	const focused = bundleLayout(snapshot, edges, { visible: new Set(['aks', 'snet-aks']) });
 	assert.equal(focused.leaves.length, 2);
+	const nameEnd = Math.max(...bundle.leaves.map(leaf => bundle.radius + bundle.frame.leafOffset + bundle.frame.labelInset + bundleLabelExtent(leaf.label)));
+	assert.ok(bundle.frame.ringRadius - 3 >= nameEnd, 'layer stroke stays outside every name');
+	assert.ok(bundle.frame.ringLabelRadius - 12 >= bundle.frame.ringRadius + 3, 'layer title stays outside the stroke');
+});
+
+test('bundled layer ring grows past a truncated resource name', () => {
+	const snapshot = projectTechnicalGraph(hubSpokeArchitecture());
+	const long = 'azurerm_private_dns_zone.workload_name';
+	const widened = { ...snapshot, nodes: snapshot.nodes.map((node, index) => index === 0 ? { ...node, label: long } : node) };
+	const bundle = bundleLayout(widened, []);
+	const nameEnd = bundle.radius + bundle.frame.leafOffset + bundle.frame.labelInset + bundleLabelExtent(long);
+	assert.equal(bundleLabelText(long), long.slice(0, BUNDLE_LABEL_LIMIT - 1) + '…');
+	assert.equal(bundleLabelExtent(long), bundleLabelExtent('x'.repeat(BUNDLE_LABEL_LIMIT + 8)));
+	assert.ok(bundle.frame.ringRadius - 3 >= nameEnd, `layer stroke inner edge ${bundle.frame.ringRadius - 3} clears name end ${nameEnd}`);
+	assert.ok(bundle.frame.ringLabelRadius - 12 >= bundle.frame.ringRadius + 3, 'layer title glyphs sit outside the stroke');
+	assert.ok(bundle.radius + bundle.frame.margin >= bundle.frame.ringLabelRadius + 12, 'the view fits the layer title');
+	assert.ok(bundle.frame.ringRadius > bundle.radius + 150, 'a 26-character name pushes the ring out');
 });
 
 test('ownership-tree links stay in the column gap and never pass through another card', () => {
@@ -499,6 +516,9 @@ test('bundledGraphSvg exports radial hierarchical edge-bundling layout with colo
 	assert.match(svg, /<g data-id="aks" transform="rotate\([^)]+\) translate\([^)]+\)[^"]*">/, 'spotlighted leaf stays full opacity');
 	assert.match(svg, /<g data-id="vnet-hub" transform="rotate\([^)]+\) translate\([^)]+\)[^"]*" opacity="0\.22">/, 'outside leaf softens to 0.22');
 	assert.ok(svg.includes('opacity="0.08"'), 'outside bundled curves soften to 0.08');
+	const bundle = bundleLayout(snapshot, edges);
+	assert.ok(svg.includes(`A ${bundle.frame.ringRadius} ${bundle.frame.ringRadius}`), 'exported layer arc uses the shared ring');
+	assert.ok(svg.includes(`translate(${bundle.radius + bundle.frame.leafOffset},0)`), 'exported names start at the shared leaf offset');
 });
 
 test('a scope column is wide enough for its title, so titles never run into the next column', () => {

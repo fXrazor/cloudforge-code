@@ -204,6 +204,36 @@ test('import planner picks a free file name when the preferred template file alr
 	assert.equal(result.files[0].fileName, 'template-azure-basic-vnet-2.tf');
 });
 
+test('import planner writes entered values for new variables into a new auto.tfvars file', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub-network',
+		templateId: 'cloudforge.azure.secure-spoke',
+		templateName: 'Azure Secure Spoke',
+		templateVersion: '2.0.0',
+		existing: EXISTING,
+		template: TEMPLATE,
+		parameterFileContents: 'spoke_cidr = "10.8.0.0/16"\n',
+	});
+	const vars = result.files.find(file => file.fileName.endsWith('.auto.tfvars'));
+	assert.equal(vars?.fileName, 'template-azure-secure-spoke.auto.tfvars');
+	assert.match(vars?.contents ?? '', /spoke_cidr = "10\.8\.0\.0\/16"/);
+	assert.match(result.summary, /template-azure-secure-spoke\.auto\.tfvars/);
+	assert.equal(isArchitectureSourceName(vars!.fileName), true);
+});
+
+test('a second add keeps the auto.tfvars suffix Terraform loads on its own', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub',
+		templateId: 'cloudforge.azure.basic-vnet',
+		templateName: 'Basic VNet',
+		templateVersion: '1.1.0',
+		existing: [{ fileName: 'template-azure-basic-vnet.auto.tfvars', contents: 'prefix = "hub"\n' }],
+		template: [{ fileName: 'main.tf', contents: 'resource "azurerm_resource_group" "rg" { name = "rg" }\n' }],
+		parameterFileContents: 'prefix = "spoke"\n',
+	});
+	assert.equal(result.files.find(file => file.fileName.endsWith('.auto.tfvars'))?.fileName, 'template-azure-basic-vnet-2.auto.tfvars');
+});
+
 test('architecture source names are terraform files and not state, locks or nested paths', () => {
 	assert.equal(isArchitectureSourceName('main.tf'), true);
 	assert.equal(isArchitectureSourceName('terraform.tfvars'), true);

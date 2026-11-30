@@ -14,7 +14,7 @@ import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPla
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
 import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
-import { renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
+import { renderAddTfvars, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import type { TemplateStore, TemplateView } from './store';
 
 export interface LibraryProjectInfo {
@@ -49,6 +49,8 @@ export interface TemplateLibraryHost {
 	/** Writes new files into that architecture. The caller planned them against sourceRevision. */
 	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
+	/** Closes this page's work by showing the architecture the template was added to. */
+	showArchitectureCanvas(message: string): void;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
 	readonly assetsRoot: Uri | undefined;
 }
@@ -90,6 +92,9 @@ export class TemplateLibraryPanel implements Disposable {
 	show(focus?: LibraryFocus): void {
 		if (this.panel) {
 			this.panel.reveal();
+			if (this.ready) {
+				this.postProject();
+			}
 			if (focus) {
 				this.focus(focus);
 			}
@@ -285,6 +290,7 @@ export class TemplateLibraryPanel implements Disposable {
 			return;
 		}
 		this.adding = true;
+		let addedMessage: string | undefined;
 		try {
 			const built = await this.buildAddPlan(templateId, version, values);
 			if (!built.ok) {
@@ -312,13 +318,22 @@ export class TemplateLibraryPanel implements Disposable {
 			if (this.reviewedAdd === reviewed) {
 				this.reviewedAdd = undefined;
 			}
-			await this.post(applied.ok
-				? { type: 'added', key, message: l10n.t('{0} Nothing was run.', built.plan.summary) }
-				: { type: 'addFailed', key, message: applied.message });
+			if (!applied.ok) {
+				await this.post({ type: 'addFailed', key, message: applied.message });
+				return;
+			}
+			addedMessage = l10n.t('{0} Nothing was run.', built.plan.summary);
+			await this.post({ type: 'added', key, message: addedMessage });
 		} catch {
-			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
+			if (!addedMessage) {
+				await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
+			}
 		} finally {
 			this.adding = false;
+		}
+		if (addedMessage) {
+			this.panel?.dispose();
+			this.host.showArchitectureCanvas(addedMessage);
 		}
 	}
 
@@ -338,14 +353,17 @@ export class TemplateLibraryPanel implements Disposable {
 		if (!architecture.ok) {
 			return architecture;
 		}
-		const plan = planTemplateImport({
+		const input = {
 			architectureName: architecture.architectureName,
 			templateId,
 			templateName: view.value.details.summary.name,
 			templateVersion: version,
 			existing: architecture.files,
 			template: view.value.details.terraformFiles.map(file => ({ fileName: file.fileName, contents: file.contents })),
-		});
+		};
+		const planned = planTemplateImport(input);
+		const parameterFileContents = renderAddTfvars(view.value.details.summary, view.value.fields, values, planned.variables);
+		const plan = parameterFileContents ? planTemplateImport({ ...input, parameterFileContents }) : planned;
 		return { ok: true, plan, sourceRevision: architecture.sourceRevision };
 	}
 

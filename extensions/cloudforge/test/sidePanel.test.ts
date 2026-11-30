@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
 	cloudAccountPickItems, parseCloudAccountList, buildStatusHtml, describeConnection, describeSignInCheck, describeState, escapeHtml, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage, planCloudProviders, providersInUse, signInLabel, stateDrift,
@@ -143,4 +145,26 @@ test('plans use linked cloud accounts only for providers the graph uses', () => 
 	assert.deepStrictEqual(planCloudProviders(['google_compute_network', 'azapi_resource'], connections), ['azure', 'google']);
 	assert.deepStrictEqual(planCloudProviders(['aws_vpc'], connections), []);
 	assert.deepStrictEqual(planCloudProviders([], connections), []);
+});
+
+test('each cloud provider has an activity-bar icon that opens its account', () => {
+	const root = join(import.meta.dirname, '..');
+	const contribution = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+		contributes: {
+			viewsContainers: { activitybar: { id: string; icon: string }[] };
+			views: Record<string, { id: string }[]>;
+		};
+	};
+	const containers = contribution.contributes.viewsContainers.activitybar;
+	for (const [id, icon] of [
+		['cloudforge-account-azure', 'resources/cloud/azure.svg'],
+		['cloudforge-account-aws', 'resources/cloud/aws.svg'],
+		['cloudforge-account-google', 'resources/cloud/google.svg'],
+	] as const) {
+		const container = containers.find(item => item.id === id);
+		assert.equal(container?.icon, icon);
+		assert.equal(existsSync(join(root, icon)), true);
+		const viewId = id.replace('cloudforge-account-', 'cloudforge.account.');
+		assert.equal(contribution.contributes.views[id]?.[0]?.id, viewId);
+	}
 });

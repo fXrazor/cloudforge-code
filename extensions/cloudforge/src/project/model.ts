@@ -139,6 +139,49 @@ export function isSafeFolderName(value: unknown): value is string {
 		&& !/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00B9\u00B2\u00B3])$/i.test(stem);
 }
 
+/**
+ * Folder name under `architectures/` from a `readArchitecture` `sourceRoot`.
+ * The service reports `["architectures", folder]` for a local architecture. Anything else,
+ * including a linked repository root, is not a folder this desktop may join onto the project.
+ */
+export function localArchitectureFolder(sourceRoot: unknown): string | undefined {
+	if (!Array.isArray(sourceRoot) || sourceRoot.length !== 2 || sourceRoot[0] !== 'architectures' || !isSafeFolderName(sourceRoot[1])) {
+		return undefined;
+	}
+	return sourceRoot[1];
+}
+
+/** Display name stored in `cloudforge.architecture.json`. Other fields are ignored. */
+export function architectureMarkerName(value: unknown): string | undefined {
+	if (!isRecord(value) || value.formatVersion !== 1 || !isSafeFolderName(value.name)) {
+		return undefined;
+	}
+	return value.name;
+}
+
+export interface ArchitectureFolderMarker {
+	readonly folder: string;
+	readonly markerName: string | undefined;
+}
+
+/**
+ * Picks the `architectures/` child whose marker name is the architecture's display name.
+ * Rename changes the marker and leaves the folder in place, so the display name is not a path.
+ * The folder from `readArchitecture` wins when its marker matches. Several matches and no
+ * preferred folder return undefined rather than guessing.
+ */
+export function matchingArchitectureFolder(
+	displayName: string,
+	preferredFolder: string | undefined,
+	candidates: readonly ArchitectureFolderMarker[],
+): string | undefined {
+	const matches = candidates.filter(item => isSafeFolderName(item.folder) && item.markerName === displayName);
+	if (preferredFolder && matches.some(item => item.folder === preferredFolder)) {
+		return preferredFolder;
+	}
+	return matches.length === 1 ? matches[0].folder : undefined;
+}
+
 function parseRepository(value: unknown): ProjectRepository | undefined {
 	if (!isRecord(value) || !isOpaqueId(value.repositoryId) || !isText(value.displayName) || (value.location !== 'project' && value.location !== 'external')) {
 		return undefined;
@@ -442,6 +485,24 @@ export function findingDescription(code: FindingCode): string {
 export function findingSummary(finding: Finding): string {
 	const where = finding.line === undefined ? finding.file : `${finding.file}:${finding.line}`;
 	return `${where}: ${findingDescription(finding.code)}`;
+}
+
+/**
+ * The architecture "Add to current" writes into. The canvas the user is looking at wins when it
+ * belongs to this project. Otherwise the architecture the project last opened is used.
+ */
+export function linkedArchitectureId(
+	architectures: readonly { readonly architectureId: string }[],
+	rememberedId: string | undefined,
+	openCanvasId: string | undefined,
+): string | undefined {
+	if (openCanvasId && architectures.some(item => item.architectureId === openCanvasId)) {
+		return openCanvasId;
+	}
+	if (rememberedId && architectures.some(item => item.architectureId === rememberedId)) {
+		return rememberedId;
+	}
+	return undefined;
 }
 
 /**

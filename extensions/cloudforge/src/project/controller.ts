@@ -37,6 +37,7 @@ import {
 	pickProjectWorkspaceEntry,
 	resolveProjectWindowOpenAction,
 	sanitizeRemoteUrl,
+	linkedArchitectureId,
 	selectDefaultArchitecture,
 	suggestArchitectureName,
 	validateCloneUrl,
@@ -69,6 +70,8 @@ export interface GraphHost {
 	seedBundleLayout?(architectureId: string, architecture: unknown): void;
 	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
 	architectureRenamed?(architectureId: string, name: string): void;
+	/** The architecture the canvas is showing, when one is open. */
+	currentArchitecture?(): { readonly workspaceId: string; readonly architectureId: string } | undefined;
 }
 
 interface PendingClone {
@@ -108,6 +111,21 @@ export class ProjectController implements Disposable {
 
 	get activeArchitectureId(): string | undefined {
 		return this.activeArchitectureIdValue;
+	}
+
+	/**
+	 * The canvas is already showing this project architecture. Remember it without loading the graph
+	 * again, so Template Library can add into the architecture the user opened the library from.
+	 */
+	rememberOpenArchitecture(architectureId: string): void {
+		const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
+		if (!architecture || this.activeArchitectureIdValue === architecture.architectureId) {
+			return;
+		}
+		this.hasAutoOpenedArchitecture = true;
+		this.activeArchitectureIdValue = architecture.architectureId;
+		void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
+		this.changeEmitter.fire();
 	}
 
 	/** The folder that holds the project marker: the workspace file's folder, or the single folder. */
@@ -222,8 +240,12 @@ export class ProjectController implements Disposable {
 		this.hasAutoOpenedArchitecture = true;
 		this.activeArchitectureIdValue = architecture.architectureId;
 		void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
-		this.changeEmitter.fire();
-		await this.graph.show(this.project.workspaceId, architecture.architectureId, architecture.displayName);
+		try {
+			await this.graph.show(this.project.workspaceId, architecture.architectureId, architecture.displayName);
+		} finally {
+			// Fire after the canvas has the graph, so listeners do not treat the previous canvas as current.
+			this.changeEmitter.fire();
+		}
 		return true;
 	}
 
@@ -576,8 +598,11 @@ export class ProjectController implements Disposable {
 			if (architecture) {
 				void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
 			}
-			this.changeEmitter.fire();
-			await this.graph.show(updated.workspaceId, first, architecture?.displayName);
+			try {
+				await this.graph.show(updated.workspaceId, first, architecture?.displayName);
+			} finally {
+				this.changeEmitter.fire();
+			}
 		}
 	}
 
@@ -1186,8 +1211,13 @@ export class ProjectController implements Disposable {
 
 	private setProject(project: ProjectResult | undefined): void {
 		this.project = project;
-		if (!project || (this.activeArchitectureIdValue && !project.architectures.some(arch => arch.architectureId === this.activeArchitectureIdValue))) {
+		if (!project) {
 			this.activeArchitectureIdValue = undefined;
+		} else {
+			const open = this.graph.currentArchitecture?.();
+			const openId = open && open.workspaceId === project.workspaceId ? open.architectureId : undefined;
+			// A project refresh used to forget the open architecture. Keep the canvas the user is on.
+			this.activeArchitectureIdValue = linkedArchitectureId(project.architectures, this.activeArchitectureIdValue, openId);
 		}
 		void commands.executeCommand('setContext', 'cloudforge.projectOpen', !!project);
 		this.changeEmitter.fire();

@@ -22,6 +22,8 @@ export interface TemplatesHost {
 	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
 	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
+	/** The template is in the architecture. Close the library and show that canvas. */
+	showArchitectureCanvas(message: string): void;
 }
 
 /** Studio's staged assets in a build, or its source assets in a development checkout. */
@@ -115,6 +117,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		readActiveArchitecture: () => host.readActiveArchitecture(),
 		applyNewArchitectureFiles: (sourceRevision, files) => host.applyNewArchitectureFiles(sourceRevision, files),
 		isValidArchitectureName: name => host.isValidArchitectureName(name),
+		showArchitectureCanvas: message => host.showArchitectureCanvas(message),
 		assetsRoot,
 	});
 	const view = new TemplatesViewProvider(store);

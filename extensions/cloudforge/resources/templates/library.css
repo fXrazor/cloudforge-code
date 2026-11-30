@@ -160,7 +160,8 @@ textarea.input { height: auto; min-height: 64px; padding: 6px 8px; resize: verti
 .preview { position: relative; overflow: hidden; aspect-ratio: 16 / 10; width: 100%; display: block; border-bottom: 1px solid var(--border); background-color: var(--sunk); background-image: radial-gradient(var(--dot) 1px, transparent 1.3px); background-size: 14px 14px; }
 .preview .dg { padding: 8px; }
 .preview .skel { position: absolute; inset: 18px; border-radius: 10px; }
-.pv-actions { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; justify-content: center; padding: 18px 10px 10px; background: linear-gradient(transparent, color-mix(in srgb, var(--editor) 88%, transparent) 55%); opacity: 0; transition: opacity .12s; }
+.pv-actions { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; padding: 18px 10px 10px; background: linear-gradient(transparent, color-mix(in srgb, var(--editor) 88%, transparent) 55%); opacity: 0; transition: opacity .12s; }
+.pv-actions .btn { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .card:hover .pv-actions, .card:focus-within .pv-actions { opacity: 1; }
 @media (hover: none) { .pv-actions { opacity: 1; } }
 .card-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }

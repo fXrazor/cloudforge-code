@@ -1,5 +1,59 @@
 # CloudForge Code OSS handoff
 
+## Add writes the parameter values you enter — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app is still desktop **c0410c48**.
+
+Adding a template now asks for the same parameters as Create, then reviews the plan. Values for variables the architecture does not already have are written to a new `template-<slug>.auto.tfvars` file, which Terraform loads on its own. A second add uses `template-<slug>-2.auto.tfvars` so the `.auto.tfvars` suffix stays. Renamed variables are written under the new name. Variables the architecture already declares are left as they are, including a value typed for that name. Sensitive values are still never written. A template with no parameters skips straight to the review. Repository architectures stay read-only. A suggested address range can still sit inside a wider existing network.
+
+Checks: `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/templateImportPlan.test.ts extensions/cloudforge/test/templateLibraryUi.test.ts` passed (26 pass, 0 fail). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then add a template that has a parameter and confirm the new `.auto.tfvars` file on the canvas.
+
+## Cloud account icons on the activity bar — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app is still desktop **c0410c48**.
+
+The activity bar now has an Azure, AWS and Google Cloud icon under the other CloudForge icons. Each opens Cloud Accounts on that provider. The sidebar row shows whether that account is linked. A click in the first two seconds after startup does not open the page, so restoring the last sidebar leaves the editor alone. The Cloud Accounts page itself is unchanged.
+
+Checks: `node --test extensions/cloudforge/test/sidePanel.test.ts` passed (7 pass, 0 fail). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+## Template name is required, and Add reads the real architecture folder — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix. The bundled-graph and canvas-link edits below are still in this working tree.
+
+Creating an architecture from a template now requires a name. The wizard opens with the suggestion filled in. A blank name cannot go past the first step, and the review no longer substitutes the suggestion. Dragging a card onto the project still creates with the suggested name. Template parameter fields are unchanged.
+
+When an architecture is open, each template card and Quick look shows **Add to &lt;name&gt;** next to **Use template**. The details page already had that button.
+
+**Add to ProjectTest22** failed with "CloudForge could not read ProjectTest22" because the desktop read `architectures/&lt;display name&gt;`. A rename, or a marker whose name differs from its folder, leaves that path missing while the canvas still opens. Add now reads `cloudforge.architecture.json` and uses the folder whose marker name matches. `readArchitecture` `sourceRoot` is the preferred folder. Repository architectures stay read-only. Add still does not write parameter values. CloudForge still does not run Terraform.
+
+Checks: `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/projectModel.test.ts extensions/cloudforge/test/templateLibraryUi.test.ts` passed (31 pass, 1 skipped). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then create from a template with the name required, and add a template to ProjectTest22 from the card and from the details page.
+
+## Bundled graph names stay inside the layer arcs — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix.
+
+The Bundled view drew each resource name out through the coloured layer arc (MONITORING, NETWORKING, and the rest). The arc was fixed 150 units outside the circle, which is shorter than a truncated 26-character name. The live view and the SVG export now share one frame: the layer stroke and its title sit outside the longest name, and the view grows to fit. Short names keep the old ring. A very large graph also grows the circle so neighbouring names do not stack. Edge bundling is unchanged.
+
+The Template Library change in the next section is still in this working tree.
+
+Checks: from `extensions/cloudforge/studio`, `node --test src/technicalGraph.test.ts` passed (33 pass, 0 fail) and `tsc --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then open Bundled and confirm the names stop before the layer arcs.
+
+## Add to the open architecture, then return to the canvas — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix.
+
+Opening Template Library from an architecture canvas now treats that canvas as the current architecture, so **Add to &lt;name&gt;** is enabled. A project refresh no longer forgets the architecture the canvas is showing. After the add succeeds, the Template Library tab closes and the Architecture Canvas comes forward. Repository architectures stay read-only. Add still does not write parameter values. CloudForge still does not run Terraform.
+
+Checks: `node --test extensions/cloudforge/test/projectModel.test.ts` passed (10 pass, 1 skipped). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then try Add from an open architecture in that build.
+
 ## Studio icons and Cloud Accounts are on the live stage — Grok, 30 November 2026
 
 Dale asked to build the unmerged Studio work and replace the live app. The packaged desktop commit is **c0410c48f1a15fecb468f57596cca97470782bec** on **fXrazor/yellowtail**. That commit merges vscode#15 (`origin/claude/project-thread-7z870h` at **64fa10cce80**) onto the splash removal **0542d4d688e**. This handoff note is a later commit and is not inside the executable. Nothing was pushed. vscode#16 and CloudForge#5 were not included.
