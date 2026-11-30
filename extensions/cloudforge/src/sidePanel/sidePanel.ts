@@ -270,16 +270,12 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 	const data = new SidePanelData(host);
 	let statusPanel: WebviewPanel | undefined;
 	let accountsPanel: WebviewPanel | undefined;
-	// Provider marks for the side panel tree. AWS and Azure have a dark-theme variant so the
-	// mark stays legible on both themes (Azure uses the "A"-only mark here, not the full badge
-	// the Cloud Accounts page shows). See resources/cloud/NOTICE.md.
+	// Provider marks (Devicon, MIT; see studio/NOTICES.md). AWS has a white wordmark for dark themes.
 	const logoRoot = Uri.joinPath(context.extensionUri, 'resources', 'cloud');
 	const logoFile = (file: string) => Uri.joinPath(logoRoot, file);
 	const providerLogo = (provider: CloudProvider) => provider === 'aws'
 		? { light: logoFile('aws.svg'), dark: logoFile('aws-dark.svg') }
-		: provider === 'azure'
-			? { light: logoFile('azure-mark.svg'), dark: logoFile('azure-mark-dark.svg') }
-			: { light: logoFile(provider + '.svg'), dark: logoFile(provider + '.svg') };
+		: { light: logoFile(provider + '.svg'), dark: logoFile(provider + '.svg') };
 	/** What the Cloud Accounts page shows: kept while the window is open. */
 	const accounts = {
 		provider: 'azure' as CloudProvider,
