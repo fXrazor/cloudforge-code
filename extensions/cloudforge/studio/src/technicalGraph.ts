@@ -254,11 +254,18 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
 	});
 	const cycles = orderingCycles(architecture.resources.map(resource => resource.id), edges);
 	const inCycle = new Set(cycles.flat());
+	// Edges grouped by end once, so building each node is not a scan of every edge.
+	const incoming = new Map<string, GraphEdge[]>(); const outgoingCount = new Map<string, number>();
+	for (const edge of edges) {
+		if (edge.membership) { continue; }
+		const list = incoming.get(edge.target); if (list) { list.push(edge); } else { incoming.set(edge.target, [edge]); }
+		outgoingCount.set(edge.source, (outgoingCount.get(edge.source) ?? 0) + 1);
+	}
 	const nodes: GraphNode[] = architecture.resources.map(resource => {
 		const definition = resourceDefinition(resource);
 		const profile = resourceIntelligence(definition.type);
 		const chain = ownershipAncestors(byId, resource).filter(isScopeResource).map(item => item.id).reverse();
-		const ports: GraphPort[] = edges.filter(edge => edge.target === resource.id && !edge.membership).flatMap(edge => {
+		const ports: GraphPort[] = (incoming.get(resource.id) ?? []).flatMap(edge => {
 			const fields = [...new Set(edge.evidence.map(item => item.field))];
 			return fields.map(field => ({ id: portId(resource.id, field, edge.source), field, peer: edge.source, peerLabel: labelOf(edge.source), category: edge.category, edgeId: edge.id }));
 		});
@@ -270,8 +277,8 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
 			scope: chain.at(-1), scopePath: chain, isScope: isScopeResource(resource),
 			costCategory: profile.costCategory, blastRadiusCategory: profile.blastRadiusCategory,
 			sourceFile: resource.sourceFile, sourceLine: resource.sourceLine, ports,
-			inDegree: edges.filter(edge => edge.target === resource.id && !edge.membership).length,
-			outDegree: edges.filter(edge => edge.source === resource.id && !edge.membership).length,
+			inDegree: incoming.get(resource.id)?.length ?? 0,
+			outDegree: outgoingCount.get(resource.id) ?? 0,
 			inCycle: inCycle.has(resource.id),
 			...(resource.kind === 'module' ? { module: { source: String(resource.settings?.Source ?? resource.settings?.source ?? '').slice(0, 200) } } : {}),
 		};

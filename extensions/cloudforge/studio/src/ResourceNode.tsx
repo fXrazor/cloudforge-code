@@ -11,7 +11,7 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore, type PointerEv
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
 import { LockKeyhole, TriangleAlert, Variable } from 'lucide-react';
 import { Handle, Position, NodeResizer, type Node, type NodeProps } from '@xyflow/react';
-import type { DesignMode, Resource, BoardItem, Action, Architecture } from './model.ts';
+import type { DesignMode, Resource, BoardItem, Action } from './model.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import type { Dispatch } from 'react';
@@ -19,12 +19,19 @@ import { resourceDefinition } from './fixture.ts';
 import { catalogueIconsVersion, loadCatalogue, subscribeCatalogueIcons } from './catalogue.ts';
 import { iconSizeLimits } from './resourceGeometry.ts';
 import type { VariableDefinition } from './variables.ts';
-import { isSensitiveProperty } from './variables.ts';
-import { fieldDefinition, fieldExpression } from './fieldBindings.ts';
-import type { InfrastructureRelationship } from './infrastructureRelationships.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
 
-export type ResourceNodeType = Node<{ resource: Resource; architecture:Architecture; mode: DesignMode; dispatch: Dispatch<Action>; dependencies: string[]; relationships: InfrastructureRelationship[]; autoSpacing: boolean; onConnections:(id:string)=>void; findings: Diagnostic[]; childCount:number; onReview:(id:string)=>void; origin: { x:number; y:number }; variables?: VariableDefinition[] }, 'resource'>;
+/**
+ * Everything a resource node shows is computed up front by `designCanvasNodes`, so the data object
+ * holds no whole-model references and stays identical when an unrelated part of the diagram changes.
+ */
+export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; dispatch: Dispatch<Action>; dependencies: string[]; autoSpacing: boolean; onConnections:(id:string)=>void; findings: Diagnostic[]; childCount:number; onReview:(id:string)=>void; origin: { x:number; y:number }; variables?: VariableDefinition[];
+	/** Distinct configured inputs and dependents (from infrastructure relationships). */
+	incomingCount: number; outgoingCount: number;
+	/** Bound name and region expressions, when a variable or reference sets them. */
+	boundName?: string; boundRegion?: string;
+	/** Technical mode only: the first settings, as shown (expression, value or 'Sensitive value'). */
+	settings: { name: string; text: string }[] }, 'resource'>;
 export type BoardNodeType = Node<{ item: BoardItem; mode: DesignMode; dispatch: Dispatch<Action>; editToken?: number }, 'board'>;
 export type CanvasNode = ResourceNodeType | BoardNodeType;
 
@@ -40,10 +47,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	const metadata = resourceDefinition(data.resource);
 	const graphic = resourceGraphic(data.resource);
 	const technical = data.mode === 'technical';
-	const boundName = fieldExpression(data.resource,{kind:'name'},data.variables,data.architecture);
-	const boundRegion = fieldExpression(data.resource,{kind:'region'},data.variables,data.architecture);
-	const incomingCount = new Set(data.relationships.filter(link => link.target === data.resource.id).map(link => link.source)).size;
-	const outgoingCount = new Set(data.relationships.filter(link => link.source === data.resource.id).map(link => link.target)).size;
+	const { boundName, boundRegion, incomingCount, outgoingCount } = data;
 	const knowledge = resourceIntelligence(metadata.type);
 	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+data.resource.name} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
 	if(isResourceContainer(data.resource)){
@@ -51,7 +55,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			<NodeResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
 			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{issueButton}</header>
-			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{Object.entries(data.resource.settings).slice(0,1).map(([name,value])=><span className="container-inline-field" key={name}><span>{name}</span><code>{isSensitiveProperty(name,fieldDefinition(data.resource,{kind:'setting',name})?.sensitive)?'Sensitive value':fieldExpression(data.resource,{kind:'setting',name},data.variables,data.architecture)??value}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
+			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
 			{!data.childCount&&<div className="container-empty">Drop compatible resources here<span>Configure inheritance and attachments in Parameters</span></div>}
 		</div>;
 	}
@@ -71,8 +75,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 			{technical && (
 				<div className="node-settings">
 					<div><span>Region</span><b title={boundRegion??data.resource.region} className={boundRegion?'node-variable':undefined}>{boundRegion??data.resource.region}</b></div>
-					{Object.entries(data.resource.settings).slice(0, 2).map(([name, value]) => {
-						const text = isSensitiveProperty(name,fieldDefinition(data.resource,{kind:'setting',name})?.sensitive) ? 'Sensitive value' : fieldExpression(data.resource,{kind:'setting',name},data.variables,data.architecture) ?? value;
+					{data.settings.slice(0, 2).map(({ name, text }) => {
 						return <div className="node-summary-field" key={name}><span>{name}</span><code title={text}>{text}</code></div>;
 					})}
 					<div className="technical-node-footer"><button className="nodrag nopan node-relationships" aria-label={'Inspect relationships for ' + data.resource.name} onClick={event => { event.stopPropagation(); data.onConnections(data.resource.id); }}><span>{incomingCount} inputs</span><span>{outgoingCount} dependents</span></button><button className={'nodrag nopan '+(data.findings.length?'node-warning':'node-check')} onClick={()=>data.onReview(data.resource.id)}>{data.findings.length?data.findings.length+' local issues · Review':'Local checks clear'}</button><span className="technical-layer" title={knowledge.reviewStatus === 'documented' ? 'Documented infrastructure role; configuration is a draft, not observed cloud state.' : 'Provider semantics have not been reviewed for this type.'}>{knowledge.layer === 'unknown' ? 'Unreviewed type' : knowledge.layer}</span></div></div>

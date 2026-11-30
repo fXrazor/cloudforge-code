@@ -49,8 +49,27 @@ export function isExclusiveReference(targetType: string, field: string): boolean
 export function exclusiveReferenceHolder(architecture: Architecture, resource: Resource, field: string, target: Resource): Resource | undefined {
 	const rule = ruleFor(resourceDefinition(target).type, field);
 	if (!rule) { return undefined; }
-	return architecture.resources.find(other => other.id !== resource.id && other.id !== target.id && Object.entries(other.resourceRefs ?? {}).some(([key, binding]) => {
-		const name = keyField(key);
-		return !!name && rule.fields.test(name) && binding.refs.some(entry => entry.resourceId === target.id);
-	}));
+	return (referencesTo(architecture.resources).get(target.id) ?? []).find(({ holder, name }) => holder.id !== resource.id && holder.id !== target.id && rule.fields.test(name))?.holder;
+}
+
+/** Who references each resource, and through which field; built once per resources array (diagnostics ask per field). */
+const referenceIndex = new WeakMap<readonly Resource[], { length: number; byTarget: Map<string, { holder: Resource; name: string }[]> }>();
+/** See `forgetResourceIndex`. */
+export function forgetReferenceIndex(resources: readonly Resource[]): void { referenceIndex.delete(resources); }
+function referencesTo(resources: readonly Resource[]) {
+	const cached = referenceIndex.get(resources);
+	if (cached && cached.length === resources.length) { return cached.byTarget; }
+	const byTarget = new Map<string, { holder: Resource; name: string }[]>();
+	for (const holder of resources) {
+		for (const [key, binding] of Object.entries(holder.resourceRefs ?? {})) {
+			const name = keyField(key); if (!name) { continue; }
+			for (const target of new Set(binding.refs.map(entry => entry.resourceId))) {
+				const list = byTarget.get(target); const entry = { holder, name };
+				// Model order, as the scan it replaces returned the first holder in the array.
+				if (list) { if (list.at(-1)?.holder !== holder || list.at(-1)?.name !== name) { list.push(entry); } } else { byTarget.set(target, [entry]); }
+			}
+		}
+	}
+	referenceIndex.set(resources, { length: resources.length, byTarget });
+	return byTarget;
 }
