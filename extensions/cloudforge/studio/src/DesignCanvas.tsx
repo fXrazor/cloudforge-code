@@ -54,6 +54,19 @@ function CanvasBackground({ grid }: { grid: 'dots' | 'lines' | 'none' }) {
   gap={gap} size={1 / zoom} lineWidth={0.7} color="var(--grid-pattern)" bgColor="var(--canvas)" />;
 }
 
+/**
+ * Level of detail for huge diagrams: below these zooms text is a few pixels tall and connection
+ * handles are specks, so CSS stops painting them (see `[data-detail]` in styles.css). It writes an
+ * attribute on the canvas element instead of React state, so zooming never re-renders a node.
+ */
+export const canvasDetailZoom = { far: 0.35, mid: 0.6 } as const;
+export function canvasDetail(zoom: number): 'far' | 'mid' | 'near' { return zoom < canvasDetailZoom.far ? 'far' : zoom < canvasDetailZoom.mid ? 'mid' : 'near'; }
+function CanvasDetail({ target }: { target: RefObject<HTMLElement | null> }) {
+	const { zoom } = useViewport();
+	const detail = canvasDetail(zoom);
+	useEffect(() => { const element = target.current; if (element && element.dataset.detail !== detail) { element.dataset.detail = detail; } }, [detail, target]);
+	return null;
+}
 const zoomPresets = [0.1, 0.25, 0.5, 0.7, 1, 2, 4, 12, 20];
 
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
@@ -654,7 +667,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
 				deleteKeyCode={null} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
 			>
-				<CanvasBackground grid={grid} />
+				<CanvasDetail target={bounds} /><CanvasBackground grid={grid} />
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}

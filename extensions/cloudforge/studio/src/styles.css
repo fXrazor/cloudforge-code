@@ -1200,3 +1200,23 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .react-flow__edge.infrastructure-dependency .react-flow__edge-text { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10px; }
 @keyframes cf-dependency-flow { to { stroke-dashoffset: -18; } }
 @media (prefers-reduced-motion: reduce) { .react-flow__edge.infrastructure-dependency.is-flowing .react-flow__edge-path { animation: none; } }
+
+/* Level of detail on huge diagrams (DesignCanvas `canvasDetail`). Below 60% zoom connection handles
+   and connector labels stop painting; below 35% node text, captions, shadows and the flowing-line
+   animation stop too. Selected elements keep their handles, and every element stays clickable,
+   searchable and listed in Find; zooming in restores full detail. */
+.canvas[data-detail='mid'] .react-flow__node:not(.selected) .react-flow__handle,
+.canvas[data-detail='far'] .react-flow__node:not(.selected) .react-flow__handle { display: none; }
+.canvas[data-detail='mid'] .react-flow__edge:not(.selected) .react-flow__edge-text,
+.canvas[data-detail='mid'] .react-flow__edge:not(.selected) .react-flow__edge-textbg,
+.canvas[data-detail='far'] .react-flow__edge:not(.selected) .react-flow__edge-text,
+.canvas[data-detail='far'] .react-flow__edge:not(.selected) .react-flow__edge-textbg { display: none; }
+.canvas[data-detail='far'] .resource-node > strong,
+.canvas[data-detail='far'] .resource-node-caption,
+.canvas[data-detail='far'] .resource-container-heading > span,
+.canvas[data-detail='far'] .resource-container-heading > small,
+.canvas[data-detail='far'] .container-empty,
+.canvas[data-detail='far'] .container-properties { display: none; }
+.canvas[data-detail='far'] .resource-node,
+.canvas[data-detail='far'] .resource-container { box-shadow: none; transition: none; }
+.canvas[data-detail='far'] .react-flow__edge.infrastructure-dependency.is-flowing .react-flow__edge-path { animation: none; filter: none; }
