@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Icons & Logos library (theSVG) and official Kubernetes icons — Claude, 30 November 2026
+
+Dale asked for the [theSVG](https://github.com/GLINCKER/thesvg) library as a new section next to Shapes, in the canvas Replace icon picker (categorised and searchable), available to agents across the project, and for official Kubernetes icons. Branch `claude/project-thread-uzadxs` (vscode only; no Rust change).
+
+- **Vendored:** `extensions/cloudforge/studio/assets/icon-library/` from theSVG `fb8fecae6cc0` (28 Nov 2026) by `studio/scripts/vendor-thesvg.mjs`: 6,307 icons, 14.5 MB, default variant only, files unmodified (`.gitattributes` marks them `-text`). Collections: Brands 4,374, AWS 739, Azure 626, Google Cloud 214, Kubernetes 38, Community 53, Flags 263. Every icon keeps its declared licence in `index.json`; only redistributable licences were copied. Left out: 859 sign-in badges, ~800 icons marked trademark-only/fair use/proprietary/GPL/non-commercial (the script prints the list). `ATTRIBUTION.md` credits CC-BY/Apache/MPL icons.
+- **Kubernetes:** the 38 official Kubernetes community resource icons (Apache-2.0: pod, deployment, service, ingress, namespace, configmap, secret, PV/PVC, RBAC, nodes, control plane) plus the Kubernetes, Helm and k3s logos and AKS/EKS/GKE, all under the Kubernetes chip/category. CNCF project logos marked "trademark, fair use" (KEDA, cert-manager, CoreDNS…) were not vendored.
+- **Studio:** Design section has an **Icons & logos** tile next to Shapes (`IconLibrary.tsx`): search, collection chips, category menu, click or drag to place. Placed icons are a new drawing kind `icon` (`BoardItem.icon` path, caption in `text`), resizable from 24 px, rotatable, connectable, with caption size/colour/bold/italic, opacity and a Replace icon popover in Appearance, and included in SVG/PNG/PDF export. The resource **Replace icon** picker has a new source "Icons & logos" with the same browser; the choice saves as `iconOverride` (`resourceGraphic.ts` accepts only `icon-library/thesvg/<slug>.svg`).
+- **Agents:** `.agents/skills/cloudforge-icons/SKILL.md` and an AGENTS.md section explain paths, search one-liners, licence rules and updating. `NOTICES.md` updated.
+- **Checks:** Studio `tsc` clean, 312/312 tests (6 new in `iconLibrary.test.ts`). Chromium screenshots of the section, Kubernetes chip, placed icon and resource picker checked in the browser preview. Not run: Windows installer, hosted webview in Code OSS.
+- **Note:** board drawings (shapes, notes and now icons) are still not persisted across a hosted refresh; that is existing behaviour, not new.
+- **Next:** Dale's Windows test (checklist in project files `icon-library/TEST-CHECKLIST.md`); possibly an icon search inside the main resource search box, and per-icon variants (mono/dark) if wanted.
+
 ## Diagram limit raised to 2,000 resources — Claude, 30 November 2026
 
 Dale approved raising the limit after the large-diagram work. The service now returns up to 2,000 declarations and 10,000 links (CloudForge PR). Desktop caps that would still have cut a large diagram short were raised to 2,048:

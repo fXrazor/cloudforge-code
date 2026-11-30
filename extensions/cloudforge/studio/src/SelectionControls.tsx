@@ -99,7 +99,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
  const resource = selected.length === 1 ? architecture.resources.find(item => item.id === ids[0]) : undefined;
  const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
  const units = selectionUnits(architecture, ids).length;
- const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? 'Frame' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : 'Text' : resource?.label || resource?.name || 'Resource');
+ const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? 'Frame' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource?.label || resource?.name || 'Resource');
  return <section className="selection-controls nodrag nopan" aria-label="Selection controls" aria-keyshortcuts="Alt+F10"
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
   <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>

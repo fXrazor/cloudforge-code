@@ -39,6 +39,7 @@ import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
 import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
+import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
@@ -90,7 +91,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onInit: (instance: ReactFlowInstance<CanvasNode, DesignEdgeType>) => void;
 	viewports: RefObject<Partial<Record<DesignMode, Viewport>>>;
  onOpenShapes: () => void;
-	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId) => void;
+	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string) => void;
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
  onAddCatalogue: (type:string, provider:Provider, position:Position, parentId?: string) => void;
 	/** Pen preset lives in App so it survives the Configuration view unmounting this canvas. */
@@ -580,6 +581,11 @@ export const DesignCanvas = memo(function DesignCanvas({
 				event.preventDefault(); if (mode !== 'visual') { return; }
     const shape = shapeDefinitions.find(candidate => candidate.id === event.dataTransfer.getData('application/x-cloudforge-shape'));
     if (shape && flow) { onAddItem('shape', flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }), shape.label, shape.id); return; }
+    const libraryIcon = event.dataTransfer.getData('application/x-cloudforge-icon');
+    if (libraryIcon && libraryIcon.length < 512 && flow) {
+     try { const data = JSON.parse(libraryIcon); const path = typeof data.slug === 'string' ? libraryIconPath(data.slug) : ''; if (isLibraryIconPath(path)) { onAddItem('icon', flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }), typeof data.title === 'string' ? data.title.slice(0, 120) : '', undefined, path); } } catch { /* Foreign payload. */ }
+     return;
+    }
 				const catalogue = event.dataTransfer.getData('application/x-cloudforge-catalogue');
     if (catalogue && catalogue.length < 512 && flow) {
      try { const data=JSON.parse(catalogue); if(typeof data.type === 'string' && Object.hasOwn(providerNames,data.provider)) { const point=flow.screenToFlowPosition({x:event.clientX,y:event.clientY}); onAddCatalogue(data.type,data.provider,point,containerAt(point)?.id); } } catch { /* Foreign payload. */ }

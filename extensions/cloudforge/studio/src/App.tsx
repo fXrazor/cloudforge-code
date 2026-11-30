@@ -58,6 +58,7 @@ import { SaveAllDialog } from './SaveAllDialog.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
+import { isLibraryIconPath } from './iconLibrary.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
 
 function detectInitialTheme(isHosted: boolean): 'light' | 'dark' {
@@ -1130,13 +1131,17 @@ export function Studio() {
 		setMessage('Opened ' + attribute + ' in JSON Crack. Save the JSON file to bring edits back.');
 	} : undefined;
 
-	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId) => {
+	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string) => {
 		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return; }
+		if (kind === 'icon' && !isLibraryIconPath(icon)) { return; }
 		const id = crypto.randomUUID();
-		const text = { frame: 'New section', note: 'Add an architecture note', text: 'Architecture annotation', shape: 'Label', ink: '' }[kind];
+		const text = { frame: 'New section', note: 'Add an architecture note', text: 'Architecture annotation', shape: 'Label', ink: '', icon: '' }[kind];
+		// Icons sit centred on the drop point like resource nodes, at resource-icon size.
+		const size = kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : { width: 220, height: 140 };
+		const at = kind === 'icon' ? { x: position.x - size.width / 2, y: position.y - size.height / 2 } : position;
 		dispatch({ type: 'addItem', item: {
-			id, kind, shape, text:caption??text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: position, technical: position },
-			width: kind === 'frame' ? 600 : 220, height: kind === 'frame' ? 380 : 140, members: []
+			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text:caption??text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
+			...size, members: []
 		} });
 		setSelectedId(id);
 		setOverview(false); setInspectorCategory('resources'); setDetailTab('form');
@@ -1199,9 +1204,9 @@ export function Studio() {
 					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen} onClose={() => setLibraryOpen(false)}
-					onDesignAdd={(kind,caption,shape) => {
+					onDesignAdd={(kind,caption,shape,icon) => {
 						const position = flow?.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 });
-						if (position) { addItem(kind, position, caption, shape); }
+						if (position) { addItem(kind, position, caption, shape, icon); }
 					}} resizeHandle={<PaneResizeHandle side="library" width={libraryWidth} minimum={346} onCommit={setLibraryWidth} />} />
 				<div className="design-area">
 					<div className="canvas-shell">
