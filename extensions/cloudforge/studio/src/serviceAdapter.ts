@@ -17,6 +17,10 @@
  */
 
 import { nodeAddress, resourceAddresses } from './resourceIdentity.ts';
+import { MAX_BOARD_CHARS, boardArchitecture, boardIdResolver, boardSize, serialiseBoard } from './boardState.ts';
+
+/** Positions, icon choices and board entries kept per resource; matches the host's 2,048 cap. */
+const MAX_SAVED_RESOURCES = 2048;
 import { getDef } from './cloudlab-core/catalog/index.ts';
 import { catalogueIconFor } from './catalogue.ts';
 import { coreIcon } from './coreIcons.ts';
@@ -24,8 +28,8 @@ import type { Architecture, DesignConnection, Position, Provider, Resource, Reso
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
-import { arrangeArchitecture } from './autoLayout.ts';
-import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+import { arrangeArchitecture, layoutPairs, suggestVisualContainers } from './autoLayout.ts';
+import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourceDimensions, resourcePlacement, visualDescendants, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
 import type {
@@ -38,6 +42,7 @@ import type {
 	HostViewport,
 	HostGraphViewState,
 	HostResourceAppearance,
+	HostBoardResource,
 	HostViewState,
 } from './webviewBridge.ts';
 
@@ -277,12 +282,14 @@ function layoutNewResources(resources: Resource[], preservedIds: ReadonlySet<str
 			if (visited.has(child.id)) {
 				continue;
 			}
-			if (!preservedIds.has(child.id)) {
-				child.positions = {
-					visual: { x: child.positions.visual.x + dx, y: child.positions.visual.y + dy },
-					technical: { x: child.positions.technical.x + dx, y: child.positions.technical.y + dy },
-				};
+			// A kept resource stays where the user put it, and so does whatever was placed inside it.
+			if (preservedIds.has(child.id)) {
+				continue;
 			}
+			child.positions = {
+				visual: { x: child.positions.visual.x + dx, y: child.positions.visual.y + dy },
+				technical: { x: child.positions.technical.x + dx, y: child.positions.technical.y + dy },
+			};
 			shiftSubtree(child.id, dx, dy, visited);
 		}
 	};
@@ -301,16 +308,33 @@ function layoutNewResources(resources: Resource[], preservedIds: ReadonlySet<str
 			return containerDelta !== 0 ? containerDelta : a.name.localeCompare(b.name);
 		});
 		if (!children.length) {
-			const w = resource.containerSize?.width ?? 360;
-			const h = resource.containerSize?.height ?? 240;
+			// A kept container without a stored size is drawn at the canvas default (440 × 300).
+			const kept = preservedIds.has(resource.id);
+			const w = resource.containerSize?.width ?? (kept ? 440 : 360);
+			const h = resource.containerSize?.height ?? (kept ? 300 : 240);
 			if (!preservedIds.has(resource.id) && !resource.containerSize) {
 				resource.containerSize = { width: w, height: h };
 			}
 			return { width: w, height: h };
 		}
 
+		// A container the user already arranged keeps its contents; new contents go in rows below them, at
+		// the container's own position (not at the canvas origin, where they would land outside it).
+		const kept = preservedIds.has(resource.id);
+		const keptChildren = kept ? children.filter(child => preservedIds.has(child.id)) : [];
+		const origin = kept ? resource.positions.visual : { x: 0, y: 0 };
+		const keptBottom = keptChildren.length
+			? Math.max(...keptChildren.map(child => child.positions.visual.y - origin.y + (child.containerSize?.height ?? LEAF_H))) + GAP_Y - PAD_TOP
+			: 0;
+		const placed = kept ? children.filter(child => !preservedIds.has(child.id)) : children;
+		if (kept && !placed.length) {
+			children.forEach(child => layoutSubtree(child, seen));
+			return { width: resource.containerSize?.width ?? 440, height: resource.containerSize?.height ?? 300 };
+		}
+		keptChildren.forEach(child => layoutSubtree(child, seen));
+
 		// Measure every child subtree first (each child starts at local origin 0,0).
-		const measured = children.map(child => ({ child, box: layoutSubtree(child, seen) }));
+		const measured = placed.map(child => ({ child, box: layoutSubtree(child, seen) }));
 		const maxRowWidth = Math.max(920, ...measured.map(m => m.box.width));
 		let cursorX = PAD_X;
 		let cursorY = PAD_TOP;
@@ -325,11 +349,13 @@ function layoutNewResources(resources: Resource[], preservedIds: ReadonlySet<str
 				rowHeight = 0;
 			}
 			if (!preservedIds.has(child.id)) {
-				const dx = cursorX - child.positions.visual.x;
-				const dy = cursorY - child.positions.visual.y;
+				const x = origin.x + cursorX;
+				const y = origin.y + Math.max(0, keptBottom) + cursorY;
+				const dx = x - child.positions.visual.x;
+				const dy = y - child.positions.visual.y;
 				child.positions = {
-					visual: { x: cursorX, y: cursorY },
-					technical: { x: cursorX, y: cursorY },
+					visual: { x, y },
+					technical: { x, y },
 				};
 				shiftSubtree(child.id, dx, dy);
 			}
@@ -341,6 +367,10 @@ function layoutNewResources(resources: Resource[], preservedIds: ReadonlySet<str
 
 		const width = Math.max(360, contentRight + PAD_X);
 		const height = Math.max(240, contentBottom + PAD_BOTTOM);
+		if (kept) {
+			// fitResourceContainers grows the kept container around its new contents afterwards.
+			return { width: Math.max(width, resource.containerSize?.width ?? 0), height: Math.max(height + Math.max(0, keptBottom), resource.containerSize?.height ?? 0) };
+		}
 		if (!preservedIds.has(resource.id)) {
 			resource.positions = { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } };
 			resource.containerSize = { width, height };
@@ -373,6 +403,61 @@ function layoutNewResources(resources: Resource[], preservedIds: ReadonlySet<str
 		rootX += box.width + 56;
 		rowH = Math.max(rowH, box.height);
 	}
+}
+
+/**
+ * Containers that grew around new contents can cover their neighbours. Push each neighbour a container now
+ * overlaps (and everything inside it) down below it, then refit the containers above; repeat outwards.
+ * Locked resources are never moved.
+ */
+export function makeRoomForContainers(architecture: Architecture): Architecture {
+	const GAP = 32;
+	let current = architecture;
+	const moved = new Set<string>();
+	for (let pass = 0; pass < 8; pass++) {
+		const byParent = new Map<string | undefined, Resource[]>();
+		for (const resource of current.resources) {
+			const parent = visualParentId(resource);
+			byParent.set(parent, [...(byParent.get(parent) ?? []), resource]);
+		}
+		const moves = new Map<string, number>();
+		for (const siblings of byParent.values()) {
+			if (siblings.length < 2 || !siblings.some(resource => isResourceContainer(resource) || moved.has(resource.id))) { continue; }
+			const boxes = siblings.map(resource => ({ resource, at: resource.positions.visual, size: resourceDimensions(current, resource, 'visual') }))
+				.sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x);
+			const shift = new Map<string, number>();
+			for (let i = 0; i < boxes.length; i++) {
+				const a = boxes[i];
+				const aTop = a.at.y + (shift.get(a.resource.id) ?? 0);
+				for (let j = i + 1; j < boxes.length; j++) {
+					const b = boxes[j];
+					// Two plain resources only need separating once one of them has been pushed.
+					if (!isResourceContainer(a.resource) && !isResourceContainer(b.resource) && !moved.has(a.resource.id) && !moved.has(b.resource.id) && !shift.has(a.resource.id) && !shift.has(b.resource.id)) { continue; }
+					if (b.resource.canvasLocked) { continue; }
+					const bTop = b.at.y + (shift.get(b.resource.id) ?? 0);
+					const overlaps = a.at.x < b.at.x + b.size.width && b.at.x < a.at.x + a.size.width && aTop < bTop + b.size.height && bTop < aTop + a.size.height;
+					if (overlaps) { shift.set(b.resource.id, (shift.get(b.resource.id) ?? 0) + aTop + a.size.height + GAP - bTop); }
+				}
+			}
+			for (const [id, dy] of shift) { if (dy > 0) { moves.set(id, dy); moved.add(id); } }
+		}
+		if (!moves.size) { break; }
+		const delta = new Map<string, number>();
+		for (const [id, dy] of moves) {
+			delta.set(id, (delta.get(id) ?? 0) + dy);
+			for (const child of visualDescendants(current, id)) { delta.set(child.id, (delta.get(child.id) ?? 0) + dy); }
+		}
+		current = fitResourceContainers({
+			...current,
+			resources: current.resources.map(resource => {
+				const dy = delta.get(resource.id);
+				if (!dy) { return resource; }
+				const at = { x: resource.positions.visual.x, y: resource.positions.visual.y + dy };
+				return { ...resource, positions: { visual: at, technical: { ...at } } };
+			}),
+		});
+	}
+	return current;
 }
 
 /** Connections projected from service graph edges use `source->target`; user drawing links never do. */
@@ -537,8 +622,15 @@ export function projectGraphSnapshotToArchitecture(
 		}
 	}
 
+	// Opened afresh (a new tab, a restart): the drawings, connectors and groups saved with the view state stand in
+	// for the previous canvas. Within a session the live canvas is always the more recent of the two.
+	const board = options.viewState?.board;
+	const resolveBoardId = board ? boardIdResolver(snapshot.nodes, options.viewState?.addresses) : undefined;
+	const carried: Pick<Architecture, 'items' | 'connections' | 'groups' | 'layerOrder' | 'dependencyStyles'> | undefined = options.previousArchitecture
+		?? (board && resolveBoardId ? boardArchitecture(board, resolveBoardId) : undefined);
+
 	const previousConnectionsById = new Map<string, DesignConnection>();
-	for (const connection of options.previousArchitecture?.connections ?? []) {
+	for (const connection of carried?.connections ?? []) {
 		previousConnectionsById.set(connection.id, connection);
 		if (isServiceEdgeId(connection.id)) {
 			const [fromOld, toOld] = connection.id.split('->');
@@ -587,9 +679,13 @@ export function projectGraphSnapshotToArchitecture(
 			resource.positions = { visual: { ...savedPos }, technical: { ...savedPos } };
 		}
 		const look = !previous && viewId !== undefined ? options.viewState?.appearance?.[viewId] : undefined;
-		return look ? withAppearance(resource, look) : resource;
+		const extras = !previous && viewId !== undefined && resolveBoardId ? board?.resources?.[viewId] : undefined;
+		const shown = look ? withAppearance(resource, look) : resource;
+		return extras ? withBoardExtras(shown, extras, resolveBoardId!) : shown;
 	});
 
+	// Visual containers the user's canvas (or its saved board) already decided; the rest may be refined below.
+	const decidedVisual = new Set(resources.filter(resource => resource.visualParentId !== undefined).map(resource => resource.id));
 	const byId = new Map(resources.map(resource => [resource.id, resource]));
 	const validResourceIds = new Set(byId.keys());
 	for (const resource of resources) {
@@ -628,7 +724,7 @@ export function projectGraphSnapshotToArchitecture(
 		}
 	}
 
-	const remappedItems = (options.previousArchitecture?.items ?? []).map(item => {
+	const remappedItems = (carried?.items ?? []).map(item => {
 		const clone = structuredClone(item);
 		if (clone.members.length > 0) {
 			clone.members = [...new Set(clone.members.map(member => oldIdToNewId.get(member) ?? member))];
@@ -712,7 +808,7 @@ export function projectGraphSnapshotToArchitecture(
 		}
 	}
 	const serviceEndpoints = new Set(connections.map(connection => endpointKey(connection.source, 'source') + '\u0000' + endpointKey(connection.target, 'target')));
-	for (const previous of options.previousArchitecture?.connections ?? []) {
+	for (const previous of carried?.connections ?? []) {
 		const remappedSource = remapDesignEndpoint(previous.source, oldIdToNewId);
 		const remappedTarget = remapDesignEndpoint(previous.target, oldIdToNewId);
 		if (isServiceEdgeId(previous.id) || !endpointExists(remappedSource, elementIds) || !endpointExists(remappedTarget, elementIds)) {
@@ -727,13 +823,13 @@ export function projectGraphSnapshotToArchitecture(
 			target: remappedTarget,
 		});
 	}
-	const groups = (options.previousArchitecture?.groups ?? [])
+	const groups = (carried?.groups ?? [])
 		.map(group => ({ ...group, members: [...new Set(group.members.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id)) }))
 		.filter(group => group.members.length > 1);
-	const layerOrder = options.previousArchitecture?.layerOrder
-		? [...new Set(options.previousArchitecture.layerOrder.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id))
+	const layerOrder = carried?.layerOrder
+		? [...new Set(carried.layerOrder.map(id => oldIdToNewId.get(id) ?? id))].filter(id => elementIds.has(id))
 		: undefined;
-	const dependencyStyles = remapDependencyStyles(options.previousArchitecture?.dependencyStyles, oldIdToNewId, validResourceIds);
+	const dependencyStyles = remapDependencyStyles(carried?.dependencyStyles, oldIdToNewId, validResourceIds);
 
 	const assembled: Architecture = {
 		...baseArch,
@@ -748,8 +844,28 @@ export function projectGraphSnapshotToArchitecture(
 	if (preservedIds.size === 0 && resources.length > 0) {
 		architecture = fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true, origin: { x: 60, y: 60 } }));
 	} else {
+		// Resources whose container nobody has decided yet (new since the last refresh, a template added to this
+		// architecture, or a canvas reopened from saved positions) go into the subnets and containers they attach
+		// to, as a first open does. Containers then grow to fit what they now hold.
+		// A resource whose container changes is laid out again inside it rather than left at its old spot.
+		const open = (resource: Resource) => !resource.canvasLocked && !decidedVisual.has(resource.id);
+		const suggestions = resources.some(open) ? suggestVisualContainers(assembled, layoutPairs(assembled), open) : new Map<string, string>();
+		if (suggestions.size) {
+			for (const resource of resources) {
+				const target = suggestions.get(resource.id);
+				if (target && target !== visualParentId(resource) && visualResourcePlacement(assembled, resource, target).ok) {
+					resource.visualParentId = target;
+					preservedIds.delete(resource.id);
+				}
+			}
+			forgetResourceIndex(resources);
+		}
+		const placedSome = suggestions.size > 0 || resources.some(resource => !preservedIds.has(resource.id));
 		layoutNewResources(resources, preservedIds);
 		architecture = fitResourceContainers(assembled);
+		if (placedSome) {
+			architecture = makeRoomForContainers(architecture);
+		}
 	}
 
 	return {
@@ -1052,7 +1168,7 @@ export function changedFilePayloads(
 /** Icon choices Terraform does not record (the Library icon, Replace icon, icon size), keyed by resource id. */
 function appearance(architecture: Architecture): Record<string, HostResourceAppearance> | undefined {
 	const out: Record<string, HostResourceAppearance> = {};
-	for (const resource of architecture.resources.slice(0, 512)) {
+	for (const resource of architecture.resources.slice(0, MAX_SAVED_RESOURCES)) {
 		const icon = resource.catalogue?.icon && !resource.catalogue.icon.endsWith('azure-resource-groups.svg') ? resource.catalogue.icon : undefined;
 		const entry: HostResourceAppearance = {
 			...(icon ? { icon } : {}),
@@ -1063,6 +1179,18 @@ function appearance(architecture: Architecture): Record<string, HostResourceAppe
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
 	return Object.keys(out).length ? out : undefined;
+}
+
+/** Re-applies a saved container size, display label, lock and canvas placement to a resource rebuilt from the graph. */
+function withBoardExtras(resource: Resource, extras: HostBoardResource, resolve: (id: string) => string | undefined): Resource {
+	const parent = extras.visualParentId === null ? null : extras.visualParentId ? resolve(extras.visualParentId) : undefined;
+	return {
+		...resource,
+		...(extras.containerSize ? { containerSize: { width: extras.containerSize.width, height: extras.containerSize.height } } : {}),
+		...(extras.label ? { label: extras.label } : {}),
+		...(extras.canvasLocked ? { canvasLocked: true } : {}),
+		...(parent !== undefined ? { visualParentId: parent } : {}),
+	};
 }
 
 /** Re-applies saved icon choices to a resource rebuilt from the Terraform graph. */
@@ -1090,7 +1218,7 @@ export function buildHostViewState(params: {
 }): HostViewState {
 	const visualPositions: Record<string, HostPoint> = {};
 	const technicalPositions: Record<string, HostPoint> = {};
-	for (const resource of params.architecture.resources.slice(0, 512)) {
+	for (const resource of params.architecture.resources.slice(0, MAX_SAVED_RESOURCES)) {
 		if (Number.isFinite(resource.positions.visual.x) && Number.isFinite(resource.positions.visual.y)) {
 			visualPositions[resource.id] = {
 				x: Math.round(resource.positions.visual.x),
@@ -1104,6 +1232,10 @@ export function buildHostViewState(params: {
 			};
 		}
 	}
+
+	// A board over the host's cap would be refused whole; leave it out and keep the last one that fitted.
+	const drawn = serialiseBoard(params.architecture);
+	const board = drawn && boardSize(drawn) <= MAX_BOARD_CHARS ? drawn : undefined;
 
 	const viewports: Partial<Record<'visual' | 'technical', HostViewport>> = {};
 	for (const key of ['visual', 'technical'] as const) {
@@ -1136,6 +1268,7 @@ export function buildHostViewState(params: {
 		...(params.graph ? { graph: params.graph } : {}),
 		...(appearance(params.architecture) ? { appearance: appearance(params.architecture) } : {}),
 		addresses: resourceAddresses(params.architecture),
+		...(board ? { board } : {}),
 	};
 }
 

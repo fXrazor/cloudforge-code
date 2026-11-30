@@ -9,6 +9,9 @@
 
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
+import { sanitizeBoardState, type CanvasBoardState } from './boardState.ts';
+
+export type { CanvasBoardState } from './boardState.ts';
 
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
@@ -481,6 +484,8 @@ export interface CanvasViewState {
 	readonly appearance?: Readonly<Record<string, CanvasResourceAppearance>>;
 	/** Resource id → Terraform address when the state was written, so the Studio can follow renumbered node ids. */
 	readonly addresses?: Readonly<Record<string, string>>;
+	/** Drawings, connectors, groups, layer order and container sizes, which Terraform does not record. */
+	readonly board?: CanvasBoardState;
 }
 
 export interface CanvasResourceAppearance {
@@ -1085,6 +1090,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 	const graph = sanitizeGraphViewState(value.graph);
 	const appearance = sanitizeResourceAppearance(value.appearance);
 	const addresses = sanitizeResourceAddresses(value.addresses);
+	const board = sanitizeBoardState(value.board);
 	const nodePositions: Partial<Record<CanvasViewMode, Readonly<Record<string, CanvasPoint>>>> = {};
 	if (isRecord(value.nodePositions)) {
 		const visualPos = sanitizeNodePositionMap(value.nodePositions.visual);
@@ -1213,6 +1219,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		...(graph ? { graph } : {}),
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
+		...(board ? { board } : {}),
 	};
 }
 
