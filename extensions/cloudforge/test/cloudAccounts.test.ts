@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	accountMatchesBinding, aliasProviderBlock, aliasVariables, bindingForAccount, buildCloudAccountsHtml, declaredAliases, parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck,
+	accountMatchesBinding, aliasProviderBlock, aliasVariables, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, CREDENTIAL_IGNORE_RULES, declaredAliases, describeCredentialCheck, describeCredentialFinding, parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseCredentialCheck, parseSignInCheck,
 	type CloudAccountsPageInput,
 } from '../src/sidePanel/model.ts';
 
@@ -98,4 +98,55 @@ test('the page shows the default and alias links masked, and explains what linki
 	const closed = buildCloudAccountsHtml({ ...input, projectOpen: false, connections: undefined, accounts: undefined }, 'n', 'c');
 	assert.match(closed, /Open a CloudForge project to link Azure accounts/);
 	assert.doesNotMatch(closed, /Accounts your sign-in can use/);
+});
+
+test('the credential check is parsed strictly and shown as where to look, never a value', () => {
+	const raw = {
+		workspaceId: 'w', architectureId: 'a', sourceRevision: 'a'.repeat(64), checkedFiles: 4, inGit: true, truncated: false,
+		counts: { high: 2, warning: 2, notice: 0 },
+		findings: [
+			{ code: 'PROVIDER_CREDENTIAL', severity: 'high', file: 'providers.tf', line: 3, subject: 'azurerm.client_secret' },
+			{ code: 'TFVARS_SECRET', severity: 'high', file: 'prod.tfvars', line: 1 },
+			{ code: 'LOCAL_STATE', severity: 'warning', file: 'terraform.tfstate', subject: 'terraform.tfstate' },
+			{ code: 'GIT_NOT_IGNORED', severity: 'warning', file: '.gitignore', subject: '<b>x</b>' },
+		],
+	};
+	const check = parseCredentialCheck(raw)!;
+	assert.equal(check.findings.length, 4);
+	assert.equal(describeCredentialCheck(check), '2 to fix · 2 to review');
+	assert.ok(canOpenFinding(check.findings[0]) && canOpenFinding(check.findings[1]));
+	assert.ok(!canOpenFinding(check.findings[2]) && !canOpenFinding(check.findings[3]));
+	assert.match(describeCredentialFinding(check.findings[0]).advice, /CLI sign-in/);
+	// Unknown codes, paths and values in place of a finding are refused whole.
+	assert.equal(parseCredentialCheck({ ...raw, findings: [{ code: 'SECRET_VALUE', severity: 'high', file: 'main.tf' }] }), undefined);
+	assert.equal(parseCredentialCheck({ ...raw, findings: [{ code: 'KEY_FILE', severity: 'high', file: '..' }] }), undefined);
+	assert.equal(parseCredentialCheck({ ...raw, findings: [{ code: 'KEY_FILE', severity: 'high', file: 'C:\\keys\\a.pem' }] }), undefined);
+	assert.equal(parseCredentialCheck({ ...raw, findings: [{ code: 'KEY_FILE', severity: 'urgent', file: 'a.pem' }] }), undefined);
+	assert.equal(parseCredentialCheck({ ...raw, counts: { high: -1, warning: 0, notice: 0 } }), undefined);
+	assert.equal(describeCredentialCheck({ ...check, findings: [], counts: { high: 0, warning: 0, notice: 0 } }), 'No problems found');
+	assert.match(CREDENTIAL_IGNORE_RULES, /^\*\.tfstate$/m);
+	assert.match(CREDENTIAL_IGNORE_RULES, /^\*\.tfvars$/m);
+
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'openFinding', index: '2' }), { type: 'openFinding', index: 2 });
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'checkCredentials' }), { type: 'checkCredentials' });
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'copyIgnoreRules' }), { type: 'copyIgnoreRules' });
+	assert.equal(parseCloudAccountsMessage({ type: 'openFinding', index: 200 }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'openFinding', index: -1 }), undefined);
+
+	const base: CloudAccountsPageInput = {
+		provider: 'azure', projectOpen: true, connections: [], usedProviders: [], target: '', checks: {}, checking: [],
+		logos: { azure: 'a', aws: 'b', awsDark: 'c', google: 'd' }, architectureName: 'Hub',
+	};
+	const html = buildCloudAccountsHtml({ ...base, credentials: check }, 'n', 'c');
+	assert.match(html, /Credential check · Hub/);
+	assert.match(html, /<code>providers\.tf:3<\/code>/);
+	assert.match(html, /data-message="openFinding" data-index="0"/);
+	assert.doesNotMatch(html, /data-message="openFinding" data-index="2"/);
+	assert.match(html, /Copy \.gitignore rules/);
+	assert.ok(!html.includes('<b>x</b>'));
+	assert.match(html, /href="#credentials"/);
+	assert.match(buildCloudAccountsHtml({ ...base, credentials: 'checking' }, 'n', 'c'), /Checking the project files/);
+	const clean = buildCloudAccountsHtml({ ...base, credentials: { ...check, findings: [], counts: { high: 0, warning: 0, notice: 0 } } }, 'n', 'c');
+	assert.match(clean, /No secrets, key files or unprotected state found in 4 files, and Git ignores state/);
+	assert.doesNotMatch(buildCloudAccountsHtml(base, 'n', 'c'), /id="credentials"/);
 });

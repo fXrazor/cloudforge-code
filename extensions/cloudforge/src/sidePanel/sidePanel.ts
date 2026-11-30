@@ -14,10 +14,10 @@ import {
 	type Disposable, type Event, type ExtensionContext, type TreeDataProvider, type WebviewPanel,
 } from 'vscode';
 import {
-	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck, describeState,
+	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck, describeState,
 	parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
 	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
-	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type SignInCheck, type StateSummary,
+	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type SignInCheck, type StateSummary,
 } from './model';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
@@ -283,6 +283,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		lists: {} as Partial<Record<CloudProvider, CloudAccountList | 'loading'>>,
 		declared: undefined as Record<CloudProvider, string[]> | undefined,
 		pending: { azure: [], aws: [], google: [] } as Record<CloudProvider, string[]>,
+		/** The open architecture's credential check, keyed so a result for another architecture is dropped. */
+		credentials: undefined as CredentialCheck | 'checking' | 'failed' | undefined,
+		credentialsFor: '',
 	};
 
 	const statusRoots = (): PanelNode[] => {
@@ -403,7 +406,18 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			tooltip: l10n.t('Linking tells CloudForge which subscription, profile or project this project deploys to, so a plan can run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. You do not need a link to design, save or validate Terraform.'),
 			command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts') },
 		});
-		return [purpose, ...data.connections.map(connection => {
+		const check = accounts.credentials;
+		const graph = host.getGraph();
+		const safety = graph && check && accounts.credentialsFor === `${graph.workspaceId}/${graph.architectureId}`
+			? [leaf('connections.credentials', l10n.t('Credential check'), {
+				description: check === 'checking' ? l10n.t('checking…') : check === 'failed' ? l10n.t('could not read the files') : describeCredentialCheck(check),
+				icon: check === 'checking' ? 'loading~spin' : check === 'failed' || check.counts.high || check.counts.warning ? 'shield' : 'verified',
+				color: check !== 'checking' && check !== 'failed' ? (check.counts.high ? 'problemsErrorIcon.foreground' : check.counts.warning ? 'problemsWarningIcon.foreground' : 'testing.iconPassed') : undefined,
+				tooltip: l10n.t('Looks for secrets typed into the Terraform and .tfvars files, key files in the project folder, secret variables not marked sensitive, local state and files Git would commit. Shows where, never the value.'),
+				command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: ['credentials'] },
+			})]
+			: [];
+		return [purpose, ...safety, ...data.connections.map(connection => {
 			const check = connection.linked ? data.signInChecks[connection.provider] : undefined;
 			const checking = data.checking.has(connection.provider);
 			const state = checking ? l10n.t('checking sign-in…') : check ? signInLabel(check.status) : !connection.linked && used.includes(connection.provider) ? l10n.t('used here') : '';
@@ -769,7 +783,61 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			checks,
 			checking: [...data.checking],
 			logos: { azure: uri('azure.svg'), aws: uri('aws.svg'), awsDark: uri('aws-dark.svg'), google: uri('google.svg') },
+			credentials: currentCredentials(),
+			architectureName: host.architectureName(),
 		}, randomBytes(16).toString('base64'), webview.cspSource);
+	};
+
+	const credentialKey = () => {
+		const graph = host.getGraph();
+		return graph ? `${graph.workspaceId}/${graph.architectureId}` : '';
+	};
+	const currentCredentials = () => accounts.credentialsFor && accounts.credentialsFor === credentialKey() ? accounts.credentials : undefined;
+
+	/** Runs the service's read-only credential check of the open architecture. */
+	let credentialRun = 0;
+	const loadCredentialCheck = async () => {
+		const graph = host.getGraph();
+		const key = credentialKey();
+		const run = ++credentialRun;
+		if (!graph) {
+			accounts.credentials = undefined;
+			accounts.credentialsFor = '';
+			connectionTree.redraw();
+			return;
+		}
+		if (accounts.credentialsFor !== key || accounts.credentials === 'failed') {
+			accounts.credentials = 'checking';
+			accounts.credentialsFor = key;
+			connectionTree.redraw();
+			renderAccounts();
+		}
+		const result = await host.callService<unknown>('checkCredentialSafety', { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
+		if (run !== credentialRun || credentialKey() !== key) {
+			return;
+		}
+		accounts.credentials = (result.ok ? parseCredentialCheck(result.value) : undefined) ?? 'failed';
+		accounts.credentialsFor = key;
+		connectionTree.redraw();
+		renderAccounts();
+	};
+	let credentialTimer: ReturnType<typeof setTimeout> | undefined;
+	const scheduleCredentialCheck = () => {
+		clearTimeout(credentialTimer);
+		credentialTimer = setTimeout(() => void loadCredentialCheck(), 400);
+	};
+
+	const openFinding = async (index: number) => {
+		const check = currentCredentials();
+		const graph = host.getGraph();
+		const finding = check && check !== 'checking' && check !== 'failed' ? check.findings[index] : undefined;
+		if (!graph || !finding || !canOpenFinding(finding)) {
+			return;
+		}
+		const result = await commands.executeCommand<unknown>('_cloudforge.openSourceLocation', graph.workspaceId, graph.architectureId, graph.sourceRevision, finding.file, finding.line);
+		if (typeof result === 'object' && result !== null && (result as { ok?: unknown }).ok === false) {
+			void window.showWarningMessage(l10n.t('CloudForge could not open {0}. Check again, then try once more.', finding.file));
+		}
 	};
 
 	/** The provider aliases (`azurerm.west`) the open architecture's provider blocks declare. */
@@ -813,8 +881,18 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		switch (message.type) {
 			case 'refresh':
 				accounts.lists = {};
-				await Promise.all([data.refresh(), loadDeclaredAliases()]);
+				await Promise.all([data.refresh(), loadDeclaredAliases(), loadCredentialCheck()]);
 				renderAccounts();
+				return;
+			case 'checkCredentials':
+				await loadCredentialCheck();
+				return;
+			case 'openFinding':
+				await openFinding(message.index);
+				return;
+			case 'copyIgnoreRules':
+				await env.clipboard.writeText(CREDENTIAL_IGNORE_RULES);
+				void window.showInformationMessage(l10n.t('Copied the recommended .gitignore rules. Paste them into the .gitignore at the root of your project or repository.'));
 				return;
 			case 'selectProvider':
 				accounts.provider = message.provider;
@@ -951,6 +1029,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		if (!data.connections) {
 			void data.refresh();
 		}
+		void loadCredentialCheck();
 	};
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -968,6 +1047,10 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		data.onDidChange(renderAccounts),
 		host.onDidChangeGraph(scheduleRefresh),
 		host.onDidChangeGraph(() => { if (accountsPanel) { void loadDeclaredAliases().then(renderAccounts); } }),
+		host.onDidChangeGraph(scheduleCredentialCheck),
+		// .tfvars, .gitignore and key files are not part of the graph; a save of one checks again.
+		workspace.onDidSaveTextDocument(document => { if (/\.(tfvars|tfvars\.json|gitignore|env)$|(^|[\\/])\.env(\.[^\\/]*)?$/i.test(document.uri.path)) { scheduleCredentialCheck(); } }),
+		{ dispose: () => clearTimeout(credentialTimer) },
 		host.onDidChangeProject(scheduleRefresh),
 		...(host.onDidChangeResourceIcons ? [host.onDidChangeResourceIcons(() => stateTree.redraw())] : []),
 		{ dispose: () => clearTimeout(timer) },
@@ -987,4 +1070,5 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		}),
 	);
 	scheduleRefresh();
+	scheduleCredentialCheck();
 }

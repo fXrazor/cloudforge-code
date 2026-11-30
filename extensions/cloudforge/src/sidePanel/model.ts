@@ -676,6 +676,144 @@ export const CLI_INSTALL_URLS: Readonly<Record<CloudProvider, string>> = {
 	google: 'https://cloud.google.com/sdk/docs/install',
 };
 
+// ---------------------------------------------------------------------------------------------
+// Credential safety check (Rust `checkCredentialSafety`, Stage 11G). Findings name a file, line
+// and an identifier; values never reach the extension.
+
+export const MAX_CREDENTIAL_FINDINGS = 200;
+
+export const CREDENTIAL_CODES = [
+	'PROVIDER_CREDENTIAL', 'PROVIDER_KEY_FILE', 'PROVIDER_CREDENTIAL_VARIABLE', 'SENSITIVE_LITERAL', 'SECRET_SHAPE', 'TFVARS_SECRET',
+	'VARIABLE_NOT_SENSITIVE', 'VARIABLE_SECRET_DEFAULT', 'KEY_FILE', 'ENV_FILE', 'LOCAL_STATE', 'GIT_NOT_IGNORED',
+] as const;
+export type CredentialCode = typeof CREDENTIAL_CODES[number];
+export type CredentialSeverity = 'high' | 'warning' | 'notice';
+
+export interface CredentialFinding {
+	readonly code: CredentialCode;
+	readonly severity: CredentialSeverity;
+	readonly file: string;
+	readonly line?: number;
+	readonly subject?: string;
+}
+
+export interface CredentialCheck {
+	readonly sourceRevision?: string;
+	readonly findings: readonly CredentialFinding[];
+	readonly counts: { readonly high: number; readonly warning: number; readonly notice: number };
+	readonly checkedFiles: number;
+	readonly inGit: boolean;
+	readonly truncated: boolean;
+}
+
+/** One folder-level name: no separators, no `..`, nothing a Windows path could turn into a drive. */
+const hasControl = (text: string) => [...text].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+const isFindingFile = (value: unknown): value is string =>
+	typeof value === 'string' && value.length > 0 && value.length <= 255 && !/[\\/:*?"<>|]/.test(value) && !hasControl(value) && value !== '.' && value !== '..';
+const isSubject = (value: unknown): value is string =>
+	typeof value === 'string' && value.length > 0 && value.length <= 160 && !hasControl(value);
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+export function parseCredentialCheck(value: unknown): CredentialCheck | undefined {
+	if (typeof value !== 'object' || value === null) {
+		return undefined;
+	}
+	const raw = value as Record<string, unknown>;
+	const counts = raw.counts as Record<string, unknown> | undefined;
+	if (!Array.isArray(raw.findings) || raw.findings.length > MAX_CREDENTIAL_FINDINGS || typeof counts !== 'object' || counts === null || !isCount(counts.high) || !isCount(counts.warning) || !isCount(counts.notice) || !isCount(raw.checkedFiles)) {
+		return undefined;
+	}
+	const findings: CredentialFinding[] = [];
+	for (const item of raw.findings as unknown[]) {
+		if (typeof item !== 'object' || item === null) {
+			return undefined;
+		}
+		const f = item as Record<string, unknown>;
+		if (!(CREDENTIAL_CODES as readonly unknown[]).includes(f.code) || (f.severity !== 'high' && f.severity !== 'warning' && f.severity !== 'notice') || !isFindingFile(f.file)
+			|| (f.line !== undefined && !(isCount(f.line) && f.line >= 1)) || (f.subject !== undefined && !isSubject(f.subject))) {
+			return undefined;
+		}
+		findings.push({ code: f.code as CredentialCode, severity: f.severity, file: f.file, ...(f.line !== undefined ? { line: f.line as number } : {}), ...(f.subject !== undefined ? { subject: f.subject as string } : {}) });
+	}
+	return {
+		...(typeof raw.sourceRevision === 'string' && /^[0-9a-f]{64}$/.test(raw.sourceRevision) ? { sourceRevision: raw.sourceRevision } : {}),
+		findings,
+		counts: { high: counts.high, warning: counts.warning, notice: counts.notice },
+		checkedFiles: raw.checkedFiles,
+		inGit: raw.inGit === true,
+		truncated: raw.truncated === true,
+	};
+}
+
+/** Findings the editor can open at their line: Terraform and variable files. */
+export function canOpenFinding(finding: CredentialFinding): boolean {
+	return /\.(tf|tf\.json|tfvars|tfvars\.json)$/i.test(finding.file) && finding.code !== 'GIT_NOT_IGNORED';
+}
+
+/** A title and what to do, in plain words. `subject` is text from the project, escaped by the caller. */
+export function describeCredentialFinding(finding: CredentialFinding): { readonly title: string; readonly advice: string } {
+	const subject = finding.subject ?? '';
+	switch (finding.code) {
+		case 'PROVIDER_CREDENTIAL':
+			return { title: `A credential is typed into the provider block (${subject})`, advice: 'Delete it and link an account on this page instead: CloudForge plans with your CLI sign-in. Then rotate the secret, because it has been saved in the file.' };
+		case 'PROVIDER_KEY_FILE':
+			return { title: `The provider reads a key file (${subject})`, advice: 'Use your CLI sign-in instead (for Google, Application Default Credentials). If a pipeline needs the key, keep the file outside the project folder.' };
+		case 'PROVIDER_CREDENTIAL_VARIABLE':
+			return { title: `The provider can take a credential from a variable (${subject})`, advice: 'Fine for pipelines. Leave the variable unset on this PC; CloudForge plans with your CLI sign-in.' };
+		case 'SENSITIVE_LITERAL':
+			return { title: 'A value that looks like a secret is typed into the file', advice: 'Pass it in as a variable with sensitive = true, or read it from Key Vault, Secrets Manager or Secret Manager. Rotate the value if the file was shared.' };
+		case 'SECRET_SHAPE':
+			return { title: `This looks like a ${subject || 'secret'}`, advice: 'Remove it from the file and rotate it. Pass it in as a sensitive variable or read it from a secret store.' };
+		case 'TFVARS_SECRET':
+			return { title: subject ? `A ${subject} is saved in a variables file` : 'A secret is saved in a variables file', advice: 'Keep this file out of Git and project bundles, or set the value as TF_VAR_<name> in your terminal when you plan.' };
+		case 'VARIABLE_NOT_SENSITIVE':
+			return { title: `Variable ${subject} looks secret but is not marked sensitive`, advice: 'Add sensitive = true so Terraform hides its value in plan output and logs.' };
+		case 'VARIABLE_SECRET_DEFAULT':
+			return { title: `Variable ${subject} has a secret default value`, advice: 'Remove the default and supply the value when you plan, so it is not saved in the file.' };
+		case 'KEY_FILE':
+			return { title: subject === 'key file' || !subject ? 'A key file is in the project folder' : `A ${subject} is in the project folder`, advice: 'Move it out of the project, and rotate the key if the project has been shared or pushed.' };
+		case 'ENV_FILE':
+			return { title: 'An environment file is in the project folder', advice: 'These often hold secrets. Keep it out of Git and project bundles.' };
+		case 'LOCAL_STATE':
+			return { title: `Local state: ${subject || finding.file}`, advice: 'Terraform state stores resource secrets in plain text. Use a remote backend with encryption and access control (azurerm, s3 or gcs) for shared work, and never commit state.' };
+		case 'GIT_NOT_IGNORED':
+			return { title: `Git would pick up ${subject}`, advice: finding.severity === 'notice' ? 'Add the state rules to .gitignore now, before the first apply writes state.' : 'Add it to .gitignore. Copy .gitignore rules gives you the recommended set.' };
+	}
+}
+
+/** The .gitignore rules HashiCorp recommends for Terraform, plus key and environment files. */
+export const CREDENTIAL_IGNORE_RULES = `# Terraform: local state, provider cache and variables that may hold secrets
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+# Keys and environment files
+*.pem
+*.pfx
+*.p12
+*.key
+.env
+.env.*
+`;
+
+/** A one-line summary for the side panel. */
+export function describeCredentialCheck(check: CredentialCheck): string {
+	const { high, warning } = check.counts;
+	if (!high && !warning) {
+		return check.counts.notice ? `No problems · ${check.counts.notice} note${check.counts.notice === 1 ? '' : 's'}` : 'No problems found';
+	}
+	return [high ? `${high} to fix` : '', warning ? `${warning} to review` : ''].filter(Boolean).join(' · ');
+}
+
 export type CloudAccountsMessage =
 	| { readonly type: 'refresh' }
 	| { readonly type: 'selectProvider'; readonly provider: CloudProvider }
@@ -691,7 +829,10 @@ export type CloudAccountsMessage =
 	| { readonly type: 'signIn'; readonly provider: CloudProvider; readonly command: SignInCommand }
 	| { readonly type: 'installCli'; readonly provider: CloudProvider }
 	| { readonly type: 'storeKey'; readonly provider: CloudProvider }
-	| { readonly type: 'deleteKey'; readonly provider: CloudProvider };
+	| { readonly type: 'deleteKey'; readonly provider: CloudProvider }
+	| { readonly type: 'checkCredentials' }
+	| { readonly type: 'openFinding'; readonly index: number }
+	| { readonly type: 'copyIgnoreRules' };
 
 const isProvider = (value: unknown): value is CloudProvider => value === 'azure' || value === 'aws' || value === 'google';
 const aliasOf = (value: unknown): string | undefined => value === undefined || value === null || value === '' ? '' : typeof value === 'string' && PROVIDER_ALIAS.test(value) ? value : undefined;
@@ -702,8 +843,12 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 		return undefined;
 	}
 	const message = value as Record<string, unknown>;
-	if (message.type === 'refresh') {
-		return { type: 'refresh' };
+	if (message.type === 'refresh' || message.type === 'checkCredentials' || message.type === 'copyIgnoreRules') {
+		return { type: message.type };
+	}
+	if (message.type === 'openFinding') {
+		const index = typeof message.index === 'string' ? Number(message.index) : message.index;
+		return typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < MAX_CREDENTIAL_FINDINGS ? { type: 'openFinding', index } : undefined;
 	}
 	if (!isProvider(message.provider)) {
 		return undefined;
@@ -766,6 +911,9 @@ export interface CloudAccountsPageInput {
 	readonly checking: readonly string[];
 	/** Logo URIs: `azure`, `aws`, `awsDark` (white wordmark), `google`. */
 	readonly logos: Readonly<Record<'azure' | 'aws' | 'awsDark' | 'google', string>>;
+	/** The open architecture's credential safety check; undefined when no architecture is open. */
+	readonly credentials?: CredentialCheck | 'checking' | 'failed';
+	readonly architectureName?: string;
 }
 
 const tail = (id: string) => '…' + id.slice(-4);
@@ -829,6 +977,15 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 		const state = linkedCount ? `${linkedCount} linked` : used ? 'Used here, not linked' : 'Not linked';
 		return `<button class="prov${cloud === provider ? ' is-active' : ''}" data-message="selectProvider" data-provider="${cloud}" aria-current="${cloud === provider ? 'page' : 'false'}">${logo(input, cloud, 'small')}<span><strong>${escapeHtml(providerLabel(cloud))}</strong><small class="${linkedCount ? 'ok' : used ? 'warn' : ''}">${escapeHtml(state)}</small></span></button>`;
 	}).join('');
+
+	const railCheck = (() => {
+		const check = input.credentials;
+		if (!input.projectOpen || check === undefined || check === 'checking' || check === 'failed') {
+			return '';
+		}
+		const bad = check.counts.high + check.counts.warning;
+		return `<a class="prov check-link" href="#credentials"><span class="shield ${check.counts.high ? 'bad' : bad ? 'warn' : 'ok'}" aria-hidden="true"></span><span><strong>Credential check</strong><small class="${check.counts.high || bad ? 'warn' : 'ok'}">${escapeHtml(describeCredentialCheck(check))}</small></span></a>`;
+	})();
 
 	const cliLine = connection
 		? connection.cliFound ? `Signs in with ${connection.signIn}` : `${connection.signIn} was not found in its standard install location`
@@ -918,6 +1075,32 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 		accounts = `<section class="card" id="accounts"><header><h2>Accounts your sign-in can use</h2><span class="muted">Link to <code>${escapeHtml(targetName)}</code></span></header>${body}</section>`;
 	}
 
+	const credentials = (() => {
+		const check = input.credentials;
+		if (!input.projectOpen || check === undefined) {
+			return '';
+		}
+		const title = `<h2>Credential check${input.architectureName ? ` · ${escapeHtml(input.architectureName)}` : ''}</h2>`;
+		if (check === 'checking') {
+			return `<section class="card" id="credentials"><header>${title}</header><p class="muted" aria-live="polite">Checking the project files…</p></section>`;
+		}
+		if (check === 'failed') {
+			return `<section class="card" id="credentials"><header>${title}${button('Check again', { message: 'checkCredentials' })}</header><p class="note warn">CloudForge could not read the project files to check them.</p></section>`;
+		}
+		const label = { high: 'Fix', warning: 'Review', notice: 'Note' } as const;
+		const rows = check.findings.map((finding, index) => {
+			const text = describeCredentialFinding(finding);
+			const where = `${finding.file}${finding.line ? `:${finding.line}` : ''}`;
+			const open = canOpenFinding(finding) ? button('Open', { message: 'openFinding', index }, { title: `Open ${where}` }) : '';
+			return `<li class="finding ${finding.severity}"><span class="sev ${finding.severity}">${label[finding.severity]}</span><div class="who"><strong>${escapeHtml(text.title)}</strong><div class="muted"><code>${escapeHtml(where)}</code></div><p class="note">${escapeHtml(text.advice)}</p></div><div class="actions">${open}</div></li>`;
+		}).join('');
+		const ignore = check.findings.some(finding => finding.code === 'GIT_NOT_IGNORED') ? button('Copy .gitignore rules', { message: 'copyIgnoreRules' }) : '';
+		const summary = check.findings.length
+			? `<p class="muted">${escapeHtml(describeCredentialCheck(check))}. CloudForge shows where, never the value.${check.truncated ? ' Showing the first 200.' : ''}</p>`
+			: `<p class="good-line">No secrets, key files or unprotected state found in ${check.checkedFiles} file${check.checkedFiles === 1 ? '' : 's'}${check.inGit ? ', and Git ignores state' : ''}.</p>`;
+		return `<section class="card" id="credentials"><header>${title}<div class="actions">${ignore}${button('Check again', { message: 'checkCredentials' })}</div></header>${summary}${rows ? `<ul class="findings">${rows}</ul>` : ''}</section>`;
+	})();
+
 	const signIn = (() => {
 		const rows: string[] = [];
 		if (provider === 'azure') {
@@ -942,6 +1125,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 <li>Before a plan, CloudForge checks that the CLI is signed in to exactly the linked account. If it is not, nothing runs.</li>
 <li>Provider aliases read their account from variables CloudForge sets only for the plan, so account IDs stay out of your Terraform files.</li>
 <li>A key you choose to store goes to Windows Credential Manager for your Windows user only, and is never shown again.</li>
+<li>The credential check reads your project files on this PC and reports where a secret, key file or unprotected state is, never its value.</li>
 </ul></details>`;
 
 	return `<!DOCTYPE html>
@@ -958,7 +1142,7 @@ body { font-family: "Mona Sans", var(--vscode-font-family), "Segoe UI", sans-ser
 .rail { border-right: 1px solid var(--vscode-panel-border); padding: 24px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--vscode-sideBar-background, transparent); }
 .rail h1 { font-size: 13px; line-height: 20px; font-weight: 600; margin: 0 10px 10px; color: var(--vscode-descriptionForeground); text-transform: none; }
 .prov { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; padding: 10px; border-radius: 8px; background: transparent; color: var(--vscode-foreground); border: 1px solid transparent; }
-.prov:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+.prov:hover:not(:disabled), a.prov:hover { background: var(--vscode-list-hoverBackground); }
 .prov.is-active { background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }
 .prov span { display: flex; flex-direction: column; min-width: 0; } .prov strong { font-size: 13px; font-weight: 600; } .prov small { font-size: 12px; color: var(--vscode-descriptionForeground); }
 .prov.is-active small { color: inherit; opacity: .85; } small.ok::before { content: "● "; color: var(--vscode-testing-iconPassed, #3fb950); } small.warn::before { content: "● "; color: var(--vscode-editorWarning-foreground, #d29922); }
@@ -987,21 +1171,31 @@ ul { list-style: none; margin: 0; padding: 0; }
 .note { font-size: 12px; margin: 6px 0 0; color: var(--vscode-descriptionForeground); } .note.warn { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 .card > .actions, .card > p + .actions { justify-content: flex-start; margin-top: 10px; }
+.findings > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--vscode-panel-border); }
+.findings > li:first-child { border-top: 0; }
+.sev { min-width: 58px; text-align: center; font-size: 11px; line-height: 16px; font-weight: 600; padding: 1px 7px; border-radius: 9px; border: 1px solid currentColor; margin-top: 2px; }
+.sev.high { color: var(--vscode-errorForeground, #f85149); } .sev.warning { color: var(--vscode-editorWarning-foreground, #d29922); } .sev.notice { color: var(--vscode-descriptionForeground); }
+.good-line { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
+.check-link { margin-top: 12px; border-top: 1px solid var(--vscode-panel-border); border-radius: 0 0 8px 8px; text-decoration: none; }
+.shield { width: 28px; height: 28px; flex: none; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid currentColor; }
+.shield::before { content: "✓"; font-weight: 700; } .shield.warn::before { content: "!"; } .shield.bad::before { content: "!"; }
+.shield.ok { color: var(--vscode-testing-iconPassed, #3fb950); } .shield.warn { color: var(--vscode-editorWarning-foreground, #d29922); } .shield.bad { color: var(--vscode-errorForeground, #f85149); }
 .how summary { cursor: pointer; list-style: revert; } .how ul { list-style: disc; padding-left: 18px; margin-top: 10px; } .how li { margin: 4px 0; }
 button { font: inherit; font-size: 12px; font-weight: 500; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid var(--vscode-button-border, transparent); border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
 button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); } button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
-@media (max-width: 720px) { .shell { grid-template-columns: 1fr; } .rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); padding: 12px; } .rail h1 { display: none; } .prov { width: auto; } main { padding: 20px 16px 32px; } .targets > li, .accounts > li, .signin > li { flex-direction: column; } .actions { justify-content: flex-start; } }
+@media (max-width: 720px) { .shell { grid-template-columns: 1fr; } .rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); padding: 12px; } .rail h1 { display: none; } .prov { width: auto; } main { padding: 20px 16px 32px; } .targets > li, .accounts > li, .signin > li { flex-direction: column; } .actions { justify-content: flex-start; } .findings > li { grid-template-columns: auto minmax(0, 1fr); } .findings .actions { grid-column: 2; } .check-link { margin-top: 0; border-top: 0; border-left: 1px solid var(--vscode-panel-border); border-radius: 8px; } }
 </style>
 </head>
 <body>
 <div class="shell">
-<nav class="rail" aria-label="Cloud providers"><h1>Cloud accounts</h1>${rail}</nav>
+<nav class="rail" aria-label="Cloud providers"><h1>Cloud accounts</h1>${rail}${railCheck}</nav>
 <main>
 <div class="head">${logo(input, provider, 'large')}<div><h1>${escapeHtml(label)}</h1><div class="muted">${escapeHtml(cliLine)}</div></div>${button('Refresh', { message: 'refresh' })}</div>
 <p class="purpose">${escapeHtml(PURPOSE[provider])}</p>
 ${project}
+${credentials}
 ${accounts}
 ${signIn}
 ${keys}

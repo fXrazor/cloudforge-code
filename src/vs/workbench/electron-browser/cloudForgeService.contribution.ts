@@ -32,7 +32,7 @@ type CloudForgeServiceMethod =
 	| 'startValidationRun' | 'pollValidationRun' | 'cancelValidationRun'
 	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'readResourceValues'
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
-	| 'summarizeState' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
+	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility';
@@ -292,7 +292,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'startValidationRun' && method !== 'pollValidationRun' && method !== 'cancelValidationRun' &&
 		method !== 'previewDraftSave' && method !== 'applyDraftSave' && method !== 'previewFocusedSave' && method !== 'applyFocusedSave' &&
 		method !== 'previewFocusedSaveBatch' && method !== 'applyFocusedSaveBatch' && method !== 'previewBlockMoves' &&
-		method !== 'summarizeState' && method !== 'listCloudConnections' && method !== 'setCloudConnection' && method !== 'storeCloudKey' && method !== 'removeCloudConnection' && method !== 'checkCloudSignIn' && method !== 'listCloudAccounts' &&
+		method !== 'summarizeState' && method !== 'checkCredentialSafety' && method !== 'listCloudConnections' && method !== 'setCloudConnection' && method !== 'storeCloudKey' && method !== 'removeCloudConnection' && method !== 'checkCloudSignIn' && method !== 'listCloudAccounts' &&
 		method !== 'inspectDependencies' && method !== 'readResourceValues' &&
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
@@ -323,6 +323,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'inspectDependencies':
 		case 'readResourceValues':
 		case 'summarizeState':
+		case 'checkCredentialSafety':
 		case 'readModule':
 		case 'auditExportReadiness':
 		case 'exportPortableBundle':
@@ -489,7 +490,7 @@ CommandsRegistry.registerCommand('_cloudforge.openSource', async (accessor, work
  * be current, so a stale diagnostic never opens a line in changed source.
  */
 CommandsRegistry.registerCommand('_cloudforge.openSourceLocation', async (accessor, workspaceId: unknown, architectureId: unknown, sourceRevision: unknown, fileName: unknown, line: unknown, column: unknown): Promise<CloudForgeCallResult> => {
-	if (!isSourceSegment(fileName) || !/\.tf(\.json)?$/i.test(fileName) || (line !== undefined && (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1)) || (column !== undefined && (typeof column !== 'number' || !Number.isSafeInteger(column) || column < 1))) {
+	if (!isSourceSegment(fileName) || !/\.(tf|tfvars)(\.json)?$/i.test(fileName) || (line !== undefined && (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1)) || (column !== undefined && (typeof column !== 'number' || !Number.isSafeInteger(column) || column < 1))) {
 		return failure('SCOPE_DENIED', 'The requested source is not active in this window.');
 	}
 	const editorService = accessor.get(IEditorService);
