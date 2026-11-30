@@ -2,7 +2,7 @@
 
 ## Large-diagram performance — Claude, 30 November 2026
 
-Dale asked for better CPU and memory use on large diagrams. Branch `claude/project-thread-cqq4xd` in both repos, based on the open Studio PRs (vscode `claude/project-thread-7z870h` / PR #15, CloudForge #4), so merge those first or together.
+Dale asked for better CPU and memory use on large diagrams. Branch `claude/project-thread-cqq4xd` in both repos (vscode #16, CloudForge #5), up to date with main after #15 and #4 merged.
 
 **Studio (desktop repo, `extensions/cloudforge/studio`).** Hierarchy lookups rebuilt an id map per call, and the Design canvas node projection scanned the model per node, so large diagrams went cubic.
 - `src/resourceHierarchy.ts` caches an index per `resources` array (by id, visual children, ancestor chains, inverted descendants). Every edit makes a new array, so the cache never goes stale. Builders that mutate a fresh array in place must call `forgetResourceIndex(resources)` afterwards, as `serviceAdapter.projectGraphSnapshotToArchitecture` now does.
