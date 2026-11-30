@@ -611,7 +611,7 @@
 				return '<div class="panel"><div class="tbl"><table><thead><tr><th>Address</th><th>Kind</th><th>File</th></tr></thead><tbody>' + dg.nodes.map(n => '<tr><td class="mono">' + esc(n.id) + '</td><td><span class="ty">' + (n.icon && S.assets ? '<img src="' + esc(iconUrl(n.icon)) + '" alt="">' : '') + esc(n.label) + '</span></td><td class="mono">' + esc(n.file + ':' + n.line) + '</td></tr>').join('') + '</tbody></table></div></div>';
 			case 'parameters':
 				return d.fields.length
-					? '<div class="panel"><div class="tbl"><table><thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead><tbody>' + d.fields.map(f => '<tr><td class="mono">' + esc(f.name) + '</td><td class="mono">' + esc(f.kind) + '</td><td class="mono">' + esc(f.skip === 'sensitive' ? '(sensitive)' : f.defaultText || (f.required ? '(required)' : '')) + '</td><td>' + esc(f.description || '') + (f.skip === 'cloudAccount' ? ' <span class="note">Not asked for: cloud account ids belong to Cloud Connections.</span>' : f.skip === 'complex' ? ' <span class="note">Set this in terraform.tfvars after creating.</span>' : '') + '</td></tr>').join('') + '</tbody></table></div><p class="note">Passwords, keys and tokens are always sensitive variables. A template never carries their values, and CloudForge never writes them.</p></div>'
+					? '<div class="panel"><div class="tbl"><table><thead><tr><th>Name</th><th>Needed</th><th>Default</th><th>What it is for and where to find it</th></tr></thead><tbody>' + d.fields.map(f => '<tr><td class="mono">' + esc(f.name) + '<br><span class="note">' + esc(f.kind) + '</span></td><td>' + fieldBadge(f) + '</td><td class="mono">' + esc(f.skip === 'sensitive' ? '(sensitive)' : f.defaultText) + '</td><td>' + esc(f.description || '') + (needsValue(f) || (f.skip && f.whyRequired) ? '<br><span class="why"><strong>Why required:</strong> ' + esc(f.whyRequired || '') + '</span>' : '') + (f.help ? '<br><span class="note">' + esc(f.help) + '</span>' : '') + (f.skip === 'cloudAccount' ? ' <span class="note">Not asked for: set it in terraform.tfvars before you plan.</span>' : f.skip === 'complex' ? ' <span class="note">Set this in terraform.tfvars after creating.</span>' : '') + '</td></tr>').join('') + '</tbody></table></div><p class="note">Passwords, keys and tokens are always sensitive variables. A template never carries their values, and CloudForge never writes them.</p></div>'
 					: '<div class="panel"><p>This template has no parameters. Its values are written into the Terraform, so edit them on the canvas after you create it.</p></div>';
 			case 'terraform': {
 				const files = det.terraformFiles;
@@ -718,28 +718,68 @@
 		return '';
 	}
 	const STEPS = ['Name', 'Providers', 'Parameters', 'Review'];
+	// Required means the user must type something: no default and not handled elsewhere.
+	const needsValue = f => !f.skip && f.required && !f.defaultText;
+	function fieldGuideHtml(f, id) {
+		const parts = [];
+		if (f.help) { parts.push('<p>' + esc(f.help) + '</p>'); }
+		if (f.example) { parts.push('<p class="ex">Example: <code class="mono">' + esc(f.example) + '</code></p>'); }
+		return parts.length ? '<details class="find" id="' + esc(id) + '-find"><summary>Where do I find this?</summary>' + parts.join('') + '</details>' : '';
+	}
+	function requirementHtml(f, id) {
+		if (f.skip) { return ''; }
+		if (needsValue(f)) {
+			return '<span class="why" id="' + esc(id) + '-why"><strong>Why required:</strong> ' + esc(f.whyRequired || 'The template has no default for this value, because it is specific to you or your account.') + '</span>';
+		}
+		const text = !f.defaultText ? 'Optional. Leave it empty to skip this.'
+			: f.kind === 'bool' ? 'Optional. Starts ' + (f.defaultText === 'true' ? 'On' : 'Off') + '; change it only if you need to.'
+			: 'Optional. Leave it as it is to use the default.';
+		return '<span class="opt-note" id="' + esc(id) + '-why">' + esc(text) + '</span>';
+	}
+	function fieldBadge(f) {
+		if (f.skip === 'cloudAccount') { return '<span class="badge acct">Set before plan</span>'; }
+		if (f.skip === 'sensitive') { return '<span class="badge acct">Set in terminal</span>'; }
+		if (f.skip) { return '<span class="badge opt">Set after creating</span>'; }
+		return needsValue(f) ? '<span class="badge req">Required</span>' : '<span class="badge opt">Optional</span>';
+	}
 	function fieldHtml(f, W) {
 		const value = W.values[f.name] ?? f.defaultText;
 		const problem = W.errors[f.name];
 		const id = 'p-' + f.name;
-		const ty = '<span class="ty mono"> ' + esc(f.kind) + (f.required && !f.defaultText ? ' · required' : '') + '</span>';
+		const ty = '<span class="ty mono">' + esc(f.kind) + '</span>';
+		const purpose = f.description ? '<span class="help" id="' + esc(id) + '-help">' + esc(f.description) + '</span>' : '';
 		if (f.skip) {
-			const why = f.skip === 'cloudAccount' ? 'Not asked for here. Cloud account ids belong to Cloud Connections; set it yourself before you plan.' : f.skip === 'sensitive' ? 'Sensitive. Set it in your terminal (TF_VAR_' + f.name + '); CloudForge never writes it.' : 'A complex value. Set it in terraform.tfvars after creating.';
-			return '<div class="field skipped"><span class="label">' + esc(f.title) + ty + '</span><span class="help">' + esc(why) + '</span></div>';
+			const why = f.skip === 'cloudAccount' ? 'Not asked for here. Cloud account IDs are never stored in a template: set ' + f.name + ' in terraform.tfvars, or as TF_VAR_' + f.name + ', before you plan.' : f.skip === 'sensitive' ? 'Sensitive. Set it in your terminal as TF_VAR_' + f.name + ' before you plan; CloudForge never writes it to a file.' : 'A complex value. Set it in terraform.tfvars after creating.';
+			return '<div class="field skipped"><span class="label">' + esc(f.title) + ' ' + fieldBadge(f) + ty + '</span>' + purpose +
+				(f.whyRequired ? '<span class="why"><strong>Why it is needed:</strong> ' + esc(f.whyRequired) + '</span>' : '') +
+				'<span class="opt-note">' + esc(why) + '</span>' + fieldGuideHtml(f, id) + '</div>';
 		}
+		const described = [f.description ? id + '-help' : '', id + '-why', problem ? id + '-err' : ''].filter(Boolean).join(' ');
+		const aria = ' aria-describedby="' + esc(described) + '"' + (needsValue(f) ? ' aria-required="true"' : '') + (problem ? ' aria-invalid="true"' : '');
 		let input;
 		if (f.kind === 'bool') {
-			input = '<select class="input" id="' + esc(id) + '" data-param="' + esc(f.name) + '"><option value="true"' + (value === 'true' ? ' selected' : '') + '>On</option><option value="false"' + (value !== 'true' ? ' selected' : '') + '>Off</option></select>';
+			input = '<select class="input" id="' + esc(id) + '" data-param="' + esc(f.name) + '"' + aria + '><option value="true"' + (value === 'true' ? ' selected' : '') + '>On</option><option value="false"' + (value !== 'true' ? ' selected' : '') + '>Off</option></select>';
 		} else if (f.options) {
-			input = '<select class="input" id="' + esc(id) + '" data-param="' + esc(f.name) + '">' + f.options.map(o => '<option' + (o === value ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+			input = '<select class="input" id="' + esc(id) + '" data-param="' + esc(f.name) + '"' + aria + '>' + f.options.map(o => '<option' + (o === value ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
 		} else if (f.kind === 'map') {
-			input = '<textarea class="input mono" id="' + esc(id) + '" data-param="' + esc(f.name) + '" rows="3" placeholder="key=value, one per line"' + (problem ? ' aria-invalid="true"' : '') + '>' + esc(value) + '</textarea>';
+			input = '<textarea class="input mono" id="' + esc(id) + '" data-param="' + esc(f.name) + '" rows="3" placeholder="' + esc(f.example ? 'e.g. ' + f.example : 'key=value, one per line') + '"' + aria + '>' + esc(value) + '</textarea>';
 		} else {
-			input = '<input class="input mono" id="' + esc(id) + '" data-param="' + esc(f.name) + '" value="' + esc(value) + '"' + (f.kind === 'number' ? ' inputmode="decimal"' : '') + (f.required && !f.defaultText ? ' placeholder="Required"' : f.kind === 'list' ? ' placeholder="Comma separated"' : '') + (problem ? ' aria-invalid="true" aria-describedby="' + esc(id) + '-err"' : '') + '>';
+			const placeholder = f.example ? 'e.g. ' + f.example : needsValue(f) ? 'Required' : f.kind === 'list' ? 'Comma separated' : '';
+			input = '<input class="input mono" id="' + esc(id) + '" data-param="' + esc(f.name) + '" value="' + esc(value) + '"' + (f.kind === 'number' ? ' inputmode="decimal"' : '') + (placeholder ? ' placeholder="' + esc(placeholder) + '"' : '') + aria + '>';
 		}
-		return '<div class="field"><label for="' + esc(id) + '">' + esc(f.title) + ty + '</label>' + input +
-			(f.description ? '<span class="help">' + esc(f.description) + '</span>' : '') +
-			(problem ? '<span class="problem" id="' + esc(id) + '-err">' + ICON.err + esc(problem) + '</span>' : '') + '</div>';
+		return '<div class="field' + (needsValue(f) ? ' required' : '') + '"><label for="' + esc(id) + '">' + esc(f.title) + ' ' + fieldBadge(f) + ty + '</label>' + input + purpose +
+			requirementHtml(f, id) +
+			(problem ? '<span class="problem" id="' + esc(id) + '-err">' + ICON.err + esc(problem) + '</span>' : '') + fieldGuideHtml(f, id) + '</div>';
+	}
+	function parameterSummaryHtml(fields) {
+		const asked = fields.filter(f => !f.skip);
+		const need = asked.filter(needsValue).length;
+		const later = fields.length - asked.length;
+		const text = (need ? plural(need, 'value is', 'values are') + ' required: the template cannot guess them, and each one says why. ' : 'Nothing is required. ') +
+			(asked.length - need ? plural(asked.length - need, 'field is', 'fields are') + ' optional and already set to a default that works. ' : '') +
+			(later ? plural(later, 'value is', 'values are') + ' set outside the wizard, as shown below. ' : '') +
+			'Open "Where do I find this?" under any field for steps.';
+		return '<div class="banner info param-summary"><span class="ic">' + ICON.info + '</span><p>' + esc(text) + '</p></div>';
 	}
 	function wizardHtml() {
 		const W = S.wizard, t = byKey(W.key), d = S.details[W.key];
@@ -763,7 +803,7 @@
 				body = '<p>This template has no parameters. Its values are written into the Terraform; edit them on the canvas after you create it.</p>';
 			} else {
 				let group;
-				body = d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, W); }).join('') +
+				body = parameterSummaryHtml(d.fields) + d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, W); }).join('') +
 					'<p class="note">Values go into terraform.tfvars in the new folder. Sensitive values are never written there.</p>';
 			}
 		} else {
