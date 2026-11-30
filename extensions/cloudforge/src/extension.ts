@@ -1667,6 +1667,9 @@ export function activate(context: ExtensionContext): void {
 				case 'openTemplateLibrary':
 					await commands.executeCommand('cloudforge.openTemplateLibrary');
 					return;
+				case 'saveAsTemplate':
+					await commands.executeCommand('cloudforge.templates.saveArchitecture');
+					return;
 			}
 		},
 		onToggleFocusMode: setCanvasFocusMode,

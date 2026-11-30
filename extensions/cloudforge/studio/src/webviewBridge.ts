@@ -454,7 +454,7 @@ export interface HostStartContext {
 	readonly moreArchitectures: number;
 }
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate';
 
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }
