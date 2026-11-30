@@ -366,7 +366,7 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 	// Visual parent of each resource, as Design mode draws it (same provider, a container).
 	const parentOf = new Map<string, string | undefined>(resources.map(resource => [resource.id, visualAncestors(current, resource)[0]?.id]));
 	const children = new Map<string | undefined, Resource[]>();
-	for (const resource of resources) { const parent = parentOf.get(resource.id); children.set(parent, [...(children.get(parent) ?? []), resource]); }
+	for (const resource of resources) { const parent = parentOf.get(resource.id); const list = children.get(parent); if (list) { list.push(resource); } else { children.set(parent, [resource]); } }
 	const pinned = (resource: Resource): boolean => !!resource.canvasLocked || (children.get(resource.id) ?? []).some(pinned);
 	// The child of `container` (or a top-level resource) that holds `id`.
 	const holder = (id: string, container: string | undefined): string | undefined => {
@@ -401,14 +401,20 @@ export function arrangeArchitecture(architecture: Architecture, options: Arrange
 		const result: Laid = { box, anchors, children: placed };
 		laid.set(resource.id, result); return result;
 	};
+	// A pair links two different children of exactly one container: the lowest container holding both
+	// (above it both sit in the same child). Grouping once replaces a scan of every pair per container.
+	type Link = { from: string; fromAnchor: string; to: string; toAnchor: string };
+	const linksIn = new Map<string | undefined, Link[]>();
+	const strictAncestors = (id: string): string[] => { const out: string[] = []; const seen = new Set([id]); let at = parentOf.get(id); while (at && !seen.has(at)) { seen.add(at); out.push(at); at = parentOf.get(at); } return out; };
+	for (const [before, after] of pairs) {
+		const upper = new Set(strictAncestors(after));
+		const container = strictAncestors(before).find(id => upper.has(id));
+		const from = holder(before, container); const to = holder(after, container);
+		if (from && to && from !== to) { const list = linksIn.get(container); if (list) { list.push({ from, fromAnchor: before, to, toAnchor: after }); } else { linksIn.set(container, [{ from, fromAnchor: before, to, toAnchor: after }]); } }
+	}
 	const arrangeGroup = (members: readonly Resource[], container: string | undefined) => {
 		const items = members.map(member => { const result = layout(member); return { id: member.id, box: result.box, key: categoryKey(member), anchors: result.anchors }; });
-		const links: { from: string; fromAnchor: string; to: string; toAnchor: string }[] = [];
-		for (const [before, after] of pairs) {
-			const from = holder(before, container); const to = holder(after, container);
-			if (from && to && from !== to) { links.push({ from, fromAnchor: before, to, toAnchor: after }); }
-		}
-		return arrangeItems(items, links);
+		return arrangeItems(items, linksIn.get(container) ?? []);
 	};
 	const roots = (children.get(undefined) ?? []).filter(resource => !pinned(resource));
 	const group = arrangeGroup(roots, undefined);

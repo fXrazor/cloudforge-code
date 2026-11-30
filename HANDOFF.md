@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Diagram limit raised to 2,000 resources — Claude, 30 November 2026
+
+Dale approved raising the limit after the large-diagram work. The service now returns up to 2,000 declarations and 10,000 links (CloudForge PR). Desktop caps that would still have cut a large diagram short were raised to 2,048:
+- `src/canvas/protocol.ts`: `MAX_NODE_POSITIONS` (also used for graph pins, expanded/collapsed and saved addresses) and `MAX_APPEARANCE_ENTRIES`. **Bug fixed:** at 512, positions and icon appearance past the 512th resource were dropped on save.
+- Studio `resourceIdentity.resourceAddresses`, `graphPresentation` pins/expanded/collapsed, and `resourceValues` `MAX_RESOURCES` (1,024 → 2,048, matching the service's `readResourceValues`).
+
+Opening and refreshing a large project in the Studio was still quadratic. A 2,000-node snapshot took 1,051 ms to open and 334 ms to refresh; it now takes 170 ms and 60 ms:
+- `forgetResourceIndex` keeps the id map and only re-derives links.
+- `visualChildren` is stored as ids.
+- `fitResourceContainers` updates one working copy in place.
+- `autoLayout` groups pair links by their lowest common container once, instead of scanning every pair per container.
+
+Studio 306/306 tests and extension 200/200 tests pass, and `tsc` is clean.
+
 ## Large-diagram performance — Claude, 30 November 2026
 
 Dale asked for better CPU and memory use on large diagrams. Branch `claude/project-thread-cqq4xd` in both repos (vscode #16, CloudForge #5), up to date with main after #15 and #4 merged.

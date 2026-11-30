@@ -92,8 +92,8 @@ const allowed = {
 export function serialiseGraphPresentation(state: GraphPresentation): Omit<GraphPresentation, 'focus' | 'spotlight'> {
 	const { focus: _focus, spotlight: _spotlight, ...rest } = state;
 	const pins: Record<string, Position> = {};
-	for (const [id, point] of Object.entries(state.pins).slice(0, 512)) { if (Number.isFinite(point.x) && Number.isFinite(point.y)) { pins[id] = { x: Math.round(point.x), y: Math.round(point.y) }; } }
-	return { ...rest, pins, expanded: state.expanded.slice(0, 512), collapsed: state.collapsed.slice(0, 512) };
+	for (const [id, point] of Object.entries(state.pins).slice(0, 2048)) { if (Number.isFinite(point.x) && Number.isFinite(point.y)) { pins[id] = { x: Math.round(point.x), y: Math.round(point.y) }; } }
+	return { ...rest, pins, expanded: state.expanded.slice(0, 2048), collapsed: state.collapsed.slice(0, 2048) };
 }
 /** Reads a stored presentation, ignoring unknown values (for example from an older Studio). */
 export function parseGraphPresentation(value: unknown): Partial<GraphPresentation> | undefined {
