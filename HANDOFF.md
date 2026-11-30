@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Repository cutover — 30 November 2026
+
+Current checkouts are Z:\CloudForge-Code ([desktop](https://github.com/fXrazor/cloudforge-code)) and Z:\CloudForge-Backend ([Rust service](https://github.com/fXrazor/cloudforge-backend)). The Tauri application was retired to a separate local archive. CloudForge continues to package the commit-pinned service under the packaged app root. Tests locate the canonical fixtures in the adjacent CloudForge-Backend checkout. Set CLOUDFORGE_REPO when building or testing from worktrees in separate locations.
+
+Integration owner: Codex. Desktop branch codex/backend-repository-routing, managed worktree desktop-backend-cutover, based on 907c8ac1376. This change updates contributor routing, product/support links, and the project-model fixture lookup. The project-model and service-artifact suites passed 83 tests with the isolated backend. The service launcher had already completed protocol 1 and an offline region lookup against an isolated Tauri-free build. Verify default sibling discovery, Git remotes, and the commit-stamped artifact after the directory cutover.
+
 ## Template Library leftovers: My Library, add-to values, CIDR moves, Problems panel — Claude, 30 November 2026
 
 Dale asked for open work nobody else had. Branch **claude/project-thread-7ls60b** in fXrazor/vscode and fXrazor/CloudForge (merge the two PRs together: the desktop calls two new service methods).
@@ -855,7 +861,7 @@ The upstream baseline executable is the portable Code OSS build. The [foundation
 
 ## Repository routing
 
-The user-facing deliverable is **one installable CloudForge app**: this Code OSS desktop packaged with the Rust service built from `Z:\CloudForge`. These are source boundaries, not two installed apps. Put shipped desktop UI, extension, product configuration, and installer work in this repository; put Rust service and core behavior in `Z:\CloudForge`. The React/Vite UI in the Tauri fallback does not get compiled into Code OSS. Preserve its existing changes, and explicitly implement in this repository any behavior that should appear in the shipped desktop. Follow the [foundation plan](Z:/CloudForge/docs/superpowers/plans/2026-11-16-code-oss-desktop.md): the handshake-only proof passed, and the separately approved workspace/graph slice is the only next implementation scope. Broader product work remains gated.
+CloudForge ships one installable Code OSS desktop with a bundled standalone Rust service. Put desktop UI, extension, product configuration, and installer work in this repository. Put Rust service and core work in Z:\CloudForge-Backend. The dated proof records below describe the historical approval scope.
 
 ## Approved handshake-only proof
 

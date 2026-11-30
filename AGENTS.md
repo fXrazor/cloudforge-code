@@ -6,9 +6,9 @@ For detailed project overview, architecture, coding guidelines, and validation s
 
 ## CloudForge product
 
-This fork owns the Windows Code OSS desktop, its built-in TypeScript extension, product identity, and installer. [fXrazor/CloudForge](https://github.com/fXrazor/CloudForge) owns the Rust service, workspace authorization, guarded filesystem and process operations, and the Tauri application. The Windows installer will include the matching Rust executable, and Code OSS will supervise it as a local child process.
+This repository owns the Windows Code OSS desktop, its built-in TypeScript extension, product identity, and installer. [CloudForge Backend](https://github.com/fXrazor/cloudforge-backend) owns the Rust service, workspace authorization, and guarded filesystem and process operations. The installer bundles the matching Rust executable as a child process supervised by Code OSS.
 
-Start with [HANDOFF.md](HANDOFF.md). In the adjacent `CloudForge` checkout, read the [foundation plan](Z:/CloudForge/docs/superpowers/plans/2026-11-16-code-oss-desktop.md), the [approved design](Z:/CloudForge/docs/superpowers/specs/2026-11-16-code-oss-cloudforge-ide-design.md), and the [canonical service protocol draft](Z:/CloudForge/docs/protocol/cloudforge-service-v1.md). The protocol stays in the Rust repository. A product build records the exact service commit, protocol version, architecture, and executable SHA-256 it packages.
+Start with [HANDOFF.md](HANDOFF.md) and the adjacent CloudForge Backend checkout at Z:\CloudForge-Backend. Read the [backend handoff](Z:/CloudForge-Backend/HANDOFF.md) and the [canonical service protocol](Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md). A product build records the exact service commit, protocol version, architecture, and executable SHA-256 it packages.
 
 Use the Node and pnpm versions pinned in this checkout. Install dependencies with `corepack pnpm install --frozen-lockfile`. Follow the upstream Copilot instructions for coding, layering, and targeted verification. Keep the two build toolchains independent. Use isolated worktrees for implementation and record the repository, branch, revision, file ownership, and checks in the handoff.
 
@@ -18,9 +18,9 @@ Prefer supported Workbench extension contributions for the UI. Keep workspace gr
 
 - The shipped CloudForge product is one installable Code OSS desktop packaged with its Rust service. The repositories are separate source boundaries, not separate installed apps.
 - New desktop UI, product UX, Workbench contributions, Code OSS product configuration, and installer work belong in this repository.
-- Rust service/core changes belong in the adjacent `Z:\CloudForge` repository; do not duplicate Rust authorization, filesystem, or process logic here.
-- The React/Vite UI under `Z:\CloudForge\src` is the legacy Tauri fallback, not the new product shell. Changes to that UI do not appear in this Code OSS build; if an existing behavior is wanted in the shipped app, assign its implementation here explicitly.
-- Follow the exact approval gate in `HANDOFF.md` and the CloudForge plan. The handshake-only installer proof is recorded as approved; this does not authorize workspace/graph operations or the full desktop product. Do not expand beyond that proof or treat the wider protocol draft as approved.
+- Rust service and core changes belong in the adjacent CloudForge Backend repository at Z:\CloudForge-Backend.
+- The retired Tauri app is available for reference in Z:\CloudForge-Tauri-Legacy. Shipped desktop behavior belongs in this Code OSS repository.
+- Follow the current approval scope in the handoffs and canonical protocol.
 - Cross-repository work requires one named integration owner. Keep desktop and Rust implementation in separate worktrees and coordinate only through the canonical protocol and recorded revision/manifest.
 
 ## Product source map and verification

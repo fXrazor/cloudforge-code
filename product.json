@@ -31,7 +31,7 @@
 	"linuxDesktopName": "cloudforge",
 	"linuxIconName": "cloudforge",
 	"licenseFileName": "LICENSE.txt",
-	"reportIssueUrl": "https://github.com/fXrazor/vscode/issues/new",
+	"reportIssueUrl": "https://github.com/fXrazor/cloudforge-code/issues/new",
 	"nodejsArtifactFeed": "",
 	"electronArtifactFeed": "",
 	"urlProtocol": "cloudforge",

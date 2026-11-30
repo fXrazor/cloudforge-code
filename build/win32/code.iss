@@ -10,8 +10,8 @@ AppName={#NameLong}
 AppVerName={#NameVersion}
 #if ApplicationName == "cloudforge" || ApplicationName == "cloudforge-proof"
 AppPublisher=CloudForge
-AppPublisherURL=https://github.com/fXrazor/CloudForge
-AppSupportURL=https://github.com/fXrazor/vscode/issues
+AppPublisherURL=https://github.com/fXrazor/cloudforge-code
+AppSupportURL=https://github.com/fXrazor/cloudforge-code/issues
 #else
 AppPublisher=Microsoft Corporation
 AppPublisherURL=https://code.visualstudio.com/

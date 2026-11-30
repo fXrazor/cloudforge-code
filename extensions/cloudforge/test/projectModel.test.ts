@@ -21,14 +21,14 @@ import {
 	validateCloneUrl,
 } from '../src/project/model.ts';
 
-/** The canonical Stage 2 fixtures live in the CloudForge repository (sibling checkout). */
+/** The canonical Stage 2 fixtures live in the sibling CloudForge Backend checkout. */
 function fixtureDirectory(): string | undefined {
 	const fromEnvironment = process.env.CLOUDFORGE_REPO;
 	if (fromEnvironment) {
 		return join(fromEnvironment, 'docs', 'protocol', 'fixtures', 'stage2');
 	}
 	for (let directory = resolve(import.meta.dirname); dirname(directory) !== directory; directory = dirname(directory)) {
-		const candidate = join(dirname(directory), 'CloudForge', 'docs', 'protocol', 'fixtures', 'stage2');
+		const candidate = join(dirname(directory), 'CloudForge-Backend', 'docs', 'protocol', 'fixtures', 'stage2');
 		if (existsSync(candidate)) {
 			return candidate;
 		}
@@ -61,7 +61,7 @@ const parsers: Record<string, (value: unknown) => unknown> = {
 	installGit: parseGitInstall,
 };
 
-test('every Stage 2 fixture result parses', { skip: fixtureDirectory() === undefined && 'CloudForge checkout not found; set CLOUDFORGE_REPO' }, () => {
+test('every Stage 2 fixture result parses', { skip: fixtureDirectory() === undefined && 'CloudForge Backend checkout not found; set CLOUDFORGE_REPO' }, () => {
 	const directory = fixtureDirectory()!;
 	let checked = 0;
 	for (const file of readdirSync(directory).filter(name => name.endsWith('.json'))) {
