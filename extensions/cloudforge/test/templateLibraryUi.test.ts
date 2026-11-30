@@ -12,6 +12,7 @@ import { parseCatalogueIcons, PROVIDER_MARKS, TEMPLATE_ICON_OVERRIDES } from '..
 import { buildLibraryHtml } from '../src/templates/libraryHtml.ts';
 import { parseLibraryMessage, parseTemplateDrop, templateKey } from '../src/templates/libraryProtocol.ts';
 import type { TemplateSummary } from '../src/templates/model.ts';
+import { DEFAULT_WHY_REQUIRED, guideFor } from '../src/templates/parameterGuide.ts';
 import { hclString, parameterFields, renderTfvars, suggestTemplateDraftName, validateParameter, validateParameters } from '../src/templates/parameters.ts';
 import { buildTemplateDiagram, referencedAddresses, shortLabel, templateVariables } from '../src/templates/preview.ts';
 import { sectionTemplates, templateDescription } from '../src/templates/sections.ts';
@@ -288,6 +289,41 @@ variable "not_in_schema" { default = "x" }
 	assert.match(validateParameter(fields[0], 'Bad Prefix')!, /lowercase/);
 	assert.equal(validateParameter(fields.find(f => f.name === 'admin_password')!, ''), undefined, 'skipped fields are never required');
 	assert.deepEqual(Object.keys(validateParameters(fields, { prefix: '', location: 'uk south' })), ['location'], 'an empty value falls back to the default');
+});
+
+test('every wizard field says what it is for, why it is required, and where to find the value', () => {
+	const variables = templateVariables([{ fileName: 'v.tf', contents: 'variable "prefix" {\n  description = "Naming prefix"\n  default = "cf"\n}\nvariable "ssh_public_key" { type = string }\nvariable "vault_name" { type = string }\nvariable "custom_thing" { type = string }\nvariable "enable_bastion" {\n  type = bool\n  default = false\n}\nvariable "project_id" { type = string }\n' }]);
+	const schema = {
+		type: 'object', required: ['ssh_public_key', 'vault_name', 'custom_thing'],
+		properties: {
+			prefix: { type: 'string', title: 'Naming prefix' },
+			ssh_public_key: { type: 'string', title: 'SSH public key' },
+			vault_name: { type: 'string', title: 'Key Vault name', description: 'Name of the vault.', 'x-cloudforge-help': 'Check it with az keyvault check-name.', examples: ['kv-shop-001'], 'x-cloudforge-why-required': 'Vault names are global.' },
+			custom_thing: { type: 'string' },
+			enable_bastion: { type: 'boolean' },
+			project_id: { type: 'string' },
+		},
+	};
+	const byName = new Map(parameterFields(schema, variables).map(f => [f.name, f]));
+	const prefix = byName.get('prefix')!;
+	assert.equal(prefix.whyRequired, undefined, 'a field with a default is optional');
+	assert.match(prefix.description!, /start of every resource name/, 'a description that repeats the title is replaced by the guide');
+	assert.match(prefix.help!, /lowercase/);
+	const vault = byName.get('vault_name')!;
+	assert.deepEqual([vault.description, vault.help, vault.example, vault.whyRequired], ['Name of the vault.', 'Check it with az keyvault check-name.', 'kv-shop-001', 'Vault names are global.'], 'the author\'s text wins');
+	const key = byName.get('ssh_public_key')!;
+	assert.match(key.whyRequired!, /key sign-in/);
+	assert.match(key.help!, /ssh-keygen/);
+	assert.equal(byName.get('custom_thing')!.whyRequired, DEFAULT_WHY_REQUIRED, 'an unknown required field still says why');
+	assert.equal(byName.get('enable_bastion')!.whyRequired, undefined);
+	assert.match(byName.get('enable_bastion')!.help!, /On/);
+	const project = byName.get('project_id')!;
+	assert.equal(project.skip, 'cloudAccount');
+	assert.match(project.help!, /gcloud projects list/, 'skipped account ids still say where to find them');
+	assert.match(guideFor('admin_cidr').help!, /overlap|network/);
+	assert.match(guideFor('primary_certificate_arn').purpose!, /Amazon Resource Name/);
+	assert.match(guideFor('subscription_id').help!, /az account show/);
+	assert.deepEqual(guideFor('zzz'), {});
 });
 
 test('terraform.tfvars escapes every value so nothing becomes an expression, and never writes secrets', () => {

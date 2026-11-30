@@ -10,6 +10,7 @@
 // sensitive values are never written. Zero vscode imports; tested directly in Node.
 
 import { parseLiteral } from './hclScan.ts';
+import { DEFAULT_WHY_REQUIRED, guideFor } from './parameterGuide.ts';
 import type { TemplateVariable } from './preview.ts';
 import { isValidArchitectureName } from '../importSelections.ts';
 
@@ -23,6 +24,12 @@ export interface ParameterField {
 	readonly format?: string;
 	readonly group?: string;
 	readonly description?: string;
+	/** Where to find the value or how to choose one (schema x-cloudforge-help, else built-in guidance). */
+	readonly help?: string;
+	/** An example value (schema examples[0], else built-in guidance). */
+	readonly example?: string;
+	/** Set when the wizard needs a value from the user: why the template cannot be created without it. */
+	readonly whyRequired?: string;
 	readonly required: boolean;
 	/** Whether Terraform has a default, including an empty or computed default. */
 	readonly hasDefault: boolean;
@@ -139,7 +146,19 @@ export function parameterFields(schema: unknown, variables: readonly TemplateVar
 		const groupValue = property?.['x-cloudforge-group'] ?? property?.['x-group'];
 		const group = typeof groupValue === 'string' ? groupValue : undefined;
 		const order = typeof property?.['x-cloudforge-order'] === 'number' ? property['x-cloudforge-order'] as number : 1000;
-		const description = typeof property?.description === 'string' ? property.description as string : variable?.description;
+		const format = typeof property?.format === 'string' ? property.format as string : undefined;
+		const guide = guideFor(name, format);
+		const text = (key: string) => typeof property?.[key] === 'string' && (property[key] as string).trim() ? (property[key] as string).trim() : undefined;
+		const authored = text('description') ?? variable?.description?.trim();
+		// A description that only repeats the title says nothing; prefer the guide's purpose then.
+		const title = typeof property?.title === 'string' ? property.title as string : humanize(name);
+		const description = authored && authored.toLowerCase() !== title.toLowerCase() ? authored : guide.purpose ?? authored;
+		const help = text('x-cloudforge-help') ?? guide.help;
+		const examples = Array.isArray(property?.examples) ? (property!.examples as unknown[]).filter((item): item is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof item)) : [];
+		const example = examples.length ? String(examples[0]) : guide.example;
+		const isRequired = required.has(name) || variable?.defaultRaw === undefined;
+		const startsEmpty = defaultText(variable, kindFromSchema(property?.type) ?? (variableKind === 'complex' ? 'string' : variableKind)) === '';
+		const whyRequired = isRequired && startsEmpty ? text('x-cloudforge-why-required') ?? guide.whyRequired ?? DEFAULT_WHY_REQUIRED : undefined;
 		const options = Array.isArray(property?.enum) ? (property!.enum as unknown[]).filter((item): item is string => typeof item === 'string').slice(0, 64) : undefined;
 		const skip: ParameterSkip | undefined = CLOUD_ACCOUNT.test(name)
 			? 'cloudAccount'
@@ -148,12 +167,15 @@ export function parameterFields(schema: unknown, variables: readonly TemplateVar
 				: variableKind === 'complex' && !kindFromSchema(property?.type) ? 'complex' : undefined;
 		fields.push({
 			name,
-			title: typeof property?.title === 'string' ? property.title as string : humanize(name),
+			title,
 			kind,
-			...(typeof property?.format === 'string' ? { format: property.format as string } : {}),
+			...(format ? { format } : {}),
 			...(group ? { group } : {}),
 			...(description ? { description } : {}),
-			required: required.has(name) || variable?.defaultRaw === undefined,
+			...(help ? { help } : {}),
+			...(example ? { example } : {}),
+			...(whyRequired ? { whyRequired } : {}),
+			required: isRequired,
 			hasDefault: variable?.defaultRaw !== undefined,
 			defaultText: defaultText(variable, kind),
 			...(skip ? { skip } : {}),

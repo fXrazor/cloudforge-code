@@ -211,3 +211,61 @@ The [AWS network landing zone diagram](diagrams/cloudforge-aws-network-landing-z
 All 30 roots passed Terraform 1.15.8 format and validation against a disposable filesystem mirror. The Rust tests verified the exact inventory, complete Advanced layout entries, package safety and the 2 MiB catalogue limit. The 130 Rust library tests, MCP integration and 176 extension tests passed. Chromium exercised all ten Advanced cards with the authored HCL and layout, including provider filters, collapsed stacks, container boundaries and cross-container arrows. The details diagrams retained every source address represented in the diagram, including 94 nodes in A8. The browser used a mock Workbench host. Installed Workbench and post-deployment checks remain release gates.
 
 The protocol-1 service binary listed all 30 entries and returned ten usable Advanced details payloads with no package findings. It copied A8 into two independently named scratch architectures, rejected a duplicate name, preserved the existing files byte for byte, and created no initialization artifacts. A5’s subscription ID fields are supplied through Terraform inputs outside the wizard.
+
+## 8. Online catalogue: 30 more templates (cloudforge-templates repo)
+
+Claude, 30 November 2026. Dale asked for 30 more templates. They live in the **fXrazor/cloudforge-templates** repo, not in the service, so the 2 MiB built-in budget is untouched and the catalogue can grow without a desktop release. None repeats a built-in. Every template ships Terraform, **layout.json** (Advanced templates add named groups), **parameters.schema.json** with a description, help, an example and, for fields with no default, a reason it is required, a README with "Values you need", and the MIT licence. **tools/cftemplate.py check** enforces the rubric in section 2 as an error, counting resource blocks the same way as the service's **LevelMetrics**.
+
+### Basic (10)
+
+| Folder | Name | Resources | What it is |
+|---|---|---|---|
+| `azure/key-vault` | Azure Key Vault with Audit Logs | 5 | A locked-down Key Vault using Azure RBAC, purge protection and audit logs to Log Analytics. |
+| `azure/container-app` | Azure Container App | 4 | A public HTTPS container on Azure Container Apps that scales to zero, with logs in Log Analytics. |
+| `azure/function-app` | Azure Functions Flex Consumption | 8 | A Flex Consumption function app that reaches its storage with a managed identity instead of keys. |
+| `aws/ssm-managed-instance` | AWS EC2 with Session Manager | 10 | An encrypted Amazon Linux instance you reach through Session Manager, with no SSH keys and no inbound ports. |
+| `aws/secure-s3-bucket` | AWS Secure S3 Bucket | 9 | A private S3 bucket with KMS encryption, versioning, TLS-only access and lifecycle clean-up. |
+| `aws/ecr-repository` | AWS ECR Container Registry | 4 | A private ECR repository with immutable tags, scan on push, KMS encryption and automatic clean-up. |
+| `aws/sns-sqs-fanout` | AWS SNS to SQS Fan-out | 6 | One SNS topic that copies each message to several encrypted SQS queues, each with its own dead-letter queue. |
+| `gcp/storage-bucket` | Google Cloud Storage Bucket | 2 | A private regional bucket with uniform access, public access prevention, versioning and lifecycle rules. |
+| `gcp/pubsub-messaging` | Google Cloud Pub/Sub with Dead-Lettering | 8 | A Pub/Sub topic and worker subscription with retry backoff, a dead-letter topic and a dedicated worker identity. |
+| `kubernetes/scheduled-job` | Kubernetes Scheduled Job | 3 | A hardened CronJob with its own service account, config map, time zone, history limits and resource limits. |
+
+### Intermediate (10)
+
+| Folder | Name | Resources | What it is |
+|---|---|---|---|
+| `azure/container-apps-private` | Azure Container Apps in a Private Network | 25 | An internal Container Apps environment in your own VNet, pulling from a private registry and reading secrets from a private Key Vault. |
+| `azure/service-bus-functions` | Azure Service Bus Queue Worker | 17 | A Service Bus queue processed by a Flex Consumption function, with identity-only access, dead-letter alerts and backlog alerts. |
+| `azure/cosmos-web-api` | Azure Web API with Private Cosmos DB | 17 | An App Service API that reaches Cosmos DB through a private endpoint with Entra ID data access and no keys. |
+| `aws/ecs-fargate-service` | AWS ECS Fargate Web Service | 29 | A containerised web service on Fargate in private subnets behind an HTTPS load balancer, with autoscaling and alarms. |
+| `aws/serverless-web-app` | AWS Serverless Web App | 23 | A static site on CloudFront and S3 with a Cognito-protected HTTP API, Lambda and DynamoDB. |
+| `aws/data-lake-analytics` | AWS Data Lake with Athena | 18 | Encrypted raw, curated and results buckets with a Glue catalogue and crawler and an Athena workgroup with a scan limit. |
+| `gcp/cloud-run-redis` | Google Cloud Run with Memorystore Redis | 15 | A Cloud Run service that reaches a highly available Redis cache over Direct VPC egress, with the auth string in Secret Manager. |
+| `gcp/bigquery-streaming` | Google Cloud Pub/Sub to BigQuery Streaming | 15 | Events published to Pub/Sub stream straight into a partitioned BigQuery table, with dead-lettering and an alert. |
+| `kubernetes/stateful-postgres` | Kubernetes PostgreSQL StatefulSet | 12 | A single-instance PostgreSQL StatefulSet with persistent storage, quotas, probes and network policies that only admit chosen namespaces. |
+| `kubernetes/blue-green-release` | Kubernetes Blue-Green Release | 12 | Blue and green deployments behind one live service and ingress, so a release switches traffic in one step and back. |
+
+### Advanced (10)
+
+| Folder | Name | Resources | What it is |
+|---|---|---|---|
+| `azure/hub-spoke-private-dns` | Azure Hub and Spoke with Private DNS Resolver | 48 | A hub network with Private DNS Resolver, Private Link zones, optional firewall and Bastion, governed spokes and platform logging. |
+| `azure/sentinel-soc` | Microsoft Sentinel Security Operations | 44 | A Sentinel workspace with connectors, detections, hunting queries, watchlists, automation and policies that put the monitoring agent on every machine. |
+| `azure/app-gateway-waf-hub` | Azure WAF Ingress Hub for Private Web Apps | 45 | One zone-redundant Application Gateway WAF in a hub network publishing private App Service apps in peered spokes over HTTPS. |
+| `azure/landing-zone-hierarchy` | Azure Landing Zone Management Groups | 44 | A Cloud Adoption Framework style management group hierarchy with policy, a custom role, central activity logs, an archive and budgets. |
+| `aws/transit-gateway-hub` | AWS Transit Gateway Hub with Central Endpoints | 55 | A transit gateway connecting isolated spoke VPCs to shared VPC endpoints and one egress VPC, with flow logs and RAM sharing. |
+| `aws/vpc-lattice-services` | AWS VPC Lattice Service Network | 53 | A VPC Lattice service network with IAM auth, Lambda services with canary routing, consumer VPCs, access logs and RAM sharing. |
+| `aws/organisation-guardrails` | AWS Organisation Guardrails and Backup | 50 | Organisational units, service control, backup and tag policies, an organisation CloudTrail, central and DR backup vaults and security alerts. |
+| `gcp/vpc-service-controls` | Google Cloud VPC Service Controls Perimeter | 43 | A service perimeter around sensitive projects with access levels, restricted-VIP networking, organisation policies and CMEK security logs. |
+| `gcp/ncc-hub-spoke` | Google Cloud NCC Star Topology | 40 | A Network Connectivity Center star with shared services at the centre, workload VPCs at the edge, one network firewall policy and central network logs. |
+| `gcp/central-logging` | Google Cloud Central Logging and Security Alerts | 48 | Organisation log sinks into CMEK log buckets, a SIEM export, a locked archive, data access audit settings and CIS-style security alerts. |
+
+### Verification
+
+- **terraform fmt -check** and **terraform validate** after filesystem-mirror init, with Terraform 1.17.2 and AzureRM 5.15.0, AWS 6.74.0, Google 6.50.0, Kubernetes 2.38.0 and Archive 2.8.1. All 30 pass.
+- **python tools/cftemplate.py check** (level, safety, provider constraints, layout and parameter keys) and **build**. All 30 pack, and every manifest, parameter schema, layout and the index validate against **schemas/**.
+- The wizard's own **parameterFields** over every template: 251 fields, each with a description and help, and every required field with a reason.
+- Not yet run: Trivy (CI runs it), **terraform plan** or apply against real accounts, and the installed Workbench.
+
+Advanced templates need platform permissions. The landing zone, organisation guardrails, VPC Service Controls and central logging templates act on a whole tenant or organisation, so try them in a test organisation first. Their prerequisites are in each README.
