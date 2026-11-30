@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Windows build is the live app — Grok, 30 November 2026
+
+`fXrazor/yellowtail` packaged commit is **bfb4431492a**. Nothing was pushed. The paired service is the existing release **c28c479c0f35585b20d9436882e0584b2c397185**, protocol 1, SHA-256 **22931c9537c789825e6711ddc09bfa44365b78028cf1a626eb38391f30a3caf3**. It is not Authenticode signed.
+
+Run **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. The installer is **Z:/CFStage/CloudForgeSetup-x64.exe**, 332,551,679 bytes, SHA-256 **2f25461250f567019092963f958ad64ed6f0ea829c187d9a0d48fe2fc76ecf7a**. The same payload is in **Z:/CFStage/stage-bfb4431-c28c479** (3,423 files). **Z:/CFStage/stage-c0410c48-c28c479** and **Z:/CFStage/stage-7ce5d9c-f23581f** are still there. Startup keeps the plain background. The packaged `workbench.js` does not mention `cloudforge-splash-light`.
+
+This build includes the template add (linked architecture, required name, marker folder, parameter values in a new `.auto.tfvars` file, return to the canvas), the Azure, AWS and Google activity-bar account icons, and the bundled-graph name frame. Extension tests were 208 pass, 1 skipped, 0 fail. Studio tests were 301 pass, 0 fail. No Workbench click-through. No template has been applied to a real cloud account.
+
+**Next.** Restart CloudForge from **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. Add a template that has a parameter and confirm the new `.auto.tfvars` file. Open Bundled and confirm the names stop before the layer arcs. Click the Azure, AWS and Google activity-bar icons.
+
 ## Add writes the parameter values you enter — Grok, 30 November 2026
 
 `fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app is still desktop **c0410c48**.
