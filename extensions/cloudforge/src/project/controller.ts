@@ -21,7 +21,6 @@ import {
 } from 'vscode';
 import { BundleReadError, bundleArchitectureName, readProjectBundle, type BundleContents } from './projectBundle';
 import { isValidArchitectureName, validateImportSelections, type ImportSelection, type ImportSelectionError } from '../importSelections';
-import { suggestTemplateDraftName } from '../templates/parameters';
 import { findProjectRootTerraformFiles, findTerraformImportCandidates } from '../terraformDetection';
 import { ensureGit, repositoryRemote } from './git';
 import {
@@ -986,13 +985,6 @@ export class ProjectController implements Disposable {
 			}
 		});
 		return true;
-	}
-
-	/** Creates a draft from Studio's small offline template picker. */
-	async createArchitectureFromTemplate(defaultName: string, starterMainTf: string): Promise<void> {
-		const existing = this.project?.architectures.map(architecture => architecture.displayName) ?? [];
-		const name = suggestTemplateDraftName(defaultName, existing);
-		await this.createArchitectureFromTemplateFiles(name, [{ fileName: 'main.tf', contents: starterMainTf }]);
 	}
 
 	private async readProjectRootTerraformFiles(folder: Uri): Promise<string[]> {

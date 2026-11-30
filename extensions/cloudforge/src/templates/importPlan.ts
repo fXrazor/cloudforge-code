@@ -30,6 +30,8 @@ export interface VariableDecision {
 	readonly to: string;
 	readonly action: VariableAction;
 	readonly reason?: string;
+	/** `set`: the entered value is now the variable's default. `kept`: the architecture's own value wins. */
+	readonly value?: 'set' | 'kept';
 }
 
 export interface CidrConflict {
@@ -46,6 +48,12 @@ export interface ImportPlanInput {
 	readonly templateVersion: string;
 	readonly existing: readonly HclFile[];
 	readonly template: readonly HclFile[];
+	/**
+	 * HCL expressions the user entered in the wizard, keyed by the template's variable name. They
+	 * become the `default` of each variable the template adds. A variable the architecture already
+	 * declares keeps its own value.
+	 */
+	readonly defaults?: Readonly<Record<string, string>>;
 }
 
 export interface ImportPlan {
@@ -73,10 +81,22 @@ interface ParsedCidr {
 	readonly prefix: number;
 }
 
+interface NetworkRange extends ParsedCidr {
+	/** A network (VNet, VPC, hub) rather than a subnet carved out of one. */
+	readonly network: boolean;
+}
+
+interface TemplateCidr extends NetworkRange {
+	readonly address: string;
+}
+
+/** Resource types whose ranges are whole networks. A subnet may sit inside one; a network may not. */
+const NETWORK_TYPE = /(?:^|_)(?:virtual_network|vpc|virtual_hub|vpc_ipv4_cidr_block_association|ec2_transit_gateway)$/;
+
 interface Inventory {
 	readonly addresses: ReadonlySet<string>;
 	readonly variables: ReadonlyMap<string, string | undefined>;
-	readonly cidrs: readonly ParsedCidr[];
+	readonly cidrs: readonly NetworkRange[];
 	readonly fileNames: ReadonlySet<string>;
 }
 
@@ -162,7 +182,7 @@ function collectCidrs(block: TerraformBlock): ParsedCidr[] {
 function inventory(files: readonly HclFile[]): Inventory {
 	const addresses = new Set<string>();
 	const variables = new Map<string, string | undefined>();
-	const cidrs: ParsedCidr[] = [];
+	const cidrs: NetworkRange[] = [];
 	const fileNames = new Set<string>();
 	for (const file of files) {
 		fileNames.add(file.fileName.toLowerCase());
@@ -170,14 +190,17 @@ function inventory(files: readonly HclFile[]): Inventory {
 			const address = addressOf(block);
 			if (address) {
 				addresses.add(address);
-				cidrs.push(...collectCidrs(block));
+				const network = block.kind === 'resource' && NETWORK_TYPE.test(block.labels[0] ?? '');
+				cidrs.push(...collectCidrs(block).map(cidr => ({ ...cidr, network })));
 			}
 			if (block.kind === 'variable' && block.labels.length === 1 && !variables.has(block.labels[0])) {
 				variables.set(block.labels[0], variableType(block));
 			}
 		}
 	}
-	return { addresses, variables, cidrs, fileNames };
+	// A range that holds other ranges is a network even when its resource type is not known.
+	const tagged = cidrs.map(range => range.network || !cidrs.some(other => other.prefix > range.prefix && range.start <= other.start && other.end <= range.end) ? range : { ...range, network: true });
+	return { addresses, variables, cidrs: tagged, fileNames };
 }
 
 function uniqueName(taken: Set<string>, base: string): string {
@@ -276,18 +299,112 @@ function rewriteLabel(text: string, kind: string, type: string | undefined, from
 	return text.split(needle).join(next);
 }
 
-function suggestCidr(from: ParsedCidr, existing: readonly ParsedCidr[]): string | undefined {
+function contains(outer: ParsedCidr, inner: ParsedCidr): boolean {
+	return outer.start <= inner.start && inner.end <= outer.end;
+}
+
+/**
+ * Whether `range` clashes with an existing range. A network clashes with anything it overlaps. A
+ * subnet may sit inside a wider existing network (that is how a subnet template is meant to be
+ * added), but clashes with every other range it overlaps, subnets included.
+ */
+function clashes(range: ParsedCidr, network: boolean, other: NetworkRange): boolean {
+	if (!rangesOverlap(range, other)) {
+		return false;
+	}
+	return network || !other.network || other.prefix >= range.prefix || !contains(other, range);
+}
+
+function suggestCidr(from: ParsedCidr, network: boolean, existing: readonly NetworkRange[], taken: readonly ParsedCidr[]): ParsedCidr | undefined {
 	const size = 2 ** (32 - from.prefix);
 	let start = from.start + size;
-	for (let i = 0; i < 256 && start + size - 1 <= 0xffffffff; i++) {
+	for (let i = 0; i < 4096 && start + size - 1 <= 0xffffffff; i++) {
 		const candidate: ParsedCidr = { text: formatCidr(start, from.prefix), start, end: start + size - 1, prefix: from.prefix };
-		const collides = existing.some(item => item.prefix >= from.prefix && rangesOverlap(candidate, item));
-		if (!collides) {
-			return candidate.text;
+		if (!existing.some(item => clashes(candidate, network, item)) && !taken.some(item => rangesOverlap(candidate, item))) {
+			return candidate;
 		}
 		start += size;
 	}
 	return undefined;
+}
+
+/**
+ * Moves template ranges that clash with the architecture. Widest first: a template network that
+ * moves takes the subnets inside it along by the same offset, so they never land in someone else's
+ * network. Returns the new text for each moved range and one line per move for the review.
+ */
+function planCidrMoves(ranges: readonly TemplateCidr[], existing: readonly NetworkRange[]): { remap: Map<string, string>; conflicts: CidrConflict[] } {
+	const remap = new Map<string, string>();
+	const conflicts: CidrConflict[] = [];
+	const unique = new Map<string, TemplateCidr>();
+	for (const range of ranges) {
+		const seen = unique.get(range.text);
+		// A range is a network if any block that uses it is a network, or it holds other template ranges.
+		if (!seen || (!seen.network && range.network)) {
+			unique.set(range.text, range);
+		}
+	}
+	const all = [...unique.values()];
+	const ordered = all
+		.map(range => ({ ...range, network: range.network || all.some(other => other.prefix > range.prefix && contains(range, other)) }))
+		.sort((a, b) => a.prefix - b.prefix || a.start - b.start);
+	const placed: { readonly from: TemplateCidr; readonly to: ParsedCidr }[] = [];
+	for (const range of ordered) {
+		const parent = placed
+			.filter(item => item.from.prefix < range.prefix && contains(item.from, range))
+			.sort((a, b) => b.from.prefix - a.from.prefix)[0];
+		if (parent) {
+			const delta = parent.to.start - parent.from.start;
+			const to = delta ? { text: formatCidr(range.start + delta, range.prefix), start: range.start + delta, end: range.end + delta, prefix: range.prefix } : range;
+			placed.push({ from: range, to });
+			if (delta) {
+				remap.set(range.text, to.text);
+				conflicts.push({ address: range.address, from: range.text, to: to.text, message: `${range.text} moves to ${to.text} with its network ${parent.from.text}.` });
+			}
+			continue;
+		}
+		const overlap = existing.find(item => clashes(range, range.network, item));
+		if (!overlap) {
+			placed.push({ from: range, to: range });
+			continue;
+		}
+		const taken = placed.filter(item => !item.from.network || item.from.prefix <= range.prefix).map(item => item.to);
+		const suggested = suggestCidr(range, range.network, existing, taken);
+		placed.push({ from: range, to: suggested ?? range });
+		if (suggested) {
+			remap.set(range.text, suggested.text);
+		}
+		conflicts.push({
+			address: range.address,
+			from: range.text,
+			...(suggested ? { to: suggested.text } : {}),
+			message: suggested
+				? `${range.text} overlaps ${overlap.text}; ${suggested.text} is free.`
+				: `${range.text} overlaps ${overlap.text}. Choose another range before adding this template.`,
+		});
+	}
+	return { remap, conflicts };
+}
+
+/** Sets a variable block's `default` to `expression`, replacing the template's own default. */
+export function setVariableDefault(blockText: string, expression: string): string {
+	const open = blockText.indexOf('{');
+	const close = blockText.lastIndexOf('}');
+	if (open < 0 || close <= open) {
+		return blockText;
+	}
+	const body = blockText.slice(open + 1, close);
+	const raw = readAttributes(body).get('default');
+	if (raw !== undefined) {
+		const line = /^([ \t]*)default[ \t]*=[ \t]*/m.exec(body);
+		if (!line || !body.startsWith(raw, line.index + line[0].length)) {
+			return blockText;
+		}
+		const at = open + 1 + line.index + line[0].length;
+		return blockText.slice(0, at) + expression + blockText.slice(at + raw.length);
+	}
+	const head = blockText.slice(0, close).replace(/\s*$/, '');
+	return head + '\n  default = ' + expression + '\n}' + blockText.slice(close + 1);
 }
 
 function resourceName(address: string): string {
@@ -322,8 +439,7 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 	const takenVariables = new Set(existing.variables.keys());
 	const addressRemaps: AddressRemap[] = [];
 	const variables: VariableDecision[] = [];
-	const cidrConflicts: CidrConflict[] = [];
-	const cidrRemap = new Map<string, string>();
+	const templateCidrs: TemplateCidr[] = [];
 	const variableRemap = new Map<string, string>();
 	const keptBlocks: { text: string }[] = [];
 	let addedResources = 0;
@@ -338,20 +454,30 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 				const name = block.labels[0];
 				const incoming = variableType(block);
 				const already = existing.variables.get(name);
+				const entered = input.defaults && Object.hasOwn(input.defaults, name) ? input.defaults[name] : undefined;
 				if (already !== undefined && typesCompatible(already, incoming)) {
-					variables.push({ from: name, to: name, action: 'reuse', reason: 'The open architecture already declares this variable.' });
+					variables.push({
+						from: name, to: name, action: 'reuse',
+						reason: entered !== undefined
+							? 'The open architecture already declares this variable, so its own value is kept and the value you entered is not used.'
+							: 'The open architecture already declares this variable.',
+						...(entered !== undefined ? { value: 'kept' as const } : {}),
+					});
 					variableRemap.set(name, name);
 					continue;
 				}
 				if (already !== undefined || takenVariables.has(name)) {
 					const to = uniqueName(takenVariables, already !== undefined ? `tpl_${name}` : name);
-					variables.push({ from: name, to, action: 'rename', reason: already !== undefined ? 'The open architecture uses this name for a different type.' : 'That variable name is already taken.' });
+					variables.push({ from: name, to, action: 'rename', reason: already !== undefined ? 'The open architecture uses this name for a different type.' : 'That variable name is already taken.', ...(entered !== undefined ? { value: 'set' as const } : {}) });
 					variableRemap.set(name, to);
 				} else {
 					takenVariables.add(name);
-					variables.push({ from: name, to: name, action: 'add' });
+					variables.push({ from: name, to: name, action: 'add', ...(entered !== undefined ? { value: 'set' as const } : {}) });
 					variableRemap.set(name, name);
 				}
+				const text = file.contents.slice(block.start, block.end);
+				keptBlocks.push({ text: entered !== undefined ? setVariableDefault(text, entered) : text });
+				continue;
 			}
 			const address = addressOf(block);
 			if (address) {
@@ -370,31 +496,16 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 					takenAddresses.add(address);
 				}
 				addedResources += RESOURCE_KINDS.has(block.kind) ? 1 : 0;
+				const network = block.kind === 'resource' && NETWORK_TYPE.test(block.labels[0] ?? '');
 				for (const cidr of collectCidrs(block)) {
-					const overlap = existing.cidrs.find(item => rangesOverlap(cidr, item));
-					if (!overlap) {
-						continue;
-					}
-					if (!cidrRemap.has(cidr.text)) {
-						const suggested = suggestCidr(cidr, existing.cidrs.concat([...cidrRemap.values()].map(text => parseIpv4Cidr(text)!).filter(Boolean)));
-						if (suggested) {
-							cidrRemap.set(cidr.text, suggested);
-						}
-						cidrConflicts.push({
-							address,
-							from: cidr.text,
-							...(suggested ? { to: suggested } : {}),
-							message: suggested
-								? `${cidr.text} overlaps ${overlap.text}; ${suggested} is free at this prefix length.`
-								: `${cidr.text} overlaps ${overlap.text}. Choose another range before adding this template.`,
-						});
-					}
+					templateCidrs.push({ ...cidr, address, network });
 				}
 			}
 			keptBlocks.push({ text: file.contents.slice(block.start, block.end) });
 		}
 	}
 
+	const { remap: cidrRemap, conflicts: cidrConflicts } = planCidrMoves(templateCidrs, existing.cidrs);
 	const remapByFrom = new Map(addressRemaps.map(item => [item.from, item.to]));
 	const rewritten = keptBlocks.map(({ text }) => {
 		let next = text;
@@ -408,8 +519,10 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 			next = rewriteLabel(next, 'variable', undefined, from, to);
 			next = replaceToken(next, `var.${from}`, `var.${to}`);
 		}
-		for (const [from, to] of [...cidrRemap.entries()].sort((a, b) => b[0].length - a[0].length)) {
-			next = next.split(from).join(to);
+		if (cidrRemap.size) {
+			// One pass, whole ranges only, so 10.0.1.0/24 never rewrites part of 110.0.1.0/24 and a
+			// moved range is never moved twice.
+			next = next.replace(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}(?![\d])/g, match => cidrRemap.get(match) ?? match);
 		}
 		return next;
 	}).filter(Boolean);
@@ -428,6 +541,10 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 	const addedVars = variables.filter(item => item.action !== 'reuse').length;
 	if (addedVars) {
 		summaryParts.push(`${addedVars} variable${addedVars === 1 ? '' : 's'}`);
+	}
+	const setValues = variables.filter(item => item.value === 'set').length;
+	if (setValues) {
+		summaryParts.push(`${setValues} value${setValues === 1 ? '' : 's'} you entered set as default${setValues === 1 ? '' : 's'}`);
 	}
 	if (addressRemaps.length) {
 		summaryParts.push(`${addressRemaps.length} renamed to avoid collisions`);

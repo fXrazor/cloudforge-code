@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isArchitectureSourceName, planTemplateImport } from '../src/templates/importPlan.ts';
+import { isArchitectureSourceName, planTemplateImport, setVariableDefault } from '../src/templates/importPlan.ts';
 
 const EXISTING = [
 	{
@@ -214,4 +214,86 @@ test('architecture source names are terraform files and not state, locks or nest
 	assert.equal(isArchitectureSourceName('terraform.tfstate.backup'), false);
 	assert.equal(isArchitectureSourceName('nested/main.tf'), false);
 	assert.equal(isArchitectureSourceName('notes.md'), false);
+});
+
+test('import planner sets entered values as defaults of added variables and keeps existing ones', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub-network',
+		templateId: 'cloudforge.azure.secure-spoke',
+		templateName: 'Azure Secure Spoke',
+		templateVersion: '2.0.0',
+		existing: EXISTING,
+		template: TEMPLATE,
+		defaults: { location: '"northeurope"', spoke_cidr: '"10.42.0.0/16"' },
+	});
+	const location = result.variables.find(item => item.from === 'location');
+	assert.equal(location?.action, 'reuse');
+	assert.equal(location?.value, 'kept');
+	const spoke = result.variables.find(item => item.from === 'spoke_cidr');
+	assert.equal(spoke?.value, 'set');
+	const added = result.files[0].contents;
+	assert.match(added, /variable "spoke_cidr" \{\n  type    = string\n  default = "10\.42\.0\.0\/16"\n\}/);
+	assert.doesNotMatch(added, /northeurope/);
+	assert.match(result.summary, /1 value you entered set as default/);
+});
+
+test('setVariableDefault adds a default when the template has none', () => {
+	assert.equal(setVariableDefault('variable "name" {\n  type = string\n}', '"web"'), 'variable "name" {\n  type = string\n  default = "web"\n}');
+	assert.equal(setVariableDefault('variable "n" {}', '3'), 'variable "n" {\n  default = 3\n}');
+	assert.equal(setVariableDefault('variable "tags" {\n  default = {\n    a = "b"\n  }\n}', '{}'), 'variable "tags" {\n  default = {}\n}');
+});
+
+test('import planner moves subnets with their network so they never land in an existing network', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub',
+		templateId: 'cloudforge.azure.two-subnets',
+		templateName: 'Two subnets',
+		templateVersion: '1.0.0',
+		existing: [{ fileName: 'main.tf', contents: 'resource "azurerm_virtual_network" "hub" {\n  address_space = ["10.0.0.0/16"]\n}\nresource "azurerm_virtual_network" "next" {\n  address_space = ["10.1.0.0/16"]\n}\n' }],
+		template: [{
+			fileName: 'net.tf',
+			contents: `resource "azurerm_virtual_network" "spoke" {
+  address_space = ["10.0.0.0/16"]
+}
+resource "azurerm_subnet" "a" {
+  address_prefixes = ["10.0.1.0/24"]
+}
+resource "azurerm_subnet" "b" {
+  address_prefixes = ["10.0.2.0/24"]
+}
+`,
+		}],
+	});
+	const moves = Object.fromEntries(result.cidrConflicts.map(item => [item.from, item.to]));
+	assert.deepEqual(moves, { '10.0.0.0/16': '10.2.0.0/16', '10.0.1.0/24': '10.2.1.0/24', '10.0.2.0/24': '10.2.2.0/24' });
+	const text = result.files[0].contents;
+	assert.match(text, /"10\.2\.1\.0\/24"/);
+	assert.doesNotMatch(text, /"10\.0\./);
+});
+
+test('import planner lets a subnet template sit inside an existing network, clear of its subnets', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub',
+		templateId: 'cloudforge.azure.bastion-subnet',
+		templateName: 'Bastion subnet',
+		templateVersion: '1.0.0',
+		existing: [{ fileName: 'main.tf', contents: 'resource "azurerm_virtual_network" "hub" {\n  address_space = ["10.0.0.0/16"]\n}\nresource "azurerm_subnet" "apps" {\n  address_prefixes = ["10.0.1.0/24"]\n}\nresource "azurerm_subnet" "free" {\n  address_prefixes = ["110.0.1.0/24"]\n}\n' }],
+		template: [{ fileName: 'subnet.tf', contents: 'resource "azurerm_subnet" "bastion" {\n  address_prefixes = ["10.0.1.0/26"]\n}\nresource "azurerm_subnet" "other" {\n  address_prefixes = ["10.0.9.0/24"]\n}\n' }],
+	});
+	assert.deepEqual(result.cidrConflicts.map(item => [item.from, item.to]), [['10.0.1.0/26', '10.0.2.0/26']]);
+	assert.match(result.files[0].contents, /"10\.0\.2\.0\/26"/);
+	assert.match(result.files[0].contents, /"10\.0\.9\.0\/24"/);
+});
+
+test('import planner treats a template network that overlaps only a wider existing range as a clash', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub',
+		templateId: 'cloudforge.aws.vpc',
+		templateName: 'VPC',
+		templateVersion: '1.0.0',
+		existing: [{ fileName: 'main.tf', contents: 'resource "aws_vpc" "big" {\n  cidr_block = "10.0.0.0/8"\n}\n' }],
+		template: [{ fileName: 'vpc.tf', contents: 'resource "aws_vpc" "main" {\n  cidr_block = "10.1.0.0/16"\n}\n' }],
+	});
+	assert.equal(result.cidrConflicts.length, 1);
+	assert.ok(!result.cidrConflicts[0].to!.startsWith('10.'));
 });

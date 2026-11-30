@@ -149,7 +149,6 @@ export interface CanvasPanelHost {
 		content: string,
 		encoding: 'utf8' | 'base64'
 	): Promise<{ readonly ok: boolean; readonly message: string }>;
-	onUseTemplateAsArchitecture?(templateId: string): Promise<void>;
 	/** What the start screen shows when no architecture is open (project name and openable architectures). */
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
@@ -864,10 +863,6 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.panel && this.ready) {
 					this.post({ type: 'exportResult', ok: result.ok, message: result.message });
 				}
-				return;
-			}
-			case 'useTemplateAsArchitecture': {
-				await this.host.onUseTemplateAsArchitecture?.(message.templateId);
 				return;
 			}
 			case 'startAction': {
