@@ -577,3 +577,63 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .configured-part input { flex: 0 1 180px; font-family: var(--font-code); }
 .configured-part .configured-missing { color: var(--warning, #b7791f); white-space: nowrap; }
 .configured-part .configured-json { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+
+/* Long descriptions and identifiers must wrap inside the inspector. Their min-content
+   width otherwise widens the side panel and turns on a horizontal scrollbar. */
+.studio .inspector { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.studio .inspector .resource-fields,
+.studio .inspector .form-section,
+.studio .inspector .form-section-body,
+.studio .inspector .nested-block,
+.studio .inspector .nested-block-body,
+.studio .inspector .nested-blocks,
+.studio .inspector .terraform-identifier-field,
+.studio .inspector .schema-field,
+.studio .inspector .policy-field,
+.studio .inspector .policy-field-head,
+.studio .inspector .policy-field-name,
+.studio .inspector .field-impact,
+.studio .inspector .additional-config-item,
+.studio .inspector .resource-fields label,
+.studio .inspector .field-help,
+.studio .inspector .schema-field-error,
+.studio .inspector .form-coverage,
+.studio .inspector .field-change-guide,
+.studio .inspector code,
+.studio .inspector pre,
+.studio .inspector li {
+	min-width: 0;
+	max-width: 100%;
+}
+.studio .inspector .resource-fields,
+.studio .inspector .form-section-body,
+.studio .inspector .nested-block-body,
+.studio .inspector .terraform-identifier-field,
+.studio .inspector .schema-field,
+.studio .inspector .resource-fields label {
+	grid-template-columns: minmax(0, 1fr);
+}
+.studio .inspector .policy-leaf,
+.studio .inspector .policy-condition {
+	grid-template-columns: minmax(0, 1fr);
+	min-width: 0;
+	max-width: 100%;
+}
+.studio .inspector .form-section > summary,
+.studio .inspector .nested-block > summary,
+.studio .inspector .add-blocks > summary {
+	min-width: 0;
+	max-width: 100%;
+}
+.studio .inspector .schema-type { flex: 0 1 auto; min-width: 0; white-space: nowrap; }
+.studio .inspector pre { white-space: pre-wrap; }
+.studio .inspector .resource-fields input:not([type=checkbox]):not([type=radio]):not([type=color]),
+.studio .inspector .resource-fields select,
+.studio .inspector .resource-fields textarea {
+	width: 100%;
+	min-width: 0;
+	max-width: 100%;
+}
+.studio .inspector .policy-field-name,
+.studio .inspector .policy-field-actions { flex-wrap: wrap; }
+.studio .inspector .policy-values-add input { min-width: 0; flex-basis: 8em; }

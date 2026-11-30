@@ -9,7 +9,7 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Action, type Architecture } from './model.ts';
 import { applyWaves, extractSourceEdgeEvidence, graphOverlays, lensEdges, matchesQuery, neighbourhood, orderingCycles, portId, projectTechnicalGraph, traceNode } from './technicalGraph.ts';
-import { inputSize, layerOrder, layoutTechnicalGraph, placeInputs, treeLinkPath } from './technicalGraphLayout.ts';
+import { graphNodeSize, inputSize, layerOrder, layoutTechnicalGraph, placeInputs, treeLinkPath } from './technicalGraphLayout.ts';
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { buildHostViewState } from './serviceAdapter.ts';
 import { bundledGraphSvg, networkGraphSvg, technicalGraphSvg } from './technicalGraphExport.ts';
@@ -305,6 +305,33 @@ test('tidy tree centres parents on their children and folds collapsed branches',
 	const block = tree.treeBlocks?.['rg-app'] ?? [];
 	assert.ok(block.length > 6); assert.ok(new Set(block.map(id => tree.positions[id].x)).size >= 2);
 	assert.ok(new Set(block.map(id => tree.positions[id].y)).size <= 6);
+});
+
+test('parentage tree cards do not overlap, and opening or closing a branch reflows the whole tree', () => {
+	const snapshot = projectTechnicalGraph(hubSpokeArchitecture());
+	const separate = (result: ReturnType<typeof layoutTechnicalGraph>) => {
+		const boxes = Object.entries(result.positions).map(([id, position]) => ({ id, ...position, ...result.sizes[id] }));
+		for (const a of boxes) {
+			for (const b of boxes) {
+				if (a.id >= b.id) { continue; }
+				const clear = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+				assert.ok(clear, a.id + ' overlaps ' + b.id);
+			}
+		}
+	};
+	const open = layoutTechnicalGraph(snapshot, { layout: 'tree', expanded: new Set(snapshot.nodes.map(node => node.id)), compact: false, pins: {}, edges: snapshot.edges });
+	separate(open);
+	const closed = layoutTechnicalGraph(snapshot, { layout: 'tree', expanded: new Set(snapshot.nodes.map(node => node.id)), compact: false, pins: {}, edges: snapshot.edges, collapsed: new Set(['rg-app']) });
+	separate(closed);
+	assert.ok(!closed.positions['vnet-aks'] && !closed.positions.aks);
+	const lifted = snapshot.nodes.filter(node => open.positions[node.id] && closed.positions[node.id] && node.id !== 'rg-app' && closed.positions[node.id].y < open.positions[node.id].y - 80);
+	assert.ok(lifted.length > 0, 'closing a branch pulls the rest of the tree up');
+	const again = layoutTechnicalGraph(snapshot, { layout: 'tree', expanded: new Set(snapshot.nodes.map(node => node.id)), compact: false, pins: {}, edges: snapshot.edges });
+	assert.ok(lifted.every(node => again.positions[node.id].y > closed.positions[node.id].y + 80), 'opening the branch spreads the tree back out');
+	const sample = snapshot.nodes[0];
+	const short = graphNodeSize({ ...sample, sourceFile: undefined, sourceLine: undefined, reviewStatus: 'documented', region: { value: 'UK South', known: true }, exposure: undefined, module: undefined, ports: [] }, false, false);
+	const long = graphNodeSize({ ...sample, sourceFile: 'template-azure-app-service-private.tf', sourceLine: 34, reviewStatus: 'unreviewed', region: { value: '', known: false }, exposure: undefined, module: undefined, ports: [] }, false, false);
+	assert.ok(long.height >= short.height + 22, 'a wrapped file name makes the card taller');
 });
 
 test('network view settles deterministically with no overlapping icons and short links', () => {

@@ -371,14 +371,16 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const bounds = useRef<HTMLDivElement>(null);
 	const lastFit = useRef('');
 	useEffect(() => {
-		// Refit when the layout kind or the set of resources changes, not on every edit or pin.
+		// Refit when the layout kind, the resources, or (in the parentage tree) which branches are open changes.
+		// Opening or closing a branch reflows the whole tree, so the view follows that new shape.
 		if (!flow || bundled) { return; }
-		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + snapshot.nodes.map(node => node.id).join(',');
+		const branches = presentation.layout === 'tree' ? presentation.collapsed.join('\n') : '';
+		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + branches + ':' + snapshot.nodes.map(node => node.id).join(',');
 		if (lastFit.current === key) { return; }
 		const first = !lastFit.current; lastFit.current = key;
 		const saved = first ? viewports?.current?.technical : undefined;
 		requestAnimationFrame(() => { if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
-	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, snapshot.nodes, viewports]);
+	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, presentation.collapsed, snapshot.nodes, viewports]);
 
 	const [cycleCursor, setCycleCursor] = useState(0);
 	const cycleNodeIds = useMemo(() => [...new Set(snapshot.cycles.flat())], [snapshot.cycles]);

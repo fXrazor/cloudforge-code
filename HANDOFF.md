@@ -1,5 +1,33 @@
 # CloudForge Code OSS handoff
 
+## Parentage tree cards no longer overlap — Grok, 30 November 2026
+
+`fXrazor/yellowtail` has this change uncommitted, with the canvas placement and inspector wrap below. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** is updated in place. **Z:/CFStage/stage-bfb4431-c28c479** stays the unmodified package.
+
+The configured parentage tree reserved one chip row per card. A file name such as `template-azure-app-service-private.tf` wraps onto a second row, so the painted card was taller than the slot and the next card drew on top of it. Card height now counts those extra rows. Leaves sit 32px apart and an open branch sits 56px from its neighbour. Closing a branch removes that subtree and pulls the rest of the tree up; opening it spreads the whole tree again and the view fits the new shape.
+
+Checks: from `extensions/cloudforge/studio`, `node --test` passed (304 pass, 0 fail) and `tsc -p tsconfig.json --noEmit` exited 0. The Studio bundle was copied into the live app on 30 November 2026; `studio.js` hashes match. No Workbench click-through.
+
+**Next.** Reload the CloudForge window. Open the configured parentage tree, then open and close a branch. The cards should stay apart and the rest of the tree should move with the branch.
+
+## A template added to an open architecture sits beside it — Grok, 30 November 2026
+
+`fXrazor/yellowtail` has this change uncommitted, on top of the inspector wrap below. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** is updated in place after the Studio build below. **Z:/CFStage/stage-bfb4431-c28c479** stays the unmodified package.
+
+Adding a template used to reserve a 256×324 card slot for every resource already on the canvas, starting from a virtual row at (60, 60). The new icons landed far to the right of a compact diagram, and a new icon inside an existing container was placed near the origin, which dragged that container across the canvas. Placement now reads the icon, label, and container bounds actually on the canvas. The new resources are laid out at the same icon spacing as a freshly opened architecture, then shifted to sit one column-gap (96px) to the right of that box, lined up with its top. An icon that belongs inside an existing container sits beside that container's current icons. Resources already on the canvas stay where they are. A drawing on the canvas counts toward the same occupied box. The first open of an architecture still uses the full arrange path.
+
+Checks: from `extensions/cloudforge/studio`, `node --test` passed (303 pass, 0 fail) and `tsc -p tsconfig.json --noEmit` exited 0. No Workbench click-through. The side-panel wrap is unchanged.
+
+**Next.** Reload the CloudForge window that is already open. Add a template to an architecture that already has resources. The new icons should appear just to the right of the existing diagram.
+
+## Inspector text wraps inside the side panel — Grok, 30 November 2026
+
+`fXrazor/yellowtail` has this change uncommitted. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** was replaced in place, so a reload of that CloudForge picks it up. **Z:/CFStage/stage-bfb4431-c28c479** is still the unmodified package.
+
+Long resource descriptions and Terraform identifiers were the minimum width of the resource inspector. That turned on a horizontal scrollbar and cut lines off at the panel edge. Help text, identifiers, and field controls now wrap inside the panel. A policy row inside the inspector stacks instead of forcing a wide grid. Chrome at 280px: the management-group policy assignment help wraps to 10 lines, the long select stays inside the panel, and the panel's scroll width matches its width. No Workbench click-through.
+
+**Next.** Reload the CloudForge window that is already open, then open the same resource. The Terraform identifier description should wrap, with no horizontal scrollbar.
+
 ## Windows build is the live app — Grok, 30 November 2026
 
 `fXrazor/yellowtail` packaged commit is **bfb4431492a**. Nothing was pushed. The paired service is the existing release **c28c479c0f35585b20d9436882e0584b2c397185**, protocol 1, SHA-256 **22931c9537c789825e6711ddc09bfa44365b78028cf1a626eb38391f30a3caf3**. It is not Authenticode signed.
