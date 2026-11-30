@@ -36,13 +36,13 @@ type CloudForgeServiceMethod =
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility';
-type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate';
+type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage';
 type CloudForgeProjectMethod = 'createProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
 
 const catalogueMethods: ReadonlySet<string> = new Set<CloudForgeCatalogueMethod>([
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot', 'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft', 'listCloudRegions', 'diffCatalogueSnapshots', 'detectEngines', 'listMirrorPackages', 'extractProviderSchemaFromMirror', 'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint', 'listMcpGrants', 'revokeMcpGrant',
-	'listTemplates', 'getTemplateDetails', 'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate'
+	'listTemplates', 'getTemplateDetails', 'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage'
 ]);
 
 /**

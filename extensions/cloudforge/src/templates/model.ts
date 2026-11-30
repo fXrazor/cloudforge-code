@@ -394,6 +394,59 @@ export function parseTemplateImport(value: unknown): TemplateImportResult | unde
 	return { imported: false, reason: value.reason, templateId: value.templateId, version: value.version, problems, findings };
 }
 
+export type TemplateSaveResult =
+	| { readonly saved: true; readonly outcome: 'added' | 'unchanged' | 'replaced'; readonly templateId: string; readonly version: string; readonly resourceCount: number; readonly problems: readonly TemplateProblem[] }
+	| { readonly saved: false; readonly reason: 'PACKAGE_HAS_ERRORS' | 'SECRET_IN_TERRAFORM' | 'HIGH_RISK_CONTENT'; readonly templateId: string; readonly version: string; readonly problems: readonly TemplateProblem[]; readonly findings: readonly TemplateFinding[] };
+
+export function parseTemplateSave(value: unknown): TemplateSaveResult | undefined {
+	if (!isRecord(value) || !isTemplateId(value.templateId) || !isTemplateVersion(value.version)) {
+		return undefined;
+	}
+	const problems = parseProblems(value.problems ?? []);
+	const findings = parseFindings(value.findings ?? []);
+	if (!problems || !findings) {
+		return undefined;
+	}
+	if (value.saved === true) {
+		return oneOf(value.outcome, ['added', 'unchanged', 'replaced'] as const) && count(value.resourceCount)
+			? { saved: true, outcome: value.outcome, templateId: value.templateId, version: value.version, resourceCount: value.resourceCount, problems }
+			: undefined;
+	}
+	return value.saved === false && oneOf(value.reason, ['PACKAGE_HAS_ERRORS', 'SECRET_IN_TERRAFORM', 'HIGH_RISK_CONTENT'] as const)
+		? { saved: false, reason: value.reason, templateId: value.templateId, version: value.version, problems, findings }
+		: undefined;
+}
+
+export interface TemplatePackageExport {
+	readonly fileName: string;
+	readonly sha256: string;
+	readonly bytes: Uint8Array;
+}
+
+export function parseTemplateExport(value: unknown): TemplatePackageExport | undefined {
+	if (!isRecord(value) || typeof value.fileName !== 'string' || !/^[a-z0-9.-]{1,180}\.cftemplate\.zip$/.test(value.fileName) || typeof value.sha256 !== 'string' || !SHA256.test(value.sha256)
+		|| typeof value.packageBase64 !== 'string' || value.packageBase64.length > 24 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value.packageBase64)) {
+		return undefined;
+	}
+	const bytes = Uint8Array.from(Buffer.from(value.packageBase64, 'base64'));
+	return bytes.length && value.bytes === bytes.length ? { fileName: value.fileName, sha256: value.sha256, bytes } : undefined;
+}
+
+export interface SaveLocalTemplateRequest {
+	readonly templateId: string;
+	readonly version: string;
+	readonly name: string;
+	readonly summary: string;
+	readonly providers: readonly string[];
+	readonly categories: readonly string[];
+	readonly tags: readonly string[];
+	readonly difficulty: TemplateDifficulty;
+	readonly templateType?: string;
+	readonly changelog?: string;
+	readonly files: readonly { readonly path: string; readonly contents: string }[];
+	readonly replace?: boolean;
+}
+
 /** Plain-language text for a template fault code, for notifications and the library page. */
 export function templateErrorMessage(code: string): string {
 	switch (code) {
@@ -401,6 +454,7 @@ export function templateErrorMessage(code: string): string {
 		case 'TEMPLATE_EXISTS': return 'A different template with this name and version is already in your library.';
 		case 'TEMPLATE_PACKAGE_INVALID': return 'This file is not a valid CloudForge template package.';
 		case 'TEMPLATE_STORE_UNAVAILABLE': return 'CloudForge could not open your local template library.';
+		case 'TEMPLATE_PROVIDER_UNKNOWN': return 'Choose the cloud this template is for: its Terraform does not name Azure, AWS, Google Cloud or Kubernetes.';
 		case 'TEMPLATE_UNSAFE': return 'This template has safety problems and cannot be used.';
 		case 'TEMPLATE_CONFLICT': return 'This template clashes with files or resources already in the architecture.';
 		case 'CANCELLED': return 'Cancelled.';
@@ -491,6 +545,33 @@ export function createTemplateClient(call: ServiceCall) {
 				return Promise.resolve(fail('INVALID_PARAMS'));
 			}
 			return run(call, 'removeCachedTemplate', { templateId, version }, v => (isRecord(v) && v.removed === true ? { removed: true as const } : undefined));
+		},
+		/** Builds, checks and stores a My Library package. The service refuses one that holds a secret. */
+		saveLocal(request: SaveLocalTemplateRequest): Promise<TemplateResult<TemplateSaveResult>> {
+			if (!isTemplateId(request.templateId) || !isTemplateVersion(request.version)) {
+				return Promise.resolve(fail('INVALID_PARAMS'));
+			}
+			return run(call, 'saveLocalTemplate', {
+				templateId: request.templateId,
+				version: request.version,
+				name: request.name,
+				summary: request.summary,
+				providers: [...request.providers],
+				categories: [...request.categories],
+				tags: [...request.tags],
+				difficulty: request.difficulty,
+				...(request.templateType ? { templateType: request.templateType } : {}),
+				...(request.changelog ? { changelog: request.changelog } : {}),
+				files: request.files.map(file => ({ path: file.path, contents: file.contents })),
+				...(request.replace ? { replace: true } : {}),
+			}, parseTemplateSave);
+		},
+		/** The exact stored package bytes, for Export Package. */
+		exportPackage(templateId: string, version: string): Promise<TemplateResult<TemplatePackageExport>> {
+			if (!isTemplateId(templateId) || !isTemplateVersion(version)) {
+				return Promise.resolve(fail('INVALID_PARAMS'));
+			}
+			return run(call, 'exportTemplatePackage', { templateId, version }, parseTemplateExport);
 		}
 	};
 }

@@ -142,6 +142,7 @@ textarea.input { height: auto; min-height: 64px; padding: 6px 8px; resize: verti
 .shelf-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
 .shelf-head h2 { margin: 0; font-family: var(--font-display); font-size: 16px; font-weight: 600; color: var(--fg-strong); letter-spacing: -.005em; }
 .shelf-head .sub, .shelf-head .n { color: var(--muted); }
+.shelf-head .shelf-action { margin-left: auto; align-self: center; }
 .shelf-head .n { font-variant-numeric: tabular-nums; }
 .shelf .hint { color: var(--muted); margin: 0; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 6px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 14px; }

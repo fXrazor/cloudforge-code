@@ -128,3 +128,26 @@ test('client sends only documented params, validates ids, and maps faults to pla
 	const broken = await client.list();
 	assert.ok(!broken.ok && broken.code === 'SERVICE_ERROR');
 });
+
+test('save and export replies are parsed strictly', async () => {
+	const { parseTemplateSave, parseTemplateExport } = await import('../src/templates/model.ts');
+	assert.deepEqual(parseTemplateSave({ saved: true, outcome: 'added', templateId: 'mine.hub', version: '1.0.0', resourceCount: 3, problems: [], findings: [] }),
+		{ saved: true, outcome: 'added', templateId: 'mine.hub', version: '1.0.0', resourceCount: 3, problems: [] });
+	const refused = parseTemplateSave({ saved: false, reason: 'SECRET_IN_TERRAFORM', templateId: 'mine.hub', version: '1.0.0', problems: [], findings: [{ code: 'SENSITIVE_LITERAL', risk: 'notice', file: 'main.tf', line: 4, message: 'x' }] });
+	assert.equal(refused?.saved, false);
+	assert.equal(parseTemplateSave({ saved: false, reason: 'SOMETHING_ELSE', templateId: 'mine.hub', version: '1.0.0' }), undefined);
+	const bytes = Buffer.from('PK\u0003\u0004 hello');
+	const exported = parseTemplateExport({ templateId: 'mine.hub', version: '1.0.0', fileName: 'mine.hub-1.0.0.cftemplate.zip', sha256: 'a'.repeat(64), bytes: bytes.length, packageBase64: bytes.toString('base64') });
+	assert.equal(exported?.fileName, 'mine.hub-1.0.0.cftemplate.zip');
+	assert.deepEqual(Buffer.from(exported!.bytes), bytes);
+	assert.equal(parseTemplateExport({ fileName: '../x.cftemplate.zip', sha256: 'a'.repeat(64), bytes: 1, packageBase64: 'AA==' }), undefined);
+	assert.equal(parseTemplateExport({ fileName: 'x.cftemplate.zip', sha256: 'a'.repeat(64), bytes: 9, packageBase64: 'AA==' }), undefined);
+});
+
+test('library page messages for My Library actions are checked', async () => {
+	const { parseLibraryMessage } = await import('../src/templates/libraryProtocol.ts');
+	assert.deepEqual(parseLibraryMessage({ type: 'exportPackage', templateId: 'mine.hub', version: '1.0.0' }), { type: 'exportPackage', templateId: 'mine.hub', version: '1.0.0' });
+	assert.deepEqual(parseLibraryMessage({ type: 'newVersion', templateId: 'mine.hub', version: '1.0.0' }), { type: 'newVersion', templateId: 'mine.hub', version: '1.0.0' });
+	assert.equal(parseLibraryMessage({ type: 'editDetails', templateId: '../x', version: '1.0.0' }), undefined);
+	assert.deepEqual(parseLibraryMessage({ type: 'createFromArchitecture' }), { type: 'createFromArchitecture' });
+});

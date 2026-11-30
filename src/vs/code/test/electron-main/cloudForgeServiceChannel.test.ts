@@ -817,6 +817,15 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('removeCachedTemplate', { templateId: 'example.team.net', version: '1.0.0' }), { templateId: 'example.team.net', version: '1.0.0' });
 		assert.strictEqual(validateCloudForgeServiceParams('removeCachedTemplate', { templateId: 'example.team.net' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('removeCachedTemplate', { templateId: '..', version: '1.0.0' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('exportTemplatePackage', { templateId: 'mine.azure.hub', version: '1.0.0' }), { templateId: 'mine.azure.hub', version: '1.0.0' });
+		assert.strictEqual(validateCloudForgeServiceParams('exportTemplatePackage', { templateId: 'mine.azure.hub', version: '1.0.0', path: 'C:/x' }), undefined);
+		const save = { templateId: 'mine.azure.hub', version: '1.0.0', name: 'My hub', summary: 'A hub.', categories: ['networking'], tags: ['lab'], files: [{ path: 'terraform/main.tf', contents: 'resource "x" "y" {}' }, { path: 'layout.json', contents: '{}' }] };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('saveLocalTemplate', save), save);
+		assert.strictEqual(validateCloudForgeServiceParams('saveLocalTemplate', { ...save, files: [{ path: '../main.tf', contents: '' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('saveLocalTemplate', { ...save, files: [{ path: 'terraform/terraform.tfvars', contents: '' }] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('saveLocalTemplate', { ...save, categories: [] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('saveLocalTemplate', { ...save, tags: ['Not Kebab'] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('saveLocalTemplate', { ...save, archivePath: 'C:/x' }), undefined);
 	});
 
 	test('picks a template package in Electron main for importTemplatePackageFile and blocks UNC paths', async () => {

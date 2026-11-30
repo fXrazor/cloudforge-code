@@ -247,6 +247,16 @@ export class TemplateLibraryPanel implements Disposable {
 				await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Copied {0}.', message.text) });
 				return;
 			case 'createFromArchitecture':
+				await commands.executeCommand('cloudforge.templates.saveArchitecture');
+				return;
+			case 'exportPackage':
+				await commands.executeCommand('cloudforge.templates.exportPackage', message.templateId, message.version);
+				return;
+			case 'newVersion':
+				await commands.executeCommand('cloudforge.templates.newVersion', message.templateId, message.version);
+				return;
+			case 'editDetails':
+				await commands.executeCommand('cloudforge.templates.editDetails', message.templateId, message.version);
 				return;
 		}
 	}
