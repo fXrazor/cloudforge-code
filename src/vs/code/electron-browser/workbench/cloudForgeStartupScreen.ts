@@ -5,10 +5,10 @@
 
 /* eslint-disable no-restricted-globals */
 
-// CloudForge startup screen (see CloudForge `branding-assets.md`). It covers a measured delay
-// before the workbench is usable: it only fades in when loading takes longer than `delayMs`, and the
-// parts splash contribution removes it as soon as the workbench lays out. It never waits for
-// extensions, the CloudForge service or provider schemas; those load behind a usable window.
+// CloudForge startup surface. A plain background with the loading dialog in the lower left.
+// It fades in only when loading takes longer than `delayMs`, and the parts splash contribution
+// removes it as soon as the workbench lays out. It never waits for extensions, the CloudForge
+// service or provider schemas; those load behind a usable window.
 
 export const CLOUDFORGE_STARTUP_SCREEN_ID = 'cloudforge-startup-screen';
 /** Event the workbench dispatches on the screen element when it is usable. */
@@ -52,7 +52,6 @@ const STYLE = `
 #${CLOUDFORGE_STARTUP_SCREEN_ID}.cf-hc-dark { background: #000; color: #fff; }
 #${CLOUDFORGE_STARTUP_SCREEN_ID}.cf-hc-light { background: #fff; color: #000; }
 #${CLOUDFORGE_STARTUP_SCREEN_ID}.cf-leaving { opacity: 0 !important; animation: none; }
-#${CLOUDFORGE_STARTUP_SCREEN_ID} .cf-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; }
 #${CLOUDFORGE_STARTUP_SCREEN_ID} .cf-panel {
 	position: relative; margin: 0 0 clamp(16px, 5vh, 40px) clamp(16px, 4vw, 40px);
 	display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; row-gap: 10px; align-items: center;
@@ -98,18 +97,6 @@ export function showCloudForgeStartupScreen(options: ICloudForgeStartupScreenOpt
 	screen.id = CLOUDFORGE_STARTUP_SCREEN_ID;
 	screen.className = `cf-${options.theme}`;
 	screen.style.setProperty('--cf-delay', `${Math.max(0, options.delayMs)}ms`);
-
-	// The artwork is for the light theme only; dark and high contrast use the built-in surface.
-	if (options.theme === 'light') {
-		const art = document.createElement('img');
-		art.className = 'cf-art';
-		art.alt = '';
-		art.setAttribute('aria-hidden', 'true');
-		art.decoding = 'async';
-		art.onerror = () => art.remove();
-		art.src = new URL('./media/cloudforge-splash-light.webp', import.meta.url).toString();
-		screen.appendChild(art);
-	}
 
 	const panel = document.createElement('div');
 	panel.className = 'cf-panel';

@@ -39,7 +39,7 @@ const desktopResourcePatterns = [
 	'vs/code/electron-browser/workbench/workbench.html',
 	'vs/code/electron-browser/workbench/workbench-dev.html',
 
-	// CloudForge startup screen artwork
+	// CloudForge startup mark. The plain startup background is CSS, not an image.
 	'vs/code/electron-browser/workbench/media/cloudforge-*.{png,webp}',
 	'vs/sessions/electron-browser/sessions.html',
 	'vs/sessions/electron-browser/sessions-dev.html',

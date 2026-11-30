@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Stage folder restored, splash artwork removed — Grok, 30 November 2026
+
+The cleanup had moved the build onto **Z:/CFStage/VSCode-win32-x64** and deleted **Z:/CFStage/stage-7ce5d9c-f23581f** and **Z:/CFStage/templates-2d668e6**. Those two paths are restored. The stage app is a copy of the live payload, 3,416 files. The installer beside it is the same **CloudForgeSetup-x64.exe**, 332,456,355 bytes. `python tools/cftemplate.py build` wrote 30 packages and `index.json` back into **Z:/CFStage/templates-2d668e6**.
+
+The startup artwork is removed in source (`cloudForgeStartupScreen.ts`, `cloudforge-splash-light.webp` deleted) and in the on-disk workbench bundles at the live path, the restored stage path, and **E:/Orca/CloudForge-Code/VSCode-win32-x64**. Startup keeps the plain background and the lower-left loading dialog. `node --check` passed on the patched `workbench.js`. Its product checksum is **YaD+EiZzuefnQYgO7lh93umFswgCPBR15uV4zBNei30**. The recorded product commit is still **7ce5d9c432918983692c9427aa8fe01eb7781a02**. This splash edit is not committed.
+
 ## Wizard guidance, online templates, and add to current — Grok, 30 November 2026
 
 `fXrazor/yellowtail` add-to-current is **e88100d2d50f6c762c80052f61a342edb95f2e0f**, on the wizard merge **6816e21751d** and desktop **032ea46f042**. The three pull requests stayed open on GitHub (vscode#17, CloudForge#6, cloudforge-templates#1). Nothing was pushed. Both template checkouts are **2d668e6** (cloudforge-templates#1). Protocol stays 1.
