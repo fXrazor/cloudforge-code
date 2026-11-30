@@ -485,6 +485,26 @@ CommandsRegistry.registerCommand('_cloudforge.openSource', async (accessor, work
 });
 
 /**
+ * Where an architecture's files are on disk, as URIs, so the extension can put the credential
+ * check's findings in the Problems panel. Only single file names inside the active architecture's
+ * verified root, at most 200, for the current revision. Nothing is read or opened.
+ */
+CommandsRegistry.registerCommand('_cloudforge.sourceFileUris', async (accessor, workspaceId: unknown, architectureId: unknown, sourceRevision: unknown, fileNames: unknown): Promise<CloudForgeCallResult> => {
+	if (!Array.isArray(fileNames) || fileNames.length > 200 || !fileNames.every(isSourceSegment)) {
+		return failure('SCOPE_DENIED', 'The requested source is not active in this window.');
+	}
+	const resolved = await resolveArchitectureSource(accessor, workspaceId, architectureId, sourceRevision);
+	if (isFailure(resolved)) {
+		return resolved;
+	}
+	const uris: Record<string, string> = {};
+	for (const fileName of fileNames as string[]) {
+		uris[fileName] = URI.joinPath(resolved.root, ...resolved.graph.sourceRoot, fileName).toString();
+	}
+	return { ok: true, value: uris };
+});
+
+/**
  * Opens a diagnostic's reported file and line (for example from `runEngineValidate`) inside the active
  * architecture's verified root. The file must be a single `.tf` / `.tf.json` name; the revision must still
  * be current, so a stale diagnostic never opens a line in changed source.

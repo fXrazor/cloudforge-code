@@ -750,6 +750,36 @@ export function canOpenFinding(finding: CredentialFinding): boolean {
 	return /\.(tf|tf\.json|tfvars|tfvars\.json)$/i.test(finding.file) && finding.code !== 'GIT_NOT_IGNORED';
 }
 
+export interface CredentialProblem {
+	readonly file: string;
+	/** Zero-based; 0 when the finding is about the whole file. */
+	readonly line: number;
+	readonly severity: 'warning' | 'information';
+	readonly code: CredentialCode;
+	readonly message: string;
+}
+
+/**
+ * The credential check as Problems-panel entries, grouped by file. High and warning findings are
+ * warnings; notices are information. The message is the plain title and what to do, never a value.
+ */
+export function credentialProblems(check: CredentialCheck): Map<string, CredentialProblem[]> {
+	const out = new Map<string, CredentialProblem[]>();
+	for (const finding of check.findings) {
+		const { title, advice } = describeCredentialFinding(finding);
+		const list = out.get(finding.file) ?? [];
+		list.push({
+			file: finding.file,
+			line: finding.line ? finding.line - 1 : 0,
+			severity: finding.severity === 'notice' ? 'information' : 'warning',
+			code: finding.code,
+			message: `${title}. ${advice}`,
+		});
+		out.set(finding.file, list);
+	}
+	return out;
+}
+
 /** A title and what to do, in plain words. `subject` is text from the project, escaped by the caller. */
 export function describeCredentialFinding(finding: CredentialFinding): { readonly title: string; readonly advice: string } {
 	const subject = finding.subject ?? '';
