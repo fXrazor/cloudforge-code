@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Templates: Open templates folder (slice 2) — Claude, 1 December 2026
+
+Second slice of the [remove/delete + package-folder handoff](docs/cloudforge/template-remove-and-downloads-handoff.md). Branch **claude/downloaded-remove**, based on `origin/main` at `e100b153b18`. Desktop only; no Rust change.
+
+- **What:** the Template Library hero has an **Open templates folder** button. It posts a new (strict-parsed) `openFolder` webview message → `cloudforge.templates.openFolder` → `env.openExternal(context.globalStorageUri)`, opening the extension's data folder on the PC (easy to find, e.g. `%APPDATA%/…/User/globalStorage/cloudforge.cloudforge`).
+- **Caveat / follow-up:** the canonical `.cftemplate.zip` store is service-owned (the broker passes no data dir), so this opens the extension folder, not necessarily the service store. To open the real package folder, add a small Rust method (e.g. `templateStorePath`) or have the service write packages under `globalStorageUri` (coordinate in `fXrazor/cloudforge-backend` + canonical protocol).
+- **Files:** `src/templates/libraryProtocol.ts` (openFolder message), `src/templates/libraryPanel.ts` (case), `src/templates/index.ts` (command, +`env` import), `resources/templates/library.js` (button + handler), `test/templateLibraryUi.test.ts` (parse test), handoff doc.
+- **Checks run here:** `node --check library.js`, extension `node --test test/*.test.ts` 221/221, `tsc --noEmit` clean.
+- **Not run:** Chromium/installed-Workbench click-through (button opens the folder).
+- **Next (slice 3):** "Download…" a single package to a chosen folder (reuse `exportTemplatePackage`).
+
 ## Downloaded templates: Remove from Downloaded (slice 1) — Claude, 1 December 2026
 
 First slice of the [remove/delete + package-folder handoff](docs/cloudforge/template-remove-and-downloads-handoff.md). Branch **claude/downloaded-remove**, based on `origin/main` at `1064a6d4df0`. Desktop only; no Rust change (reuses `removeCachedTemplate`).

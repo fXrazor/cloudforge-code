@@ -527,7 +527,7 @@
 		const activeChip = S.provider;
 		view.innerHTML =
 			'<div class="lib">' +
-			'<div class="lib-hero"><div class="t">' + libraryHeading + '<p>Start from an architecture that already works. Every template is checked on this computer before you use it, and nothing is ever run.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button></div>' +
+			'<div class="lib-hero"><div class="t">' + libraryHeading + '<p>Start from an architecture that already works. Every template is checked on this computer before you use it, and nothing is ever run.</p></div><button type="button" class="btn ghost" data-refresh title="Check the library again">' + ICON.refresh + 'Refresh</button><button type="button" class="btn secondary" data-import>' + ICON.import + 'Import file…</button><button type="button" class="btn ghost" data-openfolder title="Open the templates folder on this PC">Open templates folder</button></div>' +
 			'<p class="fresh">' + freshness() + (S.project && S.project.activeName ? '<span>' + st('info', 'Fit is checked against ' + S.project.activeName) + '</span>' : '') + '</p>' +
 			'<div class="toolbar"><div class="search">' + ICON.search + '<input class="input" id="q" type="search" placeholder="Search names, tags or resource types" aria-label="Search templates" value="' + esc(S.q) + '">' + (S.q ? '' : '<span class="kbd" aria-hidden="true">/</span>') + '</div>' +
 			'<label for="sort" class="note">Sort</label><select class="input" id="sort">' +
@@ -1168,7 +1168,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1214,6 +1214,7 @@
 			if (d[attr]) { S.menu = false; const t = byKey(d[attr]); if (t) { post({ type, templateId: t.id, version: t.version }); } render(); return; }
 		}
 		if (d.copy) { S.menu = false; post({ type: 'copy', text: d.copy }); render(); return; }
+		if (d.openfolder) { post({ type: 'openFolder' }); return; }
 		if (d.remove) { S.menu = false; const t = byKey(d.remove); if (t) { post({ type: 'remove', templateId: t.id, version: t.version }); } render(); return; }
 		if (d.openfile) { const t = byKey(S.key); if (t) { post({ type: 'openFile', templateId: t.id, version: t.version, fileName: d.openfile }); } return; }
 		if (d.chip) { S.provider = d.chip; render(); return; }

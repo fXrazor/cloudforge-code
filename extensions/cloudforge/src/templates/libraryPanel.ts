@@ -252,6 +252,9 @@ export class TemplateLibraryPanel implements Disposable {
 			case 'importFile':
 				await commands.executeCommand('cloudforge.templates.importFile');
 				return;
+			case 'openFolder':
+				await commands.executeCommand('cloudforge.templates.openFolder');
+				return;
 			case 'remove':
 				await commands.executeCommand('cloudforge.templates.remove', message.templateId, message.version);
 				return;

@@ -9,7 +9,7 @@
 import { isTemplateId, isTemplateVersion } from './model.ts';
 
 export type LibraryMessage =
-	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' }
+	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' | 'openFolder' }
 	| { readonly type: 'details' | 'compatibility' | 'remove' | 'exportPackage' | 'newVersion' | 'editDetails'; readonly templateId: string; readonly version: string }
 	| { readonly type: 'validate' | 'planAdd' | 'applyAdd'; readonly templateId: string; readonly version: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'create'; readonly templateId: string; readonly version: string; readonly name: string; readonly values: Readonly<Record<string, string>> }
@@ -61,7 +61,7 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 		return undefined;
 	}
 	switch (value.type) {
-		case 'ready': case 'refresh': case 'importFile': case 'createFromArchitecture':
+		case 'ready': case 'refresh': case 'importFile': case 'createFromArchitecture': case 'openFolder':
 			return { type: value.type };
 		case 'copy':
 			return typeof value.text === 'string' && value.text.length > 0 && value.text.length <= 512 ? { type: 'copy', text: value.text } : undefined;

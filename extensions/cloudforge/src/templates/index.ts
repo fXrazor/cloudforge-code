@@ -6,7 +6,7 @@
 // Template Library wiring: the shared store, the Templates view, the library page and commands.
 
 import { existsSync } from 'node:fs';
-import { commands, l10n, Uri, window, workspace, type Event, type ExtensionContext } from 'vscode';
+import { commands, env, l10n, Uri, window, workspace, type Event, type ExtensionContext } from 'vscode';
 import { loadIconCatalogue } from './iconCatalogue';
 import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo, type TemplateLayoutSeed } from './libraryPanel';
 import { createTemplateClient, isTemplateId, isTemplateVersion, type CatalogueAutoRefresh, type CatalogueRefreshReport, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
@@ -175,6 +175,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 
 	context.subscriptions.push(
 		commands.registerCommand('cloudforge.openTemplateLibrary', () => panel.show()),
+		commands.registerCommand('cloudforge.templates.openFolder', () => env.openExternal(context.globalStorageUri)),
 		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
 			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),
 		commands.registerCommand('cloudforge.templates.refresh', async () => {
