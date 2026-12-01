@@ -3480,6 +3480,15 @@ export function activate(context: ExtensionContext): void {
 		isValidArchitectureName,
 		readCanvasLayout: (architectureId, addresses) => canvas.requestTemplateLayout(architectureId, addresses),
 		seedTemplateLayout: (architectureId, seed) => canvas.seedTemplateLayout(architectureId, seed),
+		activeArchitectureFolder: () => {
+			const project = templatesController.current;
+			const architecture = project?.architectures.find(item => item.architectureId === templatesController.activeArchitectureId);
+			const folder = templatesController.projectFolder();
+			if (!architecture || !folder || architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+				return undefined;
+			}
+			return Uri.joinPath(folder, 'architectures', architecture.displayName).fsPath;
+		},
 	});
 	activateSidePanel(context, {
 		callService,

@@ -15,6 +15,8 @@ import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
 import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
+import { describeTrivySummary, summariseTrivy } from './trivyScan.ts';
+import { scanWithTrivy } from './trivyRunner.ts';
 import type { TemplateStore, TemplateView } from './store';
 
 export interface LibraryProjectInfo {
@@ -61,6 +63,8 @@ export interface TemplateLibraryHost {
 	isValidArchitectureName(name: string): boolean;
 	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
+	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
+	activeArchitectureFolder?(): string | undefined;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
 	readonly assetsRoot: Uri | undefined;
 }
@@ -359,10 +363,43 @@ export class TemplateLibraryPanel implements Disposable {
 			await this.post(applied.ok
 				? { type: 'added', key, message: l10n.t('{0} Nothing was run.', built.plan.summary) }
 				: { type: 'addFailed', key, message: applied.message });
+			if (applied.ok) {
+				// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
+				const folder = this.host.activeArchitectureFolder?.();
+				if (folder) {
+					void this.scanAfterAdd(folder, built.templateName);
+				}
+			}
 		} catch {
 			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
 		} finally {
 			this.adding = false;
+		}
+	}
+
+	/** Advisory Trivy scan after a template is added. Never blocks; quiet when Trivy is absent. */
+	private async scanAfterAdd(folder: string, name: string): Promise<void> {
+		const result = await scanWithTrivy(folder);
+		if (result.status === 'unavailable') {
+			// Trivy is optional and not installed; skip quietly rather than nag.
+			return;
+		}
+		if (result.status !== 'ok' || !result.findings.length) {
+			return;
+		}
+		const summary = summariseTrivy(result.findings);
+		const lines = result.findings.slice(0, 25).map(finding =>
+			`${finding.severity} ${finding.id} · ${finding.file}${finding.line ? ':' + finding.line : ''} — ${finding.title}`);
+		if (result.truncated) {
+			lines.push(l10n.t('… and more (report truncated).'));
+		}
+		const details = l10n.t('Show details');
+		const choice = await window.showWarningMessage(
+			l10n.t('Trivy found {0} in {1}. Nothing was blocked; review before you plan.', describeTrivySummary(summary), name),
+			details,
+		);
+		if (choice === details) {
+			void window.showInformationMessage(lines.join('\n'), { modal: true });
 		}
 	}
 
