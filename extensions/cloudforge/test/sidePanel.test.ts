@@ -162,4 +162,7 @@ test('plans use linked cloud accounts only for providers the graph uses', () => 
 	assert.deepStrictEqual(planCloudProviders(['google_compute_network', 'azapi_resource'], connections), ['azure', 'google']);
 	assert.deepStrictEqual(planCloudProviders(['aws_vpc'], connections), []);
 	assert.deepStrictEqual(planCloudProviders([], connections), []);
+	// azuread_* counts as Azure for planning, matching providersInUse (the status view).
+	assert.deepStrictEqual(planCloudProviders(['azuread_user', 'azuread_group'], connections), ['azure']);
+	assert.deepStrictEqual(providersInUse(['azuread_user']), ['azure']);
 });

@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Plan sign-in: count azuread_* as Azure (consistency fix) — Claude, 1 December 2026
+
+Dale asked to continue with the next small step. Branch **claude/azuread-plan-providers** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `b973e8b4656`.
+
+- **Bug:** `providersInUse` (the status view) counted `azurerm_`, `azapi_` **and** `azuread_` resource types as Azure, but `planCloudProviders` (which decides which providers a plan runs signed in for) only counted `azurerm_`/`azapi_`. An architecture using only Entra ID resources (for example `azuread_user`, `azuread_group`) was therefore shown as using Azure, yet a plan would not sign in for Azure.
+- **Fix:** `planCloudProviders` now derives its used-provider set from `providersInUse`, so the two can never drift again. `src/sidePanel/model.ts` (one function); `test/sidePanel.test.ts` extended with azuread_-only cases for both `planCloudProviders` and `providersInUse`.
+- **Checks run here:** extension `node --test test/*.test.ts` 219/219 pass; `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
+- **Not run:** installed Workbench; no Rust change.
+- **Next:** Dale's Windows checklist; nothing else open in this slice.
+
 ## Project Status: install-CLI link when a cloud CLI is missing — Claude, 1 December 2026
 
 Dale asked for a small product-stage slice. Branch **claude/handoff-small-part** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `8cc075e26a4`.

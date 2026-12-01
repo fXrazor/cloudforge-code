@@ -566,19 +566,9 @@ document.addEventListener('click', event => {
  * linked connection in this project. Order follows CLOUD_PROVIDERS so the request is stable.
  */
 export function planCloudProviders(resourceTypes: readonly (string | null | undefined)[], connections: readonly CloudConnection[]): CloudProvider[] {
-	const used = new Set<CloudProvider>();
-	for (const type of resourceTypes) {
-		if (!type) {
-			continue;
-		}
-		if (type.startsWith('azurerm_') || type.startsWith('azapi_')) {
-			used.add('azure');
-		} else if (type.startsWith('aws_')) {
-			used.add('aws');
-		} else if (type.startsWith('google_')) {
-			used.add('google');
-		}
-	}
+	// Reuse providersInUse so the providers a plan signs in for never drift from the providers the
+	// status view reports (both must count azurerm_, azapi_ and azuread_ as Azure).
+	const used = new Set(providersInUse(resourceTypes));
 	return CLOUD_PROVIDERS.filter(provider => used.has(provider) && connections.some(connection => connection.provider === provider && connection.linked));
 }
 
