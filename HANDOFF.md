@@ -2,11 +2,12 @@
 
 ## Template Library: official online catalogue in the desktop — Claude, 1 December 2026
 
-Branch **claude/project-thread-2dm0k0** (pairs with fXrazor/cloudforge-backend's same branch, which adds `refreshTemplateCatalogue`; merge both). The desktop now:
+Merged 1 Dec (cloudforge-code #23 with cloudforge-backend #11). The desktop now:
 - Reads the online catalogue's status from `listTemplateSources` and calls `refreshTemplateCatalogue` (`model.ts` `onlineStatus`, `refreshCatalogue`, strict parsers).
 - New setting `cloudforge.templates.autoRefresh`: `daily` (default: when the Template Library or Templates view opens and the copy is a day old, waiting an hour after a failure), `manual` (Refresh only) or `off` (never). `shouldRefreshCatalogue` in `model.ts` decides; `TemplateStore.refreshOnline` runs it once at a time and reloads the list when something new arrived.
 - Refresh (page button and `cloudforge.templates.refresh`) downloads now and says what failed. The page's status line and the Templates view's Sources show "not set up", "not downloaded yet", "Checking the online catalogue…" or "Last online check failed; using the saved copy (catalogue of …)". Downloaded templates fill the existing Downloaded shelf and section (`source: "remote"`).
 - Until the official public key is compiled into the service, everything reports "not set up" and nothing touches the network.
+- **Live since 1 Dec 10:25 UTC (merged as #23).** The service has the official key (id `49FACDBBB0546EAC`) and the first signed catalogue is published: fXrazor/cloudforge-templates release `catalogue-v0.1.0` (30 templates, `generatedAt` 2026-12-01T10:17:56Z, index.json SHA-256 `71febea2…7321`). The service's refresh code accepted it end to end in a Linux run (30 downloaded, second refresh unchanged). GitHub Actions is off on Dale's account, so releases are built, signed and uploaded from Dale's PC (see cloudforge-templates CONTRIBUTING.md, "Publishing from your PC"). Not yet checked in the Windows app.
 
 Tests: extension `tsc` clean, `node --test test/*.test.ts` 217 pass (new `test/templateOnlineCatalogue.test.ts`); page status line render-checked in headless Chromium. Windows checks: `/mnt/project-files/template-library/online-catalogue/TEST-CHECKLIST.md`.
 
