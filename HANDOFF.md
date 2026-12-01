@@ -21,6 +21,14 @@ Documentation integration commits: Code `36ead06d59104a744ae0e745d34499904f72ffe
 
 Latest packaged integration baseline (not rebuilt for this documentation review): `Z:\CFStage\yellowtail-integration-2026-11-30`. Its manifest records desktop `9ac69a5bfe55f6b129aaced4ac0f8dfe7bcde104`, service `a20f777462e50d1cef119cff91d48a93e285c09b`, protocol 1, 219 extension tests, 318 Studio tests, and an offline service smoke (24 Azure regions, clean exit). The installer is unsigned. The desktop build commit is not an ancestor of the Code main branch (the review branch was based at `57c4dd66367a5dcef8b7636215491e3a118ca264`); inspect its branch-specific delta before treating it as the source baseline. This build predates Stage 13 deployment implementation and is not deployment verification.
 
+### Runtime verification on main — 1 December 2026
+
+These baseline checks followed the documentation review and do not verify Stage 13 deployment behavior. Tested Code revision `5a9bcb37354348282778d693ede028d6acfb19c6`; Backend revision `6e27fb7b50ec99f8139f151124739c7a0059ec39`.
+
+- Extension tests passed 218/218 and the extension TypeScript check passed. Studio tests passed 319/319 and its TypeScript check passed from a temporary `C:` copy containing the Studio package, sibling extension sources, and required fixtures.
+- The focused Electron-main broker test could not run because Mocha was absent from the Code checkout's `node_modules`. No desktop package build or installed-app smoke was run; no Terraform apply or live cloud operation was run. Stage 13 deployment runtime remains unimplemented.
+- Installing Studio dependencies on `Z:` failed with Windows OS error 433. Retrying with a `C:` pnpm store and `--package-import-method=copy` also failed while writing package files into `Z:\CloudForge-Code\extensions\cloudforge\studio\node_modules\.pnpm`; the failure was not limited to cross-volume hardlinks. Do not add a machine-specific `C:` path to repository configuration. Repair the host's `Z:` drive or use a local `C:` checkout/copy for installs and tests.
+
 **Next action:** no implementation today. When the user resumes implementation, begin the Code integration tasks in `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service\tasks\plan.md`; the protocol gate is already passed. Keep the scope split across the existing isolated worktrees and report tested revisions and checks in both handoffs.
 
 ## Template Library: official online catalogue in the desktop — Claude, 1 December 2026
