@@ -6,30 +6,28 @@ SVGs in this folder (keep the names) and re-run the generator, then rebuild the 
 ## Files
 
 - `cloudforge-anvil-purple.svg` — purple tile (`#5B21FF` background, white mark). Used for the
-  **launcher / app icons** (Windows `.ico` + tiles, macOS `.icns`, Linux `.png`, server/web icons).
-- `cloudforge-anvil-white.svg` — white mark on transparent. Source for the **activity-bar /
-  sidebar** mark and anywhere the logo is shown on a dark/blanked surface.
+  **large logo display** (the welcome/walkthrough background image).
+- `cloudforge-anvil-white.svg` — white mark on transparent. Source/reference for the anvil mark.
 
 ## Where each is used
 
 | Asset | Source | Wired at |
 | --- | --- | --- |
-| Activity bar / sidebar mark | `cloudforge-anvil-white.svg` (recoloured to `currentColor`) | `extensions/cloudforge/resources/cloudforge-activity.svg` → `package.json` `viewsContainers` |
+| Activity bar / sidebar mark | **old "F" mark** (theme-adaptive `currentColor`) | `extensions/cloudforge/resources/cloudforge-activity.svg` → `package.json` `viewsContainers` |
+| App tray / desktop taskbar / app icons | **old icons** (unchanged) | `resources/win32/code.ico`, `resources/darwin/code.icns`, `resources/linux/code.png` |
+| Welcome / walkthrough large logo (background) | `cloudforge-anvil-purple.svg` | `extensions/cloudforge-welcome/media/cloudforge.png` (rendered 512px) |
 | Extension marketplace icon | (existing) | `extensions/cloudforge/resources/cloudforge-icon.png` → `package.json` `icon` |
-| Windows app icon + tiles | `cloudforge-anvil-purple.svg` | `resources/win32/code.ico`, `code_70x70.png`, `code_150x150.png` |
-| macOS app icon | `cloudforge-anvil-purple.svg` | `resources/darwin/code.icns` (built on macOS with `iconutil`) |
-| Linux app icon | `cloudforge-anvil-purple.svg` | `resources/linux/code.png` |
-| Server / web icons | `cloudforge-anvil-purple.svg` | `resources/server/favicon.ico`, `code-192.png`, `code-512.png` |
 
-The activity-bar mark uses `fill="currentColor"` so VS Code tints it to the theme foreground
-(the "blanked" look), exactly as before — it adapts to light and dark without a second file.
+The sidebar keeps the old "F" mark with `fill="currentColor"` so VS Code tints it to the theme
+foreground (the "blanked" look) — it adapts to light and dark. The large welcome image uses the
+purple forge anvil.
 
-## Regenerating the launcher icons
+## Regenerating the welcome logo
 
-`generate-icons.mjs` renders the purple SVG to the raster sizes and packs the `.ico` files.
-It needs `@resvg/resvg-js` and `to-ico` (fetched on first run). Run from the repo root:
+`generate-icons.mjs` renders the purple SVG to the raster icons. To regenerate just the welcome
+image (512px PNG), run it and copy the 512px render to
+`extensions/cloudforge-welcome/media/cloudforge.png`, or use `@resvg/resvg-js` directly:
 
-    node extensions/cloudforge/resources/brand/generate-icons.mjs
+    node -e "const{Resvg}=require('@resvg/resvg-js');const fs=require('fs');fs.writeFileSync('extensions/cloudforge-welcome/media/cloudforge.png',new Resvg(fs.readFileSync('extensions/cloudforge/resources/brand/cloudforge-anvil-purple.svg','utf8'),{fitTo:{mode:'width',value:512}}).render().asPng())"
 
-On macOS, build `code.icns` from the generated PNGs with `iconutil` (the script prints the
-command). The activity-bar SVG needs no generation — edit it directly.
+The activity-bar SVG needs no generation — edit it directly.
