@@ -223,14 +223,19 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 			if (!template) {
 				return;
 			}
-			if (template.source !== 'local') {
+			if (template.source === 'builtin') {
 				void window.showInformationMessage(l10n.t('Built-in templates cannot be removed.'));
 				return;
 			}
+			const downloaded = template.source === 'remote';
 			const remove = l10n.t('Remove');
-			const choice = await window.showWarningMessage(l10n.t('Remove {0} {1} from My Library?', template.name, template.version), {
+			const choice = await window.showWarningMessage(downloaded
+				? l10n.t('Remove {0} {1} from Downloaded?', template.name, template.version)
+				: l10n.t('Remove {0} {1} from My Library?', template.name, template.version), {
 				modal: true,
-				detail: l10n.t('Only the stored package is removed. Architectures created from it are not changed.'),
+				detail: downloaded
+					? l10n.t('Only the downloaded copy on this PC is removed. You can download it again from the catalogue. Architectures created from it are not changed.')
+					: l10n.t('Only the stored package is removed. Architectures created from it are not changed.'),
 			}, remove);
 			if (choice !== remove) {
 				return;
@@ -241,7 +246,9 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 				return;
 			}
 			await store.load(true);
-			void window.showInformationMessage(l10n.t('Removed {0} {1} from My Library.', template.name, template.version));
+			void window.showInformationMessage(downloaded
+				? l10n.t('Removed {0} {1} from Downloaded.', template.name, template.version)
+				: l10n.t('Removed {0} {1} from My Library.', template.name, template.version));
 		}),
 	);
 	return panel;

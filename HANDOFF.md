@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Downloaded templates: Remove from Downloaded (slice 1) — Claude, 1 December 2026
+
+First slice of the [remove/delete + package-folder handoff](docs/cloudforge/template-remove-and-downloads-handoff.md). Branch **claude/downloaded-remove**, based on `origin/main` at `1064a6d4df0`. Desktop only; no Rust change (reuses `removeCachedTemplate`).
+
+- **What:** Downloaded templates (`source: 'remote'`) can now be removed. The details **⋯** menu shows **Remove from Downloaded…** for remote templates (My Library keeps **Remove from My Library…**; built-ins still have none). `cloudforge.templates.remove` now only refuses `builtin`, uses Downloaded-specific confirm/success wording ("Only the downloaded copy on this PC is removed… You can download it again"), calls `removeCachedTemplate`, and reloads the list. The `data-remove` webview handler was already generic (`{type:'remove', templateId, version}`).
+- **Files:** `resources/templates/library.js` (menu item), `src/templates/index.ts` (command), `docs/cloudforge/template-remove-and-downloads-handoff.md` (slice marked done).
+- **Checks run here:** `node --check library.js`, extension `node --test test/*.test.ts` 221/221, `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
+- **Not run:** Chromium/installed-Workbench click-through (remove a downloaded template, confirm it disappears and can be re-downloaded).
+- **Next (slices 2–3 in the doc):** "Open templates folder" (easy-to-find PC path) and "Download…" a single package.
+
 ## My Library Versions tab: already present; "What changed" fallback + Studio deps — Claude, 1 December 2026
 
 Dale asked to write the `library.js` Versions UI and install the Studio deps. Finding: the **Versions tab already exists and is fully wired** in `resources/templates/library.js` — `tabsFor` adds it for local templates, `detailPanel` (`case 'versions`) renders `versionsPanel`, `localVersions` lists every stored version newest-first, and `data-openversion` opens a version. The earlier "Open next: a Versions tab" note was stale. Branch **claude/template-versions-ui** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `c42ec4593d0`.

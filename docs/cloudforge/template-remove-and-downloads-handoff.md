@@ -38,7 +38,7 @@ This is split off from the main `HANDOFF.md` on purpose so it can be picked up o
 
 ## Suggested slices (small, verifiable)
 
-1. **Downloaded Remove** — card + details action wired to `removeCachedTemplate`, with `removable` guard and reload. Node-testable via the model/store; webview click-through in Chromium.
+1. **Downloaded Remove** — DONE (desktop, `main`). The details ⋯ menu now shows **Remove from Downloaded…** for `source: 'remote'` templates; `cloudforge.templates.remove` accepts remote (only `builtin` is refused) with Downloaded-specific confirm/success wording, calls `removeCachedTemplate`, and reloads. `data-remove` was already generic. Verified: `node --check library.js`, extension 221/221, `tsc --noEmit`. Remaining: Chromium click-through (remove a downloaded template, confirm it can be re-downloaded).
 2. **Open templates folder** — resolve the folder path (service or desktop), add the button, open it. Node-testable for the path/format; click-through for the open.
 3. **Download…** — reuse `exportTemplatePackage`; file-picker save. Node-testable for the bytes/name; click-through for the picker.
 
