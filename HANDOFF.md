@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Template Library: official online catalogue in the desktop — Claude, 1 December 2026
+
+Branch **claude/project-thread-2dm0k0** (pairs with fXrazor/cloudforge-backend's same branch, which adds `refreshTemplateCatalogue`; merge both). The desktop now:
+- Reads the online catalogue's status from `listTemplateSources` and calls `refreshTemplateCatalogue` (`model.ts` `onlineStatus`, `refreshCatalogue`, strict parsers).
+- New setting `cloudforge.templates.autoRefresh`: `daily` (default: when the Template Library or Templates view opens and the copy is a day old, waiting an hour after a failure), `manual` (Refresh only) or `off` (never). `shouldRefreshCatalogue` in `model.ts` decides; `TemplateStore.refreshOnline` runs it once at a time and reloads the list when something new arrived.
+- Refresh (page button and `cloudforge.templates.refresh`) downloads now and says what failed. The page's status line and the Templates view's Sources show "not set up", "not downloaded yet", "Checking the online catalogue…" or "Last online check failed; using the saved copy (catalogue of …)". Downloaded templates fill the existing Downloaded shelf and section (`source: "remote"`).
+- Until the official public key is compiled into the service, everything reports "not set up" and nothing touches the network.
+
+Tests: extension `tsc` clean, `node --test test/*.test.ts` 217 pass (new `test/templateOnlineCatalogue.test.ts`); page status line render-checked in headless Chromium. Windows checks: `/mnt/project-files/template-library/online-catalogue/TEST-CHECKLIST.md`.
+
 ## Template Library: canvas layout, save a selection, Versions tab — Claude, 1 December 2026
 
 Branch **claude/project-thread-2dm0k0** (pairs with the same branch in fXrazor/cloudforge-backend, which returns `changelog` from `getTemplateDetails`; merge both). What it adds:

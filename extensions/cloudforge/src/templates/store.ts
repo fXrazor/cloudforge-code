@@ -10,7 +10,7 @@
 import { EventEmitter, type Event } from 'vscode';
 import { parameterFields, type ParameterField } from './parameters';
 import { buildTemplateDiagram, templateVariables, type CatalogueLookup, type DiagramProvider, type TemplateDiagram } from './preview';
-import type { TemplateClient, TemplateDetails, TemplateListPage, TemplateResult, TemplateSummary } from './model';
+import { shouldRefreshCatalogue, type CatalogueAutoRefresh, type CatalogueRefreshReport, type OnlineCatalogueStatus, type TemplateClient, type TemplateDetails, type TemplateListPage, type TemplateResult, type TemplateSummary } from './model';
 
 export interface TemplateView {
 	readonly details: TemplateDetails;
@@ -19,6 +19,8 @@ export interface TemplateView {
 }
 
 const LIST_LIMIT = 200;
+/** The online catalogue's status is read again at most this often unless asked. */
+const STATUS_INTERVAL_MS = 5 * 60 * 1000;
 
 export class TemplateStore {
 	private page: TemplateListPage | undefined;
@@ -27,8 +29,72 @@ export class TemplateStore {
 	private readonly views = new Map<string, Promise<TemplateResult<TemplateView>>>();
 	private readonly changeEmitter = new EventEmitter<void>();
 	readonly onDidChange: Event<void> = this.changeEmitter.event;
+	private onlineStatus: OnlineCatalogueStatus | undefined;
+	private statusReadAt = 0;
+	private refreshing: Promise<CatalogueRefreshReport | undefined> | undefined;
+	private downloading = false;
 
-	constructor(private readonly client: TemplateClient, private readonly catalogue: () => Promise<CatalogueLookup>) { }
+	constructor(
+		private readonly client: TemplateClient,
+		private readonly catalogue: () => Promise<CatalogueLookup>,
+		private readonly autoRefresh: () => CatalogueAutoRefresh = () => 'daily',
+	) { }
+
+	/** The official online catalogue's status, once read. */
+	get online(): OnlineCatalogueStatus | undefined {
+		return this.onlineStatus;
+	}
+
+	/** True while the online catalogue is being downloaded. */
+	get isRefreshing(): boolean {
+		return this.downloading;
+	}
+
+	/**
+	 * Downloads the official online catalogue when the setting allows it: `force` is the Refresh
+	 * button. Resolves undefined when nothing was downloaded. The list reloads when it changed.
+	 */
+	refreshOnline(force = false): Promise<CatalogueRefreshReport | undefined> {
+		if (this.refreshing) {
+			return this.refreshing;
+		}
+		if (!force && Date.now() - this.statusReadAt < STATUS_INTERVAL_MS) {
+			return Promise.resolve(undefined);
+		}
+		this.refreshing = (async () => {
+			const status = await this.client.onlineStatus();
+			this.statusReadAt = Date.now();
+			if (status.ok) {
+				this.onlineStatus = status.value;
+			}
+			if (!shouldRefreshCatalogue(this.onlineStatus, this.autoRefresh(), force, Date.now())) {
+				this.changeEmitter.fire();
+				return undefined;
+			}
+			this.downloading = true;
+			this.changeEmitter.fire();
+			try {
+				const result = await this.client.refreshCatalogue();
+				if (!result.ok) {
+					return { state: 'failed' as const, message: result.message, templateCount: 0, downloaded: 0, failed: [] };
+				}
+				this.onlineStatus = result.value.online;
+				return result.value.report;
+			} finally {
+				this.downloading = false;
+			}
+		})();
+		return this.refreshing.then(async report => {
+			if (report && (report.state === 'updated' || report.downloaded > 0)) {
+				await this.load(true);
+			} else {
+				this.changeEmitter.fire();
+			}
+			return report;
+		}).finally(() => {
+			this.refreshing = undefined;
+		});
+	}
 
 	get current(): TemplateListPage | undefined {
 		return this.page;

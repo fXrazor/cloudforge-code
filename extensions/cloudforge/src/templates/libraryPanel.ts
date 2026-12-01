@@ -171,7 +171,8 @@ export class TemplateLibraryPanel implements Disposable {
 
 	private postList(): void {
 		const page = this.host.store.current;
-		void this.post(page ? { type: 'list', page } : { type: 'list', error: this.host.store.error ?? l10n.t('The CloudForge service did not answer.') });
+		const online = { online: this.host.store.online ?? null, refreshing: this.host.store.isRefreshing };
+		void this.post(page ? { type: 'list', page, ...online } : { type: 'list', error: this.host.store.error ?? l10n.t('The CloudForge service did not answer.'), ...online });
 		if (page) {
 			void this.postPreviews(page.templates);
 		}
@@ -208,11 +209,20 @@ export class TemplateLibraryPanel implements Disposable {
 				} else {
 					await this.host.store.load();
 				}
+				// The daily check runs in the background; the list updates if it brings anything new.
+				void this.host.store.refreshOnline();
 				return;
 			}
-			case 'refresh':
+			case 'refresh': {
 				await this.host.store.load(true);
+				const report = await this.host.store.refreshOnline(true);
+				if (report?.state === 'failed' || report?.failed.length) {
+					await this.post({ type: 'toast', kind: 'warn', message: report.message });
+				} else if (report?.state === 'updated') {
+					await this.post({ type: 'toast', kind: 'ok', message: report.message });
+				}
 				return;
+			}
 			case 'details': {
 				const key = templateKey(message.templateId, message.version);
 				const result = await this.host.store.view(message.templateId, message.version);

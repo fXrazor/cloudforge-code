@@ -440,11 +440,31 @@
 			'</tbody></table></div>';
 	}
 	const collection = (list, featured) => S.layout === 'grid' ? '<div class="grid' + (featured ? ' featured' : '') + '">' + list.map(cardHtml).join('') + '</div>' : listHtml(list);
+	/** A date such as 1 Dec 2026 from an RFC 3339 UTC time. */
+	function shortDate(time) {
+		const d = new Date(time);
+		return isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+	}
+	function downloadedHint() {
+		const o = S.online;
+		if (!o || o.state === 'notConfigured') { return 'Templates from the CloudForge online catalogue appear here. The online catalogue is not set up in this build yet, so there is nothing to download.'; }
+		if (S.refreshing) { return 'Downloading the online catalogue…'; }
+		return 'Templates from the CloudForge online catalogue appear here. Use Refresh to download them; CloudForge checks the catalogue\u2019s signature and every package before showing it.';
+	}
+	function onlineStatusHtml() {
+		const o = S.online;
+		if (S.refreshing) { return st('info', 'Checking the online catalogue…'); }
+		if (!o || o.state === 'notConfigured') { return st('info', 'Online catalogue not set up'); }
+		if (o.state === 'neverFetched') { return o.lastError ? st('warn', 'Online catalogue not downloaded: ' + o.lastError) : st('info', 'Online catalogue not downloaded yet'); }
+		if (o.state === 'invalid') { return st('warn', o.message); }
+		const age = o.generatedAt ? ' (catalogue of ' + shortDate(o.generatedAt) + ')' : '';
+		return o.lastError ? st('warn', 'Last online check failed; using the saved copy' + age) : '';
+	}
 	function freshness() {
 		const sources = (S.page && S.page.sources) || [];
 		const parts = sources.map(src => st('ok', src.templateCount + ' ' + (src.id === 'builtin' ? 'built in' : src.trust === 'local' ? 'in My Library' : 'from ' + src.name) + ', checked'));
-		if (!sources.some(src => src.id !== 'builtin' && src.trust !== 'local')) { parts.push(st('info', 'Online catalogue not set up')); }
-		return parts.map(p => '<span>' + p + '</span>').join('');
+		parts.push(onlineStatusHtml());
+		return parts.filter(Boolean).map(p => '<span>' + p + '</span>').join('');
 	}
 	function renderLibrary() {
 		const all = templates();
@@ -501,7 +521,7 @@
 			const downloaded = all.filter(t => t.source === 'remote');
 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
 				(mine.length || saveMine ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span>' + saveMine + '</div>' + (mine.length ? collection(sorted(mine)) : '<p class="hint">Save an architecture as a template to reuse it in other projects. Account ids, credentials, state backends and sensitive defaults are left out, and you see the list before anything is saved.</p>') + '</section>' : '') +
-				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">Templates you download from an online source appear here. The CloudForge official catalogue is not set up yet, so there is nothing to download.</p>') + '</section>' +
+				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">' + esc(downloadedHint()) + '</p>') + '</section>' +
 				levelShelves;
 		}
 		const activeChip = S.provider;
@@ -1059,6 +1079,7 @@
 			case 'list':
 				S.loading = false;
 				if (m.page) { S.page = m.page; S.error = undefined; } else { S.error = m.error || 'Unknown error.'; }
+				S.online = m.online || undefined; S.refreshing = !!m.refreshing;
 				if (S.route === 'details' && S.key) { needDetails(S.key); needCompat(S.key); }
 				// With an architecture open, each card shows whether the template fits it.
 				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));

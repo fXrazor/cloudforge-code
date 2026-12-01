@@ -175,6 +175,21 @@
 						}
 					}
 				},
+				"cloudforge.templates.autoRefresh": {
+					"type": "string",
+					"enum": [
+						"daily",
+						"manual",
+						"off"
+					],
+					"enumDescriptions": [
+						"%config.templates.autoRefresh.daily%",
+						"%config.templates.autoRefresh.manual%",
+						"%config.templates.autoRefresh.off%"
+					],
+					"default": "daily",
+					"description": "%config.templates.autoRefresh%"
+				},
 				"cloudforge.startup.preload": {
 					"type": "boolean",
 					"default": true,
