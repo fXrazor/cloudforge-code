@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## CloudForge anvil logos (purple launcher, white sidebar) — Claude, 1 December 2026
+
+Dale supplied new anvil logos and asked to implement them (purple = launcher, white = sidebar/blanked), easy to change later. Branch **claude/cloudforge-anvil-logos**, based on `origin/main` at `1022ec3297c`.
+
+- **Centralized brand assets:** `extensions/cloudforge/resources/brand/` now holds `cloudforge-anvil-purple.svg` (purple `#5B21FF` tile), `cloudforge-anvil-white.svg` (white mark, transparent), a `README.md` manifest (which file is used where + how to regenerate), and `generate-icons.mjs` (renders the purple SVG to the raster launcher icons via `@resvg/resvg-js` + `to-ico`).
+- **Sidebar / activity bar:** `extensions/cloudforge/resources/cloudforge-activity.svg` replaced with the anvil mark using `fill="currentColor"` (theme-adaptive "blanked" look, as before) — shows the new logo in the activity bar and adapts to light/dark.
+- **Launcher icons regenerated from the purple anvil:** `resources/win32/code.ico` (16–256 multi-size), `code_70x70.png`, `code_150x150.png`, `resources/linux/code.png`, `resources/server/{code-192,code-512}.png`, `favicon.ico`. Valid ICO header confirmed.
+- **Not done (macOS only):** `resources/darwin/code.icns` must be built on macOS with `iconutil` (the generator prints the exact steps). The extension marketplace icon `cloudforge-icon.png` was left as-is.
+- **To change the logo later:** drop new SVGs into `resources/brand/` (keep names), run `node extensions/cloudforge/resources/brand/generate-icons.mjs` (needs `npm i -D @resvg/resvg-js to-ico` once), rebuild the product.
+- **Checks:** generator exit 0, ICO header valid, file sizes sane. Product rebuild needed to see the new launcher/sidebar icons.
+
 ## Templates: Download a single package (slice 3) — Claude, 1 December 2026
 
 Third slice of the [remove/delete + package-folder handoff](docs/cloudforge/template-remove-and-downloads-handoff.md). Branch **claude/downloaded-remove**, based on `origin/main` at `595f651ecc0`. Desktop only; no Rust change.
