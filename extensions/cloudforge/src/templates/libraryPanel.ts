@@ -377,11 +377,27 @@ export class TemplateLibraryPanel implements Disposable {
 		}
 	}
 
+	private trivyHintShown = false;
+
 	/** Advisory Trivy scan after a template is added. Never blocks; quiet when Trivy is absent. */
 	private async scanAfterAdd(folder: string, name: string): Promise<void> {
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('templates.trivy', true)) {
+			return;
+		}
 		const result = await scanWithTrivy(folder);
 		if (result.status === 'unavailable') {
-			// Trivy is optional and not installed; skip quietly rather than nag.
+			// Trivy is optional; nudge once per session, then stay quiet.
+			if (!this.trivyHintShown) {
+				this.trivyHintShown = true;
+				const install = l10n.t('Install Trivy');
+				const choice = await window.showInformationMessage(
+					l10n.t('Trivy is not installed, so the code scan was skipped. Install it to scan templates as you add them.'),
+					install,
+				);
+				if (choice === install) {
+					void env.openExternal(Uri.parse('https://trivy.dev'));
+				}
+			}
 			return;
 		}
 		if (result.status !== 'ok' || !result.findings.length) {

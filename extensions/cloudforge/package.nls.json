@@ -43,6 +43,7 @@
 	"config.plan.useLinkedCloudAccounts": "Run Plan with the project's linked cloud accounts (after checking each one's sign-in) when the architecture uses that cloud. Turn off to always plan credential-free.",
 	"config.credentialCheck.problems": "Show the credential check's findings (credentials in provider blocks, secrets in files, local state, files Git would commit) in the Problems panel.",
 	"config.templates.autoRefresh": "When CloudForge downloads the official online template catalogue. It is signed, and every package is checked before it is shown. Nothing in a template is ever run.",
+	"config.templates.trivy": "Run an advisory Trivy security scan of the architecture's Terraform after adding a template. Findings are shown as a non-blocking warning and never prevent the add. Requires Trivy (https://trivy.dev) on your PATH; when it is not installed the scan is skipped.",
 	"config.templates.autoRefresh.daily": "When the Template Library or Templates view opens and the saved copy is more than a day old, and on Refresh.",
 	"config.templates.autoRefresh.manual": "Only when you press Refresh.",
 	"config.templates.autoRefresh.off": "Never. Built-in templates and My Library still work offline.",

@@ -190,6 +190,11 @@
 					"default": "daily",
 					"description": "%config.templates.autoRefresh%"
 				},
+				"cloudforge.templates.trivy": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.templates.trivy%"
+				},
 				"cloudforge.startup.preload": {
 					"type": "boolean",
 					"default": true,
