@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Trivy code scan when adding templates: scan core (slice 1) — Claude, 1 December 2026
+
+Dale asked for an open-source tool that scans code when adding templates; chose **Trivy, non-blocking warnings**. Branch **claude/trivy-scan-core**, based on `origin/main` at `0a538895e08`. Desktop only; no Rust change. Trivy is optional/external (https://trivy.dev).
+
+- **What (this slice):** the verifiable scan core. `src/templates/trivyScan.ts` — a strict parser for `trivy config --format json` (`parseTrivyReport` → findings with id/title/severity/message/file/line/resource/url, capped at `MAX_TRIVY_FINDINGS` = 500), `summariseTrivy`, `describeTrivySummary`, `trivyConfigArgs`. `src/templates/trivyRunner.ts` — `scanWithTrivy(folder, spawn?, timeoutMs?)` runs Trivy with an **injectable spawn**, returns `ok | unavailable (not installed) | failed`, never throws. `test/trivyScan.test.ts` — 10 tests (parse, malformed-drop, cap, summary, and the runner ok/unavailable/failed/bad-json via a fake child).
+- **Checks run here:** extension `node --test test/*.test.ts` 231/231 (10 new), `tsc --noEmit` clean.
+- **Next (slice 2, wiring):** call `scanWithTrivy` on the open architecture's Terraform folder after a template is added (add-to-current), and surface `describeTrivySummary` as a **non-blocking** `window.showWarningMessage` (with a "Details" that lists findings). Skip gracefully and say "Trivy not installed" when `unavailable`. Needs the architecture folder path from the host and a `windowsHide` spawn; keep the scan off the UI thread. Optional: a setting `cloudforge.templates.trivy` (on/off) and an "Install Trivy" hint pointing to trivy.dev.
+
 ## Templates: Open templates folder (slice 2) — Claude, 1 December 2026
 
 Second slice of the [remove/delete + package-folder handoff](docs/cloudforge/template-remove-and-downloads-handoff.md). Branch **claude/downloaded-remove**, based on `origin/main` at `e100b153b18`. Desktop only; no Rust change.
