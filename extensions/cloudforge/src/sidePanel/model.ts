@@ -418,6 +418,7 @@ export type StatusPageMessage =
 	| { readonly type: 'linkConnection'; readonly provider: CloudProvider }
 	| { readonly type: 'storeKey'; readonly provider: CloudProvider }
 	| { readonly type: 'checkSignIn'; readonly provider: CloudProvider }
+	| { readonly type: 'installCli'; readonly provider: CloudProvider }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: CloudProvider };
 
 export function parseStatusPageMessage(value: unknown): StatusPageMessage | undefined {
@@ -435,6 +436,7 @@ export function parseStatusPageMessage(value: unknown): StatusPageMessage | unde
 		case 'linkConnection':
 		case 'storeKey':
 		case 'checkSignIn':
+		case 'installCli':
 			return message.provider === 'azure' || message.provider === 'aws' || message.provider === 'google'
 				? { type: message.type, provider: message.provider }
 				: undefined;
@@ -507,8 +509,11 @@ export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource
 			const checkButton = connection.linked
 				? `<button data-message="checkSignIn" data-provider="${connection.provider}"${isChecking ? ' disabled aria-busy="true"' : ''}>${isChecking ? 'Checking…' : 'Check sign-in'}</button>`
 				: '';
+			const installButton = connection.cliFound
+				? ''
+				: `<button data-message="installCli" data-provider="${connection.provider}">Install ${escapeHtml(providerLabel(connection.provider))} CLI</button>`;
 			return `<li class="connection"><div><strong>${escapeHtml(providerLabel(connection.provider))}</strong> <span class="muted">${escapeHtml(describeConnection(connection))}</span>${warn}${checked}</div>
-				<div class="actions"><button data-message="linkConnection" data-provider="${connection.provider}">${connection.linked ? 'Change' : 'Link'}</button>${key}${checkButton}</div></li>`;
+				<div class="actions"><button data-message="linkConnection" data-provider="${connection.provider}">${connection.linked ? 'Change' : 'Link'}</button>${key}${checkButton}${installButton}</div></li>`;
 		}).join('');
 		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Keys you store go to Windows Credential Manager and are never shown again.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
 	}
@@ -561,19 +566,9 @@ document.addEventListener('click', event => {
  * linked connection in this project. Order follows CLOUD_PROVIDERS so the request is stable.
  */
 export function planCloudProviders(resourceTypes: readonly (string | null | undefined)[], connections: readonly CloudConnection[]): CloudProvider[] {
-	const used = new Set<CloudProvider>();
-	for (const type of resourceTypes) {
-		if (!type) {
-			continue;
-		}
-		if (type.startsWith('azurerm_') || type.startsWith('azapi_')) {
-			used.add('azure');
-		} else if (type.startsWith('aws_')) {
-			used.add('aws');
-		} else if (type.startsWith('google_')) {
-			used.add('google');
-		}
-	}
+	// Reuse providersInUse so the providers a plan signs in for never drift from the providers the
+	// status view reports (both must count azurerm_, azapi_ and azuread_ as Azure).
+	const used = new Set(providersInUse(resourceTypes));
 	return CLOUD_PROVIDERS.filter(provider => used.has(provider) && connections.some(connection => connection.provider === provider && connection.linked));
 }
 

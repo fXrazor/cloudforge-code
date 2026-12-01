@@ -1,12 +1,106 @@
 # CloudForge Code OSS handoff
 
-## Yellowtail integration — 1 December 2026
+## My Library Versions tab: already present; "What changed" fallback + Studio deps — Claude, 1 December 2026
 
-Codex resolved the six conflicts on claude/merge-yellowtail in Z:\CFStage\merge-yellowtail. The integration combines the previously verified desktop main with yellowtail 1d4f2a32f95 and GitHub main 3c072488e00. The expected packaged baseline preserves the Azure, AWS and Google Cloud account shortcuts, bundled graph label sizing, parentage card spacing, template placement and inspector wrapping. The Azure activity bar uses the white SVG from PR #21. The Cloud Connections side panel uses the color logo from GitHub main.
+Dale asked to write the `library.js` Versions UI and install the Studio deps. Finding: the **Versions tab already exists and is fully wired** in `resources/templates/library.js` — `tabsFor` adds it for local templates, `detailPanel` (`case 'versions`) renders `versionsPanel`, `localVersions` lists every stored version newest-first, and `data-openversion` opens a version. The earlier "Open next: a Versions tab" note was stale. Branch **claude/template-versions-ui** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `c42ec4593d0`.
 
-The Template Library keeps My Library, the guarded write review, current CIDR handling and the two-step Add flow. The packaged Rust service validates guarded saves as .tf files. Entered values are saved as defaults for new variables and the architecture keeps existing values.
+- **Change (`resources/templates/library.js`):** the Versions table's "What changed" column now falls back to the version's summary when it has no CHANGELOG entry, instead of always "No changelog entry." (small UX improvement to the existing tab).
+- **Studio deps:** ran `corepack pnpm install --frozen-lockfile` in `extensions/cloudforge/studio` (101 packages, lockfile unchanged). Studio is now verifiable in this checkout.
+- **Checks run here:** `node --check library.js` clean; extension `node --test test/*.test.ts` 221/221; Studio `tsc --noEmit` clean; Studio `node --test src/*.test.ts` 319/319.
+- **Not run:** the webview itself in the installed Workbench (Dale's Windows build) — the one-line fallback is the only visual change to confirm there.
+- **Next:** the data-layer `templateVersionHistory` helper (previous slice) is available to the extension side; `library.js` keeps its own JS copy by design (standalone webview). No further Versions work open.
 
-Extension and Studio type checks passed. The extension suite passed 219 tests and Studio passed 318 tests. Build from the matching commit in Z:\CFStage\yellowtail-integration-2026-11-30\Code. The paired Rust service is backend main a20f777 and protocol 1. Keep the portable baseline in stage-bfb4431-c28c479 for comparison. The full PR #21 and provider-readiness branch remain separate work.
+## My Library Versions: pure version-history helpers (data layer) — Claude, 1 December 2026
+
+Dale asked to continue with the next stage. The user-visible **Versions tab** on the Template Library details page is a browser-webview change (`resources/templates/library.js`), which is only verifiable in Chromium (not runnable in this session) and the Studio deps are not installed here. So this slice lands the verifiable data layer that tab needs, with tests. Branch **claude/template-version-history** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `9dc6396f5f2`.
+
+- **Added (`src/templates/authoring.ts`):** `sortVersionsDesc` (newest-first by SemVer core), `templateVersionHistory(templates)` (groups every version per template id, newest first, ids in first-appearance order — the My Library versions stored side by side), and a shared `versionKey`/`compareVersionsDesc`; `highestVersion` now reuses `sortVersionsDesc` (behaviour unchanged).
+- **Tests (`test/templateAuthoring.test.ts`):** sort order incl. a pre-release, empty list, and grouping/multiple versions per id.
+- **Checks run here:** extension `node --test test/*.test.ts` 221/221 pass; `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
+- **Remaining (next):** wire `templateVersionHistory` into the details page in `resources/templates/library.js` (a "Versions" list: version, "latest" tag, changelog line) and render-check in Chromium; the data is already in the page's template list.
+- **Note:** Studio (`extensions/cloudforge/studio`) `node_modules` is not installed in this checkout, so Studio `tsc`/full Studio tests were not run; the pure `templateLayout` test still passes.
+
+## Template preview: recognise azuread_* as Azure — Claude, 1 December 2026
+
+Dale asked about the other cloud providers and the next stage. AWS and Google each use a single resource prefix (`aws_`, `google_`) and are consistent everywhere; the remaining gap was another Azure `azuread_` omission, this time in the template preview. Branch **claude/azuread-preview-providers** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `33e9ee4c1a4`.
+
+- **Bug:** `providerOfType` in `src/templates/preview.ts` classified only `azurerm_`/`azapi_` as Azure, so a template using only Entra ID resources (`azuread_user`, `azuread_group`, …) was drawn as "other" in the template diagram; `bareType` also left `azuread_` on the short label. `canvas/layout.ts` and `sidePanel/model.ts` already counted `azuread_` as Azure.
+- **Fix:** `providerOfType` now counts `azuread_` as Azure and `bareType` strips the `azuread_` prefix (short label "User"). `test/templateLibraryUi.test.ts` adds `providerOfType`/`shortLabel` azuread_ cases (suite 18→19 there).
+- **Checks run here:** extension `node --test test/*.test.ts` 220/220 pass; `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
+- **Not run:** installed Workbench; no Rust change.
+- **Next:** with all three providers consistent across status, plan sign-in, canvas layout and template preview, the next candidate stages are the My Library "Versions" tab and saving canvas layout with a template (both need Studio work).
+
+## Plan sign-in: count azuread_* as Azure (consistency fix) — Claude, 1 December 2026
+
+Dale asked to continue with the next small step. Branch **claude/azuread-plan-providers** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `b973e8b4656`.
+
+- **Bug:** `providersInUse` (the status view) counted `azurerm_`, `azapi_` **and** `azuread_` resource types as Azure, but `planCloudProviders` (which decides which providers a plan runs signed in for) only counted `azurerm_`/`azapi_`. An architecture using only Entra ID resources (for example `azuread_user`, `azuread_group`) was therefore shown as using Azure, yet a plan would not sign in for Azure.
+- **Fix:** `planCloudProviders` now derives its used-provider set from `providersInUse`, so the two can never drift again. `src/sidePanel/model.ts` (one function); `test/sidePanel.test.ts` extended with azuread_-only cases for both `planCloudProviders` and `providersInUse`.
+- **Checks run here:** extension `node --test test/*.test.ts` 219/219 pass; `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
+- **Not run:** installed Workbench; no Rust change.
+- **Next:** Dale's Windows checklist; nothing else open in this slice.
+
+## Project Status: install-CLI link when a cloud CLI is missing — Claude, 1 December 2026
+
+Dale asked for a small product-stage slice. Branch **claude/handoff-small-part** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `8cc075e26a4`.
+
+- **What:** the Project Status tab already showed "Not linked · <CLI> not found" for a provider whose CLI is absent, but gave no way to get the CLI. It now shows an **Install <Provider> CLI** button on that provider's connection row, only when `cliFound` is false. The button opens the official install guide (`CLI_INSTALL_URLS`, already in `sidePanel/model.ts`) via `env.openExternal`.
+- **Files:** `src/sidePanel/model.ts` — new `installCli` variant on `StatusPageMessage` + `parseStatusPageMessage` (provider-scoped, strict like the other messages), and the install button in `buildStatusHtml`'s connection row. `src/sidePanel/sidePanel.ts` — handles `case 'installCli'` on the status webview by opening the URL. `test/sidePanel.test.ts` — new test asserts only the missing-CLI provider gets the button and that the message parses strictly.
+- **Checks run here:** extension `node --test test/*.test.ts` all pass (incl. the new install-CLI test); `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean; esbuild bundle exit 0.
+- **Not run:** installed Workbench click-through (the button uses the same `env.openExternal` path the Cloud Accounts page's Install CLI button already uses).
+- **Next:** Dale's Windows checklist; nothing else open in this slice.
+
+## App-scoped deployment runs — documentation review, 1 December 2026
+
+The Stage 13 protocol and fixtures are reviewed and locked. The read-only Code path review is complete. **Today's scope was review and documentation only; no Code implementation, build, or test was run during this review.** `git diff --check` passed in this worktree; the Backend Stage 13 fixture checker passed. Code worktree: `Z:\CloudForge-Code.worktrees\app-scoped-deployment`, branch `agents/app-scoped-deployment-code`, reviewed base revision `57c4dd66367a5dcef8b7636215491e3a118ca264`. Backend implementation worktree: `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service`, branch `agents/app-scoped-deployment-service`, base `22925ec57e2e7aa970408b6894c26e3a35de312d`; the integration-owner worktree is `Z:\CloudForge-Backend.worktrees\they-ar-ein-z-cloudforge-code-and-z`.
+
+Documentation integration commits: Code `36ead06d59104a744ae0e745d34499904f72ffeb` and Backend `b66b8fc0d78c8219660c37146e4c67b57982bf89`; each was fast-forwarded to its repository's `main`.
+
+### Reviewed Code findings
+
+- `CloudForgeServiceBroker` starts one Rust sidecar per window and stops it when that window closes. Its channel resolves scope from the calling window's native workspace. Keep this existing behavior for workspace operations; add a separate app-lifetime coordinator route with broker-owned scope registration and window-to-scope authorization.
+- `CloudForgeServiceProcess.call` serializes calls. Coordinator RPC handlers must return promptly while supervised deployment workers run asynchronously, so another window can poll, approve, or cancel without waiting behind a long engine call.
+- The extension's `activeValidation` and polling loop represent one window-scoped validation run. Deployment state must use a separate shared run client/model rather than extending validation state.
+- `runEnginePlan` is the current sanitized read-only preview. It is not the retained, normally locked deployment plan and must not be used as an apply path.
+- The approved Stage 13 contract lets Electron main combine registered scopes from different windows for batches. Closing a window revokes its scope for future requests but must not cancel an already accepted run.
+
+- Electron main owns one app-scoped Rust coordinator; existing workspace sidecars remain per-window. Supervised Terraform/OpenTofu workers exist only while work is active.
+- Before capture, prompt to save relevant dirty Terraform editor buffers under the architecture and identified local modules. Cancel or save failure starts no run; unsaved buffer contents are never deployed.
+- Keep Plan review and Deployment as separate views. Plan review uses a compact action summary, complete paginated operation list, and safe details; do not render a second resource topology. Deployment uses stage status, resource operations, and activity; do not invent progress/ETA.
+- Batch children wait for their dependencies and each child requires separate approval of its exact plan. Cancellation is not rollback; interrupted outcomes must remain explicit.
+
+Latest packaged integration baseline (not rebuilt for this documentation review): `Z:\CFStage\yellowtail-integration-2026-11-30`. Its manifest records desktop `9ac69a5bfe55f6b129aaced4ac0f8dfe7bcde104`, service `a20f777462e50d1cef119cff91d48a93e285c09b`, protocol 1, 219 extension tests, 318 Studio tests, and an offline service smoke (24 Azure regions, clean exit). The installer is unsigned. The desktop build commit is not an ancestor of the Code main branch (the review branch was based at `57c4dd66367a5dcef8b7636215491e3a118ca264`); inspect its branch-specific delta before treating it as the source baseline. This build predates Stage 13 deployment implementation and is not deployment verification.
+
+### Runtime verification on main — 1 December 2026
+
+These baseline checks followed the documentation review and do not verify Stage 13 deployment behavior. Tested Code revision `5a9bcb37354348282778d693ede028d6acfb19c6`; Backend revision `6e27fb7b50ec99f8139f151124739c7a0059ec39`.
+
+- Extension tests passed 218/218 and the extension TypeScript check passed. Studio tests passed 319/319 and its TypeScript check passed from a temporary `C:` copy containing the Studio package, sibling extension sources, and required fixtures.
+- The focused Electron-main broker test could not run because Mocha was absent from the Code checkout's `node_modules`. No desktop package build or installed-app smoke was run; no Terraform apply or live cloud operation was run. Stage 13 deployment runtime remains unimplemented.
+- Installing Studio dependencies on `Z:` failed with Windows OS error 433. Retrying with a `C:` pnpm store and `--package-import-method=copy` also failed while writing package files into `Z:\CloudForge-Code\extensions\cloudforge\studio\node_modules\.pnpm`; the failure was not limited to cross-volume hardlinks. Do not add a machine-specific `C:` path to repository configuration. Repair the host's `Z:` drive or use a local `C:` checkout/copy for installs and tests.
+
+**Next action:** no implementation today. When the user resumes implementation, begin the Code integration tasks in `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service\tasks\plan.md`; the protocol gate is already passed. Keep the scope split across the existing isolated worktrees and report tested revisions and checks in both handoffs.
+
+## Template Library: official online catalogue in the desktop — Claude, 1 December 2026
+
+Merged 1 Dec (cloudforge-code #23 with cloudforge-backend #11). The desktop now:
+- Reads the online catalogue's status from `listTemplateSources` and calls `refreshTemplateCatalogue` (`model.ts` `onlineStatus`, `refreshCatalogue`, strict parsers).
+- New setting `cloudforge.templates.autoRefresh`: `daily` (default: when the Template Library or Templates view opens and the copy is a day old, waiting an hour after a failure), `manual` (Refresh only) or `off` (never). `shouldRefreshCatalogue` in `model.ts` decides; `TemplateStore.refreshOnline` runs it once at a time and reloads the list when something new arrived.
+- Refresh (page button and `cloudforge.templates.refresh`) downloads now and says what failed. The page's status line and the Templates view's Sources show "not set up", "not downloaded yet", "Checking the online catalogue…" or "Last online check failed; using the saved copy (catalogue of …)". Downloaded templates fill the existing Downloaded shelf and section (`source: "remote"`).
+- Until the official public key is compiled into the service, everything reports "not set up" and nothing touches the network.
+- **Live since 1 Dec 10:25 UTC (merged as #23).** The service has the official key (id `49FACDBBB0546EAC`) and the first signed catalogue is published: fXrazor/cloudforge-templates release `catalogue-v0.1.0` (30 templates, `generatedAt` 2026-12-01T10:17:56Z, index.json SHA-256 `71febea2…7321`). The service's refresh code accepted it end to end in a Linux run (30 downloaded, second refresh unchanged). GitHub Actions is off on Dale's account, so releases are built, signed and uploaded from Dale's PC (see cloudforge-templates CONTRIBUTING.md, "Publishing from your PC"). Not yet checked in the Windows app.
+
+Tests: extension `tsc` clean, `node --test test/*.test.ts` 217 pass (new `test/templateOnlineCatalogue.test.ts`); page status line render-checked in headless Chromium. Windows checks: `/mnt/project-files/template-library/online-catalogue/TEST-CHECKLIST.md`.
+
+## Template Library: canvas layout, save a selection, Versions tab — Claude, 1 December 2026
+
+Branch **claude/project-thread-2dm0k0** (pairs with the same branch in fXrazor/cloudforge-backend, which returns `changelog` from `getTemplateDetails`; merge both). What it adds:
+- **Layout saved with a template.** Studio's `src/templateLayout.ts` builds `layout.json` (schema 1.0.0, keyed by Terraform address: positions moved to the origin, container sizes, nesting, labels, icon overrides, frames and notes, design connectors, groups). The host asks for it with `requestTemplateLayout` (`canvasPanel.requestTemplateLayout`, 4 s timeout) when saving to My Library, and `authoring.filterTemplateLayout` keeps it to the addresses the saved Terraform declares so the service's `LAYOUT_UNKNOWN_ADDRESS` check passes.
+- **Save selection as template.** New item in the canvas selection menu (hosted canvas only). Studio sends the selected resources plus the contents of selected containers; `authoring.sliceTerraform` keeps them, everything they reference (followed through locals), the variables and locals used, `terraform` blocks, the providers of the clouds kept, and outputs whose references are all kept. `moved`/`import`/`check`/`removed` blocks stay behind. The review lists what came along because the selection uses it and anything not in the Terraform yet. Command `cloudforge.templates.saveSelection` (not in the palette).
+- **Layout used when adding or creating.** After Add to current architecture succeeds, the template's layout is queued with `placement: 'beside'` and the plan's address renames; Studio places it to the right of what is already on the canvas once the added resources arrive (waits up to 30 s). Create architecture from a template seeds it with `placement: 'asIs'` before the canvas opens. Templates without a layout behave as before.
+- **Versions tab** on a My Library template's details: every stored version, newest first, with its changelog lines and Open, Create from, Export and Remove. It reads the newest version's CHANGELOG.md, which holds the whole history.
+
+Tests: extension `tsc` clean, `node --test test/*.test.ts` 213 pass (new `test/templateCanvasLayout.test.ts`); Studio `tsc` clean, 317/317 pass (new `src/templateLayout.test.ts`). Versions tab render-checked in headless Chromium. Windows checks: `/mnt/project-files/template-library/canvas-versions/TEST-CHECKLIST.md` in the project files (items also listed in the PR).
 
 ## Windows x64 main build — 30 November 2026
 
@@ -36,7 +130,12 @@ Dale asked for open work nobody else had. Branch **claude/project-thread-7ls60b*
 
 **Checks run here:** extension 210/210 and `tsc` clean; Studio `tsc --noEmit` clean and 306/306; Rust template module 53/53 in a standalone harness on Linux (author tests included), `cargo clippy --target x86_64-pc-windows-gnu --all-targets` clean for the changed files, `cargo fmt`. Core files type-check apart from modules missing in this container (electron). **Not run:** full Rust suite on Windows, core broker test, installed Workbench click-through. Checklist: project files `template-library/my-library/TEST-CHECKLIST.md`.
 
-**Open next:** save canvas layout with a template (needs the Studio viewState by address from the host), "Save selection as template", a Versions tab on the details page, placement of added templates on the canvas, signing key and online fetch.
+**Shipped since (all on `main`; verified 1 Dec 2026 by the green desktop suites — extension `node --test` 221/221, Studio `node --test src/*.test.ts` 319/319, Studio `tsc --noEmit` clean; only the installed-Workbench click-through remains):**
+- **Save canvas layout with a template** — `src/templates/myLibrary.ts` reads the canvas viewState (`host.readCanvasLayout`), filters it to the packaged addresses (`filterTemplateLayout`) and writes `layout.json`; the review says the layout is saved with it.
+- **Save selection as template** — Studio `SelectionControls.tsx` ("Save selection as template…") → `App.tsx` (selection → Terraform addresses, incl. container descendants, empty-guard, 2000 cap) → `webviewBridge.ts`/`canvas/protocol.ts` → `canvas/canvasPanel.ts` → command `cloudforge.templates.saveSelection` (`templates/index.ts`) → `myLibrary.saveSelectionAsTemplate` (`sliceTerraform` + a review of what came along and what was left out).
+- **Versions tab on the details page** — `resources/templates/library.js` `versionsPanel`/`localVersions` (every stored version newest-first, with changelog and Open / Create from / Export / Remove), plus the `templateVersionHistory` data helper in `authoring.ts`.
+- **Placement of added templates on the canvas** — `applyTemplateLayout` with `placement: 'beside' | 'asIs'` (`studio/src/App.tsx`).
+- **Signing key and online fetch** — the official key is compiled into the service and the first signed catalogue is published (see the 1 Dec online-catalogue entry above); the refresh path accepted it end to end.
 
 ## Icons & Logos library (theSVG) and official Kubernetes icons — Claude, 30 November 2026
 
@@ -91,98 +190,6 @@ At 504 resources, a 20-step drag went from 8.1 s to 2.0 s and select from 1.9 s 
 **Engine (service repo).** `src-tauri/src/terraform_graph.rs` parses files on all cores for roots over 256 KB and replays per-file steps in file order, so the output is identical. It's about 2.2× faster on 4 cores. `readResourceValues` parsed every file twice; it now parses once, in parallel (`service/src/parallel.rs`). The graph tests passed (8/8, including a new file-order test), as did the resource value and parallel tests, run standalone on Linux. `cargo check --target x86_64-pc-windows-gnu --all-targets` and clippy are clean. **Not yet run:** the full service suite on Windows, and the installed Workbench.
 
 **Open / next:** the service caps a preview at 1,200 declarations and 6,000 edges (`MAX_NODES`, `MAX_EDGES`, from the 17 Nov spike). Raising them is now affordable but is Dale's call. A Web Worker for webview diagnostics was considered and left out: after these fixes they take ~40 ms at 1,000 resources, and a worker would duplicate the catalogue in memory. The test checklist is in the project files at `large-diagrams/TEST-CHECKLIST.md`.
-
-## Parentage tree cards no longer overlap — Grok, 30 November 2026
-
-`fXrazor/yellowtail` has this change uncommitted, with the canvas placement and inspector wrap below. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** is updated in place. **Z:/CFStage/stage-bfb4431-c28c479** stays the unmodified package.
-
-The configured parentage tree reserved one chip row per card. A file name such as `template-azure-app-service-private.tf` wraps onto a second row, so the painted card was taller than the slot and the next card drew on top of it. Card height now counts those extra rows. Leaves sit 32px apart and an open branch sits 56px from its neighbour. Closing a branch removes that subtree and pulls the rest of the tree up; opening it spreads the whole tree again and the view fits the new shape.
-
-Checks: from `extensions/cloudforge/studio`, `node --test` passed (304 pass, 0 fail) and `tsc -p tsconfig.json --noEmit` exited 0. The Studio bundle was copied into the live app on 30 November 2026; `studio.js` hashes match. No Workbench click-through.
-
-**Next.** Reload the CloudForge window. Open the configured parentage tree, then open and close a branch. The cards should stay apart and the rest of the tree should move with the branch.
-
-## A template added to an open architecture sits beside it — Grok, 30 November 2026
-
-`fXrazor/yellowtail` has this change uncommitted, on top of the inspector wrap below. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** is updated in place after the Studio build below. **Z:/CFStage/stage-bfb4431-c28c479** stays the unmodified package.
-
-Adding a template used to reserve a 256×324 card slot for every resource already on the canvas, starting from a virtual row at (60, 60). The new icons landed far to the right of a compact diagram, and a new icon inside an existing container was placed near the origin, which dragged that container across the canvas. Placement now reads the icon, label, and container bounds actually on the canvas. The new resources are laid out at the same icon spacing as a freshly opened architecture, then shifted to sit one column-gap (96px) to the right of that box, lined up with its top. An icon that belongs inside an existing container sits beside that container's current icons. Resources already on the canvas stay where they are. A drawing on the canvas counts toward the same occupied box. The first open of an architecture still uses the full arrange path.
-
-Checks: from `extensions/cloudforge/studio`, `node --test` passed (303 pass, 0 fail) and `tsc -p tsconfig.json --noEmit` exited 0. No Workbench click-through. The side-panel wrap is unchanged.
-
-**Next.** Reload the CloudForge window that is already open. Add a template to an architecture that already has resources. The new icons should appear just to the right of the existing diagram.
-
-## Inspector text wraps inside the side panel — Grok, 30 November 2026
-
-`fXrazor/yellowtail` has this change uncommitted. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** was replaced in place, so a reload of that CloudForge picks it up. **Z:/CFStage/stage-bfb4431-c28c479** is still the unmodified package.
-
-Long resource descriptions and Terraform identifiers were the minimum width of the resource inspector. That turned on a horizontal scrollbar and cut lines off at the panel edge. Help text, identifiers, and field controls now wrap inside the panel. A policy row inside the inspector stacks instead of forcing a wide grid. Chrome at 280px: the management-group policy assignment help wraps to 10 lines, the long select stays inside the panel, and the panel's scroll width matches its width. No Workbench click-through.
-
-**Next.** Reload the CloudForge window that is already open, then open the same resource. The Terraform identifier description should wrap, with no horizontal scrollbar.
-
-## Windows build is the live app — Grok, 30 November 2026
-
-`fXrazor/yellowtail` packaged commit is **bfb4431492a**. Nothing was pushed. The paired service is the existing release **c28c479c0f35585b20d9436882e0584b2c397185**, protocol 1, SHA-256 **22931c9537c789825e6711ddc09bfa44365b78028cf1a626eb38391f30a3caf3**. It is not Authenticode signed.
-
-Run **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. The installer is **Z:/CFStage/CloudForgeSetup-x64.exe**, 332,551,679 bytes, SHA-256 **2f25461250f567019092963f958ad64ed6f0ea829c187d9a0d48fe2fc76ecf7a**. The same payload is in **Z:/CFStage/stage-bfb4431-c28c479** (3,423 files). **Z:/CFStage/stage-c0410c48-c28c479** and **Z:/CFStage/stage-7ce5d9c-f23581f** are still there. Startup keeps the plain background. The packaged `workbench.js` does not mention `cloudforge-splash-light`.
-
-This build includes the template add (linked architecture, required name, marker folder, parameter values in a new `.auto.tfvars` file, return to the canvas), the Azure, AWS and Google activity-bar account icons, and the bundled-graph name frame. Extension tests were 208 pass, 1 skipped, 0 fail. Studio tests were 301 pass, 0 fail. No Workbench click-through. No template has been applied to a real cloud account.
-
-**Next.** Restart CloudForge from **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. Add a template that has a parameter and confirm the new `.auto.tfvars` file. Open Bundled and confirm the names stop before the layer arcs. Click the Azure, AWS and Google activity-bar icons.
-
-## Add writes the parameter values you enter — Grok, 30 November 2026
-
-`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app is still desktop **c0410c48**.
-
-Adding a template now asks for the same parameters as Create, then reviews the plan. Values for variables the architecture does not already have are written to a new `template-<slug>.auto.tfvars` file, which Terraform loads on its own. A second add uses `template-<slug>-2.auto.tfvars` so the `.auto.tfvars` suffix stays. Renamed variables are written under the new name. Variables the architecture already declares are left as they are, including a value typed for that name. Sensitive values are still never written. A template with no parameters skips straight to the review. Repository architectures stay read-only. A suggested address range can still sit inside a wider existing network.
-
-Checks: `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/templateImportPlan.test.ts extensions/cloudforge/test/templateLibraryUi.test.ts` passed (26 pass, 0 fail). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
-
-**Next.** Package a Windows build when Dale asks, then add a template that has a parameter and confirm the new `.auto.tfvars` file on the canvas.
-
-## Cloud account icons on the activity bar — Grok, 30 November 2026
-
-`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app is still desktop **c0410c48**.
-
-The activity bar now has an Azure, AWS and Google Cloud icon under the other CloudForge icons. Each opens Cloud Accounts on that provider. The sidebar row shows whether that account is linked. A click in the first two seconds after startup does not open the page, so restoring the last sidebar leaves the editor alone. The Cloud Accounts page itself is unchanged.
-
-Checks: `node --test extensions/cloudforge/test/sidePanel.test.ts` passed (7 pass, 0 fail). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
-
-## Template name is required, and Add reads the real architecture folder — Grok, 30 November 2026
-
-`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix. The bundled-graph and canvas-link edits below are still in this working tree.
-
-Creating an architecture from a template now requires a name. The wizard opens with the suggestion filled in. A blank name cannot go past the first step, and the review no longer substitutes the suggestion. Dragging a card onto the project still creates with the suggested name. Template parameter fields are unchanged.
-
-When an architecture is open, each template card and Quick look shows **Add to &lt;name&gt;** next to **Use template**. The details page already had that button.
-
-**Add to ProjectTest22** failed with "CloudForge could not read ProjectTest22" because the desktop read `architectures/&lt;display name&gt;`. A rename, or a marker whose name differs from its folder, leaves that path missing while the canvas still opens. Add now reads `cloudforge.architecture.json` and uses the folder whose marker name matches. `readArchitecture` `sourceRoot` is the preferred folder. Repository architectures stay read-only. Add still does not write parameter values. CloudForge still does not run Terraform.
-
-Checks: `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/projectModel.test.ts extensions/cloudforge/test/templateLibraryUi.test.ts` passed (31 pass, 1 skipped). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
-
-**Next.** Package a Windows build when Dale asks, then create from a template with the name required, and add a template to ProjectTest22 from the card and from the details page.
-
-## Bundled graph names stay inside the layer arcs — Grok, 30 November 2026
-
-`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix.
-
-The Bundled view drew each resource name out through the coloured layer arc (MONITORING, NETWORKING, and the rest). The arc was fixed 150 units outside the circle, which is shorter than a truncated 26-character name. The live view and the SVG export now share one frame: the layer stroke and its title sit outside the longest name, and the view grows to fit. Short names keep the old ring. A very large graph also grows the circle so neighbouring names do not stack. Edge bundling is unchanged.
-
-The Template Library change in the next section is still in this working tree.
-
-Checks: from `extensions/cloudforge/studio`, `node --test src/technicalGraph.test.ts` passed (33 pass, 0 fail) and `tsc --noEmit` exited 0. No Workbench click-through.
-
-**Next.** Package a Windows build when Dale asks, then open Bundled and confirm the names stop before the layer arcs.
-
-## Add to the open architecture, then return to the canvas — Grok, 30 November 2026
-
-`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix.
-
-Opening Template Library from an architecture canvas now treats that canvas as the current architecture, so **Add to &lt;name&gt;** is enabled. A project refresh no longer forgets the architecture the canvas is showing. After the add succeeds, the Template Library tab closes and the Architecture Canvas comes forward. Repository architectures stay read-only. Add still does not write parameter values. CloudForge still does not run Terraform.
-
-Checks: `node --test extensions/cloudforge/test/projectModel.test.ts` passed (10 pass, 1 skipped). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
-
-**Next.** Package a Windows build when Dale asks, then try Add from an open architecture in that build.
 
 ## Studio icons and Cloud Accounts are on the live stage — Grok, 30 November 2026
 

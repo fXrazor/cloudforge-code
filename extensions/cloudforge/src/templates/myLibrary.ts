@@ -9,7 +9,7 @@
 // package again and stores it. Nothing here runs Terraform or touches the architecture.
 
 import { l10n, Uri, window, workspace, type QuickPickItem } from 'vscode';
-import { highestVersion, localTemplateId, nextVersion, normaliseTags, prepareTemplateFiles, TEMPLATE_CATEGORIES, type Removal, type VersionBump } from './authoring';
+import { filterTemplateLayout, highestVersion, localTemplateId, nextVersion, normaliseTags, packageAddresses, prepareTemplateFiles, sliceTerraform, TEMPLATE_CATEGORIES, type Removal, type VersionBump } from './authoring';
 import type { ArchitectureSourceRead } from './libraryPanel';
 import type { TemplateClient, TemplateDifficulty, TemplateSummary } from './model';
 import type { TemplateStore } from './store';
@@ -19,6 +19,18 @@ export interface MyLibraryHost {
 	readonly store: TemplateStore;
 	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
 	openDetails(templateId: string, version: string): void;
+	/**
+	 * The canvas layout (layout.json) of an architecture open on the canvas, of every resource or
+	 * only the given addresses. Undefined when the canvas is not showing it.
+	 */
+	readCanvasLayout?(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined>;
+}
+
+/** How many addresses a selection review lists by name. */
+const LISTED_ADDRESSES = 6;
+
+function addressList(addresses: readonly string[]): string {
+	return addresses.slice(0, LISTED_ADDRESSES).join(', ') + (addresses.length > LISTED_ADDRESSES ? l10n.t(', and {0} more', addresses.length - LISTED_ADDRESSES) : '');
 }
 
 interface Metadata {
@@ -169,20 +181,39 @@ async function store(host: MyLibraryHost, request: Parameters<TemplateClient['sa
  * Save Architecture as Template, or (with `existing`) save the open architecture as the next
  * version of a My Library template.
  */
-export async function saveArchitectureAsTemplate(host: MyLibraryHost, existing?: TemplateSummary): Promise<void> {
+export function saveArchitectureAsTemplate(host: MyLibraryHost, existing?: TemplateSummary): Promise<void> {
+	return saveTemplate(host, existing);
+}
+
+/**
+ * Save Selection as Template: the selected resources (by Terraform address), with what they
+ * reference, become a template of their own. The review lists what came along and why.
+ */
+export function saveSelectionAsTemplate(host: MyLibraryHost, addresses: readonly string[]): Promise<void> {
+	return saveTemplate(host, undefined, addresses);
+}
+
+async function saveTemplate(host: MyLibraryHost, existing?: TemplateSummary, selection?: readonly string[]): Promise<void> {
 	const architecture = await host.readActiveArchitecture();
 	if (!architecture.ok) {
 		void window.showWarningMessage(architecture.message);
 		return;
 	}
+	const slice = selection ? sliceTerraform(architecture.files, selection) : undefined;
+	if (slice && !slice.included.length) {
+		void window.showWarningMessage(l10n.t('The selected resources are not in the Terraform of {0} yet. Save the architecture, then try again.', architecture.architectureName));
+		return;
+	}
+	// The layout is read now, while the canvas still shows what the user saved.
+	const canvasLayout = architecture.architectureId && host.readCanvasLayout ? await host.readCanvasLayout(architecture.architectureId, slice?.included) : undefined;
 	if (existing && existing.source !== 'local') {
 		void window.showInformationMessage(l10n.t('Only templates in My Library get new versions. Save the architecture as a new template instead.'));
 		return;
 	}
-	const title = existing ? l10n.t('New Version of {0}', existing.name) : l10n.t('Save {0} as Template', architecture.architectureName);
+	const title = existing ? l10n.t('New Version of {0}', existing.name) : slice ? l10n.t('Save Selection as Template') : l10n.t('Save {0} as Template', architecture.architectureName);
 	const meta = await askMetadata(n => `${title} (${n}/5)`, existing
 		? { name: existing.name, summary: existing.summary, categories: existing.categories, tags: existing.tags, difficulty: existing.difficulty }
-		: { name: architecture.architectureName, categories: [] });
+		: { name: slice ? l10n.t('{0} selection', architecture.architectureName) : architecture.architectureName, categories: [] });
 	if (!meta) {
 		return;
 	}
@@ -218,7 +249,7 @@ export async function saveArchitectureAsTemplate(host: MyLibraryHost, existing?:
 		}
 		({ version, changelog } = next);
 	}
-	const prepared = prepareTemplateFiles(architecture.files, {
+	const prepared = prepareTemplateFiles(slice?.files ?? architecture.files, {
 		name: meta.name,
 		summary: meta.summary,
 		architectureName: architecture.architectureName,
@@ -232,16 +263,23 @@ export async function saveArchitectureAsTemplate(host: MyLibraryHost, existing?:
 	if (!providers) {
 		return;
 	}
+	const layout = filterTemplateLayout(canvasLayout, packageAddresses(prepared.files));
+	const files = layout ? [...prepared.files, { path: 'layout.json', contents: JSON.stringify(layout, null, '\t') + '\n' }] : prepared.files;
 	const save = l10n.t('Save to My Library');
-	const detail = (prepared.removals.length || prepared.skippedFiles.length
+	const selectionNotes = slice ? [
+		...(slice.addedForReferences.length ? [l10n.t('Also included because the selection uses them: {0}.', addressList(slice.addedForReferences))] : []),
+		...(slice.missing.length ? [l10n.t('Not in the Terraform yet, so left out: {0}.', addressList(slice.missing))] : []),
+	].join('\n') : '';
+	const detail = (selectionNotes ? selectionNotes + '\n\n' : '') + (prepared.removals.length || prepared.skippedFiles.length
 		? l10n.t('These values belong to you or your accounts and are left out of the template:') + '\n' + removalLines(prepared.removals, prepared.skippedFiles) + '\n\n'
 		: l10n.t('Nothing private was found to remove.') + '\n\n')
-		+ l10n.t('{0} resources, {1} variables, {2} Terraform files. The architecture itself is not changed.', prepared.resourceCount, prepared.variables.length, prepared.files.filter(file => file.path.startsWith('terraform/')).length);
+		+ l10n.t('{0} resources, {1} variables, {2} Terraform files. The architecture itself is not changed.', prepared.resourceCount, prepared.variables.length, prepared.files.filter(file => file.path.startsWith('terraform/')).length)
+		+ (layout ? '\n' + l10n.t('The canvas layout is saved with it.') : '');
 	const confirmed = await window.showInformationMessage(l10n.t('Save {0} {1} to My Library?', meta.name, version), { modal: true, detail }, save);
 	if (confirmed !== save) {
 		return;
 	}
-	await store(host, { templateId, version, ...meta, providers, ...(changelog ? { changelog } : {}), files: prepared.files });
+	await store(host, { templateId, version, ...meta, providers, ...(changelog ? { changelog } : {}), files });
 }
 
 /** Edit Details: the same Terraform under new metadata, saved as a new version. */

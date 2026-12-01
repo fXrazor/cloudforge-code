@@ -67,6 +67,8 @@ test('parses template details and refuses unsafe file names', () => {
 	assert.equal(parsed.findings[0].line, 3);
 	assert.equal('parameters' in parsed, false);
 	assert.deepEqual(parsed.layout, { nodes: {} });
+	assert.equal(parsed.changelog, undefined);
+	assert.equal(parseTemplateDetails({ ...details, changelog: '# Changelog\n\n## 1.1.0\n\n- Added tags.\n' })?.changelog, '# Changelog\n\n## 1.1.0\n\n- Added tags.\n');
 	assert.equal(parseTemplateDetails({ ...details, terraformFiles: [{ fileName: '../main.tf', contents: '' }] }), undefined);
 	assert.equal(parseTemplateDetails({ ...details, archiveSha256: 'xyz' }), undefined);
 	assert.equal(parseTemplateDetails({ ...details, findings: [{ code: 'X', risk: 'critical', file: 'a', message: '' }] }), undefined);

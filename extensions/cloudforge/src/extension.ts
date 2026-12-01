@@ -32,7 +32,7 @@ import {
 	type TreeView
 } from 'vscode';
 import { activateProjects } from './project/index';
-import { architectureMarkerName, buildStartScreenContext, isPathComponent, isSafeFolderName, linkedArchitectureId, localArchitectureFolder, matchingArchitectureFolder, type ArchitectureFolderMarker } from './project/model';
+import { buildStartScreenContext, isPathComponent } from './project/model';
 import { isArchitectureSourceName } from './templates/importPlan';
 import { ResourceIconIndex } from './resourceIcons';
 import { activateTemplates } from './templates/index';
@@ -482,75 +482,6 @@ async function callService<T>(method: string, params: Record<string, unknown>): 
 
 function showServiceError(error: ServiceError): void {
 	void window.showErrorMessage(errorMessage(error.code));
-}
-
-const ARCHITECTURE_MARKER_FILE = 'cloudforge.architecture.json';
-const ARCHITECTURE_MARKER_BYTES = 64 * 1024;
-const ARCHITECTURE_FOLDER_SCAN = 256;
-
-/** Reads `cloudforge.architecture.json` and returns its name, or undefined when it is missing or not a marker. */
-async function readArchitectureMarkerName(directory: Uri): Promise<string | undefined> {
-	try {
-		const bytes = await workspace.fs.readFile(Uri.joinPath(directory, ARCHITECTURE_MARKER_FILE));
-		if (bytes.byteLength > ARCHITECTURE_MARKER_BYTES) {
-			return undefined;
-		}
-		return architectureMarkerName(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-	} catch {
-		return undefined;
-	}
-}
-
-/**
- * The on-disk folder for a local architecture. The display name matches the folder until a rename,
- * which changes only the marker. `readArchitecture` then reports the real folder as sourceRoot.
- * A marker scan covers the case where that call does not.
- */
-async function resolveLocalArchitectureDirectory(projectFolder: Uri, displayName: string, workspaceId: string, architectureId: string): Promise<Uri | undefined> {
-	const architectures = Uri.joinPath(projectFolder, 'architectures');
-	const candidates: ArchitectureFolderMarker[] = [];
-	const consider = async (folderName: string): Promise<void> => {
-		if (!isSafeFolderName(folderName) || candidates.some(item => item.folder === folderName)) {
-			return;
-		}
-		candidates.push({ folder: folderName, markerName: await readArchitectureMarkerName(Uri.joinPath(architectures, folderName)) });
-	};
-	await consider(displayName);
-	const direct = matchingArchitectureFolder(displayName, undefined, candidates);
-	if (direct) {
-		return Uri.joinPath(architectures, direct);
-	}
-	let preferred: string | undefined;
-	const read = await callService<unknown>('readArchitecture', { workspaceId, architectureId });
-	if (read.ok && isRecord(read.value)) {
-		preferred = localArchitectureFolder(read.value.sourceRoot);
-	}
-	if (preferred) {
-		await consider(preferred);
-		const fromService = matchingArchitectureFolder(displayName, preferred, candidates);
-		if (fromService) {
-			return Uri.joinPath(architectures, fromService);
-		}
-	}
-	let entries: [string, FileType][];
-	try {
-		entries = await workspace.fs.readDirectory(architectures);
-	} catch {
-		return undefined;
-	}
-	let seen = 0;
-	for (const [name, type] of entries) {
-		if (seen >= ARCHITECTURE_FOLDER_SCAN) {
-			break;
-		}
-		seen++;
-		if ((type & FileType.Directory) === 0 || (type & FileType.SymbolicLink) !== 0) {
-			continue;
-		}
-		await consider(name);
-	}
-	const chosen = matchingArchitectureFolder(displayName, preferred, candidates);
-	return chosen ? Uri.joinPath(architectures, chosen) : undefined;
 }
 
 async function readArchitecture(workspaceId: string, architectureId: string): Promise<ArchitectureGraph | undefined> {
@@ -1733,21 +1664,16 @@ export function activate(context: ExtensionContext): void {
 				case 'upgradeProvider':
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
-				case 'openTemplateLibrary': {
-					// Templates was opened from this canvas, so that architecture is the one Add writes into.
-					const graph = provider.getGraph();
-					const controller = projectControllerRef.current;
-					const project = controller?.current;
-					if (controller && graph && project && graph.workspaceId === project.workspaceId) {
-						controller.rememberOpenArchitecture(graph.architectureId);
-					}
+				case 'openTemplateLibrary':
 					await commands.executeCommand('cloudforge.openTemplateLibrary');
 					return;
-				}
 				case 'saveAsTemplate':
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');
 					return;
 			}
+		},
+		async onSaveSelectionAsTemplate(addresses) {
+			await commands.executeCommand('cloudforge.templates.saveSelection', [...addresses]);
 		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
@@ -3364,7 +3290,6 @@ export function activate(context: ExtensionContext): void {
 			updateStatusBar(loaded);
 			syncProblems(loaded);
 			canvas.show(toCanvasSnapshot(loaded, architectureName), true);
-			projectControllerRef.current?.rememberOpenArchitecture(loaded.architectureId);
 		}).finally(() => { opening = undefined; });
 	}));
 
@@ -3386,13 +3311,8 @@ export function activate(context: ExtensionContext): void {
 				updateStatusBar(loaded);
 				syncProblems(loaded);
 				canvas.show(toCanvasSnapshot(loaded, currentArchitectureName), true);
-				projectControllerRef.current?.rememberOpenArchitecture(loaded.architectureId);
 			}
 			await commands.executeCommand(panelTreeView.visible ? 'cloudforge.panel.resources.focus' : 'cloudforge.resources.focus');
-		},
-		currentArchitecture() {
-			const graph = provider.getGraph();
-			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId } : undefined;
 		},
 		async openCanvas(focusMode = false) {
 			const graph = provider.getGraph();
@@ -3420,6 +3340,9 @@ export function activate(context: ExtensionContext): void {
 		seedBundleLayout(architectureId, architecture) {
 			canvas.seedBundleLayout(architectureId, architecture);
 		},
+		seedTemplateLayout(architectureId, seed) {
+			canvas.seedTemplateLayout(architectureId, seed);
+		},
 		architectureRenamed(architectureId, name) {
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
@@ -3443,34 +3366,14 @@ export function activate(context: ExtensionContext): void {
 	// Template Library: the Templates view, the library page and create-from-template.
 	const templatesController = projectControllerRef.current;
 	const ARCHITECTURE_SOURCE_BYTES = 1_048_576;
-	/**
-	 * The architecture Add writes into. The canvas wins when it shows one of this project's
-	 * architectures, including when a project refresh forgot the controller's active id.
-	 */
-	const linkedProjectArchitecture = () => {
-		const project = templatesController.current;
-		if (!project) {
-			return undefined;
-		}
-		const graph = provider.getGraph();
-		const openId = graph && graph.workspaceId === project.workspaceId ? graph.architectureId : undefined;
-		const architectureId = linkedArchitectureId(project.architectures, templatesController.activeArchitectureId, openId);
-		if (!architectureId) {
-			return undefined;
-		}
-		if (architectureId !== templatesController.activeArchitectureId) {
-			templatesController.rememberOpenArchitecture(architectureId);
-		}
-		const architecture = project.architectures.find(item => item.architectureId === architectureId);
-		return architecture ? { project, architecture } : undefined;
-	};
 	const readActiveArchitecture = async () => {
-		const linked = linkedProjectArchitecture();
+		const project = templatesController.current;
+		const architectureId = templatesController.activeArchitectureId;
+		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
 		const folder = templatesController.projectFolder();
-		if (!linked || !folder) {
+		if (!project || !architecture || !folder) {
 			return { ok: false as const, message: l10n.t('Open an architecture before adding a template to it.') };
 		}
-		const { project, architecture } = linked;
 		if (architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
 			return { ok: false as const, message: l10n.t('Templates can be added only to a local architecture. Repository architectures stay read-only.') };
 		}
@@ -3482,13 +3385,9 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false as const, message: l10n.t('Open {0} before adding a template to it.', architecture.displayName) };
 			}
 		}
-		const directory = await resolveLocalArchitectureDirectory(folder, architecture.displayName, project.workspaceId, architecture.architectureId);
-		if (!directory) {
-			return { ok: false as const, message: l10n.t('CloudForge could not read {0}.', architecture.displayName) };
-		}
 		let entries: [string, FileType][];
 		try {
-			entries = await workspace.fs.readDirectory(directory);
+			entries = await workspace.fs.readDirectory(Uri.joinPath(folder, 'architectures', architecture.displayName));
 		} catch {
 			return { ok: false as const, message: l10n.t('CloudForge could not read {0}.', architecture.displayName) };
 		}
@@ -3503,7 +3402,7 @@ export function activate(context: ExtensionContext): void {
 		for (const name of names) {
 			let bytes: Uint8Array;
 			try {
-				bytes = await workspace.fs.readFile(Uri.joinPath(directory, name));
+				bytes = await workspace.fs.readFile(Uri.joinPath(folder, 'architectures', architecture.displayName, name));
 			} catch {
 				return { ok: false as const, message: l10n.t('CloudForge could not read {0}.', name) };
 			}
@@ -3516,12 +3415,12 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false as const, message: l10n.t('{0} is not UTF-8, so CloudForge will not add a template beside it.', name) };
 			}
 		}
-		return { ok: true as const, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
+		return { ok: true as const, architectureId: architecture.architectureId, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
 	};
 	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string }[]) => {
-		const linked = linkedProjectArchitecture();
+		const project = templatesController.current;
 		const graph = provider.getGraph();
-		if (!linked || !graph || graph.workspaceId !== linked.project.workspaceId || graph.architectureId !== linked.architecture.architectureId) {
+		if (!project || !graph || graph.workspaceId !== project.workspaceId || graph.architectureId !== templatesController.activeArchitectureId) {
 			return { ok: false as const, message: l10n.t('Open the architecture again before adding this template.') };
 		}
 		if (graph.sourceRevision !== sourceRevision) {
@@ -3567,26 +3466,20 @@ export function activate(context: ExtensionContext): void {
 		callService,
 		project: () => {
 			const project = templatesController.current;
-			if (!project) {
-				return undefined;
-			}
-			const linked = linkedProjectArchitecture();
-			return {
+			return project ? {
 				workspaceId: project.workspaceId,
 				name: project.displayName,
 				architectures: project.architectures.map(item => ({ architectureId: item.architectureId, displayName: item.displayName })),
-				...(linked ? { activeArchitectureId: linked.architecture.architectureId } : {}),
-			};
+				...(templatesController.activeArchitectureId ? { activeArchitectureId: templatesController.activeArchitectureId } : {}),
+			} : undefined;
 		},
 		onDidChangeProject: projectChanged.event,
-		createArchitecture: (name, files) => templatesController.createArchitectureFromTemplateFiles(name, files),
+		createArchitecture: (name, files, layout) => templatesController.createArchitectureFromTemplateFiles(name, files, layout),
 		readActiveArchitecture,
 		applyNewArchitectureFiles,
 		isValidArchitectureName,
-		showArchitectureCanvas(message: string) {
-			canvas.reveal();
-			void window.showInformationMessage(message);
-		},
+		readCanvasLayout: (architectureId, addresses) => canvas.requestTemplateLayout(architectureId, addresses),
+		seedTemplateLayout: (architectureId, seed) => canvas.seedTemplateLayout(architectureId, seed),
 	});
 	activateSidePanel(context, {
 		callService,

@@ -273,6 +273,18 @@ Each phase is an independently reviewable slice. Effort is relative, with M for 
 
 **Dependencies** — Phases 3 and 4, with Phase 7 retained evidence for deployment audit and recovery. Requires managed tool and credential capabilities.
 
+#### Approved app-scoped deployment slice
+
+The approved V1 deployment slice is tracked with the Backend design and task plan in `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service`. It addresses long-running deployments across multiple open windows without adding a machine service or requiring user-managed infrastructure.
+
+- Electron main owns one app-scoped Rust coordinator; existing workspace sidecars remain per-window. Supervised Terraform/OpenTofu workers exist only while work is active.
+- The Stage 13 protocol and fixtures are reviewed and locked. Runs are shared across windows; duplicate active runs for the same architecture/target are prevented. Batches use explicit dependencies, and each eligible child gets its own plan and approval only after its prerequisites complete.
+- Before capture, prompt to save relevant dirty Terraform editor buffers under the architecture and identified local modules. Cancel or save failure starts no run; unsaved buffer contents are never deployed.
+- Keep Plan review and Deployment as separate views. Plan review uses a compact action summary, complete paginated operation list, filters and safe details; do not draw a second resource topology. Deployment uses stage status, resource operations and activity; do not duplicate the full architecture canvas or invent progress/ETA.
+- Preserve exact-plan approval, backend locking, local-state identity checks, supervised cancellation and interrupted-run recovery. Never automatically retry apply or imply rollback.
+
+The Backend plan is split into 13 bounded tasks. The canonical contract/fixture gate has passed. A read-only review found that the current broker creates and stops one sidecar per window, resolves requests from the caller's window scope, and serializes service calls; the extension's existing validation lifecycle is also per-window. Code integration must add a separate broker-owned app-scoped coordinator route and shared deployment client, while keeping existing workspace operations and validation behavior intact. No implementation or tests were done during the documentation-only review; runtime work resumes only on a new user request. The task plan and handoffs record exact worktrees, revisions, checks and next actions.
+
 - Rust owner manages supported engine/provider identities, backend/workspace context, credential references, process lifecycle and redacted structured events. Distinguish local static validation, tool validation, planning and apply.
 - Deliver full-root Plan first. The selected-resource view filters its results and shows related changes, replacements, deletions and unknown values.
 - Add optional cost and policy checks with provider/rule provenance, currency, region, pricing time and coverage. Show unknown costs and unavailable recommendations. Define the basis for cost delta.

@@ -366,3 +366,9 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1p
 .toast .ic.ok { color: var(--ok); } .toast .ic.info { color: var(--info); } .toast .ic.warn { color: var(--warn); } .toast .ic.err { color: var(--err); }
 
 .dg .stack-count { fill: var(--fg-strong); paint-order: stroke; stroke: var(--editor); stroke-width: 3px; font-size: 19px; font-weight: 700; }
+
+/* ---------- Versions tab ---------- */
+.vnotes { margin: 0; padding-left: 18px; }
+.vacts { white-space: nowrap; }
+.vacts .btn { height: 24px; padding: 0 8px; }
+.tbl tr[aria-current="true"] td { background: var(--hover); }

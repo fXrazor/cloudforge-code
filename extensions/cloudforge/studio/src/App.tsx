@@ -40,7 +40,7 @@ import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes
 import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
-import { visualResourcePlacement } from './resourceHierarchy.ts';
+import { visualDescendants, visualResourcePlacement } from './resourceHierarchy.ts';
 import { scopeForCaption } from './frameScope.ts';
 import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
 import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
@@ -50,7 +50,8 @@ import { createHostBridge, type HostCloudRegionsPayload, type HostDependencyRepo
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues } from './resourceValues.ts';
-import { createRekeyer, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
+import { createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
+import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
 import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
@@ -60,6 +61,18 @@ import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
+
+/** A template layout from the host, waiting for the resources the template added. */
+interface PendingTemplateLayout {
+	readonly architectureId: string;
+	readonly templateName: string;
+	readonly layout: TemplateLayout;
+	readonly remaps: Readonly<Record<string, string>>;
+	readonly placement: 'beside' | 'asIs';
+	readonly since: number;
+}
+
+const TEMPLATE_LAYOUT_WAIT_MS = 30_000;
 
 function detectInitialTheme(isHosted: boolean): 'light' | 'dark' {
 	if (!isHosted || typeof document === 'undefined') {
@@ -182,6 +195,49 @@ export function Studio() {
 		dispatch({ type: 'applyContent', architecture: result.architecture });
 		setMessage('Restored the bundle layout: ' + result.matched + ' resources placed, ' + result.drawings + ' drawings, ' + result.connectors + ' connectors' + (result.unmatched ? '; ' + result.unmatched + ' could not be matched to the Terraform' : '') + '.');
 		requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
+	}, [history.present, pendingLayoutTick, flow]);
+	// Templates added to (or created as) this architecture: lay each template's layout over the resources it
+	// added once the graph has them. A layout that never finds all of them is applied to those it found after
+	// TEMPLATE_LAYOUT_WAIT_MS, and dropped when another architecture opens.
+	const pendingTemplateLayouts = useRef<PendingTemplateLayout[]>([]);
+	useEffect(() => {
+		const queue = pendingTemplateLayouts.current;
+		if (!queue.length) {
+			return;
+		}
+		const architectureId = hostGraphRef.current?.architectureId;
+		const present = new Set(history.present.resources.map(resourceIdentity));
+		const keep: PendingTemplateLayout[] = [];
+		let next = history.present;
+		const notes: string[] = [];
+		for (const pending of queue) {
+			if (pending.architectureId !== architectureId) {
+				continue;
+			}
+			const wanted = templateLayoutAddresses(pending.layout, pending.remaps);
+			const found = wanted.filter(address => present.has(address)).length;
+			const waited = Date.now() - pending.since > TEMPLATE_LAYOUT_WAIT_MS;
+			if (found < wanted.length && !(waited && found > 0)) {
+				if (!waited) {
+					keep.push(pending);
+				}
+				continue;
+			}
+			const result = applyTemplateLayout(next, pending.layout, { remaps: pending.remaps, placement: pending.placement });
+			next = result.architecture;
+			notes.push('Placed ' + pending.templateName + ': ' + result.placed + ' resource' + (result.placed === 1 ? '' : 's') + (result.missing.length ? ', ' + result.missing.length + ' left where the graph put them' : '') + '.');
+		}
+		pendingTemplateLayouts.current = keep;
+		if (next !== history.present) {
+			dispatch({ type: 'applyContent', architecture: next });
+			setMessage(notes.join(' '));
+			requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
+		}
+		if (keep.length) {
+			const timer = setTimeout(() => setPendingLayoutTick(tick => tick + 1), TEMPLATE_LAYOUT_WAIT_MS + 50);
+			return () => clearTimeout(timer);
+		}
+		return undefined;
 	}, [history.present, pendingLayoutTick, flow]);
 	// Provider definitions are metadata. Loading them never enters semantic project history.
 	const providerMetadataRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
@@ -561,6 +617,20 @@ export function Studio() {
 					// Templates live in the Template Library.
 					hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' });
 					break;
+				case 'requestTemplateLayout': {
+					const addresses = incoming.addresses ? new Set(incoming.addresses) : undefined;
+					hostBridge.post({ type: 'templateLayout', requestId: incoming.requestId, layout: hostGraphRef.current ? buildTemplateLayout(architectureRef.current, addresses) : null });
+					break;
+				}
+				case 'applyTemplateLayout': {
+					const layout = parseTemplateLayout(incoming.layout);
+					if (!layout || !Object.keys(layout.resources).length) {
+						break;
+					}
+					pendingTemplateLayouts.current = [...pendingTemplateLayouts.current, { architectureId: incoming.architectureId, templateName: incoming.templateName, layout, remaps: incoming.remaps, placement: incoming.placement, since: Date.now() }];
+					setPendingLayoutTick(tick => tick + 1);
+					break;
+				}
 				case 'applyBundleLayout':
 					try {
 						pendingBundleLayout.current = parseBundledArchitecture(incoming.architecture).architecture;
@@ -726,6 +796,18 @@ export function Studio() {
 		hostBridge.post({ type: 'runHostAction', action: 'formatArchitecture' });
 	}, [hostBridge]);
 
+	/** The selected resources, and everything drawn inside a selected container, as Terraform addresses. */
+	const saveSelectionAsTemplate = useCallback((ids: string[]) => {
+		const current = architectureRef.current;
+		const chosen = new Set<string>();
+		for (const resource of current.resources.filter(item => ids.includes(item.id))) {
+			chosen.add(resource.id);
+			for (const child of visualDescendants(current, resource.id)) { chosen.add(child.id); }
+		}
+		const addresses = [...new Set(current.resources.filter(item => chosen.has(item.id)).map(resourceIdentity))];
+		if (!addresses.length) { setMessage('Select at least one resource to save as a template.'); return; }
+		hostBridge.post({ type: 'saveSelectionAsTemplate', addresses: addresses.slice(0, 2000) });
+	}, []);
 	const runHostExportPortableBundle = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
@@ -1229,6 +1311,7 @@ export function Studio() {
 						<DesignCanvas architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatch}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
 							onOpenShapes={openShapes} ink={ink} onInkChange={setInk} onAddItem={addItem} onAddResource={addResource}
+							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}

@@ -775,6 +775,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				case 'linkConnection': void linkConnection(message.provider); break;
 				case 'storeKey': void storeKey(message.provider); break;
 				case 'checkSignIn': void checkSignIn(message.provider); break;
+				case 'installCli': void env.openExternal(Uri.parse(CLI_INSTALL_URLS[message.provider])); break;
 				case 'openCloudAccounts': void openAccounts(message.provider); break;
 			}
 		});

@@ -72,6 +72,25 @@ test('the status page escapes text and accepts only known messages', () => {
 	assert.equal(parseStatusPageMessage({ type: 'runShell' }), undefined);
 });
 
+test('the status page offers an install-CLI link when a provider CLI is missing', () => {
+	const connections = parseCloudConnections({ connections: [
+		{ provider: 'azure', signIn: 'Azure CLI', cliFound: false, linked: false, keyStored: false },
+		{ provider: 'aws', signIn: 'AWS CLI', cliFound: true, linked: false, keyStored: false },
+	] })!;
+	const html = buildStatusHtml({
+		resourceCount: 0, errorCount: 0, warningCount: 0, declaredAddresses: [], providersInUse: ['azure', 'aws'],
+		connections,
+	}, 'nonce', 'vscode-resource:');
+	// Only the provider whose CLI is missing gets an Install button.
+	assert.match(html, /data-message="installCli" data-provider="azure"/);
+	assert.match(html, /Install Azure CLI/);
+	assert.doesNotMatch(html, /data-message="installCli" data-provider="aws"/);
+	// The message is parsed strictly, like the other provider-scoped messages.
+	assert.deepEqual(parseStatusPageMessage({ type: 'installCli', provider: 'google' }), { type: 'installCli', provider: 'google' });
+	assert.equal(parseStatusPageMessage({ type: 'installCli', provider: 'oracle' }), undefined);
+	assert.equal(parseStatusPageMessage({ type: 'installCli' }), undefined);
+});
+
 test('sign-in checks are parsed strictly and shown without secrets', () => {
 	assert.equal(parseSignInCheck({ provider: 'azure', status: 'weird', detail: 'x' }), undefined);
 	assert.equal(parseSignInCheck({ provider: 'oracle', status: 'ok', detail: 'x' }), undefined);
@@ -145,6 +164,9 @@ test('plans use linked cloud accounts only for providers the graph uses', () => 
 	assert.deepStrictEqual(planCloudProviders(['google_compute_network', 'azapi_resource'], connections), ['azure', 'google']);
 	assert.deepStrictEqual(planCloudProviders(['aws_vpc'], connections), []);
 	assert.deepStrictEqual(planCloudProviders([], connections), []);
+	// azuread_* counts as Azure for planning, matching providersInUse (the status view).
+	assert.deepStrictEqual(planCloudProviders(['azuread_user', 'azuread_group'], connections), ['azure']);
+	assert.deepStrictEqual(providersInUse(['azuread_user']), ['azure']);
 });
 
 test('each cloud provider has an activity-bar icon that opens its account', () => {

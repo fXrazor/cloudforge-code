@@ -41,6 +41,7 @@ export class TemplatesViewProvider implements TreeDataProvider<TemplatesNode>, T
 	async getChildren(node?: TemplatesNode): Promise<TemplatesNode[]> {
 		if (!node) {
 			await this.store.load();
+			void this.store.refreshOnline();
 			if (!this.store.current) {
 				return [{ kind: 'message', text: this.store.error ?? l10n.t('The template library is not available.') }];
 			}
@@ -55,8 +56,15 @@ export class TemplatesViewProvider implements TreeDataProvider<TemplatesNode>, T
 		}
 		if (node.section === 'sources') {
 			const sources: TemplatesNode[] = page.sources.map(source => ({ kind: 'source', source }));
-			if (!page.sources.some(source => source.id !== 'builtin' && source.trust !== 'local')) {
+			const online = this.store.online;
+			if (this.store.isRefreshing) {
+				sources.push({ kind: 'message', text: l10n.t('Checking the online catalogue…') });
+			} else if (!online || online.state === 'notConfigured') {
 				sources.push({ kind: 'message', text: l10n.t('CloudForge official catalogue: not set up yet') });
+			} else if (online.state === 'neverFetched') {
+				sources.push({ kind: 'message', text: l10n.t('CloudForge official catalogue: not downloaded yet (Refresh)') });
+			} else if (online.lastError || online.state === 'invalid') {
+				sources.push({ kind: 'message', text: online.state === 'invalid' ? online.message : l10n.t('Last online check failed; using the saved copy') });
 			}
 			return sources;
 		}

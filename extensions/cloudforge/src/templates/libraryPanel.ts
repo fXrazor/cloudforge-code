@@ -30,27 +30,37 @@ export interface ArchitectureSourceFile {
 }
 
 export type ArchitectureSourceRead =
-	| { readonly ok: true; readonly architectureName: string; readonly sourceRevision: string; readonly files: readonly ArchitectureSourceFile[] }
+	| { readonly ok: true; readonly architectureId?: string; readonly architectureName: string; readonly sourceRevision: string; readonly files: readonly ArchitectureSourceFile[] }
 	| { readonly ok: false; readonly message: string };
 
 export type ArchitectureApplyResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly message: string };
 
+/** A template's layout.json, to lay over the canvas once the template's resources are on it. */
+export interface TemplateLayoutSeed {
+	readonly templateName: string;
+	readonly layout: unknown;
+	/** Template address to architecture address, for resources renamed while adding. */
+	readonly remaps: Readonly<Record<string, string>>;
+	/** `beside` places it to the right of what is already there; `asIs` keeps its positions. */
+	readonly placement: 'beside' | 'asIs';
+}
+
 export interface TemplateLibraryHost {
 	readonly client: TemplateClient;
 	readonly store: TemplateStore;
 	project(): LibraryProjectInfo | undefined;
 	readonly onDidChangeProject: Event<void>;
-	/** Creates architectures/<name>/ with these files and opens it. Returns false if it did not. */
-	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[]): Promise<boolean>;
+	/** Creates architectures/<name>/ with these files and opens it, laid out by `layout` when given. Returns false if it did not. */
+	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[], layout?: TemplateLayoutSeed): Promise<boolean>;
 	/** Terraform sources of the open local architecture, plus the graph revision a focused save must match. */
 	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
 	/** Writes new files into that architecture. The caller planned them against sourceRevision. */
 	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
-	/** Closes this page's work by showing the architecture the template was added to. */
-	showArchitectureCanvas(message: string): void;
+	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
+	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
 	readonly assetsRoot: Uri | undefined;
 }
@@ -92,9 +102,6 @@ export class TemplateLibraryPanel implements Disposable {
 	show(focus?: LibraryFocus): void {
 		if (this.panel) {
 			this.panel.reveal();
-			if (this.ready) {
-				this.postProject();
-			}
 			if (focus) {
 				this.focus(focus);
 			}
@@ -164,7 +171,8 @@ export class TemplateLibraryPanel implements Disposable {
 
 	private postList(): void {
 		const page = this.host.store.current;
-		void this.post(page ? { type: 'list', page } : { type: 'list', error: this.host.store.error ?? l10n.t('The CloudForge service did not answer.') });
+		const online = { online: this.host.store.online ?? null, refreshing: this.host.store.isRefreshing };
+		void this.post(page ? { type: 'list', page, ...online } : { type: 'list', error: this.host.store.error ?? l10n.t('The CloudForge service did not answer.'), ...online });
 		if (page) {
 			void this.postPreviews(page.templates);
 		}
@@ -201,11 +209,20 @@ export class TemplateLibraryPanel implements Disposable {
 				} else {
 					await this.host.store.load();
 				}
+				// The daily check runs in the background; the list updates if it brings anything new.
+				void this.host.store.refreshOnline();
 				return;
 			}
-			case 'refresh':
+			case 'refresh': {
 				await this.host.store.load(true);
+				const report = await this.host.store.refreshOnline(true);
+				if (report?.state === 'failed' || report?.failed.length) {
+					await this.post({ type: 'toast', kind: 'warn', message: report.message });
+				} else if (report?.state === 'updated') {
+					await this.post({ type: 'toast', kind: 'ok', message: report.message });
+				}
 				return;
+			}
 			case 'details': {
 				const key = templateKey(message.templateId, message.version);
 				const result = await this.host.store.view(message.templateId, message.version);
@@ -300,7 +317,6 @@ export class TemplateLibraryPanel implements Disposable {
 			return;
 		}
 		this.adding = true;
-		let addedMessage: string | undefined;
 		try {
 			const built = await this.buildAddPlan(templateId, version, values);
 			if (!built.ok) {
@@ -328,27 +344,27 @@ export class TemplateLibraryPanel implements Disposable {
 			if (this.reviewedAdd === reviewed) {
 				this.reviewedAdd = undefined;
 			}
-			if (!applied.ok) {
-				await this.post({ type: 'addFailed', key, message: applied.message });
-				return;
+			if (applied.ok && built.layout !== undefined && built.architectureId) {
+				// The canvas places the added resources beside what is there once its graph has them.
+				this.host.seedTemplateLayout?.(built.architectureId, {
+					templateName: built.templateName,
+					layout: built.layout,
+					remaps: Object.fromEntries(built.plan.addressRemaps.map(remap => [remap.from, remap.to])),
+					placement: 'beside',
+				});
 			}
-			addedMessage = l10n.t('{0} Nothing was run.', built.plan.summary);
-			await this.post({ type: 'added', key, message: addedMessage });
+			await this.post(applied.ok
+				? { type: 'added', key, message: l10n.t('{0} Nothing was run.', built.plan.summary) }
+				: { type: 'addFailed', key, message: applied.message });
 		} catch {
-			if (!addedMessage) {
-				await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
-			}
+			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
 		} finally {
 			this.adding = false;
-		}
-		if (addedMessage) {
-			this.panel?.dispose();
-			this.host.showArchitectureCanvas(addedMessage);
 		}
 	}
 
 	/** Plans against the architecture as it is now. The page's earlier review is not trusted. */
-	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string } | { ok: false; message: string; errors?: Record<string, string> }> {
+	private async buildAddPlan(templateId: string, version: string, values: Readonly<Record<string, string>>): Promise<{ ok: true; plan: ImportPlan; sourceRevision: string; architectureId?: string; templateName: string; layout?: unknown } | { ok: false; message: string; errors?: Record<string, string> }> {
 		const view = await this.host.store.view(templateId, version);
 		if (!view.ok) {
 			return { ok: false, message: view.message };
@@ -373,7 +389,11 @@ export class TemplateLibraryPanel implements Disposable {
 			template: view.value.details.terraformFiles.map(file => ({ fileName: file.fileName, contents: file.contents })),
 			defaults: parameterDefaults(view.value.fields, values),
 		});
-		return { ok: true, plan, sourceRevision: architecture.sourceRevision };
+		return {
+			ok: true, plan, sourceRevision: architecture.sourceRevision, templateName: view.value.details.summary.name,
+			...(architecture.architectureId ? { architectureId: architecture.architectureId } : {}),
+			...(view.value.details.layout !== undefined ? { layout: view.value.details.layout } : {}),
+		};
 	}
 
 	async createDraft(templateId: string, version: string, rawName = '', values: Readonly<Record<string, string>> = {}): Promise<void> {
@@ -440,7 +460,8 @@ export class TemplateLibraryPanel implements Disposable {
 		if (tfvars && !files.some(file => file.fileName.toLowerCase() === 'terraform.tfvars')) {
 			files.push({ fileName: 'terraform.tfvars', contents: tfvars });
 		}
-		const created = await this.host.createArchitecture(name, files);
+		const layout: TemplateLayoutSeed | undefined = details.layout !== undefined ? { templateName: details.summary.name, layout: details.layout, remaps: {}, placement: 'asIs' } : undefined;
+		const created = await this.host.createArchitecture(name, files, layout);
 		if (!created) {
 			await fail(l10n.t('CloudForge could not create {0}. Nothing was written.', name));
 			return;
@@ -460,6 +481,7 @@ function pageDetails(view: TemplateView): Record<string, unknown> {
 	return {
 		archiveSha256: details.archiveSha256,
 		...(details.readme ? { readme: details.readme } : {}),
+		...(details.changelog ? { changelog: details.changelog } : {}),
 		terraformFiles: details.terraformFiles,
 		problems: details.problems,
 		findings: details.findings satisfies readonly TemplateFinding[],

@@ -49,6 +49,56 @@ export interface TemplateSourceInfo {
 	readonly removable: boolean;
 }
 
+/** How fresh the official online catalogue is (`listTemplateSources` › `online`). */
+export interface OnlineCatalogueStatus {
+	readonly state: 'notConfigured' | 'neverFetched' | 'ready' | 'invalid';
+	readonly message: string;
+	readonly templateCount: number;
+	/** When the cached catalogue was published, and when CloudForge downloaded it. */
+	readonly generatedAt?: string;
+	readonly fetchedAt?: string;
+	readonly lastAttemptAt?: string;
+	/** Why the last refresh did not succeed; the cached catalogue is still used. */
+	readonly lastError?: string;
+}
+
+/** `cloudforge.templates.autoRefresh`: when CloudForge may download the online catalogue. */
+export type CatalogueAutoRefresh = 'daily' | 'manual' | 'off';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** After a failed attempt, an automatic refresh waits this long before trying again. */
+const RETRY_MS = 60 * 60 * 1000;
+
+/**
+ * Whether to download the online catalogue now. `off` never does, `manual` only on Refresh,
+ * `daily` when the copy is missing or a day old (and no attempt failed in the last hour).
+ */
+export function shouldRefreshCatalogue(status: OnlineCatalogueStatus | undefined, mode: CatalogueAutoRefresh, force: boolean, now: number): boolean {
+	if (!status || status.state === 'notConfigured' || mode === 'off') {
+		return false;
+	}
+	if (force) {
+		return true;
+	}
+	if (mode === 'manual') {
+		return false;
+	}
+	const age = (time: string | undefined) => time ? now - Date.parse(time) : Infinity;
+	if (age(status.lastAttemptAt) < RETRY_MS && (status.lastError || status.state !== 'ready')) {
+		return false;
+	}
+	return status.state !== 'ready' || age(status.fetchedAt) >= DAY_MS;
+}
+
+export interface CatalogueRefreshReport {
+	readonly state: 'notConfigured' | 'updated' | 'unchanged' | 'failed';
+	readonly code?: string;
+	readonly message: string;
+	readonly templateCount: number;
+	readonly downloaded: number;
+	readonly failed: readonly { readonly templateId: string; readonly version: string; readonly message: string }[];
+}
+
 export interface TemplateListPage {
 	readonly templates: readonly TemplateSummary[];
 	readonly total: number;
@@ -91,6 +141,8 @@ export interface TemplateDetails {
 	readonly summary: TemplateSummary;
 	readonly archiveSha256: string;
 	readonly readme?: string;
+	/** CHANGELOG.md, newest version first (My Library templates). */
+	readonly changelog?: string;
 	readonly estimatedCost?: string;
 	readonly levelMetrics?: TemplateLevelMetrics;
 	readonly terraformFiles: readonly TemplateFile[];
@@ -320,6 +372,7 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 		summary,
 		archiveSha256: value.archiveSha256 as string,
 		...(str(value.readme, 200_000) ? { readme: value.readme } : {}),
+		...(str(value.changelog, 200_000) ? { changelog: value.changelog } : {}),
 		...(str(estimatedCost, 1600) ? { estimatedCost } : {}),
 		...(levelMetrics ? { levelMetrics } : {}),
 		terraformFiles,
@@ -365,6 +418,53 @@ export function parseTemplateCompatibility(value: unknown): TemplateCompatibilit
 		providers,
 		unknownResourceTypes,
 		highRiskFindings: value.highRiskFindings
+	};
+}
+
+const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+export function parseOnlineStatus(value: unknown): OnlineCatalogueStatus | undefined {
+	if (!isRecord(value) || !oneOf(value.state, ['notConfigured', 'neverFetched', 'ready', 'invalid'] as const) || !str(value.message, 400)) {
+		return undefined;
+	}
+	const time = (v: unknown) => typeof v === 'string' && UTC.test(v) ? v : undefined;
+	const generatedAt = time(value.generatedAt), fetchedAt = time(value.fetchedAt), lastAttemptAt = time(value.lastAttemptAt);
+	return {
+		state: value.state,
+		message: value.message,
+		templateCount: count(value.templateCount) ? value.templateCount : 0,
+		...(generatedAt ? { generatedAt } : {}),
+		...(fetchedAt ? { fetchedAt } : {}),
+		...(lastAttemptAt ? { lastAttemptAt } : {}),
+		...(str(value.lastError, 600) ? { lastError: value.lastError } : {}),
+	};
+}
+
+/** `listTemplateSources` › the official online catalogue's status. */
+export function parseOnlineSources(value: unknown): OnlineCatalogueStatus | undefined {
+	return isRecord(value) && Array.isArray(value.online) ? parseOnlineStatus(value.online[0]) : undefined;
+}
+
+export function parseCatalogueRefresh(value: unknown): { report: CatalogueRefreshReport; online: OnlineCatalogueStatus } | undefined {
+	if (!isRecord(value) || !isRecord(value.report)) {
+		return undefined;
+	}
+	const r = value.report;
+	const online = parseOnlineStatus(value.online);
+	if (!online || !oneOf(r.state, ['notConfigured', 'updated', 'unchanged', 'failed'] as const) || !str(r.message, 1000)) {
+		return undefined;
+	}
+	const failed = Array.isArray(r.failed) ? r.failed.slice(0, 200).filter((f): f is { templateId: string; version: string; message: string } =>
+		isRecord(f) && isTemplateId(f.templateId) && isTemplateVersion(f.version) && str(f.message, 400)) : [];
+	return {
+		report: {
+			state: r.state, message: r.message,
+			...(str(r.code, 64) ? { code: r.code } : {}),
+			templateCount: count(r.templateCount) ? r.templateCount : 0,
+			downloaded: count(r.downloaded) ? r.downloaded : 0,
+			failed,
+		},
+		online,
 	};
 }
 
@@ -532,6 +632,13 @@ export function createTemplateClient(call: ServiceCall) {
 		},
 		sources(): Promise<TemplateResult<readonly TemplateSourceInfo[]>> {
 			return run(call, 'listTemplateSources', {}, parseTemplateSources);
+		},
+		onlineStatus(): Promise<TemplateResult<OnlineCatalogueStatus>> {
+			return run(call, 'listTemplateSources', {}, parseOnlineSources);
+		},
+		/** The only template call that uses the network: downloads the signed official catalogue. */
+		refreshCatalogue(): Promise<TemplateResult<{ report: CatalogueRefreshReport; online: OnlineCatalogueStatus }>> {
+			return run(call, 'refreshTemplateCatalogue', {}, parseCatalogueRefresh);
 		},
 		/** Opens the native picker in Electron main; the path never passes through the extension. */
 		importFile(options: { replace?: boolean; acceptHighRisk?: boolean } = {}): Promise<TemplateResult<TemplateImportResult>> {

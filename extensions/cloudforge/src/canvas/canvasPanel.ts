@@ -40,6 +40,7 @@ import {
 } from './protocol';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
+import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 
 const VIEW_STATE_KEY = 'cloudforge.canvasViewStates';
 const MAX_STORED_ARCHITECTURES = 32;
@@ -154,6 +155,8 @@ export interface CanvasPanelHost {
 	/** Runs one start-screen button through its fixed command. */
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
 	onRunHostAction?(action: CanvasHostAction): Promise<void>;
+	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
+	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
 	/** Renames the open architecture in its project; resolves with an error message on failure. */
 	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	onToggleFocusMode?(active?: boolean): Promise<boolean>;
@@ -165,11 +168,16 @@ export interface CanvasPanelHost {
  * Security boundary: receives only sanitized `ArchitectureGraph` snapshots and forwards only
  * validated opaque node IDs to `_cloudforge.openSource` and refresh callbacks.
  */
+
+const LAYOUT_REQUEST_TIMEOUT_MS = 4000;
+
 export class CloudForgeCanvasPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
 	private dirty = false;
 	private readonly pendingBundleLayouts = new Map<string, unknown>();
+	private readonly pendingTemplateLayouts = new Map<string, TemplateLayoutSeed[]>();
+	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
 	private showSequence = 0;
 	private graph: CanvasGraphSnapshot | undefined;
 	private readonly schemaRequests = new Map<string, number>();
@@ -380,6 +388,56 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	/**
+	 * The canvas's layout.json for the open architecture, of every resource or only of the given
+	 * addresses. Undefined when the canvas is not open on that architecture or does not answer.
+	 */
+	requestTemplateLayout(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined> {
+		if (!this.panel || !this.ready || this.graph?.architectureId !== architectureId) {
+			return Promise.resolve(undefined);
+		}
+		const requestId = randomBytes(12).toString('hex');
+		return new Promise(resolve => {
+			const timer = setTimeout(() => {
+				this.layoutRequests.delete(requestId);
+				resolve(undefined);
+			}, LAYOUT_REQUEST_TIMEOUT_MS);
+			this.layoutRequests.set(requestId, { resolve, timer });
+			this.post({ type: 'requestTemplateLayout', requestId, ...(addresses ? { addresses: [...addresses] } : {}) });
+		});
+	}
+
+	/**
+	 * Queues a template's layout for one architecture. It is sent with that architecture's next
+	 * graph (the one that has the added resources), and the canvas lays it over them once.
+	 */
+	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void {
+		const queue = this.pendingTemplateLayouts.get(architectureId) ?? [];
+		this.pendingTemplateLayouts.set(architectureId, [...queue.slice(-3), seed]);
+		if (this.ready && this.graph?.architectureId === architectureId) {
+			this.flushTemplateLayouts(architectureId);
+		}
+	}
+
+	private flushTemplateLayouts(architectureId: string): void {
+		const queue = this.pendingTemplateLayouts.get(architectureId);
+		if (!queue?.length) {
+			return;
+		}
+		this.pendingTemplateLayouts.delete(architectureId);
+		for (const seed of queue) {
+			this.post({ type: 'applyTemplateLayout', architectureId, templateName: seed.templateName, layout: seed.layout, remaps: { ...seed.remaps }, placement: seed.placement });
+		}
+	}
+
+	private settleLayoutRequests(): void {
+		for (const [requestId, request] of this.layoutRequests) {
+			clearTimeout(request.timer);
+			request.resolve(undefined);
+			this.layoutRequests.delete(requestId);
+		}
+	}
+
 	private flushBundleLayout(architectureId: string): void {
 		const layout = this.pendingBundleLayouts.get(architectureId);
 		if (layout !== undefined) {
@@ -441,6 +499,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			if (this.panel === panel) {
 				this.panel = undefined;
 				this.ready = false;
+				this.settleLayoutRequests();
 				this.pendingValidation = undefined;
 				this.setDirty(false);
 				this.pendingSelectNodeId = undefined;
@@ -884,6 +943,18 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onRunHostAction?.(message.action);
 				return;
 			}
+			case 'templateLayout': {
+				const request = this.layoutRequests.get(message.requestId);
+				if (request) {
+					this.layoutRequests.delete(message.requestId);
+					clearTimeout(request.timer);
+					request.resolve(message.layout ?? undefined);
+				}
+				return;
+			}
+			case 'saveSelectionAsTemplate':
+				await this.host.onSaveSelectionAsTemplate?.(message.addresses);
+				return;
 			case 'openJsonGraph': {
 				await this.openJsonGraph(message.title, message.content, message.nodeId && message.attribute ? { nodeId: message.nodeId, attribute: message.attribute } : undefined);
 				return;
@@ -986,6 +1057,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			notice: this.notice,
 		});
 		this.flushBundleLayout(this.graph.architectureId);
+		this.flushTemplateLayouts(this.graph.architectureId);
 		if (this.host.onReadResourceValues) {
 			const snapshot = this.graph;
 			void this.host.onReadResourceValues(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(values => {
@@ -1106,6 +1178,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	dispose(): void {
+		this.settleLayoutRequests();
 		this.showSequence++;
 		this.panel?.dispose();
 		this.panel = undefined;

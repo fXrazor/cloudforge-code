@@ -45,6 +45,7 @@ import {
 } from './model';
 import { SecretFindings } from './secretFindings';
 import { callProjectService, projectErrorMessage, showProjectError } from './service';
+import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 
 const PROJECT_MARKER = 'cloudforge.project.json';
 const REPOSITORIES_FOLDER = 'repos';
@@ -67,6 +68,8 @@ export interface GraphHost {
 	openTemplates?(): void;
 	/** Hands a project bundle's canvas model to the canvas for one architecture. */
 	seedBundleLayout?(architectureId: string, architecture: unknown): void;
+	/** Hands a template's layout.json to the canvas for one architecture. */
+	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
 	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
 	architectureRenamed?(architectureId: string, name: string): void;
 	/** The architecture the canvas is showing, when one is open. */
@@ -986,13 +989,15 @@ export class ProjectController implements Disposable {
 	 * create-new `createArchitecture` publish (it never writes into an existing folder), then opens
 	 * the canvas. Nothing is run; Get Ready is offered as the next step.
 	 */
-	async createArchitectureFromTemplateFiles(name: string, files: readonly { readonly fileName: string; readonly contents: string }[]): Promise<boolean> {
+	async createArchitectureFromTemplateFiles(name: string, files: readonly { readonly fileName: string; readonly contents: string }[], layout?: TemplateLayoutSeed): Promise<boolean> {
 		const project = this.project;
 		if (!project || !this.projectFolder()) {
 			void window.showInformationMessage(l10n.t('Open a CloudForge project before creating an architecture from a template.'));
 			return false;
 		}
-		const created = await this.createArchitectureInService(project.workspaceId, name, files);
+		const created = await this.createArchitectureInService(project.workspaceId, name, files, undefined, layout ? architectureId => {
+			this.graph.seedTemplateLayout?.(architectureId, layout);
+		} : undefined);
 		if (!created) {
 			return false;
 		}

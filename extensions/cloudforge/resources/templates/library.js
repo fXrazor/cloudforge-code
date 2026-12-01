@@ -426,7 +426,7 @@
 		const key = keyOf(t);
 		const tags = t.categories.map(x => '<span class="tag">' + esc(cap(x)) + '</span>').join('') + trustPill(t);
 		return '<article class="card" data-open="' + esc(key) + '" aria-label="' + esc(cardLabel(t)) + '"' + (S.project ? ' draggable="true" data-template-drag="' + esc(key) + '"' : '') + '>' +
-			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button>' + useActions(t) + '</div></div>' +
+			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button><button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div></div>' +
 			'<div class="card-body">' +
 			'<div class="card-head">' + providerBadge(t, 26) + '<h3><button type="button" class="card-title" data-open="' + esc(key) + '">' + esc(t.name) + '</button></h3></div>' +
 			'<p class="sum">' + esc(t.summary) + '</p>' +
@@ -440,11 +440,31 @@
 			'</tbody></table></div>';
 	}
 	const collection = (list, featured) => S.layout === 'grid' ? '<div class="grid' + (featured ? ' featured' : '') + '">' + list.map(cardHtml).join('') + '</div>' : listHtml(list);
+	/** A date such as 1 Dec 2026 from an RFC 3339 UTC time. */
+	function shortDate(time) {
+		const d = new Date(time);
+		return isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+	}
+	function downloadedHint() {
+		const o = S.online;
+		if (!o || o.state === 'notConfigured') { return 'Templates from the CloudForge online catalogue appear here. The online catalogue is not set up in this build yet, so there is nothing to download.'; }
+		if (S.refreshing) { return 'Downloading the online catalogue…'; }
+		return 'Templates from the CloudForge online catalogue appear here. Use Refresh to download them; CloudForge checks the catalogue\u2019s signature and every package before showing it.';
+	}
+	function onlineStatusHtml() {
+		const o = S.online;
+		if (S.refreshing) { return st('info', 'Checking the online catalogue…'); }
+		if (!o || o.state === 'notConfigured') { return st('info', 'Online catalogue not set up'); }
+		if (o.state === 'neverFetched') { return o.lastError ? st('warn', 'Online catalogue not downloaded: ' + o.lastError) : st('info', 'Online catalogue not downloaded yet'); }
+		if (o.state === 'invalid') { return st('warn', o.message); }
+		const age = o.generatedAt ? ' (catalogue of ' + shortDate(o.generatedAt) + ')' : '';
+		return o.lastError ? st('warn', 'Last online check failed; using the saved copy' + age) : '';
+	}
 	function freshness() {
 		const sources = (S.page && S.page.sources) || [];
 		const parts = sources.map(src => st('ok', src.templateCount + ' ' + (src.id === 'builtin' ? 'built in' : src.trust === 'local' ? 'in My Library' : 'from ' + src.name) + ', checked'));
-		if (!sources.some(src => src.id !== 'builtin' && src.trust !== 'local')) { parts.push(st('info', 'Online catalogue not set up')); }
-		return parts.map(p => '<span>' + p + '</span>').join('');
+		parts.push(onlineStatusHtml());
+		return parts.filter(Boolean).map(p => '<span>' + p + '</span>').join('');
 	}
 	function renderLibrary() {
 		const all = templates();
@@ -501,7 +521,7 @@
 			const downloaded = all.filter(t => t.source === 'remote');
 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
 				(mine.length || saveMine ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span>' + saveMine + '</div>' + (mine.length ? collection(sorted(mine)) : '<p class="hint">Save an architecture as a template to reuse it in other projects. Account ids, credentials, state backends and sensitive defaults are left out, and you see the list before anything is saved.</p>') + '</section>' : '') +
-				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">Templates you download from an online source appear here. The CloudForge official catalogue is not set up yet, so there is nothing to download.</p>') + '</section>' +
+				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">' + esc(downloadedHint()) + '</p>') + '</section>' +
 				levelShelves;
 		}
 		const activeChip = S.provider;
@@ -521,6 +541,47 @@
 	}
 
 	/* ---------- Details ---------- */
+	/** Version sections of a CHANGELOG.md: `## 1.2.0` headings, each with its lines. */
+	function changelogSections(text) {
+		const out = new Map();
+		let current;
+		for (const line of (text || '').split(/\r?\n/)) {
+			const heading = /^##\s+v?([0-9][0-9A-Za-z.+-]*)\s*$/.exec(line);
+			if (heading) { current = heading[1]; if (!out.has(current)) { out.set(current, []); } continue; }
+			const item = line.replace(/^\s*[-*]\s+/, '').trim();
+			if (current && item) { out.get(current).push(item); }
+		}
+		return out;
+	}
+	function versionParts(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
+	function compareVersions(a, b) { const x = versionParts(a), y = versionParts(b); return (y[0] - x[0]) || (y[1] - x[1]) || (y[2] - x[2]); }
+	/** Every stored version of a My Library template, newest first. */
+	function localVersions(t) { return templates().filter(x => x.id === t.id && x.source === 'local').sort((a, b) => compareVersions(a.version, b.version)); }
+	function tabsFor(t) { return t && t.source === 'local' ? [...DTABS, ['versions', 'Versions']] : DTABS; }
+	function versionsPanel(t, det) {
+		const versions = localVersions(t);
+		const newest = versions[0];
+		// The newest version's changelog holds the whole history, so it is read when another version is shown.
+		let text = det.changelog;
+		if (newest && newest.version !== t.version) {
+			const nd = S.details[keyOf(newest)];
+			if (!nd) { needDetails(keyOf(newest)); }
+			if (nd && nd.details && nd.details.changelog) { text = nd.details.changelog; }
+		}
+		const notes = changelogSections(text);
+		const rows = versions.map(v => {
+			const key = keyOf(v), here = v.version === t.version, lines = notes.get(v.version) || [];
+			return '<tr' + (here ? ' aria-current="true"' : '') + '><td class="mono"><strong>' + esc(v.version) + '</strong>' + (here ? '<br>' + st('info', 'Showing') : '') + (v === newest ? '<br><span class="note">Newest</span>' : '') + '</td>' +
+				'<td>' + (lines.length ? '<ul class="vnotes">' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' : (v.summary ? '<span class="note">' + esc(v.summary) + '</span>' : '<span class="note">No changelog entry.</span>')) + '</td>' +
+				'<td class="vacts">' + (here ? '' : '<button type="button" class="btn ghost" data-openversion="' + esc(key) + '">Open</button>') +
+				'<button type="button" class="btn ghost" data-wizard="' + esc(key) + '"' + (S.creatingKey ? ' disabled' : '') + '>Create from ' + esc(v.version) + '</button>' +
+				'<button type="button" class="btn ghost" data-export="' + esc(key) + '">Export…</button>' +
+				'<button type="button" class="btn ghost" data-remove="' + esc(key) + '">Remove…</button></td></tr>';
+		}).join('');
+		return '<div class="panel"><p>' + esc(plural(versions.length, 'version is', 'versions are')) + ' stored in My Library. Each one is kept as it was saved; architectures created from an older version are not changed by a new one.</p>' +
+			'<div class="tbl"><table><thead><tr><th>Version</th><th>What changed</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+			'<p class="note">Removing a version removes only its stored package. Save a new version from the ⋯ menu.</p></div>';
+	}
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	function canCreate() { return !!S.project && !S.creatingKey; }
 	function versionKey(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
@@ -549,16 +610,6 @@
 		if (!S.project.activeName) { return 'Open an architecture first. This adds the template into the one that is open.'; }
 		if (d && d.details && !d.details.usable) { return 'This template has safety problems and cannot be used. See Safety check.'; }
 		return '';
-	}
-	/** Use template creates a new architecture. Add is shown when one is already open. */
-	function useActions(t) {
-		const key = keyOf(t);
-		let add = '';
-		if (S.project && S.project.activeName) {
-			const why = addBlocker(t, S.details[key]);
-			add = '<button type="button" class="btn secondary" data-add="' + esc(key) + '"' + (why ? ' disabled title="' + esc(why) + '"' : '') + '>Add to ' + esc(S.project.activeName) + '</button>';
-		}
-		return add + '<button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button>';
 	}
 	function hclHtml(text) {
 		const KW = /^(\s*)(resource|data|variable|output|module|provider|terraform|locals|moved|import|check|required_providers|backend)\b/;
@@ -685,6 +736,8 @@
 				return '<div class="panel">' + (det.readme ? markdownHtml(det.readme) : '<p>' + esc(t.summary) + '</p><p class="note">This template has no README.</p>') + '</div>';
 			case 'source':
 				return '<div class="panel"><dl class="kv"><dt>Id</dt><dd class="mono">' + esc(t.id) + '</dd><dt>Version</dt><dd class="mono">' + esc(t.version) + '</dd><dt>Source</dt><dd>' + esc(t.source === 'builtin' ? 'Built into CloudForge' : t.source === 'local' ? (t.publisher === 'My Library' ? 'Saved from one of your architectures into My Library' : 'Imported from a file into My Library') : 'Downloaded') + '</dd><dt>Publisher</dt><dd>' + esc(t.publisher) + '</dd><dt>Trust</dt><dd>' + trustPill(t) + '</dd><dt>Licence</dt><dd>' + esc(t.license) + '</dd><dt>Package SHA-256</dt><dd class="mono">' + esc(det.archiveSha256) + '</dd></dl><p class="note">Every file matched its SHA-256 in the manifest when the package was opened.</p></div>';
+			case 'versions':
+				return versionsPanel(t, det);
 			case 'costs':
 				return '<div class="panel">' + (det.estimatedCost ? '<p>' + esc(det.estimatedCost) + '</p>' : '<p>No template cost note is available.</p>') + (readmeSection(det.readme, 'Cost and cleanup') ? markdownHtml(readmeSection(det.readme, 'Cost and cleanup')) : '') + '</div>';
 		}
@@ -723,8 +776,10 @@
 			view.innerHTML = '<div class="det">' + head + '<div class="banner err"><span class="ic">' + ICON.err + '</span><p><strong>The template could not be opened.</strong> ' + esc(d.error) + '</p></div></div>';
 			return;
 		}
+		const tabs = tabsFor(t);
+		if (!tabs.some(([k]) => k === S.detailTab)) { S.detailTab = 'overview'; }
 		view.innerHTML = '<div class="det">' + head + '<div class="det-top">' + panHtml(t, d.diagram, 'hero') + info + '</div>' +
-			'<div class="dtabs" role="tablist" aria-label="Template details">' + DTABS.map(([k, l]) => '<button type="button" role="tab" id="dt-' + k + '" aria-selected="' + (S.detailTab === k) + '" tabindex="' + (S.detailTab === k ? 0 : -1) + '" data-dtab="' + k + '"' + '>' + l + '</button>').join('') + '</div>' +
+			'<div class="dtabs" role="tablist" aria-label="Template details">' + tabs.map(([k, l]) => '<button type="button" role="tab" id="dt-' + k + '" aria-selected="' + (S.detailTab === k) + '" tabindex="' + (S.detailTab === k ? 0 : -1) + '" data-dtab="' + k + '"' + '>' + l + '</button>').join('') + '</div>' +
 			'<div role="tabpanel" aria-labelledby="dt-' + S.detailTab + '">' + detailPanel(t, d) + '</div></div>';
 		restoreHero();
 	}
@@ -748,13 +803,13 @@
 		const d = S.details[keyOf(t)];
 		return '<div class="m-head"><div class="top"><h2 id="m-title">' + esc(t.name) + '</h2>' + trustPill(t) + '<button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>' +
 			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p></div>' +
-			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button>' + useActions(t) + '</div>';
+			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button><button type="button" class="btn primary" data-wizard="' + esc(keyOf(t)) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div>';
 	}
 	const NAME_BAD = /[<>:"/\\|?*\u0000-\u001f]/;
 	const RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 	function nameProblem(name) {
 		const n = name.trim();
-		if (!n) { return 'Enter an architecture name.'; }
+		if (!n) { return ''; }
 		if (n.length > 255 || NAME_BAD.test(n) || n.endsWith('.') || RESERVED.test(n.split('.')[0])) { return 'Use a valid folder name: no < > : " / \\ | ? * and no trailing dot.'; }
 		if (((S.project && S.project.architectures) || []).some(a => a.toLowerCase() === n.toLowerCase())) { return 'An architecture with that name already exists. Choose another name; CloudForge never overwrites one.'; }
 		return '';
@@ -832,10 +887,10 @@
 		let body = '';
 		const ready = d && d.details;
 		const busy = W.validationPending || S.creatingKey === W.key;
+		const suggestedName = suggestName(t);
 		if (W.step === 1) {
 			const problem = nameProblem(W.name);
-			const described = 'w-name-help' + (problem ? ' w-name-err' : '');
-			body = '<div class="field required"><label for="w-name">Architecture name <span class="badge req">Required</span></label><input class="input" id="w-name" value="' + esc(W.name) + '" maxlength="255" autofocus required aria-required="true" aria-describedby="' + described + '"' + (problem ? ' aria-invalid="true"' : '') + '><span class="help" id="w-name-help">Required. CloudForge creates architectures/&lt;name&gt;/ in ' + esc(S.project ? S.project.name : 'this project') + '. The suggestion is filled in; change it if you want another folder.</span>' +
+			body = '<div class="field"><label for="w-name">Architecture name <span class="ty">· Optional</span></label><input class="input" id="w-name" value="' + esc(W.name) + '" placeholder="' + esc(suggestedName) + '" maxlength="255" autofocus' + (problem ? ' aria-invalid="true" aria-describedby="w-name-err"' : '') + '><span class="help">Created as architectures/&lt;name&gt;/ in ' + esc(S.project ? S.project.name : 'this project') + '. Leave it blank to use the suggested name.</span>' +
 				(problem ? '<span class="problem" id="w-name-err">' + ICON.err + esc(problem) + '</span>' : '') + '</div>';
 		} else if (W.step === 2) {
 			const entry = S.compat[W.key];
@@ -856,7 +911,7 @@
 		} else {
 			const files = ready ? d.details.terraformFiles.map(f => f.fileName) : [];
 			const writesVars = ready && d.fields.some(f => f.skip === 'sensitive' || f.required && !f.hasDefault || !f.skip && W.values[f.name]?.trim());
-			body = '<dl class="kv"><dt>Template</dt><dd>' + esc(t.name) + ' <span class="mono">v' + esc(t.version) + '</span></dd><dt>Name</dt><dd>' + esc(W.name.trim()) + '</dd><dt>Folder</dt><dd class="mono">architectures/' + esc(W.name.trim()) + '/</dd><dt>Providers</dt><dd class="mono">' + esc(constraintText(t)) + '</dd></dl>' +
+			body = '<dl class="kv"><dt>Template</dt><dd>' + esc(t.name) + ' <span class="mono">v' + esc(t.version) + '</span></dd><dt>Name</dt><dd>' + esc(W.name.trim() || suggestedName) + '</dd><dt>Folder</dt><dd class="mono">architectures/' + esc(W.name.trim() || suggestedName) + '/</dd><dt>Providers</dt><dd class="mono">' + esc(constraintText(t)) + '</dd></dl>' +
 				'<div><strong>Files to write</strong><div class="files">' + files.concat(writesVars ? ['terraform.tfvars'] : []).map(f => '<span class="pill mono">' + esc(f) + '</span>').join('') + '</div></div>' +
 				(W.failure ? '<div class="banner err"><span class="ic">' + ICON.err + '</span><p>' + esc(W.failure) + '</p></div>' : '') +
 				'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> CloudForge writes these files and opens the canvas. It does not run terraform init, plan or apply.</p></div>';
@@ -866,7 +921,7 @@
 			'<ol class="steps">' + STEPS.map((s, i) => '<li' + (i + 1 === W.step ? ' aria-current="step"' : i + 1 < W.step ? ' class="done"' : '') + '><b>' + (i + 1 < W.step ? '✓' : i + 1) + '</b>' + s + '</li>').join('') + '</ol></div>' +
 			'<div class="m-body">' + body + '</div>' +
 			'<div class="m-foot"><span class="note">Step ' + W.step + ' of 4</span><span class="sp"></span>' + (W.step > 1 ? '<button type="button" class="btn secondary" data-wstep="-1"' + (busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal>Cancel</button>') +
-			(W.step < 4 ? '<button type="button" class="btn primary" data-wstep="1"' + (nextDisabled ? ' disabled' : '') + '>Next</button>' : '<button type="button" class="btn primary" data-wcreate' + (busy || !ready || !S.project || nameProblem(W.name) || !d.details.usable ? ' disabled' : '') + '>' + (busy ? 'Creating…' : 'Create architecture') + '</button>') + '</div>';
+			(W.step < 4 ? '<button type="button" class="btn primary" data-wstep="1"' + (nextDisabled ? ' disabled' : '') + '>Next</button>' : '<button type="button" class="btn primary" data-wcreate' + (busy || !ready || !S.project || !d.details.usable ? ' disabled' : '') + '>' + (busy ? 'Creating…' : 'Create architecture') + '</button>') + '</div>';
 	}
 	function createDraft(key, name = '', values = {}) {
 		const template = byKey(key);
@@ -901,48 +956,35 @@
 		if (!t || !canCreate(t)) { return; }
 		needDetails(key);
 		needCompat(key);
-		S.add = undefined;
-		S.wizard = { key, step: 1, name: suggestName(t), values: Object.create(null), errors: Object.create(null), validationPending: false };
+		S.wizard = { key, step: 1, name: '', values: Object.create(null), errors: Object.create(null), validationPending: false };
 		S.modal = 'create';
 		openModal(wizardHtml());
 	}
 	function addRows(items) {
 		return items.length ? '<ul class="note">' + items.map(item => '<li>' + item + '</li>').join('') + '</ul>' : '';
 	}
-	const ADD_STEPS = ['Parameters', 'Review'];
-	function addHead(t, step) {
-		const title = 'Add ' + esc(t.name) + ' to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'the open architecture');
-		const fields = (S.details[S.add.key] && S.details[S.add.key].fields) || [];
-		const steps = fields.length ? '<ol class="steps">' + ADD_STEPS.map((s, i) => '<li' + (i + 1 === step ? ' aria-current="step"' : i + 1 < step ? ' class="done"' : '') + '><b>' + (i + 1 < step ? '✓' : i + 1) + '</b>' + s + '</li>').join('') + '</ol>' : '';
-		return '<div class="m-head"><div class="top"><h2 id="m-title">' + title + '</h2><button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div>' + steps + '</div>';
-	}
-	function addValuesHtml(A, t) {
-		const d = S.details[A.key];
-		let body;
-		if (!d || d.pending) { body = '<p>Reading the template…</p>'; }
-		else if (d.error) { body = '<p role="alert">' + esc(d.error) + '</p>'; }
-		else if (!d.fields.length) { body = '<p>This template has no parameters. Its values are written into the Terraform; edit them on the canvas after adding it.</p>'; }
-		else {
-			let group;
-			body = parameterSummaryHtml(d.fields) + d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, A); }).join('') +
-				'<p class="note">Enter any values you have. A blank field keeps the template default, or waits until you plan when the template has no default. A variable this architecture already has keeps its current value. Sensitive values are never written.</p>';
-		}
-		const busy = !!A.validationPending;
-		const ready = d && d.details;
-		return addHead(t, 1) + '<div class="m-body">' + (A.failure ? '<div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.failure) + '</p></div>' : '') + body + '</div><div class="m-foot"><span class="note">Step 1 of 2</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button>' +
-			'<button type="button" class="btn primary" data-addstep="1"' + (!ready || busy ? ' disabled' : '') + '>' + (busy ? 'Checking…' : 'Next') + '</button></div>';
-	}
 	function addHtml() {
 		const A = S.add, t = A && byKey(A.key);
 		if (!t) { return ''; }
-		if (A.step !== 2) { return addValuesHtml(A, t); }
-		const head = addHead(t, 2);
+		const title = 'Add ' + esc(t.name) + ' to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'the open architecture');
+		const head = '<div class="m-head"><div class="top"><h2 id="m-title">' + title + '</h2><button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>';
+		if (A.stage === 'values') {
+			const d = S.details[A.key];
+			const asked = d && d.fields ? d.fields.filter(f => !f.skip) : [];
+			let group;
+			const body = !d || d.pending ? '<p>Reading the template…</p>'
+				: d.error ? '<p role="alert">' + esc(d.error) + '</p>'
+					: parameterSummaryHtml(d.fields) + d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, A); }).join('') +
+						'<p class="note">A value you enter becomes the default of the variable the template adds. If ' + esc(S.project && S.project.activeName ? S.project.activeName : 'the architecture') + ' already declares a variable with that name, its own value is kept.</p>';
+			return head + '<div class="m-body">' + (A.failure ? '<div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.failure) + '</p></div>' : '') + body + '</div><div class="m-foot"><span class="note">' + esc(plural(asked.length, 'value', 'values')) + ' you can set</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button>' +
+				'<button type="button" class="btn primary" data-addreview' + (!d || d.pending || d.error ? ' disabled' : '') + '>Review</button></div>';
+		}
 		if (A.pending && !A.plan) {
-			return head + '<div class="m-body"><p>Reading the open architecture…</p></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-addstep="-1">Back</button></div>';
+			return head + '<div class="m-body"><p>Reading the open architecture…</p></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button></div>';
 		}
 		if (A.error) {
-			return head + '<div class="m-body"><div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.error) + '</p></div></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-addstep="-1">Back</button>' +
-				'<button type="button" class="btn primary" data-addreview>Review again</button></div>';
+			return head + '<div class="m-body"><div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.error) + '</p></div></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Close</button>' +
+				'<button type="button" class="btn primary" data-addback>Back to values</button></div>';
 		}
 		const plan = A.plan || {};
 		const files = Array.isArray(plan.files) ? plan.files : [];
@@ -954,36 +996,30 @@
 			'<div><strong>Files to add</strong><div class="files">' + (files.length ? files.map(file => '<span class="pill mono">' + esc(file.fileName) + '</span>').join('') : '<span class="note">Nothing to add</span>') + '</div></div>' +
 			(remaps.length ? '<p><strong>Renamed so they do not collide</strong></p>' + addRows(remaps.map(item => esc(item.from) + ' → ' + esc(item.to))) : '') +
 			(variables.length ? '<p><strong>Variables</strong></p>' + addRows(variables.map(item => esc(item.from) + (item.action === 'rename' ? ' → ' + esc(item.to) : ' added') + (item.value === 'set' ? ', default set to your value' : ''))) : '') +
-			(kept.length ? '<p><strong>Already in this architecture</strong></p>' + addRows(kept.map(item => esc(item.from) + ' keeps its current value')) : '') +
+			(kept.length ? '<p><strong>Kept as they are</strong></p>' + addRows(kept.map(item => esc(item.from) + ': the architecture already declares it, so your value is not used')) : '') +
 			(ranges.length ? '<p><strong>Address ranges</strong></p>' + addRows(ranges.map(item => esc(item.message))) : '') +
-			'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> Entered values become defaults for new variables. Variables this architecture already has keep their current values. CloudForge does not run terraform init, plan or apply.</p></div>';
+			'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> Existing variables are kept. New variables use the values you entered, or the template defaults. CloudForge does not run terraform init, plan or apply.</p></div>';
 		const busy = !!A.applying;
-		const fields = (S.details[A.key] && S.details[A.key].fields) || [];
-		return head + '<div class="m-body">' + body + '</div><div class="m-foot"><span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span>' +
-			(fields.length ? '<button type="button" class="btn secondary" data-addstep="-1"' + (busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>') +
+		return head + '<div class="m-body">' + body + '</div><div class="m-foot"><span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span><button type="button" class="btn secondary" data-addback' + (busy ? ' disabled' : '') + '>Back</button><button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>' +
 			'<button type="button" class="btn primary" data-addapply' + (busy || !files.length ? ' disabled' : '') + '>' + (busy ? 'Adding…' : 'Add to architecture') + '</button></div>';
-	}
-	function startAddReview() {
-		const A = S.add, t = A && byKey(A.key);
-		if (!A || !t) { return; }
-		S.add = { key: A.key, step: 2, values: A.values || Object.create(null), errors: A.errors || Object.create(null), pending: true };
-		post({ type: 'planAdd', templateId: t.id, version: t.version, values: S.add.values });
-		if (S.modal === 'add') { refreshModal(); }
 	}
 	function openAdd(key) {
 		const t = byKey(key);
 		if (!t || addBlocker(t, S.details[key])) { return; }
 		needDetails(key);
-		S.wizard = undefined;
-		S.quick = undefined;
-		S.add = { key, step: 1, values: Object.create(null), errors: Object.create(null) };
+		S.add = { key, stage: 'values', values: Object.create(null), errors: Object.create(null) };
 		S.modal = 'add';
 		const d = S.details[key];
-		if (d?.details && !d.fields.some(field => !field.skip)) {
-			S.add = { key, step: 2, values: S.add.values, errors: S.add.errors, pending: true };
-			post({ type: 'planAdd', templateId: t.id, version: t.version, values: S.add.values });
-		}
+		// Nothing to ask: go straight to the review.
+		if (d && d.fields && !d.fields.some(f => !f.skip)) { reviewAdd(); return; }
 		openModal(addHtml());
+	}
+	function reviewAdd() {
+		const A = S.add, t = A && byKey(A.key);
+		if (!t) { return; }
+		S.add = { key: A.key, values: A.values, errors: Object.create(null), pending: true };
+		post({ type: 'planAdd', templateId: t.id, version: t.version, values: A.values });
+		if (S.modal === 'add' && $('#modal-root .modal')) { refreshModal(); } else { openModal(addHtml()); }
 	}
 	function openQuick(key) {
 		needDetails(key);
@@ -1043,6 +1079,7 @@
 			case 'list':
 				S.loading = false;
 				if (m.page) { S.page = m.page; S.error = undefined; } else { S.error = m.error || 'Unknown error.'; }
+				S.online = m.online || undefined; S.refreshing = !!m.refreshing;
 				if (S.route === 'details' && S.key) { needDetails(S.key); needCompat(S.key); }
 				// With an architecture open, each card shows whether the template fits it.
 				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
@@ -1056,13 +1093,8 @@
 			case 'details':
 				S.details[m.key] = m.error ? { error: m.error } : { details: m.details, diagram: m.diagram, fields: m.fields || [] };
 				if (m.diagram && S.previews[m.key] === undefined) { S.previews[m.key] = m.diagram; }
-				if (S.route === 'details' && S.key === m.key) { render(); }
-				if (S.add && S.add.key === m.key && S.modal === 'add' && S.add.step !== 2) {
-					const det = S.details[m.key];
-					if (det?.details && !det.fields.some(field => !field.skip)) { startAddReview(); }
-					else { refreshModal(); }
-				}
-				if (S.modal && (S.wizard && S.wizard.key === m.key || S.quick === m.key)) { refreshModal(); }
+				if (S.route === 'details' && (S.key === m.key || S.detailTab === 'versions')) { render(); }
+				if (S.modal && (S.wizard && S.wizard.key === m.key || S.quick === m.key || S.add && S.add.key === m.key && S.add.stage === 'values')) { refreshModal(); }
 				break;
 			case 'compatibility':
 				S.compat[m.key] = m.error ? { error: m.error } : { result: m.result, lines: m.lines || [] };
@@ -1070,20 +1102,13 @@
 				if (S.modal) { refreshModal(); }
 				break;
 			case 'validation':
-				if (S.modal === 'create' && S.wizard?.key === m.key) {
+				if (S.wizard?.key === m.key) {
 					const W = S.wizard;
 					W.validationPending = false;
 					W.errors = Object.assign(Object.create(null), m.errors);
 					const invalid = Object.keys(W.errors)[0];
 					if (!invalid) { W.step = 4; }
 					refreshModal(invalid ? 'draft-' + invalid : undefined);
-				}
-				if (S.modal === 'add' && S.add?.key === m.key && S.add.step !== 2) {
-					const A = S.add;
-					A.validationPending = false;
-					A.errors = Object.assign(Object.create(null), m.errors);
-					const invalid = Object.keys(A.errors)[0];
-					if (!invalid) { startAddReview(); } else { refreshModal('draft-' + invalid); }
 				}
 				break;
 			case 'created':
@@ -1094,19 +1119,17 @@
 				break;
 			case 'addPlan':
 				if (S.add && S.add.key === m.key) {
-					S.add = { key: m.key, step: 2, values: S.add.values || Object.create(null), errors: S.add.errors || Object.create(null), plan: m.plan };
+					S.add = { key: m.key, plan: m.plan, values: S.add.values, errors: Object.create(null) };
 					if (S.modal === 'add') { refreshModal(); }
 				}
 				break;
 			case 'addFailed':
 				if (S.add && S.add.key === m.key) {
 					const values = S.add.values || Object.create(null);
-					const errors = Object.assign(Object.create(null), m.errors);
-					const invalid = Object.keys(errors)[0];
-					S.add = invalid
-						? { key: m.key, step: 1, values, errors, failure: m.message }
-						: { key: m.key, step: 2, values, errors, error: m.message || 'CloudForge could not add this template.' };
-					if (S.modal === 'add') { refreshModal(invalid ? 'draft-' + invalid : undefined); } else { toast(m.message, 'err'); }
+					S.add = m.errors && Object.keys(m.errors).length
+						? { key: m.key, stage: 'values', values, errors: Object.assign(Object.create(null), m.errors), failure: m.message }
+						: { key: m.key, values, errors: Object.create(null), error: m.message || 'CloudForge could not add this template.' };
+					if (S.modal === 'add') { refreshModal(); } else { toast(S.add.error, 'err'); }
 				} else { toast(m.message, 'err'); }
 				break;
 			case 'added':
@@ -1145,7 +1168,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addstep],[data-addreview],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1167,32 +1190,22 @@
 		if (d.quick) { e.stopPropagation(); openQuick(d.quick); return; }
 		if (d.wizard) { e.stopPropagation(); if (!el.disabled) { openWizard(d.wizard); } return; }
 		if (d.add && d.addapply === undefined) { e.stopPropagation(); if (!el.disabled) { openAdd(d.add); } return; }
-		if (d.addstep && S.add && !el.disabled) {
-			if (d.addstep === '-1') {
-				S.add = { key: S.add.key, step: 1, values: S.add.values || Object.create(null), errors: S.add.errors || Object.create(null) };
-				refreshModal();
-				return;
-			}
-			const A = S.add;
-			const template = byKey(A.key);
-			const entered = Object.values(A.values || {}).some(value => String(value).trim());
-			if (entered && template) {
-				A.validationPending = true;
-				post({ type: 'validate', templateId: template.id, version: template.version, values: A.values });
-				refreshModal();
-			} else { startAddReview(); }
+		if (d.addreview !== undefined && S.add && !el.disabled) { reviewAdd(); return; }
+		if (d.addback !== undefined && S.add && !el.disabled) {
+			S.add = { key: S.add.key, stage: 'values', values: S.add.values || Object.create(null), errors: S.add.errors || Object.create(null) };
+			refreshModal();
 			return;
 		}
-		if (d.addreview !== undefined && S.add && !el.disabled) { startAddReview(); return; }
 		if (d.addapply !== undefined && S.add && S.add.plan && !el.disabled) {
 			const t = byKey(S.add.key);
 			if (!t) { return; }
-			S.add = { key: S.add.key, step: 2, values: S.add.values || Object.create(null), errors: S.add.errors || Object.create(null), plan: S.add.plan, applying: true };
-			post({ type: 'applyAdd', templateId: t.id, version: t.version, values: S.add.values });
+			S.add = { key: S.add.key, plan: S.add.plan, values: S.add.values, errors: Object.create(null), applying: true };
+			post({ type: 'applyAdd', templateId: t.id, version: t.version, values: S.add.values || {} });
 			refreshModal();
 			return;
 		}
 		if (d.open) { if (modalOpen()) { closeModal(); } go('details', d.open); return; }
+		if (d.openversion) { go('details', d.openversion); S.detailTab = 'versions'; render(); return; }
 		if (d.go) { go(d.go); return; }
 		if (d.refresh !== undefined) { S.previews = {}; S.details = {}; S.compat = {}; S.loading = true; post({ type: 'refresh' }); render(); return; }
 		if (d.import !== undefined) { post({ type: 'importFile' }); return; }
@@ -1228,7 +1241,6 @@
 		}
 		if (d.wcreate !== undefined && S.wizard && !el.disabled) {
 			const W = S.wizard;
-			if (nameProblem(W.name)) { W.step = 1; refreshModal('w-name'); return; }
 			W.failure = undefined;
 			createDraft(W.key, W.name.trim(), W.values);
 		}
@@ -1242,18 +1254,18 @@
 			if (was !== nameProblem(S.wizard.name)) { refreshModal('w-name'); }
 			return;
 		}
-		const draft = S.modal === 'add' ? S.add : S.wizard;
-		if (t.dataset && t.dataset.param && draft) {
-			draft.values[t.dataset.param] = t.value;
-			if (draft.errors && draft.errors[t.dataset.param]) { delete draft.errors[t.dataset.param]; }
+		const form = S.wizard || (S.add && S.add.stage === 'values' ? S.add : undefined);
+		if (t.dataset && t.dataset.param && form) {
+			form.values[t.dataset.param] = t.value;
+			if (form.errors[t.dataset.param]) { delete form.errors[t.dataset.param]; }
 		}
 	});
 	document.addEventListener('change', e => {
 		const t = e.target;
 		if (t.id === 'sort') { S.sort = t.value; render(); return; }
 		if (t.dataset && t.dataset.facet) { const set = S.facets[t.dataset.facet]; if (t.checked) { set.add(t.value); } else { set.delete(t.value); } const id = t.id; render(); const again = document.getElementById(id); if (again) { again.focus(); } return; }
-		const draft = S.modal === 'add' ? S.add : S.wizard;
-		if (t.dataset && t.dataset.param && draft) { draft.values[t.dataset.param] = t.value; }
+		const form = S.wizard || (S.add && S.add.stage === 'values' ? S.add : undefined);
+		if (t.dataset && t.dataset.param && form) { form.values[t.dataset.param] = t.value; }
 	});
 	document.addEventListener('keydown', e => {
 		const active = document.activeElement;
@@ -1286,8 +1298,9 @@
 		const dt = e.target.closest && e.target.closest('[data-dtab]');
 		if (dt && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
 			e.preventDefault();
-			const i = DTABS.findIndex(x => x[0] === dt.dataset.dtab);
-			const n = DTABS[(i + (e.key === 'ArrowRight' ? 1 : DTABS.length - 1)) % DTABS.length][0];
+			const tabs = tabsFor(byKey(S.key));
+			const i = tabs.findIndex(x => x[0] === dt.dataset.dtab);
+			const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length][0];
 			S.detailTab = n; render(); const tab = $('#dt-' + n); if (tab) { tab.focus(); }
 			return;
 		}
