@@ -13,7 +13,7 @@ import { createTemplateClient, isTemplateId, isTemplateVersion, type CatalogueAu
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
 import { TemplatesViewProvider, type TemplatesNode } from './templatesView';
-import { editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, saveSelectionAsTemplate, type MyLibraryHost } from './myLibrary';
+import { downloadTemplatePackage, editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, saveSelectionAsTemplate, type MyLibraryHost } from './myLibrary';
 
 export interface TemplatesHost {
 	readonly callService: ServiceCall;
@@ -219,6 +219,13 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 			const template = templateFor(first, second);
 			if (template) {
 				await exportTemplatePackage(myLibrary, template);
+			}
+		}),
+		commands.registerCommand('cloudforge.templates.download', async (first: unknown, second: unknown) => {
+			await store.load();
+			const template = templateFor(first, second);
+			if (template) {
+				await downloadTemplatePackage(myLibrary, template);
 			}
 		}),
 		commands.registerCommand('cloudforge.templates.remove', async (first: unknown, second: unknown) => {

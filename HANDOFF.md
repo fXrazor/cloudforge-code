@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Templates: Download a single package (slice 3) — Claude, 1 December 2026
+
+Third slice of the [remove/delete + package-folder handoff](docs/cloudforge/template-remove-and-downloads-handoff.md). Branch **claude/downloaded-remove**, based on `origin/main` at `595f651ecc0`. Desktop only; no Rust change.
+
+- **What:** a **Download…** details-menu item (for every template) saves that template's `.cftemplate.zip` to a chosen save dialog that **defaults to the user's Downloads folder** (easy to find), distinct from **Export package…** which defaults to the workspace. Reuses the existing `exportTemplatePackage` (now `kind: 'export' | 'download'`): Download uses the Downloads default + "Download" labels and a "Downloaded …" confirmation; both show the SHA-256 and note it can be re-imported. Wired via a new strict-parsed `download` webview message → `cloudforge.templates.download` → `downloadTemplatePackage`.
+- **Files:** `src/templates/myLibrary.ts` (`downloadsFolder`, `kind` param, `downloadTemplatePackage`), `src/templates/libraryProtocol.ts` (download message), `src/templates/libraryPanel.ts` (case), `src/templates/index.ts` (command + import), `resources/templates/library.js` (menu item + handler), `test/templateLibraryUi.test.ts` (parse test), handoff doc.
+- **Checks run here:** `node --check library.js`, extension `node --test test/*.test.ts` 231/231, `tsc --noEmit` clean, esbuild bundle exit 0.
+- **Not run:** Chromium/installed-Workbench click-through (Download opens the save dialog and writes the package).
+- **Note:** this saves a *stored/cached* package. A true "download a not-yet-cached online template" needs a service method (Rust) — follow-up. The "easy-to-find package folder path from the service" also remains a Rust/protocol follow-up.
+
 ## Trivy code scan when adding templates: scan core (slice 1) — Claude, 1 December 2026
 
 Dale asked for an open-source tool that scans code when adding templates; chose **Trivy, non-blocking warnings**. Branch **claude/trivy-scan-core**, based on `origin/main` at `0a538895e08`. Desktop only; no Rust change. Trivy is optional/external (https://trivy.dev).

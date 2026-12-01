@@ -281,6 +281,9 @@ export class TemplateLibraryPanel implements Disposable {
 			case 'exportPackage':
 				await commands.executeCommand('cloudforge.templates.exportPackage', message.templateId, message.version);
 				return;
+			case 'download':
+				await commands.executeCommand('cloudforge.templates.download', message.templateId, message.version);
+				return;
 			case 'newVersion':
 				await commands.executeCommand('cloudforge.templates.newVersion', message.templateId, message.version);
 				return;

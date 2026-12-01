@@ -9,6 +9,8 @@
 // package again and stores it. Nothing here runs Terraform or touches the architecture.
 
 import { l10n, Uri, window, workspace, type QuickPickItem } from 'vscode';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { filterTemplateLayout, highestVersion, localTemplateId, nextVersion, normaliseTags, packageAddresses, prepareTemplateFiles, sliceTerraform, TEMPLATE_CATEGORIES, type Removal, type VersionBump } from './authoring';
 import type { ArchitectureSourceRead } from './libraryPanel';
 import type { TemplateClient, TemplateDifficulty, TemplateSummary } from './model';
@@ -314,28 +316,48 @@ export async function editTemplateDetails(host: MyLibraryHost, template: Templat
 	await store(host, { templateId: template.id, version: nextVersion(latest, 'patch'), ...meta, providers: template.providers, templateType: template.templateType, changelog: changelog.trim() || l10n.t('Updated details.'), files });
 }
 
+/** The user's Downloads folder, when it can be resolved (easy to find for a separate download). */
+function downloadsFolder(): Uri | undefined {
+	try {
+		return Uri.file(join(homedir(), 'Downloads'));
+	} catch {
+		return undefined;
+	}
+}
+
 /** Export Package: writes the exact stored package where the user chooses. */
-export async function exportTemplatePackage(host: MyLibraryHost, template: TemplateSummary): Promise<void> {
+export async function exportTemplatePackage(host: MyLibraryHost, template: TemplateSummary, kind: 'export' | 'download' = 'export'): Promise<void> {
 	const result = await host.client.exportPackage(template.id, template.version);
 	if (!result.ok) {
 		void window.showErrorMessage(result.message);
 		return;
 	}
-	const folder = workspace.workspaceFolders?.[0]?.uri;
+	const folder = kind === 'download' ? downloadsFolder() : workspace.workspaceFolders?.[0]?.uri;
 	const target = await window.showSaveDialog({
 		...(folder ? { defaultUri: Uri.joinPath(folder, result.value.fileName) } : {}),
 		filters: { [l10n.t('CloudForge template package')]: ['zip'] },
-		saveLabel: l10n.t('Export'),
-		title: l10n.t('Export {0} {1}', template.name, template.version),
+		saveLabel: kind === 'download' ? l10n.t('Download') : l10n.t('Export'),
+		title: kind === 'download'
+			? l10n.t('Download {0} {1}', template.name, template.version)
+			: l10n.t('Export {0} {1}', template.name, template.version),
 	});
 	if (!target) {
 		return;
 	}
+	const name = target.path.split('/').pop() ?? result.value.fileName;
 	try {
 		await workspace.fs.writeFile(target, result.value.bytes);
 	} catch {
-		void window.showErrorMessage(l10n.t('Could not write {0}.', target.path.split('/').pop() ?? result.value.fileName));
+		void window.showErrorMessage(l10n.t('Could not write {0}.', name));
 		return;
 	}
-	void window.showInformationMessage(l10n.t('Exported {0}. SHA-256 {1}. Import it with Import Template File on any CloudForge.', target.path.split('/').pop() ?? result.value.fileName, result.value.sha256.slice(0, 12) + '…'));
+	const done = kind === 'download'
+		? l10n.t('Downloaded {0}. SHA-256 {1}. Import it with Import Template File on any CloudForge.', name, result.value.sha256.slice(0, 12) + '…')
+		: l10n.t('Exported {0}. SHA-256 {1}. Import it with Import Template File on any CloudForge.', name, result.value.sha256.slice(0, 12) + '…');
+	void window.showInformationMessage(done);
+}
+
+/** Download a single template package into the user's Downloads folder (separate from Export). */
+export function downloadTemplatePackage(host: MyLibraryHost, template: TemplateSummary): Promise<void> {
+	return exportTemplatePackage(host, template, 'download');
 }

@@ -761,7 +761,7 @@
 			'<div class="det-actions"><button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
 			'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>' +
 			'<button type="button" class="btn ghost" data-menu aria-haspopup="menu" aria-expanded="' + S.menu + '" title="More actions" aria-label="More actions">⋯</button>' +
-			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + '<button role="menuitem" type="button" data-export="' + esc(S.key) + '">Export package…</button>' + (t.source === 'local' ? (S.project && S.project.activeName ? '<button role="menuitem" type="button" data-newversion="' + esc(S.key) + '">Save ' + esc(S.project.activeName) + ' as a new version…</button>' : '') + '<button role="menuitem" type="button" data-editdetails="' + esc(S.key) + '">Edit details…</button><button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : t.source === 'remote' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from Downloaded…</button>' : '') + '</div>' : '') +
+			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + '<button role="menuitem" type="button" data-export="' + esc(S.key) + '">Export package…</button>' + '<button role="menuitem" type="button" data-download="' + esc(S.key) + '">Download…</button>' + (t.source === 'local' ? (S.project && S.project.activeName ? '<button role="menuitem" type="button" data-newversion="' + esc(S.key) + '">Save ' + esc(S.project.activeName) + ' as a new version…</button>' : '') + '<button role="menuitem" type="button" data-editdetails="' + esc(S.key) + '">Edit details…</button><button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : t.source === 'remote' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from Downloaded…</button>' : '') + '</div>' : '') +
 			(blocker ? '<span class="why" id="why-create">' + st('info', blocker) + '</span>' : '') +
 			(addWhy && addWhy !== blocker ? '<span class="why">' + st('info', addWhy) + '</span>' : '') +
 			'</div>' +
@@ -1168,7 +1168,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1210,7 +1210,7 @@
 		if (d.refresh !== undefined) { S.previews = {}; S.details = {}; S.compat = {}; S.loading = true; post({ type: 'refresh' }); render(); return; }
 		if (d.import !== undefined) { post({ type: 'importFile' }); return; }
 		if (d.saveas !== undefined) { post({ type: 'createFromArchitecture' }); return; }
-		for (const [attr, type] of [['export', 'exportPackage'], ['newversion', 'newVersion'], ['editdetails', 'editDetails']]) {
+		for (const [attr, type] of [['export', 'exportPackage'], ['download', 'download'], ['newversion', 'newVersion'], ['editdetails', 'editDetails']]) {
 			if (d[attr]) { S.menu = false; const t = byKey(d[attr]); if (t) { post({ type, templateId: t.id, version: t.version }); } render(); return; }
 		}
 		if (d.copy) { S.menu = false; post({ type: 'copy', text: d.copy }); render(); return; }
