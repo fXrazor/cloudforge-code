@@ -1,5 +1,26 @@
 # CloudForge Code OSS handoff
 
+## App-scoped deployment runs — documentation review, 1 December 2026
+
+The Stage 13 protocol and fixtures are reviewed and locked. The read-only Code path review is complete. **Today's scope was review and documentation only; no Code implementation, build, or test was run during this review.** `git diff --check` passed in this worktree; the Backend Stage 13 fixture checker passed. Code worktree: `Z:\CloudForge-Code.worktrees\app-scoped-deployment`, branch `agents/app-scoped-deployment-code`, reviewed base revision `57c4dd66367a5dcef8b7636215491e3a118ca264`. Backend implementation worktree: `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service`, branch `agents/app-scoped-deployment-service`, base `22925ec57e2e7aa970408b6894c26e3a35de312d`; the integration-owner worktree is `Z:\CloudForge-Backend.worktrees\they-ar-ein-z-cloudforge-code-and-z`.
+
+### Reviewed Code findings
+
+- `CloudForgeServiceBroker` starts one Rust sidecar per window and stops it when that window closes. Its channel resolves scope from the calling window's native workspace. Keep this existing behavior for workspace operations; add a separate app-lifetime coordinator route with broker-owned scope registration and window-to-scope authorization.
+- `CloudForgeServiceProcess.call` serializes calls. Coordinator RPC handlers must return promptly while supervised deployment workers run asynchronously, so another window can poll, approve, or cancel without waiting behind a long engine call.
+- The extension's `activeValidation` and polling loop represent one window-scoped validation run. Deployment state must use a separate shared run client/model rather than extending validation state.
+- `runEnginePlan` is the current sanitized read-only preview. It is not the retained, normally locked deployment plan and must not be used as an apply path.
+- The approved Stage 13 contract lets Electron main combine registered scopes from different windows for batches. Closing a window revokes its scope for future requests but must not cancel an already accepted run.
+
+- Electron main owns one app-scoped Rust coordinator; existing workspace sidecars remain per-window. Supervised Terraform/OpenTofu workers exist only while work is active.
+- Before capture, prompt to save relevant dirty Terraform editor buffers under the architecture and identified local modules. Cancel or save failure starts no run; unsaved buffer contents are never deployed.
+- Keep Plan review and Deployment as separate views. Plan review uses a compact action summary, complete paginated operation list, and safe details; do not render a second resource topology. Deployment uses stage status, resource operations, and activity; do not invent progress/ETA.
+- Batch children wait for their dependencies and each child requires separate approval of its exact plan. Cancellation is not rollback; interrupted outcomes must remain explicit.
+
+Latest packaged integration baseline (not rebuilt for this documentation review): `Z:\CFStage\yellowtail-integration-2026-11-30`. Its manifest records desktop `9ac69a5bfe55f6b129aaced4ac0f8dfe7bcde104`, service `a20f777462e50d1cef119cff91d48a93e285c09b`, protocol 1, 219 extension tests, 318 Studio tests, and an offline service smoke (24 Azure regions, clean exit). The installer is unsigned. The desktop build commit is not an ancestor of Code `main` (`57c4dd66367a5dcef8b7636215491e3a118ca264`); inspect its branch-specific delta before treating it as the source baseline. This build predates Stage 13 deployment implementation and is not deployment verification.
+
+**Next action:** no implementation today. When the user resumes implementation, begin the Code integration tasks in `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service\tasks\plan.md`; the protocol gate is already passed. Keep the scope split across the existing isolated worktrees and report tested revisions and checks in both handoffs.
+
 ## Template Library: official online catalogue in the desktop — Claude, 1 December 2026
 
 Merged 1 Dec (cloudforge-code #23 with cloudforge-backend #11). The desktop now:
