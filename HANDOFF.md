@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## My Library Versions tab: already present; "What changed" fallback + Studio deps — Claude, 1 December 2026
+
+Dale asked to write the `library.js` Versions UI and install the Studio deps. Finding: the **Versions tab already exists and is fully wired** in `resources/templates/library.js` — `tabsFor` adds it for local templates, `detailPanel` (`case 'versions`) renders `versionsPanel`, `localVersions` lists every stored version newest-first, and `data-openversion` opens a version. The earlier "Open next: a Versions tab" note was stale. Branch **claude/template-versions-ui** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `c42ec4593d0`.
+
+- **Change (`resources/templates/library.js`):** the Versions table's "What changed" column now falls back to the version's summary when it has no CHANGELOG entry, instead of always "No changelog entry." (small UX improvement to the existing tab).
+- **Studio deps:** ran `corepack pnpm install --frozen-lockfile` in `extensions/cloudforge/studio` (101 packages, lockfile unchanged). Studio is now verifiable in this checkout.
+- **Checks run here:** `node --check library.js` clean; extension `node --test test/*.test.ts` 221/221; Studio `tsc --noEmit` clean; Studio `node --test src/*.test.ts` 319/319.
+- **Not run:** the webview itself in the installed Workbench (Dale's Windows build) — the one-line fallback is the only visual change to confirm there.
+- **Next:** the data-layer `templateVersionHistory` helper (previous slice) is available to the extension side; `library.js` keeps its own JS copy by design (standalone webview). No further Versions work open.
+
 ## My Library Versions: pure version-history helpers (data layer) — Claude, 1 December 2026
 
 Dale asked to continue with the next stage. The user-visible **Versions tab** on the Template Library details page is a browser-webview change (`resources/templates/library.js`), which is only verifiable in Chromium (not runnable in this session) and the Studio deps are not installed here. So this slice lands the verifiable data layer that tab needs, with tests. Branch **claude/template-version-history** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `9dc6396f5f2`.

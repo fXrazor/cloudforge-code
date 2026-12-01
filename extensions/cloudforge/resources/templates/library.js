@@ -572,7 +572,7 @@
 		const rows = versions.map(v => {
 			const key = keyOf(v), here = v.version === t.version, lines = notes.get(v.version) || [];
 			return '<tr' + (here ? ' aria-current="true"' : '') + '><td class="mono"><strong>' + esc(v.version) + '</strong>' + (here ? '<br>' + st('info', 'Showing') : '') + (v === newest ? '<br><span class="note">Newest</span>' : '') + '</td>' +
-				'<td>' + (lines.length ? '<ul class="vnotes">' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' : '<span class="note">No changelog entry.</span>') + '</td>' +
+				'<td>' + (lines.length ? '<ul class="vnotes">' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' : (v.summary ? '<span class="note">' + esc(v.summary) + '</span>' : '<span class="note">No changelog entry.</span>')) + '</td>' +
 				'<td class="vacts">' + (here ? '' : '<button type="button" class="btn ghost" data-openversion="' + esc(key) + '">Open</button>') +
 				'<button type="button" class="btn ghost" data-wizard="' + esc(key) + '"' + (S.creatingKey ? ' disabled' : '') + '>Create from ' + esc(v.version) + '</button>' +
 				'<button type="button" class="btn ghost" data-export="' + esc(key) + '">Export…</button>' +
