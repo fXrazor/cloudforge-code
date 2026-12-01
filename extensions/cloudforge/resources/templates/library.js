@@ -521,6 +521,47 @@
 	}
 
 	/* ---------- Details ---------- */
+	/** Version sections of a CHANGELOG.md: `## 1.2.0` headings, each with its lines. */
+	function changelogSections(text) {
+		const out = new Map();
+		let current;
+		for (const line of (text || '').split(/\r?\n/)) {
+			const heading = /^##\s+v?([0-9][0-9A-Za-z.+-]*)\s*$/.exec(line);
+			if (heading) { current = heading[1]; if (!out.has(current)) { out.set(current, []); } continue; }
+			const item = line.replace(/^\s*[-*]\s+/, '').trim();
+			if (current && item) { out.get(current).push(item); }
+		}
+		return out;
+	}
+	function versionParts(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
+	function compareVersions(a, b) { const x = versionParts(a), y = versionParts(b); return (y[0] - x[0]) || (y[1] - x[1]) || (y[2] - x[2]); }
+	/** Every stored version of a My Library template, newest first. */
+	function localVersions(t) { return templates().filter(x => x.id === t.id && x.source === 'local').sort((a, b) => compareVersions(a.version, b.version)); }
+	function tabsFor(t) { return t && t.source === 'local' ? [...DTABS, ['versions', 'Versions']] : DTABS; }
+	function versionsPanel(t, det) {
+		const versions = localVersions(t);
+		const newest = versions[0];
+		// The newest version's changelog holds the whole history, so it is read when another version is shown.
+		let text = det.changelog;
+		if (newest && newest.version !== t.version) {
+			const nd = S.details[keyOf(newest)];
+			if (!nd) { needDetails(keyOf(newest)); }
+			if (nd && nd.details && nd.details.changelog) { text = nd.details.changelog; }
+		}
+		const notes = changelogSections(text);
+		const rows = versions.map(v => {
+			const key = keyOf(v), here = v.version === t.version, lines = notes.get(v.version) || [];
+			return '<tr' + (here ? ' aria-current="true"' : '') + '><td class="mono"><strong>' + esc(v.version) + '</strong>' + (here ? '<br>' + st('info', 'Showing') : '') + (v === newest ? '<br><span class="note">Newest</span>' : '') + '</td>' +
+				'<td>' + (lines.length ? '<ul class="vnotes">' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' : '<span class="note">No changelog entry.</span>') + '</td>' +
+				'<td class="vacts">' + (here ? '' : '<button type="button" class="btn ghost" data-openversion="' + esc(key) + '">Open</button>') +
+				'<button type="button" class="btn ghost" data-wizard="' + esc(key) + '"' + (S.creatingKey ? ' disabled' : '') + '>Create from ' + esc(v.version) + '</button>' +
+				'<button type="button" class="btn ghost" data-export="' + esc(key) + '">Export…</button>' +
+				'<button type="button" class="btn ghost" data-remove="' + esc(key) + '">Remove…</button></td></tr>';
+		}).join('');
+		return '<div class="panel"><p>' + esc(plural(versions.length, 'version is', 'versions are')) + ' stored in My Library. Each one is kept as it was saved; architectures created from an older version are not changed by a new one.</p>' +
+			'<div class="tbl"><table><thead><tr><th>Version</th><th>What changed</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+			'<p class="note">Removing a version removes only its stored package. Save a new version from the ⋯ menu.</p></div>';
+	}
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	function canCreate() { return !!S.project && !S.creatingKey; }
 	function versionKey(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
@@ -675,6 +716,8 @@
 				return '<div class="panel">' + (det.readme ? markdownHtml(det.readme) : '<p>' + esc(t.summary) + '</p><p class="note">This template has no README.</p>') + '</div>';
 			case 'source':
 				return '<div class="panel"><dl class="kv"><dt>Id</dt><dd class="mono">' + esc(t.id) + '</dd><dt>Version</dt><dd class="mono">' + esc(t.version) + '</dd><dt>Source</dt><dd>' + esc(t.source === 'builtin' ? 'Built into CloudForge' : t.source === 'local' ? (t.publisher === 'My Library' ? 'Saved from one of your architectures into My Library' : 'Imported from a file into My Library') : 'Downloaded') + '</dd><dt>Publisher</dt><dd>' + esc(t.publisher) + '</dd><dt>Trust</dt><dd>' + trustPill(t) + '</dd><dt>Licence</dt><dd>' + esc(t.license) + '</dd><dt>Package SHA-256</dt><dd class="mono">' + esc(det.archiveSha256) + '</dd></dl><p class="note">Every file matched its SHA-256 in the manifest when the package was opened.</p></div>';
+			case 'versions':
+				return versionsPanel(t, det);
 			case 'costs':
 				return '<div class="panel">' + (det.estimatedCost ? '<p>' + esc(det.estimatedCost) + '</p>' : '<p>No template cost note is available.</p>') + (readmeSection(det.readme, 'Cost and cleanup') ? markdownHtml(readmeSection(det.readme, 'Cost and cleanup')) : '') + '</div>';
 		}
@@ -713,8 +756,10 @@
 			view.innerHTML = '<div class="det">' + head + '<div class="banner err"><span class="ic">' + ICON.err + '</span><p><strong>The template could not be opened.</strong> ' + esc(d.error) + '</p></div></div>';
 			return;
 		}
+		const tabs = tabsFor(t);
+		if (!tabs.some(([k]) => k === S.detailTab)) { S.detailTab = 'overview'; }
 		view.innerHTML = '<div class="det">' + head + '<div class="det-top">' + panHtml(t, d.diagram, 'hero') + info + '</div>' +
-			'<div class="dtabs" role="tablist" aria-label="Template details">' + DTABS.map(([k, l]) => '<button type="button" role="tab" id="dt-' + k + '" aria-selected="' + (S.detailTab === k) + '" tabindex="' + (S.detailTab === k ? 0 : -1) + '" data-dtab="' + k + '"' + '>' + l + '</button>').join('') + '</div>' +
+			'<div class="dtabs" role="tablist" aria-label="Template details">' + tabs.map(([k, l]) => '<button type="button" role="tab" id="dt-' + k + '" aria-selected="' + (S.detailTab === k) + '" tabindex="' + (S.detailTab === k ? 0 : -1) + '" data-dtab="' + k + '"' + '>' + l + '</button>').join('') + '</div>' +
 			'<div role="tabpanel" aria-labelledby="dt-' + S.detailTab + '">' + detailPanel(t, d) + '</div></div>';
 		restoreHero();
 	}
@@ -1027,7 +1072,7 @@
 			case 'details':
 				S.details[m.key] = m.error ? { error: m.error } : { details: m.details, diagram: m.diagram, fields: m.fields || [] };
 				if (m.diagram && S.previews[m.key] === undefined) { S.previews[m.key] = m.diagram; }
-				if (S.route === 'details' && S.key === m.key) { render(); }
+				if (S.route === 'details' && (S.key === m.key || S.detailTab === 'versions')) { render(); }
 				if (S.modal && (S.wizard && S.wizard.key === m.key || S.quick === m.key || S.add && S.add.key === m.key && S.add.stage === 'values')) { refreshModal(); }
 				break;
 			case 'compatibility':
@@ -1102,7 +1147,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1139,6 +1184,7 @@
 			return;
 		}
 		if (d.open) { if (modalOpen()) { closeModal(); } go('details', d.open); return; }
+		if (d.openversion) { go('details', d.openversion); S.detailTab = 'versions'; render(); return; }
 		if (d.go) { go(d.go); return; }
 		if (d.refresh !== undefined) { S.previews = {}; S.details = {}; S.compat = {}; S.loading = true; post({ type: 'refresh' }); render(); return; }
 		if (d.import !== undefined) { post({ type: 'importFile' }); return; }
@@ -1231,8 +1277,9 @@
 		const dt = e.target.closest && e.target.closest('[data-dtab]');
 		if (dt && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
 			e.preventDefault();
-			const i = DTABS.findIndex(x => x[0] === dt.dataset.dtab);
-			const n = DTABS[(i + (e.key === 'ArrowRight' ? 1 : DTABS.length - 1)) % DTABS.length][0];
+			const tabs = tabsFor(byKey(S.key));
+			const i = tabs.findIndex(x => x[0] === dt.dataset.dtab);
+			const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length][0];
 			S.detailTab = n; render(); const tab = $('#dt-' + n); if (tab) { tab.focus(); }
 			return;
 		}

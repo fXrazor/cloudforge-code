@@ -1672,6 +1672,9 @@ export function activate(context: ExtensionContext): void {
 					return;
 			}
 		},
+		async onSaveSelectionAsTemplate(addresses) {
+			await commands.executeCommand('cloudforge.templates.saveSelection', [...addresses]);
+		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
 	});
@@ -3337,6 +3340,9 @@ export function activate(context: ExtensionContext): void {
 		seedBundleLayout(architectureId, architecture) {
 			canvas.seedBundleLayout(architectureId, architecture);
 		},
+		seedTemplateLayout(architectureId, seed) {
+			canvas.seedTemplateLayout(architectureId, seed);
+		},
 		architectureRenamed(architectureId, name) {
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
@@ -3409,7 +3415,7 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false as const, message: l10n.t('{0} is not UTF-8, so CloudForge will not add a template beside it.', name) };
 			}
 		}
-		return { ok: true as const, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
+		return { ok: true as const, architectureId: architecture.architectureId, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
 	};
 	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string }[]) => {
 		const project = templatesController.current;
@@ -3468,10 +3474,12 @@ export function activate(context: ExtensionContext): void {
 			} : undefined;
 		},
 		onDidChangeProject: projectChanged.event,
-		createArchitecture: (name, files) => templatesController.createArchitectureFromTemplateFiles(name, files),
+		createArchitecture: (name, files, layout) => templatesController.createArchitectureFromTemplateFiles(name, files, layout),
 		readActiveArchitecture,
 		applyNewArchitectureFiles,
 		isValidArchitectureName,
+		readCanvasLayout: (architectureId, addresses) => canvas.requestTemplateLayout(architectureId, addresses),
+		seedTemplateLayout: (architectureId, seed) => canvas.seedTemplateLayout(architectureId, seed),
 	});
 	activateSidePanel(context, {
 		callService,
