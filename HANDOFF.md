@@ -130,7 +130,12 @@ Dale asked for open work nobody else had. Branch **claude/project-thread-7ls60b*
 
 **Checks run here:** extension 210/210 and `tsc` clean; Studio `tsc --noEmit` clean and 306/306; Rust template module 53/53 in a standalone harness on Linux (author tests included), `cargo clippy --target x86_64-pc-windows-gnu --all-targets` clean for the changed files, `cargo fmt`. Core files type-check apart from modules missing in this container (electron). **Not run:** full Rust suite on Windows, core broker test, installed Workbench click-through. Checklist: project files `template-library/my-library/TEST-CHECKLIST.md`.
 
-**Open next:** save canvas layout with a template (needs the Studio viewState by address from the host), "Save selection as template", a Versions tab on the details page, placement of added templates on the canvas, signing key and online fetch.
+**Shipped since (all on `main`; verified 1 Dec 2026 by the green desktop suites — extension `node --test` 221/221, Studio `node --test src/*.test.ts` 319/319, Studio `tsc --noEmit` clean; only the installed-Workbench click-through remains):**
+- **Save canvas layout with a template** — `src/templates/myLibrary.ts` reads the canvas viewState (`host.readCanvasLayout`), filters it to the packaged addresses (`filterTemplateLayout`) and writes `layout.json`; the review says the layout is saved with it.
+- **Save selection as template** — Studio `SelectionControls.tsx` ("Save selection as template…") → `App.tsx` (selection → Terraform addresses, incl. container descendants, empty-guard, 2000 cap) → `webviewBridge.ts`/`canvas/protocol.ts` → `canvas/canvasPanel.ts` → command `cloudforge.templates.saveSelection` (`templates/index.ts`) → `myLibrary.saveSelectionAsTemplate` (`sliceTerraform` + a review of what came along and what was left out).
+- **Versions tab on the details page** — `resources/templates/library.js` `versionsPanel`/`localVersions` (every stored version newest-first, with changelog and Open / Create from / Export / Remove), plus the `templateVersionHistory` data helper in `authoring.ts`.
+- **Placement of added templates on the canvas** — `applyTemplateLayout` with `placement: 'beside' | 'asIs'` (`studio/src/App.tsx`).
+- **Signing key and online fetch** — the official key is compiled into the service and the first signed catalogue is published (see the 1 Dec online-catalogue entry above); the refresh path accepted it end to end.
 
 ## Icons & Logos library (theSVG) and official Kubernetes icons — Claude, 30 November 2026
 
