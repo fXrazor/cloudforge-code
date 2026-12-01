@@ -6,10 +6,10 @@
 // Template Library wiring: the shared store, the Templates view, the library page and commands.
 
 import { existsSync } from 'node:fs';
-import { commands, l10n, Uri, window, type Event, type ExtensionContext } from 'vscode';
+import { commands, l10n, Uri, window, workspace, type Event, type ExtensionContext } from 'vscode';
 import { loadIconCatalogue } from './iconCatalogue';
 import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo, type TemplateLayoutSeed } from './libraryPanel';
-import { createTemplateClient, isTemplateId, isTemplateVersion, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
+import { createTemplateClient, isTemplateId, isTemplateVersion, type CatalogueAutoRefresh, type CatalogueRefreshReport, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
 import { TemplatesViewProvider, type TemplatesNode } from './templatesView';
@@ -117,11 +117,36 @@ async function importTemplate(client: TemplateClient, store: TemplateStore, pane
 	}
 }
 
+/** Tells the user what a Refresh they asked for did, when it did not simply work. */
+export function refreshNotice(report: CatalogueRefreshReport | undefined, mode: CatalogueAutoRefresh): { kind: 'info' | 'warn'; text: string } | undefined {
+	if (!report) {
+		return mode === 'off' ? { kind: 'info', text: l10n.t('Downloading the online catalogue is turned off (Settings › CloudForge › Templates: Auto Refresh).') } : undefined;
+	}
+	if (report.state === 'failed') {
+		return { kind: 'warn', text: report.message };
+	}
+	if (report.failed.length) {
+		return { kind: 'warn', text: report.message };
+	}
+	return report.state === 'updated' ? { kind: 'info', text: report.message } : undefined;
+}
+
+function reportRefresh(report: CatalogueRefreshReport | undefined, mode: CatalogueAutoRefresh): void {
+	const notice = refreshNotice(report, mode);
+	if (notice) {
+		void (notice.kind === 'warn' ? window.showWarningMessage(notice.text) : window.showInformationMessage(notice.text));
+	}
+}
+
 export function activateTemplates(context: ExtensionContext, host: TemplatesHost): TemplateLibraryPanel {
 	const client = createTemplateClient(host.callService);
 	const assetsRoot = studioAssets(context.extensionUri);
 	let catalogue: Promise<CatalogueLookup> | undefined;
-	const store = new TemplateStore(client, () => (catalogue ??= loadIconCatalogue(assetsRoot?.fsPath)));
+	const autoRefresh = (): CatalogueAutoRefresh => {
+		const value = workspace.getConfiguration('cloudforge').get<string>('templates.autoRefresh', 'daily');
+		return value === 'manual' || value === 'off' ? value : 'daily';
+	};
+	const store = new TemplateStore(client, () => (catalogue ??= loadIconCatalogue(assetsRoot?.fsPath)), autoRefresh);
 	const panel = new TemplateLibraryPanel(context, {
 		client,
 		store,
@@ -152,7 +177,10 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		commands.registerCommand('cloudforge.openTemplateLibrary', () => panel.show()),
 		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
 			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),
-		commands.registerCommand('cloudforge.templates.refresh', () => store.load(true)),
+		commands.registerCommand('cloudforge.templates.refresh', async () => {
+			await store.load(true);
+			reportRefresh(await store.refreshOnline(true), autoRefresh());
+		}),
 		commands.registerCommand('cloudforge.templates.importFile', () => importTemplate(client, store, panel)),
 		commands.registerCommand('cloudforge.templates.openTemplate', (first: unknown, second: unknown) => {
 			const args = templateArgs(first, second);
