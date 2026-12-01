@@ -19,7 +19,34 @@ export interface GraphLayoutResult { positions: Record<string, Position>; sizes:
 
 /** Engineering reading order: scope, then the network a workload lands in, the controls on it, the workload, its data and telemetry. */
 export const layerOrder: InfrastructureLayer[] = ['scope', 'network', 'security', 'identity', 'compute', 'application', 'data', 'monitoring', 'unknown'];
-export const graphMetrics = { width: 248, header: 80, row: 26, footer: 10, compactHeight: 80, gapX: 48, gapY: 32, bandGap: 36, bandHeader: 28, gutter: 170, perLine: 7, columnGap: 72, columnHeader: 40, rowLimit: 5 };
+export const graphMetrics = { width: 248, header: 80, row: 26, footer: 10, chipRow: 22, compactHeight: 80, gapX: 48, gapY: 32, bandGap: 36, bandHeader: 28, gutter: 170, perLine: 7, columnGap: 72, columnHeader: 40, rowLimit: 5 };
+
+/** Chip labels in the same order as the card. A long file name wraps onto its own row. */
+function chipLabels(node: GraphNode): string[] {
+	const labels = [node.region.known ? node.region.value : 'region unknown'];
+	if (node.sourceFile) {
+		const file = node.sourceFile.split(/[/\\]/).pop() ?? node.sourceFile;
+		labels.push(file + (node.sourceLine ? ':' + node.sourceLine : ''));
+	}
+	if (node.module) { labels.push('module' + (node.module.source ? ' · ' + (node.module.source.length > 22 ? '…' + node.module.source.slice(-21) : node.module.source) : '')); }
+	if (node.exposure && node.exposure.kind !== 'behind-entry') { labels.push(node.exposure.kind === 'entry' ? 'public entry' : 'public access'); }
+	if (node.reviewStatus === 'unreviewed') { labels.push('unreviewed'); }
+	return labels;
+}
+
+/** How many chip rows the card paints. The first row is inside `header`; each extra row is `chipRow` tall. */
+function chipRowCount(node: GraphNode): number {
+	const contentWidth = graphMetrics.width - 60;
+	const chipWidth = (text: string) => Math.ceil(text.length * 6.2) + 14;
+	let rows = 1;
+	let used = 0;
+	for (const label of chipLabels(node)) {
+		const width = chipWidth(label);
+		if (used > 0 && used + 4 + width > contentWidth) { rows++; used = width; }
+		else { used += (used > 0 ? 4 : 0) + width; }
+	}
+	return rows;
+}
 
 export function visiblePortCount(node: GraphNode, expanded: boolean): { shown: number; hidden: number } {
 	const total = node.ports.length; if (expanded || total <= graphMetrics.rowLimit) { return { shown: total, hidden: 0 }; }
@@ -29,7 +56,8 @@ export function graphNodeSize(node: GraphNode, expanded: boolean, compact: boole
 	if (compact) { return { width: graphMetrics.width, height: graphMetrics.compactHeight }; }
 	const { shown, hidden } = visiblePortCount(node, expanded);
 	const rows = shown + (hidden ? 1 : 0);
-	return { width: graphMetrics.width, height: graphMetrics.header + (rows ? rows * graphMetrics.row + graphMetrics.footer : 0) };
+	const extraChips = Math.max(0, chipRowCount(node) - 1);
+	return { width: graphMetrics.width, height: graphMetrics.header + extraChips * graphMetrics.chipRow + (rows ? rows * graphMetrics.row + graphMetrics.footer : 0) };
 }
 
 /** Order each line by the mean position of its already-placed neighbours (a few barycentre sweeps). */
@@ -147,7 +175,8 @@ function treeLayout(nodes: readonly GraphNode[], sizes: Record<string, GraphSize
 	const label = new Map(nodes.map(node => [node.id, node.label]));
 	for (const list of children.values()) { list.sort((a, b) => layerIndex.get(a)! - layerIndex.get(b)! || label.get(a)!.localeCompare(label.get(b)!)); }
 	const kids = (id: string) => collapsed.has(id) ? [] : children.get(id) ?? [];
-	const leafGap = 14; const branchGap = 30; const column = m.width + 120; const blockRows = 6; const blockColGap = 56; const busRoom = 30;
+	// Open branches (a parent with children, or a wrapped block of them) take a wider gap than a stack of leaves.
+	const leafGap = 32; const branchGap = 56; const column = m.width + 120; const blockRows = 6; const blockColGap = 72; const busRoom = 36;
 	// Many leaf children wrap into columns of up to six (a "block") reached by one bus, so wide scopes stay on screen.
 	type Item = { kind: 'node'; id: string } | { kind: 'block'; ids: string[]; cols: number; rowHeights: number[] };
 	const items = (id: string): Item[] => {
@@ -181,7 +210,7 @@ function treeLayout(nodes: readonly GraphNode[], sizes: Record<string, GraphSize
 		const centre = Math.min(Math.max((centres[0] + centres.at(-1)!) / 2, top + own / 2), top + span - own / 2);
 		positions[id] = { x: depth * column, y: centre - own / 2 }; return centre;
 	};
-	let top = 0; for (const root of children.get(undefined) ?? []) { measure(root); place(root, 0, top); top += height.get(root)! + 64; }
+	let top = 0; for (const root of children.get(undefined) ?? []) { measure(root); place(root, 0, top); top += height.get(root)! + 88; }
 	return { positions, sizes, lanes: [], columns: [], treeBlocks };
 }
 

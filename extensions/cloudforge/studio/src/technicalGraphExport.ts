@@ -9,7 +9,7 @@
  */
 import { layerLabels, type GraphEdge, type GraphInput, type GraphNode, type NodeOverlay, type TechnicalGraphSnapshot } from './technicalGraph.ts';
 import { inputSize, type GraphLane, type GraphLayoutResult } from './technicalGraphLayout.ts';
-import { bundleLayout } from './technicalGraphBundle.ts';
+import { bundleLabelText, bundleLayout } from './technicalGraphBundle.ts';
 import { forceSettings, hullPath, type ForceNode, type NetworkOptions } from './technicalGraphForce.ts';
 import type { Position } from './model.ts';
 
@@ -195,8 +195,8 @@ export function bundledGraphSvg({ snapshot, edges, visible, theme, title, spotli
 	const colours = palette[theme];
 	const bundle = bundleLayout(snapshot, edges, { visible });
 	if (!bundle.leaves.length) { return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120"><text x="20" y="60">${escape(title)}: nothing to show</text></svg>`; }
-	const margin = 195;
-	const half = bundle.radius + margin;
+	const { frame } = bundle;
+	const half = bundle.radius + frame.margin;
 	const minX = -half;
 	const minY = -half - 44;
 	const width = Math.ceil(half * 2);
@@ -212,9 +212,9 @@ export function bundledGraphSvg({ snapshot, edges, visible, theme, title, spotli
 		const stripe = layerColours[group.layer] ?? colours.muted;
 		const mid = (group.start + group.end) / 2;
 		const angle = mid - Math.PI / 2;
-		const lx = Math.cos(angle) * (bundle.radius + 168);
-		const ly = Math.sin(angle) * (bundle.radius + 168);
-		return `<g><path d="${arc(group.start, group.end, bundle.radius + 150)}" fill="none" stroke="${stripe}" stroke-width="6" stroke-linecap="round" opacity="0.55"/><text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="11.5" font-weight="700" letter-spacing=".06em" fill="${colours.muted}">${escape(group.label.toUpperCase())}</text></g>`;
+		const lx = Math.cos(angle) * frame.ringLabelRadius;
+		const ly = Math.sin(angle) * frame.ringLabelRadius;
+		return `<g><path d="${arc(group.start, group.end, frame.ringRadius)}" fill="none" stroke="${stripe}" stroke-width="6" stroke-linecap="round" opacity="0.55"/><text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="11.5" font-weight="700" letter-spacing=".06em" fill="${colours.muted}">${escape(group.label.toUpperCase())}</text></g>`;
 	}).join('');
 	const pathsMarkup = bundle.paths.map(path => {
 		const colour = edgeColours[path.category]?.[theme] ?? colours.muted;
@@ -226,7 +226,7 @@ export function bundledGraphSvg({ snapshot, edges, visible, theme, title, spotli
 		const flip = leaf.angle > Math.PI;
 		const stripe = layerColours[leaf.layer] ?? colours.muted;
 		const outside = spotlight && !spotlight.has(leaf.id) ? ' opacity="0.22"' : '';
-		return `<g data-id="${escape(leaf.id)}" transform="rotate(${degrees}) translate(${bundle.radius + 8},0)${flip ? ' rotate(180)' : ''}"${outside}><circle cx="${flip ? 4 : -4}" r="3.5" fill="${stripe}"/><text x="${flip ? -6 : 6}" dy="0.32em" text-anchor="${flip ? 'end' : 'start'}" font-size="12.5" fill="${colours.text}">${escape(truncate(leaf.label, 26))}</text></g>`;
+		return `<g data-id="${escape(leaf.id)}" transform="rotate(${degrees}) translate(${bundle.radius + frame.leafOffset},0)${flip ? ' rotate(180)' : ''}"${outside}><circle cx="${flip ? 4 : -4}" r="3.5" fill="${stripe}"/><text x="${flip ? -frame.labelInset : frame.labelInset}" dy="0.32em" text-anchor="${flip ? 'end' : 'start'}" font-size="12.5" fill="${colours.text}">${escape(bundleLabelText(leaf.label))}</text></g>`;
 	}).join('');
 	const legend = usedCategories.map((category, index) => `<g transform="translate(${minX + 20 + index * 120} ${minY + 48})"><line x1="0" y1="-4" x2="22" y2="-4" stroke="${edgeColours[category]?.[theme] ?? colours.muted}" stroke-width="2"/><text x="28" y="0" font-size="11" fill="${colours.muted}">${escape(category)}</text></g>`).join('');
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}" font-family="Segoe UI, Mona Sans, sans-serif"><rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${colours.canvas}"/><text x="${minX + 20}" y="${minY + 26}" font-size="15" font-weight="700" fill="${colours.text}">${escape(title)}</text>${legend}${groupsMarkup}${pathsMarkup}${leavesMarkup}</svg>`;

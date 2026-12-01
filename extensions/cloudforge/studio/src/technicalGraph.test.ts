@@ -9,11 +9,11 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { sampleArchitecture } from './fixture.ts';
 import { createHistory, historyReducer, type Action, type Architecture } from './model.ts';
 import { applyWaves, extractSourceEdgeEvidence, graphOverlays, lensEdges, matchesQuery, neighbourhood, orderingCycles, portId, projectTechnicalGraph, traceNode } from './technicalGraph.ts';
-import { inputSize, layerOrder, layoutTechnicalGraph, placeInputs, treeLinkPath } from './technicalGraphLayout.ts';
+import { graphNodeSize, inputSize, layerOrder, layoutTechnicalGraph, placeInputs, treeLinkPath } from './technicalGraphLayout.ts';
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { buildHostViewState } from './serviceAdapter.ts';
 import { bundledGraphSvg, networkGraphSvg, technicalGraphSvg } from './technicalGraphExport.ts';
-import { basisPath, bundleLayout, straighten } from './technicalGraphBundle.ts';
+import { BUNDLE_LABEL_LIMIT, basisPath, bundleLabelExtent, bundleLabelText, bundleLayout, straighten } from './technicalGraphBundle.ts';
 import { createForceSimulation, forceSettings, hullPath, nodeRadii, parseNetworkOptions, settleForce } from './technicalGraphForce.ts';
 
 const layout = (architecture = hubSpokeArchitecture(), options: Partial<Parameters<typeof layoutTechnicalGraph>[1]> = {}) => {
@@ -252,6 +252,23 @@ test('bundled view places every resource on the circle grouped by layer and bund
 	assert.match(basisPath([[0, 0], [10, 10], [20, 0]]), /^M 0 0 C .* L 20 0$/);
 	const focused = bundleLayout(snapshot, edges, { visible: new Set(['aks', 'snet-aks']) });
 	assert.equal(focused.leaves.length, 2);
+	const nameEnd = Math.max(...bundle.leaves.map(leaf => bundle.radius + bundle.frame.leafOffset + bundle.frame.labelInset + bundleLabelExtent(leaf.label)));
+	assert.ok(bundle.frame.ringRadius - 3 >= nameEnd, 'layer stroke stays outside every name');
+	assert.ok(bundle.frame.ringLabelRadius - 12 >= bundle.frame.ringRadius + 3, 'layer title stays outside the stroke');
+});
+
+test('bundled layer ring grows past a truncated resource name', () => {
+	const snapshot = projectTechnicalGraph(hubSpokeArchitecture());
+	const long = 'azurerm_private_dns_zone.workload_name';
+	const widened = { ...snapshot, nodes: snapshot.nodes.map((node, index) => index === 0 ? { ...node, label: long } : node) };
+	const bundle = bundleLayout(widened, []);
+	const nameEnd = bundle.radius + bundle.frame.leafOffset + bundle.frame.labelInset + bundleLabelExtent(long);
+	assert.equal(bundleLabelText(long), long.slice(0, BUNDLE_LABEL_LIMIT - 1) + '…');
+	assert.equal(bundleLabelExtent(long), bundleLabelExtent('x'.repeat(BUNDLE_LABEL_LIMIT + 8)));
+	assert.ok(bundle.frame.ringRadius - 3 >= nameEnd, `layer stroke inner edge ${bundle.frame.ringRadius - 3} clears name end ${nameEnd}`);
+	assert.ok(bundle.frame.ringLabelRadius - 12 >= bundle.frame.ringRadius + 3, 'layer title glyphs sit outside the stroke');
+	assert.ok(bundle.radius + bundle.frame.margin >= bundle.frame.ringLabelRadius + 12, 'the view fits the layer title');
+	assert.ok(bundle.frame.ringRadius > bundle.radius + 150, 'a 26-character name pushes the ring out');
 });
 
 test('ownership-tree links stay in the column gap and never pass through another card', () => {
@@ -288,6 +305,33 @@ test('tidy tree centres parents on their children and folds collapsed branches',
 	const block = tree.treeBlocks?.['rg-app'] ?? [];
 	assert.ok(block.length > 6); assert.ok(new Set(block.map(id => tree.positions[id].x)).size >= 2);
 	assert.ok(new Set(block.map(id => tree.positions[id].y)).size <= 6);
+});
+
+test('parentage tree cards do not overlap, and opening or closing a branch reflows the whole tree', () => {
+	const snapshot = projectTechnicalGraph(hubSpokeArchitecture());
+	const separate = (result: ReturnType<typeof layoutTechnicalGraph>) => {
+		const boxes = Object.entries(result.positions).map(([id, position]) => ({ id, ...position, ...result.sizes[id] }));
+		for (const a of boxes) {
+			for (const b of boxes) {
+				if (a.id >= b.id) { continue; }
+				const clear = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+				assert.ok(clear, a.id + ' overlaps ' + b.id);
+			}
+		}
+	};
+	const open = layoutTechnicalGraph(snapshot, { layout: 'tree', expanded: new Set(snapshot.nodes.map(node => node.id)), compact: false, pins: {}, edges: snapshot.edges });
+	separate(open);
+	const closed = layoutTechnicalGraph(snapshot, { layout: 'tree', expanded: new Set(snapshot.nodes.map(node => node.id)), compact: false, pins: {}, edges: snapshot.edges, collapsed: new Set(['rg-app']) });
+	separate(closed);
+	assert.ok(!closed.positions['vnet-aks'] && !closed.positions.aks);
+	const lifted = snapshot.nodes.filter(node => open.positions[node.id] && closed.positions[node.id] && node.id !== 'rg-app' && closed.positions[node.id].y < open.positions[node.id].y - 80);
+	assert.ok(lifted.length > 0, 'closing a branch pulls the rest of the tree up');
+	const again = layoutTechnicalGraph(snapshot, { layout: 'tree', expanded: new Set(snapshot.nodes.map(node => node.id)), compact: false, pins: {}, edges: snapshot.edges });
+	assert.ok(lifted.every(node => again.positions[node.id].y > closed.positions[node.id].y + 80), 'opening the branch spreads the tree back out');
+	const sample = snapshot.nodes[0];
+	const short = graphNodeSize({ ...sample, sourceFile: undefined, sourceLine: undefined, reviewStatus: 'documented', region: { value: 'UK South', known: true }, exposure: undefined, module: undefined, ports: [] }, false, false);
+	const long = graphNodeSize({ ...sample, sourceFile: 'template-azure-app-service-private.tf', sourceLine: 34, reviewStatus: 'unreviewed', region: { value: '', known: false }, exposure: undefined, module: undefined, ports: [] }, false, false);
+	assert.ok(long.height >= short.height + 22, 'a wrapped file name makes the card taller');
 });
 
 test('network view settles deterministically with no overlapping icons and short links', () => {
@@ -499,6 +543,9 @@ test('bundledGraphSvg exports radial hierarchical edge-bundling layout with colo
 	assert.match(svg, /<g data-id="aks" transform="rotate\([^)]+\) translate\([^)]+\)[^"]*">/, 'spotlighted leaf stays full opacity');
 	assert.match(svg, /<g data-id="vnet-hub" transform="rotate\([^)]+\) translate\([^)]+\)[^"]*" opacity="0\.22">/, 'outside leaf softens to 0.22');
 	assert.ok(svg.includes('opacity="0.08"'), 'outside bundled curves soften to 0.08');
+	const bundle = bundleLayout(snapshot, edges);
+	assert.ok(svg.includes(`A ${bundle.frame.ringRadius} ${bundle.frame.ringRadius}`), 'exported layer arc uses the shared ring');
+	assert.ok(svg.includes(`translate(${bundle.radius + bundle.frame.leafOffset},0)`), 'exported names start at the shared leaf offset');
 });
 
 test('a scope column is wide enough for its title, so titles never run into the next column', () => {

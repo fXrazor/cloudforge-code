@@ -25,7 +25,7 @@ import { inputSize, layoutTechnicalGraph, placeInputs, treeConnector, treeLinkPa
 import { graphEditAllowed, type GraphPresentation, type GraphPresentationAction, type RouteStyle } from './graphPresentation.ts';
 import { relationshipNames } from './infrastructureRelationships.ts';
 import { bundledGraphSvg, graphIcons, networkGraphSvg, technicalGraphSvg } from './technicalGraphExport.ts';
-import { bundleLayout } from './technicalGraphBundle.ts';
+import { bundleLabelText, bundleLayout } from './technicalGraphBundle.ts';
 import { createForceSimulation, forceSettings, hullPath, nodeRadii, orientForce, settleForce, tickForce, type ForceNode, type ForceSimulation, type NetworkOptions } from './technicalGraphForce.ts';
 import { shortestSnapshotPath, snapshotTroubleshootingFindings } from './technicalGraphPatterns.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
@@ -371,14 +371,16 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const bounds = useRef<HTMLDivElement>(null);
 	const lastFit = useRef('');
 	useEffect(() => {
-		// Refit when the layout kind or the set of resources changes, not on every edit or pin.
+		// Refit when the layout kind, the resources, or (in the parentage tree) which branches are open changes.
+		// Opening or closing a branch reflows the whole tree, so the view follows that new shape.
 		if (!flow || bundled) { return; }
-		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + snapshot.nodes.map(node => node.id).join(',');
+		const branches = presentation.layout === 'tree' ? presentation.collapsed.join('\n') : '';
+		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + branches + ':' + snapshot.nodes.map(node => node.id).join(',');
 		if (lastFit.current === key) { return; }
 		const first = !lastFit.current; lastFit.current = key;
 		const saved = first ? viewports?.current?.technical : undefined;
 		requestAnimationFrame(() => { if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
-	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, snapshot.nodes, viewports]);
+	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, presentation.collapsed, snapshot.nodes, viewports]);
 
 	const [cycleCursor, setCycleCursor] = useState(0);
 	const cycleNodeIds = useMemo(() => [...new Set(snapshot.cycles.flat())], [snapshot.cycles]);
@@ -670,7 +672,7 @@ function BundledGraph({ spotlight, snapshot, edges, visible, selectedId, pathTar
 	const focus = hover || selectedId;
 	const activePath = !hover && pathNodes && pathEdges ? { nodes: pathNodes, edges: pathEdges, flow: pathDirection === 'upstream' ? ' is-uses' : ' is-used-by' } : undefined;
 	const related = useMemo(() => new Set(bundle.paths.flatMap(path => path.source === focus ? [path.target] : path.target === focus ? [path.source] : [])), [bundle, focus]);
-	const margin = 190; const size = (bundle.radius + margin) * 2;
+	const { frame } = bundle; const size = (bundle.radius + frame.margin) * 2;
 	const arc = (start: number, end: number, r: number) => { const a = start - 0.02; const b = end + 0.02; const [x0, y0] = [Math.cos(a - Math.PI / 2) * r, Math.sin(a - Math.PI / 2) * r]; const [x1, y1] = [Math.cos(b - Math.PI / 2) * r, Math.sin(b - Math.PI / 2) * r]; return `M ${x0} ${y0} A ${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${x1} ${y1}`; };
 	return <div className="tg-bundle" aria-label="Bundled relationship view"
 		onWheel={event => { const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1; setView(current => ({ ...current, scale: Math.min(4, Math.max(0.4, current.scale * factor)) })); }}
@@ -679,9 +681,9 @@ function BundledGraph({ spotlight, snapshot, edges, visible, selectedId, pathTar
 		onPointerUp={() => { drag.current = null; }}>
 		<svg viewBox={`${-size / 2} ${-size / 2} ${size} ${size}`} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} onClick={event => { if (event.target === event.currentTarget) { onSelect(''); } }}>
 			{bundle.groups.map(group => <g key={group.layer} className={'tg-bundle-group tg-layer-' + group.layer}>
-				<path d={arc(group.start, group.end, bundle.radius + 150)} />
+				<path d={arc(group.start, group.end, frame.ringRadius)} />
 				<text><textPath href={'#tg-arc-' + group.layer} startOffset="50%" textAnchor="middle">{group.label}</textPath></text>
-				<path id={'tg-arc-' + group.layer} d={arc(Math.min(group.start, (group.start + group.end) / 2 - 0.3), Math.max(group.end, (group.start + group.end) / 2 + 0.3), bundle.radius + 162)} fill="none" stroke="none" />
+				<path id={'tg-arc-' + group.layer} d={arc(Math.min(group.start, (group.start + group.end) / 2 - 0.3), Math.max(group.end, (group.start + group.end) / 2 + 0.3), frame.ringLabelRadius)} fill="none" stroke="none" />
 			</g>)}
 			<g className="tg-bundle-paths">
 				{bundle.paths.map(path => {
@@ -693,11 +695,11 @@ function BundledGraph({ spotlight, snapshot, edges, visible, selectedId, pathTar
 				const degrees = leaf.angle * 180 / Math.PI - 90; const flip = leaf.angle > Math.PI;
 				const state = activePath ? (leaf.id === selectedId || leaf.id === pathTargetId ? ' is-focus' : activePath.nodes.has(leaf.id) ? ' is-related' : ' is-dim') : !focus ? '' : leaf.id === focus ? ' is-focus' : related.has(leaf.id) ? ' is-related' : ' is-dim';
 				const match = !query.trim() || leaf.label.toLowerCase().includes(query.trim().toLowerCase());
-				return <g key={leaf.id} className={'tg-bundle-leaf tg-layer-' + leaf.layer + state + (match ? '' : ' is-unmatched') + (spotlight && !spotlight.has(leaf.id) ? ' is-outside' : '') + (leaf.id === selectedId ? ' is-selected' : '')} transform={`rotate(${degrees}) translate(${bundle.radius + 8},0)${flip ? ' rotate(180)' : ''}`}
+				return <g key={leaf.id} className={'tg-bundle-leaf tg-layer-' + leaf.layer + state + (match ? '' : ' is-unmatched') + (spotlight && !spotlight.has(leaf.id) ? ' is-outside' : '') + (leaf.id === selectedId ? ' is-selected' : '')} transform={`rotate(${degrees}) translate(${bundle.radius + frame.leafOffset},0)${flip ? ' rotate(180)' : ''}`}
 					role="button" tabIndex={0} aria-label={leaf.label} onMouseEnter={() => setHover(leaf.id)} onMouseLeave={() => setHover('')}
 					onClick={event => { event.stopPropagation(); onSelect(leaf.id); }} onDoubleClick={() => onOpenDetails(leaf.id)} onKeyDown={event => { if (event.key === 'Enter') { onSelect(leaf.id); } }}>
 					<circle cx={flip ? 4 : -4} r={3.5} />
-					<text x={flip ? -4 : 4} dy="0.32em" textAnchor={flip ? 'end' : 'start'}>{leaf.label.length > 26 ? leaf.label.slice(0, 25) + '…' : leaf.label}</text>
+					<text x={flip ? -frame.labelInset : frame.labelInset} dy="0.32em" textAnchor={flip ? 'end' : 'start'}>{bundleLabelText(leaf.label)}</text>
 				</g>;
 			})}
 		</svg>

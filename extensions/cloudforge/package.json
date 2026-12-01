@@ -898,6 +898,24 @@
 					"id": "cloudforge.templates",
 					"name": "%view.templates%"
 				}
+			],
+			"cloudforge-account-azure": [
+				{
+					"id": "cloudforge.account.azure",
+					"name": "%view.account.azure%"
+				}
+			],
+			"cloudforge-account-aws": [
+				{
+					"id": "cloudforge.account.aws",
+					"name": "%view.account.aws%"
+				}
+			],
+			"cloudforge-account-google": [
+				{
+					"id": "cloudforge.account.google",
+					"name": "%view.account.google%"
+				}
 			]
 		},
 		"viewsWelcome": [
@@ -1165,7 +1183,7 @@
 				},
 				{
 					"command": "cloudforge.refreshSidePanel",
-					"when": "view == cloudforge.status || view == cloudforge.state || view == cloudforge.connections",
+					"when": "view == cloudforge.status || view == cloudforge.state || view == cloudforge.connections || view =~ /^cloudforge\\.account\\./",
 					"group": "navigation@9"
 				},
 				{
@@ -1332,27 +1350,27 @@
 				},
 				{
 					"command": "cloudforge.linkCloudConnection",
-					"when": "view == cloudforge.connections && viewItem =~ /^cloudforge\\.connection\\./",
+					"when": "view =~ /^cloudforge\\.(connections|account\\.)/ && viewItem =~ /^cloudforge\\.connection\\./",
 					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.checkCloudSignIn",
-					"when": "view == cloudforge.connections && viewItem =~ /^cloudforge\\.connection\\.[a-z]+\\.linked/",
+					"when": "view =~ /^cloudforge\\.(connections|account\\.)/ && viewItem =~ /^cloudforge\\.connection\\.[a-z]+\\.linked/",
 					"group": "inline@0"
 				},
 				{
 					"command": "cloudforge.storeCloudKey",
-					"when": "view == cloudforge.connections && viewItem =~ /^cloudforge\\.connection\\.(azure|aws)\\.linked/",
+					"when": "view =~ /^cloudforge\\.(connections|account\\.)/ && viewItem =~ /^cloudforge\\.connection\\.(azure|aws)\\.linked/",
 					"group": "inline@2"
 				},
 				{
 					"command": "cloudforge.removeCloudConnection",
-					"when": "view == cloudforge.connections && viewItem =~ /^cloudforge\\.connection\\.[a-z]+\\.linked/",
+					"when": "view =~ /^cloudforge\\.(connections|account\\.)/ && viewItem =~ /^cloudforge\\.connection\\.[a-z]+\\.linked/",
 					"group": "inline@3"
 				},
 				{
 					"command": "cloudforge.deleteCloudKey",
-					"when": "view == cloudforge.connections && viewItem =~ /\\.key$/",
+					"when": "view =~ /^cloudforge\\.(connections|account\\.)/ && viewItem =~ /\\.key$/",
 					"group": "key@1"
 				},
 				{
@@ -1510,6 +1528,21 @@
 					"id": "cloudforge-templates",
 					"title": "%viewContainer.templates%",
 					"icon": "resources/templates/templates-mark.svg"
+				},
+				{
+					"id": "cloudforge-account-azure",
+					"title": "%viewContainer.account.azure%",
+					"icon": "resources/cloud/azure-activitybar.svg"
+				},
+				{
+					"id": "cloudforge-account-aws",
+					"title": "%viewContainer.account.aws%",
+					"icon": "resources/cloud/aws.svg"
+				},
+				{
+					"id": "cloudforge-account-google",
+					"title": "%viewContainer.account.google%",
+					"icon": "resources/cloud/google.svg"
 				}
 			]
 		}

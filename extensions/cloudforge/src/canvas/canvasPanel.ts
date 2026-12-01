@@ -260,7 +260,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 		});
 	}
 
-	/** Updates the open canvas without forcing it open if the user closed the tab. */
+	/** Brings the Architecture Canvas tab forward without reloading the diagram. */
+	reveal(): void {
+		if (!this.panel) {
+			if (this.graph) {
+				this.show(this.graph, false);
+			}
+			return;
+		}
+		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
+	}
+
 	/** Re-sends imported-schema palette types, for example after a provider schema import. */
 	refreshCatalogueTypes(): void {
 		if (!this.panel || !this.ready || !this.host.onLoadCatalogueTypes) {
@@ -275,6 +285,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}).catch(() => { });
 	}
 
+	/** Updates the open canvas without forcing it open if the user closed the tab. */
 	updateIfOpen(graph: CanvasGraphSnapshot | undefined): void {
 		this.graph = graph;
 		this.notice = null;
