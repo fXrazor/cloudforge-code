@@ -14,7 +14,7 @@ import { parseLibraryMessage, parseTemplateDrop, templateKey } from '../src/temp
 import type { TemplateSummary } from '../src/templates/model.ts';
 import { DEFAULT_WHY_REQUIRED, guideFor } from '../src/templates/parameterGuide.ts';
 import { hclString, parameterFields, renderTfvars, suggestTemplateDraftName, validateParameter, validateParameters } from '../src/templates/parameters.ts';
-import { buildTemplateDiagram, referencedAddresses, shortLabel, templateVariables } from '../src/templates/preview.ts';
+import { buildTemplateDiagram, providerOfType, referencedAddresses, shortLabel, templateVariables } from '../src/templates/preview.ts';
 import { sectionTemplates, templateDescription } from '../src/templates/sections.ts';
 
 const HUB_SPOKE = [
@@ -236,6 +236,18 @@ test('short labels come from the curated table, then the catalogue, then the typ
 	assert.equal(shortLabel('aws_nat_gateway'), 'NAT gateway');
 	assert.equal(shortLabel('azurerm_key_vault_secret', 'Key Vault secret'), 'Key Vault secret');
 	assert.equal(shortLabel('google_dns_managed_zone'), 'Dns managed zone');
+});
+
+test('provider type recognises azuread_* as Azure, like the other providers', () => {
+	assert.equal(providerOfType('azuread_user'), 'azure');
+	assert.equal(providerOfType('azuread_group_member'), 'azure');
+	assert.equal(providerOfType('azurerm_resource_group'), 'azure');
+	assert.equal(providerOfType('azapi_resource'), 'azure');
+	assert.equal(providerOfType('aws_vpc'), 'aws');
+	assert.equal(providerOfType('google_compute_network'), 'gcp');
+	assert.equal(providerOfType('random_id'), 'other');
+	// azuread_ is stripped for the short label, like the other provider prefixes.
+	assert.equal(shortLabel('azuread_user'), 'User');
 });
 
 test('wizard fields follow parameters.schema.json when present and skip ids and secrets', () => {

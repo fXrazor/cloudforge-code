@@ -101,7 +101,7 @@ const CIDR = /\b\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}\b/;
 const MAX_NODES = 400;
 
 export function providerOfType(type: string): DiagramProvider {
-	if (type.startsWith('azurerm_') || type.startsWith('azapi_')) {
+	if (type.startsWith('azurerm_') || type.startsWith('azapi_') || type.startsWith('azuread_')) {
 		return 'azure';
 	}
 	if (type.startsWith('aws_')) {
@@ -117,7 +117,7 @@ export function providerOfType(type: string): DiagramProvider {
 }
 
 function bareType(type: string): string {
-	return type.replace(/^(azurerm|azapi|aws|google|kubernetes|helm)_/, '');
+	return type.replace(/^(azurerm|azapi|azuread|aws|google|kubernetes|helm)_/, '');
 }
 
 export function shortLabel(type: string, catalogueLabel?: string): string {

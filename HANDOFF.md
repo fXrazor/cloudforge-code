@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Template preview: recognise azuread_* as Azure — Claude, 1 December 2026
+
+Dale asked about the other cloud providers and the next stage. AWS and Google each use a single resource prefix (`aws_`, `google_`) and are consistent everywhere; the remaining gap was another Azure `azuread_` omission, this time in the template preview. Branch **claude/azuread-preview-providers** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `33e9ee4c1a4`.
+
+- **Bug:** `providerOfType` in `src/templates/preview.ts` classified only `azurerm_`/`azapi_` as Azure, so a template using only Entra ID resources (`azuread_user`, `azuread_group`, …) was drawn as "other" in the template diagram; `bareType` also left `azuread_` on the short label. `canvas/layout.ts` and `sidePanel/model.ts` already counted `azuread_` as Azure.
+- **Fix:** `providerOfType` now counts `azuread_` as Azure and `bareType` strips the `azuread_` prefix (short label "User"). `test/templateLibraryUi.test.ts` adds `providerOfType`/`shortLabel` azuread_ cases (suite 18→19 there).
+- **Checks run here:** extension `node --test test/*.test.ts` 220/220 pass; `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
+- **Not run:** installed Workbench; no Rust change.
+- **Next:** with all three providers consistent across status, plan sign-in, canvas layout and template preview, the next candidate stages are the My Library "Versions" tab and saving canvas layout with a template (both need Studio work).
+
 ## Plan sign-in: count azuread_* as Azure (consistency fix) — Claude, 1 December 2026
 
 Dale asked to continue with the next small step. Branch **claude/azuread-plan-providers** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `b973e8b4656`.
