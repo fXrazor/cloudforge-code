@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Yellowtail integration — 1 December 2026
+
+Codex resolved the six conflicts on claude/merge-yellowtail in Z:\CFStage\merge-yellowtail. The integration combines the previously verified desktop main with yellowtail 1d4f2a32f95 and GitHub main 3c072488e00. The expected packaged baseline preserves the Azure, AWS and Google Cloud account shortcuts, bundled graph label sizing, parentage card spacing, template placement and inspector wrapping. The Azure activity bar uses the white SVG from PR #21. The Cloud Connections side panel uses the color logo from GitHub main.
+
+The Template Library keeps My Library, the guarded write review, current CIDR handling and the two-step Add flow. The packaged Rust service validates guarded saves as .tf files. Entered values are saved as defaults for new variables and the architecture keeps existing values.
+
+Extension and Studio type checks passed. The extension suite passed 219 tests and Studio passed 318 tests. Build from the matching commit in Z:\CFStage\yellowtail-integration-2026-11-30\Code. The paired Rust service is backend main a20f777 and protocol 1. Keep the portable baseline in stage-bfb4431-c28c479 for comparison. The full PR #21 and provider-readiness branch remain separate work.
+
 ## Windows x64 main build — 30 November 2026
 
 Codex built the published desktop main at 1cac2f622c26ce0ec3a1a8a6f20762991f8e276a and backend main at 460456e02f196e70cb41821a27c1c60c4d3386ed. The active source checkouts are Z:\CloudForge-Code and Z:\CloudForge-Backend. The installer and portable app are in Z:\CFStage\main-1cac2f622c2-460456e. The installer SHA-256 is bedd6c8168d9a6b2b961ebd29644664390c6eb4dec9f9ea77b21057f98767806. The x64 Rust sidecar uses protocol 1 and SHA-256 9498e9bb4f2bd80347896a921145ff2d77d1cccdccf2a4b5f2f205456f17392c. The extension inventory and build verification records are beside the installer.
@@ -83,6 +91,98 @@ At 504 resources, a 20-step drag went from 8.1 s to 2.0 s and select from 1.9 s 
 **Engine (service repo).** `src-tauri/src/terraform_graph.rs` parses files on all cores for roots over 256 KB and replays per-file steps in file order, so the output is identical. It's about 2.2× faster on 4 cores. `readResourceValues` parsed every file twice; it now parses once, in parallel (`service/src/parallel.rs`). The graph tests passed (8/8, including a new file-order test), as did the resource value and parallel tests, run standalone on Linux. `cargo check --target x86_64-pc-windows-gnu --all-targets` and clippy are clean. **Not yet run:** the full service suite on Windows, and the installed Workbench.
 
 **Open / next:** the service caps a preview at 1,200 declarations and 6,000 edges (`MAX_NODES`, `MAX_EDGES`, from the 17 Nov spike). Raising them is now affordable but is Dale's call. A Web Worker for webview diagnostics was considered and left out: after these fixes they take ~40 ms at 1,000 resources, and a worker would duplicate the catalogue in memory. The test checklist is in the project files at `large-diagrams/TEST-CHECKLIST.md`.
+
+## Parentage tree cards no longer overlap — Grok, 30 November 2026
+
+`fXrazor/yellowtail` has this change uncommitted, with the canvas placement and inspector wrap below. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** is updated in place. **Z:/CFStage/stage-bfb4431-c28c479** stays the unmodified package.
+
+The configured parentage tree reserved one chip row per card. A file name such as `template-azure-app-service-private.tf` wraps onto a second row, so the painted card was taller than the slot and the next card drew on top of it. Card height now counts those extra rows. Leaves sit 32px apart and an open branch sits 56px from its neighbour. Closing a branch removes that subtree and pulls the rest of the tree up; opening it spreads the whole tree again and the view fits the new shape.
+
+Checks: from `extensions/cloudforge/studio`, `node --test` passed (304 pass, 0 fail) and `tsc -p tsconfig.json --noEmit` exited 0. The Studio bundle was copied into the live app on 30 November 2026; `studio.js` hashes match. No Workbench click-through.
+
+**Next.** Reload the CloudForge window. Open the configured parentage tree, then open and close a branch. The cards should stay apart and the rest of the tree should move with the branch.
+
+## A template added to an open architecture sits beside it — Grok, 30 November 2026
+
+`fXrazor/yellowtail` has this change uncommitted, on top of the inspector wrap below. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** is updated in place after the Studio build below. **Z:/CFStage/stage-bfb4431-c28c479** stays the unmodified package.
+
+Adding a template used to reserve a 256×324 card slot for every resource already on the canvas, starting from a virtual row at (60, 60). The new icons landed far to the right of a compact diagram, and a new icon inside an existing container was placed near the origin, which dragged that container across the canvas. Placement now reads the icon, label, and container bounds actually on the canvas. The new resources are laid out at the same icon spacing as a freshly opened architecture, then shifted to sit one column-gap (96px) to the right of that box, lined up with its top. An icon that belongs inside an existing container sits beside that container's current icons. Resources already on the canvas stay where they are. A drawing on the canvas counts toward the same occupied box. The first open of an architecture still uses the full arrange path.
+
+Checks: from `extensions/cloudforge/studio`, `node --test` passed (303 pass, 0 fail) and `tsc -p tsconfig.json --noEmit` exited 0. No Workbench click-through. The side-panel wrap is unchanged.
+
+**Next.** Reload the CloudForge window that is already open. Add a template to an architecture that already has resources. The new icons should appear just to the right of the existing diagram.
+
+## Inspector text wraps inside the side panel — Grok, 30 November 2026
+
+`fXrazor/yellowtail` has this change uncommitted. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** was replaced in place, so a reload of that CloudForge picks it up. **Z:/CFStage/stage-bfb4431-c28c479** is still the unmodified package.
+
+Long resource descriptions and Terraform identifiers were the minimum width of the resource inspector. That turned on a horizontal scrollbar and cut lines off at the panel edge. Help text, identifiers, and field controls now wrap inside the panel. A policy row inside the inspector stacks instead of forcing a wide grid. Chrome at 280px: the management-group policy assignment help wraps to 10 lines, the long select stays inside the panel, and the panel's scroll width matches its width. No Workbench click-through.
+
+**Next.** Reload the CloudForge window that is already open, then open the same resource. The Terraform identifier description should wrap, with no horizontal scrollbar.
+
+## Windows build is the live app — Grok, 30 November 2026
+
+`fXrazor/yellowtail` packaged commit is **bfb4431492a**. Nothing was pushed. The paired service is the existing release **c28c479c0f35585b20d9436882e0584b2c397185**, protocol 1, SHA-256 **22931c9537c789825e6711ddc09bfa44365b78028cf1a626eb38391f30a3caf3**. It is not Authenticode signed.
+
+Run **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. The installer is **Z:/CFStage/CloudForgeSetup-x64.exe**, 332,551,679 bytes, SHA-256 **2f25461250f567019092963f958ad64ed6f0ea829c187d9a0d48fe2fc76ecf7a**. The same payload is in **Z:/CFStage/stage-bfb4431-c28c479** (3,423 files). **Z:/CFStage/stage-c0410c48-c28c479** and **Z:/CFStage/stage-7ce5d9c-f23581f** are still there. Startup keeps the plain background. The packaged `workbench.js` does not mention `cloudforge-splash-light`.
+
+This build includes the template add (linked architecture, required name, marker folder, parameter values in a new `.auto.tfvars` file, return to the canvas), the Azure, AWS and Google activity-bar account icons, and the bundled-graph name frame. Extension tests were 208 pass, 1 skipped, 0 fail. Studio tests were 301 pass, 0 fail. No Workbench click-through. No template has been applied to a real cloud account.
+
+**Next.** Restart CloudForge from **Z:/CFStage/VSCode-win32-x64/CloudForge.exe**. Add a template that has a parameter and confirm the new `.auto.tfvars` file. Open Bundled and confirm the names stop before the layer arcs. Click the Azure, AWS and Google activity-bar icons.
+
+## Add writes the parameter values you enter — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app is still desktop **c0410c48**.
+
+Adding a template now asks for the same parameters as Create, then reviews the plan. Values for variables the architecture does not already have are written to a new `template-<slug>.auto.tfvars` file, which Terraform loads on its own. A second add uses `template-<slug>-2.auto.tfvars` so the `.auto.tfvars` suffix stays. Renamed variables are written under the new name. Variables the architecture already declares are left as they are, including a value typed for that name. Sensitive values are still never written. A template with no parameters skips straight to the review. Repository architectures stay read-only. A suggested address range can still sit inside a wider existing network.
+
+Checks: `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/templateImportPlan.test.ts extensions/cloudforge/test/templateLibraryUi.test.ts` passed (26 pass, 0 fail). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then add a template that has a parameter and confirm the new `.auto.tfvars` file on the canvas.
+
+## Cloud account icons on the activity bar — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app is still desktop **c0410c48**.
+
+The activity bar now has an Azure, AWS and Google Cloud icon under the other CloudForge icons. Each opens Cloud Accounts on that provider. The sidebar row shows whether that account is linked. A click in the first two seconds after startup does not open the page, so restoring the last sidebar leaves the editor alone. The Cloud Accounts page itself is unchanged.
+
+Checks: `node --test extensions/cloudforge/test/sidePanel.test.ts` passed (7 pass, 0 fail). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+## Template name is required, and Add reads the real architecture folder — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix. The bundled-graph and canvas-link edits below are still in this working tree.
+
+Creating an architecture from a template now requires a name. The wizard opens with the suggestion filled in. A blank name cannot go past the first step, and the review no longer substitutes the suggestion. Dragging a card onto the project still creates with the suggested name. Template parameter fields are unchanged.
+
+When an architecture is open, each template card and Quick look shows **Add to &lt;name&gt;** next to **Use template**. The details page already had that button.
+
+**Add to ProjectTest22** failed with "CloudForge could not read ProjectTest22" because the desktop read `architectures/&lt;display name&gt;`. A rename, or a marker whose name differs from its folder, leaves that path missing while the canvas still opens. Add now reads `cloudforge.architecture.json` and uses the folder whose marker name matches. `readArchitecture` `sourceRoot` is the preferred folder. Repository architectures stay read-only. Add still does not write parameter values. CloudForge still does not run Terraform.
+
+Checks: `node --check extensions/cloudforge/resources/templates/library.js` exited 0. `node --test extensions/cloudforge/test/projectModel.test.ts extensions/cloudforge/test/templateLibraryUi.test.ts` passed (31 pass, 1 skipped). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then create from a template with the name required, and add a template to ProjectTest22 from the card and from the details page.
+
+## Bundled graph names stay inside the layer arcs — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix.
+
+The Bundled view drew each resource name out through the coloured layer arc (MONITORING, NETWORKING, and the rest). The arc was fixed 150 units outside the circle, which is shorter than a truncated 26-character name. The live view and the SVG export now share one frame: the layer stroke and its title sit outside the longest name, and the view grows to fit. Short names keep the old ring. A very large graph also grows the circle so neighbouring names do not stack. Edge bundling is unchanged.
+
+The Template Library change in the next section is still in this working tree.
+
+Checks: from `extensions/cloudforge/studio`, `node --test src/technicalGraph.test.ts` passed (33 pass, 0 fail) and `tsc --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then open Bundled and confirm the names stop before the layer arcs.
+
+## Add to the open architecture, then return to the canvas — Grok, 30 November 2026
+
+`fXrazor/yellowtail` is **9caf674c82e** plus uncommitted edits. Nothing was committed or packaged. The live app at **Z:/CFStage/VSCode-win32-x64** is still desktop **c0410c48** and does not include this fix.
+
+Opening Template Library from an architecture canvas now treats that canvas as the current architecture, so **Add to &lt;name&gt;** is enabled. A project refresh no longer forgets the architecture the canvas is showing. After the add succeeds, the Template Library tab closes and the Architecture Canvas comes forward. Repository architectures stay read-only. Add still does not write parameter values. CloudForge still does not run Terraform.
+
+Checks: `node --test extensions/cloudforge/test/projectModel.test.ts` passed (10 pass, 1 skipped). `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. No Workbench click-through.
+
+**Next.** Package a Windows build when Dale asks, then try Add from an open architecture in that build.
 
 ## Studio icons and Cloud Accounts are on the live stage — Grok, 30 November 2026
 

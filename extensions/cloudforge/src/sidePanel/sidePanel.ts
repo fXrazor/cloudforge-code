@@ -452,6 +452,33 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		})];
 	};
 
+	/** One activity-bar entry per provider. The row opens that provider on the Cloud Accounts page. */
+	const accountShortcut = (provider: CloudProvider): PanelNode[] => {
+		const open = { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [provider] };
+		if (!data.workspaceId()) {
+			return [leaf(`account.${provider}.none`, l10n.t('Open a project to link {0}', providerLabel(provider)), { icon: 'info', command: open })];
+		}
+		if (!data.connections) {
+			return [leaf(`account.${provider}.loading`, l10n.t('Loading…'), { icon: 'loading~spin' })];
+		}
+		const connection = data.connections.find(item => item.provider === provider);
+		if (!connection) {
+			return [leaf(`account.${provider}.missing`, l10n.t('{0} is not available', providerLabel(provider)), { icon: 'warning', command: open })];
+		}
+		const check = connection.linked ? data.signInChecks[provider] : undefined;
+		const checking = data.checking.has(provider);
+		const state = checking ? l10n.t('checking sign-in…') : check ? signInLabel(check.status) : '';
+		return [leaf(`connections.${provider}`, providerLabel(provider), {
+			description: [describeConnection(connection), state].filter(Boolean).join(' · '),
+			iconUri: providerLogo(provider),
+			tooltip: connection.linked
+				? l10n.t('{0} is linked to this project. Open Cloud Accounts to change the link.', providerLabel(provider))
+				: l10n.t('Link {0} so plans can run against your account.', providerLabel(provider)),
+			contextValue: `cloudforge.connection.${provider}.${connection.linked ? 'linked' : 'unlinked'}${connection.keyStored ? '.key' : ''}`,
+			command: open,
+		})];
+	};
+
 	const statusTree = new PanelTree(data, statusRoots);
 	const stateTree = new PanelTree(data, stateRoots);
 	const connectionTree = new PanelTree(data, connectionRoots);
@@ -1078,6 +1105,20 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		void loadCredentialCheck();
 	};
 
+	// Activity-bar marks for Azure, AWS and Google. A click after startup opens that provider's account page.
+	// The first moments are ignored so restoring the last sidebar does not open the page on its own.
+	const accountShortcutReadyAt = Date.now() + 2000;
+	const accountViews = CLOUD_PROVIDERS.map(provider => {
+		const tree = new PanelTree(data, () => accountShortcut(provider));
+		const view = window.createTreeView(`cloudforge.account.${provider}`, { treeDataProvider: tree });
+		const visibility = view.onDidChangeVisibility(event => {
+			if (event.visible && Date.now() >= accountShortcutReadyAt) {
+				void openAccounts(provider);
+			}
+		});
+		return { tree, view, visibility };
+	});
+
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const scheduleRefresh = () => {
 		clearTimeout(timer);
@@ -1086,6 +1127,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 
 	context.subscriptions.push(
 		data, statusTree, stateTree, connectionTree,
+		...accountViews.flatMap(entry => [entry.tree, entry.view, entry.visibility]),
 		window.registerTreeDataProvider('cloudforge.status', statusTree),
 		window.registerTreeDataProvider('cloudforge.state', stateTree),
 		window.registerTreeDataProvider('cloudforge.connections', connectionTree),

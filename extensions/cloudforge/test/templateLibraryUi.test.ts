@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { matchingBrace, parseLiteral, readAttributes, scanTerraformBlocks } from '../src/templates/hclScan.ts';
@@ -13,7 +13,7 @@ import { buildLibraryHtml } from '../src/templates/libraryHtml.ts';
 import { parseLibraryMessage, parseTemplateDrop, templateKey } from '../src/templates/libraryProtocol.ts';
 import type { TemplateSummary } from '../src/templates/model.ts';
 import { DEFAULT_WHY_REQUIRED, guideFor } from '../src/templates/parameterGuide.ts';
-import { hclString, parameterFields, renderTfvars, suggestTemplateDraftName, validateParameter, validateParameters } from '../src/templates/parameters.ts';
+import { hclString, parameterFields, renderAddTfvars, renderTfvars, suggestTemplateDraftName, validateParameter, validateParameters } from '../src/templates/parameters.ts';
 import { buildTemplateDiagram, referencedAddresses, shortLabel, templateVariables } from '../src/templates/preview.ts';
 import { sectionTemplates, templateDescription } from '../src/templates/sections.ts';
 
@@ -379,6 +379,45 @@ test('webview messages are validated before the extension acts on them', () => {
 	assert.equal(parseLibraryMessage({ type: 'deleteEverything' }), undefined);
 	assert.equal(parseLibraryMessage('ready'), undefined);
 	assert.equal(templateKey('a.b', '1.0.0'), 'a.b@1.0.0');
+});
+
+test('adding a template writes values only for variables the architecture does not already have', () => {
+	const fields = parameterFields(undefined, templateVariables([{
+		fileName: 'v.tf',
+		contents: 'variable "location" { type = string }\nvariable "cidr" { type = string }\nvariable "secret" { sensitive = true }\n',
+	}]));
+	const text = renderAddTfvars(
+		{ id: 'cloudforge.azure.spoke', version: '1.0.0' },
+		fields,
+		{ location: 'uksouth', cidr: '10.8.0.0/16', secret: 'hunter2' },
+		[
+			{ from: 'location', to: 'location', action: 'reuse' },
+			{ from: 'cidr', to: 'tpl_cidr', action: 'rename' },
+			{ from: 'secret', to: 'secret', action: 'add' },
+		],
+	)!;
+	assert.match(text, /^tpl_cidr = "10\.8\.0\.0\/16"$/m);
+	assert.doesNotMatch(text, /uksouth/);
+	assert.doesNotMatch(text, /hunter2/);
+	assert.match(text, /TF_VAR_secret/);
+	assert.equal(renderAddTfvars({ id: 'a.b', version: '1.0.0' }, fields, { location: 'uksouth' }, [{ from: 'location', to: 'location', action: 'reuse' }]), undefined);
+});
+
+test('creating from a template requires an architecture name, and an open architecture can be added from the card', () => {
+	const source = readFileSync(join(import.meta.dirname, '..', 'resources', 'templates', 'library.js'), 'utf8');
+	assert.match(source, /Architecture name <span class="badge req">Required<\/span>/);
+	assert.doesNotMatch(source, /Architecture name <span class="ty">· Optional<\/span>/);
+	assert.match(source, /Enter an architecture name\./);
+	assert.match(source, /name: suggestName\(t\)/);
+	assert.equal(source.includes('Leave it blank to use the suggested name'), false);
+	assert.match(source, /Quick look<\/button>' \+ useActions\(t\)/);
+	assert.match(source, /Open details<\/button>' \+ useActions\(t\)/);
+	assert.match(source, /data-add="' \+ esc\(key\)/);
+	assert.match(source, />Add to ' \+ esc\(S\.project\.activeName\)/);
+	assert.match(source, /type: 'planAdd'[\s\S]{0,120}values: S\.add\.values/);
+	assert.match(source, /type: 'applyAdd'[\s\S]{0,120}values: S\.add\.values/);
+	assert.equal(source.includes('New variables use the template defaults'), false);
+	assert.match(source, /data-addstep/);
 });
 
 test('the library page uses a nonce-only CSP and escapes its URIs', () => {

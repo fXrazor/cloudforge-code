@@ -24,7 +24,8 @@ import type { Architecture, DesignConnection, Position, Provider, Resource, Reso
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
-import { arrangeArchitecture } from './autoLayout.ts';
+import { arrangeArchitecture, LAYOUT } from './autoLayout.ts';
+import { resourceIconSize } from './resourceGeometry.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
@@ -250,129 +251,153 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 	return childDef.parents.includes(parentType);
 }
 
-function layoutNewResources(resources: Resource[], preservedIds: ReadonlySet<string>): void {
-	const childrenByParent = new Map<string | undefined, Resource[]>();
-	for (const resource of resources) {
-		const list = childrenByParent.get(visualParentId(resource)) ?? [];
-		list.push(resource);
-		childrenByParent.set(visualParentId(resource), list);
+interface CanvasBounds { left: number; top: number; right: number; bottom: number }
+
+/** Icon, label, and container rect actually drawn for a resource. */
+function resourceCanvasBounds(resource: Resource): CanvasBounds {
+	const { x, y } = resource.positions.visual;
+	if (isResourceContainer(resource)) {
+		const width = resource.containerSize?.width ?? LAYOUT.minContainerWidth;
+		const height = resource.containerSize?.height ?? LAYOUT.emptyHeight;
+		return { left: x, top: y, right: x + width, bottom: y + height };
 	}
+	const icon = resourceIconSize(resource);
+	const labelWidth = Math.max(LAYOUT.cellWidth, icon + 108);
+	const left = x + icon / 2 - labelWidth / 2;
+	return { left, top: y - LAYOUT.iconTop, right: left + labelWidth, bottom: y + icon + LAYOUT.labelHeight };
+}
 
-	const LEAF_W = 256;
-	const LEAF_H = 324;
-	const PAD_X = 36;
-	const PAD_TOP = 80;
-	const PAD_BOTTOM = 36;
-	const GAP_X = 32;
-	const GAP_Y = 32;
-
-	type Box = { width: number; height: number };
-
-	const shiftSubtree = (rootId: string, dx: number, dy: number, visited = new Set<string>()) => {
-		if (visited.has(rootId)) {
+function unionBounds(resources: readonly Resource[], items: Architecture['items'] = []): CanvasBounds | undefined {
+	let bounds: CanvasBounds | undefined;
+	const include = (left: number, top: number, right: number, bottom: number) => {
+		if (![left, top, right, bottom].every(Number.isFinite)) {
 			return;
 		}
-		visited.add(rootId);
-		for (const child of childrenByParent.get(rootId) ?? []) {
-			if (visited.has(child.id)) {
-				continue;
-			}
-			if (!preservedIds.has(child.id)) {
-				child.positions = {
-					visual: { x: child.positions.visual.x + dx, y: child.positions.visual.y + dy },
-					technical: { x: child.positions.technical.x + dx, y: child.positions.technical.y + dy },
-				};
-			}
-			shiftSubtree(child.id, dx, dy, visited);
-		}
+		bounds = bounds
+			? { left: Math.min(bounds.left, left), top: Math.min(bounds.top, top), right: Math.max(bounds.right, right), bottom: Math.max(bounds.bottom, bottom) }
+			: { left, top, right, bottom };
 	};
-
-	// Bottom-up deterministic layout so containers measure their actual nested subtrees
-	// before sibling placement, preventing sibling cards from overlapping expanded containers.
-	const layoutSubtree = (resource: Resource, visited = new Set<string>()): Box => {
-		const container = isResourceContainer(resource);
-		if (!container || visited.has(resource.id)) {
-			return { width: LEAF_W, height: LEAF_H };
-		}
-		const seen = new Set(visited);
-		seen.add(resource.id);
-		const children = (childrenByParent.get(resource.id) ?? []).filter(child => !seen.has(child.id)).slice().sort((a, b) => {
-			const containerDelta = Number(isResourceContainer(b)) - Number(isResourceContainer(a));
-			return containerDelta !== 0 ? containerDelta : a.name.localeCompare(b.name);
-		});
-		if (!children.length) {
-			const w = resource.containerSize?.width ?? 360;
-			const h = resource.containerSize?.height ?? 240;
-			if (!preservedIds.has(resource.id) && !resource.containerSize) {
-				resource.containerSize = { width: w, height: h };
-			}
-			return { width: w, height: h };
-		}
-
-		// Measure every child subtree first (each child starts at local origin 0,0).
-		const measured = children.map(child => ({ child, box: layoutSubtree(child, seen) }));
-		const maxRowWidth = Math.max(920, ...measured.map(m => m.box.width));
-		let cursorX = PAD_X;
-		let cursorY = PAD_TOP;
-		let rowHeight = 0;
-		let contentRight = PAD_X;
-		let contentBottom = PAD_TOP;
-
-		for (const { child, box } of measured) {
-			if (cursorX > PAD_X && cursorX + box.width > maxRowWidth) {
-				cursorX = PAD_X;
-				cursorY += rowHeight + GAP_Y;
-				rowHeight = 0;
-			}
-			if (!preservedIds.has(child.id)) {
-				const dx = cursorX - child.positions.visual.x;
-				const dy = cursorY - child.positions.visual.y;
-				child.positions = {
-					visual: { x: cursorX, y: cursorY },
-					technical: { x: cursorX, y: cursorY },
-				};
-				shiftSubtree(child.id, dx, dy);
-			}
-			contentRight = Math.max(contentRight, cursorX + box.width);
-			contentBottom = Math.max(contentBottom, cursorY + box.height);
-			cursorX += box.width + GAP_X;
-			rowHeight = Math.max(rowHeight, box.height);
-		}
-
-		const width = Math.max(360, contentRight + PAD_X);
-		const height = Math.max(240, contentBottom + PAD_BOTTOM);
-		if (!preservedIds.has(resource.id)) {
-			resource.positions = { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } };
-			resource.containerSize = { width, height };
-		}
-		return { width, height };
-	};
-
-	const roots = (childrenByParent.get(undefined) ?? []).slice().sort((a, b) => {
-		const containerDelta = Number(isResourceContainer(b)) - Number(isResourceContainer(a));
-		return containerDelta !== 0 ? containerDelta : a.name.localeCompare(b.name);
-	});
-	const measuredRoots = roots.map(root => ({ root, box: layoutSubtree(root) }));
-	let rootX = 60;
-	let rootY = 60;
-	let rowH = 0;
-	const maxCanvasRow = 1400;
-
-	for (const { root, box } of measuredRoots) {
-		if (rootX > 60 && rootX + box.width > maxCanvasRow) {
-			rootX = 60;
-			rootY += rowH + 56;
-			rowH = 0;
-		}
-		if (!preservedIds.has(root.id)) {
-			const dx = rootX - root.positions.visual.x;
-			const dy = rootY - root.positions.visual.y;
-			root.positions = { visual: { x: rootX, y: rootY }, technical: { x: rootX, y: rootY } };
-			shiftSubtree(root.id, dx, dy);
-		}
-		rootX += box.width + 56;
-		rowH = Math.max(rowH, box.height);
+	for (const resource of resources) {
+		const box = resourceCanvasBounds(resource);
+		include(box.left, box.top, box.right, box.bottom);
 	}
+	for (const item of items) {
+		const { x, y } = item.positions.visual;
+		include(x, y, x + item.width, y + item.height);
+	}
+	return bounds;
+}
+
+function visuallyInside(resource: Resource, containerId: string, byId: ReadonlyMap<string, Resource>): boolean {
+	const seen = new Set<string>();
+	let parent = visualParentId(resource);
+	while (parent && !seen.has(parent)) {
+		if (parent === containerId) {
+			return true;
+		}
+		seen.add(parent);
+		const item = byId.get(parent);
+		if (!item) {
+			return false;
+		}
+		parent = visualParentId(item);
+	}
+	return false;
+}
+
+/** Lay the new resources out at icon scale, then move that cluster onto `target` (its top-left). */
+function placeNewCluster(architecture: Architecture, members: readonly Resource[], target: { x: number; y: number }): void {
+	if (!members.length) {
+		return;
+	}
+	const ids = new Set(members.map(resource => resource.id));
+	const arranged = arrangeArchitecture({
+		...architecture,
+		resources: members.map(resource => structuredClone(resource)),
+		items: [],
+	}, { origin: { x: 0, y: 0 }, refineContainers: false }).resources;
+	const box = unionBounds(arranged);
+	if (!box) {
+		return;
+	}
+	const dx = target.x - box.left;
+	const dy = target.y - box.top;
+	const laid = new Map(arranged.map(resource => [resource.id, resource]));
+	for (const resource of architecture.resources) {
+		const next = laid.get(resource.id);
+		if (!next || !ids.has(resource.id)) {
+			continue;
+		}
+		const x = Math.round(next.positions.visual.x + dx);
+		const y = Math.round(next.positions.visual.y + dy);
+		resource.positions = { visual: { x, y }, technical: { x, y } };
+		if (isResourceContainer(next) && next.containerSize) {
+			resource.containerSize = { ...next.containerSize };
+		}
+	}
+}
+
+/**
+ * Place resources added since the last refresh.
+ * Reads where the open diagram actually sits and puts the new cluster just to its right,
+ * at the same icon spacing as a newly opened architecture. Existing positions stay put.
+ * A new resource drawn inside an existing container sits beside that container's current icons.
+ */
+function layoutNewResources(architecture: Architecture, preservedIds: ReadonlySet<string>): void {
+	const newcomers = architecture.resources.filter(resource => !preservedIds.has(resource.id));
+	if (!newcomers.length) {
+		return;
+	}
+	const byId = new Map(architecture.resources.map(resource => [resource.id, resource]));
+	const preserved = architecture.resources.filter(resource => preservedIds.has(resource.id));
+	const attached = new Map<string, Resource[]>();
+	const free: Resource[] = [];
+	for (const resource of newcomers) {
+		const seen = new Set<string>();
+		let parent = visualParentId(resource);
+		let containerId: string | undefined;
+		while (parent && !seen.has(parent)) {
+			seen.add(parent);
+			const container = byId.get(parent);
+			if (preservedIds.has(parent) && container && isResourceContainer(container)) {
+				containerId = parent;
+				break;
+			}
+			if (!container) {
+				break;
+			}
+			parent = visualParentId(container);
+		}
+		if (!containerId) {
+			free.push(resource);
+			continue;
+		}
+		const list = attached.get(containerId) ?? [];
+		list.push(resource);
+		attached.set(containerId, list);
+	}
+
+	for (const [containerId, members] of attached) {
+		const container = byId.get(containerId);
+		if (!container) {
+			free.push(...members);
+			continue;
+		}
+		const content = unionBounds(preserved.filter(resource => visuallyInside(resource, containerId, byId)));
+		const target = content
+			? { x: content.right + LAYOUT.columnGap, y: content.top }
+			: { x: container.positions.visual.x + LAYOUT.padX, y: container.positions.visual.y + LAYOUT.padTop };
+		placeNewCluster(architecture, members, target);
+	}
+
+	if (!free.length) {
+		return;
+	}
+	const freeIds = new Set(free.map(resource => resource.id));
+	const occupied = unionBounds(architecture.resources.filter(resource => !freeIds.has(resource.id)), architecture.items);
+	placeNewCluster(architecture, free, occupied
+		? { x: occupied.right + LAYOUT.columnGap, y: occupied.top }
+		: { x: 60, y: 60 });
 }
 
 /** Connections projected from service graph edges use `source->target`; user drawing links never do. */
@@ -748,7 +773,7 @@ export function projectGraphSnapshotToArchitecture(
 	if (preservedIds.size === 0 && resources.length > 0) {
 		architecture = fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true, origin: { x: 60, y: 60 } }));
 	} else {
-		layoutNewResources(resources, preservedIds);
+		layoutNewResources(assembled, preservedIds);
 		architecture = fitResourceContainers(assembled);
 	}
 

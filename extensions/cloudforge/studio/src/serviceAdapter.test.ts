@@ -17,6 +17,7 @@ import { resourceDefinition, sampleArchitecture as schemaSample } from './fixtur
 import { recordCatalogueIcons } from './catalogue.ts';
 import type { Architecture } from './model.ts';
 import { explicitResourceReferences, inheritedDependencies } from './resourceHierarchy.ts';
+import { resourceIconSize } from './resourceGeometry.ts';
 import type { HostCloudRegionsPayload, HostEngineValidateReport, HostGraphSnapshot, HostValidationRun } from './webviewBridge.ts';
 
 const SAMPLE_LIVE_SCHEMA: HostFormSchema = {
@@ -795,6 +796,76 @@ test('node ids that shift after a save do not swap one resource for another', ()
 		nodes: [{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'core_renamed', label: 'core_renamed', hasSource: true }],
 	}, { previousArchitecture: previous });
 	assert.deepEqual(renamed.architecture.resources[0]?.positions.visual, { x: 10, y: 10 });
+});
+
+test('a template added to an open architecture sits beside the icons already on the canvas', () => {
+	const at = (x: number, y: number) => ({ visual: { x, y }, technical: { x, y } });
+	const names = ['sa_a', 'sa_b', 'sa_c', 'sa_d'];
+	const opened = projectGraphSnapshotToArchitecture({
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '4'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: names.map(name => ({ id: name, kind: 'resource' as const, resourceType: 'azurerm_storage_account', name, label: name, hasSource: true })),
+	}).architecture;
+	// Design mode draws these as a tight icon cluster. A card-width row would still walk every one.
+	const packed: Architecture = {
+		...opened,
+		resources: opened.resources.map((resource, index) => ({
+			...resource,
+			positions: at(80 + (index % 2) * 160, 90 + Math.floor(index / 2) * 150),
+		})),
+	};
+	const added = projectGraphSnapshotToArchitecture({
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '5'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: [
+			...names.map(name => ({ id: name, kind: 'resource' as const, resourceType: 'azurerm_storage_account', name, label: name, hasSource: true })),
+			{ id: 'sa_new', kind: 'resource' as const, resourceType: 'azurerm_storage_account', name: 'sa_new', label: 'sa_new', hasSource: true },
+		],
+	}, { previousArchitecture: packed }).architecture;
+	for (const name of names) {
+		const before = packed.resources.find(resource => resource.id === name)!;
+		const after = added.resources.find(resource => resource.id === name)!;
+		assert.deepEqual(after.positions.visual, before.positions.visual, name + ' stays where the canvas had it');
+	}
+	const fresh = added.resources.find(resource => resource.id === 'sa_new')!;
+	const right = Math.max(...packed.resources.map(resource => resource.positions.visual.x + resourceIconSize(resource)));
+	const top = Math.min(...packed.resources.map(resource => resource.positions.visual.y));
+	const gap = fresh.positions.visual.x - right;
+	assert.ok(gap > 40 && gap < 400, 'new template is ' + gap + 'px to the right of the existing icons');
+	assert.ok(Math.abs(fresh.positions.visual.y - top) < 80, 'new template lines up with the top of the existing diagram');
+});
+
+test('a template resource nested in an existing container sits next to that container\'s icons', () => {
+	const at = (x: number, y: number) => ({ visual: { x, y }, technical: { x, y } });
+	const base = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '6'.repeat(64), status: 'complete' as const, diagnostics: [],
+		nodes: [
+			{ id: 'rg-1', kind: 'resource' as const, resourceType: 'azurerm_resource_group', name: 'rg_hub', label: 'rg_hub', hasSource: true },
+			{ id: 'sa-1', kind: 'resource' as const, resourceType: 'azurerm_storage_account', name: 'sa_app', label: 'sa_app', hasSource: true },
+		],
+		edges: [{ fromId: 'sa-1', toId: 'rg-1', kind: 'reference' as const }],
+	};
+	const opened = projectGraphSnapshotToArchitecture(base).architecture;
+	const placed: Architecture = {
+		...opened,
+		resources: opened.resources.map(resource => resource.id === 'rg-1'
+			? { ...resource, positions: at(500, 200), containerSize: { width: 420, height: 320 } }
+			: { ...resource, positions: at(560, 300) }),
+	};
+	const added = projectGraphSnapshotToArchitecture({
+		...base,
+		sourceRevision: '7'.repeat(64),
+		nodes: [...base.nodes, { id: 'sa-2', kind: 'resource' as const, resourceType: 'azurerm_storage_account', name: 'sa_new', label: 'sa_new', hasSource: true }],
+		edges: [...base.edges, { fromId: 'sa-2', toId: 'rg-1', kind: 'reference' as const }],
+	}, { previousArchitecture: placed }).architecture;
+	const kept = added.resources.find(resource => resource.id === 'sa-1')!;
+	const fresh = added.resources.find(resource => resource.id === 'sa-2')!;
+	const group = added.resources.find(resource => resource.id === 'rg-1')!;
+	assert.equal(fresh.visualParentId, 'rg-1');
+	assert.deepEqual(kept.positions.visual, { x: 560, y: 300 });
+	assert.equal(group.positions.visual.x, 500);
+	assert.equal(group.positions.visual.y, 200);
+	const gap = fresh.positions.visual.x - (kept.positions.visual.x + resourceIconSize(kept));
+	assert.ok(gap > 40 && gap < 400, 'nested template resource is ' + gap + 'px from the icon already in the container');
+	assert.ok(Math.abs(fresh.positions.visual.y - kept.positions.visual.y) < 80);
 });
 
 test('the first resources of a new architecture go into main.tf, not a file named after it', () => {
