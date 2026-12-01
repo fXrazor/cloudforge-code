@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Template Library: canvas layout, save a selection, Versions tab — Claude, 1 December 2026
+
+Branch **claude/project-thread-2dm0k0** (pairs with the same branch in fXrazor/cloudforge-backend, which returns `changelog` from `getTemplateDetails`; merge both). What it adds:
+- **Layout saved with a template.** Studio's `src/templateLayout.ts` builds `layout.json` (schema 1.0.0, keyed by Terraform address: positions moved to the origin, container sizes, nesting, labels, icon overrides, frames and notes, design connectors, groups). The host asks for it with `requestTemplateLayout` (`canvasPanel.requestTemplateLayout`, 4 s timeout) when saving to My Library, and `authoring.filterTemplateLayout` keeps it to the addresses the saved Terraform declares so the service's `LAYOUT_UNKNOWN_ADDRESS` check passes.
+- **Save selection as template.** New item in the canvas selection menu (hosted canvas only). Studio sends the selected resources plus the contents of selected containers; `authoring.sliceTerraform` keeps them, everything they reference (followed through locals), the variables and locals used, `terraform` blocks, the providers of the clouds kept, and outputs whose references are all kept. `moved`/`import`/`check`/`removed` blocks stay behind. The review lists what came along because the selection uses it and anything not in the Terraform yet. Command `cloudforge.templates.saveSelection` (not in the palette).
+- **Layout used when adding or creating.** After Add to current architecture succeeds, the template's layout is queued with `placement: 'beside'` and the plan's address renames; Studio places it to the right of what is already on the canvas once the added resources arrive (waits up to 30 s). Create architecture from a template seeds it with `placement: 'asIs'` before the canvas opens. Templates without a layout behave as before.
+- **Versions tab** on a My Library template's details: every stored version, newest first, with its changelog lines and Open, Create from, Export and Remove. It reads the newest version's CHANGELOG.md, which holds the whole history.
+
+Tests: extension `tsc` clean, `node --test test/*.test.ts` 213 pass (new `test/templateCanvasLayout.test.ts`); Studio `tsc` clean, 317/317 pass (new `src/templateLayout.test.ts`). Versions tab render-checked in headless Chromium. Windows checks: `/mnt/project-files/template-library/canvas-versions/TEST-CHECKLIST.md` in the project files (items also listed in the PR).
+
 ## Windows x64 main build — 30 November 2026
 
 Codex built the published desktop main at 1cac2f622c26ce0ec3a1a8a6f20762991f8e276a and backend main at 460456e02f196e70cb41821a27c1c60c4d3386ed. The active source checkouts are Z:\CloudForge-Code and Z:\CloudForge-Backend. The installer and portable app are in Z:\CFStage\main-1cac2f622c2-460456e. The installer SHA-256 is bedd6c8168d9a6b2b961ebd29644664390c6eb4dec9f9ea77b21057f98767806. The x64 Rust sidecar uses protocol 1 and SHA-256 9498e9bb4f2bd80347896a921145ff2d77d1cccdccf2a4b5f2f205456f17392c. The extension inventory and build verification records are beside the installer.

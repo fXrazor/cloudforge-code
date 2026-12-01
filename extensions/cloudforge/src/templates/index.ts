@@ -8,21 +8,36 @@
 import { existsSync } from 'node:fs';
 import { commands, l10n, Uri, window, type Event, type ExtensionContext } from 'vscode';
 import { loadIconCatalogue } from './iconCatalogue';
-import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo } from './libraryPanel';
+import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo, type TemplateLayoutSeed } from './libraryPanel';
 import { createTemplateClient, isTemplateId, isTemplateVersion, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
 import { TemplatesViewProvider, type TemplatesNode } from './templatesView';
-import { editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, type MyLibraryHost } from './myLibrary';
+import { editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, saveSelectionAsTemplate, type MyLibraryHost } from './myLibrary';
 
 export interface TemplatesHost {
 	readonly callService: ServiceCall;
 	project(): LibraryProjectInfo | undefined;
 	readonly onDidChangeProject: Event<void>;
-	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[]): Promise<boolean>;
+	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[], layout?: TemplateLayoutSeed): Promise<boolean>;
 	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
 	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
+	/** The canvas's layout.json of an open architecture, of every resource or only the given addresses. */
+	readCanvasLayout?(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined>;
+	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
+	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
+}
+
+const MAX_SELECTION = 2000;
+const ADDRESS = /^(?:data\.)?(?:module\.)?[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/** Terraform addresses from a command argument, or undefined when it is not a list of them. */
+function selectionArgs(value: unknown): string[] | undefined {
+	if (!Array.isArray(value) || !value.length || value.length > MAX_SELECTION || !value.every(item => typeof item === 'string' && item.length <= 300 && ADDRESS.test(item))) {
+		return undefined;
+	}
+	return [...new Set(value as string[])];
 }
 
 /** Studio's staged assets in a build, or its source assets in a development checkout. */
@@ -112,10 +127,11 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		store,
 		project: () => host.project(),
 		onDidChangeProject: host.onDidChangeProject,
-		createArchitecture: (name, files) => host.createArchitecture(name, files),
+		createArchitecture: (name, files, layout) => host.createArchitecture(name, files, layout),
 		readActiveArchitecture: () => host.readActiveArchitecture(),
 		applyNewArchitectureFiles: (sourceRevision, files) => host.applyNewArchitectureFiles(sourceRevision, files),
 		isValidArchitectureName: name => host.isValidArchitectureName(name),
+		...(host.seedTemplateLayout ? { seedTemplateLayout: host.seedTemplateLayout } : {}),
 		assetsRoot,
 	});
 	const myLibrary: MyLibraryHost = {
@@ -123,6 +139,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		store,
 		readActiveArchitecture: () => host.readActiveArchitecture(),
 		openDetails: (templateId, version) => panel.show({ templateId, version, mode: 'details' }),
+		...(host.readCanvasLayout ? { readCanvasLayout: host.readCanvasLayout } : {}),
 	};
 	const templateFor = (first: unknown, second: unknown) => {
 		const args = templateArgs(first, second);
@@ -146,6 +163,11 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 			panel.show(args ? { ...args, mode: 'create' } : undefined);
 		}),
 		commands.registerCommand('cloudforge.templates.saveArchitecture', () => saveArchitectureAsTemplate(myLibrary)),
+		// From the canvas's selection menu only; not in the Command Palette.
+		commands.registerCommand('cloudforge.templates.saveSelection', (addresses: unknown) => {
+			const selection = selectionArgs(addresses);
+			return selection ? saveSelectionAsTemplate(myLibrary, selection) : undefined;
+		}),
 		commands.registerCommand('cloudforge.templates.newVersion', async (first: unknown, second: unknown) => {
 			await store.load();
 			const template = templateFor(first, second);

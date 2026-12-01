@@ -11,7 +11,8 @@
 // The Rust service checks the result again and refuses a package that still holds a secret.
 // Zero vscode imports; tested directly in Node.
 
-import { readAttributes, scanTerraformBlocks } from './hclScan.ts';
+import { readAttributes, scanTerraformBlocks, type TerraformBlock } from './hclScan.ts';
+import { referencedAddresses } from './preview.ts';
 
 export interface SourceFile {
 	readonly fileName: string;
@@ -319,3 +320,211 @@ export function normaliseTags(text: string): string[] {
 export const TEMPLATE_CATEGORIES: readonly string[] = [
 	'networking', 'compute', 'containers', 'serverless', 'data', 'storage', 'security', 'identity', 'governance', 'observability', 'integration', 'web', 'ai',
 ];
+
+export interface TerraformSlice {
+	/** The kept blocks of each source file, in source order. Files with nothing kept are left out. */
+	readonly files: readonly SourceFile[];
+	/** Every resource, data source and module the slice keeps, in file order. */
+	readonly included: readonly string[];
+	/** Kept only because something selected uses them. */
+	readonly addedForReferences: readonly string[];
+	/** Selected addresses that no file declares. */
+	readonly missing: readonly string[];
+}
+
+const SLICE_DROPPED = new Set(['moved', 'import', 'check', 'removed']);
+const LOCAL_REFERENCE = /(?<![\w.-])local\.([A-Za-z_][A-Za-z0-9_-]*)/g;
+const VARIABLE_REFERENCE = /(?<![\w.-])var\.([A-Za-z_][A-Za-z0-9_-]*)/g;
+
+function blockAddress(block: TerraformBlock): string | undefined {
+	if (block.kind === 'resource' && block.labels.length >= 2) {
+		return block.labels[0] + '.' + block.labels[1];
+	}
+	if (block.kind === 'data' && block.labels.length >= 2) {
+		return 'data.' + block.labels[0] + '.' + block.labels[1];
+	}
+	if (block.kind === 'module' && block.labels.length >= 1) {
+		return 'module.' + block.labels[0];
+	}
+	return undefined;
+}
+
+function namesIn(pattern: RegExp, text: string): string[] {
+	return [...text.matchAll(pattern)].map(match => match[1]);
+}
+
+/**
+ * The part of an architecture's Terraform that a canvas selection needs: the selected resources,
+ * data sources and modules, everything they reference (followed through locals), the variables and
+ * locals those use, the `terraform` blocks, the provider blocks of the clouds kept, and the outputs
+ * whose references are all kept. `moved`, `import`, `check` and `removed` blocks stay behind,
+ * because they describe the history of the source architecture, not the design.
+ */
+export function sliceTerraform(sources: readonly SourceFile[], addresses: readonly string[]): TerraformSlice {
+	const scanned = sources.filter(file => file.fileName.toLowerCase().endsWith('.tf')).map(file => ({ file, blocks: scanTerraformBlocks(file.contents, file.fileName) }));
+	const declared = new Map<string, TerraformBlock>();
+	const locals = new Map<string, string>();
+	const order: string[] = [];
+	for (const { blocks } of scanned) {
+		for (const block of blocks) {
+			const address = blockAddress(block);
+			if (address && !declared.has(address)) {
+				declared.set(address, block);
+				order.push(address);
+			} else if (block.kind === 'locals') {
+				for (const [name, value] of readAttributes(block.body)) {
+					if (!locals.has(name)) {
+						locals.set(name, value);
+					}
+				}
+			}
+		}
+	}
+	const known = new Set(declared.keys());
+	const requested = [...new Set(addresses)];
+	const missing = requested.filter(address => !known.has(address));
+	const selected = new Set(requested.filter(address => known.has(address)));
+	const kept = new Set<string>();
+	const keptLocals = new Set<string>();
+	const keptVariables = new Set<string>();
+	const pending: string[] = [];
+	const useText = (text: string) => {
+		for (const address of referencedAddresses(text, known)) {
+			if (!kept.has(address)) {
+				kept.add(address);
+				pending.push(declared.get(address)!.body);
+			}
+		}
+		for (const name of namesIn(LOCAL_REFERENCE, text)) {
+			if (locals.has(name) && !keptLocals.has(name)) {
+				keptLocals.add(name);
+				pending.push(locals.get(name)!);
+			}
+		}
+		for (const name of namesIn(VARIABLE_REFERENCE, text)) {
+			keptVariables.add(name);
+		}
+	};
+	for (const address of selected) {
+		kept.add(address);
+		pending.push(declared.get(address)!.body);
+	}
+	while (pending.length) {
+		useText(pending.pop()!);
+	}
+	// An output comes along only when everything it reads is kept.
+	const keptOutputs = new Set<TerraformBlock>();
+	for (const { blocks } of scanned) {
+		for (const block of blocks.filter(candidate => candidate.kind === 'output')) {
+			const uses = referencedAddresses(block.body, known);
+			const usesLocals = namesIn(LOCAL_REFERENCE, block.body);
+			if (uses.length && uses.every(address => kept.has(address)) && usesLocals.every(name => keptLocals.has(name))) {
+				keptOutputs.add(block);
+				namesIn(VARIABLE_REFERENCE, block.body).forEach(name => keptVariables.add(name));
+			}
+		}
+	}
+	const prefixes = new Set([...kept].map(address => address.replace(/^data\./, '').split(/[._]/)[0]));
+	const keepsModule = [...kept].some(address => address.startsWith('module.'));
+	const providerKept = (block: TerraformBlock) => keepsModule || prefixes.has(block.labels[0] ?? '');
+	for (const { blocks } of scanned) {
+		for (const block of blocks.filter(candidate => candidate.kind === 'provider' && providerKept(candidate))) {
+			namesIn(VARIABLE_REFERENCE, block.body).forEach(name => keptVariables.add(name));
+		}
+	}
+	const files: SourceFile[] = [];
+	const writtenLocals = new Set<string>();
+	for (const { file, blocks } of scanned) {
+		const parts: string[] = [];
+		for (const block of blocks) {
+			const address = blockAddress(block);
+			let keep = false;
+			if (address) {
+				keep = kept.has(address) && declared.get(address) === block;
+			} else if (block.kind === 'variable') {
+				keep = keptVariables.has(block.labels[0] ?? '');
+			} else if (block.kind === 'output') {
+				keep = keptOutputs.has(block);
+			} else if (block.kind === 'provider') {
+				keep = providerKept(block);
+			} else if (block.kind === 'terraform') {
+				keep = kept.size > 0;
+			} else if (block.kind === 'locals') {
+				const entries = [...readAttributes(block.body)].filter(([name]) => keptLocals.has(name) && !writtenLocals.has(name));
+				if (entries.length) {
+					entries.forEach(([name]) => writtenLocals.add(name));
+					parts.push('locals {\n' + entries.map(([name, value]) => `\t${name} = ${value}`).join('\n') + '\n}');
+				}
+				continue;
+			} else if (SLICE_DROPPED.has(block.kind)) {
+				continue;
+			}
+			if (keep) {
+				parts.push(file.contents.slice(block.start, block.end));
+			}
+		}
+		if (parts.length) {
+			files.push({ fileName: file.fileName, contents: parts.join('\n\n') + '\n' });
+		}
+	}
+	const included = order.filter(address => kept.has(address));
+	return { files, included, addedForReferences: included.filter(address => !selected.has(address)), missing };
+}
+
+/** Resource, data source and module addresses the `terraform/` files of a package declare. */
+export function packageAddresses(files: readonly { readonly path: string; readonly contents: string }[]): Set<string> {
+	const out = new Set<string>();
+	for (const file of files.filter(candidate => candidate.path.startsWith('terraform/'))) {
+		for (const block of scanTerraformBlocks(file.contents, file.path)) {
+			const address = blockAddress(block);
+			if (address) {
+				out.add(address);
+			}
+		}
+	}
+	return out;
+}
+
+const LAYOUT_ITEM_ENDPOINT = /^item:(.{1,128})$/;
+
+/**
+ * A layout.json kept to what the template declares, so the service accepts it: resources the
+ * Terraform does not declare are dropped, and so are nesting, connectors, frame members and group
+ * members that point at them. Returns undefined when nothing is left to place.
+ */
+export function filterTemplateLayout(layout: Record<string, unknown> | undefined, declared: ReadonlySet<string>): Record<string, unknown> | undefined {
+	if (!layout || typeof layout.resources !== 'object' || layout.resources === null || Array.isArray(layout.resources)) {
+		return undefined;
+	}
+	const resources: Record<string, Record<string, unknown>> = {};
+	for (const [address, entry] of Object.entries(layout.resources as Record<string, unknown>)) {
+		if (declared.has(address) && typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
+			resources[address] = { ...entry as Record<string, unknown> };
+		}
+	}
+	for (const entry of Object.values(resources)) {
+		if (typeof entry.visualParent === 'string' && !resources[entry.visualParent]) {
+			delete entry.visualParent;
+		}
+	}
+	if (!Object.keys(resources).length) {
+		return undefined;
+	}
+	const records = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null && !Array.isArray(item)) : [];
+	const items: Record<string, unknown>[] = records(layout.items).map(item => ({ ...item, members: Array.isArray(item.members) ? item.members.filter(member => typeof member === 'string' && (!!resources[member] || LAYOUT_ITEM_ENDPOINT.test(member))) : item.members }));
+	const itemIds = new Set(items.map(item => String(item.id)));
+	const endpoint = (value: unknown) => typeof value === 'string' && (!!resources[value] || itemIds.has(LAYOUT_ITEM_ENDPOINT.exec(value)?.[1] ?? '\u0000'));
+	const connections = records(layout.connections).filter(connection => endpoint(connection.source) && endpoint(connection.target));
+	const groups = records(layout.groups)
+		.map(group => ({ ...group, members: Array.isArray(group.members) ? group.members.filter(endpoint) : [] }))
+		.filter(group => group.members.length > 0);
+	const out: Record<string, unknown> = { ...layout, resources };
+	for (const [key, list] of [['items', items], ['connections', connections], ['groups', groups]] as const) {
+		if (list.length) {
+			out[key] = list;
+		} else {
+			delete out[key];
+		}
+	}
+	return out;
+}

@@ -437,6 +437,8 @@ export type HostInboundMessage =
 	| { readonly type: 'openTemplates' }
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
+	| { readonly type: 'requestTemplateLayout'; readonly requestId: string; readonly addresses?: readonly string[] }
+	| { readonly type: 'applyTemplateLayout'; readonly architectureId: string; readonly templateName: string; readonly layout: unknown; readonly remaps: Readonly<Record<string, string>>; readonly placement: 'beside' | 'asIs' }
 	| { readonly type: 'focusModeChanged'; readonly active: boolean }
 	| { readonly type: 'requestSave' }
 	| { readonly type: 'architectureRenamed'; readonly ok: boolean; readonly name: string; readonly message?: string }
@@ -458,6 +460,8 @@ export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | '
 
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }
+	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
+	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }

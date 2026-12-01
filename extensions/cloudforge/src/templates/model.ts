@@ -91,6 +91,8 @@ export interface TemplateDetails {
 	readonly summary: TemplateSummary;
 	readonly archiveSha256: string;
 	readonly readme?: string;
+	/** CHANGELOG.md, newest version first (My Library templates). */
+	readonly changelog?: string;
 	readonly estimatedCost?: string;
 	readonly levelMetrics?: TemplateLevelMetrics;
 	readonly terraformFiles: readonly TemplateFile[];
@@ -320,6 +322,7 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 		summary,
 		archiveSha256: value.archiveSha256 as string,
 		...(str(value.readme, 200_000) ? { readme: value.readme } : {}),
+		...(str(value.changelog, 200_000) ? { changelog: value.changelog } : {}),
 		...(str(estimatedCost, 1600) ? { estimatedCost } : {}),
 		...(levelMetrics ? { levelMetrics } : {}),
 		terraformFiles,

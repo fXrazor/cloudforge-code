@@ -771,6 +771,24 @@ export type ExtensionToWebviewMessage =
 		readonly architecture: unknown;
 	}
 	| {
+		/** Asks the canvas for its layout.json, of every resource or only of these addresses. */
+		readonly type: 'requestTemplateLayout';
+		readonly requestId: string;
+		readonly addresses?: readonly string[];
+	}
+	| {
+		/**
+		 * A template's layout.json, laid over the resources it added once they are on the canvas.
+		 * `remaps` maps template addresses to the addresses adding gave them.
+		 */
+		readonly type: 'applyTemplateLayout';
+		readonly architectureId: string;
+		readonly templateName: string;
+		readonly layout: unknown;
+		readonly remaps: Readonly<Record<string, string>>;
+		readonly placement: 'beside' | 'asIs';
+	}
+	| {
 		/** Result of a Studio top-bar rename; on success a refreshed graph with the new name follows. */
 		readonly type: 'architectureRenamed';
 		readonly ok: boolean;
@@ -789,6 +807,8 @@ export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | '
 
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
+	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
+	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: Readonly<Record<string, unknown>> }
@@ -1217,6 +1237,15 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 }
 
 /** Validates messages coming from the untrusted Webview before acting on them in the extension host. */
+/** A template's layout.json may hold up to 2,000 resources; this bounds what the canvas can send. */
+const MAX_TEMPLATE_LAYOUT_BYTES = 4 * 1024 * 1024;
+const MAX_TEMPLATE_SELECTION = 2000;
+
+/** `type.name` or `module.name`, as Terraform addresses resources in a root module. */
+export function isTerraformAddressText(value: unknown): value is string {
+	return typeof value === 'string' && value.length <= 300 && /^(data\.)?(module\.)?[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*$/.test(value);
+}
+
 export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') {
 		return undefined;
@@ -1471,6 +1500,22 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return isOpaqueId(value.architectureId) ? { type: 'startAction', action: 'openArchitecture', architectureId: value.architectureId } : undefined;
 			}
 			return value.architectureId === undefined ? { type: 'startAction', action: value.action as CanvasStartAction } : undefined;
+		}
+		case 'templateLayout':
+			if (typeof value.requestId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(value.requestId)) {
+				return undefined;
+			}
+			if (value.layout === null) {
+				return { type: 'templateLayout', requestId: value.requestId, layout: null };
+			}
+			return isRecord(value.layout) && JSON.stringify(value.layout).length <= MAX_TEMPLATE_LAYOUT_BYTES
+				? { type: 'templateLayout', requestId: value.requestId, layout: value.layout }
+				: undefined;
+		case 'saveSelectionAsTemplate': {
+			const addresses = Array.isArray(value.addresses) ? value.addresses : [];
+			return addresses.length > 0 && addresses.length <= MAX_TEMPLATE_SELECTION && addresses.every(isTerraformAddressText)
+				? { type: 'saveSelectionAsTemplate', addresses: [...new Set(addresses as string[])] }
+				: undefined;
 		}
 		case 'runHostAction':
 			if (
