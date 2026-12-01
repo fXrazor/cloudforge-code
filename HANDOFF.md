@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Project Status: install-CLI link when a cloud CLI is missing — Claude, 1 December 2026
+
+Dale asked for a small product-stage slice. Branch **claude/handoff-small-part** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `8cc075e26a4`.
+
+- **What:** the Project Status tab already showed "Not linked · <CLI> not found" for a provider whose CLI is absent, but gave no way to get the CLI. It now shows an **Install <Provider> CLI** button on that provider's connection row, only when `cliFound` is false. The button opens the official install guide (`CLI_INSTALL_URLS`, already in `sidePanel/model.ts`) via `env.openExternal`.
+- **Files:** `src/sidePanel/model.ts` — new `installCli` variant on `StatusPageMessage` + `parseStatusPageMessage` (provider-scoped, strict like the other messages), and the install button in `buildStatusHtml`'s connection row. `src/sidePanel/sidePanel.ts` — handles `case 'installCli'` on the status webview by opening the URL. `test/sidePanel.test.ts` — new test asserts only the missing-CLI provider gets the button and that the message parses strictly.
+- **Checks run here:** extension `node --test test/*.test.ts` all pass (incl. the new install-CLI test); `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean; esbuild bundle exit 0.
+- **Not run:** installed Workbench click-through (the button uses the same `env.openExternal` path the Cloud Accounts page's Install CLI button already uses).
+- **Next:** Dale's Windows checklist; nothing else open in this slice.
+
 ## App-scoped deployment runs — documentation review, 1 December 2026
 
 The Stage 13 protocol and fixtures are reviewed and locked. The read-only Code path review is complete. **Today's scope was review and documentation only; no Code implementation, build, or test was run during this review.** `git diff --check` passed in this worktree; the Backend Stage 13 fixture checker passed. Code worktree: `Z:\CloudForge-Code.worktrees\app-scoped-deployment`, branch `agents/app-scoped-deployment-code`, reviewed base revision `57c4dd66367a5dcef8b7636215491e3a118ca264`. Backend implementation worktree: `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service`, branch `agents/app-scoped-deployment-service`, base `22925ec57e2e7aa970408b6894c26e3a35de312d`; the integration-owner worktree is `Z:\CloudForge-Backend.worktrees\they-ar-ein-z-cloudforge-code-and-z`.
