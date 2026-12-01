@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Merge: yellowtail integration into main — Claude, 1 December 2026
+
+Merged the last outstanding branch `claude/yellowtail-integration-main` (yellowtail icons + Studio/Technical-Graph/serviceAdapter + save-selection) into `main` on branch **claude/merge-all-into-main**. Clean merge, no conflicts. `main` (`99fa7162431`) now has one line with all Template Library work (save-selection, Versions, Remove from Downloaded, Open folder, Download, Trivy scan + setting), the provider/azuread consistency fixes, the yellowtail icons/UI, and the new anvil launcher/sidebar logos. Verified post-merge: extension `tsc` clean + 238/238, Studio `tsc` clean + 323/323. Not built (per Dale). macOS `code.icns` still to regenerate on a Mac.
+
 ## CloudForge anvil logos (purple launcher, white sidebar) — Claude, 1 December 2026
 
 Dale supplied new anvil logos and asked to implement them (purple = launcher, white = sidebar/blanked), easy to change later. Branch **claude/cloudforge-anvil-logos**, based on `origin/main` at `1022ec3297c`.
