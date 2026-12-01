@@ -295,13 +295,46 @@ export function nextVersion(version: string, bump: VersionBump): string {
 	return bump === 'major' ? `${major + 1}.0.0` : bump === 'minor' ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
 }
 
+/** SemVer-core sort key for a version string (pre-release/build suffixes ignored). */
+function versionKey(version: string): number[] {
+	return version.split(/[-+]/)[0].split('.').map(part => Number(part) || 0);
+}
+
+/** Compare two versions newest-first by SemVer core. */
+function compareVersionsDesc(a: string, b: string): number {
+	const x = versionKey(a), y = versionKey(b);
+	return (y[0] - x[0]) || (y[1] - x[1]) || (y[2] - x[2]);
+}
+
+/** Versions sorted newest first by SemVer core. */
+export function sortVersionsDesc(versions: readonly string[]): string[] {
+	return [...versions].sort(compareVersionsDesc);
+}
+
 /** Highest version in a list, by SemVer core. */
 export function highestVersion(versions: readonly string[]): string | undefined {
-	const key = (v: string) => v.split(/[-+]/)[0].split('.').map(part => Number(part) || 0);
-	return [...versions].sort((a, b) => {
-		const x = key(a), y = key(b);
-		return (y[0] - x[0]) || (y[1] - x[1]) || (y[2] - x[2]);
-	})[0];
+	return sortVersionsDesc(versions)[0];
+}
+
+/**
+ * Every version of each template id, newest first, for a Versions view. Templates that share an
+ * id (the My Library versions stored side by side) are grouped; the order of ids follows first
+ * appearance. Pure so the webview and tests can rely on it.
+ */
+export function templateVersionHistory<T extends { readonly id: string; readonly version: string }>(templates: readonly T[]): Map<string, T[]> {
+	const byId = new Map<string, T[]>();
+	for (const template of templates) {
+		const list = byId.get(template.id);
+		if (list) {
+			list.push(template);
+		} else {
+			byId.set(template.id, [template]);
+		}
+	}
+	for (const list of byId.values()) {
+		list.sort((a, b) => compareVersionsDesc(a.version, b.version));
+	}
+	return byId;
 }
 
 /** Lower-case kebab-case tags from free text, at most 32. */

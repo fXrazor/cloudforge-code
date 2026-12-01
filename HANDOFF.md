@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## My Library Versions: pure version-history helpers (data layer) — Claude, 1 December 2026
+
+Dale asked to continue with the next stage. The user-visible **Versions tab** on the Template Library details page is a browser-webview change (`resources/templates/library.js`), which is only verifiable in Chromium (not runnable in this session) and the Studio deps are not installed here. So this slice lands the verifiable data layer that tab needs, with tests. Branch **claude/template-version-history** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `9dc6396f5f2`.
+
+- **Added (`src/templates/authoring.ts`):** `sortVersionsDesc` (newest-first by SemVer core), `templateVersionHistory(templates)` (groups every version per template id, newest first, ids in first-appearance order — the My Library versions stored side by side), and a shared `versionKey`/`compareVersionsDesc`; `highestVersion` now reuses `sortVersionsDesc` (behaviour unchanged).
+- **Tests (`test/templateAuthoring.test.ts`):** sort order incl. a pre-release, empty list, and grouping/multiple versions per id.
+- **Checks run here:** extension `node --test test/*.test.ts` 221/221 pass; `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
+- **Remaining (next):** wire `templateVersionHistory` into the details page in `resources/templates/library.js` (a "Versions" list: version, "latest" tag, changelog line) and render-check in Chromium; the data is already in the page's template list.
+- **Note:** Studio (`extensions/cloudforge/studio`) `node_modules` is not installed in this checkout, so Studio `tsc`/full Studio tests were not run; the pure `templateLayout` test still passes.
+
 ## Template preview: recognise azuread_* as Azure — Claude, 1 December 2026
 
 Dale asked about the other cloud providers and the next stage. AWS and Google each use a single resource prefix (`aws_`, `google_`) and are consistent everywhere; the remaining gap was another Azure `azuread_` omission, this time in the template preview. Branch **claude/azuread-preview-providers** in fXrazor/cloudforge-code (desktop only; no Rust change), based on `origin/main` at `33e9ee4c1a4`.
