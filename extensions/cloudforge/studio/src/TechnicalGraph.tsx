@@ -29,6 +29,7 @@ import { bundleLabelText, bundleLayout } from './technicalGraphBundle.ts';
 import { createForceSimulation, forceSettings, hullPath, nodeRadii, orientForce, settleForce, tickForce, type ForceNode, type ForceSimulation, type NetworkOptions } from './technicalGraphForce.ts';
 import { shortestSnapshotPath, snapshotTroubleshootingFindings } from './technicalGraphPatterns.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
+import { nodeRelationshipEvidenceList, sanitizeEvidenceExpression, summarizeEdgeProvenance } from './graphProvenance.ts';
 
 type TracedDependencyPath = NonNullable<ReturnType<typeof shortestSnapshotPath>>;
 
@@ -194,6 +195,10 @@ export interface TechnicalGraphProps {
 	viewports?: RefObject<Partial<Record<DesignMode, Viewport>>>;
 	/** Receives a portable SVG of the graph as currently shown; the host decides where it goes. */
 	onExportImage?: (svg: string, format: 'svg' | 'png') => void;
+	/** Last saved host source revision, for honest provenance freshness cues (presentation-only). */
+	sourceRevision?: string;
+	/** True when Studio has unsaved canvas edits relative to the last saved host revision (presentation-only). */
+	draftModified?: boolean;
 }
 
 /** Refuse any action that could move or restructure the project. */
@@ -202,7 +207,7 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 	onEdit(action); return true;
 }
 
-export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage }: TechnicalGraphProps) {
+export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified }: TechnicalGraphProps) {
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
 	const [zoom, setZoom] = useState(1);
 	const [query, setQuery] = useState('');
@@ -506,28 +511,50 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		</div>}
 		{(selectedEdge || selectedNode) && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
 			focused={!!selectedNode && presentation.focus?.id === selectedNode.id} onFocus={id => onPresentation({ type: 'set', patch: { focus: presentation.focus?.id === id ? undefined : { id, depth: 2 } } })}
-			onOpenSource={selectedNode && hasSource[selectedNode.id] ? onOpenSource : undefined}
+			onOpenSource={onOpenSource} hasSource={hasSource}
+			sourceRevision={sourceRevision} draftModified={draftModified} includeMembership={presentation.showMembership}
 			moduleInspections={moduleInspections} onInspectModule={onInspectModule}
 			pathTargetId={pathTargetId} onPathTarget={setPathTargetId} tracedPath={tracedPath}
-			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); onSelect(''); }} />}
+			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onSelectEdge={setSelectedEdgeId} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); onSelect(''); }} />}
 		{presentation.overlay === 'plan' && <div className="tg-banner tg-banner-info" role="status">{!plan ? 'No plan yet. Run Plan from Issues to see create, update, replace and destroy actions.' : (plan.stale ? 'Plan is older than this draft; actions may have changed. ' : 'Latest plan. ') + (overlays.unmatchedPlan ? overlays.unmatchedPlan + ' planned change' + (overlays.unmatchedPlan === 1 ? '' : 's') + ' are in modules or resources not drawn here.' : '')}</div>}
 		{snapshot.cycles.length > 0 && <div className="tg-banner" role="status"><AlertTriangle size={14} /><span>{snapshot.cycles.length} configured reference cycle{snapshot.cycles.length === 1 ? '' : 's'} — Terraform cannot order {cycleNodeIds.length} resources.</span>{cycleNodeIds.length > 0 && <button type="button" className="tg-link" onClick={() => { const id = cycleNodeIds[cycleCursor % cycleNodeIds.length]; setCycleCursor(value => value + 1); jumpToGraphNode(id); }}>Inspect cycle</button>}</div>}
 	</main>;
 });
 
-function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onClose: () => void }) {
+function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, hasSource, sourceRevision, draftModified, includeMembership, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onSelectEdge, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; hasSource: Readonly<Record<string, boolean>>; sourceRevision?: string; draftModified?: boolean; includeMembership: boolean; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onSelectEdge: (edgeId: string) => void; onClose: () => void }) {
 	const [modulePath, setModulePath] = useState<readonly string[]>(() => node?.module ? [node.name] : []);
 	useEffect(() => { setModulePath(node?.module ? [node.name] : []); }, [node?.id, node?.name, node?.module]);
 	const label = (id: string) => snapshot.nodes.find(item => item.id === id)?.label ?? id;
 	if (edge) {
+		const summary = summarizeEdgeProvenance(edge, { sourceRevision, draftModified });
+		const canOpenConsumerSource = !!onOpenSource && !!hasSource[edge.target];
 		return <aside className="tg-why" aria-label="Why this relationship exists">
-			<header><span className={'tg-why-kind tg-cat-' + edge.category}>{categoryNames[edge.category]}</span><button className="tg-icon-button" aria-label="Close" onClick={onClose}>×</button></header>
-			<p className="tg-why-path"><button onClick={() => onSelect(edge.source)}>{label(edge.source)}</button><span>→</span><button onClick={() => onSelect(edge.target)}>{label(edge.target)}</button></p>
-			<p className="tg-why-facet">{edge.ordering ? 'Creates Terraform ordering: the prerequisite is created first.' : 'No ordering facet.'} {edge.confidence === 'configured' ? 'From configured fields in this draft.' : edge.confidence === 'source-graph' ? 'From the Terraform source graph.' : 'Edge kind not classified.'}</p>
-			{edge.evidence.map(item => <div key={item.field + (item.expression ?? '')} className="tg-why-evidence"><code>{item.field}</code>{item.expression && <code className="tg-why-expr">{item.expression}</code>}<p>{item.meaning}</p><small>{item.origin === 'service' ? 'Source graph' : item.origin === 'inherited' ? 'Inherited from configured parent' : 'Explicit binding'}{item.sourceKey ? ' · ' + item.sourceKey : ''}</small></div>)}
+			<header>
+				<div className="tg-why-edge-head">
+					<span className={'tg-why-kind tg-cat-' + edge.category}>{categoryNames[edge.category]}</span>
+					<span className={'tg-why-provenance tg-prov-' + summary.provenanceClass}>{summary.provenanceLabel}</span>
+				</div>
+				<button className="tg-icon-button" aria-label="Close" onClick={onClose}>×</button>
+			</header>
+			<p className="tg-why-path"><button type="button" onClick={() => onSelect(edge.source)}>{label(edge.source)}</button><span>→</span><button type="button" onClick={() => onSelect(edge.target)}>{label(edge.target)}</button></p>
+			<p className={'tg-why-freshness tg-fresh-' + summary.freshness}>{summary.freshnessNote}</p>
+			<p className="tg-why-facet">{edge.ordering ? 'Creates Terraform ordering: the prerequisite is created first.' : 'No ordering facet.'}</p>
+			<div className="tg-why-actions">
+				<button type="button" onClick={() => onEdit(edge.target)}><Pencil size={13} />Edit consumer</button>
+				{canOpenConsumerSource && <button type="button" onClick={() => onOpenSource!(edge.target)}><FileCode2 size={13} />Source</button>}
+			</div>
+			{summary.evidence.map((item, index) => <div key={item.field + ':' + item.origin + ':' + index} className="tg-why-evidence">
+				<code>{item.field}</code>
+				{item.expression && <code className={'tg-why-expr' + (item.redacted ? ' is-redacted' : '')}>{item.expression}</code>}
+				<p>{item.meaning}</p>
+				<small>{item.originLabel}{item.sourceKey ? ' · ' + item.sourceKey : ''}</small>
+			</div>)}
+			<p className="tg-why-boundary">{summary.boundaryNote}</p>
 		</aside>;
 	}
 	if (!node) { return null; }
+	const relationshipEvidence = nodeRelationshipEvidenceList(snapshot, node.id, { includeMembership });
+	const canOpenNodeSource = !!onOpenSource && !!hasSource[node.id];
 	const activeModulePath = node.module ? (modulePath.length > 0 ? modulePath : [node.name]) : [];
 	const activeModuleKey = activeModulePath.join('.');
 	const activeModuleState = activeModuleKey ? moduleInspections?.[activeModuleKey] : undefined;
@@ -562,7 +589,7 @@ function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus
 		<div className="tg-why-actions">
 			<button onClick={() => onFocus(node.id)} aria-pressed={focused}><Crosshair size={13} />{focused ? 'Show all' : 'Focus 2 hops'}</button>
 			<button onClick={() => onEdit(node.id)}><Pencil size={13} />Edit</button>
-			{onOpenSource && <button onClick={() => onOpenSource(node.id)}><FileCode2 size={13} />Source</button>}
+			{canOpenNodeSource && <button onClick={() => onOpenSource!(node.id)}><FileCode2 size={13} />Source</button>}
 		</div>
 		{snapshot.nodes.length > 1 && <details className="tg-why-pathfind" key={node.id}>
 			<summary>Trace path to…{tracedPath ? ` (${tracedPath.path.length} hop${tracedPath.path.length === 1 ? '' : 's'})` : ''}</summary>
@@ -578,22 +605,62 @@ function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus
 				{tracedPath && <>
 					<p className="tg-muted">{tracedPath.path.length} hop{tracedPath.path.length === 1 ? '' : 's'} · {tracedPath.direction === 'downstream' ? label(node.id) + ' → ' + label(pathTargetId) : label(pathTargetId) + ' → ' + label(node.id)}</p>
 					<ol className="tg-why-pathfind-hops" aria-label="Shortest dependency path">
-						{tracedPath.path.hops.map(hop => <li key={hop.edgeId}>
-							<div className="tg-why-pathfind-step">
-								<button type="button" className="tg-link" onClick={() => onSelect(hop.fromId)}>{label(hop.fromId)}</button>
-								<span>→</span>
-								<button type="button" className="tg-link" onClick={() => onSelect(hop.toId)}>{label(hop.toId)}</button>
-							</div>
-							<div className="tg-why-pathfind-meta">
-								<code>{hop.primaryField}</code>
-								<span className={'tg-why-kind tg-cat-' + hop.category}>{categoryNames[hop.category]}</span>
-								{hop.expression && <code className="tg-why-expr">{hop.expression}</code>}
-							</div>
-						</li>)}
+						{tracedPath.path.hops.map(hop => {
+							const sanitized = sanitizeEvidenceExpression(hop.primaryField, hop.expression);
+							return <li key={hop.edgeId}>
+								<div className="tg-why-pathfind-step">
+									<button type="button" className="tg-link" onClick={() => onSelect(hop.fromId)}>{label(hop.fromId)}</button>
+									<span>→</span>
+									<button type="button" className="tg-link" onClick={() => onSelect(hop.toId)}>{label(hop.toId)}</button>
+								</div>
+								<div className="tg-why-pathfind-meta">
+									<code>{hop.primaryField}</code>
+									<span className={'tg-why-kind tg-cat-' + hop.category}>{categoryNames[hop.category]}</span>
+									{sanitized.text && <code className={'tg-why-expr' + (sanitized.redacted ? ' is-redacted' : '')}>{sanitized.text}</code>}
+								</div>
+							</li>;
+						})}
 					</ol>
 				</>}
 			</div>
 		</details>}
+		<details className="tg-why-edges" key={'edges-' + node.id}>
+			<summary>Relationship evidence ({relationshipEvidence.total})</summary>
+			<div className="tg-why-edges-body">
+				{relationshipEvidence.total === 0 ? (
+					<p className="tg-muted">No evidenced relationships in this view{!includeMembership ? ' (enable Membership in View options to include resource-group scope links)' : ''}.</p>
+				) : <>
+					{relationshipEvidence.uses.length > 0 && <div className="tg-why-edge-group">
+						<strong>Uses ({relationshipEvidence.uses.length})</strong>
+						<ul>
+							{relationshipEvidence.uses.map(item => <li key={item.edgeId}>
+								<button type="button" className="tg-why-edge-btn" onClick={() => onSelectEdge(item.edgeId)}>
+									<span className="tg-why-edge-peer">{item.peerLabel}</span>
+									<span className="tg-why-edge-meta">
+										<code>{item.primaryField}</code>
+										<span className={'tg-why-provenance tg-prov-' + item.provenanceClass}>{item.provenanceLabel}</span>
+									</span>
+								</button>
+							</li>)}
+						</ul>
+					</div>}
+					{relationshipEvidence.usedBy.length > 0 && <div className="tg-why-edge-group">
+						<strong>Used by ({relationshipEvidence.usedBy.length})</strong>
+						<ul>
+							{relationshipEvidence.usedBy.map(item => <li key={item.edgeId}>
+								<button type="button" className="tg-why-edge-btn" onClick={() => onSelectEdge(item.edgeId)}>
+									<span className="tg-why-edge-peer">{item.peerLabel}</span>
+									<span className="tg-why-edge-meta">
+										<code>{item.primaryField}</code>
+										<span className={'tg-why-provenance tg-prov-' + item.provenanceClass}>{item.provenanceLabel}</span>
+									</span>
+								</button>
+							</li>)}
+						</ul>
+					</div>}
+				</>}
+			</div>
+		</details>
 		{node.module && onInspectModule && <div className="tg-why-module" aria-label="Module inspection">
 			<div className="tg-why-pattern-head">
 				<strong>Module drill-down</strong>

@@ -34,7 +34,8 @@ Because the current workstream is **Desktop (Code OSS) only**, work begins with 
 | `live-buffer-projection` | M3 Studio (`T07`–`T08`) | Studio freshness/provenance status UI & stale last-valid projection retention | `live-buffer-capture`, `ephemeral-buffer-snapshot` | Deferred |
 | `dual-authoring-reconciliation` | **M4 Studio (`T10` same-field conflicts)** | Same-field conflict detection during rebase, Studio value preservation, secret-safe conflict review dialog, and undoable resolution | Gate A | **Implemented (Desktop V1)** ([SPEC-same-field-conflict-resolution.md](../../../spec/SPEC-same-field-conflict-resolution.md)) |
 | `structured-expression-builder` | **M4 Studio (`T11` expression control)** | Bounded structured builder for `varRef`, `resourceAttrRef`, and `stringTemplate` inside `ResourceWorkspace` / `ConfiguredValue`, preserving unknown HCL verbatim | `dual-authoring-reconciliation` | **Implemented (Desktop V1)** ([SPEC-structured-expression-builder.md](../../../spec/SPEC-structured-expression-builder.md)) |
-| `model-guidance-surfaces` | M6 (`T17`–`T22`) | Source-backed guidance, relationship provenance, metadata-only variable/output/change-review surfaces | `live-buffer-projection`, `dual-authoring-reconciliation` | Deferred |
+| `graph-relationship-provenance` | **M6 Studio (`T18` graph provenance)** | Explicit edge provenance classes, revision/freshness qualification, sensitive expression redaction, narrow boundary notes, and keyboard-accessible node relationship evidence list in `TechnicalGraph` | `dual-authoring-reconciliation` | **Implemented (Desktop V1)** ([SPEC-graph-relationship-provenance.md](../../../spec/SPEC-graph-relationship-provenance.md)) |
+| `model-guidance-surfaces` | M6 (`T17`, `T19`–`T22`) | Source-backed guidance, metadata-only variable/output/change-review surfaces | `live-buffer-projection`, `dual-authoring-reconciliation` | Deferred |
 
 ## Gate Boundary Reminder
 

@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Terraform/OpenTofu Workspace M6 Studio: Technical Graph Relationship Provenance & Accessible Evidence List (T18) — 2 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `0521c8893a0` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-graph-relationship-provenance.md](spec/SPEC-graph-relationship-provenance.md), implementation plan [graph-provenance-plan.md](tasks/graph-provenance-plan.md), and completed checklist [graph-provenance-todo.md](tasks/graph-provenance-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Pure provenance & node evidence model (`studio/src/graphProvenance.ts`, `studio/src/graphProvenance.test.ts`):** Classifies every `GraphEdge` into `model-authored` (`Configured in Studio draft`), `source-backed` (`Source-backed Terraform`), `mixed` (`Studio + source`), or `unclassified` (`Unclassified source link`, never upgraded without evidence); qualifies freshness (`current`, `draft-modified`, `preview`) with short `sourceRevision`; redacts expressions on sensitive field names reusing `isSensitiveConflictField` (`[Redacted sensitive expression]`); separates explicit `depends_on` ordering boundary copy from value-reference copy; and derives deterministic sorted `uses` / `usedBy` node relationship evidence lists honoring `includeMembership`.
+  - **Technical Graph UI & presentation wiring (`studio/src/TechnicalGraph.tsx`, `studio/src/technical-graph.css`, `studio/src/App.tsx`, `studio/package.json`):** Passed presentation-only `sourceRevision={hostSnapshot?.sourceRevision}` and `draftModified={canvasDirty}` into `TechnicalGraph`. Upgraded `WhyPanel` edge view with text provenance badges, revision/freshness notice, redacted evidence items, explicit narrow boundary statement, and **Edit consumer** / **Source** actions; redacted sensitive expressions in `Trace path to…` hops; and added a collapsed-by-default keyboard-accessible **Relationship evidence (N)** list on selected nodes to jump directly to any edge's provenance card.
+- **Checks run here (fresh after final edits):**
+  - Full Studio test suite (41 files): **343/343 passed, 0 failed** (including **5/5** new TDD tests in `src/graphProvenance.test.ts`, **34/34** in `src/technicalGraph.test.ts`, and **6/6** in `src/technicalGraphContract.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`): clean (exit 0).
+  - Studio production webview build (`corepack pnpm --dir extensions/cloudforge/studio build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through (switching to Technical Graph on a Terraform-backed project, inspecting edges before and after an unsaved draft edit, traversing **Relationship evidence** via keyboard, and verifying **Edit consumer** / **Source** navigation).
+- **Next:** Merge `fXrazor/improve-spec-driven-cloudforge` (M5, M3 Desktop, M4 `T10`, M4 `T11`, M6 `T18`) into `main`, then open Backend Gate B (`ephemeral-buffer-snapshot`) in a separate `CloudForge-Backend` worktree when ready for live unsaved-buffer RPC projection.
+
 ## Terraform/OpenTofu Workspace M4 Studio: Structured Expression Control (T11) — 2 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `ac338155f76` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
