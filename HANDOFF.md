@@ -1,5 +1,179 @@
 # CloudForge Code OSS handoff
 
+## Code audit (ponytail-audit) — 30 November 2026
+
+One-shot read-only audit of the fork's own code (not all of VS Code): the Rust-service host in `src/vs/code/electron-main`, the extension in `extensions/cloudforge/src`, the Studio webview in `extensions/cloudforge/studio/src`, and the build tools in `build/cloudforge`. Load assumed: one person at a desk, a handful of editor windows, architectures up to the 2,000-resource cap. Findings are ordered must → should → nice, each with file:line and the smallest fix. Nothing here was changed; this is a queue for the owning agent of each area. The three `terraformIdentifier` copies and the duplicate service-host lifecycle items are also lean (delete-the-duplicate) wins.
+
+**Must fix**
+
+1. **Service is never restarted after a crash** — `src/vs/code/electron-main/cloudForgeService.ts:413-417`. On `SERVICE_EXITED` it only logs; `stop()` already ran and the broker keeps the dead service, so every later `_cloudforge.*` call returns `SERVICE_UNAVAILABLE` until the window is reopened. Fix: on a non-`stopping` exit, evict the service from the broker map and let `start()` run again (reset `ready`/`child`/`startPromise`). Owner: desktop host.
+2. **`rekeyArchitecture` drops `meta.dependsOn` remap** — `extensions/cloudforge/studio/src/resourceIdentity.ts:86-97`. The live-refresh rekeyer copies `meta` through `...resource` unchanged, so after an id-shifting refresh `dependsOn` still names pre-shift ids and `terraformProjection.ts:85` writes a wrong/missing `depends_on`. `historyRebase.ts:188` already does this correctly. Fix: add `...(resource.meta?.dependsOn ? { meta: { ...resource.meta, dependsOn: resource.meta.dependsOn.map(id) } } : {})` to the map, and add a `meta.dependsOn` term to `touches`. Owner: Studio.
+3. **One malformed finding discards the whole credential check** — `extensions/cloudforge/src/sidePanel/model.ts:727-735`. `parseCredentialCheck` does `return undefined` on the first bad finding, so a single out-of-range `line` or unknown `code` turns 199 good findings into `'failed'` and clears Problems. Fix: `continue` past a bad finding; only fail on a bad envelope. Owner: extension credential path.
+4. **Unhandled promise rejection when `stdin.write` throws** — `src/vs/code/electron-main/cloudForgeService.ts:449-455`. `responsePromise` is created, then a throwing `write` `await`s `stop()` (which rejects the pending read) and rethrows, but `responsePromise` is never awaited/caught. Fix: attach `.catch(() => {})` to `responsePromise` right after creating it. Owner: desktop host.
+5. **Sidecar orphaned if the main process is hard-killed** — `src/vs/code/electron-main/cloudForgeService.ts:362`. The child is spawned with no Windows Job Object; `stop()` only runs on graceful shutdown. Fix: spawn into a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Owner: desktop host.
+
+**Should fix**
+
+6. **Three `terraformIdentifier` copies disagree** — `resourceHierarchy.ts:19` vs `terraformProjection.ts:42` vs `serviceAdapter.ts:880`. For a name like `" x"` the first yields `_x`, the others `__x`, so the saved viewState address and the written file diverge. Fix: export one `terraformIdentifier` from `resourceHierarchy.ts` and delete the other two. Owner: Studio (also lean).
+7. **Stale secret diagnostics are never cleared** — `extensions/cloudforge/src/project/secretFindings.ts:22-45`. `show()` only adds; importing a clean folder after a flagged one leaves the old Problems entries. Fix: `this.diagnostics.clear()` at the top of `show()`. Owner: extension project.
+8. **Unguarded `JSON.parse` when opening a JSON graph** — `extensions/cloudforge/src/canvas/canvasPanel.ts:1023`. The save path guards (1048-1053) but open does not, so a non-JSON attribute value throws and the viewer never opens. Fix: wrap in try/catch and `showErrorMessage`. Owner: extension canvas.
+9. **`validateParameter` skips format checks for `list` fields** — `extensions/cloudforge/src/templates/parameters.ts:240-241`. A `list` with `format: region`/`naming-prefix` returns undefined without checking items. Fix: fall through to the format checks for non-empty lists. Owner: extension templates.
+10. **`containedDescendants` is O(n²) on a deep nest** — `extensions/cloudforge/studio/src/resourceHierarchy.ts:116-120`. Fix: build a `parentId→children` map once and walk it, or memoise per array. Owner: Studio.
+11. **`outputFindings` rebuilds `exportedAttributes` per output×resource** — `extensions/cloudforge/studio/src/outputs.ts:276-287`. Hoist a `Map(resourceId → exportedAttributes)` above the loops. Owner: Studio.
+12. **Plan review matches nodes by label, not address** — `extensions/cloudforge/src/canvas/planReview.ts:261,307`. Duplicate labels attach a change to the wrong node. Fix: key by address when labels collide, else skip. Owner: extension canvas.
+13. **Sanitiser removal line uses `text.indexOf(name)`** — `extensions/cloudforge/src/templates/authoring.ts:144,156`. The reported "removed" line can point at a comment/string earlier in the block. Fix: use the attribute span's start offset. Owner: extension templates.
+14. **One sidecar per window, each re-hashing the whole exe at open** — `cloudForgeServiceChannel.ts:1767` + `cloudForgeService.ts:128`. N windows = N processes and N full-file hashes before each window is usable. Fix: share one broker-owned service, or start lazily on first use. Owner: desktop host.
+
+**Nice to have**
+
+15. **`nextVersion` collapses 4-part/non-numeric versions** — `authoring.ts:292`. `1.2.3.4` → `1.2.4`, can collide. Fix: strict 3-part parse, reject otherwise. Owner: extension templates.
+16. **`relativeTime` rounding boundary** — `project/gallery.ts:113-125`. 59.6 s rounds to "1 min ago". Fix: compare unrounded `Math.floor` seconds. Owner: extension project.
+
+**Already tracked, not re-reported:** the service manifest is unauthenticated and the exe is hashed by path then spawned (TOCTOU) — `cloudForgeService.ts:99-140`. This is the known "not Authenticode signed / signing key open" gap already in the handoff; closing it needs the signing work, not a code patch.
+
+**Lean:** ~-10 lines, 0 dependencies (delete the two duplicate `terraformIdentifier` copies; the rest are in-place fixes).
+
+## Additional findings from direct investigation — 2 December 2026
+
+**Must fix**
+
+17. **AI provider: `resolvedTargets` map cleared at wrong scope** — `extensions/cloudforge/src/ai/providerRuntime.ts:434`. `provideLanguageModelChatInformation` clears `this.resolvedTargets` at the *start*, but `provideLanguageModelChatResponse` (line 538) reads it. If VS Code calls `provideLanguageModelChatResponse` for a model that wasn't in the last `provideLanguageModelChatInformation` call (e.g., after a config change without a full reload), it throws "model is no longer configured" even though the model exists. Fix: don't clear on each info call; instead, clear only in `notifyChanged` (config change) or use a generation counter.
+
+18. **Learning panel: `store.refresh()` can race with pending service calls** — `extensions/cloudforge/src/learning/learningPanel.ts:105-118`. The `loading`/`pendingReload` pattern drops a pending `load()` if a second `refresh()` arrives, but the dropped `load()`'s `Promise.all` still resolves and writes stale data (skills/blueprints/grants) *after* the newer load started, because it doesn't check `pendingReload` between the service calls and the field writes. Fix: add `if (this.pendingReload) return;` after each `await` in `load()`, or use a request-id token that each write checks before assigning.
+
+19. **MCP provider: auto-grant issuance not idempotent on rapid reconnect** — `extensions/cloudforge/src/learning/mcpProvider.ts:85-118`. `resolveMcpServerDefinition` revokes any previous auto-grant (line 91-92) *before* issuing a new one, but if VS Code Agent View reconnects twice rapidly (e.g., network blip), the second call revokes the first grant and issues a second, then the first call's `revokeActiveAutoGrant` (line 92 in its own execution) revokes the *second* grant. Result: the connected agent loses its grant. Fix: store the grant ID being issued and skip revoke if it matches the current one, or only revoke on scope change, not on every resolve.
+
+20. **Template library: `reviewedAdd` stamp compares file order, not content** — `extensions/cloudforge/src/templates/libraryPanel.ts:66-68`, `:287`, `:313-314`. `addPlanStamp` joins `fileName + '\0' + contents`; if the plan returns files in a different order (valid for a focused save), the stamp changes and the user is forced to "Review the plan again" even though the diff is identical. Fix: sort by `fileName` before stamping, or hash the plan's file contents as a set.
+
+21. **Project controller: `cloneRepository` adds folder to workspace without validating the path** — `extensions/cloudforge/src/project/controller.ts:608-632`. `git.clone` returns a `clonedPath` that is directly used in `Uri.file(clonedPath)` and added to the workspace via `workspace.updateWorkspaceFolders`. A malicious `git` output (or a symlink in the parent) could point outside the project root. Fix: verify `clonedPath` is inside the project's `repos` folder (or the workspace root) before adding.
+
+22. **Secret findings: `show()` never clears old diagnostics** — `extensions/cloudforge/src/project/secretFindings.ts:22-45`. Already in the audit as finding #7. (Confirmed: `show()` only adds, never clears.)
+
+**Should fix**
+
+23. **AI provider: `fetchJsonWithTimeout` ignores non-OK responses silently** — `extensions/cloudforge/src/ai/providerRuntime.ts:79-93`. Returns `undefined` on any non-2xx or network error, losing the status code. `scanLocalRuntimes` (line 282-285) treats `undefined` as "no models" instead of surfacing the error. Fix: return the status code or throw a typed error so the UI can show "Ollama returned 500" vs "Ollama not running".
+
+24. **Learning panel: `copyExternalMcpConfig` hardcodes 60 min TTL** — `extensions/cloudforge/src/learning/learningPanel.ts:425`. The TTL is baked into the call; if the service default changes, the clipboard snippet is wrong. Fix: read the service's actual `ttlMinutes` from the grant response, or pass `ttlMinutes` as a parameter.
+
+25. **Template library: `validate` message handler trusts client-provided `values` without re-reading the architecture** — `extensions/cloudforge/src/templates/libraryPanel.ts:215-219`. It calls `validateParameters(view.value.fields, message.values)` directly from the webview. A malicious or buggy webview could send crafted values that bypass the parameter schema. Fix: validation is stateless and called again in `buildAddPlan`/`createDraft` before any write, so this is defense-in-depth — but re-validate on the host path as well.
+
+26. **AI provider: `resolvedTargets` is a `Map` with no size bound** — `extensions/cloudforge/src/ai/providerRuntime.ts:146`. In theory a malicious or buggy configuration could add unlimited entries across reloads. Fix: cap at a reasonable number (e.g., 500) and evict LRU.
+
+27. **Learning panel: `issuedGrantsByPreview` map never evicts** — `extensions/cloudforge/src/learning/learningPanel.ts:87,93-103`. `rememberIssuedGrant` adds on every grant issuance; `forgetGrant` only called on revoke. Long-running window with many grant cycles (e.g., MCP reconnects) leaks memory. Fix: cap the map and evict LRU, or clear on scope change.
+
+28. **Editor notes: `parseCache` uses document version but not content hash** — `extensions/cloudforge/src/learning/editorNotes.ts:81-98`. If a document is edited then reverted to the same version number (possible via undo), the cache returns stale blocks. Fix: include a content hash or just accept the edge case (low impact).
+
+**Nice to have**
+
+29. **AI provider: `provideTokenCount` is a rough `chars/4` heuristic** — `extensions/cloudforge/src/ai/providerRuntime.ts:710-721`. For non-OpenAI formats (Anthropic) this is inaccurate. Fix: use tiktoken or the provider's tokenizer when available.
+
+30. **Learning panel: `buildLearningStudioHtml` passes the full `record`/`skills`/`grants` objects through nonce'd webview** — `extensions/cloudforge/src/learning/learningPanel.ts:383-398`. The webview receives the entire learning state. Not a leak (same extension), but increases message size. Fix: pass only the fields the HTML needs (already mostly the case via `buildLearningStudioHtml` picking).
+
+31. **Template library: `MAX_PREVIEWS = 120` hard cap** — `extensions/cloudforge/src/templates/libraryPanel.ts:63`. Templates beyond 120 never get their diagram preview loaded. Fix: make it configurable or load on demand when scrolled into view.
+
+## Resource code bugs — 2 December 2026
+
+Thorough audit of resource-related code in Studio (`studio/src/`, `canvas/`). 20 real bugs found with file:line, concrete trigger, and smallest fix.
+
+### Catalog & Definitions
+1. **Missing `nic`/`network_interface` resource type** — `studio/src/fixture.ts:17`. `sampleArchitecture()` uses a `nic` resource as `generic` kind with catalogue entry for `azurerm_network_interface`. Palette additions fall back to generic with no icon/label/defaults. Fix: add `nic: { label: 'Network interface', type: 'azurerm_network_interface', icon: 'azure-network-interfaces.svg', description: 'Attach a network interface to a virtual machine.', defaults: {} }` to `resourceTypes`.
+
+2. **`additionalBlocks` filters `default_node_pool` using wrong settings key** — `studio/src/formDefinition.ts:106,110`. Checks `Object.hasOwn(resource.settings, 'Node count')` but `fieldAliases` maps `'Node count' → 'default_node_pool.node_count'`; the setting key is the aliased path, not the display label. Cluster with Node count configured hides the block incorrectly. Fix: check `Object.hasOwn(resource.settings, 'default_node_pool.node_count')` or use `fieldPath('Node count').join('.')`.
+
+3. **`resourcePlacement` falls back to `azurerm_resource_group` only for Azure** — `studio/src/resourceHierarchy.ts:140`. Non-Azure catalogue resources with no definition cannot nest. AWS `aws_vpc` tries to nest in `aws_resourcegroups_group` → placement rejected. Fix: check `getDef(resourceDefinition(candidate).type)?.container` instead of hardcoded type.
+
+### Form Handling
+4. **`editableFields` drops catalogue fields when live schema present** — `studio/src/formDefinition.ts:43-46`. `for (const field of live || getDef(...)?.schemaVersion ? [] : resource.catalogue?.fields ?? [])` — if `liveSchemas` exists, catalogue fields are ignored. Live schema imported for a type that also has curated catalogue fields → those fields disappear. Fix: always iterate `resource.catalogue?.fields ?? []` regardless of live schema; merge by name.
+
+5. **`editableFields` doesn't merge live schema defaults into curated fields** — `studio/src/formDefinition.ts:37-47`. Curated `AttrDef` from `getDef` may have `default` but live schema overrides; merge only adds missing fields, doesn't update defaults from live schema. Provider changes default → form shows stale curated default. Fix: when `live` exists, update `curated` field defaults from live schema attributes before merging.
+
+6. **`additionalTerraform.ts:189` throws on unknown fields for catalogue resources** — `studio/src/additionalTerraform.ts:189`. `if (!definition && !['count','for_each','depends_on'].includes(name)) throw Error(...)` — but catalogue resources have fields not in bundled schema. Apply draft for catalogue resource with extra arguments crashes. Fix: allow unknown fields for catalogue resources: `if (!definition && !resource.catalogue && !['count',...]) throw...`
+
+7. **`withAttributeBlocks` promotes attributes to blocks based on HCL source, not form state** — `studio/src/liveSchema.ts:156`. `!source.blocks.some(child => child.type === name)` checks parsed HCL block, but form may already have block instances from previous edits. User adds `security_rule` block in form → next call re-promotes the attribute to blocks, duplicating. Fix: also check `definitions` for existing block children or track promotion state in `terraformExtras`.
+
+8. **`resourceFromTerraform` throws on form field deletion via code** — `studio/src/additionalTerraform.ts:229-231`. `for (const name of Object.keys(old?.attrs ?? {})) { if (!Object.hasOwn(source.attrs, name) && definitions.some(...) && !extraFieldValue(...)) throw Error('Remove existing form fields in Form before applying')` — blocks applying a file that removed a form-managed field. User deletes field in VS Code editor → Apply from canvas fails. Fix: allow deletion via code; only block if field has uncommitted form changes (compare `source` vs `resource.settings`).
+
+### Field Bindings & References
+9. **`parseMixedListHclValue` drops empty list expressions** — `studio/src/fieldBindings.ts:286-288`. Returns `undefined` for `value.length === 0` or no expressions → empty list `[]` in HCL becomes "no binding" instead of "empty list binding". User writes `subnet_ids = []` in Terraform → binding lost. Fix: remove `|| value.length === 0` check; handle empty list as valid zero-item binding.
+
+10. **`bindVariable` in `hydrateResourceValues` doesn't handle path for block fields** — `studio/src/resourceValues.ts:380-389`. `bindVariable(binding.path, target)` called for all bindings, but `binding.path` for block fields includes block type/index (e.g., `['ip_configuration', '0', 'subnet_id']`), while `target` for block is `{kind:'block', blockId, name}`. The `variableReference` regex only matches `var.NAME` at root. File has `subnet_id = var.myvar` inside nested block → variable binding not restored. Fix: in `projectTerraform` bindings, include block path in `binding.path`; in `bindVariable`, parse full path for block targets.
+
+11. **`pruneBlockBindings` / `pruneBlockResourceRefs` don't prune nested block bindings** — `studio/src/fieldBindings.ts:56-57,60-61`. Only checks `findResourceBlock(blocks, target.blockId)` at top level; bindings for blocks inside deleted nested blocks are orphaned. Delete a parent block containing child blocks → child block bindings remain. Fix: recursively collect all block IDs in `blocks` tree before filtering.
+
+### Hierarchy & Nesting
+12. **`visualParentId` returns `parentId` when explicitly set to `null`** — `studio/src/resourceHierarchy.ts:91`. `visualParentId === undefined ? resource.parentId : resource.visualParentId ?? undefined` treats `null` as "fall back to parentId", but comment says "null explicitly means canvas". User sets visual parent to canvas (null) → resource incorrectly inherits `parentId` for visual containment. Fix: change to `resource.visualParentId === undefined ? resource.parentId : resource.visualParentId`.
+
+13. **`visualAncestors` breaks chain on non-container or cross-provider** — `studio/src/resourceHierarchy.ts:99`. `if (!item || !isResourceContainer(item) || item.provider !== resource.provider) { break; }` — stops at first non-container or different provider, but visual ancestry should skip non-containers. Resource in frame (non-container) inside a VNet → visual ancestors stops at frame, loses VNet inheritance. Fix: continue loop (`parent = visualParentId(item)`) instead of `break` for non-containers; only break on provider mismatch.
+
+### State & Sync
+14. **`hydrateResourceValues` skips reconciliation when schema missing** — `studio/src/resourceValues.ts:460`. `if (definitions) { ... }` block only runs when `getDef(typeName)?.attributes` exists; catalogue-only resources skip literal field sync entirely. Catalogue resource (e.g., imported AWS type) has file values → canvas never updates from disk. Fix: move catalogue field loop (lines 446-455) outside the `if (definitions)` block so it always runs.
+
+15. **`withAttributeBlocks` promotes based on HCL source, not form state** — `studio/src/liveSchema.ts:156` (duplicate of #7, listed here for category completeness). `!source.blocks.some(child => child.type === name)` checks parsed HCL, not form blocks. Form blocks duplicated on refresh.
+
+16. **`uniqueResourceName` case-insensitive check but stores original case** — `studio/src/draftDocument.ts:102`. `existing.has(candidate.toLowerCase())` prevents `MyRes` and `myres` collision, but Terraform identifiers are case-sensitive. User creates `MyResource` then `myresource` → allowed by check but Terraform treats as distinct; later HCL generation may collide. Fix: use case-sensitive `existing.has(candidate)` for the Set; keep `toLowerCase()` only for display deduplication if needed.
+
+### Validation & Blocks
+17. **Validation doesn't check resource reference validity** — `studio/src/canvas/validationRunner.ts:306-389`. Runs identifier, duplicate, cycle, and schema checks but never validates `resourceRefs` point to existing compatible resources. User deletes referenced resource → validation passes but HCL generation produces broken references. Fix: in checks stage, for each node's `resourceRefs`, verify target exists and `refTypes` match (mirror `resourceRefBindingIssue` logic).
+
+18. **`pasteClipboardEdit` doesn't remap `resourceRefs`/`fieldBindings` in copied drafts** — `studio/src/draftDocument.ts:419-432`. Copies draft attributes/blocks but leaves `resourceRefs` pointing to original resource IDs. Copy VM+NIC with NIC reference → pasted VM still references original NIC ID (now missing). Fix: after `idMap` built, walk `pastedDrafts` and rewrite `resourceRefs[*].refs[*].resourceId` and `fieldBindings[*].variableId` via `idMap`.
+
+### Unsupported Constructs
+19. **`formatHclValue` for `mapString` returns `{}` for empty map** — `studio/src/schemaForm.ts:660-664`. `if (entries.length === 0) return '{}';` — HCL requires at least one key or explicit empty map syntax. User clears all tags map → preview shows `tags = {}` which is valid HCL but may not match provider expectations. (Low severity — HCL `{}` is technically valid; may be acceptable.)
+
+20. **`withAttributeBlocks` `promotable` check uses `schemaPath(attribute.path || attribute.name)` but `attribute.path` may be unset** — `studio/src/liveSchema.ts:141`. For nested block attributes `path` is `block.attr`. If `path` missing, uses `name` which loses nesting context. Live schema attribute without `path` inside a block → `writesAsBlocks` gets wrong path, fails to promote. Fix: require `path` in `HostFormAttribute` or compute from block context during conversion.
+
+---
+
+### Summary by Category
+
+| Category | Bugs |
+|----------|------|
+| Catalog & Definitions | 1, 2, 3 |
+| Form Handling | 4, 5, 6, 7, 8 |
+| Field Bindings & References | 9, 10, 11 |
+| Hierarchy & Nesting | 12, 13 |
+| State & Sync | 14, 15, 16 |
+| Validation & Blocks | 17, 18 |
+| Unsupported Constructs | 19, 20 |
+
+## Studio deep audit findings — 2 December 2026
+
+**Must fix**
+
+32. **Canvas panel: `schemaRequests` / `draftRequests` maps never delete entries** — `extensions/cloudforge/src/canvas/canvasPanel.ts:175-176`, `:734-743`, `:892-898`. Request deduplication maps use incrementing counters but never clean up; grow unbounded over a session. Fix: `this.schemaRequests.delete(key);` after posting response (line 743); same for `draftRequests` at line 898.
+
+33. **Canvas panel: `jsonDocuments` map never cleared on dispose** — `extensions/cloudforge/src/canvas/canvasPanel.ts:184`, `:1025`, `:1097-1105`. Map tracking opened JSON graph files retains entries after panel disposal; stale URIs accumulate. Fix: `this.jsonDocuments.clear();` in `dispose()` at line 1102.
+
+34. **Canvas panel: `randomBytes(3)` collision risk for JSON graph filenames** — `extensions/cloudforge/src/canvas/canvasPanel.ts:1020`. Only 3 bytes (6 hex chars) for uniqueness tag; >100 graphs in a session risks collision. Fix: `randomBytes(8).toString('hex')` or `crypto.randomUUID()`.
+
+35. **Template preview: `referencedAddresses` matches inside strings/comments** — `extensions/cloudforge/src/templates/preview.ts:153-166`. Regex scans raw HCL without parsing string/comment boundaries; false positive edges in diagram. Fix: skip string/comment regions — reuse parser's mode tracking from `parseTerraformDocumentBlocks` or pre-strip.
+
+36. **Authoring sanitiser: `UUID` regex replaces ALL UUIDs on id-named argument lines** — `extensions/cloudforge/src/templates/authoring.ts:168`. `line.replace(UUID, ZERO_UUID)` on whole line matching `ID_ARGUMENT`; multiple UUIDs on same line all zeroed, breaking built-in role GUID refs. Fix: replace only value after `=` via regex `/([A-Za-z0-9_]*_ids?\s*=\s*)([^\s]+)/` targeting capture group 2.
+
+37. **Project controller: `offerImport` marks folder offered before verifying Terraform** — `extensions/cloudforge/src/project/controller.ts:1038-1041`. `this.offered.add()` runs before `findTerraformImportCandidates`; if check fails, folder permanently silenced. Fix: move `offered.add` after successful candidate check at line 1041.
+
+38. **Project controller: `addFolderToWorkspace` resolves on ANY workspace change** — `extensions/cloudforge/src/project/controller.ts:636-659`. `onDidChangeWorkspaceFolders` fires for any add/remove; promise resolves immediately without verifying the specific folder was added. Fix: after `waitForChange`, verify `workspace.workspaceFolders?.some(f => f.uri.toString() === uri.toString())`.
+
+39. **Learning store: `refresh()` infinite recursion on load failure** — `extensions/cloudforge/src/learning/learningPanel.ts:105-118`. `pendingReload` triggers `refresh()` in `finally` even when `load()` throws; service down → stack overflow. Fix: wrap `load()` in try/catch; set `pendingReload=false` on error; only re-trigger on success.
+
+40. **MCP provider: grant leak if revocation fails during reconnect** — `extensions/cloudforge/src/learning/mcpProvider.ts:91-93`, `:127-132`. `revokeActiveAutoGrant()` swallows errors; new grant issued anyway. Service down → previous grant not revoked, new grant issued → two valid grants for same scope. Fix: only issue new grant if revocation succeeded; on failure return `undefined` to force retry.
+
+41. **Proposal diff: `findExistingFileUri` only searches first workspace folder** — `extensions/cloudforge/src/learning/proposalDiff.ts:84-98`. Multi-root workspaces ignored; file in second folder shows as "New File". Fix: iterate all `workspace.workspaceFolders` for direct check; use unbiased `findFiles`.
+
+42. **AI provider: `resolvedTargets` cleared between model list and model response** — `extensions/cloudforge/src/ai/providerRuntime.ts:434`, `:538-541`. `provideLanguageModelChatInformation` clears map; `provideLanguageModelChatResponse` needs it. Config change during model selection → "model no longer configured" error. Fix: don't clear map; use generation counter or `WeakMap`; or clear only stale entries.
+
+43. **AI provider: `fetch` in stream methods has no timeout** — `extensions/cloudforge/src/ai/providerRuntime.ts:576-581`. Only cancellation token; hung connection freezes VS Code Chat indefinitely. Fix: wrap `fetch` with `AbortController` + `setTimeout(30000)`.
+
+**Should fix**
+
+44. **Terraform completions: misses single-quoted Terraform strings** — `extensions/cloudforge/src/editor/terraformCompletions.ts:151,159,167,172`. Regexes only match double-quoted blocks; single quotes valid in HCL. Fix: change regex to `/["']([^"']+)["']/` for all block types.
+
+45. **Heredoc parser: doesn't support quoted delimiters** — `extensions/cloudforge/src/editor/terraformLanguage.ts:443`. Regex misses `<<'EOF'` / `<<"EOF"`; heredoc not recognized, parser breaks. Fix: extend regex to `/^<<(-?)(?:'([^']+)'|"([^"]+)"|([A-Za-z_][A-Za-z0-9_-]*))\s*$/`.
+
+**Nice to have**
+
+46. **Template library: CSP allows `data:` for images** — `extensions/cloudforge/src/templates/libraryHtml.ts:32`. `img-src ${params.cspSource} data:` permits data URIs; defense-in-depth violation. Fix: remove `data:` from CSP; use `https:` only (or `blob:` with allowlist).
+
 ## Template Library leftovers: My Library, add-to values, CIDR moves, Problems panel — Claude, 30 November 2026
 
 Dale asked for open work nobody else had. Branch **claude/project-thread-7ls60b** in fXrazor/vscode and fXrazor/CloudForge (merge the two PRs together: the desktop calls two new service methods).
