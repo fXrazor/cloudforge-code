@@ -124,9 +124,16 @@ import {
 	resolveMirrorExtractTarget,
 	type MirrorPackageKey
 } from './providerMirror/model';
-import { buildProvidersModel, isProviderAddress, LOCAL_PLATFORM, newestMatchingVersion, parseProviderVersions, shortProviderName, type ProvidersModel } from './providers/model';
+import { buildProvidersModel, isKnownRegistryHost, isProviderAddress, LOCAL_PLATFORM, newestMatchingVersion, OPENTOFU_REGISTRY_HOST, parseProviderVersions, registryDisplayName, shortProviderName, TERRAFORM_REGISTRY_HOST, type KnownRegistryHost, type ProvidersModel } from './providers/model';
 import { ProvidersViewProvider, registryPageUrl, type ProvidersNode } from './providers/providersView';
 import { ProviderLibraryPanel } from './providers/libraryPanel';
+import {
+	captureBufferSnapshot,
+	classifySourceBufferKind,
+	findDirtyTargetConflicts,
+	formatDirtyBufferSummary,
+	type CoherentBufferSnapshot,
+} from './canvas/bufferSnapshot';
 
 interface WorkspaceArchitecture {
 	readonly architectureId: string;
@@ -754,20 +761,112 @@ export function activate(context: ExtensionContext): void {
 		}
 	}
 
-	function updateStatusBar(graph: ArchitectureGraph | undefined): void {
-		terraformProvidersRef.current?.refresh();
-		if (!graph) {
-			statusBar.hide();
-			return;
+	let bufferCaptureGeneration = 0;
+	let latestBufferSnapshot: CoherentBufferSnapshot | undefined;
+	const saveAllPreviewTargets = new Map<string, readonly string[] | 'allHcl'>();
+
+	function resolveActiveArchitectureRoot(graph: ArchitectureGraph): string | undefined {
+		const folder = workspace.workspaceFolders?.[0]?.uri;
+		if (!folder) {
+			return undefined;
 		}
+		const project = projectControllerRef.current?.current;
+		if (project && project.workspaceId === graph.workspaceId) {
+			const architecture = project.architectures.find(item => item.architectureId === graph.architectureId);
+			if (!architecture || architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+				return undefined;
+			}
+			return Uri.joinPath(folder, 'architectures', architecture.displayName).fsPath;
+		}
+		return folder.fsPath;
+	}
+
+	function captureActiveBuffers(graph: ArchitectureGraph | undefined): CoherentBufferSnapshot | undefined {
+		if (!graph) {
+			latestBufferSnapshot = undefined;
+			return undefined;
+		}
+		const rootFsPath = resolveActiveArchitectureRoot(graph);
+		if (!rootFsPath) {
+			latestBufferSnapshot = undefined;
+			return undefined;
+		}
+		bufferCaptureGeneration += 1;
+		latestBufferSnapshot = captureBufferSnapshot(
+			{
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				diskSourceRevision: graph.sourceRevision,
+				rootFsPath,
+			},
+			workspace.textDocuments.map(doc => ({
+				scheme: doc.uri.scheme,
+				fsPath: doc.uri.fsPath,
+				version: doc.version,
+				dirty: doc.isDirty,
+				text: doc.getText(),
+			})),
+			bufferCaptureGeneration,
+		);
+		return latestBufferSnapshot;
+	}
+
+	function dirtyBufferSaveError(
+		workspaceId: string,
+		architectureId: string,
+		targetFiles?: readonly string[],
+		mode: 'targets' | 'allHcl' = 'targets',
+	): { readonly code: string; readonly message: string } | undefined {
+		const graph = provider.getGraph();
+		if (!graph || graph.workspaceId !== workspaceId || graph.architectureId !== architectureId) {
+			return undefined;
+		}
+		const snapshot = captureActiveBuffers(graph);
+		if (!snapshot) {
+			return undefined;
+		}
+		const conflicts = findDirtyTargetConflicts(snapshot, targetFiles, mode);
+		if (!conflicts.length) {
+			return undefined;
+		}
+		return {
+			code: 'DIRTY_EDITOR_BUFFER',
+			message: l10n.t('Save or discard unsaved editor changes in {0} before saving from Studio.', conflicts.join(', ')),
+		};
+	}
+
+	function rememberSaveAllTargets(token: string, targets: readonly string[] | 'allHcl'): void {
+		saveAllPreviewTargets.set(token, targets);
+		if (saveAllPreviewTargets.size > 16) {
+			const oldest = saveAllPreviewTargets.keys().next().value;
+			if (oldest !== undefined) {
+				saveAllPreviewTargets.delete(oldest);
+			}
+		}
+	}
+
+	function updateStatusBarContent(graph: ArchitectureGraph): void {
+		const snapshot = captureActiveBuffers(graph);
+		const dirtySummary = snapshot ? formatDirtyBufferSummary(snapshot) : undefined;
 		statusBar.text = `$(type-hierarchy) CloudForge: ${currentArchitectureName} · rev ${graph.sourceRevision.slice(0, 8)}`;
-		statusBar.tooltip = l10n.t(
+		const baseTooltip = l10n.t(
 			'{0} ({1} resources, {2} diagnostics) — Click to open Architecture Canvas',
 			currentArchitectureName,
 			graph.nodes.length,
 			graph.diagnostics.length
 		);
+		statusBar.tooltip = dirtySummary ? `${baseTooltip} · ${dirtySummary}` : baseTooltip;
 		statusBar.show();
+	}
+
+	function updateStatusBar(graph: ArchitectureGraph | undefined): void {
+		terraformProvidersRef.current?.refresh();
+		if (!graph) {
+			latestBufferSnapshot = undefined;
+			statusBar.hide();
+			return;
+		}
+		updateStatusBarContent(graph);
 	}
 
 	async function openNodeSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined> {
@@ -1419,6 +1518,10 @@ export function activate(context: ExtensionContext): void {
 		},
 		onCancelValidation: cancelServiceValidation,
 		async onPreviewDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, removeAddresses, renames, baseContents) {
+			const dirtyError = dirtyBufferSaveError(workspaceId, architectureId, [fileName]);
+			if (dirtyError) {
+				return { ok: false, error: dirtyError };
+			}
 			// Focused save first: the service folds the canvas draft into the file on disk and keeps
 			// comments and fields the canvas does not show. If the file on disk does not parse, fall
 			// back to the whole-file preview so the user can still save.
@@ -1443,6 +1546,10 @@ export function activate(context: ExtensionContext): void {
 			return { ok: true, preview };
 		},
 		async onApplyDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, previewToken) {
+			const dirtyError = dirtyBufferSaveError(workspaceId, architectureId, [fileName]);
+			if (dirtyError) {
+				return { ok: false, error: dirtyError };
+			}
 			// A focused preview holds the merged text in the service; only the token goes back.
 			const focused = focusedSaveToken !== undefined && focusedSaveToken === previewToken;
 			focusedSaveToken = undefined;
@@ -1479,6 +1586,11 @@ export function activate(context: ExtensionContext): void {
 			return { ok: true, applied };
 		},
 		async onPreviewSaveAll(workspaceId, architectureId, expectedSourceRevision, files) {
+			const targetFiles = files.map(file => file.fileName);
+			const dirtyError = dirtyBufferSaveError(workspaceId, architectureId, targetFiles);
+			if (dirtyError) {
+				return { ok: false, error: dirtyError };
+			}
 			const call = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('previewFocusedSaveBatch', {
 				...target, expectedSourceRevision,
 				files: files.map(file => ({
@@ -1494,9 +1606,16 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, error: draftSaveErrorMessage(result.error.code) };
 			}
 			const preview = parseSaveAllPreview(result.value);
+			if (preview) {
+				rememberSaveAllTargets(preview.previewToken, targetFiles);
+			}
 			return preview ? { ok: true, preview } : { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
 		},
 		async onPreviewBlockMoves(workspaceId, architectureId, expectedSourceRevision, moves) {
+			const dirtyError = dirtyBufferSaveError(workspaceId, architectureId, undefined, 'allHcl');
+			if (dirtyError) {
+				return { ok: false, error: dirtyError };
+			}
 			const result = await callService<unknown>('previewBlockMoves', {
 				workspaceId, architectureId, expectedSourceRevision,
 				moves: moves.map(({ address, toFile }) => ({ address, toFile })),
@@ -1512,9 +1631,20 @@ export function activate(context: ExtensionContext): void {
 				};
 			}
 			const preview = parseSaveAllPreview(result.value);
+			if (preview) {
+				rememberSaveAllTargets(preview.previewToken, 'allHcl');
+			}
 			return preview ? { ok: true, preview } : { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
 		},
 		async onApplySaveAll(workspaceId, architectureId, expectedSourceRevision, previewToken) {
+			const trackedTargets = saveAllPreviewTargets.get(previewToken);
+			const dirtyError = trackedTargets === 'allHcl'
+				? dirtyBufferSaveError(workspaceId, architectureId, undefined, 'allHcl')
+				: dirtyBufferSaveError(workspaceId, architectureId, trackedTargets ?? undefined, trackedTargets ? 'targets' : 'allHcl');
+			if (dirtyError) {
+				return { ok: false, error: dirtyError };
+			}
+			saveAllPreviewTargets.delete(previewToken);
 			// The merged text of every file stays in the service; only the token goes back.
 			const call = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('applyFocusedSaveBatch', { ...target, expectedSourceRevision, previewToken }));
 			const result = call.result;
@@ -1886,11 +2016,44 @@ export function activate(context: ExtensionContext): void {
 			});
 		}, 250);
 	};
-	context.subscriptions.push(workspace.onDidSaveTextDocument(doc => {
-		if (isTerraformUri(doc.uri)) {
-			scheduleTfRefresh();
+	let bufferStatusTimer: ReturnType<typeof setTimeout> | undefined;
+	const scheduleBufferStatusRefresh = () => {
+		if (bufferStatusTimer) {
+			clearTimeout(bufferStatusTimer);
 		}
-	}));
+		bufferStatusTimer = setTimeout(() => {
+			bufferStatusTimer = undefined;
+			const active = provider.getGraph();
+			if (active) {
+				updateStatusBarContent(active);
+			}
+		}, 150);
+	};
+	context.subscriptions.push(
+		workspace.onDidChangeTextDocument(event => {
+			if (event.document.uri.scheme === 'file' && classifySourceBufferKind(event.document.uri.path)) {
+				scheduleBufferStatusRefresh();
+			}
+		}),
+		workspace.onDidOpenTextDocument(doc => {
+			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				scheduleBufferStatusRefresh();
+			}
+		}),
+		workspace.onDidCloseTextDocument(doc => {
+			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				scheduleBufferStatusRefresh();
+			}
+		}),
+		workspace.onDidSaveTextDocument(doc => {
+			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
+				scheduleBufferStatusRefresh();
+			}
+			if (isTerraformUri(doc.uri)) {
+				scheduleTfRefresh();
+			}
+		}),
+	);
 	// Changes from outside the editor (git pull, another tool, a file deleted in Explorer) refresh
 	// the canvas too. Rust re-reads the architecture, so a change outside it is a cheap no-op.
 	const tfWatcher = workspace.createFileSystemWatcher('**/*.{tf,tf.json}');
@@ -1905,6 +2068,10 @@ export function activate(context: ExtensionContext): void {
 			if (tfSaveRefreshTimer) {
 				clearTimeout(tfSaveRefreshTimer);
 				tfSaveRefreshTimer = undefined;
+			}
+			if (bufferStatusTimer) {
+				clearTimeout(bufferStatusTimer);
+				bufferStatusTimer = undefined;
 			}
 		}
 	});
@@ -2689,10 +2856,16 @@ export function activate(context: ExtensionContext): void {
 			);
 		})();
 	};
-	const providersTree = window.createTreeView('cloudforge.providers', { treeDataProvider: providersView, showCollapseAll: true });
+	const providersTree = window.createTreeView('cloudforge.providers', { treeDataProvider: providersView.sectionProvider('project') });
+	const providersInstalledTree = window.createTreeView('cloudforge.providers.installed', { treeDataProvider: providersView.sectionProvider('installed'), showCollapseAll: true });
+	const providersTerraformTree = window.createTreeView('cloudforge.providers.terraformRegistry', { treeDataProvider: providersView.sectionProvider('terraformRegistry'), showCollapseAll: true });
+	const providersOpenTofuTree = window.createTreeView('cloudforge.providers.opentofuRegistry', { treeDataProvider: providersView.sectionProvider('opentofuRegistry'), showCollapseAll: true });
 	const providerLibrary = new ProviderLibraryPanel(context, providersView);
 	context.subscriptions.push(
 		providersTree,
+		providersInstalledTree,
+		providersTerraformTree,
+		providersOpenTofuTree,
 		providerLibrary,
 		commands.registerCommand('cloudforge.openProviderLibrary', () => providerLibrary.show()),
 		providersView.onDidChangeModel(model => {
@@ -2743,11 +2916,12 @@ export function activate(context: ExtensionContext): void {
 			await downloadProviderVersions([{ address, version }], platforms.map(item => item.label));
 		}),
 		commands.registerCommand('cloudforge.providers.changeVersion', (node?: ProvidersNode) => commands.executeCommand('cloudforge.providers.download', node?.type === 'project' && node.row.address ? { type: 'browseProvider', provider: { address: node.row.address, label: node.row.display, description: node.row.display } } : node)),
-		commands.registerCommand('cloudforge.providers.browseOther', async () => {
+		commands.registerCommand('cloudforge.providers.browseOther', async (defaultHost?: KnownRegistryHost) => {
+			const host: KnownRegistryHost = typeof defaultHost === 'string' && isKnownRegistryHost(defaultHost) ? defaultHost : TERRAFORM_REGISTRY_HOST;
 			const address = (await window.showInputBox({
-				title: l10n.t('Browse Another Provider'),
-				prompt: l10n.t('Full registry address, such as registry.terraform.io/mongodb/mongodbatlas'),
-				value: 'registry.terraform.io/',
+				title: l10n.t('Browse Another Provider ({0})', registryDisplayName(host)),
+				prompt: l10n.t('Full registry address, such as {0}/mongodb/mongodbatlas', host),
+				value: `${host}/`,
 				validateInput: text => isProviderAddress(text.trim()) ? undefined : l10n.t('Enter hostname/namespace/type.'),
 			}))?.trim().toLowerCase();
 			if (address) {
@@ -2755,6 +2929,7 @@ export function activate(context: ExtensionContext): void {
 			}
 			return address;
 		}),
+		commands.registerCommand('cloudforge.providers.browseOtherOpenTofu', () => commands.executeCommand('cloudforge.providers.browseOther', OPENTOFU_REGISTRY_HOST)),
 		commands.registerCommand('cloudforge.providers.refreshVersions', (node?: ProvidersNode) => {
 			providersView.refreshVersions(node?.type === 'browseProvider' ? node.provider.address : undefined);
 		}),
@@ -2783,9 +2958,19 @@ export function activate(context: ExtensionContext): void {
 			}
 		}),
 		commands.registerCommand('cloudforge.providers.openRegistry', async (node?: ProvidersNode) => {
-			const target = node?.type === 'project' || node?.type === 'version' ? node.row : node?.type === 'provider' ? node.row : undefined;
-			const version = target && Object.hasOwn(target, 'version') ? (target as { version?: string }).version : undefined;
-			const url = target?.address ? registryPageUrl(target.address, version) : undefined;
+			const address = node?.type === 'project' || node?.type === 'version' || node?.type === 'provider'
+				? node.row.address
+				: node?.type === 'browseProvider'
+					? node.provider.address
+					: node?.type === 'browseVersion'
+						? node.address
+						: undefined;
+			const version = node?.type === 'project' || node?.type === 'version'
+				? node.row.version
+				: node?.type === 'browseVersion'
+					? node.version
+					: undefined;
+			const url = address ? registryPageUrl(address, version) : undefined;
 			if (url) {
 				await env.openExternal(Uri.parse(url));
 			}
