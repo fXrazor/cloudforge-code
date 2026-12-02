@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Terraform/OpenTofu Workspace M4 Studio: Structured Expression Control (T11) — 2 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `ac338155f76` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-structured-expression-builder.md](spec/SPEC-structured-expression-builder.md), implementation plan [structured-expression-plan.md](tasks/structured-expression-plan.md), and completed checklist [structured-expression-todo.md](tasks/structured-expression-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Pure bounded expression AST, parser, validator & formatter (`studio/src/structuredExpression.ts`, `studio/src/structuredExpression.test.ts`):** Round-trips `varRef` (`var.<name>`), `resourceAttrRef` (`<type>.<name>.<attribute>`), and `stringTemplate` (`"..."` with literal text + `${var.<name>}` / `${<type>.<name>.<attribute>}` segments, escaping `\`, `"`, and literal `${` → `$${`). Any construct outside this subset (`cidrsubnet(...)`, `merge(...)`, `local.*`, `data.*`, `[0]` indexing, ternaries, `for` loops, invalid syntax, plain literals) returns `{ kind: 'unsupported', raw }` untouched.
+  - **Opt-in guided builder in `ConfiguredValue` (`studio/src/ConfiguredValue.tsx`, `studio/src/styles.css`, `studio/package.json`):** Added a collapsed-by-default **Edit expression** toggle for supported expressions inside `ResourceWorkspace` Parameters/Inspector, with keyboard-operable mode switching, segment add/edit/remove, deterministic local validation (`role="status"`), non-sensitive live preview via `expressionPreview`, **Apply expression** (one undoable Studio edit via `onChange`), and **Cancel**. Unsupported expressions display an explicit raw-only notice without altering HCL.
+- **Checks run here (fresh after final edits):**
+  - Full Studio test suite (40 files): **338/338 passed, 0 failed** (including **5/5** new TDD tests in `src/structuredExpression.test.ts` and **2/2** in `src/terraformExpression.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`): clean (exit 0).
+  - Studio production webview build (`corepack pnpm --dir extensions/cloudforge/studio build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through (opening `ResourceWorkspace` on a Terraform-configured field, composing a template, applying, undoing with Ctrl+Z, and verifying an unsupported expression stays raw-only).
+- **Next:** Review/open PR for `fXrazor/improve-spec-driven-cloudforge` (containing Desktop M5, M3 capture/dirty-save guard, M4 `T10` same-field conflict resolution, and M4 `T11` structured expression control), or continue with **M6 `T18` Technical Graph relationship provenance** / **Backend Gate B (`ephemeral-buffer-snapshot`)**.
+
 ## Terraform/OpenTofu Workspace M4 Studio: Same-Field Source Conflict Resolution — 2 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `4737eb3088e` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
