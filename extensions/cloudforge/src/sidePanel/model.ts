@@ -775,6 +775,11 @@ export function credentialProblems(check: CredentialCheck): Map<string, Credenti
 		});
 		out.set(finding.file, list);
 	}
+	// Order each file's problems by line (whole-file findings, line 0, first).
+	for (const [file, list] of out) {
+		list.sort((a, b) => a.line - b.line);
+		out.set(file, list);
+	}
 	return out;
 }
 

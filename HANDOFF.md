@@ -29,6 +29,15 @@
 - **Editor:** `studio/src/terraformProjection.ts`, `CodePanel.tsx`, `CodeEditor.tsx`, `ResourceWorkspace.tsx`, and `App.tsx` project the selected resource on demand, reuse existing diagnostics, warm Monaco during idle time, and let the selected HCL paint before Monaco starts. See the [acceptance criteria and PR review notes](docs/cloudforge/studio-template-containment-and-hcl.md).
 - **Evidence:** 325 Studio tests passed. The full desktop extension run passed 239 tests, and the Stage 2 fixture test passed on rerun with `CLOUDFORGE_REPO` pointing to the Backend checkout. Both TypeScript checks, the production preview build, and Studio webview staging passed. The synthetic catalogue audit covered the 30 built-ins at Backend `9bf399fca636034ac3c8f8a70bc1009ef6f538ed` and 30 online templates at `4327f901f7a986b7c0c4e58383adf012c898f16a`, resolving all 979 authored parent relationships with zero tested geometry violations. The browser fixture verified duplicate placement, reopen after opaque node IDs change, switching resources in the editor, and draft editing when Monaco fails.
 - **Next:** Stage the extension into a Windows Code OSS build, reopen an existing affected diagram, and use **Arrange diagram** if its saved presentation predates this fix. Repeat the template and editor checks with the live service before packaging.
+## Credential Problems: sort entries by line within each file — Claude, 2 December 2026
+
+Dale asked to continue. Branch **claude/merge-all-into-main**, based on `origin/main` at `ac49a9d9748`. Desktop only; no Rust change.
+
+- **What:** the credential check's Problems-panel entries are now ordered by line within each file (whole-file findings, line 0, first), so a file's issues read top-to-bottom in the editor.
+- **Files:** `src/sidePanel/model.ts` (`credentialProblems`), `test/cloudAccounts.test.ts` (new sort test).
+- **Checks run here:** extension `node --test` 240/240 (1 new), `tsc --noEmit` clean.
+- **Not run:** installed Workbench. Extension-level.
+- **Note:** the remaining handoff items (Save All repository path, canvas-layout-with-template, Studio polish) are medium and need the Studio canvas-host protocol / Studio deps; the small node-verifiable well is nearly dry.
 
 ## Trivy: sort findings worst-first in the add summary — Claude, 2 December 2026
 
