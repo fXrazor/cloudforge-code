@@ -328,7 +328,10 @@ export function providerLabel(provider: CloudProvider): string {
 /** One line that says which target a linked connection points at. */
 export function describeConnection(connection: CloudConnection): string {
 	if (!connection.linked || !connection.binding) {
-		return connection.cliFound ? 'Not linked' : `Not linked · ${connection.signIn} not found`;
+		const cli = connection.signIn || providerLabel(connection.provider);
+		return connection.cliFound
+			? `Not linked · ${cli} ready to link`
+			: `Not linked · ${cli} not found — install it to link`;
 	}
 	const b = connection.binding;
 	const label = b.label ? `${b.label} · ` : '';

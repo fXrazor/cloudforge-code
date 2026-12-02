@@ -50,7 +50,9 @@ test('cloud connections show masked targets and which providers an architecture 
 	});
 	assert.equal(rows?.length, 2);
 	assert.equal(describeConnection(rows![0]), 'Prod · subscription …eeee');
-	assert.equal(describeConnection(rows![1]), 'Not linked · AWS CLI not found');
+	assert.equal(describeConnection(rows![1]), 'Not linked · AWS CLI not found — install it to link');
+	// A present CLI that is not linked yet reads as ready to link.
+	assert.equal(describeConnection({ provider: 'aws', signIn: 'AWS CLI', cliFound: true, linked: false, keyStored: false, aliases: [] }), 'Not linked · AWS CLI ready to link');
 	assert.deepEqual(providersInUse(['aws_vpc', 'azurerm_subnet', null, 'random_id']), ['azure', 'aws']);
 });
 

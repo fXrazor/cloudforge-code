@@ -329,7 +329,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				iconUri: providerLogo(connection.provider),
 				tooltip: connection.linked
 					? l10n.t('{0} is linked to this project. Plans can run against it after a sign-in check.', providerLabel(connection.provider))
-					: l10n.t('This architecture uses {0}. Link an account so plans can run against it.', providerLabel(connection.provider)),
+					: l10n.t('This architecture uses {0}. Link an account so plans can run against it.', providerLabel(connection.provider)) + (connection.cliFound ? '' : `\n${l10n.t('Install the {0} CLI: {1}', providerLabel(connection.provider), CLI_INSTALL_URLS[connection.provider])}`),
 				command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [connection.provider] },
 			}));
 		}
@@ -439,6 +439,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				tooltip: [
 					l10n.t('Sign-in: {0}{1}', connection.signIn, connection.cliFound ? '' : l10n.t(' (not found in its standard install location)')),
 					connection.linked ? describeConnection(connection) : l10n.t('Not linked to this project'),
+					connection.cliFound ? '' : l10n.t('Install the {0} CLI: {1}', providerLabel(connection.provider), CLI_INSTALL_URLS[connection.provider]),
 					connection.keyStored ? l10n.t('A key is stored in Windows Credential Manager.') : '',
 					check ? `${describeSignInCheck(check)}${check.status === 'ok' ? '' : `\n${check.detail}`}` : connection.linked ? l10n.t('Use Check Cloud Sign-In to compare your CLI sign-in with this link.') : '',
 				].filter(Boolean).join('\n'),

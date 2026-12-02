@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Cloud connections: clearer wording + install hint in the tree — Claude, 2 December 2026
+
+Dale asked to take on another small improvement. Branch **claude/merge-all-into-main**, based on `origin/main` at `ca617c08bea`. Desktop only; no Rust change.
+
+- **What:** a provider that is not linked now reads clearly in the side panel / tree: a present CLI shows "Not linked · <CLI> ready to link", a missing one shows "Not linked · <CLI> not found — install it to link". The tree row tooltip gains the official install URL (`CLI_INSTALL_URLS`) when the CLI is missing, in both the Project Status connections and the Cloud Connections tree.
+- **Files:** `src/sidePanel/model.ts` (`describeConnection`), `src/sidePanel/sidePanel.ts` (both tooltips), `test/sidePanel.test.ts` (updated + new ready-case assertion).
+- **Checks run here:** extension `node --test test/*.test.ts` (238/238), `tsc --noEmit` clean.
+- **Not run:** installed Workbench click-through. Extension-level change (rebuild esbuild + copy to a build to see it without a full product build).
+- **Next:** pick the next small item (e.g. Save All repository path, or a Template Library polish).
+
 ## Merge: yellowtail integration into main — Claude, 1 December 2026
 
 Merged the last outstanding branch `claude/yellowtail-integration-main` (yellowtail icons + Studio/Technical-Graph/serviceAdapter + save-selection) into `main` on branch **claude/merge-all-into-main**. Clean merge, no conflicts. `main` (`99fa7162431`) now has one line with all Template Library work (save-selection, Versions, Remove from Downloaded, Open folder, Download, Trivy scan + setting), the provider/azuread consistency fixes, the yellowtail icons/UI, and the new anvil launcher/sidebar logos. Verified post-merge: extension `tsc` clean + 238/238, Studio `tsc` clean + 323/323. Not built (per Dale). macOS `code.icns` still to regenerate on a Mac.
