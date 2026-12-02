@@ -112,6 +112,26 @@ First slice of the [remove/delete + package-folder handoff](docs/cloudforge/temp
 - **Checks run here:** `node --check library.js`, extension `node --test test/*.test.ts` 221/221, `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean.
 - **Not run:** Chromium/installed-Workbench click-through (remove a downloaded template, confirm it disappears and can be re-downloaded).
 - **Next (slices 2–3 in the doc):** "Open templates folder" (easy-to-find PC path) and "Download…" a single package.
+## Template download/removal boundary — 2 December 2026
+
+The current Code mainline has distinct **Export package…** and **Download…** actions. It also exposes **Remove from Downloaded…**, but the Backend operation it calls only removes imported/local packages; online packages live in a separate store and the official source reports `removable: false`. The remote removal action therefore has no matching Backend capability and cannot remove an online cached package. The [template handoff](docs/cloudforge/template-remove-and-downloads-handoff.md) records the current boundary and remaining decisions; no cross-repository change was made.
+
+- **Rechecked revisions:** Code `origin/main` at `560ce80597ee5b865120d8dff3b790f85689d625`; Backend `origin/main` at `9bf399fca636034ac3c8f8a70bc1009ef6f538ed`.
+- **Other limits:** The service exposes neither a user-facing canonical package-folder path nor an individual uncached-template fetch. Download exports a package already present in the service cache.
+- **Historical checks:** The earlier extension test suite and webview syntax check passed for the prior working tree. This documentation refresh does not change template UI code; see the focused refresh test handoff below for its own validation.
+
+## Terraform/OpenTofu workspace research — documentation only
+
+The research and proposed specifications from the prior planning sessions are now preserved under [docs/cloudforge/terraform-workspace](docs/cloudforge/terraform-workspace/README.md), with an index, plan, task breakdown, specifications, and supporting audits. This is a durable planning handoff only: Gate A remains unresolved, implementation is not authorized by these documents, and no infrastructure operation was performed. The source audits cite historical Code and Backend revisions; recheck current repositories and handoffs before relying on source details or beginning implementation.
+
+## Explicit catalogue refresh retries an unavailable status read — 1 December 2026
+
+Branch `fxrazor-small-incremental-improvement`, based on `1064a6d4df0` in `fXrazor/cloudforge-code` (desktop only; no Rust or protocol changes).
+
+- **Fix:** when the initial `listTemplateSources` status read fails, an explicit Refresh now still attempts `refreshTemplateCatalogue`. Automatic refresh still waits for a known status, and `off` or `notConfigured` still prevents refresh.
+- **Files:** `extensions/cloudforge/src/templates/model.ts` and `extensions/cloudforge/test/templateOnlineCatalogue.test.ts`.
+- **Checks:** `node --test extensions\cloudforge\test\templateOnlineCatalogue.test.ts` passed (4 tests); `Set-Location extensions\cloudforge; node --test test/*.test.ts` passed; `git diff --check` passed. The extension TypeScript check was unavailable because this worktree has no installed dependencies or `tsc`.
+- **Next:** no backend work is required; run the extension typecheck when dependencies are available.
 
 ## My Library Versions tab: already present; "What changed" fallback + Studio deps — Claude, 1 December 2026
 

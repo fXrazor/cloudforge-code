@@ -74,11 +74,14 @@ const RETRY_MS = 60 * 60 * 1000;
  * `daily` when the copy is missing or a day old (and no attempt failed in the last hour).
  */
 export function shouldRefreshCatalogue(status: OnlineCatalogueStatus | undefined, mode: CatalogueAutoRefresh, force: boolean, now: number): boolean {
-	if (!status || status.state === 'notConfigured' || mode === 'off') {
+	if (mode === 'off' || status?.state === 'notConfigured') {
 		return false;
 	}
 	if (force) {
 		return true;
+	}
+	if (!status) {
+		return false;
 	}
 	if (mode === 'manual') {
 		return false;

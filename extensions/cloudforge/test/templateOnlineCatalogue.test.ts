@@ -42,7 +42,8 @@ test('the setting decides when the catalogue is downloaded', () => {
 	const failedRecently = { state: 'neverFetched' as const, message: '', templateCount: 0, lastAttemptAt: '2026-12-01T11:30:00Z', lastError: 'no connection' };
 	assert.equal(shouldRefreshCatalogue(failedRecently, 'daily', false, NOW), false, 'waits an hour after a failure');
 	assert.equal(shouldRefreshCatalogue(failedRecently, 'daily', true, NOW), true);
-	assert.equal(shouldRefreshCatalogue(undefined, 'daily', true, NOW), false);
+	assert.equal(shouldRefreshCatalogue(undefined, 'daily', true, NOW), true, 'explicit Refresh retries after an unavailable status read');
+	assert.equal(shouldRefreshCatalogue(undefined, 'daily', false, NOW), false, 'automatic refresh needs a known catalogue status');
 });
 
 test('the client calls refreshTemplateCatalogue with no parameters', async () => {
