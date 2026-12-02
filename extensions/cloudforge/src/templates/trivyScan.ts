@@ -131,3 +131,10 @@ export function describeTrivySummary(summary: TrivySummary): string {
 	if (summary.unknown) { parts.push(`${summary.unknown} unknown`); }
 	return parts.join(', ');
 }
+
+const SEVERITY_RANK: Readonly<Record<TrivySeverity, number>> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, UNKNOWN: 4 };
+
+/** Findings sorted worst-first (critical → unknown), stable within a severity. */
+export function sortTrivyFindings(findings: readonly TrivyFinding[]): TrivyFinding[] {
+	return [...findings].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+}

@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Trivy: sort findings worst-first in the add summary — Claude, 2 December 2026
+
+Dale asked to continue. Branch **claude/merge-all-into-main**, based on `origin/main` at `8dcea82d36e`. Desktop only; no Rust change.
+
+- **What:** the non-blocking Trivy warning after adding a template now lists findings worst-first (critical → high → medium → low → unknown), so the most serious surface first. New pure `sortTrivyFindings` in `src/templates/trivyScan.ts` (stable within a severity), used by `scanAfterAdd` in `libraryPanel.ts`.
+- **Checks run here:** extension `node --test` 239/239 (1 new), `tsc --noEmit` clean, esbuild bundle exit 0.
+- **Not run:** installed Workbench + a real Trivy binary. Extension-level (rebuild esbuild to see it).
+- **Note:** the Save All repository-path item was investigated but is medium (Studio canvas-host protocol, not the Template Library channel); left for a bigger slice.
+
 ## Cloud connections: clearer wording + install hint in the tree — Claude, 2 December 2026
 
 Dale asked to take on another small improvement. Branch **claude/merge-all-into-main**, based on `origin/main` at `ca617c08bea`. Desktop only; no Rust change.
