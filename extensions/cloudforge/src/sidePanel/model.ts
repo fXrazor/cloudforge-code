@@ -309,7 +309,7 @@ export function signInLabel(status: SignInStatus): string {
 		case 'expired': return 'Sign-in expired';
 		case 'noProfile': return 'Profile missing';
 		case 'cliMissing': return 'CLI not found';
-		case 'timedOut': return 'No answer';
+		case 'timedOut': return 'Sign-in timed out';
 		default: return 'Check failed';
 	}
 }

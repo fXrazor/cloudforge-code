@@ -101,6 +101,7 @@ test('sign-in checks are parsed strictly and shown without secrets', () => {
 	assert.equal(describeSignInCheck(ok!), 'Signed in as d…@contoso.com · Prod');
 	const expired = parseSignInCheck({ provider: 'aws', status: 'expired', detail: 'Run aws sso login for this profile.' })!;
 	assert.equal(signInLabel(expired.status), 'Sign-in expired');
+	assert.equal(signInLabel('timedOut'), 'Sign-in timed out');
 	assert.deepEqual(parseStatusPageMessage({ type: 'checkSignIn', provider: 'aws' }), { type: 'checkSignIn', provider: 'aws' });
 	assert.equal(parseStatusPageMessage({ type: 'checkSignIn', provider: 'az login' }), undefined);
 

@@ -9,6 +9,7 @@ Dale asked to take on another small improvement. Branch **claude/merge-all-into-
 - **Checks run here:** extension `node --test test/*.test.ts` (238/238), `tsc --noEmit` clean.
 - **Not run:** installed Workbench click-through. Extension-level change (rebuild esbuild + copy to a build to see it without a full product build).
 - **Next:** pick the next small item (e.g. Save All repository path, or a Template Library polish).
+- **Also (same slice):** `signInLabel('timedOut')` "No answer" → "Sign-in timed out" (clearer in the tree/status); test added.
 
 ## Merge: yellowtail integration into main — Claude, 1 December 2026
 
