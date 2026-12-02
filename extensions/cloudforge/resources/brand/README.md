@@ -1,33 +1,35 @@
 # CloudForge brand assets
 
 Single source of truth for the CloudForge logos. To change the logo later, drop the new
-SVGs in this folder (keep the names) and re-run the generator, then rebuild the product.
+SVGs in this folder and re-run the generator, then rebuild the product.
 
 ## Files
 
-- `cloudforge-anvil-purple.svg` — purple tile (`#5B21FF` background, white mark). Used for the
+- `cloudforge-fire4-purple.svg` — purple tile (`#5B21FF` background, white mark). Used for the
   **large logo display** (the welcome/walkthrough background image).
-- `cloudforge-anvil-white.svg` — white mark on transparent. Source/reference for the anvil mark.
+- `cloudforge-fire4-white.svg` — white mark, transparent. Source for the **empty-window watermark**
+  (the faded `.letterpress` logo), recoloured per theme.
+- `cloudforge-anvil-*.svg` — the previous anvil marks (superseded by fire4; kept for reference).
 
 ## Where each is used
 
 | Asset | Source | Wired at |
 | --- | --- | --- |
-| Activity bar / sidebar mark | **old "F" mark** (theme-adaptive `currentColor`) | `extensions/cloudforge/resources/cloudforge-activity.svg` → `package.json` `viewsContainers` |
+| Empty-window watermark (large faded logo) | `cloudforge-fire4-white.svg` (recoloured per theme) | `src/vs/workbench/browser/parts/editor/media/letterpress-{light,dark,hcLight,hcDark}.svg` (**core — needs full rebuild**) |
+| Welcome / walkthrough large logo | `cloudforge-fire4-purple.svg` | `extensions/cloudforge-welcome/media/cloudforge.png` (rendered 512px) |
+| Activity bar / sidebar mark | **old "F" mark** (theme `currentColor`) | `extensions/cloudforge/resources/cloudforge-activity.svg` |
 | App tray / desktop taskbar / app icons | **old icons** (unchanged) | `resources/win32/code.ico`, `resources/darwin/code.icns`, `resources/linux/code.png` |
-| Welcome / walkthrough large logo (background) | `cloudforge-anvil-purple.svg` | `extensions/cloudforge-welcome/media/cloudforge.png` (rendered 512px) |
-| Extension marketplace icon | (existing) | `extensions/cloudforge/resources/cloudforge-icon.png` → `package.json` `icon` |
+| Extension marketplace icon | (existing) | `extensions/cloudforge/resources/cloudforge-icon.png` |
 
-The sidebar keeps the old "F" mark with `fill="currentColor"` so VS Code tints it to the theme
-foreground (the "blanked" look) — it adapts to light and dark. The large welcome image uses the
-purple forge anvil.
+Small logos and icons keep the original **F**; the fire4 mark is used only for the large
+watermark and the welcome image.
 
-## Regenerating the welcome logo
+## Regenerating
 
-`generate-icons.mjs` renders the purple SVG to the raster icons. To regenerate just the welcome
-image (512px PNG), run it and copy the 512px render to
-`extensions/cloudforge-welcome/media/cloudforge.png`, or use `@resvg/resvg-js` directly:
-
-    node -e "const{Resvg}=require('@resvg/resvg-js');const fs=require('fs');fs.writeFileSync('extensions/cloudforge-welcome/media/cloudforge.png',new Resvg(fs.readFileSync('extensions/cloudforge/resources/brand/cloudforge-anvil-purple.svg','utf8'),{fitTo:{mode:'width',value:512}}).render().asPng())"
+- **Welcome image (512px PNG):** render `cloudforge-fire4-purple.svg` to PNG and write it to
+  `extensions/cloudforge-welcome/media/cloudforge.png` (see `generate-icons.mjs` / `@resvg/resvg-js`).
+- **Watermark (core):** the `letterpress-*.svg` files are generated from `cloudforge-fire4-white.svg`
+  recoloured per theme (light `#000000`@0.1, dark `#FFFFFF`@0.22, hcLight `#D9D9D9`, hcDark `#3C3C3C`).
+  These are workbench-core and only take effect after a full product rebuild.
 
 The activity-bar SVG needs no generation — edit it directly.
