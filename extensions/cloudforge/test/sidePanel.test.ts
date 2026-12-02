@@ -74,6 +74,24 @@ test('the status page escapes text and accepts only known messages', () => {
 	assert.equal(parseStatusPageMessage({ type: 'runShell' }), undefined);
 });
 
+test('project overview distinguishes active, previously read, and unread architecture diagnostics', () => {
+	const html = buildStatusHtml({
+		projectName: 'Platform', architectureName: 'Hub', resourceCount: 4, errorCount: 0, warningCount: 1, declaredAddresses: [], providersInUse: [],
+		architectures: [
+			{ architectureId: 'arch-hub', name: 'Hub', active: true, diagnostics: { errors: 0, warnings: 1 } },
+			{ architectureId: 'arch-test', name: 'Test', active: false, diagnostics: { errors: 2, warnings: 3 } },
+			{ architectureId: 'arch-prod', name: 'Prod & DR', active: false },
+		],
+	}, 'nonce', 'vscode-resource:');
+	assert.match(html, /Project architectures/);
+	assert.match(html, /Hub<\/strong> <span class="muted">Active<\/span>/);
+	assert.match(html, /Test<\/strong><div class="muted">Last read · 2 errors · 3 warnings/);
+	assert.match(html, /Prod &amp; DR<\/strong><div class="muted">Graph diagnostics available after opening/);
+	assert.match(html, /data-architecture="arch-prod" aria-label="Open Prod &amp; DR"/);
+	assert.deepEqual(parseStatusPageMessage({ type: 'openArchitecture', architectureId: 'arch-prod' }), { type: 'openArchitecture', architectureId: 'arch-prod' });
+	assert.equal(parseStatusPageMessage({ type: 'openArchitecture', architectureId: '../arch-prod' }), undefined);
+});
+
 test('the status page offers an install-CLI link when a provider CLI is missing', () => {
 	const connections = parseCloudConnections({ connections: [
 		{ provider: 'azure', signIn: 'Azure CLI', cliFound: false, linked: false, keyStored: false },
