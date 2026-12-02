@@ -6,7 +6,7 @@ Dale approved the staged, hardware-aware performance design and the 12-task impl
 
 - Code worktree: `Z:\CloudForge-Code.worktrees\graph-performance`, branch `copilot/graph-performance-baseline`, HEAD `99fa7162431c1771410477cf4a1ec03711fe2d47`.
 - Backend worktree: `Z:\CloudForge-Backend.worktrees\graph-performance`, branch `copilot/graph-performance-backend`, HEAD `9bf399fca636034ac3c8f8a70bc1009ef6f538ed`.
-- Design: [desktop resource performance](docs/superpowers/specs/2026-12-01-desktop-resource-performance-design.md). Baseline: [measured performance results](docs/cloudforge/graph-performance-baseline.md). Task breakdown: [implementation plan](tasks/plan.md) and [checklist](tasks/todo.md).
+- Design: [desktop resource performance](docs/superpowers/specs/2026-12-01-desktop-resource-performance-design.md). Baseline: [measured performance results](docs/cloudforge/graph-performance-baseline.md). Task breakdown: [implementation plan](tasks/desktop-resource-performance-plan.md) and [checklist](tasks/desktop-resource-performance-todo.md).
 - Studio baseline additions: deterministic scale fixtures and correctness tests at 2,000 resources/10,000-edge limits, plus a manual algorithm benchmark. `extensions/cloudforge/studio/package.json` includes the fixture tests.
 - Backend baseline addition: ignored release-mode `manual_graph_read_baseline` harness in `service/src/workspace.rs`; no service runtime behavior or protocol changed.
 - Verification recorded: Studio 325/325 tests, Studio check passed, focused graph/scale tests 38/38; Rust benchmark passed in release mode and `cargo fmt --check` passed. The full Backend suite was not rerun for the ignored benchmark addition.

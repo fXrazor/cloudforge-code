@@ -81,7 +81,7 @@ Independent baseline tasks can run in parallel. Product optimizations follow the
 
 ### Phase 4: Conditional GPU evaluation and acceptance
 
-- [ ] `gpu-renderer-evaluation` — Prototype Canvas/WebGL only if SVG remains the limiting factor; ship only if the go/no-go criteria in `tasks/todo.md` pass.
+- [ ] `gpu-renderer-evaluation` — Prototype Canvas/WebGL only if SVG remains the limiting factor; ship only if the go/no-go criteria in `tasks/desktop-resource-performance-todo.md` pass.
 - [ ] `end-to-end-acceptance` — Run final canvas/graph/detail, multi-window, accessibility, and relevant build/test checks; update both repository handoffs.
 
 ### Checkpoint: Completion
@@ -108,4 +108,4 @@ No owner decisions block planning. Worker implementation details, Manual setting
 
 ## Task checklist
 
-Detailed descriptions, acceptance criteria, verification, dependencies, and likely files are in [todo.md](todo.md).
+Detailed descriptions, acceptance criteria, verification, dependencies, and likely files are in [desktop-resource-performance-todo.md](desktop-resource-performance-todo.md).
