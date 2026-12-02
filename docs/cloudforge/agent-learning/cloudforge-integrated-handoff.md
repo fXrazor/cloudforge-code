@@ -4,9 +4,9 @@
 
 ## Current repository reconciliation
 
-The original handoff and companion module drafts use historical Code evidence at `a5ea542e501293db0e500e70b7dd43ddf26a4c54`. Code mainline evidence is now `4b3e056cc82`. Since that snapshot, mainline has added desktop editor-buffer capture and a dirty-buffer save guard, Studio same-field conflict detection and resolution, structured-expression editing, provider-registry discovery, and Technical Graph provenance. Those are bounded Code changes, not completion of the integrated learning slice.
+The original handoff and companion module drafts use historical Code evidence at `a5ea542e501293db0e500e70b7dd43ddf26a4c54`. Code implementation evidence is `4b3e056cc82`; subsequent Code mainline merges were documentation-only. Since the historical snapshot, mainline has added desktop editor-buffer capture and a dirty-buffer save guard, Studio same-field conflict detection and resolution, structured-expression editing, provider-registry discovery, and Technical Graph provenance. Those are bounded Code changes, not completion of the integrated learning slice.
 
-The separate Terraform/OpenTofu record at `docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md` and the current [decision matrix](../terraform-workspace/gate-a-decision-matrix.md) supersede the older statement below that all synchronization work is unmerged and paused. The Code-side conflict implementation is in mainline, but the Backend ephemeral-snapshot proposal remains unmerged in `fXrazor/cloudforge-backend`, branch `fxrazor-backend-synchronization-decisions`, at `docs/superpowers/specs/2026-12-02-terraform-editor-snapshot-protocol-proposal.md`. Its Gate B approval is for incremental implementation only; T03 Backend validation/identity is beginning, not verified complete here.
+The separate Terraform/OpenTofu record at `docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md` and the current [decision matrix](../terraform-workspace/gate-a-decision-matrix.md) supersede the older statement below that all synchronization work is unmerged and paused. The Code-side conflict implementation is in mainline. Backend PR #15 merged the proposal and a private bounded snapshot/projection proof; PR #16 updated the Backend handoff. The proof is not wired into the public Stage 14 RPC, and does not complete the cross-repository live projection or settle the proposal's open decisions.
 
 Live Studio projection of editor buffers, settings-first publication, and the strict stale-last-valid behavior for unrepresentable source remain incomplete or unverified. Keep those as requirements and blockers, not as shipped behavior. See the [agent and learning document index](README.md) and current [Code handoff](../../../HANDOFF.md) for reconciled scope, approvals, and next actions.
 
@@ -65,7 +65,7 @@ Unresolved choices must remain visible and block the dependent implementation or
 
 Discovery examined Code commit `a5ea542e501293db0e500e70b7dd43ddf26a4c54` and Backend commit `2129722b2f9ac31b29a6e3fb8df1d2e3224f69d9`. Refresh both handoffs and the canonical service protocol before work starts. Neither discovery checkout proves current packaged-product behavior.
 
-The Backend snapshot proposal remains unmerged in its review branch. The coordinator's latest status is that T03 validation/identity is beginning; this Code documentation integration did not inspect or verify the Backend worktree, tests, or other deployment tasks. Preserve the Backend proposal and its unrelated deployment work, and coordinate shared contracts through the named CloudForge Project integration owner. Do not infer the status of Backend implementation or tests from this handoff.
+Backend's private proof and its handoff update are merged in PRs #15 and #16, respectively. PR #15 does not wire the proof into public Stage 14 RPC. This Code documentation integration did not verify unrelated deployment tasks; preserve them and coordinate shared contracts through the named CloudForge Project integration owner. Do not infer completion of the integrated feature from the private proof.
 
 ## Review gate
 

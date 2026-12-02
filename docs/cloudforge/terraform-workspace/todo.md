@@ -1,6 +1,6 @@
 # Proposed future engineering task breakdown: Terraform/OpenTofu workspace
 
-**Planning with one approved implementation slice.** This list decomposes the former broad work packages into repository-scoped tasks. The user approved the cited Backend snapshot proposal for incremental implementation, and T03 Backend validation/identity is beginning. Some bounded Code desktop/Studio slices are already in mainline; see [GATE-A-DECISIONS.md](GATE-A-DECISIONS.md). Their presence does not complete cross-repository tasks or authorize broader work. Remaining tasks are proposed unless separately authorized; do not infer scope beyond the approved proposal. Owners are boundaries, not new assignments. File counts are rough planning ranges, not promises; refresh the current tree and handoffs before work begins.
+**Planning with one approved implementation slice.** This list decomposes the former broad work packages into repository-scoped tasks. Backend PR #15 merged a private bounded snapshot/projection proof, and PR #16 updated the Backend handoff. The proof is not wired into public Stage 14 RPC and does not establish completion of T03 acceptance or the integrated feature. Some bounded Code desktop/Studio slices are already in mainline; see [GATE-A-DECISIONS.md](GATE-A-DECISIONS.md). Their presence does not complete cross-repository tasks or authorize broader work. Remaining tasks are proposed unless separately authorized; do not infer scope beyond the approved proposal. Owners are boundaries, not new assignments. File counts are rough planning ranges, not promises; refresh the current tree and handoffs before work begins.
 
 ## Current mainline overlap
 
@@ -24,7 +24,7 @@ At Code mainline evidence revision `4b3e056cc82`, merged work includes the buffe
 
 **Objective:** resolve decisions that otherwise force Code and Backend to invent incompatible synchronization behavior.
 
-**Current status:** Gate A decisions are recorded in the Code matrix and the Backend synchronization handoff, with the CloudForge Project coordinator named as integration owner. The user has also approved the Backend snapshot proposal at Gate B for incremental implementation. Cross-repository status mismatch remains: the unmerged Backend proposal and handoff still say Gate B is unapproved/T02 drafting only; see the exact branch and path below. The Backend docs must be reconciled, but this does not undo the user's approval.
+**Current status:** Gate A decisions are recorded in the Code matrix and the Backend synchronization handoff, with the CloudForge Project coordinator named as integration owner. The user approved the Backend snapshot proposal at Gate B for incremental implementation. Backend PR #15 subsequently merged a private proof and PR #16 updated the Backend handoff; the proof is not wired into the public Stage 14 RPC. This does not close the remaining integration gates or broaden the approval.
 
 **Approved defaults / not:** saved files authoritative; project top-level `.tf`/`.tf.json`; raw editing for both, but disable structured `.tf.json` edits until preservation is proven; complete buffer snapshots with per-file versions and reject incomplete/oversized snapshots without chunking; buffer contents transient, out of logs, and cleared on workspace close; detect conflicting disk/buffer changes, preserve both drafts, require explicit resolution, no automatic merge; invalid text leaves a clearly stale last-valid view; defer `.tofu`/`.tofu.json` and persistent profiles; identify both official registries without unverified download claims; performance targets provisional; coordinator is integration owner. Do not expand these into arbitrary syntax, state access, final performance targets, or API approval.
 
@@ -36,7 +36,7 @@ At Code mainline evidence revision `4b3e056cc82`, merged work includes the buffe
 
 **Security/performance:** classify transient source and secret data; approve retention, limits, cancellation and debounce before transport.
 
-**Verify / accept (Gate A):** approved defaults, unresolved details, and explicit deferrals are separated in both handoffs, and the same integration owner is recorded. Gate A product decisions are approved; the Backend branch's stale Gate B status wording remains a documentation mismatch to reconcile.
+**Verify / accept (Gate A):** approved defaults, unresolved details, and explicit deferrals are separated in both handoffs, and the same integration owner is recorded. Gate A product decisions are approved; Backend PRs #15 and #16 merged the private proof and handoff update. The proof is not wired into public Stage 14 RPC, and T03 acceptance and later integration gates remain open.
 
 ## M2 - Bounded backend source projection
 
@@ -46,7 +46,7 @@ At Code mainline evidence revision `4b3e056cc82`, merged work includes the buffe
 
 **Scope / not:** specify file-set identity, per-document versions, disk revision, bounds, response identity, cancellation/staleness and diagnostics shape. The Backend proposal is Gate B approved as the incremental implementation baseline; this approval does not mean the feature is implemented or settle proposal items explicitly left open.
 
-**Current status:** Gate B approved the Backend proposal for incremental implementation. Exact reference: `fXrazor/cloudforge-backend`, branch `fxrazor-backend-synchronization-decisions` (unmerged review workspace), `docs/superpowers/specs/2026-12-02-terraform-editor-snapshot-protocol-proposal.md`; it is not on Backend main and has no committed revision/GitHub link. T02 proposal approval does not mean implementation is complete. Open choices explicitly retained in that proposal include exact supported constructs/unsupported-syntax detection, numeric error-code allocation, capability-discovery placement, and retained-graph memory bound. Do not silently decide them or widen the approval.
+**Current status:** Gate B approved the Backend proposal for incremental implementation; the proposal is now in Backend main via PR #15. T02 approval does not mean public Stage 14 RPC integration or the full feature is complete. Open choices explicitly retained in the proposal include exact supported constructs/unsupported-syntax detection, numeric error-code allocation, capability-discovery placement, and retained-graph memory bound. Do not silently decide them or widen the approval.
 
 **Reuse:** canonical service protocol and backend source-safety specification; distinguish source revision from module revision and inputs not covered by the current token.
 
@@ -56,7 +56,7 @@ At Code mainline evidence revision `4b3e056cc82`, merged work includes the buffe
 
 **Security/performance:** project-scoped ephemeral content, explicit limits, no source/secret logging or persistence, cancellation semantics.
 
-**Verify / accept (Gate B):** user approved the cited proposal for incremental implementation on 2026-12-02. The proposal and Backend handoff still carry stale pre-approval wording; this must be corrected in the Backend worktree. T03 is beginning under the approved scope; T04 and later work retain their own gates.
+**Verify / accept (Gate B):** user approved the cited proposal for incremental implementation on 2026-12-02. Backend PR #15 merged the private proof and PR #16 updated the Backend handoff. This does not resolve the proposal's open choices, wire the proof into public Stage 14 RPC, or authorize T04 and later work outside their gates.
 
 ### T03 - Validate and identify ephemeral snapshots in the Backend
 
@@ -64,7 +64,7 @@ At Code mainline evidence revision `4b3e056cc82`, merged work includes the buffe
 
 **Scope / not:** after Gate B and implementation authorization, validate project scope, paths, file count/size, document versions and snapshot identity; reject malformed/mixed or stale identity. No filesystem writes, save, Terraform execution or parser feature expansion.
 
-**Current status:** T03 Backend validation/identity is beginning against the Gate B-approved proposal identified under T02. The proposal is in an unmerged Backend review workspace; this Code session makes no claim that T03 or the feature is implemented or verified.
+**Current status:** Backend PR #15 merged a private bounded snapshot/projection proof against the Gate B-approved proposal identified under T02. It is not wired into the public Stage 14 RPC. This Code handoff does not mark T03 acceptance complete or claim the integrated feature is implemented or verified.
 
 **Reuse:** existing guarded source-safety validators and protocol request handling; current backend files must be rechecked before choosing exact helpers.
 
@@ -481,7 +481,7 @@ At Code mainline evidence revision `4b3e056cc82`, merged work includes the buffe
 ## Approval checkpoints
 
 - **A after T01:** authority, syntax subset, trust, conflicts/undo, secret policy, package taxonomy and integration owner agreed. Requirements approval only.
-- **B after T02:** The editor-buffer snapshot proposal is approved for incremental implementation. T03 Backend validation/identity is beginning; T04 and later work remain subject to their own scope and review.
+- **B after T02:** The editor-buffer snapshot proposal is approved for incremental implementation; a private proof is merged but not wired into public Stage 14 RPC. T04 and later work remain subject to their own scope and review.
 - **C after T03-T08:** live projection is coherent, stale-safe, non-destructive and accessible. Does not authorize authoring changes.
 - **D before T09-T12:** supported model reconciliation, conflict/undo, expression subset and guarded save behavior approved. Implementation permission remains separate.
 - **E after T13-T16:** registry host support, sidebar placement, package states and OpenTofu/Terraform logo rights or neutral fallback approved.
