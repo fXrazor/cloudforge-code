@@ -733,7 +733,7 @@ test('a resource placed from the palette keeps its icon, place and links after i
 		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '2'.repeat(64), status: 'complete',
 		nodes: [
 			{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'hub_rg', label: 'hub_rg', hasSource: true },
-			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_virtual_network_peering', name: 'peer_1', label: 'peer_1', hasSource: true },
+			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_unknown_resource', name: 'peer_1', label: 'peer_1', hasSource: true },
 			{ id: 'node-3', kind: 'resource', resourceType: 'azurerm_virtual_machine', name: 'vm_1', label: 'vm_1', hasSource: true },
 		],
 		edges: [],
@@ -758,7 +758,7 @@ test('a resource placed from the palette keeps its icon, place and links after i
 	assert.equal(peering.catalogue?.iconMatch, 'fallback');
 	assert.notEqual(peering.catalogue?.icon, 'azure-resource-groups.svg');
 	assert.equal(peering.catalogue?.icon, FALLBACK_ICONS.azure);
-	recordCatalogueIcons([{ type: 'azurerm_virtual_network_peering', icon: 'catalog-icons/azure/azure-virtual-networks.svg' }]);
+	recordCatalogueIcons([{ type: 'azurerm_unknown_resource', icon: 'catalog-icons/azure/azure-virtual-networks.svg' }]);
 	assert.equal(resourceDefinition(peering).icon, 'catalog-icons/azure/azure-virtual-networks.svg');
 });
 
