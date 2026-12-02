@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { sampleArchitecture } from './fixture.ts';
 import type { Architecture, Resource } from './model.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
+import { isResourceContainer, visualAncestors } from './resourceHierarchy.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, PLACEMENT_GAP, templateLayoutAddresses } from './templateLayout.ts';
 
 const VNET = 'azurerm_virtual_network.vnet-production';
@@ -60,6 +61,8 @@ test('a selection keeps only its resources, its own nesting and the connectors b
 test('a layout lands beside what is already on the canvas and nests by address', () => {
 	const sample = sampleArchitecture();
 	const layout = buildTemplateLayout(sample, new Set([VNET, SUBNET, VM, NIC]));
+	// Leave room for the NIC's label on the left of the icon.
+	layout.resources[NIC].position!.x += 20;
 	const existing: Architecture = {
 		name: 'Target', items: [], connections: [],
 		resources: [{ id: 'old', kind: 'storage', provider: 'azure', name: 'st-old', region: 'UK South', settings: {}, blocks: [], positions: { visual: { x: 40, y: 60 }, technical: { x: 40, y: 60 } }, containerSize: { width: 300, height: 200 } }],
@@ -77,6 +80,27 @@ test('a layout lands beside what is already on the canvas and nests by address',
 	assert.equal(byAddress(result.architecture, VM).visualParentId, byAddress(result.architecture, SUBNET).id);
 	// The resource that was already there does not move.
 	assert.deepEqual(result.architecture.resources.find(r => r.id === 'old')!.positions.visual, { x: 40, y: 60 });
+});
+
+test('an authored box contains its children even without a Terraform container type or saved size', () => {
+	const source = sampleArchitecture();
+	const sample = freshlyLoaded({ ...source, resources: source.resources.filter(resource => resource.id === 'nic' || resource.id === 'vm') });
+	const result = applyTemplateLayout(sample, {
+		schemaVersion: '1.0.0',
+		resources: {
+			[NIC]: { position: { x: 0, y: 0 }, visualParent: null },
+			[VM]: { position: { x: 0, y: 0 }, visualParent: NIC },
+		},
+	}, { placement: 'asIs' }).architecture;
+	const parent = byAddress(result, NIC);
+	const child = byAddress(result, VM);
+	assert.ok(isResourceContainer(parent));
+	assert.equal(visualAncestors(result, child)[0]?.id, parent.id);
+	assert.equal(child.parentId, undefined);
+	assert.ok(child.positions.visual.x > parent.positions.visual.x);
+	assert.ok(child.positions.visual.y > parent.positions.visual.y);
+	assert.ok(child.positions.visual.x + 48 < parent.positions.visual.x + parent.containerSize!.width);
+	assert.ok(child.positions.visual.y + 48 < parent.positions.visual.y + parent.containerSize!.height);
 });
 
 test('remapped addresses, drawings, connectors and groups follow the template', () => {

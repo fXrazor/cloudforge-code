@@ -11,7 +11,7 @@ import { providerNames, resourceDefinition } from './fixture.ts';
 import { ResourceFields, type ResourceModuleInspectionProps } from './ResourceFields.tsx';
 import { CodePanel } from './CodePanel.tsx';
 import { VariablePanel } from './VariablePanel.tsx';
-import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
+import type { Diagnostic } from './diagnostics.ts';
 import { visualParentId } from './resourceHierarchy.ts';
 import { RelationshipContext } from './RelationshipContext.tsx';
 import { focusResourceField } from './IssuesPanel.tsx';
@@ -22,10 +22,10 @@ import type { RevealCode } from './CodeEditor.tsx';
 import type { ResourceDraft, SchemaPreview } from './resourceDraft.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
-export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, moduleInspection, hostDiagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview }: {
+export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview }: {
 	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; open: boolean;
 	onClose: () => void; onNavigate: (id: string) => void;
-	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hostDiagnostics?: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
+	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; diagnostics: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
 	schemaPreview?: SchemaPreview | null; onRequestSchemaPreview?: (resourceId: string, draft: ResourceDraft) => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
@@ -49,10 +49,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 	const metadata = resourceDefinition(resource);
 	const incoming = architecture.connections.filter(link => !link.origin && endpointElementId(link.target) === resource.id);
 	const outgoing = architecture.connections.filter(link => !link.origin && endpointElementId(link.source) === resource.id);
-	const issues = [
-		...(hostDiagnostics ?? []).filter(item => item.resourceId === resource.id),
-		...architectureDiagnostics(architecture, liveSchemas).filter(item => item.resourceId === resource.id),
-	];
+	const issues = diagnostics.filter(item => item.resourceId === resource.id);
 	const children = architecture.resources.filter(item => visualParentId(item) === resource.id);
 	const boundIds = new Set(Object.values(resource.fieldBindings ?? {}).map(binding => binding.variableId));
 	function linkedElement(endpoint: DesignEndpoint | string) {
@@ -101,7 +98,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 					{!!boundIds.size && <section className="workspace-context-section"><h3>Bound inputs</h3>{architecture.variables?.filter(variable => boundIds.has(variable.id)).map(variable => <button className="bound-input" key={variable.id} onClick={() => showContext('variables')}><Variable size={14} /><span>{variable.name}</span><small>{variable.type}</small><ChevronRight size={13} /></button>)}</section>}
 					<details className="workspace-context-guide"><summary><CircleHelp size={14} />Understand connections</summary><p>A container can supply values such as location to its children. A variable supplies a reusable input. Design links help explain your diagram.</p></details>
 				</Tabs.Content>
-				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={dispatch} code={false} /></Tabs.Content>
+				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={dispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} /></Tabs.Content>
 				<Tabs.Content value="checks">
 					<h3>Local configuration checks</h3>
 					{issues.length ? <ul className="workspace-issues">{issues.map(issue => <li key={issue.id}><button className="workspace-issue-link" onClick={() => { setMobileTab('parameters'); requestAnimationFrame(() => focusResourceField(dialog.current?.querySelector('.workspace-parameters') ?? null, issue.path)); }}><TriangleAlert size={14} /><span>{issue.message}</span><ChevronRight size={13} /></button></li>)}</ul> : <p className="local-check-clear"><CircleCheck size={17} />No issues found by local checks.</p>}

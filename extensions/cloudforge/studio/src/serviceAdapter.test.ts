@@ -16,7 +16,7 @@ import { hydrateResourceValues, parseResourceValues } from './resourceValues.ts'
 import { resourceDefinition, sampleArchitecture as schemaSample } from './fixture.ts';
 import { recordCatalogueIcons } from './catalogue.ts';
 import type { Architecture } from './model.ts';
-import { explicitResourceReferences, inheritedDependencies } from './resourceHierarchy.ts';
+import { explicitResourceReferences, inheritedDependencies, isResourceContainer, visualAncestors } from './resourceHierarchy.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import type { HostCloudRegionsPayload, HostEngineValidateReport, HostGraphSnapshot, HostValidationRun } from './webviewBridge.ts';
 
@@ -866,6 +866,72 @@ test('a template resource nested in an existing container sits next to that cont
 	const gap = fresh.positions.visual.x - (kept.positions.visual.x + resourceIconSize(kept));
 	assert.ok(gap > 40 && gap < 400, 'nested template resource is ' + gap + 'px from the icon already in the container');
 	assert.ok(Math.abs(fresh.positions.visual.y - kept.positions.visual.y) < 80);
+});
+
+test('saved visual boxes and parent overrides reload by address after graph ids change', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Policy', sourceRevision: '9'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: [
+			{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_firewall_policy', name: 'hub', label: 'hub', hasSource: true },
+			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_firewall_policy_rule_collection_group', name: 'rules', label: 'rules', hasSource: true },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const architecture: Architecture = { ...original, resources: [
+		{ ...original.resources[0], visualParentId: null, containerSize: { width: 400, height: 300 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } },
+		{ ...original.resources[1], visualParentId: 'node-1', positions: { visual: { x: 100, y: 100 }, technical: { x: 100, y: 100 } } },
+	] };
+	const viewState = buildHostViewState({ architecture, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const restored = projectGraphSnapshotToArchitecture({ ...snapshot, nodes: snapshot.nodes.map((node, i) => ({ ...node, id: 'new-' + i })) }, { viewState }).architecture;
+	assert.deepEqual(restored.resources[0].containerSize, { width: 400, height: 300 });
+	assert.equal(restored.resources[0].visualParentId, null);
+	assert.equal(restored.resources[1].visualParentId, 'new-0');
+	assert.equal(restored.resources[1].parentId, undefined);
+	assert.equal(visualAncestors(restored, restored.resources[1])[0]?.id, 'new-0');
+	assert.deepEqual(restored.resources[1].positions, architecture.resources[1].positions);
+});
+
+test('Kubernetes namespace boxes follow metadata and stay within the same provider configuration', () => {
+	const definitions = [
+		['ns', 'kubernetes_namespace_v1', 'apps'], ['other', 'kubernetes_namespace', 'apps'],
+		['deploy', 'kubernetes_deployment_v1', 'api'], ['service', 'kubernetes_service_v1', 'api'],
+		['config', 'kubernetes_config_map_v1', 'config'], ['cluster-role', 'kubernetes_cluster_role_binding_v1', 'admin'],
+		['unrelated', 'kubernetes_deployment_v1', 'other'], ['mismatch', 'kubernetes_service_v1', 'mismatch'],
+	];
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'w', architectureId: 'a', architectureName: 'Kubernetes', sourceRevision: '3'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: definitions.map(([id, resourceType, name]) => ({ id, resourceType, name, kind: 'resource', label: name, hasSource: true })),
+		edges: ['deploy', 'cluster-role', 'unrelated', 'mismatch'].map(fromId => ({ fromId, toId: 'ns', kind: 'reference' })),
+	};
+	const initial = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	assert.ok(isResourceContainer(initial.resources[0]));
+	assert.ok(isResourceContainer(initial.resources[1]));
+	assert.equal(initial.resources.find(resource => resource.id === 'unrelated')?.visualParentId, undefined);
+	const literal = (value: string) => ({ kind: 'literal' as const, value });
+	const expression = (text: string) => ({ kind: 'expression' as const, text });
+	const values = parseResourceValues({ sourceRevision: snapshot.sourceRevision, resources: [
+		{ address: 'kubernetes_namespace_v1.apps', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { name: literal('apps') } }] },
+		{ address: 'kubernetes_namespace.apps', file: 'main.tf', attributes: { provider: expression('kubernetes.secondary') }, blocks: [{ name: 'metadata', attributes: { name: literal('apps') } }] },
+		{ address: 'kubernetes_deployment_v1.api', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: expression('kubernetes_namespace_v1.apps.metadata[0].name') } }] },
+		{ address: 'kubernetes_service_v1.api', file: 'main.tf', attributes: { provider: expression('kubernetes.secondary') }, blocks: [{ name: 'metadata', attributes: { namespace: literal('apps') } }] },
+		{ address: 'kubernetes_config_map_v1.config', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: literal('apps') } }] },
+		{ address: 'kubernetes_cluster_role_binding_v1.admin', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: literal('apps') } }] },
+		{ address: 'kubernetes_deployment_v1.other', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: literal('other') } }] },
+		{ address: 'kubernetes_service_v1.mismatch', file: 'main.tf', attributes: { provider: expression('kubernetes.secondary') }, blocks: [{ name: 'metadata', attributes: { namespace: expression('kubernetes_namespace_v1.apps.metadata.0.name') } }] },
+	] })!.resources;
+	const placed = hydrateResourceValues(initial, snapshot, values);
+	const resource = (id: string) => placed.resources.find(item => item.id === id)!;
+	assert.equal(resource('deploy').visualParentId, 'ns');
+	assert.equal(resource('service').visualParentId, 'other');
+	assert.equal(resource('config').visualParentId, 'ns');
+	assert.equal(resource('deploy').parentId, undefined);
+	for (const id of ['cluster-role', 'unrelated', 'mismatch']) { assert.equal(resource(id).visualParentId, undefined, id); }
+	const box = resource('ns');
+	const child = resource('deploy');
+	assert.ok(child.positions.visual.x >= box.positions.visual.x);
+	assert.ok(child.positions.visual.y + 48 <= box.positions.visual.y + box.containerSize!.height);
+	const explicit = { ...initial, resources: initial.resources.map(item => item.id === 'deploy' ? { ...item, visualParentId: null } : item) };
+	assert.equal(hydrateResourceValues(explicit, snapshot, values).resources.find(item => item.id === 'deploy')?.visualParentId, null);
 });
 
 test('the first resources of a new architecture go into main.tf, not a file named after it', () => {

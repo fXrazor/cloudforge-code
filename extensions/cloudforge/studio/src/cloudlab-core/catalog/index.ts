@@ -53,6 +53,7 @@ const kubernetesResources: ResourceDef[] = [
     category: "Containers",
     displayName: "Namespace",
     icon: "azure/azure-kubernetes-fleet-manager.svg",
+    container: true,
     parents: [],
     attributes: [
       {
@@ -74,6 +75,7 @@ const kubernetesResources: ResourceDef[] = [
     docPath: "",
   },
 ];
+kubernetesResources.push({ ...kubernetesResources[0], type: "kubernetes_namespace_v1", docPath: "docs/resources/namespace_v1.md" });
 
 export const resources: ResourceDef[] = [
   ...azureResources,

@@ -24,7 +24,7 @@ import type { Architecture, DesignConnection, Position, Provider, Resource, Reso
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
-import { arrangeArchitecture, LAYOUT } from './autoLayout.ts';
+import { arrangeArchitecture, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
@@ -241,7 +241,9 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 		return false;
 	}
 	const parentType = resourceDefinition(parent).type;
-	const childDef = getDef(resourceDefinition(child).type);
+	const childType = resourceDefinition(child).type;
+	if (childType.startsWith('kubernetes_')) { return false; } // Namespace membership uses source metadata.
+	const childDef = getDef(childType);
 	if (child.kind === 'module') {
 		return parentType === 'azurerm_resource_group' || parentType === 'aws_resourcegroups_group' || parentType === 'google_project';
 	}
@@ -343,7 +345,7 @@ function placeNewCluster(architecture: Architecture, members: readonly Resource[
  * at the same icon spacing as a newly opened architecture. Existing positions stay put.
  * A new resource drawn inside an existing container sits beside that container's current icons.
  */
-function layoutNewResources(architecture: Architecture, preservedIds: ReadonlySet<string>): void {
+export function layoutNewResources(architecture: Architecture, preservedIds: ReadonlySet<string>): void {
 	const newcomers = architecture.resources.filter(resource => !preservedIds.has(resource.id));
 	if (!newcomers.length) {
 		return;
@@ -581,6 +583,7 @@ export function projectGraphSnapshotToArchitecture(
 	// resource to its current id and never hand one resource's position to the block that now has its old id.
 	const savedAddresses = options.viewState?.addresses;
 	const savedIdByAddress = new Map(Object.entries(savedAddresses ?? {}).map(([id, address]) => [address, id]));
+	const idByAddress = new Map(snapshot.nodes.map(node => [nodeAddress(node), node.id]));
 	const savedId = (node: HostNodeSummary): string | undefined => {
 		if (!savedAddresses) { return node.id; }
 		const address = nodeAddress(node);
@@ -612,7 +615,7 @@ export function projectGraphSnapshotToArchitecture(
 			resource.positions = { visual: { ...savedPos }, technical: { ...savedPos } };
 		}
 		const look = !previous && viewId !== undefined ? options.viewState?.appearance?.[viewId] : undefined;
-		return look ? withAppearance(resource, look) : resource;
+		return look ? withAppearance(resource, look, idByAddress) : resource;
 	});
 
 	const byId = new Map(resources.map(resource => [resource.id, resource]));
@@ -773,6 +776,13 @@ export function projectGraphSnapshotToArchitecture(
 	if (preservedIds.size === 0 && resources.length > 0) {
 		architecture = fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true, origin: { x: 60, y: 60 } }));
 	} else {
+		if (preservedIds.size < resources.length) {
+			const suggestions = suggestVisualContainers(assembled, layoutPairs(assembled), resource => !preservedIds.has(resource.id) && !resource.canvasLocked);
+			for (const [id, parent] of suggestions) {
+				byId.get(id)!.visualParentId = parent;
+			}
+			if (suggestions.size) { forgetResourceIndex(resources); }
+		}
 		layoutNewResources(assembled, preservedIds);
 		architecture = fitResourceContainers(assembled);
 	}
@@ -1074,30 +1084,37 @@ export function changedFilePayloads(
  * Serialize Studio's presentation state (mode, theme, selection, inspector, viewports, and
  * node positions) into the canonical `CanvasViewState` contract persisted by `CloudForgeCanvasPanel`.
  */
-/** Icon choices Terraform does not record (the Library icon, Replace icon, icon size), keyed by resource id. */
-function appearance(architecture: Architecture): Record<string, HostResourceAppearance> | undefined {
+/** Resource presentation choices Terraform does not record, keyed by resource id. */
+function appearance(architecture: Architecture, addresses: Readonly<Record<string, string>>): Record<string, HostResourceAppearance> | undefined {
 	const out: Record<string, HostResourceAppearance> = {};
-	for (const resource of architecture.resources.slice(0, 512)) {
+	for (const resource of architecture.resources.slice(0, 2048)) {
 		const icon = resource.catalogue?.icon && !resource.catalogue.icon.endsWith('azure-resource-groups.svg') ? resource.catalogue.icon : undefined;
+		const parent = resource.visualParentId;
+		const visualParent = typeof parent === 'string' ? addresses[parent] : parent;
 		const entry: HostResourceAppearance = {
 			...(icon ? { icon } : {}),
 			...(resource.iconSize ? { iconSize: resource.iconSize } : {}),
 			...(resource.iconKind ? { iconKind: resource.iconKind } : {}),
 			...(resource.iconOverride ? { override: { ...resource.iconOverride } } : {}),
+			...(visualParent !== undefined ? { visualParent } : {}),
+			...(resource.containerSize ? { containerSize: { ...resource.containerSize } } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
 	return Object.keys(out).length ? out : undefined;
 }
 
-/** Re-applies saved icon choices to a resource rebuilt from the Terraform graph. */
-function withAppearance(resource: Resource, look: HostResourceAppearance): Resource {
+/** Re-applies presentation choices to a resource rebuilt from the Terraform graph. */
+function withAppearance(resource: Resource, look: HostResourceAppearance, idByAddress: ReadonlyMap<string | undefined, string>): Resource {
+	const visualParentId = typeof look.visualParent === 'string' ? idByAddress.get(look.visualParent) : look.visualParent;
 	return {
 		...resource,
 		...(look.icon && resource.catalogue ? { catalogue: { ...resource.catalogue, icon: look.icon } } : {}),
 		...(look.iconSize ? { iconSize: look.iconSize } : {}),
 		...(look.iconKind && Object.hasOwn(resourceTypes, look.iconKind) ? { iconKind: look.iconKind as ResourceKind } : {}),
 		...(look.override ? { iconOverride: { ...look.override } } : {}),
+		...(visualParentId !== undefined ? { visualParentId } : {}),
+		...(look.containerSize ? { containerSize: { ...look.containerSize } } : {}),
 	};
 }
 
@@ -1115,7 +1132,7 @@ export function buildHostViewState(params: {
 }): HostViewState {
 	const visualPositions: Record<string, HostPoint> = {};
 	const technicalPositions: Record<string, HostPoint> = {};
-	for (const resource of params.architecture.resources.slice(0, 512)) {
+	for (const resource of params.architecture.resources.slice(0, 2048)) {
 		if (Number.isFinite(resource.positions.visual.x) && Number.isFinite(resource.positions.visual.y)) {
 			visualPositions[resource.id] = {
 				x: Math.round(resource.positions.visual.x),
@@ -1138,6 +1155,8 @@ export function buildHostViewState(params: {
 		}
 	}
 
+	const addresses = resourceAddresses(params.architecture);
+	const resourceAppearance = appearance(params.architecture, addresses);
 	return {
 		mode: params.mode,
 		theme: params.theme,
@@ -1159,8 +1178,8 @@ export function buildHostViewState(params: {
 		checkpoints: [],
 		sampleContext: null,
 		...(params.graph ? { graph: params.graph } : {}),
-		...(appearance(params.architecture) ? { appearance: appearance(params.architecture) } : {}),
-		addresses: resourceAddresses(params.architecture),
+		...(resourceAppearance ? { appearance: resourceAppearance } : {}),
+		addresses,
 	};
 }
 

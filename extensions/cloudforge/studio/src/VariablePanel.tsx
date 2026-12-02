@@ -3,19 +3,78 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { VariableImport } from './VariableImport.tsx';
-import { useEffect, useRef, useState, type Dispatch } from 'react';
-import { Plus, Search, LockKeyhole, Download, Copy, Variable } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type Dispatch } from 'react';
+import { ArrowLeft, Plus, Search, LockKeyhole, Download, Copy, MapPin, Variable } from 'lucide-react';
 import type { Action, Architecture } from './model.ts';
 import { isSensitiveProperty, variableDeclarations, variableError, variableUses, type VariableDefinition, type VariableValue } from './variables.ts';
 import { VariableConfigurator } from './VariableConfigurator.tsx';
 import { parseVariableInput } from './variableInputs.ts';
+import { providerRegions } from './fixture.ts';
+import { acceptsAzureRegionInput } from './fieldBindings.ts';
+import type { HostCloudRegionsPayload } from './webviewBridge.ts';
 
 const displayValue = (value: VariableValue | undefined) => value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
 
-export function VariablePanel({ architecture, dispatch, code }: { architecture: Architecture; dispatch: Dispatch<Action>; code: boolean }) {
+function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClose, onSave }: {
+	architecture: Architecture; deploymentRegions?: HostCloudRegionsPayload; selectedIds: readonly string[];
+	onClose: () => void; onSave: (variable: VariableDefinition, targets: readonly string[]) => void;
+}) {
+	const id = useId();
+	const [name, setName] = useState('primary_region');
+	const [region, setRegion] = useState('');
+	const [bind, setBind] = useState(false);
+	const [submitted, setSubmitted] = useState(false);
+	const selected = new Set(selectedIds);
+	const targets = architecture.resources.filter(resource => selected.has(resource.id) && acceptsAzureRegionInput(resource));
+	const options = deploymentRegions?.regions.length
+		? deploymentRegions.regions.map(item => ({ code: item.name, label: item.displayName || item.name }))
+		: providerRegions.azure.map(label => ({ label, code: label.toLowerCase().replace(/\s+/g, '') }));
+	const hasRegion = options.some(item => item.code === region);
+	const variable: VariableDefinition = { id, name: name.trim(), type: 'string', description: 'Azure deployment region.', sensitive: false, defaultValue: region };
+	const issue = variableError(variable, architecture.variables ?? []);
+	return <form className="variables-panel variable-configurator" noValidate onSubmit={event => {
+		event.preventDefault();
+		setSubmitted(true);
+		if (!issue && hasRegion) { onSave({ ...variable, id: crypto.randomUUID() }, bind ? targets.map(resource => resource.id) : []); }
+	}}>
+		<header className="configurator-heading">
+			<button type="button" className="configurator-back" aria-label="Back to variables" onClick={onClose}><ArrowLeft size={17} /></button>
+			<div><h2>Add Azure region</h2><p>Reuse one Terraform input across Azure resources.</p></div>
+		</header>
+		<div className="configurator-body">
+			<div className="configurator-field">
+				<label htmlFor={id + '-name'}>Input name</label>
+				<input id={id + '-name'} autoFocus value={name} onChange={event => setName(event.target.value)} aria-invalid={submitted && !!issue} />
+			</div>
+			<div className="configurator-field">
+				<label htmlFor={id + '-region'}>Azure region</label>
+				<select id={id + '-region'} value={region} onChange={event => setRegion(event.target.value)} aria-invalid={submitted && !hasRegion}>
+					<option value="">Choose a region</option>
+					{options.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
+				</select>
+				{hasRegion && <p className="configurator-help"><code>{region}</code></p>}
+			</div>
+			{targets.length > 0 && <section className="variable-value-section">
+				<label className="variable-enable"><input type="checkbox" checked={bind} onChange={event => setBind(event.target.checked)} />Bind selected Azure resources ({targets.length})</label>
+				{bind && <><p className="configurator-help">Replaces the region setting on these resources.</p>
+					<ul className="configurator-help variable-resource-uses" aria-label="Resources to bind" tabIndex={0}>{targets.map(resource => <li key={resource.id}>{resource.label || resource.name}</li>)}</ul></>}
+			</section>}
+			{selectedIds.length > targets.length && <p className="configurator-help">Only selected resources with an editable Azure location can be bound here.</p>}
+		</div>
+		<footer className="configurator-footer">
+			{submitted && (issue || !hasRegion) && <p role="alert" className="configurator-error">{issue ?? 'Choose an Azure region.'}</p>}
+			<div><button type="button" onClick={onClose}>Cancel</button><button className="primary-button" type="submit">{bind && targets.length ? 'Create and bind' : 'Create input'}</button></div>
+		</footer>
+	</form>;
+}
+
+export function VariablePanel({ architecture, dispatch, code, azureRegions, selectedIds = [] }: {
+	architecture: Architecture; dispatch: Dispatch<Action>; code: boolean; azureRegions?: HostCloudRegionsPayload; selectedIds?: readonly string[];
+}) {
 	const variables = architecture.variables ?? [];
 	const uses = variableUses(architecture);
 	const [importing, setImporting] = useState(false);
+	const [addingRegion, setAddingRegion] = useState(false);
  const [sort, setSort] = useState('name-asc');
  const [filter, setFilter] = useState('all');
  const [copied, setCopied] = useState('');
@@ -24,11 +83,11 @@ export function VariablePanel({ architecture, dispatch, code }: { architecture: 
 	const list = useRef<HTMLElement>(null);
 	const returnFocus = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		if (!editing && returnFocus.current) {
-			const target = list.current?.querySelector<HTMLButtonElement>('[data-variable-id="'+CSS.escape(returnFocus.current)+'"]') ?? list.current?.querySelector<HTMLButtonElement>('[aria-label="Create variable"]');
+		if (!editing && !addingRegion && returnFocus.current) {
+			const target = list.current?.querySelector<HTMLButtonElement>('[data-variable-id="'+CSS.escape(returnFocus.current)+'"]') ?? list.current?.querySelector<HTMLButtonElement>(returnFocus.current === 'azure-region' ? '[data-region-input]' : '[aria-label="Create variable"]');
 			target?.focus(); returnFocus.current = undefined;
 		}
-	}, [editing]);
+	}, [editing, addingRegion]);
 	const [defaultSet, setDefaultSet] = useState(false);
 	const [valueSet, setValueSet] = useState(false);
 	const [defaultText, setDefaultText] = useState('');
@@ -55,12 +114,22 @@ export function VariablePanel({ architecture, dispatch, code }: { architecture: 
 	}
 	if (code) { return <section className="variables-panel"><h2>variables.tf</h2><p className="muted">Declaration preview. Sensitive defaults and assigned values are omitted. This does not write workspace files.</p><pre className="variable-code">{variableDeclarations(variables) || '# No variables declared.'}</pre></section>; }
 	if (importing) { return <VariableImport variables={variables} dispatch={dispatch} onClose={() => setImporting(false)} />; }
-	if (editing) { return <VariableConfigurator variable={editing} variables={variables} isNew={!variables.some(variable=>variable.id===editing.id)} useCount={uses.get(variables.find(variable=>variable.id===editing.id)?.name??editing.name)?.size??0}
+	if (addingRegion) { return <AzureRegionInput architecture={architecture} deploymentRegions={azureRegions} selectedIds={selectedIds}
+		onClose={() => setAddingRegion(false)} onSave={(variable, targets) => {
+			returnFocus.current = variable.id;
+			dispatch({ type: 'saveVariable', variable, azureRegionTargets: targets });
+			setAddingRegion(false);
+		}} />; }
+	if (editing) {
+		const useIds = uses.get(variables.find(variable => variable.id === editing.id)?.name ?? editing.name);
+		return <VariableConfigurator variable={editing} variables={variables} isNew={!variables.some(variable => variable.id === editing.id)} usedBy={architecture.resources.filter(resource => useIds?.has(resource.id)).map(resource => ({ id: resource.id, label: resource.label || resource.name }))}
 		defaultSet={defaultSet} valueSet={valueSet} defaultText={defaultText} valueText={valueText} error={error}
 		onChange={value=>{setEditing(value);setError('');}} onDefaultSet={value=>{setDefaultSet(value);setError('');}} onValueSet={value=>{setValueSet(value);setError('');}}
-		onDefaultText={value=>{setDefaultText(value);setError('');}} onValueText={value=>{setValueText(value);setError('');}} onSave={save} onCancel={()=>setEditing(undefined)} onDelete={()=>{if(!uses.has(variables.find(variable=>variable.id===editing.id)?.name??editing.name)){dispatch({type:'deleteVariable',id:editing.id});setEditing(undefined);}}}/>; }
+		onDefaultText={value=>{setDefaultText(value);setError('');}} onValueText={value=>{setValueText(value);setError('');}} onSave={save} onCancel={()=>setEditing(undefined)} onDelete={()=>{if(!uses.has(variables.find(variable=>variable.id===editing.id)?.name??editing.name)){dispatch({type:'deleteVariable',id:editing.id});setEditing(undefined);}}}/>;
+	}
 	return <section ref={list} className="variables-panel">
 		<header><h2>Variables <span className="faint">{variables.length}</span></h2><span className="spacer"/><button aria-label="Import variables" title="Import .tf or .tfvars variables" onClick={() => setImporting(true)}><Download size={16}/></button><button aria-label="Create variable" title="Create variable" onClick={() => edit({ id: crypto.randomUUID(), name: '', type: 'string', description: '', sensitive: false })}><Plus size={16} /></button></header>
+		<button type="button" className="quiet-button" data-region-input onClick={() => { returnFocus.current = 'azure-region'; setAddingRegion(true); }}><MapPin size={14} aria-hidden="true" />Add Azure region</button>
 		{variables.length>0&&<label className="lab-search"><Search size={14} /><input aria-label="Search variables" placeholder="Search variables" value={query} onChange={event => setQuery(event.target.value)} /></label>}
   {variables.length>0&&<div className="variable-list-options"><select aria-label="Sort variables" value={sort} onChange={event => setSort(event.target.value)}><option value="name-asc">Name asc</option><option value="name-desc">Name desc</option><option value="updated-asc">Last updated asc</option><option value="updated-desc">Last updated desc</option></select><select aria-label="Filter variables" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All variables</option><option value="sensitive">Sensitive</option><option value="required">Required inputs</option><option value="referenced">Referenced</option></select></div>}
   {copied && <p role="status" className="field-help">{copied}</p>}

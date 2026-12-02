@@ -112,7 +112,7 @@ export function suggestVisualContainers(architecture: Architecture, pairs: reado
 		const chains = ids.map(id => chain(id));
 		return chains[0]?.find(candidate => chains.every(item => item.includes(candidate)));
 	};
-	const leaves = architecture.resources.filter(resource => !isResourceContainer(resource) && movable(resource));
+	const leaves = architecture.resources.filter(resource => !isResourceContainer(resource) && !typeOf(resource).startsWith('kubernetes_') && resource.visualParentId !== null && movable(resource));
 	const top = (id: string) => chain(id).at(-1);
 	// 1. Network attachment: subnets referenced directly. A loose resource (no resource group of its
 	// own) moves only when everything it uses sits under the same top container: a firewall rule that

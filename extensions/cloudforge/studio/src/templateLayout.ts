@@ -14,6 +14,8 @@ import type { Architecture, BoardItem, DesignConnection, Position, Resource } fr
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
+import { arrangeArchitecture, LAYOUT } from './autoLayout.ts';
+import { isResourceContainer, visualAncestors, visualResourcePlacement } from './resourceHierarchy.ts';
 
 export const TEMPLATE_LAYOUT_VERSION = '1.0.0';
 const MAX_RESOURCES = 2000;
@@ -239,6 +241,35 @@ export function templateLayoutAddresses(layout: TemplateLayout, remaps: Readonly
 	return Object.keys(layout.resources).map(address => remaps[address] ?? address);
 }
 
+/** Detect collisions between siblings and children that cross their container's outline. */
+function needsLayoutRepair(architecture: Architecture): boolean {
+	type Bounds = { left: number; top: number; right: number; bottom: number };
+	const bounds = new Map(architecture.resources.map(resource => {
+		const { x, y } = resource.positions.visual;
+		const icon = resourceIconSize(resource);
+		const size = isResourceContainer(resource) ? resource.containerSize ?? { width: 440, height: 300 } : undefined;
+		const width = size?.width ?? Math.max(140, icon);
+		const left = size ? x : x + (icon - width) / 2;
+		return [resource.id, { left, top: y, right: left + width, bottom: y + (size?.height ?? icon + 40) }];
+	}));
+	const siblings = new Map<string | undefined, Bounds[]>();
+	for (const resource of architecture.resources) {
+		const parentId = visualAncestors(architecture, resource)[0]?.id;
+		const box = bounds.get(resource.id)!;
+		const parent = parentId ? bounds.get(parentId) : undefined;
+		if (parent && (box.left < parent.left || box.right > parent.right || box.top < parent.top + 40 || box.bottom > parent.bottom)) {
+			return true;
+		}
+		const group = siblings.get(parentId) ?? [];
+		if (group.some(other => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom)) {
+			return true;
+		}
+		group.push(box);
+		siblings.set(parentId, group);
+	}
+	return false;
+}
+
 /**
  * Lays a template's layout over the resources it added. Only those resources, and the drawings,
  * connectors and groups the layout brings, change; everything already on the canvas stays put.
@@ -263,7 +294,8 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 			missing.push(address);
 		}
 	}
-	const placedIds = new Set([...target.values()].map(resource => resource.id));
+	const addressById = new Map([...target].map(([address, resource]) => [resource.id, address]));
+	const placedIds = new Set(addressById.keys());
 
 	let visualOffset: Position = { x: 0, y: 0 };
 	let technicalOffset: Position = { x: 0, y: 0 };
@@ -283,17 +315,27 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 	const moveTechnical = (position: Position): Position => ({ x: round(position.x + technicalOffset.x), y: round(position.y + technicalOffset.y) });
 
 	const idOfAddress = (address: string) => target.get(address)?.id;
-	const resources = current.resources.map(resource => {
-		if (!placedIds.has(resource.id)) {
+	const parentIds = new Set<string>();
+	for (const [address, resource] of target) {
+		const parentAddress = layout.resources[address].visualParent;
+		const parent = typeof parentAddress === 'string' ? target.get(parentAddress) : undefined;
+		if (parent && parent.id !== resource.id && parent.provider === resource.provider) {
+			parentIds.add(parent.id);
+		}
+	}
+	let resources = current.resources.map(resource => {
+		const address = addressById.get(resource.id);
+		if (!address) {
 			return resource;
 		}
-		const address = [...target.entries()].find(([, value]) => value.id === resource.id)![0];
 		const entry = layout.resources[address];
 		const visual = entry.position ? moveVisual(entry.position) : resource.positions.visual;
 		const technical = entry.technicalPosition ? moveTechnical(entry.technicalPosition) : entry.position ? moveTechnical(entry.position) : resource.positions.technical;
 		const next: Resource = { ...resource, positions: { visual, technical } };
 		if (entry.containerSize) {
 			next.containerSize = { ...entry.containerSize };
+		} else if (parentIds.has(resource.id) && !isResourceContainer(resource)) {
+			next.containerSize = { width: LAYOUT.emptyWidth, height: LAYOUT.emptyHeight };
 		}
 		if (entry.label) {
 			next.label = entry.label;
@@ -311,6 +353,22 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 		}
 		return next;
 	});
+
+	const projected = { ...current, resources };
+	resources = resources.map((resource, index) => placedIds.has(resource.id) && resource.visualParentId && !visualResourcePlacement(projected, resource, resource.visualParentId).ok
+		? { ...resource, visualParentId: current.resources[index].visualParentId }
+		: resource);
+
+	// Authored drawings can deliberately overlap resources. Keep their relative coordinates.
+	const template = { ...current, resources: resources.filter(resource => placedIds.has(resource.id)), items: [] };
+	if (!layout.items?.length && needsLayoutRepair(template)) {
+		const arranged = arrangeArchitecture(template, { origin: visualOffset });
+		const positions = new Map(arranged.resources.map(resource => [resource.id, resource]));
+		resources = resources.map(resource => {
+			const placed = positions.get(resource.id);
+			return placed ? { ...resource, containerSize: placed.containerSize, positions: { ...resource.positions, visual: placed.positions.visual } } : resource;
+		});
+	}
 
 	const itemIds = new Map<string, string>();
 	const taken = new Set([...current.resources.map(resource => resource.id), ...current.items.map(item => item.id)]);
