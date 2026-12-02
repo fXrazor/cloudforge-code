@@ -27,6 +27,7 @@ import { resolveDrawingTypography } from './drawingTextFit.ts';
 import { inheritedReferences, resourcePlacement, resourceDimensions, resourceDescendants } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { projectTerraform } from './terraformProjection.ts';
+import { nodeBlock } from './cloudlab-core/terraform.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
 import { parseVariableInput, variableInputIssue } from './variableInputs.ts';
 
@@ -503,6 +504,42 @@ test('Terraform code scopes to main or the selected resource using the source ge
  assert.ok(main.includes('resource "azurerm_kubernetes_cluster"'));
  assert.ok(selected.includes('address_space'));
  assert.ok(!selected.includes('resource "azurerm_kubernetes_cluster"'));
+});
+
+test('one Azure region input binds selected resource locations and preserves their containers', () => {
+	const sample = sampleArchitecture();
+	const architecture = { ...sample, resources: sample.resources.map(resource => resource.id === 'network' ? { ...resource, settings: { ...resource.settings, location: 'northeurope' } } : resource) };
+	const initial = createHistory(architecture);
+	const variable = { id: 'primary-region', name: 'primary_region', type: 'string' as const, description: 'Azure deployment region.', sensitive: false, defaultValue: 'uksouth' };
+	const result = historyReducer(initial, { type: 'saveVariable', variable, azureRegionTargets: ['network', 'storage'] });
+	assert.equal(result.past.length, 1);
+	for (const id of ['network', 'storage']) {
+		assert.match(terraformCode(result.present, id), /location\s*=\s*var\.primary_region/);
+		assert.match(terraformCode(result.present, id), /resource_group_name\s*=\s*azurerm_resource_group\./);
+		assert.equal(result.present.resources.find(resource => resource.id === id)?.parentId, 'resource-group');
+	}
+	assert.equal(variableUses(result.present).get('primary_region')?.size, 2);
+	assert.equal(historyReducer(result, { type: 'undo' }).present, initial.present);
+	assert.equal(historyReducer(initial, { type: 'saveVariable', variable, azureRegionTargets: ['network', 'subnet'] }), initial);
+});
+
+test('the resource-only HCL matches full projection for inherited references, explicit references, and dependencies', () => {
+	const sample = sampleArchitecture();
+	const architecture = {
+		...sample,
+		resources: sample.resources.map(resource => resource.id === 'vm' ? {
+			...resource,
+			resourceRefs: { [bindingKey({ kind: 'setting', name: 'network_interface_ids' })]: { refs: [{ resourceId: 'nic', attribute: 'id' }] } },
+			meta: { dependsOn: ['monitor'] },
+		} : resource),
+	};
+	const { project } = projectTerraform(architecture);
+	for (const node of project.nodes) {
+		assert.equal(terraformCode(architecture, node.id), nodeBlock(project, node));
+	}
+	const vm = terraformCode(architecture, 'vm');
+	assert.match(vm, /azurerm_network_interface\.nic-application\.id/);
+	assert.match(vm, /depends_on = \[azurerm_log_analytics_workspace\.log-production\]/);
 });
 
 test('supported resource HCL applies atomically and keeps the Terraform identifier stable', () => {

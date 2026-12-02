@@ -21,13 +21,13 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
  const fileLabel = resource ? resourceSourceFile(resource) + (resource.sourceLine ? ':' + resource.sourceLine : '') : 'main.tf';
  const targetFileName = resource ? resourceSourceFile(resource) : 'main.tf';
  const catalogueRevision=useSyncExternalStore(subscribeCatalog,catalogRevision);
- const source=useMemo(() => terraformCode(architecture,resource?.id),[architecture,resource?.id,catalogueRevision]);
+ const source=useMemo(() => hidden ? '' : terraformCode(architecture,resource?.id),[hidden,architecture,resource?.id,catalogueRevision]);
  const draftId=resource ? 'resource:' + resource.id : 'architecture';
  const [drafts,setDrafts]=useState<Record<string,Draft>>({});
  const [review,setReview]=useState<{ draftId: string; base: string; text: string; resources: Resource[]; architecture: Architecture }>();
  const [settings,setSettings]=useState<{editor?:Partial<EditorPreferences>}>({editor:defaultEditor});
  const additional = hasTerraformExtras(resource?.terraformExtras);
- const draft=useMemo(() => resource && liveSchema && onRequestSchemaPreview && !additional ? buildResourceDraft(architecture,resource.id,liveSchema) : undefined,[architecture,resource,liveSchema,onRequestSchemaPreview,additional]);
+ const draft=useMemo(() => !hidden && resource && liveSchema && onRequestSchemaPreview && !additional ? buildResourceDraft(architecture,resource.id,liveSchema) : undefined,[hidden,architecture,resource,liveSchema,onRequestSchemaPreview,additional]);
  const lastRequest=useRef('');
  useEffect(() => {
   if (hidden || !draft || !resource || !onRequestSchemaPreview) { return; }
@@ -39,7 +39,7 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
  },[hidden,draft,resource,onRequestSchemaPreview,liveSchema?.selection]);
  const record=drafts[draftId];
  const text=record?.text ?? source;
- const stale=!!record && record.base !== source;
+ const stale=!hidden && !!record && record.base !== source;
  const dirty=!!record && text !== record.base;
  function reload() { setReview(undefined); setDrafts(values=>{const next={...values};delete next[draftId];return next;}); }
  function apply() {

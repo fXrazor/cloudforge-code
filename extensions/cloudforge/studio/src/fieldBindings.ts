@@ -71,6 +71,13 @@ export function regionAttribute(resource: Resource): 'location' | 'region' | und
 	return fields.some(field=>field.name==='location') ? 'location' : fields.some(field=>field.name==='region') ? 'region' : undefined;
 }
 
+export function acceptsAzureRegionInput(resource: Resource): boolean {
+	const type = resourceDefinition(resource).type;
+	if (resource.provider !== 'azure' || !type.startsWith('azurerm_') || Object.hasOwn(resource.terraformExtras?.attrs ?? {}, 'location')) { return false; }
+	const field = (getDef(type)?.attributes ?? resource.catalogue?.fields)?.find(item => item.name === 'location');
+	return field?.type === 'string' && !('readOnly' in field && field.readOnly);
+}
+
 export function canBindField(resource: Resource, target: FieldTarget): boolean {
 	if (resource.kind === 'module') { return false; }
 	if (target.kind === 'region') { return !!regionAttribute(resource); }

@@ -488,6 +488,8 @@ export interface CanvasResourceAppearance {
 	readonly iconSize?: number;
 	readonly iconKind?: string;
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
+	readonly visualParent?: string | null;
+	readonly containerSize?: { readonly width: number; readonly height: number };
 }
 
 /** Covers the 2,000-resource graph limit, so every icon keeps its appearance. */
@@ -535,8 +537,12 @@ export function sanitizeResourceAppearance(value: unknown): Record<string, Canva
 		const o = raw.override;
 		const label = isRecord(o) ? sanitizeShortText(o.label, 120) : undefined;
 		const override = isRecord(o) && (o.provider === 'azure' || o.provider === 'aws' || o.provider === 'gcp') && isIconPath(o.icon) && label ? { provider: o.provider as 'azure' | 'aws' | 'gcp', icon: o.icon, label } : undefined;
-		if (icon || iconSize || iconKind || override) {
-			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}) };
+		const visualParent = raw.visualParent === null || (typeof raw.visualParent === 'string' && TERRAFORM_ADDRESS.test(raw.visualParent)) ? raw.visualParent : undefined;
+		const size = raw.containerSize;
+		const validDimension = (dimension: unknown): dimension is number => typeof dimension === 'number' && Number.isFinite(dimension) && dimension > 0 && dimension <= 1_000_000;
+		const containerSize = isRecord(size) && validDimension(size.width) && validDimension(size.height) ? { width: size.width, height: size.height } : undefined;
+		if (icon || iconSize || iconKind || override || visualParent !== undefined || containerSize) {
+			out[id] = { ...(icon ? { icon } : {}), ...(iconSize ? { iconSize } : {}), ...(iconKind ? { iconKind } : {}), ...(override ? { override } : {}), ...(visualParent !== undefined ? { visualParent } : {}), ...(containerSize ? { containerSize } : {}) };
 			count++;
 		}
 	}

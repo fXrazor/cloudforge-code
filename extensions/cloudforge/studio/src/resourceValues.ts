@@ -20,6 +20,8 @@ import { parseHcl } from './cloudlab-core/hcl.ts';
 import { hasTerraformExtras, pruneTerraformExtras, PROVIDER_REFERENCE, type TerraformExtraBody } from './additionalTerraform.ts';
 import { variableTypes, type VariableDefinition, type VariableValue } from './variables.ts';
 import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
+import { layoutNewResources } from './serviceAdapter.ts';
+import { fitResourceContainers, resourceById } from './resourceHierarchy.ts';
 
 export type FileValue =
 	| { readonly kind: 'literal'; readonly value: unknown }
@@ -553,8 +555,72 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		changed = true;
 		return next;
 	});
-	if (!changed && newVariables.length === 0 && !reconciled && !outputs) {
+	const namespaces = placeKubernetesNamespaces({ ...architecture, resources: changed ? resources : architecture.resources }, snapshot, byAddress, previousByAddress);
+	if (!changed && namespaces.resources === architecture.resources && newVariables.length === 0 && !reconciled && !outputs) {
 		return architecture;
 	}
-	return { ...architecture, resources: changed ? resources : architecture.resources, ...(newVariables.length || reconciled ? { variables } : {}), ...(outputs ? { outputs } : {}) };
+	return { ...namespaces, ...(newVariables.length || reconciled ? { variables } : {}), ...(outputs ? { outputs } : {}) };
+}
+
+const namespacedKubernetesTypes = new Set([
+	'kubernetes_config_map', 'kubernetes_cron_job', 'kubernetes_deployment', 'kubernetes_horizontal_pod_autoscaler', 'kubernetes_ingress',
+	'kubernetes_job', 'kubernetes_limit_range', 'kubernetes_network_policy', 'kubernetes_pod', 'kubernetes_pod_disruption_budget',
+	'kubernetes_resource_quota', 'kubernetes_role', 'kubernetes_role_binding', 'kubernetes_secret', 'kubernetes_service', 'kubernetes_service_account', 'kubernetes_stateful_set',
+]);
+
+/** Namespace membership is a metadata field, not a generic Terraform dependency. */
+function placeKubernetesNamespaces(architecture: Architecture, snapshot: HostGraphSnapshot, current: ReadonlyMap<string, FileResourceValues>, previous: ReadonlyMap<string, FileResourceValues>): Architecture {
+	const kind = (type: string) => type.replace(/_v\d+(?:alpha\d+|beta\d+)?$/, '');
+	const config = (file: FileResourceValues) => {
+		const provider = file.attributes.provider;
+		if (!provider) { return 'kubernetes'; }
+		return provider.kind === 'expression' && /^kubernetes(?:\.[A-Za-z_][\w-]*)?$/.test(provider.text.trim()) ? provider.text.trim() : undefined;
+	};
+	const namespaces = snapshot.nodes.filter(node => node.kind === 'resource' && kind(node.resourceType ?? '') === 'kubernetes_namespace');
+	if (!namespaces.length) { return architecture; }
+	const byAddress = new Map(namespaces.map(node => [nodeAddress(node)!, node.id]));
+
+	function resolver(files: ReadonlyMap<string, FileResourceValues>) {
+		const byName = new Map<string, string | null>();
+		for (const [address, id] of byAddress) {
+			const file = files.get(address);
+			if (!file) { continue; }
+			const name = valueAt(file, ['metadata', '0', 'name']);
+			const provider = config(file);
+			if (name?.kind === 'literal' && typeof name.value === 'string' && provider) {
+				const key = provider + ':' + name.value;
+				byName.set(key, byName.has(key) ? null : id);
+			}
+		}
+		return (address: string) => {
+			const file = files.get(address);
+			if (!file) { return undefined; }
+			const provider = config(file);
+			const namespace = valueAt(file, ['metadata', '0', 'namespace']);
+			if (!provider || !namespace) { return undefined; }
+			if (namespace.kind === 'literal' && typeof namespace.value === 'string') { return byName.get(provider + ':' + namespace.value) ?? undefined; }
+			if (namespace.kind !== 'expression') { return undefined; }
+			const target = /^(kubernetes_namespace(?:_v1)?\.[A-Za-z_][\w-]*)\.metadata(?:\[0\]|\.0)\.name$/.exec(namespace.text.trim())?.[1];
+			const parent = target ? files.get(target) : undefined;
+			return target && parent && config(parent) === provider ? byAddress.get(target) : undefined;
+		};
+	}
+
+	const currentParent = resolver(current);
+	const previousParent = resolver(previous);
+	const changes = new Map<string, string | undefined>();
+	for (const node of snapshot.nodes) {
+		if (node.kind !== 'resource' || !namespacedKubernetesTypes.has(kind(node.resourceType ?? ''))) { continue; }
+		const resource = resourceById(architecture, node.id);
+		const address = nodeAddress(node);
+		if (!resource || !address || resource.canvasLocked || !current.has(address)) { continue; }
+		const former = previousParent(address);
+		const parent = currentParent(address);
+		if (resource.visualParentId === null || resource.visualParentId === parent || (resource.visualParentId !== undefined && resource.visualParentId !== former)) { continue; }
+		changes.set(resource.id, parent);
+	}
+	if (!changes.size) { return architecture; }
+	const next = { ...architecture, resources: architecture.resources.map(resource => changes.has(resource.id) ? { ...resource, visualParentId: changes.get(resource.id) } : resource) };
+	layoutNewResources(next, new Set(next.resources.filter(resource => !changes.has(resource.id)).map(resource => resource.id)));
+	return fitResourceContainers(next);
 }

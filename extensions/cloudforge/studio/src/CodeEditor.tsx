@@ -1,6 +1,6 @@
 /* Adapted from user-owned CloudLab Forge 3.0 app/code-editor.tsx. */
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 // Monaco rejects in-flight work with a "Canceled" error when an editor is disposed (closing the
 // focused workspace). It is expected cancellation, not a failure, so keep it out of the console.
@@ -72,6 +72,16 @@ function loadMonaco(): Promise<Monaco> {
   return monacoPromise
 }
 
+export function warmCodeEditor(): () => void {
+  const load = () => { void loadMonaco().catch(() => undefined) }
+  if (typeof window.requestIdleCallback === "function") {
+    const idle = window.requestIdleCallback(load, { timeout: 2000 })
+    return () => window.cancelIdleCallback(idle)
+  }
+  const timer = window.setTimeout(load, 250)
+  return () => window.clearTimeout(timer)
+}
+
 export function EditorAppearance({ settings, setSettings }: { settings: Settings; setSettings: (settings: Settings) => void }) {
   const prefs = editorPreferences(settings.editor)
   const update = (patch: Partial<EditorPreferences>) => setSettings({ ...settings, editor: editorPreferences({ ...prefs, ...patch }) })
@@ -117,7 +127,9 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     let cancelled = false
     let editor: EditorInstance | undefined
     let subscription: Disposable | undefined
-    void loadMonaco().then((monaco) => {
+    void loadMonaco().then(async (monaco) => {
+      // Let the current HCL paint before synchronous editor construction, even with warm assets.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
       if (cancelled || !element.current) return
       editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
       instance.current = editor
@@ -130,7 +142,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     return () => { cancelled = true; subscription?.dispose(); const model = editor?.getModel(); editor?.dispose(); model?.dispose(); instance.current = null }
   }, [attempt, label, language])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (instance.current && instance.current.getValue() !== value) {
       syncing.current = true
       try { instance.current.setValue(value) } finally { syncing.current = false }

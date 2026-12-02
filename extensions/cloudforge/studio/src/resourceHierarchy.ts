@@ -10,10 +10,11 @@ import { bindingTarget, fieldTargetPath } from './fieldBindings.ts';
 import { forgetReferenceIndex } from './exclusiveReferences.ts';
 
 const containerCache = new WeakMap<Resource, boolean>();
+const isTerraformContainer = (resource: Resource) => !!getDef(resourceDefinition(resource).type)?.container;
 /** Cached per resource object: resources are immutable, and this sits on every canvas hot path. */
 export const isResourceContainer = (resource: Resource) => {
 	let value = containerCache.get(resource);
-	if (value === undefined) { value = !!getDef(resourceDefinition(resource).type)?.container; containerCache.set(resource, value); }
+	if (value === undefined) { value = !!resource.containerSize || isTerraformContainer(resource); containerCache.set(resource, value); }
 	return value;
 };
 export const terraformIdentifier = (resource: Resource) => resource.terraformName ?? resource.name.replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[^A-Za-z_])/, '_');
@@ -137,7 +138,7 @@ export function resourcePlacement(architecture: Architecture, child: Resource, p
 	if (child.provider!==parent.provider) { return {ok:false,reason:'Resources from different cloud providers cannot share an infrastructure container.'}; }
 	const definition = getDef(resourceDefinition(child).type);
 	const candidates = [parent,...resourceAncestors(architecture,parent)];
-	const accepted = candidates.find(candidate=>candidate.provider===child.provider && (child.kind==='module' || definition?.parents.includes(resourceDefinition(candidate).type) || !definition && resourceDefinition(candidate).type==='azurerm_resource_group'));
+	const accepted = candidates.find(candidate=>isTerraformContainer(candidate) && candidate.provider===child.provider && (child.kind==='module' || definition?.parents.includes(resourceDefinition(candidate).type) || !definition && resourceDefinition(candidate).type==='azurerm_resource_group'));
 	if (accepted) { return {ok:true,parentId:accepted.id,reason:'Place inside '+(accepted.label||accepted.name)+(accepted.id!==parent.id?' (nearest compatible ancestor)':'')}; }
 	return {ok:false,reason:definition ? resourceDefinition(child).label+' cannot be placed inside '+resourceDefinition(parent).label+'.'+(definition.parents.length?' Choose '+definition.parents.map(type=>getDef(type)?.displayName??type).join(' or ')+'.':' This resource belongs at the top level.') : 'No nesting rule is available for this resource. Use a visual frame instead.'};
 }

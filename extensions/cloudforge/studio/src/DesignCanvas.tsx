@@ -10,6 +10,7 @@ import { DependencyTools, dependencyStyle } from './DependencyTools.tsx';
 import { ConnectionCreate } from './ConnectionCreate.tsx';
 import { canConnect, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type SelectionAction } from './SelectionControls.tsx';
@@ -33,18 +34,36 @@ import { alignmentGuides, type GuideLine } from './alignmentGuides.ts';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
 import {
 	Background, BackgroundVariant, ConnectionMode, MarkerType, MiniMap, ReactFlow, SelectionMode,
-	useNodesState, useViewport, type OnNodesChange, type ReactFlowInstance, type Viewport
+	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
 } from '@xyflow/react';
 import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
 import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
 const multiSelectKeys = ['Control', 'Meta'];
+
+function minimapNodeClass(node: CanvasNode): string {
+	if (node.type === 'resource') { return isResourceContainer(node.data.resource) ? 'minimap-outline' : 'minimap-resource'; }
+	return node.data.item.kind === 'frame' ? 'minimap-outline' : 'minimap-drawing';
+}
+
+const CanvasMinimapNode = memo(function CanvasMinimapNode({ x, y, width, height, className, selected }: MiniMapNodeProps) {
+	if (className === 'minimap-outline') {
+		return <rect className={className} x={x} y={y} width={width} height={height} fill="none" stroke="var(--muted)" strokeOpacity={selected ? 0.85 : 0.42} strokeWidth={1} vectorEffect="non-scaling-stroke" />;
+	}
+	const resource = className === 'minimap-resource';
+	const cx = x + width / 2;
+	const cy = y + height / 2;
+	// A round stroke cap stays filled at minimap scales where an SVG circle becomes subpixel.
+	return <line className={className} x1={cx} x2={cx + 1} y1={cy} y2={cy}
+		stroke={resource ? 'var(--accent)' : 'var(--muted)'} strokeWidth={selected ? 5 : resource ? 3 : 2}
+		strokeLinecap="round" vectorEffect="non-scaling-stroke" />;
+});
 /** Isolate live zoom subscription from graph projections and parameter editors. */
 function CanvasBackground({ grid }: { grid: 'dots' | 'lines' | 'none' }) {
  const { zoom } = useViewport();
@@ -69,6 +88,27 @@ function CanvasDetail({ target }: { target: RefObject<HTMLElement | null> }) {
 	return null;
 }
 const zoomPresets = [0.1, 0.25, 0.5, 0.7, 1, 2, 4, 12, 20];
+const canvasShortcuts = [
+	['Find on canvas', 'Ctrl / Cmd + F'],
+	['Fit all / selection / 100%', 'Shift + 1 / 2 / 0'],
+	['Zoom in / out', '+ / −'],
+	['Paste text lines as sticky notes', 'Ctrl / Cmd + V'],
+	['Extend selection', 'Ctrl / Cmd + click'],
+	['Select an area / clone', 'Shift / Alt + drag'],
+	['Duplicate and repeat last move', 'Ctrl / Cmd + D'],
+	['Add a connected shape or note', 'Ctrl / Cmd + arrows'],
+	['Copy / paste style', 'Ctrl / Cmd + Alt + C / V'],
+	['Wrap selection in a frame', 'Ctrl / Cmd + Alt + F'],
+	['Add an adjacent sticky note', 'Tab / Shift + Tab'],
+	['Step between frames', 'Page Up / Page Down'],
+	['Move 1 px / 10 px', 'Arrows / Shift + arrows'],
+	['Edit / clear selection', 'Enter / Esc'],
+	['Select / pan / pen / text / note', 'V / H / P / T / N'],
+	['Shapes / connect', 'R, O, D / L'],
+	['Rotate drawings 15° / 1°', '[ or ] / Shift + [ or ]'],
+	['Focus selection / pan', 'F / Space + drag'],
+	['Focus selection toolbar / canvas', 'Alt + F10 / Esc'],
+];
 
 /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
 
@@ -103,6 +143,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const dispatch = useCallback((action: Action) => dispatchCanvasAction(mode, editArchitecture, action), [mode, editArchitecture]);
 	const [nodes, setNodes] = useNodesState<CanvasNode>([]);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
+	const [viewOpen, setViewOpen] = useState(false);
+	const viewDismissedByTouch = useRef(false);
 	const [grid, setGrid] = useState<'dots' | 'lines' | 'none'>('lines');
 	const [snap, setSnap] = useState(false);
 	const [guides, setGuides] = useState(true);
@@ -562,6 +604,13 @@ export const DesignCanvas = memo(function DesignCanvas({
 	return (
 		<CanvasActionMenu architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
 		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={handleKeys}
+			onPointerDownCapture={event => {
+				// The canvas handles touch gestures directly and may suppress the click used for dismissal.
+				if (viewOpen && event.pointerType === 'touch' && event.target instanceof Element && event.target.closest('.react-flow')) {
+					viewDismissedByTouch.current = true;
+					setViewOpen(false);
+				}
+			}}
 			onPaste={event => {
 				const target = event.target as HTMLElement;
 				if (mode !== 'visual' || target.closest('input, textarea, select, [contenteditable="true"]')) { return; }
@@ -686,7 +735,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 					onSelectionChange([id]);
 					setShowConnections(true);
 				}}/>}
-				{minimap && <MiniMap<CanvasNode> pannable zoomable nodeColor={node => node.type === 'board' && node.data.item.kind === 'frame' ? 'transparent' : '#8e79d9'} />}
+				{minimap && <MiniMap<CanvasNode> pannable zoomable ariaLabel="Canvas minimap" style={{ width: 176, height: 112 }} nodeComponent={CanvasMinimapNode}
+					nodeClassName={minimapNodeClass} maskColor="color-mix(in srgb, var(--canvas) 45%, transparent)" maskStrokeColor="var(--muted)" />}
 				{!creatingConnection && !selectedConnection && selectedIds.some(id=>canvasElements(architecture).some(item=>item.id===id)) && <SelectionAnchor ids={selectedIds.filter(id=>canvasElements(architecture).some(item=>item.id===id))} canvas={bounds}>{mode === 'visual' ? <SelectionControls architecture={architecture} ids={selectedIds} dispatch={dispatch} run={run} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} mode={mode} onInspect={onOpen} container={bounds.current}/> : <section className="selection-controls" aria-label="Graph inspection controls">{selectedIds.length === 1 && architecture.resources.some(resource => resource.id === selectedIds[0]) && <button onClick={() => onOpenDetails(selectedIds[0])}>Inspect resource</button>}<button onClick={() => run('fit')}>Focus selection</button><button onClick={() => run('clear')}>Clear selection</button></section>}</SelectionAnchor>}
 			</ReactFlow>
 			{selectedDependency && dependencyPick && mode === 'visual' && <DependencyTools architecture={architecture} dependency={selectedDependency} at={dependencyPick} dispatch={dispatch} onOpen={id => { setDependencyPick(undefined); onOpen(id); }} onClose={() => { setDependencyPick(undefined); bounds.current?.focus(); }}/>}
@@ -712,17 +762,37 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<button type="button" aria-label="Next match" disabled={!findMatches.length} onClick={() => stepFind(1)}><ChevronDown size={14} /></button>
 				<button type="button" aria-label="Close find" onClick={() => { setFindOpen(false); bounds.current?.focus(); }}><X size={14} /></button>
 			</div>}
-			<details className="canvas-options"><summary>View</summary><div className="view-options-content">
-				<label>Theme<select aria-label="Canvas theme" value={theme} onChange={event => onThemeChange(event.target.value as 'light' | 'dark')}><option value="light">Light</option><option value="dark">Dark</option></select></label>
-				<label>Grid<select aria-label="Canvas grid" value={grid} onChange={event => setGrid(event.target.value as typeof grid)}><option value="dots">Dots</option><option value="lines">Lines</option><option value="none">None</option></select></label>
-				<label><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} />Snap</label>
-				<label title="Snap to aligned edges and centres, or to equal spacing between neighbours, within 6 screen pixels. Grid snapping takes precedence."><input type="checkbox" checked={guides} onChange={event => {setGuides(event.target.checked);setGuideLines([]);}} />Alignment guides</label>
-				<label><input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} />Show connections</label>
-				<label title="Light lines for every Terraform reference. Off: a resource's references show only while it is selected."><input type="checkbox" checked={allDependencies} onChange={event=>setAllDependencies(event.target.checked)}/>Show Terraform dependencies</label>
-				<label><input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} />Show automatic and dependency labels</label>
-				<button aria-pressed={minimap} onClick={() => setMinimap(value => !value)}>Minimap</button>
-				<details className="canvas-shortcuts"><summary>Keyboard shortcuts</summary><p>Ctrl / Cmd + F: find on canvas<br/>Shift + 1 / 2 / 0: fit all / selection / 100%; + / -: zoom<br/>Ctrl / Cmd + V (text lines): paste as sticky-note cluster<br/>Ctrl / Cmd + click: extend selection<br/>Shift + drag: select an area; Alt + drag: clone<br/>Ctrl / Cmd + D: duplicate (repeats last move)<br/>Ctrl / Cmd + Arrows: spawn connected shape / note<br/>Ctrl / Cmd + Alt + C / V: copy / paste style<br/>Ctrl / Cmd + Alt + F: wrap selection in frame<br/>Tab / Shift + Tab on sticky note: spawn adjacent note<br/>PageUp / PageDown: step between frames<br/>Arrows: move 1 px; Shift + arrows: 10 px<br/>Enter: edit; Escape: clear selection<br/>V: select; H: pan; P: pen; T: text; N: note; R/O/D: shapes; L: connect<br/>[ and ]: rotate drawings 15° (Shift: 1°)<br/>F: focus selection; Space + drag: pan<br/>Alt + F10: move to the selection toolbar; Escape: back to the canvas<br/>Copy, duplicate, group and layer actions are in the selection menu.</p></details>
-			</div></details>
+			<div className="canvas-options">
+				<Dialog.Root modal={false} open={viewOpen} onOpenChange={setViewOpen}>
+					<Dialog.Trigger type="button" className="canvas-view-trigger"><SlidersHorizontal size={15} aria-hidden="true" />View<ChevronDown size={13} aria-hidden="true" /></Dialog.Trigger>
+					<Dialog.Content className="canvas-view-panel" aria-describedby={undefined} onPaste={event => event.stopPropagation()} onCloseAutoFocus={event => {
+						if (!viewDismissedByTouch.current) { return; }
+						viewDismissedByTouch.current = false;
+						event.preventDefault();
+						if (document.activeElement === document.body) { bounds.current?.focus({ preventScroll: true }); }
+					}}>
+						<header><Dialog.Title>Canvas view</Dialog.Title><Dialog.Close type="button" aria-label="Close canvas view"><X size={16} aria-hidden="true" /></Dialog.Close></header>
+						<fieldset>
+							<legend>Appearance and alignment</legend>
+							<label>Theme<select aria-label="Canvas theme" value={theme} onChange={event => onThemeChange(event.target.value as 'light' | 'dark')}><option value="light">Light</option><option value="dark">Dark</option></select></label>
+							<label>Grid<select aria-label="Canvas grid" value={grid} onChange={event => setGrid(event.target.value as typeof grid)}><option value="dots">Dots</option><option value="lines">Lines</option><option value="none">None</option></select></label>
+							<label>Snap to grid<input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} /></label>
+							<label title="Align edges, centres and spacing. Grid snapping takes precedence.">Alignment guides<input type="checkbox" checked={guides} onChange={event => { setGuides(event.target.checked); setGuideLines([]); }} /></label>
+						</fieldset>
+						<fieldset>
+							<legend>Visibility</legend>
+							<label>Connections<input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} /></label>
+							<label title="When off, Terraform references appear for selected resources.">Terraform dependencies<input type="checkbox" checked={allDependencies} onChange={event => setAllDependencies(event.target.checked)} /></label>
+							<label title="Show automatic and Terraform dependency labels.">Connection labels<input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} /></label>
+							<label>Minimap<input type="checkbox" checked={minimap} onChange={event => setMinimap(event.target.checked)} /></label>
+						</fieldset>
+						<details className="canvas-shortcuts">
+							<summary><Keyboard size={15} aria-hidden="true" />Keyboard shortcuts<ChevronDown size={13} aria-hidden="true" /></summary>
+							<dl>{canvasShortcuts.map(([action, keys]) => <div key={action}><dt>{action}</dt><dd><kbd>{keys}</kbd></dd></div>)}</dl>
+						</details>
+					</Dialog.Content>
+				</Dialog.Root>
+			</div>
 			{dropFeedback&&<div className={'container-drop-status '+(dropFeedback.ok?'valid':'invalid')} role="status">{dropFeedback.reason}</div>}
 			<div className="canvas-navigation" role="group" aria-label="Zoom and navigation">
 				{frames.length > 0 && <details className="canvas-frames-nav">

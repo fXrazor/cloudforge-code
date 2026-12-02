@@ -1,5 +1,35 @@
 # CloudForge Code OSS handoff
 
+## Studio integration handoff — 2 December 2026
+
+- **Integration:** [CloudForge Code OSS PR #25](https://github.com/fXrazor/cloudforge-code/pull/25) targets main. Worktree C:/cf-studio-fix, branch codex/studio-template-containment-hcl, base ac49a9d9748357bdad8669654b7a4ea1d653e42d, implementation c9fc494b5e459d809f7ec1b177358269fd7163f1. The CloudForge extension owns the Studio UI and canvas host protocol changes. This integration has no Rust changes.
+- **Verified for integration:** 327 Studio tests and 240 extension tests passed, including the Stage 2 fixture with CLOUDFORGE_REPO pointed at the Backend checkout. Both TypeScript checks and webview staging passed. Simulated Chromium covered View dismissal, template duplication and reopen, the HCL editor fallback, Azure region bindings and undo, Kubernetes namespace placement, and panning with 54 visible resource markers and 19 outlines on the AKS minimap.
+- **Next:** Stage the extension into Windows Code OSS with the matching Rust service. Reopen an affected project and verify template containment, first HCL paint, View dismissal, minimap navigation, namespace placement, and Azure region Save All with the live service before packaging.
+
+## Studio Azure region inputs, Kubernetes namespaces, and minimap — 2 December 2026
+
+- **Workspace:** `C:/cf-studio-fix`, branch `codex/studio-template-containment-hcl`, desktop base `ac49a9d9748357bdad8669654b7a4ea1d653e42d`. Desktop Studio owns all changes.
+- **Azure inputs:** Variables now offers **Add Azure region**. `VariablePanel.tsx`, `VariableConfigurator.tsx`, `fieldBindings.ts`, `model.ts`, and `terraformProjection.ts` use canonical Azure region codes and existing Terraform string variables. Creating and binding selected writable Azure locations is one undo step. The UI lists resources before binding and when editing the input. New declarations use the existing Save All file review. Defaults already declared in Terraform are edited in source.
+- **Namespaces:** `resourceValues.ts`, `serviceAdapter.ts`, `autoLayout.ts`, and the Studio catalogue resolve supported Kubernetes workloads by explicit `metadata.namespace` and provider configuration. Authored visual placement keeps precedence. The layout update changes canvas membership and coordinates.
+- **Minimap:** `DesignCanvas.tsx` and `styles.css` retain the viewport indicator, panning, and zooming. Containers and frames use transparent outlines and resource markers retain their screen size.
+- **Checks:** 327 Studio tests, Studio TypeScript, the production preview build, and webview staging passed. Chromium checked the AKS preview's 54 resource markers and 19 outlines, minimap panning, the bulk input and undo flow, and Studio rendering of an injected namespace graph. The 60-template audit resolved all 979 declared parent relationships with zero detected geometry violations.
+- **Next:** Stage the extension into a Windows Code OSS build, exercise the region save review against a real architecture, and reopen a Terraform-backed Kubernetes project to verify namespace membership with the live service.
+
+## Studio View menu refinement — 2 December 2026
+
+- **Workspace:** `C:/cf-studio-fix`, branch `codex/studio-template-containment-hcl`, desktop base `ac49a9d9748357bdad8669654b7a4ea1d653e42d`. This pass changes `extensions/cloudforge/studio/src/DesignCanvas.tsx` and `styles.css`.
+- **Behavior:** Grouped appearance, alignment, and visibility controls live in a non-modal View popover. A click outside dismisses it and still reaches the clicked control or canvas. Canvas touch gestures dismiss on pointer-down. Escape and the close button return focus to View. The keyboard shortcut list can expand and scroll in short windows.
+- **Checks:** Studio TypeScript, 17 targeted canvas and panel tests, production preview build, and Chromium mouse, keyboard, and narrow touch interactions passed. The existing AKS review preview was rebuilt. Its host is simulated.
+- **Next:** Include the refreshed Studio bundle in the next Windows Code OSS staging run and verify View dismissal in the hosted webview.
+
+## Studio template containment and Terraform editor latency — 2 December 2026
+
+- **Workspace:** `C:/cf-studio-fix`, branch `codex/studio-template-containment-hcl`, based on desktop `ac49a9d9748357bdad8669654b7a4ea1d653e42d`. The pinned upstream baseline `a3cabfed1ada486415b1d3b4fff66bb2d47771ac` remains identifiable. The Windows-managed worktree hit long paths, so this branch uses a short, attached local checkout.
+- **Layout:** `studio/src/templateLayout.ts`, `resourceHierarchy.ts`, `autoLayout.ts`, and `serviceAdapter.ts` preserve template-defined nesting and provide sized visual boxes for authored parent resources. A template with overlapping resource-only geometry is arranged inside its own hierarchy. New resources in an existing graph use the first-open containment refinement. The desktop canvas host in `src/canvas/protocol.ts` stores sizes and address-keyed parent choices through refresh and reopen.
+- **Editor:** `studio/src/terraformProjection.ts`, `CodePanel.tsx`, `CodeEditor.tsx`, `ResourceWorkspace.tsx`, and `App.tsx` project the selected resource on demand, reuse existing diagnostics, warm Monaco during idle time, and let the selected HCL paint before Monaco starts. See the [acceptance criteria and PR review notes](docs/cloudforge/studio-template-containment-and-hcl.md).
+- **Evidence:** 325 Studio tests passed. The full desktop extension run passed 239 tests, and the Stage 2 fixture test passed on rerun with `CLOUDFORGE_REPO` pointing to the Backend checkout. Both TypeScript checks, the production preview build, and Studio webview staging passed. The synthetic catalogue audit covered the 30 built-ins at Backend `9bf399fca636034ac3c8f8a70bc1009ef6f538ed` and 30 online templates at `4327f901f7a986b7c0c4e58383adf012c898f16a`, resolving all 979 authored parent relationships with zero tested geometry violations. The browser fixture verified duplicate placement, reopen after opaque node IDs change, switching resources in the editor, and draft editing when Monaco fails.
+- **Next:** Stage the extension into a Windows Code OSS build, reopen an existing affected diagram, and use **Arrange diagram** if its saved presentation predates this fix. Repeat the template and editor checks with the live service before packaging.
+
 ## Trivy: sort findings worst-first in the add summary — Claude, 2 December 2026
 
 Dale asked to continue. Branch **claude/merge-all-into-main**, based on `origin/main` at `8dcea82d36e`. Desktop only; no Rust change.

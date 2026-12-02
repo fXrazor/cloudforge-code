@@ -30,6 +30,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .variable-value-heading h3 { font-size: 12px; font-weight: 600; }
 .variable-enable { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); min-height: 26px; cursor: pointer; }
 .variable-configurator input[type=checkbox] { width: 15px; height: 15px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
+.variable-resource-uses { max-height: 168px; overflow: auto; overflow-wrap: anywhere; margin: 0; padding-inline-start: 20px; }
 .variable-unset { padding: 10px; border: 1px dashed var(--border-strong); border-radius: 5px; color: var(--muted); font-size: 11px; }
 .variable-effective { display: flex; align-items: flex-start; gap: 10px; padding: 12px; background: var(--accent-soft); border-radius: 6px; font-size: 12px; min-width: 0; }
 .variable-effective > svg { color: var(--accent); flex-shrink: 0; margin-top: 1px; }

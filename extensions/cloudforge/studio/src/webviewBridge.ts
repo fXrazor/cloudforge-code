@@ -79,7 +79,7 @@ export interface HostViewState {
 	readonly sampleContext: unknown;
 	/** Technical Graph presentation and graph-only pins; never merged into nodePositions. */
 	readonly graph?: HostGraphViewState;
-	/** Per-resource icon choices, which Terraform does not record. The host keeps well-formed entries only. */
+	/** Per-resource appearance and visual containment. The host keeps well-formed entries only. */
 	readonly appearance?: Readonly<Record<string, HostResourceAppearance>>;
 	/** Resource id → Terraform address when this state was written, so renumbered ids can be followed. */
 	readonly addresses?: Readonly<Record<string, string>>;
@@ -90,6 +90,8 @@ export interface HostResourceAppearance {
 	readonly iconSize?: number;
 	readonly iconKind?: string;
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
+	readonly visualParent?: string | null;
+	readonly containerSize?: { readonly width: number; readonly height: number };
 }
 
 export interface HostGraphViewState {

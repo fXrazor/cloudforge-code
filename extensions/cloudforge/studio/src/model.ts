@@ -8,7 +8,7 @@ import { elementEndpoint, endpointKey, normaliseArchitectureConnections, type Ar
 export type { DesignEndpoint } from './connectionEndpoints.ts';
 import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvasOperations.ts';
 import { createRekeyer } from './resourceIdentity.ts';
-import { bindingKey, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
+import { bindingKey, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
@@ -33,6 +33,7 @@ export interface Resource {
 	parentId?: string;
 	/** Visual containment override. Undefined follows inheritance; null explicitly means canvas. */
 	visualParentId?: string | null;
+	/** A sized resource can act as a visual container even without Terraform inheritance rules. */
 	containerSize?: { width: number; height: number };
 	inheritanceOverrides?: string[];
 	canvasLocked?: boolean;
@@ -201,7 +202,7 @@ export type Edit =
 	| { type: 'deleteItem'; id: string }
 	| { type: 'importVariables'; variables: VariableDefinition[]; override: boolean }
 	| { type: 'addVariables'; variables: VariableDefinition[] }
-	| { type: 'saveVariable'; variable: VariableDefinition }
+	| { type: 'saveVariable'; variable: VariableDefinition; azureRegionTargets?: readonly string[] }
 	| { type: 'deleteVariable'; id: string }
 	| { type: 'saveOutput'; output: OutputDefinition }
 	| { type: 'deleteOutput'; id: string }
@@ -414,7 +415,22 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 			if (variableError(action.variable, variables)) { return architecture; }
 			const previous = variables.find(variable => variable.id === action.variable.id);
 			if (previous && previous.name !== action.variable.name && variableUses(architecture).has(previous.name)) { return architecture; }
-			return { ...architecture, variables: previous ? variables.map(variable => variable.id === previous.id ? action.variable : variable) : [...variables, action.variable] };
+			const next = { ...architecture, variables: previous ? variables.map(variable => variable.id === previous.id ? action.variable : variable) : [...variables, action.variable] };
+			if (!action.azureRegionTargets?.length) { return next; }
+			if (action.variable.type !== 'string' || action.variable.sensitive) { return architecture; }
+			const targets = new Set(action.azureRegionTargets);
+			if (next.resources.filter(resource => targets.has(resource.id) && acceptsAzureRegionInput(resource)).length !== targets.size) { return architecture; }
+			return { ...next, resources: next.resources.map(resource => {
+				if (!targets.has(resource.id)) { return resource; }
+				const key = bindingKey({ kind: 'region' });
+				const resourceRefs = { ...resource.resourceRefs };
+				delete resourceRefs[key];
+				return {
+					...resource, resourceRefs,
+					fieldBindings: { ...resource.fieldBindings, [key]: { variableId: action.variable.id } },
+					inheritanceOverrides: [...new Set([...resource.inheritanceOverrides ?? [], 'location'])],
+				};
+			}) };
 		}
 		case 'deleteVariable': {
 			const variable = architecture.variables?.find(variable => variable.id === action.id);
