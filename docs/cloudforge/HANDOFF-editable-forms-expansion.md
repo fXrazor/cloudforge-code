@@ -2,10 +2,9 @@
 
 ## A2 progress (Claude, 1 December 2026) — pushed to `fXrazor/docs-handoff-investigation-findings`
 
-- **Disk chain fixed + Azure catalog at 21** (commits `d07f91f52b3`, `82dc5ab0a45`): `os_disk.managed_disk_id`/`disk_encryption_set_id` wired; added `azurerm_managed_disk`, `azurerm_snapshot`, `azurerm_image`, `azurerm_disk_encryption_set`, `azurerm_windows_virtual_machine`, `azurerm_virtual_network_peering`, `azurerm_nat_gateway`, `azurerm_subnet_nat_gateway_association`, `azurerm_private_dns_zone` — all with full 9-field metadata and refTypes. Updated `serviceAdapter.test.ts` fallback test to a still-uncatalogued type.
-- **Metadata sweep started** (this commit): shared `tags` + RG, Virtual network, Subnet attributes now carry the help fields.
-- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 314/314.
-- **Remaining A2:** metadata sweep on NSG, subnet-NSG-assoc, Public IP, Network interface, Linux VM, Storage account, Key vault, AKS, Log Analytics. Then A3 (AWS 12→20 + EBS chain) and A4 (GCP 7→17 + disk/snapshot/image chain).
+- **A2 Azure COMPLETE (21 resources, full metadata, disk chain fixed).** `os_disk.managed_disk_id`/`disk_encryption_set_id` wired; added `azurerm_managed_disk`, `azurerm_snapshot`, `azurerm_image`, `azurerm_disk_encryption_set`, `azurerm_windows_virtual_machine`, `azurerm_virtual_network_peering`, `azurerm_nat_gateway`, `azurerm_subnet_nat_gateway_association`, `azurerm_private_dns_zone`. The 9 help metadata fields now cover **every attribute of all 21 resources** (incl. shared `tags`). Updated `serviceAdapter.test.ts` fallback test to a still-uncatalogued type.
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 345/345 (on merged main).
+- **Next:** A3 (AWS 12→20 + EBS volume/snapshot chain) and A4 (GCP 7→17 + disk/snapshot/image chain), same 9-field metadata + refTypes pattern.
 
 ## Status: A1 Complete → A2-A4 Ready for Next Agent
 
