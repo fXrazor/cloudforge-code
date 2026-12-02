@@ -20,7 +20,7 @@ import { Activity, Eye, GitBranch, Boxes, Layers, LayoutGrid, ShieldAlert, Alert
 import type { Action, Architecture, DesignMode } from './model.ts';
 import type { FileResourceValues } from './resourceValues.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
-import { applyWaves, graphLenses, graphOverlays, layerLabels, lensEdges, matchesQuery, neighbourhood, projectTechnicalGraph, traceNode, type NodeOverlay, type PlanAction, type GraphCategory, type GraphEdge, type GraphNode, type GraphPort, type GraphInput, type TechnicalGraphSnapshot } from './technicalGraph.ts';
+import { applyWaves, downstreamCounts, graphLenses, graphOverlays, indexGraphEdges, layerLabels, lensEdges, matchesQuery, neighbourhood, projectTechnicalGraph, traceNode, traceNodeFromIndex, type NodeOverlay, type PlanAction, type GraphCategory, type GraphEdge, type GraphNode, type GraphPort, type GraphInput, type TechnicalGraphSnapshot } from './technicalGraph.ts';
 import { inputSize, layoutTechnicalGraph, placeInputs, treeConnector, treeLinkPath, treeParents, visiblePortCount, type GraphLane } from './technicalGraphLayout.ts';
 import { graphEditAllowed, type GraphPresentation, type GraphPresentationAction, type RouteStyle } from './graphPresentation.ts';
 import { relationshipNames } from './infrastructureRelationships.ts';
@@ -239,6 +239,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	// React Flow unmounts in the bundled view; drop its instance so effects never use a stale one.
 	useEffect(() => { if (bundled) { setFlow(undefined); } }, [bundled]);
 	const visibleEdges = useMemo(() => lensEdges(snapshot, presentation.lens, presentation.showMembership), [snapshot, presentation.lens, presentation.showMembership]);
+	const visibleAdjacency = useMemo(() => indexGraphEdges(visibleEdges), [visibleEdges]);
 	const expanded = useMemo(() => new Set(presentation.expanded), [presentation.expanded]);
 	const collapsedSet = useMemo(() => new Set(presentation.collapsed), [presentation.collapsed]);
 	// Descendant counts for the tree's fold toggles (configured ownership only).
@@ -255,7 +256,9 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	useEffect(() => { if (spotlight && flow) { void flow.fitView({ nodes: [...spotlight].map(id => ({ id })), padding: 0.12, maxZoom: 1, duration: 280 }); } }, [spotlight, flow]);
 	const layout = useMemo(() => layoutTechnicalGraph(snapshot, { layout: presentation.layout, expanded, compact: false, pins: presentation.pins, edges: visibleEdges, visible: focusSet, spacing: presentation.spacing, height: presentation.height, collapsed: collapsedSet }), [collapsedSet, snapshot, presentation.layout, expanded, presentation.pins, visibleEdges, focusSet, presentation.spacing, presentation.height]);
 	const inputLayout = useMemo(() => presentation.showInputs && presentation.layout !== 'tree' ? placeInputs(snapshot.inputs.map(input => ({ ...input, consumers: input.consumers.filter(consumer => layout.positions[consumer.resourceId]) })), layout) : { positions: {} as Record<string, { x: number; y: number }> }, [presentation.showInputs, presentation.layout, snapshot.inputs, layout]);
-	const impact = useMemo(() => Object.fromEntries(snapshot.nodes.map(node => [node.id, traceNode(visibleEdges.filter(edge => edge.ordering), node.id).downstream.size])), [snapshot, visibleEdges]);
+	const impact = useMemo(() => presentation.overlay === 'impact'
+		? downstreamCounts(visibleEdges.filter(edge => edge.ordering), snapshot.nodes.map(node => node.id))
+		: {}, [presentation.overlay, snapshot.nodes, visibleEdges]);
 	const badgeFor = useCallback((node: GraphNode): CardData['badge'] => {
 		if (presentation.overlay === 'plan') {
 			const change = overlays.byNode[node.id]?.plan;
@@ -273,7 +276,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		return undefined;
 	}, [presentation.overlay, overlays, plan, waves, impact, snapshot.nodes]);
 	const selectedNode = snapshot.nodes.find(node => node.id === selectedId);
-	const trace = useMemo(() => selectedNode ? traceNode(visibleEdges, selectedNode.id) : undefined, [visibleEdges, selectedNode]);
+	const trace = useMemo(() => selectedNode ? traceNodeFromIndex(visibleAdjacency, selectedNode.id) : undefined, [visibleAdjacency, selectedNode]);
 	const selectedEdge = snapshot.edges.find(edge => edge.id === selectedEdgeId);
 	useEffect(() => { if (selectedEdgeId && !selectedEdge) { setSelectedEdgeId(''); } }, [selectedEdgeId, selectedEdge]);
 	const [pathTargetId, setPathTargetId] = useState('');
