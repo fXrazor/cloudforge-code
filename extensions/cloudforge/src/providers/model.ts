@@ -62,16 +62,61 @@ export interface ProvidersModel {
 	readonly attentionCount: number;
 }
 
+/** Canonical hostnames for the two built-in public provider registries. */
+export const TERRAFORM_REGISTRY_HOST = 'registry.terraform.io' as const;
+export const OPENTOFU_REGISTRY_HOST = 'registry.opentofu.org' as const;
+export type KnownRegistryHost = typeof TERRAFORM_REGISTRY_HOST | typeof OPENTOFU_REGISTRY_HOST;
+
+export function isKnownRegistryHost(value: string): value is KnownRegistryHost {
+	return value === TERRAFORM_REGISTRY_HOST || value === OPENTOFU_REGISTRY_HOST;
+}
+
 /** `hostname/namespace/type` with registry-safe segments. */
 export function isProviderAddress(value: string): boolean {
 	const parts = value.split('/');
 	return parts.length === 3 && /^[a-z0-9.-]+$/i.test(parts[0]) && parts[0].includes('.') && parts.slice(1).every(part => /^[a-z0-9_-]+$/i.test(part));
 }
 
+/** Extracts the lowercase registry hostname from a canonical `host/namespace/type` address. */
+export function registryHostOf(address: string): string | undefined {
+	if (!isProviderAddress(address)) {
+		return undefined;
+	}
+	return address.split('/')[0].toLowerCase();
+}
+
+/** Human-readable registry name for known hosts; returns custom hosts verbatim. */
+export function registryDisplayName(addressOrHost: string): string {
+	const rawHost = addressOrHost.includes('/') ? registryHostOf(addressOrHost) : addressOrHost.toLowerCase();
+	if (rawHost === TERRAFORM_REGISTRY_HOST) {
+		return 'Terraform Registry';
+	}
+	if (rawHost === OPENTOFU_REGISTRY_HOST) {
+		return 'OpenTofu Registry';
+	}
+	return rawHost ?? addressOrHost;
+}
+
 /** `registry.terraform.io/hashicorp/azurerm` → `hashicorp/azurerm`. */
 export function shortProviderName(address: string): string {
 	const parts = address.split('/');
 	return parts.length === 3 ? parts[1] + '/' + parts[2] : address;
+}
+
+/** Public registry page for a provider (and version), for "Show in Registry". */
+export function registryPageUrl(address: string, version?: string): string | undefined {
+	const [host, namespace, type] = address.split('/');
+	if (!namespace || !type || !/^[a-z0-9_-]+$/i.test(namespace) || !/^[a-z0-9_-]+$/i.test(type)) {
+		return undefined;
+	}
+	const safeVersion = version && /^[A-Za-z0-9._+-]+$/.test(version) ? version : undefined;
+	if (host === TERRAFORM_REGISTRY_HOST) {
+		return `https://registry.terraform.io/providers/${namespace}/${type}/${safeVersion ?? 'latest'}`;
+	}
+	if (host === OPENTOFU_REGISTRY_HOST) {
+		return `https://search.opentofu.org/provider/${namespace}/${type}${safeVersion ? '/v' + safeVersion : ''}`;
+	}
+	return undefined;
 }
 
 /** Numeric-aware descending semver-ish sort; prerelease tails sort after their release. */
@@ -145,6 +190,17 @@ export function newestMatchingVersion(versions: readonly string[], constraint: s
 	return constraint
 		? releases.find(version => versionMatchesConstraint(version, constraint))
 		: releases.find(version => !version.includes('-'));
+}
+
+export type ConstraintFit = 'fits' | 'outside' | 'none';
+
+/** Classifies whether `version` satisfies an architecture's `required_providers` constraint. */
+export function classifyVersionConstraintFit(version: string, constraint: string | undefined): ConstraintFit {
+	const trimmed = constraint?.trim();
+	if (!trimmed) {
+		return 'none';
+	}
+	return versionMatchesConstraint(version, trimmed) ? 'fits' : 'outside';
 }
 
 export function buildProvidersModel(input: {
@@ -246,6 +302,8 @@ export interface BrowseProvider {
 	readonly address: string;
 	readonly label: string;
 	readonly description: string;
+	readonly purpose?: string;
+	readonly studioSupportNote?: string;
 }
 
 export interface BrowseGroup {
@@ -254,8 +312,51 @@ export interface BrowseGroup {
 	readonly providers: readonly BrowseProvider[];
 }
 
+export interface ProviderGuidance {
+	readonly shortName: string;
+	readonly label: string;
+	readonly purpose: string;
+	readonly studioSupportNote?: string;
+}
+
+export interface ArtifactTaxonomyEntry {
+	readonly id: 'provider' | 'schema' | 'module' | 'template';
+	readonly label: string;
+	readonly summary: string;
+	readonly boundary: string;
+}
+
+/** Keeps provider binaries, extracted schemas, Terraform modules, and CloudForge templates distinct. */
+export const PROVIDER_ARTIFACT_TAXONOMY: readonly ArtifactTaxonomyEntry[] = [
+	{
+		id: 'provider',
+		label: 'Provider archive',
+		summary: 'A platform-specific executable mirrored from a Terraform or OpenTofu registry.',
+		boundary: 'Downloading caches the binary locally; it does not edit HCL, update .terraform.lock.hcl, or run init.',
+	},
+	{
+		id: 'schema',
+		label: 'Provider schema',
+		summary: 'Resource and argument metadata extracted offline from a verified Windows provider archive or imported snapshot.',
+		boundary: 'A schema powers Studio forms and local checks; it cannot run init or plan on its own.',
+	},
+	{
+		id: 'module',
+		label: 'Terraform module',
+		summary: 'Reusable HCL referenced by a module block from a local path, Git repository, or module registry.',
+		boundary: 'Imported from Studio Resource Catalogue; separate from provider binaries and never auto-downloaded here.',
+	},
+	{
+		id: 'template',
+		label: 'CloudForge template',
+		summary: 'A curated starter architecture package managed in the Template Library.',
+		boundary: 'Starter HCL and optional canvas layout; separate from provider mirrors and Terraform modules.',
+	},
+];
+
 export type ProviderLibraryMessage =
-	| { readonly type: 'ready' | 'refresh' | 'importSchema' | 'browseOther' }
+	| { readonly type: 'ready' | 'refresh' | 'importSchema' }
+	| { readonly type: 'browseOther'; readonly registry?: KnownRegistryHost }
 	| { readonly type: 'versions'; readonly address: string; readonly refresh: boolean }
 	| { readonly type: 'chooseVersion'; readonly address: string }
 	| { readonly type: 'download' | 'extract' | 'registry'; readonly address: string; readonly version: string };
@@ -264,10 +365,20 @@ export function parseProviderLibraryMessage(value: unknown): ProviderLibraryMess
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
 		return undefined;
 	}
-	const { type, address, version, refresh } = value as Record<string, unknown>;
+	const { type, address, version, refresh, registry } = value as Record<string, unknown>;
 	switch (type) {
-		case 'ready': case 'refresh': case 'importSchema': case 'browseOther':
+		case 'ready': case 'refresh': case 'importSchema':
 			return { type };
+		case 'browseOther': {
+			if (registry === undefined) {
+				return { type };
+			}
+			if (typeof registry !== 'string') {
+				return undefined;
+			}
+			const normalizedHost = registry.trim().toLowerCase();
+			return isKnownRegistryHost(normalizedHost) ? { type, registry: normalizedHost } : undefined;
+		}
 	}
 	if (typeof address !== 'string' || address.length > 256 || !isProviderAddress(address)) {
 		return undefined;
@@ -287,35 +398,86 @@ export function parseProviderLibraryMessage(value: unknown): ProviderLibraryMess
 	}
 }
 
-/** Common providers for the Browse section; any other address can be added by hand. */
-export const BROWSE_GROUPS: readonly BrowseGroup[] = [
+interface CuratedProviderSpec {
+	readonly shortName: string;
+	readonly label: string;
+	readonly purpose: string;
+	readonly studioSupportNote?: string;
+}
+
+interface CuratedGroupSpec {
+	readonly id: string;
+	readonly label: string;
+	readonly providers: readonly CuratedProviderSpec[];
+}
+
+/** Curated starter providers shared across Terraform Registry and OpenTofu Registry. */
+const CURATED_GROUPS: readonly CuratedGroupSpec[] = [
 	{ id: 'cloud', label: 'Cloud platforms', providers: [
-		{ address: 'registry.terraform.io/hashicorp/azurerm', label: 'Azure Resource Manager', description: 'hashicorp/azurerm' },
-		{ address: 'registry.terraform.io/azure/azapi', label: 'Azure API', description: 'azure/azapi' },
-		{ address: 'registry.terraform.io/hashicorp/azuread', label: 'Microsoft Entra ID', description: 'hashicorp/azuread' },
-		{ address: 'registry.terraform.io/hashicorp/aws', label: 'Amazon Web Services', description: 'hashicorp/aws' },
-		{ address: 'registry.terraform.io/hashicorp/google', label: 'Google Cloud', description: 'hashicorp/google' },
-		{ address: 'registry.terraform.io/hashicorp/google-beta', label: 'Google Cloud (beta)', description: 'hashicorp/google-beta' },
+		{ shortName: 'hashicorp/azurerm', label: 'Azure Resource Manager', purpose: 'Provisions core Microsoft Azure infrastructure resources via ARM.', studioSupportNote: 'Studio visual forms supported for bundled AzureRM resource types.' },
+		{ shortName: 'azure/azapi', label: 'Azure API', purpose: 'Manages Azure ARM REST APIs directly, including preview features before AzureRM support.', studioSupportNote: 'Edit generic azapi resources in Terraform HCL or extracted schema fields.' },
+		{ shortName: 'hashicorp/azuread', label: 'Microsoft Entra ID', purpose: 'Manages Microsoft Entra ID directory users, groups, applications, and service principals.', studioSupportNote: 'No bundled Studio visual forms yet; author azuread_* resources in Terraform HCL.' },
+		{ shortName: 'hashicorp/aws', label: 'Amazon Web Services', purpose: 'Provisions Amazon Web Services cloud infrastructure and managed services.', studioSupportNote: 'Studio visual forms supported for bundled AWS resource types.' },
+		{ shortName: 'hashicorp/google', label: 'Google Cloud', purpose: 'Provisions generally available Google Cloud infrastructure and services.', studioSupportNote: 'Studio visual forms supported for bundled Google Cloud resource types.' },
+		{ shortName: 'hashicorp/google-beta', label: 'Google Cloud (beta)', purpose: 'Exposes Google Cloud beta APIs and preview resource fields alongside google.', studioSupportNote: 'Extract a schema snapshot or author beta-specific fields in Terraform HCL.' },
 	] },
 	{ id: 'containers', label: 'Containers', providers: [
-		{ address: 'registry.terraform.io/hashicorp/kubernetes', label: 'Kubernetes', description: 'hashicorp/kubernetes' },
-		{ address: 'registry.terraform.io/hashicorp/helm', label: 'Helm', description: 'hashicorp/helm' },
+		{ shortName: 'hashicorp/kubernetes', label: 'Kubernetes', purpose: 'Manages Kubernetes namespaces, workloads, services, and cluster configuration.' },
+		{ shortName: 'hashicorp/helm', label: 'Helm', purpose: 'Deploys and manages Kubernetes applications packaged as Helm charts.' },
 	] },
 	{ id: 'utility', label: 'Utility', providers: [
-		{ address: 'registry.terraform.io/hashicorp/random', label: 'Random', description: 'hashicorp/random' },
-		{ address: 'registry.terraform.io/hashicorp/null', label: 'Null', description: 'hashicorp/null' },
-		{ address: 'registry.terraform.io/hashicorp/local', label: 'Local', description: 'hashicorp/local' },
-		{ address: 'registry.terraform.io/hashicorp/tls', label: 'TLS', description: 'hashicorp/tls' },
-		{ address: 'registry.terraform.io/hashicorp/time', label: 'Time', description: 'hashicorp/time' },
-		{ address: 'registry.terraform.io/hashicorp/http', label: 'HTTP', description: 'hashicorp/http' },
-		{ address: 'registry.terraform.io/hashicorp/archive', label: 'Archive', description: 'hashicorp/archive' },
+		{ shortName: 'hashicorp/random', label: 'Random', purpose: 'Generates deterministic random suffixes, IDs, and passwords stored in state.' },
+		{ shortName: 'hashicorp/null', label: 'Null', purpose: 'Runs lifecycle triggers without provisioning an external cloud resource.' },
+		{ shortName: 'hashicorp/local', label: 'Local', purpose: 'Reads and renders local workspace files during configuration evaluation.' },
+		{ shortName: 'hashicorp/tls', label: 'TLS', purpose: 'Generates private keys, certificate signing requests, and self-signed TLS certificates.' },
+		{ shortName: 'hashicorp/time', label: 'Time', purpose: 'Tracks static timestamps, rotation windows, and controlled delays in state.' },
+		{ shortName: 'hashicorp/http', label: 'HTTP', purpose: 'Reads data from HTTP/HTTPS endpoints via read-only data sources.' },
+		{ shortName: 'hashicorp/archive', label: 'Archive', purpose: 'Packages local source files into ZIP or tar archives for functions and deployments.' },
 	] },
 	{ id: 'services', label: 'Services', providers: [
-		{ address: 'registry.terraform.io/integrations/github', label: 'GitHub', description: 'integrations/github' },
-		{ address: 'registry.terraform.io/cloudflare/cloudflare', label: 'Cloudflare', description: 'cloudflare/cloudflare' },
-		{ address: 'registry.terraform.io/datadog/datadog', label: 'Datadog', description: 'datadog/datadog' },
+		{ shortName: 'integrations/github', label: 'GitHub', purpose: 'Manages GitHub repositories, teams, branch protections, and Actions settings.' },
+		{ shortName: 'cloudflare/cloudflare', label: 'Cloudflare', purpose: 'Configures Cloudflare DNS zones, WAF rules, Workers, and Zero Trust policies.' },
+		{ shortName: 'datadog/datadog', label: 'Datadog', purpose: 'Manages Datadog monitors, dashboards, SLOs, and cloud integrations.' },
 	] },
 ];
+
+const CURATED_BY_SHORT_NAME: ReadonlyMap<string, ProviderGuidance> = new Map(
+	CURATED_GROUPS.flatMap(group => group.providers.map(provider => [
+		provider.shortName.toLowerCase(),
+		{
+			shortName: provider.shortName,
+			label: provider.label,
+			purpose: provider.purpose,
+			...(provider.studioSupportNote ? { studioSupportNote: provider.studioSupportNote } : {}),
+		},
+	] as const))
+);
+
+/** Returns curated purpose and Studio-boundary guidance for known providers; undefined for unknown addresses. */
+export function providerGuidance(address: string): ProviderGuidance | undefined {
+	if (!isProviderAddress(address)) {
+		return undefined;
+	}
+	return CURATED_BY_SHORT_NAME.get(shortProviderName(address).toLowerCase());
+}
+
+/** Projects the curated starter provider groups onto a specific public registry host. */
+export function browseGroupsForRegistry(host: KnownRegistryHost): readonly BrowseGroup[] {
+	return CURATED_GROUPS.map(group => ({
+		id: group.id,
+		label: group.label,
+		providers: group.providers.map(provider => ({
+			address: `${host}/${provider.shortName}`,
+			label: provider.label,
+			description: provider.shortName,
+			purpose: provider.purpose,
+			...(provider.studioSupportNote ? { studioSupportNote: provider.studioSupportNote } : {}),
+		})),
+	}));
+}
+
+/** Common providers for Terraform Registry; any other address can be added by hand. */
+export const BROWSE_GROUPS: readonly BrowseGroup[] = browseGroupsForRegistry(TERRAFORM_REGISTRY_HOST);
 
 /** Strict parse of a `listProviderVersions` result. */
 export function parseProviderVersions(value: unknown): { readonly versions: readonly string[]; readonly stale: boolean; readonly refreshedAt?: string } | undefined {
