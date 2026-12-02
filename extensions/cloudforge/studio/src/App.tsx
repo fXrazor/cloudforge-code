@@ -56,6 +56,8 @@ import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refresh
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
+import { SourceConflictDialog } from './SourceConflictDialog.tsx';
+import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
@@ -134,6 +136,10 @@ export function Studio() {
 	const [sourceValues, setSourceValues] = useState<readonly FileResourceValues[] | undefined>(undefined);
 	const [hasSourceById, setHasSourceById] = useState<Readonly<Record<string, boolean>>>({});
 	const [hostNotice, setHostNotice] = useState<HostNotice | null>(null);
+	const [pendingConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
+	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
+	pendingConflictsRef.current = pendingConflicts;
+	const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
 	const [liveSchemas, setLiveSchemas] = useState<LiveSchemaMap>({});
 	const [schemaPreviews, setSchemaPreviews] = useState<Record<string, SchemaPreview | null>>({});
 	const requestedSchemasRef = useRef<Set<string>>(new Set());
@@ -351,7 +357,25 @@ export function Studio() {
 					if (incoming.viewState?.viewports) {
 						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
-					dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}) } : { type: 'replace', architecture: projected.architecture });
+					if (sameArch && priorBaseline) {
+						const nextConflicts = reconcilePendingConflicts(
+							pendingConflictsRef.current,
+							architectureRef.current,
+							priorBaseline,
+							projected.architecture,
+							incoming.graph.sourceRevision,
+						);
+						pendingConflictsRef.current = nextConflicts;
+						setPendingConflicts(nextConflicts);
+						if (!nextConflicts.length) {
+							setConflictDialogOpen(false);
+						}
+					} else if (!sameArch) {
+						pendingConflictsRef.current = [];
+						setPendingConflicts([]);
+						setConflictDialogOpen(false);
+					}
+					dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}), preserveConflicts: true } : { type: 'replace', architecture: projected.architecture });
 					setHostBaseline(projected.architecture);
 					hostBaselineRef.current = projected.architecture;
 					if (sameArch && (idMap.size > 0 || Object.keys(projected.idRemap).length > 0)) {
@@ -421,6 +445,10 @@ export function Studio() {
 						savedFilesRef.current = null;
 						setHostSnapshot(null);
 						setHostBaseline(null);
+						setHostNotice(null);
+						pendingConflictsRef.current = [];
+						setPendingConflicts([]);
+						setConflictDialogOpen(false);
 						setHasSourceById({});
 						setSelectedIds([]);
 						dispatch({ type: 'replace', architecture: blankArchitecture() });
@@ -446,7 +474,19 @@ export function Studio() {
 					sourceValuesRef.current = parsed;
 					setSourceValues(parsed.resources);
 					if (hydrated !== base) {
-						dispatch({ type: 'rebase', architecture: hydrated, base });
+						const nextConflicts = reconcilePendingConflicts(
+							pendingConflictsRef.current,
+							architectureRef.current,
+							base,
+							hydrated,
+							graph.sourceRevision,
+						);
+						pendingConflictsRef.current = nextConflicts;
+						setPendingConflicts(nextConflicts);
+						if (!nextConflicts.length) {
+							setConflictDialogOpen(false);
+						}
+						dispatch({ type: 'rebase', architecture: hydrated, base, preserveConflicts: true });
 						setHostBaseline(hydrated);
 						hostBaselineRef.current = hydrated;
 					}
@@ -827,6 +867,11 @@ export function Studio() {
 		if (!hostBridge.isHosted) {
 			return;
 		}
+		if (pendingConflictsRef.current.length > 0) {
+			setConflictDialogOpen(true);
+			setMessage('Resolve source conflicts before saving to Terraform.');
+			return;
+		}
 		const targetFile = requestedFileName ?? defaultTargetTfFile(architecture, selectedId || undefined);
 		const payload = buildDraftSavePayload(architecture, targetFile, selectedId || undefined, hostSnapshot, hostBaseline);
 		setSaveFileName(payload.fileName);
@@ -947,9 +992,55 @@ export function Studio() {
 		hostBridge.post({ type: 'applySaveAll', previewToken: organisePreview.previewToken });
 	}, [hostBridge, organisePreview]);
 
+	const keepStudioConflict = useCallback((conflictId: string) => {
+		setPendingConflicts(current => {
+			const next = current.filter(item => item.id !== conflictId);
+			pendingConflictsRef.current = next;
+			if (!next.length) { setConflictDialogOpen(false); }
+			return next;
+		});
+		setMessage('Kept Studio draft value. Save to write it to Terraform.');
+	}, []);
+
+	const useSourceConflict = useCallback((conflict: SourceFieldConflict) => {
+		dispatch({ type: 'resolveSourceConflicts', conflicts: [conflict] });
+		setPendingConflicts(current => {
+			const next = current.filter(item => item.id !== conflict.id);
+			pendingConflictsRef.current = next;
+			if (!next.length) { setConflictDialogOpen(false); }
+			return next;
+		});
+		setMessage(`Updated ${conflict.resourceLabel} (${conflict.fieldPath}) from Terraform source. Undo reverts this change.`);
+	}, []);
+
+	const keepAllStudioConflicts = useCallback(() => {
+		pendingConflictsRef.current = [];
+		setPendingConflicts([]);
+		setConflictDialogOpen(false);
+		setMessage('Kept all Studio draft values. Save to write them to Terraform.');
+	}, []);
+
+	const useAllSourceConflicts = useCallback(() => {
+		const current = pendingConflictsRef.current;
+		if (!current.length) {
+			setConflictDialogOpen(false);
+			return;
+		}
+		dispatch({ type: 'resolveSourceConflicts', conflicts: current });
+		pendingConflictsRef.current = [];
+		setPendingConflicts([]);
+		setConflictDialogOpen(false);
+		setMessage(`Applied ${current.length} Terraform source value${current.length === 1 ? '' : 's'}. Undo reverts this change.`);
+	}, []);
+
 	/** Topbar Save: one changed file opens the single-file save, several open save-all. */
 	const openSave = useCallback(() => {
 		if (!hostBridge.isHosted) {
+			return;
+		}
+		if (pendingConflictsRef.current.length > 0) {
+			setConflictDialogOpen(true);
+			setMessage('Resolve source conflicts before saving to Terraform.');
 			return;
 		}
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
@@ -1368,7 +1459,14 @@ export function Studio() {
      </div>
 				</aside>
 			</div>
+			{pendingConflicts.length > 0 && (
+				<div className="source-conflict-banner" role="alert">
+					<span>{pendingConflicts.length === 1 ? '1 source conflict to review' : `${pendingConflicts.length} source conflicts to review`}</span>
+					<button type="button" className="primary-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>
+				</div>
+			)}
 			{message&&<div className="studio-action-status" role="status">{message}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
+			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
 			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={canvasDirty} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={() => requestSaveAll()} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}

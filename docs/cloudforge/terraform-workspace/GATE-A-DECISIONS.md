@@ -32,7 +32,7 @@ Because the current workstream is **Desktop (Code OSS) only**, work begins with 
 | `live-buffer-capture` | **M3 Desktop (`T05`, `T06` client + dirty-save guard)** | Coherent open-buffer snapshot collector, composite identity, `.tfvars` metadata-only redaction, bounds/omissions, debounce/cancel/stale-response coordinator, and fail-closed dirty-buffer guard on Studio saves | Gate A | **Implemented (Desktop V1)** ([SPEC-live-buffer-capture.md](../../../spec/SPEC-live-buffer-capture.md)) |
 | `ephemeral-buffer-snapshot` | M2 (`T02`–`T04`) | Cross-repo Backend ephemeral snapshot protocol & validation | Gate A, Gate B (Backend) | Deferred (cross-repo) |
 | `live-buffer-projection` | M3 Studio (`T07`–`T08`) | Studio freshness/provenance status UI & stale last-valid projection retention | `live-buffer-capture`, `ephemeral-buffer-snapshot` | Deferred |
-| `dual-authoring-reconciliation` | M4 (`T09`–`T12`) | Same-field conflict UI, structured expression control, guarded save reconciliation | `live-buffer-projection` | Deferred |
+| `dual-authoring-reconciliation` | **M4 Studio (`T10` same-field conflicts)** | Same-field conflict detection during rebase, Studio value preservation, secret-safe conflict review dialog, and undoable resolution | Gate A | **Implemented (Desktop V1)** ([SPEC-same-field-conflict-resolution.md](../../../spec/SPEC-same-field-conflict-resolution.md)) |
 | `model-guidance-surfaces` | M6 (`T17`–`T22`) | Source-backed guidance, relationship provenance, metadata-only variable/output/change-review surfaces | `live-buffer-projection`, `dual-authoring-reconciliation` | Deferred |
 
 ## Gate Boundary Reminder

@@ -12,6 +12,7 @@ import { bindingKey, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldR
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
+import { applyConflictResolutions, type SourceFieldConflict } from './sourceConflicts.ts';
 import { followResourceChanges } from './outputs.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
 import { pruneTerraformExtras } from './additionalTerraform.ts';
@@ -207,11 +208,12 @@ export type Edit =
 	| { type: 'saveOutput'; output: OutputDefinition }
 	| { type: 'deleteOutput'; id: string }
 	| { type: 'renameArchitecture'; name: string }
+	| { type: 'resolveSourceConflicts'; conflicts: readonly SourceFieldConflict[] }
 	| { type: 'connect'; source: string; target: string };
 
 export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'replace'; architecture: Architecture }
 	/** A live refresh of the same architecture: keeps undo/redo, rebased onto the refreshed state. */
-	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string> };
+	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string>; preserveConflicts?: boolean };
 
 export function createHistory(architecture: ArchitectureInput): History {
 	return { past: [], present: normaliseArchitectureConnections(architecture), future: [] };
@@ -502,6 +504,8 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 		case 'moveItem': {
 			return applyCanvasCommand(architecture, { kind: 'move', mode: action.mode, positions: { [action.id]: action.position } });
 		}
+		case 'resolveSourceConflicts':
+			return applyConflictResolutions(architecture, action.conflicts);
 		case 'connect':
 			if (!canConnect(architecture, action.source, action.target)) {
 				return architecture;
@@ -525,7 +529,12 @@ export function historyReducer(history: History, action: Action): History {
 		// Ids the service renumbered are renamed through the whole history first, so undo stays on the right resource.
 		const rekey = createRekeyer(action.rekey ?? new Map());
 		const renamed = action.rekey?.size ? { ...history, past: history.past.map(rekey), present: rekey(history.present), future: history.future.map(rekey) } : history;
-		return rebaseHistory(renamed, normaliseArchitectureConnections(action.architecture), action.base && normaliseArchitectureConnections(rekey(action.base)));
+		return rebaseHistory(
+			renamed,
+			normaliseArchitectureConnections(action.architecture),
+			action.base && normaliseArchitectureConnections(rekey(action.base)),
+			action.preserveConflicts ? { preserveConflicts: true } : undefined,
+		);
 	}
 	if (action.type === 'undo') {
 		const previous = history.past.at(-1);

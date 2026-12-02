@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Terraform/OpenTofu Workspace M4 Studio: Same-Field Source Conflict Resolution — 2 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `4737eb3088e` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-same-field-conflict-resolution.md](spec/SPEC-same-field-conflict-resolution.md), implementation plan [source-conflict-plan.md](tasks/source-conflict-plan.md), and completed checklist [source-conflict-todo.md](tasks/source-conflict-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Pure conflict detection & conflict-preserving rebase (`studio/src/sourceConflicts.ts`, `studio/src/sourceConflicts.test.ts`, `studio/src/historyRebase.ts`):** Added `detectRebaseConflicts`, `reconcilePendingConflicts`, `applyConflictResolutions`, `isSensitiveConflictField`, and `formatConflictValue`, aligned across opaque Rust node ID remaps. Extended `rebaseSnapshot`/`rebaseHistory` with opt-in `{ preserveConflicts: true }` so non-overlapping source edits still merge cleanly while same-field conflicts keep Studio's draft value on canvas pending user choice (closing Gate A #4). Sensitive field names (`password`, `secret`, `token`, `api_key`, `connection_string`, etc.) redact to `[Redacted sensitive value]`.
+  - **Undoable resolution & canvas-first UI (`studio/src/model.ts`, `studio/src/SourceConflictDialog.tsx`, `studio/src/App.tsx`, `studio/src/styles.css`, `studio/package.json`):** Added `preserveConflicts` on `rebase` and an undoable `resolveSourceConflicts` semantic action in `model.ts` (one Ctrl+Z reverts **Use Source** cleanly). Wired conflict reconciliation on hosted `snapshot` and `resourceValues` refreshes, zero persistent chrome when empty, a compact contextual `N source conflict(s) to review` banner when non-empty, an accessible native `<dialog>` with focus return and per-item/bulk **Keep Studio** / **Use Source** / **Decide later** actions, and a Save/Save All gate that opens **Review conflicts** first when conflicts are unresolved.
+- **Checks run here (fresh after final edits):**
+  - Full Studio test suite (39 files): **333/333 passed, 0 failed** (including **6/6** new TDD tests in `src/sourceConflicts.test.ts` and **11/11** in `src/historyRebase.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`): clean (exit 0).
+  - Studio webview build (`corepack pnpm --dir extensions/cloudforge/studio build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through (triggering a same-field external `.tf` edit while Studio has an unsaved edit, reviewing in `SourceConflictDialog`, testing Ctrl+Z after **Use Source**, and keyboard/screen-reader pass).
+- **Next:** Review/open PR for branch `fXrazor/improve-spec-driven-cloudforge` (containing Desktop M5, M3 capture/dirty-save guard, and M4 same-field conflict resolution), or open Backend Gate B (`ephemeral-buffer-snapshot`) in a separate `CloudForge-Backend` worktree for live unsaved-buffer RPC projection.
+
 ## Terraform/OpenTofu Workspace M3 Desktop: Coherent Buffer Snapshot & Dirty-Save Guard — 2 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, base `a5ea542e501293db0e500e70b7dd43ddf26a4c54` (Backend read-only reference `2129722`). Desktop-only; no Rust or canonical protocol changes.
