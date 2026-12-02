@@ -46,6 +46,23 @@ export interface AttrDef {
   placeholder?: string;
   /** The provider documentation marks this argument deprecated. */
   deprecated?: boolean;
+  /** Help metadata fields — SPEC-editable-forms-expansion.md A1 */
+  /** Link to provider documentation for this argument. */
+  helpUrl?: string;
+  /** Link to a tutorial or learning resource for this argument. */
+  tutorialUrl?: string;
+  /** Plain-language warning about infrastructure consequences of changing this value. */
+  riskGuidance?: string;
+  /** Provider this argument belongs to (for cross-provider catalogues). */
+  provider?: ProviderId;
+  /** Version constraint where this argument exists (e.g., ">=5.0.0"). */
+  versionApplicability?: string;
+  /** Sensitivity classification: "low" | "medium" | "high". */
+  sensitivity?: 'low' | 'medium' | 'high';
+  /** Origin of this attribute definition. */
+  sourceProvenance?: 'catalogue' | 'curated' | 'imported' | 'generated';
+  /** ISO date when this metadata was last verified against provider docs. */
+  verificationDate?: string;
 }
 
 /** Container inheritance: a child placed inside `fromType` gets `attr = ref(container).fromAttr`. */
