@@ -1,6 +1,6 @@
 # CloudForge Terraform/OpenTofu workspace: executive and cross-repository handoff
 
-**Status:** proposed engineering handoff only. The specification set is approved for planning, not implementation. No application changes, infrastructure operations, tests, builds, or installs are authorized by this document. Every gate below requires explicit approval; completing a gate is not blanket implementation permission.
+**Status:** planning handoff with Gate A decisions and the Gate B snapshot proposal approved for incremental implementation. T03 Backend snapshot validation/identity is beginning against the cited proposal; this document does not claim implementation is complete. Other gates and unselected proposal choices remain subject to separate review. No Terraform/OpenTofu execution or infrastructure operation is authorized.
 
 **Evidence baseline:** Code OSS worktree revision `ac49a9d9748357bdad8669654b7a4ea1d653e42d` (clean at handoff); backend audit snapshot `9bf399fca636034ac3c8f8a70bc1009ef6f538ed`. These are evidence snapshots, not proof of the currently packaged product. Re-read both repository handoffs and current revisions before engineering starts.
 
@@ -8,11 +8,17 @@
 
 CloudForge already has an architecture canvas, `ResourceWorkspace` configuration dialog, generated CodePanel, native VS Code source editor, Technical Graph, provider Library/sidebar and backend-owned guarded file/package operations. The opportunity is to connect and guide these workflows, not replace them with a second IDE or another package concept. Retain one in-memory architecture model and semantic undo history; distinguish it from saved files, unsaved editor buffers, provider archives/schemas, module references, templates, profiles, and runtime state.
 
-The approved direction is **dual authoring**: improve the existing visual canvas and configuration forms, add structured expression-building for supported constructs, and retain optional raw Terraform source editing. Unsaved raw edits should project live into Studio without saving. Invalid or incomplete input must remain intact and visible; the last valid projection may remain visible only when clearly marked stale. This is a read/parse/projection requirement, not a promise of arbitrary HCL round-trip, HCL execution, provider validation, plan/apply, or infrastructure access. Exact projection ownership, syntax support, conflict resolution and undo semantics remain open decisions.
+The approved direction is **dual authoring**: improve the existing visual canvas and configuration forms, add structured expression-building for supported constructs, and retain optional raw Terraform source editing. Saved files remain authoritative on disk; supported unsaved raw edits project live into Studio without saving. Invalid input leaves a clearly stale last-valid view, and conflicts preserve both drafts for explicit resolution without automatic merging. This is a read/parse/projection requirement, not a promise of arbitrary HCL round-trip, HCL execution, provider validation, plan/apply, or infrastructure access. Exact parser coverage, unsupported-syntax detection, conflict-resolution UX, and undo/history integration remain open or deferred as recorded in Gate A and the approved proposal.
 
 Improve the existing Provider Library toward guided discovery and package management. Users must be able to identify and navigate Terraform and OpenTofu registry sources in the sidebar with explicit labels and accessible names. Local evidence shows one `Providers` activity-bar container, one `Browse Registry` tree section, Terraform-seeded catalogue entries, a generic provider-address parser and registry URL helpers for both hosts. Therefore OpenTofu has partial URL/address awareness, but a separate OpenTofu registry catalogue/navigation experience is not established.
 
 The bundled theSVG index contains `opentofu.svg` and `terraform.svg`, but logo use is **not cleared** by the icon index's license metadata. First-party brand research found OpenTofu's official brand-artifacts repository and light/dark SVG variants; its trademark terms still require confirmation for a distributed app. The HashiCorp/IBM usage terms and a suitable official Terraform SVG remain unverified (brand pages returned HTTP 429). The existing Terraform mark in the Activity Bar is evidence of current UI, not rights approval. A visible text-label/neutral-icon fallback is required unless rights are confirmed.
+
+## Current Code mainline state
+
+Code mainline evidence at `4b3e056cc82` includes the desktop buffer-capture/save-guard foundation, Studio same-field source conflict handling, structured-expression editing, guided provider-registry discovery, and Technical Graph relationship provenance. See [GATE-A-DECISIONS.md](GATE-A-DECISIONS.md) for the corresponding bounded implementation rows and links to their specifications. This does not complete the cross-repository snapshot protocol or live Studio projection.
+
+The Backend proposal approved at Gate B is still in an unmerged Backend review branch, and T03 validation/identity is beginning. Studio settings-first staging/publication and the selected strict behavior for unrepresentable source are not verified as implemented. Exact supported constructs and detection coverage remain open; the proposal does not authorize arbitrary syntax, state access, persistent profiles, or final performance budgets. The [current decision matrix](gate-a-decision-matrix.md) is authoritative for the later user-approved details.
 
 ## Capability disposition
 
@@ -25,7 +31,7 @@ The bundled theSVG index contains `opentofu.svg` and `terraform.svg`, but logo u
 | Variables | **Extend / Investigate** | Distinguish declarations, runtime-specific effective values and saved profiles. Protect secret values; profile storage and precedence need explicit decisions. |
 | Modules/providers | **Improve / Investigate** | Keep module references separate from provider releases. Discover compatibility and source; no implicit downloads or unapproved execution. |
 | Relationships | **Improve** | Evolve the existing Technical Graph with evidence and source/staleness context; keep graph state as presentation over the same architecture model. |
-| State/outputs | **Extend / Investigate** | Start with metadata-only, clearly labelled state/output guidance. Do not imply remote-state access or expose sensitive values without an approved security contract. |
+| State/outputs | **Defer / Investigate** | No local or remote state access, state-derived metadata, runtime output, or sensitive value is approved by Gate A. Any future state/output scope requires separate Gate F review and authorization. |
 | Change review | **Consolidate / Extend** | Reuse guarded save/review and sanitized diagnostics. Keep source revision, target, provenance and stale status; do not initiate Terraform/OpenTofu operations. |
 
 ## Architecture and ownership model
@@ -46,7 +52,7 @@ One Studio Architecture draft + semantic undo history
                       explicit reconciliation
 ```
 
-This is conceptual, not an already implemented data path. The current extension observes saves and on-disk Terraform changes and schedules refreshes (`extensions\cloudforge\src\extension.ts:1889-1902`); that is not an unsaved-text bridge. The reviewed backend source revision covers bounded top-level `.tf`/`.tf.json` files, while `.tfvars`, `.terraform.lock.hcl` and local child-module contents are not covered by that token; module revision is separate. A complete multi-file input identity, parse contract and buffer-to-Studio merge contract do not yet exist in the evidence reviewed. Specify them before implementation.
+This is conceptual, not an already implemented end-to-end data path. At the historical source snapshot cited in this handoff, the extension observed saves and on-disk Terraform changes only (`extensions\cloudforge\src\extension.ts:1889-1902`). Code mainline now includes an editor-buffer collector and client-side cancellation/coalescing foundation, but that does not establish a Backend snapshot contract, source projection, or live Studio update path. The reviewed Backend source revision covers bounded top-level `.tf`/`.tf.json` files, while `.tfvars`, `.terraform.lock.hcl` and local child-module contents are not covered by that token; module revision is separate. A complete cross-repository parser/settings contract and buffer-to-Studio publication flow remain incomplete. Continue only the approved incremental Backend work against the reviewed proposal; resolve the remaining contract and settings projection before any live Studio publication.
 
 **Authority invariants:** saved source remains the authority for saved configuration; an unsaved buffer is a versioned transient input; Studio's `Architecture` is a single in-memory structured draft, not a second persisted architecture. The live projection is not a silent save, formatter, source rewrite, or execution. Keep disk revision, each document version, buffer-set identity, parse result and Studio draft/history revision distinct. Capture files coherently, cancel/reject stale results, preserve invalid text, and never replace the user's unsaved edits with a projection. Unsupported syntax must be preserved as source and called out as unsupported, not normalized away or silently dropped.
 
@@ -68,11 +74,11 @@ The bundled Studio icon index (theSVG revision `fb8fecae6cc048ebd25a595c94e54d14
 
 **Confirmed:** nine modules are in scope; visual and raw authoring coexist; selected live sync includes unsaved raw-code edits; invalid text and conflicts must be shown safely; improve/reuse existing UI; package discovery should be guided; no implicit downloads, source loss, secret leakage or infrastructure execution; one semantic architecture/undo history; the registry distinction and official OpenTofu mark must be investigated in package management.
 
-**Open and approval-blocking:** (1) exact source/Studio ownership and reconciliation direction; (2) supported HCL/JSON subset and parser behavior; (3) last-valid snapshot retention, stale labeling and unsupported construct display; (4) conflict resolution and undo granularity across disk, buffers, forms and graph; (5) atomic multi-file snapshot identity/revision and protocol compatibility; (6) how workspace trust gates projection and package access; (7) profile persistence, precedence and secret storage; (8) state/output exposure; (9) registry placement, curated catalogue coverage, OpenTofu service compatibility, official logo rights and any trademark approval; (10) performance budgets, cancellation/debounce and large-file limits. Do not fill these gaps with presumed backend support.
+**Still open or deferred:** exact supported constructs and detection of unsupported syntax; numeric JSON-RPC error-code allocation; capability-discovery placement; retained-graph memory bound; later conflict-resolution UX and Studio undo/rebase behavior; persistent profiles; state/output access; registry package/download coverage and brand rights; and measured performance budgets. The approved proposal defines the incremental snapshot baseline, but does not close these choices. Do not infer additional support from the proposal.
 
 ## Dependency graph, milestones and task index
 
-The former broad tasks T02-T11 are retained as milestones below; `todo.md` decomposes them into repository-scoped future tasks. Every task has an owner boundary, likely scope estimate or explicit unknown, dependencies, UX states, security/performance considerations and acceptance evidence. The 1-5 file ranges are planning estimates only; confirm actual paths/counts after reviewing current revisions. A cross-repository task is marked as such and its file count is unknown rather than invented.
+The former broad tasks T02-T11 are retained as milestones below; `todo.md` decomposes them into repository-scoped tasks. T03 Backend validation/identity is beginning under the Gate B approval; remaining tasks are planning items unless separately authorized. Each task has an owner boundary, likely scope estimate or explicit unknown, dependencies, UX states, security/performance considerations and acceptance evidence. The 1-5 file ranges are planning estimates only; confirm actual paths/counts after reviewing current revisions. A cross-repository task is marked as such and its file count is unknown rather than invented.
 
 | Milestone | Preserved work-package scope | Task index | Approval gate |
 | --- | --- | --- | --- |
@@ -115,17 +121,23 @@ graph TD
   T26 --> T27
 ```
 
-The registry stream may research capabilities after T01 while source-sync work is planned, but no shared protocol or package-download behavior may be implemented before its owning gate. Milestones in `todo.md` remain future work; an approved requirement/contract is not permission to implement.
+The registry stream may research capabilities independently, but package-download behavior still requires its owning gate. The approved snapshot proposal authorizes incremental Backend work beginning at T03 only; it does not imply the remaining milestones are underway or approved.
 
 ## Approval checkpoints A-G
 
 - **A - Product/authority contract:** approve saved source vs buffer vs Studio draft; supported syntax; owner boundaries; conflict/undo; trust; registry scope; secret/profile policy; explicit non-goals.
-- **B - Backend contract:** approve ephemeral input shape, atomic snapshot identity, parse/diagnostic semantics, bounds, stale response handling, protocol compatibility and no persistence/execution.
+- **B - Backend contract:** approved 2026-12-02 for the cited editor-buffer snapshot proposal as the incremental implementation baseline. T03 Backend validation/identity is beginning. This does not resolve proposal questions explicitly left open or amend canonical protocol v1 by itself.
 - **C - Live projection:** approve buffer capture, version/race behavior, last-valid snapshot and invalid/incomplete states, without source writes.
 - **D - Dual authoring:** approve supported form/expression subset, raw editor interaction, conflict resolution, source preservation and undo semantics.
 - **E - Package management:** approve provider/package taxonomy, registry navigation placement, Terraform/OpenTofu support evidence, icon source/licensing and download-consent states.
 - **F - Remaining model surfaces:** approve modules/relationships, variable precedence/profile secrecy, and state/output/change-review semantics.
 - **G - Integrated readiness:** approve accessibility, theme, security, performance and cross-repo verification, then separately decide whether any implementation/release work is authorized.
+
+**Gate A status (2026-12-02):** The user approved the defaults and protocol-drafting boundaries recorded in the [Gate A decision matrix](gate-a-decision-matrix.md), including disk authority; project top-level `.tf` and `.tf.json`; raw editing for both, with structured `.tf.json` edits disabled until preservation is proven; complete versioned buffer snapshots; rejection of incomplete/oversized snapshots without chunking; transient buffers excluded from logs and cleared on workspace close; conflict detection with both drafts preserved and explicit resolution; stale last-valid view for invalid text; deferred `.tofu`/`.tofu.json`, persistent profiles, state/runtime access, and final performance targets; distinct identification of both official registries without unverified download claims; and the CloudForge Project coordinator as integration owner.
+
+**Gate B status (2026-12-02):** The user approved the Backend editor-buffer snapshot protocol proposal for incremental implementation: `fXrazor/cloudforge-backend`, branch `fxrazor-backend-synchronization-decisions` (unmerged review workspace), `docs/superpowers/specs/2026-12-02-terraform-editor-snapshot-protocol-proposal.md`. It is not on Backend main; no committed revision or GitHub link is available. T03 Backend snapshot validation/identity is beginning against that proposal. This does not claim implementation is complete or approve unselected proposal details. The proposal and Backend handoff still carry stale pre-approval status wording and need correction in the Backend worktree.
+
+The proposal's explicitly open choices remain open: exact supported constructs and unsupported-syntax detection; numeric JSON-RPC error-code allocation; capability discovery placement; and retained-graph memory bound. Do not silently decide these or expand this approval to later UX/reconciliation, state/runtime access, `.tofu`, persistent profiles, or final performance targets.
 
 ## Risk register
 
