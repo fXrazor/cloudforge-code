@@ -9,7 +9,7 @@ import { ArrowLeft, Code2, PanelRight, Variable, X, SlidersHorizontal, CircleChe
 import type { Action, Architecture, Resource } from './model.ts';
 import { providerNames, resourceDefinition } from './fixture.ts';
 import { ResourceFields, type ResourceModuleInspectionProps } from './ResourceFields.tsx';
-import { CodePanel } from './CodePanel.tsx';
+import { CodePanel, type CodeSyncMode } from './CodePanel.tsx';
 import { VariablePanel } from './VariablePanel.tsx';
 import type { Diagnostic } from './diagnostics.ts';
 import { visualParentId } from './resourceHierarchy.ts';
@@ -25,13 +25,14 @@ import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import type { VariableProvenanceSummary } from './variableProvenance.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
-export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance }: {
+export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, syncMode, onAutoApply, onSyncModeChange }: {
 	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; open: boolean;
 	onClose: () => void; onNavigate: (id: string) => void;
 	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; diagnostics: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
 	schemaPreview?: SchemaPreview | null; onRequestSchemaPreview?: (resourceId: string, draft: ResourceDraft) => void;
 	guidance?: NextStepGuidance; onGuidanceAction?: (action: GuidanceAction) => void;
 	variableProvenance?: VariableProvenanceSummary;
+	syncMode?: CodeSyncMode; onAutoApply?: (architecture: Architecture, fileName: string, resourceId?: string) => void; onSyncModeChange?: (mode: CodeSyncMode) => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
@@ -118,7 +119,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 		<p className="sr-only" id="resource-workspace-description">Edit this resource's Terraform and parameters. Close with Escape, the close button, or the background. Closing preserves edits and unapplied code.</p>
 		<div className="workspace-mobile-tabs" role="group" aria-label="Node details view">{['code', 'parameters', 'context'].map(tab => <button key={tab} aria-pressed={mobileTab === tab} onClick={() => { setMobileTab(tab); if (tab === 'code') { setCodeOpen(true); } if (tab === 'context') { setContextOpen(true); } }}>{tab === 'code' ? 'Terraform' : tab === 'parameters' ? 'Parameters' : 'Context'}</button>)}</div>
 		<div className="workspace-columns">
-			<section className="workspace-code" aria-label="Node Terraform pane"><CodePanel resource={resource} architecture={architecture} dispatch={dispatch} compact hidden={!open || !codeOpen} hasSource={hasSource} onOpenSource={onOpenSource} onSaveFile={onSaveFile} liveSchema={liveSchemas?.[metadata.type]} schemaPreview={schemaPreview} onRequestSchemaPreview={onRequestSchemaPreview} reveal={reveal}/><PaneResizeHandle side="workspace-code" width={codeWidth} minimum={280} onCommit={setCodeWidth} /></section>
+			<section className="workspace-code" aria-label="Node Terraform pane"><CodePanel resource={resource} architecture={architecture} dispatch={dispatch} compact hidden={!open || !codeOpen} hasSource={hasSource} onOpenSource={onOpenSource} onSaveFile={onSaveFile} liveSchema={liveSchemas?.[metadata.type]} schemaPreview={schemaPreview} onRequestSchemaPreview={onRequestSchemaPreview} reveal={reveal} syncMode={syncMode} onAutoApply={onAutoApply} onSyncModeChange={onSyncModeChange}/><PaneResizeHandle side="workspace-code" width={codeWidth} minimum={280} onCommit={setCodeWidth} /></section>
 			<section className="workspace-parameters" aria-label="Node parameters">
 				<div className="workspace-pane-heading"><SlidersHorizontal size={17} /><div><h3>Parameters</h3><p>Changes update this resource and its Terraform draft.</p></div></div>
 				<ResourceFields resource={resource} architecture={architecture} dispatch={dispatch} compactMetadata liveSchemas={liveSchemas} cloudRegions={cloudRegions} moduleInspection={moduleInspection} hasSource={hasSource} onOpenSource={onOpenSource} onRevealResource={onNavigate} onConfigureTerraform={configureTerraform} onManageVariables={() => { showContext('variables'); requestAnimationFrame(() => variablesTab.current?.focus()); }} />

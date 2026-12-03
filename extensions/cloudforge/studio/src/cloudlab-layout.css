@@ -182,6 +182,8 @@
 .studio .editor-toolbar label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
 .studio .editor-toolbar .input { width: auto; height: 27px; min-height: 27px; padding: 2px 5px; font-size: 11px; }
 .studio .editor-toolbar .editor-size input { width: 48px; }
+.studio .resource-code-actions .code-sync-mode { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); }
+.studio .resource-code-actions .code-sync-mode select { min-height:25px; padding:2px 5px; border:1px solid var(--border-strong); border-radius:5px; background:var(--panel); color:var(--text); font-size:11px; }
 .studio .editor-colors { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 8px 0 3px; }
 .studio .editor-colors label { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
 .studio .editor-colors input { width: 28px; height: 24px; padding: 1px; border: 1px solid var(--border); background: none; cursor: pointer; }
