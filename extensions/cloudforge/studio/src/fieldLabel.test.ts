@@ -13,4 +13,7 @@ test('field labels read as sentences and keep acronyms', () => {
 	assert.equal(fieldLabel('ipv4_ipam_pool_id'), 'IPv4 IPAM pool ID');
 	assert.equal(fieldLabel('name'), 'Name');
 	assert.equal(fieldLabel('_'), '_');
+	assert.equal(fieldLabel('enable_waf'), 'Enable WAF');
+	assert.equal(fieldLabel('cdn_enabled'), 'CDN enabled');
+	assert.equal(fieldLabel('mtls_mode'), 'mTLS mode');
 });

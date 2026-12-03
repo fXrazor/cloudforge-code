@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Studio: more field-label acronyms (CDN/WAF/DDoS/mTLS/…) — Claude, 2 December 2026
+
+Continuing with small Studio slices. Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** added common cloud acronyms to `fieldLabel` so form labels read correctly for the new 58-catalog resources — CDN, WAF, DDoS, SMTP, SFTP, VLAN, QoS, BGP, OSPF, mTLS, HCI, ToF (e.g. "enable_waf" → "Enable WAF", "mtls_mode" → "mTLS mode").
+- **Files:** `studio/src/fieldLabel.ts`, `studio/src/fieldLabel.test.ts` (+3 assertions).
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 367/367.
+
 ## Templates: Open-folder button on My Library / Downloaded shelves — Claude, 2 December 2026
 
 Dale asked for more small tasks. Branch **claude/merge-editable-forms-final**. Desktop only.
