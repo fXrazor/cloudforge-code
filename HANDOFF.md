@@ -1,5 +1,22 @@
 # CloudForge Code OSS handoff
 
+## Terraform/OpenTofu Workspace M7: Integrated Verification & Cross-Repo Handoff Reconciliation (T23–T27) — 3 December 2026
+
+- **Workspace & paired revisions:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/m7-integrated-verification` (based on `origin/main` `03553c8f1c82`), reconciled with Backend `E:\Orca\CloudForge-Backend\gate-b-ephemeral-snapshot` (`origin/main` `589109a`, protocol v1 Stages 2–14). Reconciled Backend handoff updated on paired docs-only branch `fXrazor/m7-handoff-reconciliation`.
+- **Verification artifacts:** Full M7 report in [M7-VERIFICATION-REPORT.md](docs/cloudforge/terraform-workspace/M7-VERIFICATION-REPORT.md) and updated capability matrix in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **T23 & T25 cross-repo contract suite (`extensions/cloudforge/test/m7IntegratedVerification.test.ts`):** Verifies real Backend `589109a` Stage 14 fixtures (`valid-overlay.json`, `invalid-syntax-fails-closed.json`, `rejected-inputs.json`) through `parseEphemeralSnapshotResponse` with fail-closed `graph`/`resourceValues` withholding and zero secret leakage, proves `.tfvars` redaction + dirty-buffer save blocking + `BufferSnapshotCoordinator` cancellation/newest-only delivery, and proves deterministic `registry.terraform.io` vs. `registry.opentofu.org` vs. `search.opentofu.org` separation, browse-without-download guard, and 4-way artifact taxonomy.
+  - **T23 & T24 Studio single-model reconciliation suite (`extensions/cloudforge/studio/src/m7IntegratedReconciliation.test.ts`, `studio/package.json`):** Proves one `Architecture` + semantic undo history across valid live projection (0 undo steps), invalid-stale retention, out-of-order generation rejection, simultaneous same-field conflict preservation & secret redaction, one-step undoable conflict resolution, `T11` structured expression attribution, preserved unsupported HCL, fail-closed `buildChangeReviewSummary`, and `T20`–`T21` runtime-specific variable provenance & metadata-only outputs.
+  - **T26 accessibility & brand-fallback audit + T27 handoff reconciliation:** Confirmed `cloudforge-providers` uses neutral `providers-mark.svg` (`terraform-mark.svg` has 0 references), explicit localized labels, WCAG ≥24 px target heights (`min-height: 28px` / `24px`), `:focus-visible` outlines, ARIA roles/landmarks, and theme CSS variables; recorded two non-blocking advisories (unused legacy `terraform-mark.svg` file; `#8B5CF6` stroke contrast check in light/dark/high-contrast webview).
+- **Checks run here (fresh across BOTH repos — 1,014 / 1,014 tests passed, 0 failed):**
+  - Backend (`589109a`): `cargo test --locked` (**298/298**: 238 lib + 60 integration), `cargo clippy --locked --all-targets -- -D warnings`, `cargo fmt --check`, `node docs/protocol/fixtures/check-fixtures.mjs` (52 fixtures across Stages 2–14): all clean.
+  - Desktop service artifact tool (`build/lib/test/cloudforgeServiceArtifact.test.ts`): **73/73 passed, 0 failed**.
+  - Desktop Extension (44 files, `CLOUDFORGE_REPO=E:\Orca\CloudForge-Backend\gate-b-ephemeral-snapshot`): **272/272 passed, 0 failed** (including **3/3** in `m7IntegratedVerification.test.ts`); `tsc --noEmit` and `esbuild.mts` clean.
+  - Desktop Studio (48 files): **371/371 passed, 0 failed** (including **2/2** in `m7IntegratedReconciliation.test.ts`); `pnpm check` and `pnpm build:webview` clean.
+  - Desktop root Electron-main/client `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean.
+- **Not run / Gate G release boundary:** Live Windows Code OSS Workbench click-through (including screen-reader/theme visual inspection for `T26`, live `tflint`/`trivy` lint run, and staged installer smoke packaging `CloudForge-Backend` `589109a`) and compiled `out/` Electron-main Mocha execution (`cloudForgeServiceChannel.test.ts`). **No release or installer build is authorized by this verification handoff alone.**
+- **Next:** Merge M7 verification PRs in Code and Backend; next decision for maintainer is whether to authorize a **staged Windows installer build + live Workbench smoke** packaging Backend `589109a` + Code `main` (Gate G release sign-off).
+
 ## Opt-In Local Architecture Linting with TFLint & Trivy — 3 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/optin-tflint-trivy-linting`, base `origin/main` (`775807486e60`). Desktop extension only; zero Rust backend or canonical protocol changes.
