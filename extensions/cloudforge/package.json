@@ -885,17 +885,20 @@
 			],
 			"cloudforge": [
 				{
-					"id": "cloudforge.status",
-					"name": "%view.status%",
-					"icon": "$(dashboard)"
+					"id": "cloudforge.panel.projects",
+					"name": "%view.panel.projects%",
+					"initialSize": 2
 				},
 				{
-					"id": "cloudforge.panel.projects",
-					"name": "%view.projects%"
+					"id": "cloudforge.status",
+					"name": "%view.status%",
+					"icon": "$(dashboard)",
+					"initialSize": 2
 				},
 				{
 					"id": "cloudforge.panel.resources",
-					"name": "%view.resources%"
+					"name": "%view.panel.resources%",
+					"initialSize": 3
 				},
 				{
 					"id": "cloudforge.state",
@@ -904,11 +907,13 @@
 				},
 				{
 					"id": "cloudforge.connections",
-					"name": "%view.connections%"
+					"name": "%view.connections%",
+					"visibility": "collapsed"
 				},
 				{
 					"id": "cloudforge.learn",
-					"name": "%view.learn%"
+					"name": "%view.learn%",
+					"visibility": "collapsed"
 				}
 			],
 			"cloudforge-templates": [

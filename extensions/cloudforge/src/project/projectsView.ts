@@ -103,7 +103,7 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 					? `cloudforge.architecture.${element.architecture.source}.readable`
 					: 'cloudforge.architecture.unavailable';
 				if (element.readable) {
-					item.command = { command: 'cloudforge.openArchitecture', title: l10n.t('Show Architecture'), arguments: [element.architecture.architectureId] };
+					item.command = { command: 'cloudforge.openArchitectureCanvas', title: l10n.t('Open Architecture Canvas'), arguments: [element.architecture.architectureId] };
 					if (isActive) {
 						item.description = l10n.t('active');
 						item.tooltip = l10n.t('{0} (active architecture)', element.architecture.displayName);

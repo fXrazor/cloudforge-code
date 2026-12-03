@@ -60,6 +60,8 @@
 	"command.initArchitectureOffline": "Initialize Architecture Offline from Mirror",
 	"command.openTemplateLibrary": "Open Template Library",
 	"view.projects": "CloudForge Project",
+	"view.panel.projects": "Project",
+	"view.panel.resources": "Active Architecture Graph",
 	"view.projects.welcome": "Clone a repository into a CloudForge project:\n[GitHub](command:cloudforge.cloneRepository?%5B%22github%22%5D)\n[GitLab](command:cloudforge.cloneRepository?%5B%22gitlab%22%5D)\n[Bitbucket](command:cloudforge.cloneRepository?%5B%22bitbucket%22%5D)\n[Any Git URL](command:cloudforge.cloneRepository?%5B%22url%22%5D)\nOr [create a project](command:cloudforge.createProject).",
 	"view.projects.emptyProject": "This project has no architectures yet.\n[Add Architecture](command:cloudforge.addArchitecture)\nStart blank or from a template, bring a folder or repo, clone one, or open a .cloudforge.zip bundle.",
 	"viewContainer.cloudforge": "CloudForge",

@@ -1,8 +1,8 @@
 /* The existing CloudForge tokens and typography own both editor surfaces. */
 html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
 .studio .variable-configurator { padding: 0; height: 100%; min-height: 0; display: flex; flex-direction: column; }
-.studio .inspector-content:has(.variable-configurator) { display: flex; flex-direction: column; overflow: hidden; }
-.studio .variable-container:has(.variable-configurator) { flex: 1; min-height: 0; overflow: hidden; }
+.studio .inspector-content:has(> .variable-container:not([hidden]) .variable-configurator) { display: flex; flex-direction: column; overflow: hidden; }
+.studio .variable-container:not([hidden]):has(.variable-configurator) { flex: 1; min-height: 0; overflow: hidden; }
 .studio .variable-configurator > .configurator-heading { display: flex; flex-shrink: 0; align-items: flex-start; gap: 10px; padding: 20px; margin: 0; border-bottom: 1px solid var(--border); }
 .configurator-heading > div { flex: 1; min-width: 0; }
 .studio .configurator-heading h2 { font-size: 16px; line-height: 1.4; font-weight: 600; }
@@ -141,11 +141,11 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .code-action:hover { background: color-mix(in srgb, var(--accent) 13%, var(--panel-solid)); border-color: var(--accent); }
 .code-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .additional-config-item { display: grid; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border); }
-.provider-example pre, .terraform-review pre { padding: 12px; overflow: auto; max-height: 280px; font-family: var(--font-code); font-size: 11px; line-height: 1.6; background: var(--panel-2); }
+.provider-example pre, .terraform-review pre, .additional-config-item pre { padding: 12px; overflow: auto; max-height: 280px; font-family: var(--font-code); font-size: 11px; line-height: 1.6; background: var(--panel-2); }
 .terraform-review { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px; display: grid; gap: 12px; align-content: start; }
 .terraform-review > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .terraform-review p { font-size: 12px; line-height: 1.6; }
-.terraform-review summary, .provider-example summary { min-height: 32px; cursor: pointer; font-size: 12px; }
+.terraform-review summary, .provider-example summary, .additional-config-item summary { min-height: 32px; cursor: pointer; font-size: 12px; }
 .resource-workspace .workspace-parameters .form-coverage { margin: 12px 0; font-size: 11px; line-height: 1.6; color: var(--muted); }
 .resource-workspace .workspace-parameters .form-coverage code { overflow-wrap: anywhere; }
 .studio .workspace-code .code-panel-focused { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--panel-solid); }
@@ -159,9 +159,9 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .code-panel-focused .resource-code-actions:empty { display: none; }
 .resource-workspace .workspace-context { background: var(--panel-solid); overflow-y: auto; }
 .workspace-context-root { min-height: 100%; }
-.workspace-context:has(.variable-configurator) { overflow: hidden; }
-.workspace-context:has(.variable-configurator) .workspace-context-root { height: 100%; min-height: 0; display: flex; flex-direction: column; }
-.workspace-context:has(.variable-configurator) [role=tabpanel][id$="content-variables"] { flex: 1; min-height: 0; overflow: hidden; }
+.workspace-context:has([role=tabpanel]:not([hidden]) .variable-configurator) { overflow: hidden; }
+.workspace-context:has([role=tabpanel]:not([hidden]) .variable-configurator) .workspace-context-root { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.workspace-context [role=tabpanel]:not([hidden]):has(.variable-configurator) { flex: 1; min-height: 0; overflow: hidden; }
 .resource-workspace .workspace-context-tabs { padding: 14px 12px; min-height: 64px; gap: 4px; flex-shrink: 0; }
 .resource-workspace .workspace-context-tabs > button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 4px 7px; font-size: 11px; }
 .workspace-tab-count { font-size: 10px; font-variant-numeric: tabular-nums; }
