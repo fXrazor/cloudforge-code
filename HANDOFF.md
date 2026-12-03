@@ -2826,3 +2826,11 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 - Separate remaining gap: `buildHostViewState` currently writes empty frames/annotations and reopening projects only restores drawing items from `previousArchitecture`; durable Studio drawing persistence needs its own implementation.
 - Limitation: saved state has no template-origin marker, so intentionally overlapping resource-only diagrams can also trigger recovery on reopen. Saved drawing overlays suppress recovery, and valid non-overlapping layouts retain their positions.
 - **Next:** reopen an affected Terraform template project in a current packaged Code OSS build and verify that subnet workloads and nested containers render in their expected parents.
+
+## Studio Auto mode: restore explicit additional-Terraform review — 3 December 2026
+
+- Worktree `C:/cf-autosave-followup`, branch `codex/autosave-followup`, base `755f42ec16ea381561c3c8d52403d3058a330b47`. Desktop Studio only; ownership is `extensions/cloudforge/studio/src/CodePanel.tsx` and this handoff entry.
+- Fixed the explicit Review action in Auto mode: it previously re-entered the automatic path, which either returned immediately for existing additional Terraform or repeated the needs-review error for newly added additional Terraform. Explicit actions now reach the existing guarded review flow. Ordinary explicitly applied edits in Auto mode still request the existing automatic file save.
+- Checks: Studio TypeScript passed; focused `providerForms.test.ts` and `attributeBlocks.test.ts` passed 18/18; `git diff --check` passed. These suites cover HCL preservation, schema guards and code application; the Review button has not been exercised in a running webview.
+- Outstanding source-audit findings in `App.tsx`: one global latest request can discard a pending edit to a different file; queued preview/apply work does not recheck Auto/Restricted mode; a successful apply can return to idle before its new source revision refresh. These remain separate follow-up work, not fixes in this slice.
+- Next action: exercise Review with existing and newly added additional Terraform in Auto mode in the hosted Studio, then prioritize the multi-file save queue and mode/revision races above.
