@@ -59,6 +59,7 @@ import { SaveAllDialog } from './SaveAllDialog.tsx';
 import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
+import { buildChangeReviewSummary } from './changeReview.ts';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
@@ -1191,6 +1192,57 @@ export function Studio() {
 		hostBridge.post({ type: 'applySaveAll', previewToken: saveAllPreview.previewToken });
 	}, [hostBridge, saveAllPreview]);
 
+	const openConflictReviewFromSave = useCallback(() => {
+		setSaveDialogOpen(false);
+		setSaveAllOpen(false);
+		setConflictDialogOpen(true);
+	}, []);
+
+	const draftChangeReview = useMemo(() => {
+		if (!hostBridge.isHosted || !saveDialogOpen) {
+			return undefined;
+		}
+		return buildChangeReviewSummary({
+			architecture,
+			baseline: hostBaseline,
+			targetFiles: saveFileName ? [saveFileName] : [],
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			previewSourceRevision: savePreview?.sourceRevision,
+			previewFileName: savePreview?.fileName,
+			expectedFileName: saveFileName,
+			hasPreview: !!savePreview,
+			busy: saving,
+			liveProjection,
+			pendingConflicts,
+			diagnostics: findings,
+			validationRun,
+			engineReport,
+			enginePlanReport,
+		});
+	}, [hostBridge.isHosted, saveDialogOpen, architecture, hostBaseline, saveFileName, hostSnapshot?.sourceRevision, savePreview, saving, liveProjection, pendingConflicts, findings, validationRun, engineReport, enginePlanReport]);
+
+	const saveAllChangeReview = useMemo(() => {
+		if (!hostBridge.isHosted || !saveAllOpen) {
+			return undefined;
+		}
+		const targetFiles = saveAllPreview?.files.filter(f => f.changed).map(f => f.fileName) ?? saveAllFiles;
+		return buildChangeReviewSummary({
+			architecture,
+			baseline: hostBaseline,
+			targetFiles,
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			previewSourceRevision: saveAllPreview?.sourceRevision,
+			hasPreview: !!saveAllPreview,
+			busy: saving,
+			liveProjection,
+			pendingConflicts,
+			diagnostics: findings,
+			validationRun,
+			engineReport,
+			enginePlanReport,
+		});
+	}, [hostBridge.isHosted, saveAllOpen, architecture, hostBaseline, saveAllPreview, saveAllFiles, hostSnapshot?.sourceRevision, saving, liveProjection, pendingConflicts, findings, validationRun, engineReport, enginePlanReport]);
+
 	const exportHostArtifact = useCallback((format: 'svg' | 'png', prepared?: string, suffix = '') => {
 		if (!hostBridge.isHosted) {
 			return;
@@ -1584,8 +1636,8 @@ export function Studio() {
 			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
 			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={canvasDirty} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
-			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={() => requestSaveAll()} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
-			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
+			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
+			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}
 		</div>
 	);

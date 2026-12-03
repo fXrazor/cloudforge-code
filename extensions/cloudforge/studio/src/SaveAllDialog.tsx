@@ -8,6 +8,8 @@ import { FileCode2, FilePlus2, Save, ShieldCheck, TriangleAlert, X } from 'lucid
 import type { HostDraftSaveError, HostSaveAllPreview } from './webviewBridge.ts';
 import type { ProjectFileAddition } from './projectFiles.ts';
 import { describeMerge, describeSaveFinding } from './draftSaveMerge.ts';
+import type { ChangeReviewSummary } from './changeReview.ts';
+import { ChangeReviewProvenance } from './ChangeReviewProvenance.tsx';
 
 export interface SaveAllDialogProps {
 	readonly open: boolean;
@@ -16,7 +18,9 @@ export interface SaveAllDialogProps {
 	readonly busy: boolean;
 	readonly preview: HostSaveAllPreview | null;
 	readonly error: HostDraftSaveError | null;
+	readonly review?: ChangeReviewSummary;
 	readonly onRefreshPreview: () => void;
+	readonly onReviewConflicts?: () => void;
 	/** Opens the single-file save for one file, for a closer look or a different target. */
 	readonly onReviewFile: (fileName: string) => void;
 	readonly onApply: () => void;
@@ -34,7 +38,7 @@ const blockLabel = (key: string) => key === 'terraform' ? 'terraform block' : ke
  * on disk (focused, three-way) and holds the results under one preview token; Apply writes them
  * all, or none if the source changed meanwhile.
  */
-export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefreshPreview, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
+export function SaveAllDialog({ open, fileNames, busy, preview, error, review, onRefreshPreview, onReviewConflicts, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
 
@@ -118,6 +122,13 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 						</ul>
 					</section>
 				)}
+				{review && (
+					<ChangeReviewProvenance
+						review={review}
+						onRefreshPreview={onRefreshPreview}
+						onReviewConflicts={onReviewConflicts}
+					/>
+				)}
 				{error && (
 					<div className="draft-save-alert is-error" role="alert">
 						<TriangleAlert size={15} />
@@ -168,7 +179,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 			<footer className="draft-save-footer">
 				<button type="button" className="quiet-button" disabled={busy} onClick={onRefreshPreview}>Preview again</button>
 				<button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
-				<button type="button" className="primary-button" disabled={busy || !preview || changed.length === 0} onClick={onApply}>
+				<button type="button" className="primary-button" disabled={busy || !preview || changed.length === 0 || (review !== undefined && !review.readiness.canSave)} onClick={onApply}>
 					<Save size={14} />
 					<span>{busy ? 'Saving…' : `Save ${changed.length} file${changed.length === 1 ? '' : 's'}`}</span>
 				</button>

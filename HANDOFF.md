@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Terraform/OpenTofu Workspace M4 T12 + M6 T22: Guarded Change Review with Source Provenance & Preserved Unsupported HCL — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m4-t12-m6-change-review`, base `origin/main` (`220cf9578b02`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-guarded-change-review.md](spec/SPEC-guarded-change-review.md), implementation plan [guarded-change-review-plan.md](tasks/guarded-change-review-plan.md), and completed checklist [guarded-change-review-todo.md](tasks/guarded-change-review-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Pure change-review provenance model (`extensions/cloudforge/studio/src/changeReview.ts`, `changeReview.test.ts`, `studio/package.json`):** Added `summarizeTargetFileChanges` (diffs Studio draft against baseline for target files, attributing `T11` structured expressions `varRef`/`resourceAttrRef`/`stringTemplate` vs. guided form fields vs. raw additional HCL, listing preserved unsupported HCL expressions/blocks as kept untouched, and redacting sensitive field values to `[Redacted sensitive value]`), `summarizeReviewDiagnostics` (strictly separates `buffer-parse`, `local`, `validation`, `cli`, and existing read-only `plan` previews with explicit revision/staleness and non-applied/unverified-input boundary notes), `evaluateSaveReadiness` (fail-closed gate blocking saves on `UNRESOLVED_CONFLICTS`, target-file `DIRTY_EDITOR_BUFFER`, `STALE_PREVIEW`, or `FILE_MISMATCH`), and `buildChangeReviewSummary`.
+  - **Contextual guarded save UI (`ChangeReviewProvenance.tsx`, `DraftSaveDialog.tsx`, `SaveAllDialog.tsx`, `App.tsx`, `editor-refinement.css`):** Rendered compact disk vs. preview vs. live-buffer provenance, blocking alerts with **Review conflicts** / **Refresh preview** recovery actions, collapsible Studio edits, preserved unsupported HCL, and origin-grouped diagnostics inside both guarded save modals (memoized only while open — zero canvas overhead). When sensitive fields changed, `DraftSaveDialog` collapses the raw HCL `<details>` disclosure by default with an explicit *"Contains sensitive fields — review before expanding"* warning.
+- **Checks run here (fresh after final edits):**
+  - Full Studio unit test suite (44 files): **357/357 passed, 0 failed** (including **7/7** new TDD tests in `src/changeReview.test.ts`).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 41 files): **261/261 passed, 0 failed**.
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through (editing a `T11` structured expression on a resource that also contains unsupported HCL, opening `DraftSaveDialog` and `SaveAllDialog`, verifying stale-preview and dirty-buffer save blocks, and testing sensitive-field collapsed raw HCL disclosure).
+- **Next:** Merge `fXrazor/m4-t12-m6-change-review` into `origin/main`, then draft the Phase 1 spec for **M6 `T17` (Source-Backed Next-Step Guidance)**.
+
 ## Terraform/OpenTofu Workspace M3: Live Editor-Buffer Projection & Stale Last-Valid Retention (T06–T08) — 3 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m3-live-buffer-projection`, integrated with `origin/main` (`87609c50c652`; paired Backend Stage 14 `projectEphemeralSnapshot` merged in `CloudForge-Backend` PR #14 `f7db918`, commit `e9461cb`; `Z:\CloudForge-Backend` read-only reference). Zero Rust or canonical protocol edits in this branch.
