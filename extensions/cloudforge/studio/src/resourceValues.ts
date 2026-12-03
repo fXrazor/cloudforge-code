@@ -40,7 +40,24 @@ export interface FileVariable {
 	readonly type?: string;
 	readonly description?: string;
 	readonly sensitive: boolean;
+	readonly nullable?: boolean;
+	readonly ephemeral?: boolean;
 	readonly default?: FileValue;
+}
+
+export type VariableFileKind =
+	| 'terraform-tfvars'
+	| 'terraform-tfvars-json'
+	| 'auto-tfvars'
+	| 'auto-tfvars-json'
+	| 'tfvars'
+	| 'tfvars-json';
+
+export interface FileVariableSource {
+	readonly file: string;
+	readonly kind: VariableFileKind;
+	readonly autoLoaded: boolean;
+	readonly redacted: true;
 }
 
 export interface FileResourceValues {
@@ -88,8 +105,39 @@ function parseBlocks(value: unknown, depth: number): FileBlockValues[] {
 	}));
 }
 
+const VARIABLE_FILE_KINDS: ReadonlySet<string> = new Set([
+	'terraform-tfvars',
+	'terraform-tfvars-json',
+	'auto-tfvars',
+	'auto-tfvars-json',
+	'tfvars',
+	'tfvars-json',
+]);
+
+function parseVariableFiles(value: unknown): FileVariableSource[] | undefined {
+	if (!Array.isArray(value)) {
+		return undefined;
+	}
+	return value.slice(0, 64)
+		.filter(isRecord)
+		.filter(item =>
+			typeof item.file === 'string'
+			&& item.file.length > 0
+			&& item.file.length <= 255
+			&& typeof item.kind === 'string'
+			&& VARIABLE_FILE_KINDS.has(item.kind)
+			&& item.redacted === true
+		)
+		.map(item => ({
+			file: item.file as string,
+			kind: item.kind as VariableFileKind,
+			autoLoaded: item.autoLoaded === true,
+			redacted: true as const,
+		}));
+}
+
 /** Validates a `readResourceValues` result; anything malformed is dropped. */
-export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[]; readonly truncated?: true } | undefined {
+export function parseResourceValues(value: unknown): { readonly sourceRevision: string; readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[]; readonly variableFiles?: readonly FileVariableSource[]; readonly truncated?: true } | undefined {
 	if (!isRecord(value) || typeof value.sourceRevision !== 'string' || !Array.isArray(value.resources)) {
 		return undefined;
 	}
@@ -109,6 +157,8 @@ export function parseResourceValues(value: unknown): { readonly sourceRevision: 
 				name: item.name as string,
 				file: item.file as string,
 				sensitive: item.sensitive === true,
+				...(typeof item.nullable === 'boolean' ? { nullable: item.nullable } : {}),
+				...(typeof item.ephemeral === 'boolean' ? { ephemeral: item.ephemeral } : {}),
 				...(typeof item.type === 'string' ? { type: item.type } : {}),
 				...(typeof item.description === 'string' ? { description: item.description } : {}),
 				...(parsedDefault ? { default: parsedDefault } : {}),
@@ -116,7 +166,8 @@ export function parseResourceValues(value: unknown): { readonly sourceRevision: 
 		});
 	// A service without output support sends none: the canvas then leaves outputs alone.
 	const outputs = Array.isArray(value.outputs) ? parseFileOutputs(value.outputs) : undefined;
-	return { sourceRevision: value.sourceRevision, resources, variables, ...(outputs ? { outputs } : {}), ...(value.truncated === true ? { truncated: true as const } : {}) };
+	const variableFiles = parseVariableFiles(value.variableFiles);
+	return { sourceRevision: value.sourceRevision, resources, variables, ...(outputs ? { outputs } : {}), ...(variableFiles ? { variableFiles } : {}), ...(value.truncated === true ? { truncated: true as const } : {}) };
 }
 
 /** `var.NAME` or `var.NAME.a.b` (plain attribute access only; indexes and functions stay Terraform expressions). */

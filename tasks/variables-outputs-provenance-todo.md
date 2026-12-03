@@ -1,0 +1,9 @@
+# Tasks: Secret-Safe Variable Provenance & Metadata-Only Source-Declared Outputs (M6 T19–T21)
+
+- [x] **T1:** Record approval in `spec/SPEC-variables-outputs-provenance.md`, write plan/tasks, and branch `CloudForge-Backend` worktree (`fXrazor/m6-t19-variable-provenance`).
+- [x] **T2 (Backend RED/GREEN — M6 T19):** Add `nullable`, `ephemeral`, ephemeral/sensitive default redaction, and filename-only `variableFiles` metadata to `resource_values.rs`, `workspace.rs`, `ephemeral_snapshot.rs`, and `main.rs`; update `cloudforge-service-v1.md` and fixtures; add Rust unit + integration tests proving zero `.tfvars` secret leakage.
+- [x] **T3 (Backend Verify & Merge):** Run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo fmt --check`, `node docs/protocol/fixtures/check-fixtures.mjs`, `git diff --check`; update Backend `HANDOFF.md`; commit, push, open PR, and merge into `cloudforge-backend:main` (PR #19, `589109a`).
+- [x] **T4 (Desktop RED):** Write `extensions/cloudforge/studio/src/variableProvenance.test.ts` covering runtime-specific Terraform vs. OpenTofu precedence, unknown effective value, `.tfvars` metadata & unsaved candidates, sensitive/ephemeral redaction, and strictly separated Outputs (`declared` / `planChanges` / `runtimeState: unavailable`); confirm RED.
+- [x] **T5 (Desktop GREEN — M6 T20–T21):** Extend `resourceValues.ts`, implement `variableProvenance.ts`, create `OutputsPanel.tsx`, wire `VariablePanel.tsx`, `ResourceOutputs.tsx`, `App.tsx`, `editor-refinement.css`, and `studio/package.json`.
+- [x] **T6 (Desktop Verify & Merge):** Run full Studio (46 files) + Extension (42 files) test suites, builds, typechecks, and `git diff --check`; update `GATE-A-DECISIONS.md` and `HANDOFF.md`; commit, push, open PR, and merge into `cloudforge-code:main`.
+- [ ] **T7:** Draft Phase 1 spec for opt-in free **TFLint + Trivy** architecture linting slice for user approval.

@@ -22,14 +22,16 @@ import type { RevealCode } from './CodeEditor.tsx';
 import type { ResourceDraft, SchemaPreview } from './resourceDraft.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
+import type { VariableProvenanceSummary } from './variableProvenance.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
-export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction }: {
+export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance }: {
 	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; open: boolean;
 	onClose: () => void; onNavigate: (id: string) => void;
 	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; diagnostics: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
 	schemaPreview?: SchemaPreview | null; onRequestSchemaPreview?: (resourceId: string, draft: ResourceDraft) => void;
 	guidance?: NextStepGuidance; onGuidanceAction?: (action: GuidanceAction) => void;
+	variableProvenance?: VariableProvenanceSummary;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
@@ -130,7 +132,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 					{!!boundIds.size && <section className="workspace-context-section"><h3>Bound inputs</h3>{architecture.variables?.filter(variable => boundIds.has(variable.id)).map(variable => <button className="bound-input" key={variable.id} onClick={() => showContext('variables')}><Variable size={14} /><span>{variable.name}</span><small>{variable.type}</small><ChevronRight size={13} /></button>)}</section>}
 					<details className="workspace-context-guide"><summary><CircleHelp size={14} />Understand connections</summary><p>A container can supply values such as location to its children. A variable supplies a reusable input. Design links help explain your diagram.</p></details>
 				</Tabs.Content>
-				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={dispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} /></Tabs.Content>
+				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={dispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} provenance={variableProvenance} /></Tabs.Content>
 				<Tabs.Content value="checks">
 					{guidance && <NextStepGuidanceCard guidance={guidance} onAction={handleResourceGuidanceAction} />}
 					<h3>Local configuration checks</h3>

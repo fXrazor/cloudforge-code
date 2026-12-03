@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Terraform/OpenTofu Workspace M6 T19–T21: Secret-Safe Variable Provenance & Metadata-Only Source-Declared Outputs — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t19-t21-variables-outputs`, base `origin/main` (`fe3fcf8aa69e`). Paired Backend `T19` merged in `CloudForge-Backend` PR #19 (`589109a`, commit `6c63612`; additive `nullable?`, `ephemeral?`, ephemeral default redaction, and filename-only `variableFiles[]` on `readResourceValues` & Stage 14 `projectEphemeralSnapshot`). Zero Rust edits in this Desktop branch.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-variables-outputs-provenance.md](spec/SPEC-variables-outputs-provenance.md), implementation plan [variables-outputs-provenance-plan.md](tasks/variables-outputs-provenance-plan.md), and checklist [variables-outputs-provenance-todo.md](tasks/variables-outputs-provenance-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md) (closes Milestone M6).
+- **What changed:**
+  - **Adapter & pure provenance model (`studio/src/resourceValues.ts`, `variableProvenance.ts`, `variableProvenance.test.ts`, `studio/package.json`):** Extended `parseResourceValues` backwards-compatibly to parse `nullable`, `ephemeral`, and filename-only `variableFiles[]`. Added `runtimeVariablePrecedence` (keeps Terraform and OpenTofu documented precedence strictly separate; never guesses an unknown runtime), `buildVariableProvenance` (declaration file vs. Studio draft origin, `required`/`defaulted`/`redacted-default`, observed disk `.tfvars` filenames + unsaved `.tfvars` buffer candidates, conservative `effectiveStatus: 'unknown'`, and `sensitive` non-persistence warning), and `buildOutputsProvenance` (strictly separated `declared` HCL outputs with sensitive redaction, existing `planChanges` with staleness/non-applied/unverified-input boundary, and explicit `runtimeState: unavailable`).
+  - **Contextual Studio UI (`VariablePanel.tsx`, `OutputsPanel.tsx`, `ResourceOutputs.tsx`, `ResourceWorkspace.tsx`, `App.tsx`, `editor-refinement.css`):** Upgraded `VariablePanel` with per-variable source file & provenance badges, `nullable = false`/`ephemeral` chips, redacted labels, and a collapsed-by-default **Input sources & precedence** disclosure. Added an **Outputs** button beside Resources & Variables in `.inspector-categories` rendering metadata-only `OutputsPanel.tsx`, and clarified metadata-only declaration copy in `ResourceOutputs.tsx`.
+- **Checks run here (fresh after final edits):**
+  - Full Studio unit test suite (46 files): **367/367 passed, 0 failed** (including **3/3** new TDD tests in `src/variableProvenance.test.ts`).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 42 files): **264/264 passed, 0 failed**.
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a staged build packaging `CloudForge-Backend` `589109a` (verifying `VariablePanel` precedence disclosure with disk `.tfvars` filenames and `OutputsPanel` 3-section metadata separation).
+- **Next:** Merge `fXrazor/m6-t19-t21-variables-outputs` into `origin/main`, then draft the Phase 1 spec for the approved **opt-in free TFLint + Trivy architecture linting** slice before M7 integrated verification.
+
 ## Terraform/OpenTofu Workspace M6 T17: Source-Backed Next-Step Guidance, Project Error Dots & Errors/Warnings Separation — 3 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t17-next-step-guidance`, base `origin/main` (`96db37b22b04`). Desktop Studio + Extension Project/Status views only; zero Rust backend or canonical protocol changes.
