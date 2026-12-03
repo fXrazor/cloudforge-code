@@ -3026,7 +3026,7 @@ export function activate(context: ExtensionContext): void {
 	}, async (address, refresh) => {
 		const result = await callService<unknown>('listProviderVersions', { address, ...(refresh ? { refresh: true } : {}) });
 		return result.ok ? parseProviderVersions(result.value) : undefined;
-	});
+	}, context);
 	const checkedUpgradeRecovery = new Set<string>();
 	const checkInterruptedUpgradeJournal = (graph: ArchitectureGraph | undefined): void => {
 		if (!graph) {

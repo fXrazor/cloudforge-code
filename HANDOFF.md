@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Logos: cube activity mark + official registry marks — Claude, 2 December 2026
+
+Dale supplied a cube glyph and wanted official provider logos in the downloaded registry. Branch **claude/merge-all-into-main**. Desktop only.
+
+- **Activity bar mark:** `resources/cloudforge-activity.svg` now uses the supplied cube glyph (`fill="currentColor"`, so VS Code tints it for light/dark).
+- **Downloaded registry logos:** added `resources/providers/terraform.svg` and `opentofu.svg` (from theSVG); `ProvidersViewProvider` now takes `context` and sets `providerMark(address)` (Terraform vs OpenTofu) on the installed/downloaded and browse rows, so packages aren't mixed up.
+- **Files:** `resources/cloudforge-activity.svg`, `resources/providers/{terraform,opentofu}.svg`, `src/providers/providersView.ts`, `src/extension.ts`.
+- **Checks:** extension `tsc` clean, `node --test` 272/272. Applied to the `Z:\CFStage` stage build (extension). macOS `code.icns` untouched.
+
 ## Templates mark: fill the slot + purple tab version — Claude, 2 December 2026
 
 Dale wanted the Templates "T"/lightning mark to fill 100% of its space and a purple version in the template tab. Branch **claude/merge-editable-forms-final**. Desktop only.
