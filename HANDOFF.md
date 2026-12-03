@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Focus mode: fire-and-forget settings writes (faster activation) — Claude, 2 December 2026
+
+Dale wanted Focus Mode to activate faster. Branch **claude/merge-all-into-main**. Desktop only (extension code).
+
+- **What:** `setCanvasFocusMode` no longer `await`s the `zenMode.centerLayout` / `zenMode.showTabs` settings writes on enter or restore — they're fire-and-forget (`.then(undefined, …)`), so the slow Zen transition isn't blocked on settings-file disk I/O. The Zen toggle + canvas re-render remain.
+- **Files:** `src/extension.ts`.
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0. Applied to the `Z:\CFStage` stage build (dist). Reload (Ctrl+R) to use it. (The workbench-core Zen transition itself still needs a full product build to change.)
+
 ## Logos: F activity mark, cube Providers mark, official registry marks — Claude, 2 December 2026
 
 Dale supplied a cube glyph and wanted official provider logos in the downloaded registry. Branch **claude/merge-all-into-main**. Desktop only.
