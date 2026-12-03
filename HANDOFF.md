@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## UI fixes: restore Lightning activity mark, full-width wizard fields — Claude, 2 December 2026
+
+Dale reported the activity-bar/tab mark had become a plain glyph and a create-architecture wizard field was too small. Branch **claude/merge-editable-forms-final**.
+
+- **Activity bar + editor tab mark:** restored the supplied **Lightning** artwork — `resources/cloudforge-activity.svg` (theme-adaptive `currentColor`) and `resources/brand/cloudforge-editor.svg` (purple `#8B5CF6` for the editor tab).
+- **Wizard field sizing:** `.field .input { width: 100% }` in `resources/templates/library.css` so create-architecture wizard inputs fill the modal width like the resource forms (were shrinking to content).
+- **Checks:** extension `tsc` clean, `node --test` 272/272. Resource/CSS/SVG only; no TS logic change. Workbench click-through to confirm the mark and field width.
+
 ## Gate G Live Release-Binary, TFLint & Chromium Verification + T26 Asset Cleanup — 3 December 2026
 
 - **Workspace & paired release binary:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/gate-g-live-smoke-and-polish` (based on `origin/main` `e78152b916da`), verified live against release `cloudforge-service.exe` built from `CloudForge-Backend` `e3db57778b56c501934c0266e7ab528a42609761` (**10,332,672 bytes**, SHA-256 `3bb72e0950d0dbfa67534e83a7f4dd4b97ea4b67d9c4b03f4dd1964f0e2caeb8`, protocol v1). Full record in [M7-VERIFICATION-REPORT.md](docs/cloudforge/terraform-workspace/M7-VERIFICATION-REPORT.md) and [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
