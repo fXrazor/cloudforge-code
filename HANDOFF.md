@@ -1,12 +1,20 @@
 # CloudForge Code OSS handoff
 
-## UI fixes: restore Lightning activity mark, full-width wizard fields — Claude, 2 December 2026
+## Templates: Open-folder button on My Library / Downloaded shelves — Claude, 2 December 2026
 
-Dale reported the activity-bar/tab mark had become a plain glyph and a create-architecture wizard field was too small. Branch **claude/merge-editable-forms-final**.
+Dale asked for more small tasks. Branch **claude/merge-editable-forms-final**. Desktop only.
 
-- **Activity bar + editor tab mark:** restored the supplied **Lightning** artwork — `resources/cloudforge-activity.svg` (theme-adaptive `currentColor`) and `resources/brand/cloudforge-editor.svg` (purple `#8B5CF6` for the editor tab).
-- **Wizard field sizing:** `.field .input { width: 100% }` in `resources/templates/library.css` so create-architecture wizard inputs fill the modal width like the resource forms (were shrinking to content).
-- **Checks:** extension `tsc` clean, `node --test` 272/272. Resource/CSS/SVG only; no TS logic change. Workbench click-through to confirm the mark and field width.
+- **What:** added a compact **Open folder** button to the **My Library** and **Downloaded** shelf headers (the existing `data-openfolder` → `cloudforge.templates.openFolder` handler), so the PC templates folder is reachable right where the templates are listed, not only from the page hero.
+- **Files:** `resources/templates/library.js`.
+- **Checks:** `node --check library.js`, extension `tsc`, 231/231. Browser click-through to confirm the button opens the folder.
+
+## UI fixes: F main mark, Lightning Templates mark, taller wizard fields — Claude, 2 December 2026
+
+Dale reported the Templates activity mark had become a literal "T" and a create-architecture wizard field was too short. Branch **claude/merge-editable-forms-final**.
+
+- **Marks:** the **F** stays as the main logo — `resources/cloudforge-activity.svg` (theme-adaptive `currentColor`) and editor tab `resources/brand/cloudforge-editor.svg` (purple). The **Lightning** glyph is on the **Templates** activity mark (`resources/templates/templates-mark.svg`, `currentColor`).
+- **Wizard field height:** `.field .input, .field select.input { height: 32px }` in `resources/templates/library.css` (were 26px / cramped); search/sort unaffected.
+- **Checks:** extension `tsc` clean, `node --test` 272/272. Resource/CSS/SVG only. Workbench click-through to confirm the marks and field height.
 
 ## Gate G Live Release-Binary, TFLint & Chromium Verification + T26 Asset Cleanup — 3 December 2026
 
