@@ -14,6 +14,10 @@
 
 ## Status: A1 Complete → A2-A4 Ready for Next Agent
 
+- **Metadata sweep COMPLETE (all 58 resources).** Every attribute across Azure (21), AWS (20+), and GCP (17) now carries the 9 help metadata fields (helpUrl, tutorialUrl where relevant, riskGuidance, provider, versionApplicability where relevant, sensitivity, sourceProvenance, verificationDate, placeholder). SKU fields (instance/machine types, tiers, disk/volume types) are plain strings — no hardcoded `options` — so live SKU selection lists can replace them later. Disk reference chains fixed for all three providers.
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 345/345 (branch base).
+- **Only remaining:** installed-Workbench click-through (needs the app running). The `Z:\CFStage\...4b3e056` build covers Azure A2; a fresh build from this branch tip covers all 58.
+
 - **A4 GCP COMPLETE (17 resources, disk chain fixed, metadata on new).** Added `google_compute_disk` (→ snapshot/image), `google_compute_snapshot` (→ disk), `google_compute_image` (→ disk), `google_compute_router`, `google_dns_managed_zone`, `google_pubsub_subscription` (→ topic), `google_kms_key_ring`, `google_bigquery_dataset` — full 9-field metadata. SKU fields (`machine_type`, `tier`, disk `type`) kept as **strings** (no hardcoded options) for future live SKU lists. Studio `tsc` clean, 345/345.
 - **All 58 catalog resources now exist** (Azure 21 + AWS 20 + GCP 17). Remaining: metadata sweep on the *original* AWS (12) and GCP (9) attributes (Azure originals already swept). Then installed-Workbench click-through.
 
