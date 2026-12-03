@@ -44,13 +44,13 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
  const dirty=!!record && text !== record.base;
  function reload() { setReview(undefined); setDrafts(values=>{const next={...values};delete next[draftId];return next;}); }
  function apply() {
-  if (syncMode === 'auto') { applyAutomatically(); return; }
   if(stale) { setDrafts(values=>({...values,[draftId]:{base:record!.base,text,error:'The form changed. Reload before applying code edits.'}})); return; }
   try {
    if (!dirty) { return; }
    const resources=applyTerraformDraft(architecture,text,resource?.id,resource?{allowAdditional:true,schema:liveSchema}:undefined);
    if (resources.some(resource=>hasTerraformExtras(resource.terraformExtras)) || additional) { setReview({draftId,base:source,text,resources,architecture}); return; }
    dispatch({type:'applyResourceCode',resources});
+   if (syncMode === 'auto') { onAutoApply?.({...architecture,resources:architecture.resources.map(item=>resources.find(next=>next.id===item.id)??item)},targetFileName,resource?.id); }
    reload();
   } catch(error) {setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text,error:error instanceof Error?error.message:'Correct the Terraform syntax.'}}));}
  }
