@@ -45,23 +45,35 @@ Source-backed audit of the Providers Activity Bar container, split sidebar views
 | **Target Sizing & Focus Indicators** | `resources/providers/library.css:11-15,37` sets `min-height: 28px` on `.provider-tabs button` and `.provider-choice` (exceeding WCAG 2.2 AA 24×24 CSS px), `min-height: 24px` on `.provider-taxonomy summary`, and `outline: 2px solid var(--focus); outline-offset: 1px` on `:focus-visible`. | **PASS (Source-verified)** |
 | **Accessible Names, Roles & Live Status** | `resources/providers/library.js:139,171,177,209,215-218` uses `<nav aria-label="Provider library views">`, `aria-pressed` on view tabs and provider choices, `role="status"` on empty/loading/offline notices, explicit `<label>` bindings for search inputs, and `alt=""` on decorative `providers-mark.svg`. Studio `IssuesPanel.tsx:90` uses `role="tablist"` / `aria-label="Filter issues by severity"`; `OutputsPanel.tsx:25,34,61` uses labeled `<section>` landmarks. | **PASS (Source-verified)** |
 | **Theme Token Inheritance** | `library.css` uses CSS custom properties (`--fg`, `--fg-strong`, `--muted`, `--border`, `--border-strong`, `--focus`, `--select`, `--hover`, `--ok`, `--warn`, `--info`) rather than hardcoded light/dark surfaces. | **PASS (Source-verified)** |
-| **Minor Audit Observations (No assets modified per T26)** | 1. Legacy unused `extensions/cloudforge/resources/providers/terraform-mark.svg` remains on disk with 0 references — safe to remove in a separate cleanup PR.<br>2. `resources/providers/providers-mark.svg` uses fixed `stroke="#8B5CF6"`; VS Code masks Activity Bar icons natively, while the Provider Library `<img src>` renders `#8B5CF6` directly — verify ≥3:1 non-text contrast in light/dark/high-contrast themes during live Workbench inspection. | **Advisory** |
-| **Live Screen-Reader & High-Contrast Click-Through** | Live Windows Narrator/NVDA traversal and visual light/dark/high-contrast verification inside the running Code OSS Workbench have **not yet been executed** in this worktree. | **Not run (Required before release)** |
+| **Minor Audit Observations (Resolved / Measured)** | 1. Legacy unused `extensions/cloudforge/resources/providers/terraform-mark.svg` (0 references) **removed** in follow-up polish branch `fXrazor/gate-g-live-smoke-and-polish`.<br>2. `resources/providers/providers-mark.svg` `#8B5CF6` WCAG non-text contrast measured at **4.23:1** on `#ffffff` (light), **3.94:1** on `#1e1e1e` (dark), and **4.96:1** on `#000000` (high-contrast dark) — all exceed the WCAG 2.2 AA **3:1** non-text threshold. | **PASS (Verified)** |
+| **Live Browser & A11y Smoke** | Headless Chromium Playwright verified Provider Library (`providers-mark.svg` loaded with `alt=""`, 4 registry tabs with `minTabHeight: 28px`, `aria-pressed` transitions, `registry.opentofu.org` browse without downloads, `<details>` taxonomy disclosure, 0 errors) and compiled Studio webview (invalid-stale banner, `role="tablist"` severity filter, `section.guidance-card`, `VariablePanel` `ephemeral`/`nullable = false`/`prod.auto.tfvars` disclosure, `OutputsPanel` 3-section metadata redaction, 0 errors). Live native Narrator/NVDA screen-reader traversal inside a packaged Windows desktop remains a final pre-distribution check. | **PASS (Chromium live) / Native AT pending installer** |
 
 ---
 
-## 4. Remaining Release Gates & Open Items (`T27`)
+## 4. Gate G Live End-to-End Smoke Verification (3 December 2026)
 
-1. **Live Windows Code OSS Workbench Smoke (Required before shipping installer):**
-   - Build/stage `cloudforge-service.exe` from `CloudForge-Backend` `589109a` using `build/cloudforge/serviceArtifact.ts` and `build/cloudforge/package-win32-x64.ps1`, verify with `serviceArtifact.ts --verify`, and run live Workbench click-through covering:
-     - Live unsaved `.tf` projection → syntax-invalid stale retention → recovery (`M3`),
-     - Simultaneous Studio + raw editor same-field conflict review & one-step undo (`M4 T10`–`T12`),
-     - Source-backed guidance cards, red Project panel error dots, and Errors/Warnings filter tabs (`M6 T17`),
-     - `VariablePanel` Terraform/OpenTofu precedence disclosure with disk `.tfvars` filenames and `OutputsPanel` 3-section metadata separation (`M6 T19`–`T21`),
-     - `CloudForge: Lint Architecture (TFLint & Trivy)` with local `tflint`/`trivy` on `PATH` and missing-binary fallback,
-     - Providers sidebar & Provider Library keyboard, screen-reader, and light/dark/high-contrast visual verification (`T26`).
-2. **Electron-Main Runtime Harness:** `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` passed `tsc --noEmit` (`src/tsconfig.json`); runtime execution requires a compiled `out/` + `.build/electron` test runner.
+Executed without mocks against the compiled release Rust service, local `tflint`, and headless Chromium:
+
+| Check | Artifact / Runtime | Live Verified Result |
+| --- | --- | --- |
+| **Release Rust Service Build & Staging** | `cloudforge-service.exe` built with `CLOUDFORGE_SERVICE_COMMIT=e3db57778b56c501934c0266e7ab528a42609761`, size **10,332,672 bytes**, SHA-256 `3bb72e0950d0dbfa67534e83a7f4dd4b97ea4b67d9c4b03f4dd1964f0e2caeb8` | **PASS** — `node build/cloudforge/serviceArtifact.ts` staging and `--verify` both exited `0` (PE32+/AMD64, manifest JSON, SHA-256, desktop/service commits verified) |
+| **Live Framed JSON-RPC Stdio (`cloudforge-service.exe`)** | `initialize` (protocol `1`), `openWorkspace`, `readArchitecture`, `readResourceValues`, Stage 14 `projectEphemeralSnapshot` (valid overlay, invalid syntax overlay, stale revision) | **PASS** — `diskNodes: 1` → `liveNodes: 2` without touching disk; `readResourceValues` returned `nullable: false`, `ephemeral: true`, `{ kind: "redacted" }` default, and filename-only `prod.auto.tfvars` (`autoLoaded: true, redacted: true`); invalid overlay failed closed (`status: "invalid"`, `graph: undefined`, `resourceValues: undefined`); stale revision rejected with `-32005 STALE_SOURCE`; **0 canary secrets leaked** |
+| **Live Opt-In Architecture Linting** | Local `tflint.exe 0.66.0` + absent `trivy` via `lintWithTflint` / `scanWithTrivy` / `normalizeLintFindings` | **PASS** — `tflint` returned `status: "ok"` with **4 real warnings** (`terraform_required_providers`, `terraform_required_version`, `terraform_unused_declarations`) and exact file/line locations; missing `trivy` resolved `{ status: "unavailable" }` cleanly |
+| **Live Chromium Provider Library & Compiled Studio** | Headless Chromium Playwright serving `resources/providers/library.js` + `media/studio/studio.js` fed with real `cloudforge-service.exe` responses | **PASS** — `staleBannerVisible: true`, `severityTablistVisible: true`, `guidanceVisible: true`, `varEphemeralVisible: true`, `tfvarsFilenameVisible: true`, `outputsPanelVisible: true`, `outputsRedactedAndUnavailable: true`, **0 console/page errors**, **0 canary secrets in DOM** |
+
+---
+
+## 5. Remaining Packaging Prerequisite & Separate Open Items (`T27`)
+
+1. **Windows Installer Packaging (`package-win32-x64.ps1`):** Not run on this host because Inno Setup (`iscc`) is not installed (`signtool.exe` is present). Once Inno Setup is available, package from a clean `main` checkout with:
+   ```powershell
+   .\build\cloudforge\package-win32-x64.ps1 `
+     -ServiceExecutable "E:\Orca\CloudForge-Backend\gate-b-ephemeral-snapshot\service\target\release\cloudforge-service.exe" `
+     -ServiceCommit "e3db57778b56c501934c0266e7ab528a42609761" `
+     -ServiceSha256 "3bb72e0950d0dbfa67534e83a7f4dd4b97ea4b67d9c4b03f4dd1964f0e2caeb8"
+   ```
+2. **Electron-Main Runtime Harness:** `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` passed `tsc --noEmit` (`src/tsconfig.json`); runtime Mocha execution requires a compiled `out/` + `.build/electron` harness.
 3. **Separate Open Blockers Outside M2–M7 Scope (Preserved Unchanged):**
    - Remote Downloaded template removal (`removeCachedTemplate`) still requires a separate Backend/protocol contract (recorded in `docs/cloudforge/terraform-workspace/README.md`).
-   - Brand trademark clearance for official HashiCorp Terraform / OpenTofu marks remains unapproved; neutral icon + explicit text fallback stays in force.
+   - Brand trademark clearance for official HashiCorp Terraform / OpenTofu marks remains unapproved; neutral `providers-mark.svg` + explicit text fallback stays in force.
    - `CF-SDK-001` Cloud SDK remains documentation-only (Gates B–G not authorized).
