@@ -14,7 +14,7 @@ import type { Architecture, BoardItem, DesignConnection, Position, Resource } fr
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
-import { arrangeArchitecture, LAYOUT } from './autoLayout.ts';
+import { arrangeArchitecture, hasLayoutViolations, LAYOUT } from './autoLayout.ts';
 import { isResourceContainer, visualAncestors, visualResourcePlacement } from './resourceHierarchy.ts';
 
 export const TEMPLATE_LAYOUT_VERSION = '1.0.0';
@@ -241,35 +241,6 @@ export function templateLayoutAddresses(layout: TemplateLayout, remaps: Readonly
 	return Object.keys(layout.resources).map(address => remaps[address] ?? address);
 }
 
-/** Detect collisions between siblings and children that cross their container's outline. */
-function needsLayoutRepair(architecture: Architecture): boolean {
-	type Bounds = { left: number; top: number; right: number; bottom: number };
-	const bounds = new Map(architecture.resources.map(resource => {
-		const { x, y } = resource.positions.visual;
-		const icon = resourceIconSize(resource);
-		const size = isResourceContainer(resource) ? resource.containerSize ?? { width: 440, height: 300 } : undefined;
-		const width = size?.width ?? Math.max(140, icon);
-		const left = size ? x : x + (icon - width) / 2;
-		return [resource.id, { left, top: y, right: left + width, bottom: y + (size?.height ?? icon + 40) }];
-	}));
-	const siblings = new Map<string | undefined, Bounds[]>();
-	for (const resource of architecture.resources) {
-		const parentId = visualAncestors(architecture, resource)[0]?.id;
-		const box = bounds.get(resource.id)!;
-		const parent = parentId ? bounds.get(parentId) : undefined;
-		if (parent && (box.left < parent.left || box.right > parent.right || box.top < parent.top + 40 || box.bottom > parent.bottom)) {
-			return true;
-		}
-		const group = siblings.get(parentId) ?? [];
-		if (group.some(other => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom)) {
-			return true;
-		}
-		group.push(box);
-		siblings.set(parentId, group);
-	}
-	return false;
-}
-
 /**
  * Lays a template's layout over the resources it added. Only those resources, and the drawings,
  * connectors and groups the layout brings, change; everything already on the canvas stays put.
@@ -361,7 +332,7 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 
 	// Authored drawings can deliberately overlap resources. Keep their relative coordinates.
 	const template = { ...current, resources: resources.filter(resource => placedIds.has(resource.id)), items: [] };
-	if (!layout.items?.length && needsLayoutRepair(template)) {
+	if (!layout.items?.length && hasLayoutViolations(template)) {
 		const arranged = arrangeArchitecture(template, { origin: visualOffset });
 		const positions = new Map(arranged.resources.map(resource => [resource.id, resource]));
 		resources = resources.map(resource => {

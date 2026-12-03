@@ -2815,3 +2815,14 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 - Follow-up review keys both image elements by provider and icon path so a corrected catalogue image resets failed-image fallback/hidden state.
 - Checks: Studio TypeScript check passed; focused service-adapter and Technical Graph tests passed **62/62**; `git diff --check` passed. The screenshot scenario has not yet been manually reproduced in a running desktop/webview.
 - **Next action:** review the code diff, then manually confirm old and current Azure resource icons load in the packaged Technical Graph and inspect browser console/network failures if any remain.
+
+## Studio saved template layout repair — 3 December 2026
+
+- Isolated Code worktree: `C:\Users\dalep\.codex\worktrees\template-layout-reopen\CloudForge-Code`, branch `codex/studio-template-layout-reopen`, based on `origin/main` `755f42ec16ea381561c3c8d52403d3058a330b47`.
+- The template containment work is already present in this baseline. Reopening older diagrams with saved node positions bypassed the first-open arrange pass, leaving legacy VNet/subnet placements unchanged.
+- Shared geometry checks now drive both template insertion and saved-layout recovery. On the first complete projection of a saved resource-only diagram with containment or sibling-overlap violations, Studio reruns the existing hierarchy-aware arranger; valid saved layouts keep their layout. Recovery is suppressed when saved frames or annotations exist, because those overlays are not projected into `assembled.items` on reopen; incomplete graphs also cannot trigger recovery.
+- Files: `extensions/cloudforge/studio/src/autoLayout.ts`, `templateLayout.ts`, `serviceAdapter.ts`, and `serviceAdapter.test.ts`.
+- Checks after review fixes: Studio TypeScript check passed; focused service adapter, auto-layout, and template-layout tests passed **39/39** and `git diff --check` passed. Review coverage reproduced the saved-overlay positioning regression before fixing it and checks overlay/partial-graph preservation and stable positions on a second reopen. The hosted/packaged Studio has not been manually checked.
+- Separate remaining gap: `buildHostViewState` currently writes empty frames/annotations and reopening projects only restores drawing items from `previousArchitecture`; durable Studio drawing persistence needs its own implementation.
+- Limitation: saved state has no template-origin marker, so intentionally overlapping resource-only diagrams can also trigger recovery on reopen. Saved drawing overlays suppress recovery, and valid non-overlapping layouts retain their positions.
+- **Next:** reopen an affected Terraform template project in a current packaged Code OSS build and verify that subnet workloads and nested containers render in their expected parents.

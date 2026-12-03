@@ -894,6 +894,51 @@ test('saved visual boxes and parent overrides reload by address after graph ids 
 	assert.deepEqual(restored.resources[1].positions, architecture.resources[1].positions);
 });
 
+test('reopening a legacy layout repairs broken VNet and subnet containment once', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-layout', architectureId: 'arch-layout', architectureName: 'Legacy layout', sourceRevision: '8'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'rg', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'main', label: 'main', hasSource: true },
+			{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'main', label: 'main', hasSource: true },
+			{ id: 'subnet', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+			{ id: 'vm', kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'app', label: 'app', hasSource: true },
+		],
+		edges: [
+			{ fromId: 'vnet', toId: 'rg', kind: 'reference' },
+			{ fromId: 'subnet', toId: 'vnet', kind: 'reference' },
+			{ fromId: 'vm', toId: 'subnet', kind: 'reference' },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const positions = [{ x: 0, y: 0 }, { x: 50, y: 40 }, { x: 100, y: 80 }, { x: 900, y: 700 }];
+	const stale = {
+		...original,
+		resources: original.resources.map((resource, index) => ({
+			...resource,
+			positions: { visual: positions[index], technical: positions[index] },
+			...(index < 3 ? { containerSize: { width: 220, height: 160 } } : {}),
+			...(resource.id === 'vm' ? { visualParentId: 'rg' } : {}),
+		})),
+	};
+	const viewState = buildHostViewState({ architecture: stale, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const restored = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+	assert.equal(restored.resources.find(resource => resource.id === 'vm')?.visualParentId, 'subnet');
+	assert.ok(restored.resources.find(resource => resource.id === 'subnet')!.containerSize!.height > 160, 'subnet container is resized around its repaired workload');
+	assert.ok(restored.resources.find(resource => resource.id === 'vnet')!.containerSize!.height > 160, 'VNet container is resized around its repaired subnet');
+	const repairedState = buildHostViewState({ architecture: restored, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const reopened = projectGraphSnapshotToArchitecture(snapshot, { viewState: repairedState }).architecture;
+	assert.deepEqual(reopened.resources.map(resource => resource.positions), restored.resources.map(resource => resource.positions), 'a repaired layout stays stable on the next reopen');
+	for (const savedDrawing of [
+		{ frames: [{ id: 'frame', title: 'Workload', x: 800, y: 600, width: 400, height: 300 }] },
+		{ annotations: [{ id: 'note', text: 'Review this workload', x: 900, y: 800 }] },
+	]) {
+		const annotated = projectGraphSnapshotToArchitecture(snapshot, { viewState: { ...viewState, ...savedDrawing } }).architecture;
+		assert.deepEqual(annotated.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3], 'saved drawing coordinates must not be detached from their resources by automatic layout');
+	}
+	const partial = projectGraphSnapshotToArchitecture({ ...snapshot, status: 'partial' }, { viewState }).architecture;
+	assert.deepEqual(partial.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3], 'an incomplete graph cannot justify replacing saved positions');
+});
+
 test('Kubernetes namespace boxes follow metadata and stay within the same provider configuration', () => {
 	const definitions = [
 		['ns', 'kubernetes_namespace_v1', 'apps'], ['other', 'kubernetes_namespace', 'apps'],
