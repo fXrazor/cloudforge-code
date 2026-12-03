@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001: Cloud SDK product handoff — 3 December 2026
+
+- **Start here:** [Cloud SDK status and public summary](docs/cloudforge/cloud-sdk/README.md); the detailed Code-side discovery snapshot is [here](docs/cloudforge/multicloud-sdk-discovery.md).
+- **Approval status:** Requirements drafts are accepted as a baseline. Gate A remains incomplete pending Graphify. Gates B–E are open. Gate F is approved as planning direction with blockers open. Gate G, application implementation, is not authorized. Provider research is not an implemented capability.
+- **Cross-workstream record:** [Backend public-safe entry](https://github.com/fXrazor/cloudforge-backend/blob/main/docs/cloudforge/cloud-sdk/public-entry.md); [canonical Backend dossier, for authorized readers](https://github.com/fXrazor/cloudforge-backend/blob/main/docs/cloudforge/cloud-sdk/README.md). The public summary links the current Code/Backend task crosswalk without reproducing private Backend evidence.
+- **Existing work:** Preserve the separate [Terraform/OpenTofu workspace](docs/cloudforge/terraform-workspace/README.md) and [agent/learning](docs/cloudforge/agent-learning/README.md) handoffs and their incomplete plans.
+- **Scope:** Documentation-only handoff. No application changes, dependency installation, cloud/IaC operation, or SDK/provider implementation is authorized by this entry.
+
+
 ## Terraform/OpenTofu Workspace M6 T17: Source-Backed Next-Step Guidance, Project Error Dots & Errors/Warnings Separation — 3 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t17-next-step-guidance`, base `origin/main` (`96db37b22b04`). Desktop Studio + Extension Project/Status views only; zero Rust backend or canonical protocol changes.
