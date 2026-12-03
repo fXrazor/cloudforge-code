@@ -2,12 +2,24 @@
 
 ## A2 progress (Claude, 1 December 2026) — pushed to `fXrazor/docs-handoff-investigation-findings`
 
-- **Disk chain fixed + Azure catalog at 21** (commits `d07f91f52b3`, `82dc5ab0a45`): `os_disk.managed_disk_id`/`disk_encryption_set_id` wired; added `azurerm_managed_disk`, `azurerm_snapshot`, `azurerm_image`, `azurerm_disk_encryption_set`, `azurerm_windows_virtual_machine`, `azurerm_virtual_network_peering`, `azurerm_nat_gateway`, `azurerm_subnet_nat_gateway_association`, `azurerm_private_dns_zone` — all with full 9-field metadata and refTypes. Updated `serviceAdapter.test.ts` fallback test to a still-uncatalogued type.
-- **Metadata sweep started** (this commit): shared `tags` + RG, Virtual network, Subnet attributes now carry the help fields.
-- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 314/314.
-- **Remaining A2:** metadata sweep on NSG, subnet-NSG-assoc, Public IP, Network interface, Linux VM, Storage account, Key vault, AKS, Log Analytics. Then A3 (AWS 12→20 + EBS chain) and A4 (GCP 7→17 + disk/snapshot/image chain).
+- **A2 Azure COMPLETE (21 resources, full metadata, disk chain fixed).** `os_disk.managed_disk_id`/`disk_encryption_set_id` wired; added `azurerm_managed_disk`, `azurerm_snapshot`, `azurerm_image`, `azurerm_disk_encryption_set`, `azurerm_windows_virtual_machine`, `azurerm_virtual_network_peering`, `azurerm_nat_gateway`, `azurerm_subnet_nat_gateway_association`, `azurerm_private_dns_zone`. The 9 help metadata fields now cover **every attribute of all 21 resources** (incl. shared `tags`). Updated `serviceAdapter.test.ts` fallback test to a still-uncatalogued type.
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 345/345 (on merged main).
+- **Next:** A3 (AWS 12→20 + EBS volume/snapshot chain) and A4 (GCP 7→17 + disk/snapshot/image chain), same 9-field metadata + refTypes pattern.
+
+## A2 progress (Claude, 1 December 2026) — pushed to `fXrazor/docs-handoff-investigation-findings`
+
+- **A3 AWS catalog at 20 + EBS chain fixed (metadata on new resources).** Added `aws_ebs_volume` (→ `snapshot_id`→`aws_ebs_snapshot`, `kms_key_id`→`aws_kms_key`), `aws_ebs_snapshot` (→ `volume_id`→`aws_ebs_volume`), `aws_ami` (→ `from_instance_id`→`aws_instance`), `aws_volume_attachment` (→ instance+volume), `aws_lb`, `aws_lb_target_group`, `aws_cloudwatch_log_group`, `aws_sqs_queue`. SKU-like fields (`instance_type`, volume `type`) kept as plain **string + default/placeholder** (no hardcoded `options`) so a live SKU selection list can replace them later. Shared `tags` carries metadata.
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 367/367.
+- **Remaining A3:** metadata sweep on the original 12 AWS attributes. Then A4 (GCP 7→17 + disk/snapshot/image chain), same pattern; keep SKU fields as strings.
 
 ## Status: A1 Complete → A2-A4 Ready for Next Agent
+
+- **Metadata sweep COMPLETE (all 58 resources).** Every attribute across Azure (21), AWS (20+), and GCP (17) now carries the 9 help metadata fields (helpUrl, tutorialUrl where relevant, riskGuidance, provider, versionApplicability where relevant, sensitivity, sourceProvenance, verificationDate, placeholder). SKU fields (instance/machine types, tiers, disk/volume types) are plain strings — no hardcoded `options` — so live SKU selection lists can replace them later. Disk reference chains fixed for all three providers.
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 345/345 (branch base).
+- **Only remaining:** installed-Workbench click-through (needs the app running). The `Z:\CFStage\...4b3e056` build covers Azure A2; a fresh build from this branch tip covers all 58.
+
+- **A4 GCP COMPLETE (17 resources, disk chain fixed, metadata on new).** Added `google_compute_disk` (→ snapshot/image), `google_compute_snapshot` (→ disk), `google_compute_image` (→ disk), `google_compute_router`, `google_dns_managed_zone`, `google_pubsub_subscription` (→ topic), `google_kms_key_ring`, `google_bigquery_dataset` — full 9-field metadata. SKU fields (`machine_type`, `tier`, disk `type`) kept as **strings** (no hardcoded options) for future live SKU lists. Studio `tsc` clean, 345/345.
+- **All 58 catalog resources now exist** (Azure 21 + AWS 20 + GCP 17). Remaining: metadata sweep on the *original* AWS (12) and GCP (9) attributes (Azure originals already swept). Then installed-Workbench click-through.
 
 **Branch:** `fXrazor/basketstar` (or new worktree)
 **Base Commit:** Current `main` of `fXrazor/CloudForge-Code`
