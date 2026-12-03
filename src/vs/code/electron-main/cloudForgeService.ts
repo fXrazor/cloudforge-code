@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'child_process';
 import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
 import { open } from 'fs/promises';
@@ -11,6 +11,8 @@ import { join } from '../../base/common/path.js';
 import type { ILogService } from '../../platform/log/common/log.js';
 
 const protocolVersion = 1;
+const supportedCloudIntelligenceVersions = [1];
+const cloudIntelligenceNegotiationMethod = 'negotiateCloudIntelligence';
 const requestId = 'startup';
 const maxHeaderBytes = 4 * 1024;
 // Matches the service limit: a 512 KiB draft plus its three-way base fit after JSON escaping.
@@ -74,6 +76,10 @@ export class CloudForgeServiceError extends Error {
 		super(code);
 	}
 }
+
+type CloudIntelligenceNegotiation =
+	| { readonly status: 'disabledByPolicy'; readonly capabilityVersion: number }
+	| { readonly status: 'unsupportedVersion' | 'unavailable' };
 
 function parseObject(bytes: Buffer): Record<string, unknown> {
 	try {
@@ -343,8 +349,17 @@ export class CloudForgeServiceProcess {
 	private requestQueue: Promise<void> = Promise.resolve();
 	private nextRequestId = 0;
 	private ready = false;
+	private cloudIntelligenceNegotiation: CloudIntelligenceNegotiation | undefined;
 
-	constructor(private readonly appRoot: string, private readonly logService: ILogService) { }
+	constructor(
+		private readonly appRoot: string,
+		private readonly logService: ILogService,
+		private readonly spawnService: (executable: string, args: string[], options: SpawnOptionsWithoutStdio) => ChildProcessWithoutNullStreams = spawn,
+	) { }
+
+	get cloudIntelligenceStatus(): CloudIntelligenceNegotiation | undefined {
+		return this.cloudIntelligenceNegotiation;
+	}
 
 	start(): Promise<void> {
 		return this.startPromise ??= this.startCore();
@@ -359,7 +374,7 @@ export class CloudForgeServiceProcess {
 				return;
 			}
 
-			const child = this.child = spawn(executable, [], {
+			const child = this.child = this.spawnService(executable, [], {
 				cwd: directory,
 				env: cloudForgeServiceEnvironment(process.env),
 				shell: false,
@@ -411,11 +426,17 @@ export class CloudForgeServiceProcess {
 
 			this.ready = true;
 			void this.closed.then(() => {
+				this.cloudIntelligenceNegotiation = undefined;
+				this.ready = false;
 				if (!this.stopping) {
 					this.logService.error('[CloudForge Service] SERVICE_EXITED');
 				}
 			});
 			this.logService.info('[CloudForge Service] Initialized protocol ' + protocolVersion + ', service ' + serviceCommit + ', PID ' + child.pid);
+			const negotiation = await this.negotiateCloudIntelligence();
+			if (this.ready && !this.stopping) {
+				this.cloudIntelligenceNegotiation = negotiation;
+			}
 		} catch (error) {
 			if (!this.stopping) {
 				this.logService.error('[CloudForge Service] ' + (error instanceof CloudForgeServiceError ? error.message : 'SERVICE_START_FAILED'));
@@ -438,7 +459,28 @@ export class CloudForgeServiceProcess {
 		return this.stopPromise ??= this.shutdown();
 	}
 
-	private async performRequest(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+	private async negotiateCloudIntelligence(): Promise<CloudIntelligenceNegotiation> {
+		try {
+			const result = await this.performRequest(cloudIntelligenceNegotiationMethod, { supportedCapabilityVersions: supportedCloudIntelligenceVersions }, initializeTimeoutMs);
+			if (isRecord(result)) {
+				const fieldCount = Object.keys(result).length;
+				if (result.status === 'unsupportedVersion' && fieldCount === 1) {
+					return { status: 'unsupportedVersion' };
+				}
+				const version = result.capabilityVersion;
+				if (result.status === 'disabledByPolicy' && fieldCount === 2 && typeof version === 'number' && supportedCloudIntelligenceVersions.includes(version)) {
+					return { status: 'disabledByPolicy', capabilityVersion: version };
+				}
+			}
+		} catch (error) {
+			if (error instanceof CloudForgeServiceError && error.code === 'METHOD_NOT_FOUND') {
+				return { status: 'unsupportedVersion' };
+			}
+		}
+		return { status: 'unavailable' };
+	}
+
+	private async performRequest(method: CloudForgeServiceMethod | typeof cloudIntelligenceNegotiationMethod, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
 		const child = this.child;
 		const reader = this.responseReader;
 		if (!this.ready || this.stopping || !child || !reader) {
@@ -467,6 +509,9 @@ export class CloudForgeServiceProcess {
 			throw new CloudForgeServiceError('INVALID_RPC_RESPONSE');
 		}
 		if (response.error !== undefined) {
+			if (method === cloudIntelligenceNegotiationMethod && isRecord(response.error) && response.error.code === -32601) {
+				throw new CloudForgeServiceError('METHOD_NOT_FOUND');
+			}
 			throw safeServiceError(response.error);
 		}
 		return response.result;
@@ -474,6 +519,7 @@ export class CloudForgeServiceProcess {
 
 	private async shutdown(): Promise<void> {
 		this.ready = false;
+		this.cloudIntelligenceNegotiation = undefined;
 		this.responseReader?.dispose();
 		const { child, closed } = this;
 		if (!child || !closed) {

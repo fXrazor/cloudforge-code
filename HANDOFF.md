@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Offline Cloud Intelligence capability negotiation
+
+- **Desktop workspace:** `Z:\CloudForge-Code.worktrees\cf-sdk-offline-desktop`, branch `codex/cf-sdk-offline-desktop`, based on `e78152b916da3ed5a2e4a74c6f2d17abf12b5323`. The Backend owns the canonical negotiation contract and protocol fixtures.
+- **Runtime and scope:** `src/vs/code/electron-main/cloudForgeService.ts` negotiates the optional capability once per verified service session. Only a supported version disabled by policy or an unsupported version may be accepted. The result stays in the desktop host and clears on stop or exit. The existing Workbench manual entry and catalogue actions remain available. The renderer broker cannot forward the startup method.
+- **Failure behavior:** A valid legacy method error or malformed negotiation result leaves normal Protocol 1 calls usable. A genuinely broken frame, mismatched response ID, or timed-out stream uses existing service teardown. Its service-backed calls require a working sidecar again. Manual entry remains independent of the optional capability.
+- **Checks:** Bundled the two Electron-main service suites with pinned esbuild 0.27.2 and ran 61 tests via Mocha. The three changed TypeScript files passed targeted Oxlint and the patch passed `git diff --check`.
+- **Next:** Record the exact Desktop and Backend implementation revisions together before packaging a matched artifact. Live discovery still requires its separate review.
+
 ## Terraform/OpenTofu Workspace M7: Integrated Verification & Cross-Repo Handoff Reconciliation (T23–T27) — 3 December 2026
 
 - **Workspace & paired revisions:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/m7-integrated-verification` (based on `origin/main` `03553c8f1c82`), reconciled with Backend `E:\Orca\CloudForge-Backend\gate-b-ephemeral-snapshot` (`origin/main` `589109a`, protocol v1 Stages 2–14). Reconciled Backend handoff updated on paired docs-only branch `fXrazor/m7-handoff-reconciliation`.

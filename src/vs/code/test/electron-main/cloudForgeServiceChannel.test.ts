@@ -321,6 +321,18 @@ suite('CloudForgeServiceChannel', () => {
 		await broker.stop();
 	});
 
+	test('keeps offline capability negotiation inside the desktop host', async () => {
+		const { broker, call, callsByWindow } = createBroker([contosoWindow]);
+		try {
+			const result = await call(1, 'negotiateCloudIntelligence', { supportedCapabilityVersions: [1] });
+			assert.ok(!result.ok);
+			assert.strictEqual(result.error.code, 'SERVICE_UNAVAILABLE');
+			assert.deepStrictEqual(callsByWindow(), { 1: [] });
+		} finally {
+			await broker.stop();
+		}
+	});
+
 	test('sends nothing when the project location picker is cancelled', async () => {
 		const { broker, call, callsByWindow, dialogs } = createBroker([contosoWindow]);
 		const result = await call(1, 'createProject', { name: 'Contoso Platform' });

@@ -4,9 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import type { ChildProcessWithoutNullStreams } from 'child_process';
 import { createHash } from 'crypto';
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import { tmpdir } from 'os';
+import { PassThrough } from 'stream';
 import { join } from '../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
 import { getRandomTestPath } from '../../../base/test/node/testUtils.js';
@@ -309,6 +312,76 @@ suite('CloudForge service', () => {
 			const service = new CloudForgeServiceProcess(appRoot, new CapturingLogService());
 			await service.stop();
 			await service.stop();
+		});
+
+		function fakeService(negotiation: { result: unknown } | { error: unknown }, handshakeCommit = commit) {
+			const stdin = new PassThrough();
+			const stdout = new PassThrough();
+			const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough() });
+			const requests: { id: string; method: string; params: unknown }[] = [];
+			stdin.on('data', (frame: Buffer) => {
+				const request = JSON.parse(frame.subarray(frame.indexOf('\r\n\r\n') + 4).toString());
+				requests.push(request);
+				const response = request.method === 'initialize' ? { result: { protocolVersion: 1, serviceCommit: handshakeCommit } }
+					: request.method === 'negotiateCloudIntelligence' ? negotiation : { result: {} };
+				stdout.write(reply({ jsonrpc: '2.0', id: request.id, ...response }));
+			});
+			stdin.once('end', () => child.emit('close', 0));
+			writeService(validManifest());
+			const service = new CloudForgeServiceProcess(appRoot, new CapturingLogService(), () => {
+				queueMicrotask(() => child.emit('spawn'));
+				return child as unknown as ChildProcessWithoutNullStreams;
+			});
+			return { service, requests, child };
+		}
+
+		test('negotiates once after the package handshake and clears on service exit', async () => {
+			const disabled = { status: 'disabledByPolicy', capabilityVersion: 1 };
+			const { service, requests, child } = fakeService({ result: disabled });
+			try {
+				await Promise.all([service.start(), service.start(), service.call('listCloudRegions', {})]);
+				assert.deepStrictEqual(requests.map(request => request.method), ['initialize', 'negotiateCloudIntelligence', 'listCloudRegions']);
+				assert.deepStrictEqual(requests[1].params, { supportedCapabilityVersions: [1] });
+				assert.deepStrictEqual(service.cloudIntelligenceStatus, disabled);
+				child.emit('close', 0);
+				await Promise.resolve();
+				assert.strictEqual(service.cloudIntelligenceStatus, undefined);
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('does not negotiate after an incorrect package handshake', async () => {
+			const { service, requests } = fakeService({ result: { status: 'unsupportedVersion' } }, otherCommit);
+			try {
+				await service.start();
+				assert.deepStrictEqual(requests.map(request => request.method), ['initialize']);
+				assert.strictEqual(service.cloudIntelligenceStatus, undefined);
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('falls back on unsupported versions, older services and unexpected responses', async () => {
+			for (const [negotiation, status] of [
+				[{ result: { status: 'unsupportedVersion' } }, 'unsupportedVersion'],
+				[{ error: { code: -32601, message: 'Method not found' } }, 'unsupportedVersion'],
+				[{ error: { code: -32602, message: 'Unexpected parameters' } }, 'unavailable'],
+				[{ result: { status: 'ready', capabilityVersion: 1 } }, 'unavailable'],
+				[{ result: { status: 'disabledByPolicy', capabilityVersion: 2 } }, 'unavailable'],
+				[{ result: { status: 'disabledByPolicy', capabilityVersion: 1, extra: true } }, 'unavailable'],
+				[{ result: { status: 'unsupportedVersion', capabilityVersion: 1 } }, 'unavailable'],
+			] as const) {
+				const { service } = fakeService(negotiation);
+				try {
+					await service.start();
+					assert.deepStrictEqual(service.cloudIntelligenceStatus, { status });
+					assert.deepStrictEqual(await service.call('listCloudRegions', {}), {});
+				} finally {
+					await service.stop();
+				}
+				assert.strictEqual(service.cloudIntelligenceStatus, undefined);
+			}
 		});
 	});
 });
