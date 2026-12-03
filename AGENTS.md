@@ -34,6 +34,12 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 - Follow the upstream validation guidance below. Run the smallest checks appropriate to the change; documentation work does not require rebuilding Code OSS. Distinguish newly verified results from results inherited from another handoff.
 - Update `HANDOFF.md` with the branch/worktree, source revision, files changed, checks, remaining gaps, and exact next action. Product releases also record the Rust commit, protocol version, extension inventory, and installer checksum.
 
+## Repository skills
+
+- For code changes, bug fixes, refactors, and reviews, use the repo-local [Ponytail skill](.agents/skills/ponytail/SKILL.md) at its default `full` level. Keep the solution small without skipping requested behavior, validation, tests, error handling, security, or accessibility.
+- For new architecture or multi-file feature work, use the repo-local [spec-driven-development skill](.agents/skills/spec-driven-development/SKILL.md). Runner and visual workflow work must pass its capability-map and human-approval gates before module specs, implementation plans, tasks, or code.
+- Use the repo-local [reverse-engineer-anything skill](.agents/skills/reverse-engineer-anything/SKILL.md) when conclusions depend on a shipped binary/package, decompilation, runtime evidence, or behavior not established by source. For complete source/documentation repositories, use normal repository tools; installing this skill does not register its optional REA MCP server.
+- Before specialized work, check `.agents/skills/` and `.github/skills/` for a matching skill and use it when relevant. The [CloudForge icons skill](.agents/skills/cloudforge-icons/SKILL.md) and [launch skill](.agents/skills/launch/SKILL.md) cover product-specific assets and launch flows. Do not load unrelated skills or let skill guidance override the user's explicit scope or repository requirements.
 
 ## Icons and logos
 

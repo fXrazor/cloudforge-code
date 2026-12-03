@@ -121,6 +121,33 @@ Dale asked for a small product-stage slice. Branch **claude/handoff-small-part**
 - **Checks run here:** extension `node --test test/*.test.ts` all pass (incl. the new install-CLI test); `tsc -p extensions/cloudforge/tsconfig.json --noEmit` clean; esbuild bundle exit 0.
 - **Not run:** installed Workbench click-through (the button uses the same `env.openExternal` path the Cloud Accounts page's Install CLI button already uses).
 - **Next:** Dale's Windows checklist; nothing else open in this slice.
+## Large-architecture performance upgrade — design and checklist handoff, 1 December 2026
+
+Historical note: the 2 December performance baseline above supersedes this earlier status.
+
+The approved design is [Large-Architecture Performance](docs/superpowers/specs/2026-12-01-graph-performance-design.md). The implementation plan is a draft for review at [graph-performance-plan.md](tasks/graph-performance-plan.md); the completion criteria and remaining tasks are in [graph-performance-todo.md](tasks/graph-performance-todo.md). The agreed direction is local-first: Automatic by default, optional Manual budgets for CloudForge-owned caches/workers, no Redis or always-on daemon, and no claim of controlling total VS Code/system RAM.
+
+**Status:** Source review and documentation are complete; product implementation, benchmarks, and runtime profiling have not started. The findings are source-based hypotheses, not measured defects. The Code and Backend primary checkouts are dirty, so the checklist starts with clean, synchronized worktrees and reproducible baselines. Do not treat the task list as implementation authorization.
+
+**Completion checklist:**
+- [x] Design, source review, and phased cross-repository task checklist recorded.
+- [ ] User approves the implementation plan.
+- [ ] Capture repeatable graph, resource-details, Rust-read, and two-window baselines on recorded clean revisions; report environment, fixture/revision, cold/warm state, repetitions, p50/p95/variance, long tasks, process CPU/memory, and Rust stage timings.
+- [ ] Have the user approve the baseline-derived numeric targets before optimization work.
+- [ ] Keep only measured UI/Backend changes that improve their target beyond run-to-run variance and preserve correctness.
+- [ ] Add Automatic/Manual budgets only with measured limits and explicit scope; no system-wide RAM guarantee.
+- [ ] Keep limits per window by default; seek separate approval for shared arbitration only if two-window measurements show unacceptable contention.
+- [ ] Pass correctness, typecheck, Rust, and one/two-window performance gates; document results and limitations in both handoffs.
+
+No product changes or tests were made for this performance initiative. Code source revision reviewed: `8cc075e26a49357e7f4409da7db4add4966e9356`; Backend source revision reviewed: `9bf399fca636034ac3c8f8a70bc1009ef6f538ed`.
+
+## Low-code configuration and editable snippet library — specifications approved, plan proposed, 1 December 2026
+
+The user approved the `typed-value-model` specification, the six-module capability map, and the builder-reviewed [editable configuration snippet library design](spec/DESIGN-editable-configuration-snippets.md). The library is included in the existing `expression-recipes` module; it uses a built-in offline catalog, edits inserted snippets in the existing form or resource-scoped code draft, and has no personal snippet saving or online service in V1. The design is documented but no library code or module tasks have been added. This remains planning work: no product code, build, or tests have been run for the initiative.
+
+The proposed [initiative roadmap](tasks/plan.md) covers sequencing and gates for all six modules; its executable checklist in [tasks/todo.md](tasks/todo.md) remains limited to `typed-value-model`. The snippet library is a downstream module and must receive its own spec and detailed task plan after its prerequisites. The broader Studio Phase 2 plan now explicitly defers first-class data-source/provider-settings forms and provider-version/lock alignment from this module.
+
+**Next action:** Review and approve the typed-value-model implementation plan before starting Task 1. After its prerequisites, prepare and review the `expression-recipes` module spec/plan with the approved snippet design. Do not treat either approval as authorization to change the service protocol or implement later modules early.
 
 ## App-scoped deployment runs — documentation review, 1 December 2026
 
@@ -151,7 +178,25 @@ These baseline checks followed the documentation review and do not verify Stage 
 - The focused Electron-main broker test could not run because Mocha was absent from the Code checkout's `node_modules`. No desktop package build or installed-app smoke was run; no Terraform apply or live cloud operation was run. Stage 13 deployment runtime remains unimplemented.
 - Installing Studio dependencies on `Z:` failed with Windows OS error 433. Retrying with a `C:` pnpm store and `--package-import-method=copy` also failed while writing package files into `Z:\CloudForge-Code\extensions\cloudforge\studio\node_modules\.pnpm`; the failure was not limited to cross-volume hardlinks. Do not add a machine-specific `C:` path to repository configuration. Repair the host's `Z:` drive or use a local `C:` checkout/copy for installs and tests.
 
-**Next action:** no implementation today. When the user resumes implementation, begin the Code integration tasks in `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service\tasks\plan.md`; the protocol gate is already passed. Keep the scope split across the existing isolated worktrees and report tested revisions and checks in both handoffs.
+**Next action:** Stage 13 runtime implementation remains deferred. The deployment worktrees were removed after the documentation commits reached `main`; when implementation resumes, create fresh separate worktrees from current `main` and use `Z:\CloudForge-Backend\tasks\plan.md` as the Backend task source. Review the additional plan-completeness, shared-state, retention, reconciliation, and static cost/policy boundaries recorded in the two plans before coding.
+
+## AWS, AzureRM and Google provider coverage — documentation-only review, 1 December 2026
+
+Reviewed Code `main` at `8cc075e26a4` and Backend `main` at `9bf399f`; the local provider documentation checkouts matched the revisions already recorded in the schema provenance. No product code, build, provider installation, plan, apply, or live cloud operation was performed for this review.
+
+- Current captured, schema-backed resource forms: AzureRM 5.14.0 — 1,109; AWS 6.73.0 — 1,766; Google 8.10.0 — 1,396; **4,271 total**.
+- Captured data-source schemas: 398 AzureRM, 689 AWS, 474 Google; **1,561 total**, not yet first-class Studio palette/forms.
+- The documentation audit covers 4,078 entries. It marks 131 names absent from the pinned provider schema, 137 aggregate Google IAM docs, and six AWS schema resources without an audited docs entry; these require reconciliation and are not automatically missing provider resources/forms.
+- The setting-by-setting provider configuration docs audit is complete for the pinned releases. Cloud Accounts only covers selected identity/credential bindings and minimal aliases; the report records the full AWS/AzureRM/Google settings and gaps. Two concrete mismatches are that the UI does not offer Google service-account key storage although the Backend has a protected storage path, and the alias helper cannot generate a `google-beta` block.
+- Requirements and locks are supported in Terraform source and Backend dependency tooling, but are not retained as editable provider-version state in the Studio canvas. Its missing-file scaffolder uses broad defaults (`~> 5.12`, `~> 6.70`, `~> 8.2`); catalogue verification labels for Azure 5.13.0 and AWS 6.73.1 do not match the captured forms (5.14.0 and 6.73.0). Reconcile metadata and make source constraint, resolved lock and selected schema version distinct in the follow-up design.
+- Main follow-ups: first-class read-only data-source forms, schema-backed provider-settings forms, semantic-validation and opaque-HCL round-trip limits, reconciliation of documentation/schema mismatches, and installed AWS/Google validation evidence.
+- Terraform/OpenTofu provider plugins implement cloud CRUD and authoritative provider semantics. CloudForge's schema forms are authoring assistance, not proof of full provider behavior or an execution allowlist.
+
+The [provider form coverage and gap review](extensions/cloudforge/studio/research/provider-form-coverage.md) contains the detailed inventory, evidence, priorities and required approval boundary. The [Infrastructure Studio plan](docs/cloudforge/infrastructure-studio-implementation-plan.md), [visual CI/CD research brief](docs/cloudforge/ci-cd-workflow-research-plan.md), and Backend handoff/Task 3 now record the cross-repo implications. Continue as docs/spec work only until the user separately approves implementation.
+
+### Deferred visual CI/CD research
+
+The user requested a later study of Brainboard's visual CI/CD workflow and how CloudForge's validation and deployment runners could support a low-administration workflow editor. The supplied CloudLab docs and screenshot were reviewed as reference evidence, not independently verified product behavior. The [research brief](docs/cloudforge/ci-cd-workflow-research-plan.md) records the candidate features, provisional capability map, safety boundaries, and later research/spec approval gates. Repo-local copies of `reverse-engineer-anything` and `spec-driven-development` are installed under `.agents/skills/` in both repositories. This work does not expand the approved Stage 13 V1 or authorize runtime implementation. Before future module specs, obtain approval of the capability map and follow those skills.
 
 ## Template Library: official online catalogue in the desktop — Claude, 1 December 2026
 
