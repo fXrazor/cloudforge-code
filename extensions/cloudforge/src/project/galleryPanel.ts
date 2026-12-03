@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { randomBytes } from 'node:crypto';
-import { commands, Disposable, l10n, ViewColumn, window, type WebviewPanel } from 'vscode';
+import { commands, Disposable, l10n, Uri, ViewColumn, window, type WebviewPanel } from 'vscode';
 import type { ProjectController } from './controller';
 import { buildGalleryCards, parseArchitectureSummaries, providerLabel, relativeTime, type ArchitectureSummary } from './gallery';
 import { buildGalleryHtml } from './galleryHtml';
@@ -42,7 +42,7 @@ export class ProjectGalleryPanel implements Disposable {
 	private reloadPending = false;
 	private readonly subscriptions: Disposable[] = [];
 
-	constructor(private readonly controller: ProjectController) {
+	constructor(private readonly controller: ProjectController, private readonly extensionUri: Uri) {
 		this.subscriptions.push(controller.onDidChange(() => {
 			if (this.panel) {
 				// Architectures may have been added or removed: summarize again.
@@ -67,6 +67,7 @@ export class ProjectGalleryPanel implements Disposable {
 			retainContextWhenHidden: false,
 			localResourceRoots: [],
 		});
+		panel.iconPath = Uri.joinPath(this.extensionUri, 'resources', 'brand', 'cloudforge-editor.svg');
 		this.panel = panel;
 		panel.webview.html = buildGalleryHtml({ nonce: randomBytes(16).toString('base64'), cspSource: panel.webview.cspSource });
 		const messageSub = panel.webview.onDidReceiveMessage(value => this.handle(parseMessage(value)));
@@ -92,7 +93,7 @@ export class ProjectGalleryPanel implements Disposable {
 				break;
 			case 'open':
 				if (this.controller.current?.architectures.some(item => item.architectureId === message.architectureId)) {
-					await this.controller.openArchitecture(message.architectureId);
+					await this.controller.openArchitectureCanvas(message.architectureId);
 				}
 				break;
 			case 'newArchitecture':

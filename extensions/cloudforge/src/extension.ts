@@ -69,7 +69,7 @@ import {
 } from './project/architectureWorkflows';
 import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type WorkspacePresetId } from './project/workspacePresets';
 import { explainResource } from './canvas/advisorRecipes';
-import { CloudForgeCanvasPanel } from './canvas/canvasPanel';
+import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
@@ -234,6 +234,8 @@ class CloudForgeGraphProvider implements TreeDataProvider<GraphTreeItem> {
 	private readonly graphEmitter = new EventEmitter<void>();
 	readonly onDidChangeGraph: Event<void> = this.graphEmitter.event;
 	private graph: ArchitectureGraph | undefined;
+	private scope: Pick<ArchitectureGraph, 'workspaceId' | 'architectureId'> | undefined;
+	scopeGeneration = 0;
 	private readonly iconSubscription: { dispose(): unknown } | undefined;
 
 	constructor(private readonly icons?: ResourceIconIndex) {
@@ -241,6 +243,16 @@ class CloudForgeGraphProvider implements TreeDataProvider<GraphTreeItem> {
 	}
 	private nodeById = new Map<string, GraphNode>();
 	private connectedNodeIds = new Set<string>();
+
+	selectScope(scope?: Pick<ArchitectureGraph, 'workspaceId' | 'architectureId'>, retainGraph = false): void {
+		this.scopeGeneration++;
+		this.scope = scope;
+		if (!retainGraph) { this.setGraph(undefined); }
+	}
+
+	matchesScope(workspaceId: string, architectureId: string): boolean {
+		return !this.scope || this.scope.workspaceId === workspaceId && this.scope.architectureId === architectureId;
+	}
 
 	setGraph(graph: ArchitectureGraph | undefined): void {
 		this.graph = graph;
@@ -530,7 +542,7 @@ async function openWorkspace(
 		return;
 	}
 
-	provider.setGraph(undefined);
+	provider.selectScope();
 	treeView.message = undefined;
 	const opened = response?.result;
 	if (!opened) {
@@ -606,6 +618,7 @@ async function openWorkspace(
 		return;
 	}
 
+	provider.selectScope({ workspaceId: choice.workspaceId, architectureId: architecture.architectureId });
 	const loaded = await showGraph(provider, treeView, choice.workspaceId, architecture.architectureId);
 	if (loaded) {
 		onGraphLoaded(loaded, architecture.displayName);
@@ -614,8 +627,10 @@ async function openWorkspace(
 
 /** Reads an architecture that is already selected and shows it in the graph view. */
 async function showGraph(provider: CloudForgeGraphProvider, treeView: TreeView<GraphTreeItem>, workspaceId: string, architectureId: string): Promise<ArchitectureGraph | undefined> {
+	if (!provider.matchesScope(workspaceId, architectureId)) { return undefined; }
+	const generation = provider.scopeGeneration;
 	const graph = await readArchitecture(workspaceId, architectureId);
-	if (!graph) {
+	if (!graph || generation !== provider.scopeGeneration) {
 		return undefined;
 	}
 	provider.setGraph(graph);
@@ -661,7 +676,7 @@ export function activate(context: ExtensionContext): void {
 	let currentArchitectureName = l10n.t('Architecture');
 	const projectControllerRef: { current?: ReturnType<typeof activateProjects> } = {};
 	const terraformProvidersRef: { current?: ReturnType<typeof registerTerraformEditorProviders> } = {};
-	const canvasRef: { current?: CloudForgeCanvasPanel } = {};
+	const canvasRef: { current?: CloudForgeCanvasTabs } = {};
 	const scheduleTfRefreshRef: { current?: () => void } = {};
 
 	interface WritableTarget { readonly workspaceId: string; readonly architectureId: string }
@@ -674,6 +689,8 @@ export function activate(context: ExtensionContext): void {
 	 * or linked), select it, and let the caller retry.
 	 */
 	async function recoverWritableTarget(stale: WritableTarget): Promise<WritableTarget | undefined> {
+		const before = provider.getGraph();
+		if (before?.workspaceId !== stale.workspaceId || before.architectureId !== stale.architectureId) { return undefined; }
 		const project = projectControllerRef.current?.current;
 		if (!project) {
 			return undefined;
@@ -686,7 +703,10 @@ export function activate(context: ExtensionContext): void {
 		}
 		const target = { workspaceId: project.workspaceId, architectureId: matches[0].architectureId };
 		const selected = await callService<unknown>('selectArchitecture', { ...target });
-		return selected.ok ? target : undefined;
+		if (!selected.ok || provider.getGraph() !== before) { return undefined; }
+		canvas.rebind(stale, target);
+		provider.selectScope(target, true);
+		return target;
 	}
 
 	/** True when the architecture's files live in a linked repository rather than the project. */
@@ -795,7 +815,7 @@ export function activate(context: ExtensionContext): void {
 
 	function scheduleLiveBufferProjection(graph: ArchitectureGraph, allowSaveRevertRefresh: boolean): void {
 		const panel = canvasRef.current;
-		if (!panel?.isOpen) {
+		if (!panel?.isOpenFor(graph)) {
 			liveProjectionCoordinator.cancel();
 			return;
 		}
@@ -1544,7 +1564,7 @@ export function activate(context: ExtensionContext): void {
 		return focusModeActive;
 	}
 
-	const canvas = new CloudForgeCanvasPanel(context, {
+	const canvas = new CloudForgeCanvasTabs(context, {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
 		},
@@ -1900,7 +1920,7 @@ export function activate(context: ExtensionContext): void {
 					return;
 				case 'openArchitecture':
 					if (architectureId && projectControllerRef.current?.current?.architectures.some(item => item.architectureId === architectureId)) {
-						await projectControllerRef.current.openArchitecture(architectureId);
+						await projectControllerRef.current.openArchitectureCanvas(architectureId);
 					}
 					return;
 			}
@@ -1929,11 +1949,23 @@ export function activate(context: ExtensionContext): void {
 		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
-		onCanvasReady() {
+		onCanvasReady(readyGraph) {
 			const active = provider.getGraph();
-			if (active) {
+			if (active && active.workspaceId === readyGraph.workspaceId && active.architectureId === readyGraph.architectureId) {
 				scheduleLiveBufferProjection(active, false);
 			}
+		},
+	}, {
+		current: () => provider.getGraph(),
+		isCurrent: scope => {
+			const graph = provider.getGraph();
+			return graph?.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId;
+		},
+		activate: scope => {
+			const controller = projectControllerRef.current;
+			return controller?.current?.workspaceId === scope.workspaceId
+				? controller.openArchitecture(scope.architectureId, false)
+				: Promise.resolve(false);
 		},
 	});
 	canvasRef.current = canvas;
@@ -3632,23 +3664,30 @@ export function activate(context: ExtensionContext): void {
 	// Stage 2: projects with repositories. Architectures chosen in the Projects view, including
 	// those that live in imported repositories, show in both the native graph tree and the canvas.
 	projectControllerRef.current = activateProjects(context, {
-		async show(workspaceId, architectureId, architectureName) {
-			provider.setGraph(undefined);
+		async show(workspaceId, architectureId, architectureName, openTab = true) {
+			const current = provider.getGraph();
+			if (current?.workspaceId === workspaceId && current.architectureId === architectureId) {
+				if (openTab) { canvas.show(toCanvasSnapshot(current, currentArchitectureName), true); }
+				return true;
+			}
+			provider.selectScope({ workspaceId, architectureId });
 			updateStatusBar(undefined);
 			syncProblems(undefined);
 			const selected = await callService<unknown>('selectArchitecture', { workspaceId, architectureId });
 			if (!selected.ok) {
 				showServiceError(selected.error);
-				return;
+				return false;
 			}
+			currentArchitectureName = architectureName || l10n.t('Architecture');
 			const loaded = await showGraph(provider, treeView, workspaceId, architectureId);
 			if (loaded) {
-				currentArchitectureName = architectureName || l10n.t('Architecture');
 				updateStatusBar(loaded);
 				syncProblems(loaded);
-				canvas.show(toCanvasSnapshot(loaded, currentArchitectureName), true);
+				const snapshot = toCanvasSnapshot(loaded, currentArchitectureName);
+				if (openTab) { canvas.show(snapshot, true); }
+				else { canvas.updateIfOpen(snapshot); }
 			}
-			await commands.executeCommand(panelTreeView.visible ? 'cloudforge.panel.resources.focus' : 'cloudforge.resources.focus');
+			return !!loaded;
 		},
 		async openCanvas(focusMode = false) {
 			const graph = provider.getGraph();
@@ -3834,6 +3873,7 @@ export function activate(context: ExtensionContext): void {
 		onDidChangeResourceIcons: resourceIcons.onDidChange,
 		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined,
 		projectName: () => projectControllerRef.current?.current?.displayName,
+		projectArchitectures: () => projectControllerRef.current?.current?.architectures ?? [],
 		projectWorkspaceId: () => projectControllerRef.current?.current?.workspaceId,
 		onDidChangeProject: projectChanged.event,
 		openNodeSource: (graph, nodeId) => openNodeSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, nodeId),

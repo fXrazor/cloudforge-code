@@ -61,7 +61,7 @@ const WORKSPACE_FOLDER_ADD_TIMEOUT_MS = 5000;
 
 /** Shows an architecture's graph in the Stage 1 graph view and Architecture Canvas. */
 export interface GraphHost {
-	show(workspaceId: string, architectureId: string, architectureName?: string): Promise<void>;
+	show(workspaceId: string, architectureId: string, architectureName?: string, openTab?: boolean): Promise<boolean>;
 	openCanvas?(focusMode?: boolean): Promise<void>;
 	validateArchitecture?(): Promise<void>;
 	planArchitecture?(): Promise<void>;
@@ -94,6 +94,7 @@ export class ProjectController implements Disposable {
 	private project: ProjectResult | undefined;
 	private activeArchitectureIdValue: string | undefined;
 	private connecting: Promise<void> | undefined;
+	private architectureOpening: Promise<unknown> = Promise.resolve();
 	/** Set when the user declined consent; cleared only by an explicit refresh. */
 	private consentDeclined = false;
 	/** Tracks whether this window already auto-opened an architecture on connect. */
@@ -234,21 +235,28 @@ export class ProjectController implements Disposable {
 		void window.showInformationMessage(l10n.t('CloudForge will ask again before reading this project.'));
 	}
 
-	async openArchitecture(architectureId: string): Promise<boolean> {
-		const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
-		if (!this.project || !architecture) {
-			return false;
-		}
-		this.hasAutoOpenedArchitecture = true;
-		this.activeArchitectureIdValue = architecture.architectureId;
-		void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
-		try {
-			await this.graph.show(this.project.workspaceId, architecture.architectureId, architecture.displayName);
-		} finally {
-			// Fire after the canvas has the graph, so listeners do not treat the previous canvas as current.
-			this.changeEmitter.fire();
-		}
-		return true;
+	openArchitecture(architectureId: string, openTab = true): Promise<boolean> {
+		const workspaceId = this.project?.workspaceId;
+		const show = this.architectureOpening.then(async () => {
+			const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
+			if (!workspaceId || workspaceId !== this.project?.workspaceId || !architecture) {
+				return false;
+			}
+			this.hasAutoOpenedArchitecture = true;
+			this.activeArchitectureIdValue = architecture.architectureId;
+			try {
+				if (!await this.graph.show(workspaceId, architecture.architectureId, architecture.displayName, openTab)) {
+					this.activeArchitectureIdValue = undefined;
+					return false;
+				}
+				void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
+				return true;
+			} finally {
+				this.changeEmitter.fire();
+			}
+		});
+		this.architectureOpening = show.catch(() => undefined);
+		return show;
 	}
 
 	/**
@@ -323,7 +331,7 @@ export class ProjectController implements Disposable {
 	/** Opens an architecture and immediately reveals (or focuses full-screen) its Studio Canvas. */
 	async openArchitectureCanvas(architectureId: string, focusMode = false): Promise<void> {
 		const opened = await this.openArchitecture(architectureId);
-		if (opened) {
+		if (opened && this.activeArchitectureIdValue === architectureId) {
 			await this.graph.openCanvas?.(focusMode);
 		}
 	}

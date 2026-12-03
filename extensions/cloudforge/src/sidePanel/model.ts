@@ -395,8 +395,16 @@ export function stateDrift(state: StateSummary, declared: readonly string[]): { 
 // Terraform state, cloud connections) with buttons that post back to the extension. Values come
 // only from redacted service summaries.
 
+export interface ProjectArchitectureStatus {
+	readonly architectureId: string;
+	readonly name: string;
+	readonly active: boolean;
+	readonly diagnostics?: { readonly errors: number; readonly warnings: number };
+}
+
 export interface StatusPageInput {
 	readonly projectName?: string;
+	readonly architectures?: readonly ProjectArchitectureStatus[];
 	readonly architectureName?: string;
 	readonly sourceRevision?: string;
 	readonly resourceCount: number;
@@ -416,6 +424,7 @@ export interface StatusPageInput {
 /** Messages the page may post; the extension accepts nothing else. */
 export type StatusPageMessage =
 	| { readonly type: 'openCanvas' }
+	| { readonly type: 'openArchitecture'; readonly architectureId: string }
 	| { readonly type: 'validate' }
 	| { readonly type: 'refresh' }
 	| { readonly type: 'linkConnection'; readonly provider: CloudProvider }
@@ -428,8 +437,12 @@ export function parseStatusPageMessage(value: unknown): StatusPageMessage | unde
 	if (typeof value !== 'object' || value === null) {
 		return undefined;
 	}
-	const message = value as { type?: unknown; provider?: unknown };
+	const message = value as { type?: unknown; provider?: unknown; architectureId?: unknown };
 	switch (message.type) {
+		case 'openArchitecture':
+			return typeof message.architectureId === 'string' && /^[a-zA-Z0-9_-]{1,256}$/.test(message.architectureId)
+				? { type: 'openArchitecture', architectureId: message.architectureId }
+				: undefined;
 		case 'openCanvas':
 		case 'validate':
 		case 'refresh':
@@ -466,15 +479,21 @@ function list(items: readonly string[], empty: string, limit = 40): string {
 }
 
 export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource: string): string {
+	const project = input.architectures ? card('Project architectures', input.architectures.length ? `<ul class="connections">${input.architectures.map(row => {
+		const detail = row.diagnostics
+			? `${row.active ? '' : 'Last read · '}${row.diagnostics.errors} errors · ${row.diagnostics.warnings} warnings`
+			: 'Graph diagnostics available after opening';
+		return `<li class="connection"><div><strong>${escapeHtml(row.name)}</strong>${row.active ? ' <span class="muted">Active</span>' : ''}<div class="muted">${detail}</div></div><div class="actions"><button data-message="openArchitecture" data-architecture="${escapeHtml(row.architectureId)}" aria-label="Open ${escapeHtml(row.name)}">Open</button></div></li>`;
+	}).join('')}</ul>` : '<p class="muted">This project has no architectures yet.</p>') : '';
 	const architecture = input.architectureName
-		? card('Architecture', `
+		? card('Active architecture', `
 			<dl>
 				<dt>Name</dt><dd>${escapeHtml(input.architectureName)}</dd>
 				<dt>Revision</dt><dd><code>${escapeHtml((input.sourceRevision ?? '').slice(0, 12))}</code></dd>
 				<dt>Resources</dt><dd>${input.resourceCount}</dd>
-				<dt>Checks</dt><dd>${input.errorCount} errors · ${input.warningCount} warnings</dd>
+				<dt>Graph diagnostics</dt><dd>${input.errorCount} errors · ${input.warningCount} warnings</dd>
 			</dl>`, '<div class="actions"><button data-message="openCanvas">Open canvas</button><button data-message="validate">Run checks</button></div>')
-		: card('Architecture', '<p class="muted">Open an architecture to see its status.</p>');
+		: card('Active architecture', '<p class="muted">Open an architecture to see its status.</p>');
 
 	let state = '';
 	if (input.stateError) {
@@ -548,7 +567,7 @@ button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBack
 </head>
 <body>
 <div class="top"><div><h1>${escapeHtml(input.projectName ?? input.architectureName ?? 'CloudForge')}</h1><div class="muted">Project status</div></div><button data-message="refresh">Refresh</button></div>
-<div class="grid">${architecture}${state}${connections}</div>
+<div class="grid">${project}${architecture}${state}${connections}</div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 document.addEventListener('click', event => {
@@ -557,6 +576,8 @@ document.addEventListener('click', event => {
 	const message = { type: button.getAttribute('data-message') };
 	const provider = button.getAttribute('data-provider');
 	if (provider) { message.provider = provider; }
+	const architectureId = button.getAttribute('data-architecture');
+	if (architectureId) { message.architectureId = architectureId; }
 	vscode.postMessage(message);
 });
 </script>
