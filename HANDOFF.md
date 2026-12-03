@@ -2806,3 +2806,12 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 - Fixed the Studio editor's external value synchronization in `extensions/cloudforge/studio/src/CodeEditor.tsx`: preserve/clamp the Monaco selection across model replacement, relayout after local fonts load, and use Monaco's monospace stack in the fallback textarea. This directly addresses the reported visible-caret/Backspace mismatch in `azurerm_resource_group.main.name`.
 - Added a compact sync-mode selector and mode-specific editing guidance to both Studio code surfaces. `git diff --check` and the Studio TypeScript check passed. Tests and full webview/desktop builds were not run.
 - **Remaining:** manually reproduce the reported caret case in the hosted Studio and exercise Auto/Restricted with edits, invalid intermediate syntax, a concurrent disk revision, and edits made during an in-flight auto-save. Verify no unrelated source file changes occur.
+
+## Technical Graph — stale icon recovery — 3 December 2026
+
+- Isolated Code worktree: `C:\Users\dalep\.codex\worktrees\canvas-code-sync\CloudForge-Code`, branch `codex/studio-icon-recovery`, based on `origin/main` `4a6ded8536aa83e86a4a06ed9db6f6ccde20e706`.
+- Repaired stale persisted catalogue icon paths from the currently loaded type-to-icon map in `extensions/cloudforge/studio/src/coreIcons.ts` / `catalogue.ts`. Explicit resource `iconOverride` remains authoritative.
+- Added one-time provider-specific fallback behavior to both Technical Graph card and network icon renderers in `extensions/cloudforge/studio/src/TechnicalGraph.tsx`; added a regression case for stale saved paths in `extensions/cloudforge/studio/src/serviceAdapter.test.ts`.
+- Follow-up review keys both image elements by provider and icon path so a corrected catalogue image resets failed-image fallback/hidden state.
+- Checks: Studio TypeScript check passed; focused service-adapter and Technical Graph tests passed **62/62**; `git diff --check` passed. The screenshot scenario has not yet been manually reproduced in a running desktop/webview.
+- **Next action:** review the code diff, then manually confirm old and current Azure resource icons load in the packaged Technical Graph and inspect browser console/network failures if any remain.

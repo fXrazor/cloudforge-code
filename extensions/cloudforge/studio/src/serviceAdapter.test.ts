@@ -675,6 +675,9 @@ test('uncatalogued resources keep their Library icon through reload, and placeho
 		registerCatalogueIcons([{ type: 'azurerm_kubernetes_cluster', icon: 'catalog-icons/azure/azure-kubernetes-services.svg' }]);
 		assert.equal(withCatalogueIcons(reloaded).resources.find(resource => resource.id === 'aks')?.catalogue?.icon, 'catalog-icons/azure/azure-kubernetes-services.svg');
 	}
+	const staleIcon = { ...reloaded, resources: reloaded.resources.map(resource => resource.id === vm.id ? { ...resource, catalogue: { ...resource.catalogue!, icon: 'catalog-icons/azure/removed-virtual-machine.svg' } } : resource) };
+	registerCatalogueIcons([{ type: 'azurerm_virtual_machine', icon: 'catalog-icons/azure/azure-virtual-machine.svg' }]);
+	assert.equal(withCatalogueIcons(staleIcon).resources.find(resource => resource.id === vm.id)?.catalogue?.icon, 'catalog-icons/azure/azure-virtual-machine.svg', 'current catalogue metadata repairs a stale saved icon path');
 	assert.equal(withCatalogueIcons(withCatalogueIcons(reloaded)), withCatalogueIcons(reloaded), 'idempotent');
 
 	// Reopening the project (no previous model in memory) restores icon choices from the saved view state.

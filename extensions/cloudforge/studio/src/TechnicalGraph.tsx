@@ -43,6 +43,11 @@ type GraphFlowNode = CardNode | LaneNode | GhostNode;
 type EdgeData = { edge?: GraphEdge; tree?: boolean; input?: boolean; /** Precomputed path (tree connectors). */ d?: string; route: RouteStyle; state: 'normal' | 'trace' | 'dim' | 'selected'; animate: boolean; label: string };
 type GraphFlowEdge = Edge<EdgeData, 'graph'>;
 
+function graphFallbackIcon(provider: string) {
+	const icon = provider === 'aws' ? 'catalog-icons/aws/aws-management-console.svg' : provider === 'gcp' ? 'catalog-icons/gcp/gcp-cloud-generic.svg' : 'catalog-icons/azure/azure-all-resources.svg';
+	return './assets/' + icon;
+}
+
 export const categoryNames: Record<GraphCategory, string> = relationshipNames;
 const graphLayouts = [
 	{ id: 'layers', label: 'Layers', short: 'Layers', icon: Rows3, hint: 'rows in reading order: scope, network, security, identity, compute, data, monitoring' },
@@ -70,7 +75,11 @@ const GraphCard = memo(function GraphCard({ data, selected }: NodeProps<CardNode
 		<Handle type="source" id="out-left" position={HandlePosition.Left} className="tg-handle" isConnectable={false} />
 		<Handle type="source" id="out-right" position={HandlePosition.Right} className="tg-handle" isConnectable={false} />
 		<div className="tg-card-head">
-			<img src={'./assets/' + node.icon} alt="" className="tg-icon" />
+			<img key={node.provider + ':' + node.icon} src={'./assets/' + node.icon} alt="" className="tg-icon" onError={event => {
+				const image = event.currentTarget;
+				if (image.dataset.fallback) { image.hidden = true; return; }
+				image.dataset.fallback = 'true'; image.src = graphFallbackIcon(node.provider);
+			}} />
 			<div className="tg-card-title">
 				{editing
 					? <input className="tg-rename nodrag nopan" aria-label={'Rename ' + node.label} autoFocus value={draft} onChange={event => setDraft(event.target.value)}
@@ -933,7 +942,11 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 					{node.exposure && node.exposure.kind !== 'behind-entry' && <circle r={r + 7} className="tg-force-exposed" />}
 					<circle r={r + 4} className="tg-force-halo" />
 					<circle r={r} className="tg-force-disc" />
-					<image href={'./assets/' + node.icon} x={-icon / 2} y={-icon / 2} width={icon} height={icon} />
+					<image key={node.provider + ':' + node.icon} href={'./assets/' + node.icon} x={-icon / 2} y={-icon / 2} width={icon} height={icon} onError={event => {
+						const image = event.currentTarget;
+						if (image.getAttribute('data-fallback')) { image.setAttribute('visibility', 'hidden'); return; }
+						image.setAttribute('data-fallback', 'true'); image.setAttribute('href', graphFallbackIcon(node.provider));
+					}} />
 					{issues > 0 && <g transform={`translate(${r * 0.72} ${-r * 0.72})`} className={overlay?.errors ? 'tg-force-issue is-error' : 'tg-force-issue'}><circle r={7.5} /><text dy="0.35em" textAnchor="middle">{issues > 9 ? '9+' : issues}</text></g>}
 					{showLabel(node.id, r) && <text y={r + 15} textAnchor="middle" className="tg-force-label" style={{ fontSize: Math.min(15, 11.5 + (r - base) * 0.12) + 'px' }}>{node.label.length > 24 ? node.label.slice(0, 23) + '…' : node.label}</text>}
 				</g>;
