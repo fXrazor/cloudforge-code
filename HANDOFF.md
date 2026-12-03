@@ -1,5 +1,22 @@
 # CloudForge Code OSS handoff
 
+## Opt-In Local Architecture Linting with TFLint & Trivy — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/optin-tflint-trivy-linting`, base `origin/main` (`775807486e60`). Desktop extension only; zero Rust backend or canonical protocol changes.
+- **Spec-driven artifacts:** Approved specification [SPEC-optin-tflint-trivy-linting.md](spec/SPEC-optin-tflint-trivy-linting.md), implementation plan [optin-tflint-trivy-linting-plan.md](tasks/optin-tflint-trivy-linting-plan.md), and completed checklist [optin-tflint-trivy-linting-todo.md](tasks/optin-tflint-trivy-linting-todo.md).
+- **What changed:**
+  - **Pure TFLint parser, combined severity normalizer & runner (`extensions/cloudforge/src/lint/tflintScan.ts`, `tflintRunner.ts`, `test/tflintScan.test.ts`):** Added shell-free `tflint --format=json --no-color` runner handling exit codes `0` (clean) and `2` (issues found) plus graceful `unavailable` on `ENOENT`, 8 MiB stdout safety cap, 120 s timeout, strict JSON parsing with 500-finding cap, path-traversal rejection (`sanitizeRelativeLintFile`), and HTTPS-only rule links. Added `normalizeLintFindings` pairing TFLint with existing `scanWithTrivy` under explicit error/warning separation (`TFLint error` + `Trivy CRITICAL/HIGH` → Error; `TFLint warning` + `Trivy MEDIUM/LOW` → Warning; `TFLint notice` + `Trivy UNKNOWN` → Info).
+  - **On-demand commands, settings & Problems/Project integration (`extensions/cloudforge/package.json`, `package.nls.json`, `src/extension.ts`):** Added `cloudforge.lintArchitecture` (Command Palette + local architecture context menu) and `cloudforge.clearLintFindings`, plus opt-in settings `cloudforge.lint.tflint` and `cloudforge.lint.trivy` (both default `true`, never auto-downloading or running background timers). Published lint diagnostics into a dedicated `cloudforge-lint` Problems collection (`CloudForge (TFLint)` / `CloudForge (Trivy)` with clickable rule-doc links) and folded per-architecture lint error/warning counts into `getArchitectureDiagnostics` so Project panels show red error dots for lint errors without clearing graph/CLI validation diagnostics.
+- **Checks run here (fresh after final edits):**
+  - Manifest JSON validation (`package.json`, `package.nls.json`): clean.
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 43 files): **269/269 passed, 0 failed** (including **5/5** new TDD tests in `test/tflintScan.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite (47 files): **369/369 passed, 0 failed**.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through running `CloudForge: Lint Architecture (TFLint & Trivy)` with local `tflint`/`trivy` binaries on `PATH` and verifying red error-dot updates in `CloudForge Project` and `Project Status`.
+- **Next:** Merge `fXrazor/optin-tflint-trivy-linting` into `origin/main`, then proceed to **M7 Integrated Verification & Release Readiness**.
+
 ## Terraform/OpenTofu Workspace M6 T19–T21: Secret-Safe Variable Provenance & Metadata-Only Source-Declared Outputs — 3 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t19-t21-variables-outputs`, integrated with `origin/main` (`339d9929b7d5`). Paired Backend `T19` merged in `CloudForge-Backend` PR #19 (`589109a`, commit `6c63612`; additive `nullable?`, `ephemeral?`, ephemeral default redaction, and filename-only `variableFiles[]` on `readResourceValues` & Stage 14 `projectEphemeralSnapshot`). Zero Rust edits in this Desktop branch.

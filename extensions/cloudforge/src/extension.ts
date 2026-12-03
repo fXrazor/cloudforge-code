@@ -139,6 +139,9 @@ import {
 	buildEphemeralSnapshotRequest,
 	parseEphemeralSnapshotResponse,
 } from './canvas/liveProjection';
+import { lintWithTflint } from './lint/tflintRunner';
+import { normalizeLintFindings } from './lint/tflintScan';
+import { scanWithTrivy } from './templates/trivyRunner';
 
 interface WorkspaceArchitecture {
 	readonly architectureId: string;
@@ -667,6 +670,8 @@ export function activate(context: ExtensionContext): void {
 	const panelTreeView = window.createTreeView('cloudforge.panel.resources', { treeDataProvider: provider });
 	context.subscriptions.push(panelTreeView, provider.onDidChangeTreeData(() => { panelTreeView.message = graphMessage(provider.getGraph()); }));
 	const problems = languages.createDiagnosticCollection('cloudforge');
+	const lintProblems = languages.createDiagnosticCollection('cloudforge-lint');
+	context.subscriptions.push(lintProblems);
 	const planOutput = window.createOutputChannel(l10n.t('CloudForge Plan'));
 	const readinessOutput = window.createOutputChannel(l10n.t('CloudForge Readiness'));
 	const schemaDiffOutput = window.createOutputChannel(l10n.t('CloudForge Schema Diff'));
@@ -739,6 +744,8 @@ export function activate(context: ExtensionContext): void {
 
 	let architectureDiagnosticsWorkspace: string | undefined;
 	const architectureDiagnosticsById = new Map<string, { readonly errors: number; readonly warnings: number }>();
+	const lintDiagnosticsByArchId = new Map<string, { readonly errors: number; readonly warnings: number }>();
+	const lintUrisByArchId = new Map<string, readonly Uri[]>();
 	const architectureDiagnosticsChanged = new EventEmitter<void>();
 	context.subscriptions.push(architectureDiagnosticsChanged);
 
@@ -753,6 +760,9 @@ export function activate(context: ExtensionContext): void {
 		if (architectureDiagnosticsWorkspace !== graph.workspaceId) {
 			architectureDiagnosticsWorkspace = graph.workspaceId;
 			architectureDiagnosticsById.clear();
+			lintDiagnosticsByArchId.clear();
+			lintUrisByArchId.clear();
+			lintProblems.clear();
 		}
 		let errorCount = 0;
 		let warningCount = 0;
@@ -3745,9 +3755,18 @@ export function activate(context: ExtensionContext): void {
 			projectChanged.fire();
 		},
 		getArchitectureDiagnostics(workspaceId, architectureId) {
-			return architectureDiagnosticsWorkspace === workspaceId
-				? architectureDiagnosticsById.get(architectureId)
-				: undefined;
+			if (architectureDiagnosticsWorkspace !== workspaceId) {
+				return undefined;
+			}
+			const graphCounts = architectureDiagnosticsById.get(architectureId);
+			const lintCounts = lintDiagnosticsByArchId.get(architectureId);
+			if (!graphCounts && !lintCounts) {
+				return undefined;
+			}
+			return {
+				errors: (graphCounts?.errors ?? 0) + (lintCounts?.errors ?? 0),
+				warnings: (graphCounts?.warnings ?? 0) + (lintCounts?.warnings ?? 0),
+			};
 		},
 		onDidChangeDiagnostics: architectureDiagnosticsChanged.event,
 	});
@@ -3920,6 +3939,226 @@ export function activate(context: ExtensionContext): void {
 			}
 		}
 	});
+
+	// Opt-in local architecture linting (TFLint + Trivy). Strictly on-demand: never auto-downloads
+	// binaries and never runs in background timers; feeds Problems and Project panel error markers.
+	function resolveLocalLintTarget(arg?: unknown): {
+		readonly folderUri: Uri;
+		readonly displayName: string;
+		readonly architectureId?: string;
+	} | { readonly error: string } {
+		const requestedArchId = typeof arg === 'string'
+			? arg
+			: isRecord(arg) && isRecord(arg.architecture) && typeof arg.architecture.architectureId === 'string'
+				? arg.architecture.architectureId
+				: undefined;
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const projectFolder = controller?.projectFolder();
+		const activeGraph = provider.getGraph();
+		const targetArchId = requestedArchId ?? controller?.activeArchitectureId ?? activeGraph?.architectureId;
+
+		if (project && projectFolder && targetArchId) {
+			const architecture = project.architectures.find(item => item.architectureId === targetArchId);
+			if (architecture) {
+				if (architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+					return { error: l10n.t('Local architecture linting currently supports local project architectures and opened Terraform folders.') };
+				}
+				return {
+					folderUri: Uri.joinPath(projectFolder, 'architectures', architecture.displayName),
+					displayName: architecture.displayName,
+					architectureId: architecture.architectureId,
+				};
+			}
+		}
+
+		const workspaceFolder = workspace.workspaceFolders?.[0]?.uri;
+		if (workspaceFolder) {
+			return {
+				folderUri: workspaceFolder,
+				displayName: activeGraph ? currentArchitectureName : (workspace.workspaceFolders?.[0]?.name ?? 'workspace'),
+				...(activeGraph ? { architectureId: activeGraph.architectureId } : {}),
+			};
+		}
+		return { error: l10n.t('Open a CloudForge project or Terraform folder before running architecture lint.') };
+	}
+
+	context.subscriptions.push(
+		commands.registerCommand('cloudforge.clearLintFindings', () => {
+			lintProblems.clear();
+			lintUrisByArchId.clear();
+			lintDiagnosticsByArchId.clear();
+			architectureDiagnosticsChanged.fire();
+		}),
+		commands.registerCommand('cloudforge.lintArchitecture', async (arg?: unknown) => {
+			const cfg = workspace.getConfiguration('cloudforge');
+			const useTflint = cfg.get<boolean>('lint.tflint', true);
+			const useTrivy = cfg.get<boolean>('lint.trivy', true);
+			if (!useTflint && !useTrivy) {
+				const openSettings = l10n.t('Open Settings');
+				const choice = await window.showInformationMessage(
+					l10n.t('Architecture linting is disabled. Enable TFLint or Trivy in CloudForge settings to run local lint checks.'),
+					openSettings
+				);
+				if (choice === openSettings) {
+					await commands.executeCommand('workbench.action.openSettings', 'cloudforge.lint');
+				}
+				return;
+			}
+
+			const target = resolveLocalLintTarget(arg);
+			if ('error' in target) {
+				void window.showInformationMessage(target.error);
+				return;
+			}
+
+			const { tflintResult, trivyResult } = await window.withProgress(
+				{
+					location: ProgressLocation.Notification,
+					title: l10n.t('Linting {0}…', target.displayName),
+					cancellable: false,
+				},
+				async () => {
+					const [tflintRes, trivyRes] = await Promise.all([
+						useTflint ? lintWithTflint(target.folderUri.fsPath) : Promise.resolve(undefined),
+						useTrivy ? scanWithTrivy(target.folderUri.fsPath) : Promise.resolve(undefined),
+					]);
+					return { tflintResult: tflintRes, trivyResult: trivyRes };
+				}
+			);
+
+			const ranTools: string[] = [];
+			const unavailableTools: Array<'tflint' | 'trivy'> = [];
+			const failureNotes: string[] = [];
+			let truncated = false;
+
+			if (tflintResult) {
+				if (tflintResult.status === 'ok') {
+					ranTools.push('TFLint');
+					truncated = truncated || tflintResult.truncated;
+				} else if (tflintResult.status === 'unavailable') {
+					unavailableTools.push('tflint');
+				} else {
+					failureNotes.push(`TFLint: ${tflintResult.message}`);
+				}
+			}
+			if (trivyResult) {
+				if (trivyResult.status === 'ok') {
+					ranTools.push('Trivy');
+					truncated = truncated || trivyResult.truncated;
+				} else if (trivyResult.status === 'unavailable') {
+					unavailableTools.push('trivy');
+				} else {
+					failureNotes.push(`Trivy: ${trivyResult.message}`);
+				}
+			}
+
+			if (ranTools.length === 0) {
+				const actions: string[] = [];
+				const installTflint = l10n.t('Install TFLint');
+				const installTrivy = l10n.t('Install Trivy');
+				if (unavailableTools.includes('tflint')) { actions.push(installTflint); }
+				if (unavailableTools.includes('trivy')) { actions.push(installTrivy); }
+				const parts: string[] = [];
+				if (unavailableTools.length > 0) {
+					const names = unavailableTools.map(tool => tool === 'tflint' ? 'TFLint' : 'Trivy').join(' and ');
+					parts.push(l10n.t('{0} not found on PATH.', names));
+				}
+				if (failureNotes.length > 0) {
+					parts.push(failureNotes.join(' '));
+				}
+				const choice = await window.showInformationMessage(
+					parts.join(' ') || l10n.t('No lint tool completed.'),
+					...actions
+				);
+				if (choice === installTflint) {
+					void env.openExternal(Uri.parse('https://github.com/terraform-linters/tflint'));
+				} else if (choice === installTrivy) {
+					void env.openExternal(Uri.parse('https://trivy.dev'));
+				}
+				return;
+			}
+
+			const tflintFindings = tflintResult?.status === 'ok' ? tflintResult.findings : [];
+			const trivyFindings = trivyResult?.status === 'ok' ? trivyResult.findings : [];
+			const { findings, counts } = normalizeLintFindings(tflintFindings, trivyFindings);
+
+			const archKey = target.architectureId ?? target.folderUri.toString();
+			const previousUris = lintUrisByArchId.get(archKey);
+			if (previousUris) {
+				for (const uri of previousUris) {
+					lintProblems.delete(uri);
+				}
+			}
+			const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
+			for (const finding of findings) {
+				const segments = finding.file.split('/').filter(Boolean);
+				const uri = segments.length > 0
+					? Uri.joinPath(target.folderUri, ...segments)
+					: Uri.joinPath(target.folderUri, 'main.tf');
+				const lineIdx = Math.max(0, (finding.line ?? 1) - 1);
+				const colIdx = Math.max(0, (finding.column ?? 1) - 1);
+				const range = new Range(new Position(lineIdx, colIdx), new Position(lineIdx, colIdx));
+				const diag = new Diagnostic(range, finding.message, toVsSeverity(finding.severity));
+				diag.source = finding.tool === 'tflint' ? 'CloudForge (TFLint)' : 'CloudForge (Trivy)';
+				diag.code = finding.url
+					? { value: finding.code, target: Uri.parse(finding.url) }
+					: finding.code;
+				const key = uri.toString();
+				let bucket = byUri.get(key);
+				if (!bucket) {
+					bucket = { uri, list: [] };
+					byUri.set(key, bucket);
+				}
+				bucket.list.push(diag);
+			}
+			const nextUris: Uri[] = [];
+			for (const { uri, list } of byUri.values()) {
+				lintProblems.set(uri, list);
+				nextUris.push(uri);
+			}
+			lintUrisByArchId.set(archKey, nextUris);
+			if (target.architectureId) {
+				lintDiagnosticsByArchId.set(target.architectureId, { errors: counts.errors, warnings: counts.warnings });
+				architectureDiagnosticsChanged.fire();
+			}
+
+			const toolLabel = ranTools.join(' + ');
+			const summaryParts: string[] = [];
+			if (counts.total === 0) {
+				summaryParts.push(l10n.t('Lint ({0}): No issues found in {1}.', toolLabel, target.displayName));
+			} else {
+				const countTokens: string[] = [
+					l10n.t('{0} errors', counts.errors),
+					l10n.t('{0} warnings', counts.warnings),
+				];
+				if (counts.info > 0) {
+					countTokens.push(l10n.t('{0} info', counts.info));
+				}
+				summaryParts.push(l10n.t('Lint ({0}) for {1}: {2}.', toolLabel, target.displayName, countTokens.join(' · ')));
+			}
+			if (truncated) {
+				summaryParts.push(l10n.t('Output capped at safety limit.'));
+			}
+			if (unavailableTools.length > 0) {
+				const missing = unavailableTools.map(tool => tool === 'tflint' ? 'TFLint' : 'Trivy').join(', ');
+				summaryParts.push(l10n.t('{0} not found on PATH.', missing));
+			}
+			if (failureNotes.length > 0) {
+				summaryParts.push(failureNotes.join(' '));
+			}
+
+			if (counts.total > 0) {
+				const showProblems = l10n.t('Show Problems');
+				const choice = await window.showInformationMessage(summaryParts.join(' '), showProblems);
+				if (choice === showProblems) {
+					await commands.executeCommand('workbench.actions.view.problems');
+				}
+			} else {
+				void window.showInformationMessage(summaryParts.join(' '));
+			}
+		}),
+	);
 
 	void runStartupSequence();
 
