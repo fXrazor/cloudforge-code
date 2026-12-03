@@ -1,6 +1,6 @@
 # Applied additional Terraform block contents are missing from the form
 
-Status `Fix ready`
+Status `Resolved` in [Desktop PR #31](https://github.com/fXrazor/cloudforge-code/pull/31).
 
 Owner area `Studio`
 

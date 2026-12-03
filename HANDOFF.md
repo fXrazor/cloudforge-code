@@ -6,8 +6,8 @@
 - **Commits** `fa803149925` adds independent architecture tabs, Project Status diagnostics, and tab icons. `f76ea5f5ef5` restores Configure scrolling and shows applied additional Terraform blocks in the form.
 - **Issue records** [Project tabs and diagnostics](docs/cloudforge/issues/project-architecture-tabs.md), [Configure scrolling](docs/cloudforge/issues/studio-configure-scroll.md), and [Additional block edits](docs/cloudforge/issues/studio-additional-block-form.md).
 - **Verification** 257 extension tests and 347 Studio tests passed, along with both TypeScript checks, the extension bundle, the Studio production webview build, and `git diff --check`. Chromium reproduced and verified the Configure fixes in the inspector, focused resource workspace, and both Studio views. The canvas host test exercised dirty-draft isolation, active-tab save routing, and background refresh. The installed Workbench with the development extension and an isolated local project verified independent editor tabs, tab reuse, architecture reactivation, current, last-read, and pending diagnostics, and the F and T artwork in the native editor tabs.
-- **Pre-commit recheck** All 27 focused extension tests passed with the Backend fixtures available. All 87 focused Studio tests and both TypeScript checks passed.
-- **Next** Publish `codex/architecture-tabs-project-status` and open a Desktop PR when requested. The Workbench smoke used the installed protocol 1 service at `460456e02f196e70cb41821a27c1c60c4d3386ed` and the development extension from this worktree.
+- **Integration** [Desktop PR #31](https://github.com/fXrazor/cloudforge-code/pull/31) includes the current `main` base `fc4e5d0b9aea`. All 257 extension tests, 347 Studio tests, both TypeScript checks, and the Studio webview build passed on the integrated branch.
+- **Workbench smoke** The isolated Windows check used the installed protocol 1 service at `460456e02f196e70cb41821a27c1c60c4d3386ed` and the development extension from this worktree.
 
 ## Terraform/OpenTofu Workspace M6 Studio: Technical Graph Relationship Provenance & Accessible Evidence List (T18) — 2 December 2026
 
