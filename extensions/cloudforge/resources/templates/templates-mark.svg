@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="24" height="24">
   <title>Templates</title>
-  <path fill="#8B5CF6" d="M3 4h18v4H14v12h-4V8H3z"/>
+  <g fill="currentColor">
+    <polygon points="492,341 226,375 187,573 452,539"/>
+    <polygon points="1084,268 557,333 461,793 556,782 490,984 767,652 667,664 758,502 909,482"/>
+  </g>
 </svg>
