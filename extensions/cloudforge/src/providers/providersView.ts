@@ -21,6 +21,7 @@ import {
 	providerGuidance,
 	registryDisplayName,
 	registryHostOf,
+	providerMarkFile,
 	registryPageUrl,
 	shortProviderName,
 	type BrowseGroup,
@@ -69,9 +70,7 @@ export class ProvidersViewProvider {
 		if (!this.context) {
 			return new ThemeIcon('package');
 		}
-		const opentofu = registryHostOf(address) === OPENTOFU_REGISTRY_HOST;
-		const file = opentofu ? 'opentofu.svg' : 'terraform.svg';
-		return Uri.joinPath(this.context.extensionUri, 'resources', 'providers', file);
+		return Uri.joinPath(this.context.extensionUri, 'resources', 'providers', providerMarkFile(address) + '.svg');
 	}
 
 	/** Creates a focused VS Code TreeDataProvider for one split view under `cloudforge-providers`. */

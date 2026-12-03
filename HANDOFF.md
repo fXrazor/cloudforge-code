@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Providers: pure providerMarkFile helper + test — Claude, 2 December 2026
+
+Small follow-up on the registry marks. Branch **claude/merge-all-into-main**. Desktop only.
+
+- **What:** extracted the Terraform-vs-OpenTofu mark choice into a pure `providerMarkFile(address)` in `providers/model.ts` (used by `ProvidersViewProvider.providerMark`), and added test assertions (terraform / opentofu / unknown→terraform).
+- **Files:** `src/providers/model.ts`, `src/providers/providersView.ts`, `test/m7IntegratedVerification.test.ts`.
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0 (full suite pending). Applied to stage dist on reload.
+
 ## Focus mode: fire-and-forget settings writes (faster activation) — Claude, 2 December 2026
 
 Dale wanted Focus Mode to activate faster. Branch **claude/merge-all-into-main**. Desktop only (extension code).
