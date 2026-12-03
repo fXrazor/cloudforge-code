@@ -39,7 +39,7 @@ export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {
  return snapshot;
 }
 
-/** Swap any placeholder icon for the type's catalogue icon once that catalogue has loaded. Returns the same object when nothing changes. */
+/** Replace stale saved icons with the current type icon once the catalogue has loaded. Returns the same object when nothing changes. */
 export function withCatalogueIcons(architecture: Architecture): Architecture {
  let changed = false;
  const resources = architecture.resources.map(resource => {

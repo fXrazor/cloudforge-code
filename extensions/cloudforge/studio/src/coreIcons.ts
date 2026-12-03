@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 /**
  * The curated core AWS and Google Cloud types in the provider snapshots carry the Azure
- * resource-group placeholder icon. Give them their own service icons. Applied when a snapshot
- * loads and when an already-saved resource still holds the placeholder; never changes type or Terraform.
+ * resource-group placeholder icon. Give them their own service icons. Current catalogue paths
+ * also repair stale saved icons; neither change affects resource type or Terraform.
  */
 const placeholder = 'azure-resource-groups.svg';
 const aws = (file: string) => 'catalog-icons/aws/aws-' + file + '.svg';
@@ -37,8 +37,10 @@ export function registerCatalogueIcons(entries: readonly { type: string; icon: s
 export function subscribeCatalogueIcons(listener: () => void) { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }
 export function catalogueIconsSnapshot() { return catalogueIconsVersion; }
 const isPlaceholder = (icon: string) => icon === placeholder || icon.endsWith('/' + placeholder);
-/** The icon to show for a type, replacing only the shared placeholder. */
+/** Current catalogue metadata repairs stale saved paths as well as the shared placeholder. */
 export function coreIcon(type: string, icon: string): string {
+	const current = catalogueIcons.get(type);
+	if (current) { return current; }
 	if (!isPlaceholder(icon) || type === 'azurerm_resource_group') { return icon; }
-	return coreIcons[type] ?? catalogueIcons.get(type) ?? icon;
+	return coreIcons[type] ?? icon;
 }
