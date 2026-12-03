@@ -314,6 +314,37 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .change-review-diag-items { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
 .change-review-diag-items li { display: flex; align-items: flex-start; gap: 5px; color: var(--muted); }
 
+/* Source-backed next-step guidance (M6 T17) & clear Errors vs Warnings separation */
+.guidance-card { display: grid; gap: 6px; margin: 10px 0 12px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); font-size: 12px; }
+.guidance-card.is-stale { border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border)); }
+.guidance-card.is-provisional { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.guidance-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.guidance-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 550; background: var(--panel-solid); border: 1px solid var(--border); color: var(--text); }
+.guidance-badge.is-freshness-stale, .guidance-badge.is-freshness-unavailable { background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent); color: var(--warning, #b45309); border-color: color-mix(in srgb, var(--warning, #d97706) 45%, var(--border)); }
+.guidance-badge.is-freshness-provisional-buffer { background: var(--accent-soft); color: var(--accent-ink, var(--accent)); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.guidance-source-id { font-family: var(--font-code); font-size: 10px; color: var(--muted); }
+.guidance-card h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text); }
+.guidance-why { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); }
+.guidance-boundary { display: block; font-size: 11px; line-height: 1.4; color: var(--muted); }
+.guidance-actions { display: flex; gap: 6px; padding-top: 2px; }
+.guidance-actions button { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; min-height: 28px; padding: 3px 9px; }
+
+.inspector-issues-tab { display: inline-flex; align-items: center; gap: 4px; }
+.tab-count-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 1; }
+.tab-count-badge.is-error { background: color-mix(in srgb, var(--danger, #b42318) 18%, transparent); color: var(--danger, #b42318); }
+.tab-count-badge.is-warning { background: color-mix(in srgb, var(--warning, #d97706) 18%, transparent); color: var(--warning, #b45309); }
+
+.issues-severity-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+.issues-severity-tabs button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 11px; font-weight: 550; cursor: pointer; }
+.issues-severity-tabs button span { font-family: var(--font-code); font-size: 10px; opacity: 0.85; }
+.issues-severity-tabs button.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink, var(--accent)); }
+.issues-severity-tabs button.is-error-tab.is-active { border-color: var(--danger, #b42318); background: color-mix(in srgb, var(--danger, #b42318) 14%, transparent); color: var(--danger, #b42318); }
+.issues-severity-tabs button.is-warning-tab.is-active { border-color: var(--warning, #d97706); background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent); color: var(--warning, #b45309); }
+.issues-group h3 { display: flex; align-items: center; gap: 6px; }
+.issues-group.is-error h3 { color: var(--danger, #b42318); }
+.issues-group.is-warning h3 { color: var(--warning, #b45309); }
+.workspace-check-summary.has-errors { border-color: color-mix(in srgb, var(--danger, #b42318) 55%, var(--border)); background: color-mix(in srgb, var(--danger, #b42318) 12%, transparent); color: var(--danger, #b42318); }
+
 /* Workspace readiness & Stage 7 module inspection */
 .workspace-readiness-card { margin: 0 0 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
 .workspace-readiness-card > summary { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 12px; font-weight: 550; cursor: pointer; }

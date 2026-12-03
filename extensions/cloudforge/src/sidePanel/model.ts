@@ -480,10 +480,18 @@ function list(items: readonly string[], empty: string, limit = 40): string {
 
 export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource: string): string {
 	const project = input.architectures ? card('Project architectures', input.architectures.length ? `<ul class="connections">${input.architectures.map(row => {
+		const errors = row.diagnostics?.errors ?? 0;
+		const warnings = row.diagnostics?.warnings ?? 0;
+		const dotClass = row.diagnostics
+			? (errors > 0 ? 'is-error' : warnings > 0 ? 'is-warning' : 'is-ok')
+			: 'is-pending';
+		const dotTitle = row.diagnostics
+			? (errors > 0 ? `${errors} errors, ${warnings} warnings` : warnings > 0 ? `${warnings} warnings` : 'No errors or warnings')
+			: 'Diagnostics pending';
 		const detail = row.diagnostics
-			? `${row.active ? '' : 'Last read · '}${row.diagnostics.errors} errors · ${row.diagnostics.warnings} warnings`
+			? `${row.active ? '' : 'Last read · '}${errors} errors · ${warnings} warnings`
 			: 'Graph diagnostics available after opening';
-		return `<li class="connection"><div><strong>${escapeHtml(row.name)}</strong>${row.active ? ' <span class="muted">Active</span>' : ''}<div class="muted">${detail}</div></div><div class="actions"><button data-message="openArchitecture" data-architecture="${escapeHtml(row.architectureId)}" aria-label="Open ${escapeHtml(row.name)}">Open</button></div></li>`;
+		return `<li class="connection"><div><span class="arch-dot ${dotClass}" title="${escapeHtml(dotTitle)}" aria-hidden="true"></span><strong>${escapeHtml(row.name)}</strong>${row.active ? ' <span class="muted">Active</span>' : ''}<div class="muted">${detail}</div></div><div class="actions"><button data-message="openArchitecture" data-architecture="${escapeHtml(row.architectureId)}" aria-label="Open ${escapeHtml(row.name)}">Open</button></div></li>`;
 	}).join('')}</ul>` : '<p class="muted">This project has no architectures yet.</p>') : '';
 	const architecture = input.architectureName
 		? card('Active architecture', `
@@ -560,6 +568,10 @@ ul { margin: 0; padding-left: 18px; font-size: 13px; } .connections { list-style
 .muted { color: var(--vscode-descriptionForeground); font-size: 12px; } code { font-family: var(--vscode-editor-font-family); font-size: 12px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; align-content: flex-start; }
 .check { margin-top: 4px; font-size: 12px; } .check.good { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); } .check.bad { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
+.arch-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: middle; background: var(--vscode-descriptionForeground); opacity: 0.45; }
+.arch-dot.is-error { background: var(--vscode-problemsErrorIcon-foreground, var(--vscode-errorForeground, #e51400)); opacity: 1; }
+.arch-dot.is-warning { background: var(--vscode-problemsWarningIcon-foreground, var(--vscode-editorWarning-foreground, #cca700)); opacity: 1; }
+.arch-dot.is-ok { background: var(--vscode-testing-iconPassed, #388a34); opacity: 0.85; }
 button { font: inherit; font-size: 12px; font-weight: 500; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid transparent; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); } button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 @media (max-width: 760px) { body { padding: 20px; } .grid { grid-template-columns: 1fr; } }

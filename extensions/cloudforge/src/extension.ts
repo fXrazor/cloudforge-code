@@ -737,6 +737,11 @@ export function activate(context: ExtensionContext): void {
 		return DiagnosticSeverity.Information;
 	}
 
+	let architectureDiagnosticsWorkspace: string | undefined;
+	const architectureDiagnosticsById = new Map<string, { readonly errors: number; readonly warnings: number }>();
+	const architectureDiagnosticsChanged = new EventEmitter<void>();
+	context.subscriptions.push(architectureDiagnosticsChanged);
+
 	function syncProblems(
 		graph: ArchitectureGraph | undefined,
 		cliReport?: { readonly engine: 'openTofu' | 'terraform'; readonly diagnostics: readonly CanvasEngineValidateDiagnostic[] }
@@ -745,12 +750,20 @@ export function activate(context: ExtensionContext): void {
 		if (!graph) {
 			return;
 		}
+		if (architectureDiagnosticsWorkspace !== graph.workspaceId) {
+			architectureDiagnosticsWorkspace = graph.workspaceId;
+			architectureDiagnosticsById.clear();
+		}
+		let errorCount = 0;
+		let warningCount = 0;
 		const folder = workspace.workspaceFolders?.[0]?.uri;
 		const fallbackUri = folder
 			? Uri.joinPath(folder, 'main.tf')
 			: Uri.parse(`cloudforge:/${encodeURIComponent(currentArchitectureName)}/main.tf`);
 		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
 		const pushDiag = (uri: Uri, diag: Diagnostic) => {
+			if (diag.severity === DiagnosticSeverity.Error) { errorCount++; }
+			else if (diag.severity === DiagnosticSeverity.Warning) { warningCount++; }
 			const key = uri.toString();
 			let bucket = byUri.get(key);
 			if (!bucket) {
@@ -786,6 +799,8 @@ export function activate(context: ExtensionContext): void {
 		for (const { uri, list } of byUri.values()) {
 			problems.set(uri, list);
 		}
+		architectureDiagnosticsById.set(graph.architectureId, { errors: errorCount, warnings: warningCount });
+		architectureDiagnosticsChanged.fire();
 	}
 
 	let bufferCaptureGeneration = 0;
@@ -3728,7 +3743,13 @@ export function activate(context: ExtensionContext): void {
 			// Re-send the same graph with the new title; Studio keeps its unsaved canvas edits.
 			canvas.updateIfOpen(toCanvasSnapshot(graph, name));
 			projectChanged.fire();
-		}
+		},
+		getArchitectureDiagnostics(workspaceId, architectureId) {
+			return architectureDiagnosticsWorkspace === workspaceId
+				? architectureDiagnosticsById.get(architectureId)
+				: undefined;
+		},
+		onDidChangeDiagnostics: architectureDiagnosticsChanged.event,
 	});
 
 	// Stage 11: the CloudForge side panel (Project Status, Terraform State, Cloud Connections).

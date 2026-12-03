@@ -6,7 +6,11 @@ import { useMemo } from 'react';
 import { CircleCheck, TriangleAlert, CircleAlert, ChevronRight, ShieldCheck, Terminal, FileCode2, Crosshair, RotateCw, FileDiff, HardDriveDownload, Sparkles, ArrowUpCircle, Package } from 'lucide-react';
 import type { Architecture } from './model.ts';
 import { isStaleDiagnostic, type Diagnostic } from './diagnostics.ts';
+import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
+import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import type { HostDependencyReport, HostEngineInitOfflineReport, HostEnginePlanReport, HostEngineValidateReport, HostExportAuditReport, HostOfflineMirrorReadiness, HostValidationRun } from './webviewBridge.ts';
+
+export type IssueSeverityFilter = 'all' | 'error' | 'warning';
 
 export interface IssuesHostContext {
 	readonly isHosted: boolean;
@@ -42,7 +46,16 @@ const sourceBadgeLabel: Record<NonNullable<Diagnostic['source']>, string> = {
 };
 
 /** The inspector owns the sole vertical scroll area; every issue opens its source field. */
-export function IssuesPanel({architecture,findings,onReveal,host}:{architecture:Architecture;findings:Diagnostic[];onReveal:(finding:Diagnostic)=>void;host?:IssuesHostContext}) {
+export function IssuesPanel({ architecture, findings, onReveal, host, guidance, onGuidanceAction, severityFilter = 'all', onSeverityFilterChange }: {
+	architecture: Architecture;
+	findings: Diagnostic[];
+	onReveal: (finding: Diagnostic) => void;
+	host?: IssuesHostContext;
+	guidance?: NextStepGuidance;
+	onGuidanceAction?: (action: GuidanceAction) => void;
+	severityFilter?: IssueSeverityFilter;
+	onSeverityFilterChange?: (filter: IssueSeverityFilter) => void;
+}) {
 	const resourceNameById = useMemo(
 		() => new Map(architecture.resources.map(resource => [resource.id, resource.name])),
 		[architecture.resources]
@@ -54,11 +67,17 @@ export function IssuesPanel({architecture,findings,onReveal,host}:{architecture:
 			if (item.severity === 'error') { errors.push(item); }
 			else if (item.severity === 'warning') { warnings.push(item); }
 		}
-		return [
-			{ severity: 'error' as const, label: 'Errors', items: errors },
-			{ severity: 'warning' as const, label: 'Warnings', items: warnings },
-		];
+		return {
+			errors,
+			warnings,
+			groups: [
+				{ severity: 'error' as const, label: 'Errors', items: errors },
+				{ severity: 'warning' as const, label: 'Warnings', items: warnings },
+			],
+		};
 	}, [findings]);
+	const visibleGroups = grouped.groups.filter(group => severityFilter === 'all' || group.severity === severityFilter);
+	const visibleCount = visibleGroups.reduce((sum, group) => sum + group.items.length, 0);
 	const hostBusy = !!(host?.validating || host?.planning || host?.initializingOffline);
 	const summary = host?.engineReport
 		? (host.engineReport.engine === 'openTofu' ? 'OpenTofu ' : 'Terraform ') + host.engineReport.engineVersion + ' validate -json ' + (host.engineReport.valid ? 'passed' : 'reported findings') + ' (' + host.engineReport.durationMs + ' ms).'
@@ -66,6 +85,20 @@ export function IssuesPanel({architecture,findings,onReveal,host}:{architecture:
 			? 'Rust service validation ' + host.validationRun.outcome.replaceAll('_', ' ') + ' (' + host.validationRun.coverage + ' coverage).'
 			: 'Checks use bundled resource metadata. Terraform and cloud provider validation have not run.';
 	return <section className="issues-panel"><h2>{host?.isHosted ? 'Checks & validation' : 'Local checks'}</h2><p className="field-help">{summary}</p>
+		{guidance && <NextStepGuidanceCard guidance={guidance} onAction={onGuidanceAction} />}
+		{onSeverityFilterChange && (
+			<div className="issues-severity-tabs" role="tablist" aria-label="Filter issues by severity">
+				<button type="button" role="tab" aria-selected={severityFilter === 'all'} className={severityFilter === 'all' ? 'is-active' : undefined} onClick={() => onSeverityFilterChange('all')}>
+					All <span>{findings.length}</span>
+				</button>
+				<button type="button" role="tab" aria-selected={severityFilter === 'error'} className={'is-error-tab' + (severityFilter === 'error' ? ' is-active' : '')} onClick={() => onSeverityFilterChange('error')}>
+					<CircleAlert size={12} aria-hidden="true" /> Errors <span>{grouped.errors.length}</span>
+				</button>
+				<button type="button" role="tab" aria-selected={severityFilter === 'warning'} className={'is-warning-tab' + (severityFilter === 'warning' ? ' is-active' : '')} onClick={() => onSeverityFilterChange('warning')}>
+					<TriangleAlert size={12} aria-hidden="true" /> Warnings <span>{grouped.warnings.length}</span>
+				</button>
+			</div>
+		)}
 		{host?.isHosted && <div className="issues-host-actions">
 			{host.onRunValidation && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Run Rust service validation' : 'Open an architecture in CloudForge Project to validate'} onClick={host.onRunValidation}><ShieldCheck size={14} /><span>{host.validating ? 'Validating…' : 'Validate'}</span></button>}
 			{host.availableEngine && host.onRunEngineValidate && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Run CLI validate -json' : 'Open an architecture in CloudForge Project to validate'} onClick={host.onRunEngineValidate}><Terminal size={14} /><span>{host.availableEngine === 'openTofu' ? 'OpenTofu' : 'Terraform'} validate</span></button>}
@@ -186,8 +219,8 @@ export function IssuesPanel({architecture,findings,onReveal,host}:{architecture:
 				</div>
 			</details>
 		)}
-		{!findings.length&&<p className="issues-clear"><CircleCheck size={16}/>{host?.engineReport?.valid ? 'CLI validation and local checks passed.' : 'No issues found by current checks.'}</p>}
-		{grouped.map(group=>group.items.length?<div key={group.severity}><h3>{group.label} <span>{group.items.length}</span></h3>{group.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} host={host}/>)}</div>:null)}
+		{!visibleCount && <p className="issues-clear"><CircleCheck size={16}/>{severityFilter === 'error' ? 'No errors found by current checks.' : severityFilter === 'warning' ? 'No warnings found by current checks.' : host?.engineReport?.valid ? 'CLI validation and local checks passed.' : 'No issues found by current checks.'}</p>}
+		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{group.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} host={host}/>)}</div>:null)}
 	</section>;
 }
 

@@ -40,6 +40,7 @@ import {
 	selectDefaultArchitecture,
 	suggestArchitectureName,
 	validateCloneUrl,
+	type ArchitectureDiagnosticCounts,
 	type CloneProvider,
 	type ProjectResult
 } from './model';
@@ -74,6 +75,9 @@ export interface GraphHost {
 	architectureRenamed?(architectureId: string, name: string): void;
 	/** The architecture the canvas is showing, when one is open. */
 	currentArchitecture?(): { readonly workspaceId: string; readonly architectureId: string } | undefined;
+	/** Last-read error/warning counts for a project architecture (graph + CLI validate). */
+	getArchitectureDiagnostics?(workspaceId: string, architectureId: string): ArchitectureDiagnosticCounts | undefined;
+	readonly onDidChangeDiagnostics?: Event<void>;
 }
 
 interface PendingClone {
@@ -102,10 +106,17 @@ export class ProjectController implements Disposable {
 	private readonly offered = new Set<string>();
 	private readonly changeEmitter = new EventEmitter<void>();
 	readonly onDidChange: Event<void> = this.changeEmitter.event;
+	private readonly diagnosticsSubscription: Disposable | undefined;
 	readonly secrets: SecretFindings;
 
 	constructor(private readonly context: ExtensionContext, private readonly graph: GraphHost) {
 		this.secrets = new SecretFindings(context.workspaceState);
+		this.diagnosticsSubscription = graph.onDidChangeDiagnostics?.(() => this.changeEmitter.fire());
+	}
+
+	architectureDiagnostics(architectureId: string): ArchitectureDiagnosticCounts | undefined {
+		const workspaceId = this.project?.workspaceId;
+		return workspaceId ? this.graph.getArchitectureDiagnostics?.(workspaceId, architectureId) : undefined;
 	}
 
 	get current(): ProjectResult | undefined {
@@ -1229,6 +1240,7 @@ export class ProjectController implements Disposable {
 	}
 
 	dispose(): void {
+		this.diagnosticsSubscription?.dispose();
 		this.changeEmitter.dispose();
 		this.secrets.dispose();
 	}
