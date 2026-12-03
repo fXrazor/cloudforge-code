@@ -3,6 +3,8 @@ import type { Architecture, DesignMode } from './model.ts';
 import { exportPresentation } from './exportPresentation.ts';
 import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2, LayoutTemplate } from 'lucide-react';
 import type { HostNotice } from './webviewBridge.ts';
+import type { LiveProjectionState } from './liveProjectionState.ts';
+import { formatLiveProjectionPillSuffix } from './liveProjectionState.ts';
 import { ArchitectureNameField } from './ArchitectureNameField.tsx';
 
 export interface TopbarHostProps {
@@ -10,6 +12,7 @@ export interface TopbarHostProps {
 	readonly sourceRevision?: string;
 	readonly status?: 'complete' | 'partial';
 	readonly notice?: HostNotice | null;
+	readonly liveProjection?: LiveProjectionState;
 	readonly isDirty: boolean;
 	/** Project files (versions, providers...) Save would add; shows Save even without canvas edits. */
 	readonly missingProjectFiles?: number;
@@ -43,16 +46,27 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
  const [environment, setEnvironment] = useState('Development');
  const bundleInput = useRef<HTMLInputElement>(null);
  const closeMenus = (target: Element) => { const menu = target.closest('details'); if (menu) { (menu as HTMLDetailsElement).open = false; } };
+ const liveSuffix = host?.liveProjection ? formatLiveProjectionPillSuffix(host.liveProjection) : undefined;
+ const liveStatus = host?.liveProjection?.status;
  const revisionLabel = host?.isHosted
-  ? (host.sourceRevision ? 'rev ' + host.sourceRevision.slice(0, 8) : 'No architecture open') + (host.sourceRevision && host.isDirty ? ' · Modified' : host.status === 'partial' ? ' · Partial' : '')
+  ? (host.sourceRevision ? 'rev ' + host.sourceRevision.slice(0, 8) : 'No architecture open') + (host.sourceRevision && host.isDirty ? ' · Modified' : host.status === 'partial' ? ' · Partial' : '') + (host.sourceRevision && liveSuffix ? ' · ' + liveSuffix : '')
   : 'Sample draft';
+ const pillClass = 'shell-preview'
+  + (host?.isHosted ? ' is-hosted' : '')
+  + (host?.isDirty ? ' is-dirty' : '')
+  + (liveStatus === 'live' || liveStatus === 'partial' ? ' is-live' : '')
+  + (liveStatus === 'invalid-stale' || liveStatus === 'stale' || liveStatus === 'unavailable' ? ' is-stale' : '');
+ const dirtySummaryTitle = host?.liveProjection?.dirtyFiles.length
+  ? 'Unsaved buffers: ' + host.liveProjection.dirtyFiles.join(', ')
+  : undefined;
+ const pillTitle = [host?.notice?.message, dirtySummaryTitle, host?.sourceRevision ? 'Source revision ' + host.sourceRevision : undefined].filter(Boolean).join(' · ') || undefined;
  return <header className="cloudlab-topbar">
   <div className="workspace-brand"><img src="./assets/cloudforge.png" alt="" /><strong>CloudForge</strong><small>Studio</small></div>
   <span className="shell-breadcrumb">Platform <span>›</span></span>
   <select aria-label="Environment label" value={environment} onChange={event => setEnvironment(event.target.value)}><option>Development</option><option>Test</option><option>Production</option></select>
   <span className="shell-breadcrumb">›</span><ArchitectureNameField name={name} onCommit={onRename} />
   <span className="shell-count">{architecture.resources.length} in design</span>
-  <span className={'shell-preview' + (host?.isHosted ? ' is-hosted' : '') + (host?.isDirty ? ' is-dirty' : '')} title={host?.notice?.message ?? (host?.sourceRevision ? 'Source revision ' + host.sourceRevision : undefined)}>{revisionLabel}</span>
+  <span className={pillClass} title={pillTitle}>{revisionLabel}</span>
   <div className="shell-diagnostics" aria-label={host?.isHosted ? 'Checks and validation' : 'Local checks'}><button className={errors?'has-errors':'checks-clear'} onClick={onIssues} title={host?.isHosted ? 'Review validation and local checks' : 'Review local checks; Terraform validation has not run'}>{errors?errors+(errors===1?' error':' errors'):(host?.isHosted ? 'No errors' : 'No local errors')}</button>{!!warnings&&<button className="has-warnings" onClick={onIssues}>{warnings} {warnings===1?'warning':'warnings'}</button>}</div>
   <div className="shell-actions">
    {host?.isHosted && <button aria-label="Refresh from workspace" title="Refresh from workspace" onClick={host.onRefresh}><RefreshCw size={15} /></button>}

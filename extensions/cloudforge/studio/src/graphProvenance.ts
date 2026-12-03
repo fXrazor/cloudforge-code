@@ -11,7 +11,7 @@ import type { GraphCategory, GraphEdge, GraphEvidence, TechnicalGraphSnapshot } 
 import { isSensitiveConflictField } from './sourceConflicts.ts';
 
 export type EdgeProvenanceClass = 'model-authored' | 'source-backed' | 'mixed' | 'unclassified';
-export type EdgeFreshnessState = 'current' | 'draft-modified' | 'preview';
+export type EdgeFreshnessState = 'current' | 'draft-modified' | 'provisional-buffer' | 'stale-buffer' | 'preview';
 
 export interface SanitizedGraphEvidence {
 	readonly origin: GraphEvidence['origin'];
@@ -117,11 +117,18 @@ export function classifyEdgeProvenance(edge: Pick<GraphEdge, 'confidence' | 'cat
 
 export function summarizeEdgeProvenance(
 	edge: GraphEdge,
-	options?: { readonly sourceRevision?: string; readonly draftModified?: boolean },
+	options?: {
+		readonly sourceRevision?: string;
+		readonly draftModified?: boolean;
+		readonly ephemeralSnapshotKey?: string;
+		readonly liveBufferState?: 'live' | 'partial' | 'invalid-stale' | 'stale';
+	},
 ): EdgeProvenanceSummary {
 	const { provenanceClass, provenanceLabel } = classifyEdgeProvenance(edge);
 	const trimmedRevision = options?.sourceRevision?.trim();
 	const sourceRevisionShort = trimmedRevision ? trimmedRevision.slice(0, 8) : undefined;
+	const trimmedSnapshotKey = options?.ephemeralSnapshotKey?.trim();
+	const snapshotKeyShort = trimmedSnapshotKey ? trimmedSnapshotKey.slice(0, 8) : undefined;
 
 	let freshness: EdgeFreshnessState;
 	let freshnessNote: string;
@@ -130,6 +137,14 @@ export function summarizeEdgeProvenance(
 		freshnessNote = provenanceClass === 'model-authored'
 			? 'In-memory Studio preview — not linked to a saved Terraform workspace.'
 			: 'Preview graph — not linked to a saved Terraform workspace.';
+	} else if (options?.liveBufferState === 'invalid-stale' || options?.liveBufferState === 'stale') {
+		freshness = 'stale-buffer';
+		freshnessNote = `Showing last valid projection (rev ${sourceRevisionShort}) — editor buffer has syntax errors or disk changed.`;
+	} else if (options?.liveBufferState === 'live' || options?.liveBufferState === 'partial') {
+		freshness = 'provisional-buffer';
+		freshnessNote = snapshotKeyShort
+			? `Provisional live unsaved buffer (snapshot ${snapshotKeyShort} over rev ${sourceRevisionShort}) — not saved to disk.`
+			: `Provisional live unsaved buffer over rev ${sourceRevisionShort} — not saved to disk.`;
 	} else if (options?.draftModified) {
 		freshness = 'draft-modified';
 		if (provenanceClass === 'model-authored') {

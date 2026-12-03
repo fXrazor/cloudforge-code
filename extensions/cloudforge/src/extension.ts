@@ -75,7 +75,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot } from './canvas/protocol';
+import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -128,12 +128,17 @@ import { buildProvidersModel, isKnownRegistryHost, isProviderAddress, LOCAL_PLAT
 import { ProvidersViewProvider, registryPageUrl, type ProvidersNode } from './providers/providersView';
 import { ProviderLibraryPanel } from './providers/libraryPanel';
 import {
+	BufferSnapshotCoordinator,
 	captureBufferSnapshot,
 	classifySourceBufferKind,
 	findDirtyTargetConflicts,
 	formatDirtyBufferSummary,
 	type CoherentBufferSnapshot,
 } from './canvas/bufferSnapshot';
+import {
+	buildEphemeralSnapshotRequest,
+	parseEphemeralSnapshotResponse,
+} from './canvas/liveProjection';
 
 interface WorkspaceArchitecture {
 	readonly architectureId: string;
@@ -656,6 +661,8 @@ export function activate(context: ExtensionContext): void {
 	let currentArchitectureName = l10n.t('Architecture');
 	const projectControllerRef: { current?: ReturnType<typeof activateProjects> } = {};
 	const terraformProvidersRef: { current?: ReturnType<typeof registerTerraformEditorProviders> } = {};
+	const canvasRef: { current?: CloudForgeCanvasPanel } = {};
+	const scheduleTfRefreshRef: { current?: () => void } = {};
 
 	interface WritableTarget { readonly workspaceId: string; readonly architectureId: string }
 	type WritableCall = (target: WritableTarget) => Promise<ServiceResult<unknown>>;
@@ -763,7 +770,118 @@ export function activate(context: ExtensionContext): void {
 
 	let bufferCaptureGeneration = 0;
 	let latestBufferSnapshot: CoherentBufferSnapshot | undefined;
+	let lastLiveDirty = false;
+	let lastLiveKey = '';
 	const saveAllPreviewTargets = new Map<string, readonly string[] | 'allHcl'>();
+
+	const liveProjectionCoordinator = new BufferSnapshotCoordinator<CanvasLiveProjectionPayload>({
+		debounceMs: 250,
+		async transport(snapshot, signal) {
+			const request = buildEphemeralSnapshotRequest(snapshot);
+			const result = await callService<unknown>('projectEphemeralSnapshot', { ...request });
+			if (signal.aborted) {
+				return { ok: false, reason: 'cancelled' };
+			}
+			if (!result.ok) {
+				return { ok: false, reason: result.error.code, stale: result.error.code === 'STALE_SOURCE' };
+			}
+			const parsed = parseEphemeralSnapshotResponse(result.value, currentArchitectureName);
+			if (!parsed) {
+				return { ok: false, reason: 'INVALID_RESPONSE' };
+			}
+			return { ok: true, value: parsed };
+		},
+	});
+
+	function scheduleLiveBufferProjection(graph: ArchitectureGraph, allowSaveRevertRefresh: boolean): void {
+		const panel = canvasRef.current;
+		if (!panel?.isOpen) {
+			liveProjectionCoordinator.cancel();
+			return;
+		}
+		const archKey = `${graph.workspaceId}:${graph.architectureId}:${graph.sourceRevision}`;
+		if (lastLiveKey !== archKey) {
+			liveProjectionCoordinator.cancel();
+			lastLiveDirty = false;
+			lastLiveKey = archKey;
+		}
+		const snapshot = captureActiveBuffers(graph);
+		if (!snapshot) {
+			liveProjectionCoordinator.cancel();
+			lastLiveDirty = false;
+			return;
+		}
+		if (snapshot.dirtyCount === 0) {
+			liveProjectionCoordinator.cancel();
+			if (allowSaveRevertRefresh && lastLiveDirty) {
+				lastLiveDirty = false;
+				panel.postLiveProjection({
+					workspaceId: graph.workspaceId,
+					architectureId: graph.architectureId,
+					diskSourceRevision: graph.sourceRevision,
+					generation: snapshot.generation,
+					status: 'saved',
+					incomplete: false,
+					hasDirtyBuffers: false,
+					dirtyFiles: [],
+					omittedFiles: [],
+					fileStates: [],
+					diagnostics: [],
+				});
+				scheduleTfRefreshRef.current?.();
+			} else {
+				lastLiveDirty = false;
+			}
+			return;
+		}
+		lastLiveDirty = true;
+		const dirtyFiles = snapshot.entries.filter(entry => entry.dirty).map(entry => entry.relativePath);
+		void liveProjectionCoordinator.schedule(snapshot).then(outcome => {
+			if (outcome.status === 'superseded' || outcome.status === 'cancelled') {
+				return;
+			}
+			const current = provider.getGraph();
+			if (!current || current.workspaceId !== snapshot.workspaceId || current.architectureId !== snapshot.architectureId || current.sourceRevision !== snapshot.diskSourceRevision) {
+				return;
+			}
+			if (outcome.status === 'current' && outcome.value) {
+				canvasRef.current?.postLiveProjection(outcome.value);
+				return;
+			}
+			if (outcome.status === 'stale') {
+				canvasRef.current?.postLiveProjection({
+					workspaceId: snapshot.workspaceId,
+					architectureId: snapshot.architectureId,
+					diskSourceRevision: snapshot.diskSourceRevision,
+					generation: snapshot.generation,
+					status: 'stale',
+					incomplete: snapshot.incomplete,
+					hasDirtyBuffers: true,
+					dirtyFiles,
+					omittedFiles: snapshot.omittedFiles,
+					fileStates: [],
+					diagnostics: [],
+					reason: l10n.t('Workspace files changed on disk while projecting unsaved buffers.'),
+				});
+				scheduleTfRefreshRef.current?.();
+				return;
+			}
+			canvasRef.current?.postLiveProjection({
+				workspaceId: snapshot.workspaceId,
+				architectureId: snapshot.architectureId,
+				diskSourceRevision: snapshot.diskSourceRevision,
+				generation: snapshot.generation,
+				status: 'unavailable',
+				incomplete: snapshot.incomplete,
+				hasDirtyBuffers: true,
+				dirtyFiles,
+				omittedFiles: snapshot.omittedFiles,
+				fileStates: [],
+				diagnostics: [],
+				reason: outcome.reason ?? 'SERVICE_ERROR',
+			});
+		});
+	}
 
 	function resolveActiveArchitectureRoot(graph: ArchitectureGraph): string | undefined {
 		const folder = workspace.workspaceFolders?.[0]?.uri;
@@ -862,11 +980,15 @@ export function activate(context: ExtensionContext): void {
 	function updateStatusBar(graph: ArchitectureGraph | undefined): void {
 		terraformProvidersRef.current?.refresh();
 		if (!graph) {
+			liveProjectionCoordinator.cancel();
+			lastLiveDirty = false;
+			lastLiveKey = '';
 			latestBufferSnapshot = undefined;
 			statusBar.hide();
 			return;
 		}
 		updateStatusBarContent(graph);
+		scheduleLiveBufferProjection(graph, false);
 	}
 
 	async function openNodeSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined> {
@@ -1807,7 +1929,14 @@ export function activate(context: ExtensionContext): void {
 		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
+		onCanvasReady() {
+			const active = provider.getGraph();
+			if (active) {
+				scheduleLiveBufferProjection(active, false);
+			}
+		},
 	});
+	canvasRef.current = canvas;
 
 	const terraformProviders = registerTerraformEditorProviders({
 		getActiveSnapshot() {
@@ -2016,6 +2145,7 @@ export function activate(context: ExtensionContext): void {
 			});
 		}, 250);
 	};
+	scheduleTfRefreshRef.current = scheduleTfRefresh;
 	let bufferStatusTimer: ReturnType<typeof setTimeout> | undefined;
 	const scheduleBufferStatusRefresh = () => {
 		if (bufferStatusTimer) {
@@ -2033,21 +2163,41 @@ export function activate(context: ExtensionContext): void {
 		workspace.onDidChangeTextDocument(event => {
 			if (event.document.uri.scheme === 'file' && classifySourceBufferKind(event.document.uri.path)) {
 				scheduleBufferStatusRefresh();
+				const active = provider.getGraph();
+				if (active) {
+					scheduleLiveBufferProjection(active, true);
+				}
 			}
 		}),
 		workspace.onDidOpenTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
 				scheduleBufferStatusRefresh();
+				const active = provider.getGraph();
+				if (active) {
+					scheduleLiveBufferProjection(active, true);
+				}
 			}
 		}),
 		workspace.onDidCloseTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
 				scheduleBufferStatusRefresh();
+				const active = provider.getGraph();
+				if (active) {
+					scheduleLiveBufferProjection(active, true);
+				}
 			}
 		}),
 		workspace.onDidSaveTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
 				scheduleBufferStatusRefresh();
+				const active = provider.getGraph();
+				if (active) {
+					const snapshot = captureActiveBuffers(active);
+					if (snapshot && snapshot.dirtyCount === 0) {
+						liveProjectionCoordinator.cancel();
+						lastLiveDirty = false;
+					}
+				}
 			}
 			if (isTerraformUri(doc.uri)) {
 				scheduleTfRefresh();
@@ -2073,6 +2223,7 @@ export function activate(context: ExtensionContext): void {
 				clearTimeout(bufferStatusTimer);
 				bufferStatusTimer = undefined;
 			}
+			liveProjectionCoordinator.dispose();
 		}
 	});
 	// Ctrl+S / Cmd+S in the Studio tab saves canvas changes to the .tf files, the same as its Save button.

@@ -1197,4 +1197,77 @@ suite('CloudForgeServiceChannel', () => {
 		}
 		assert.strictEqual(created[1].stopped, true);
 	});
+
+	test('validates Stage 14 projectEphemeralSnapshot overlays and enforces redaction, relative paths, and batch caps', () => {
+		const validDiskRev = 'a'.repeat(64);
+		const validClientKey = 'b'.repeat(64);
+		const validPayload = {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			expectedDiskSourceRevision: validDiskRev,
+			generation: 3,
+			clientSnapshotKey: validClientKey,
+			incomplete: true,
+			omittedFiles: [{ relativePath: 'big.tf', reason: 'oversized' }],
+			buffers: [
+				{
+					relativePath: 'main.tf',
+					kind: 'hcl',
+					documentVersion: 4,
+					dirty: true,
+					redacted: false,
+					text: 'resource "azurerm_resource_group" "rg" {}',
+				},
+				{
+					relativePath: 'prod.tfvars',
+					kind: 'tfvars',
+					documentVersion: 2,
+					dirty: true,
+					redacted: true,
+				},
+				{
+					relativePath: '.terraform.lock.hcl',
+					kind: 'lockfile',
+					documentVersion: 1,
+					dirty: false,
+					redacted: false,
+				},
+			],
+		};
+		assert.deepStrictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', validPayload), validPayload);
+
+		// Reject unredacted .tfvars or text on .tfvars
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'prod.tfvars', kind: 'tfvars', documentVersion: 1, dirty: true, redacted: false, text: 'secret = "x"' }],
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'prod.tfvars', kind: 'tfvars', documentVersion: 1, dirty: true, redacted: true, text: 'secret = "x"' }],
+		}), undefined);
+
+		// Reject path traversal and backslash paths
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: '../outside.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: '' }],
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'modules\\net\\main.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: '' }],
+		}), undefined);
+
+		// Reject generation < 1, unknown fields, and oversized batch payload (> 1,900,000 bytes)
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			generation: 0,
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			extraField: true,
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'huge.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: 'x'.repeat(1_900_001) }],
+		}), undefined);
+	});
 });

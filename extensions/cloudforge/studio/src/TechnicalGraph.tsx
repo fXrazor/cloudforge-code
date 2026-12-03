@@ -199,6 +199,10 @@ export interface TechnicalGraphProps {
 	sourceRevision?: string;
 	/** True when Studio has unsaved canvas edits relative to the last saved host revision (presentation-only). */
 	draftModified?: boolean;
+	/** Active Stage 14 ephemeral snapshot key when projecting unsaved editor buffers (presentation-only). */
+	ephemeralSnapshotKey?: string;
+	/** Active live editor-buffer projection freshness state (presentation-only). */
+	liveBufferState?: 'live' | 'partial' | 'invalid-stale' | 'stale';
 }
 
 /** Refuse any action that could move or restructure the project. */
@@ -207,7 +211,7 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 	onEdit(action); return true;
 }
 
-export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified }: TechnicalGraphProps) {
+export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
 	const [zoom, setZoom] = useState(1);
 	const [query, setQuery] = useState('');
@@ -512,7 +516,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		{(selectedEdge || selectedNode) && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
 			focused={!!selectedNode && presentation.focus?.id === selectedNode.id} onFocus={id => onPresentation({ type: 'set', patch: { focus: presentation.focus?.id === id ? undefined : { id, depth: 2 } } })}
 			onOpenSource={onOpenSource} hasSource={hasSource}
-			sourceRevision={sourceRevision} draftModified={draftModified} includeMembership={presentation.showMembership}
+			sourceRevision={sourceRevision} draftModified={draftModified} ephemeralSnapshotKey={ephemeralSnapshotKey} liveBufferState={liveBufferState} includeMembership={presentation.showMembership}
 			moduleInspections={moduleInspections} onInspectModule={onInspectModule}
 			pathTargetId={pathTargetId} onPathTarget={setPathTargetId} tracedPath={tracedPath}
 			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onSelectEdge={setSelectedEdgeId} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); onSelect(''); }} />}
@@ -521,12 +525,12 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	</main>;
 });
 
-function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, hasSource, sourceRevision, draftModified, includeMembership, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onSelectEdge, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; hasSource: Readonly<Record<string, boolean>>; sourceRevision?: string; draftModified?: boolean; includeMembership: boolean; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onSelectEdge: (edgeId: string) => void; onClose: () => void }) {
+function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, hasSource, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState, includeMembership, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onSelectEdge, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; hasSource: Readonly<Record<string, boolean>>; sourceRevision?: string; draftModified?: boolean; ephemeralSnapshotKey?: string; liveBufferState?: 'live' | 'partial' | 'invalid-stale' | 'stale'; includeMembership: boolean; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onSelectEdge: (edgeId: string) => void; onClose: () => void }) {
 	const [modulePath, setModulePath] = useState<readonly string[]>(() => node?.module ? [node.name] : []);
 	useEffect(() => { setModulePath(node?.module ? [node.name] : []); }, [node?.id, node?.name, node?.module]);
 	const label = (id: string) => snapshot.nodes.find(item => item.id === id)?.label ?? id;
 	if (edge) {
-		const summary = summarizeEdgeProvenance(edge, { sourceRevision, draftModified });
+		const summary = summarizeEdgeProvenance(edge, { sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState });
 		const canOpenConsumerSource = !!onOpenSource && !!hasSource[edge.target];
 		return <aside className="tg-why" aria-label="Why this relationship exists">
 			<header>

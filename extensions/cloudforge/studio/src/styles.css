@@ -720,6 +720,9 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 @media (prefers-reduced-motion: reduce) { .architecture-name .spin { animation:none; } }
 .shell-count, .shell-preview { padding:2px 6px; font-size:10px; white-space:nowrap; border:1px solid var(--border); border-radius:10px; color:var(--muted); }
 .shell-preview { color:var(--accent); }
+.shell-preview.is-live { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.shell-preview.is-stale { border-color: #d97706; color: #b45309; background: color-mix(in srgb, #d97706 12%, transparent); }
+.theme-dark .shell-preview.is-stale { color: #fbbf24; }
 .shell-actions { margin-left:auto; display:flex; align-items:center; gap:5px; }
 .shell-actions button { border:1px solid transparent; padding:6px; background:transparent; display:flex; align-items:center; justify-content:center; }
 .shell-actions svg { width:16px; height:16px; }
@@ -1250,6 +1253,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 
 /* Contextual same-field source conflict banner and review dialog (zero chrome when empty). */
 .source-conflict-banner { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 8px; background: var(--surface); color: var(--text); border: 1px solid #d97706; box-shadow: 0 6px 20px rgb(0 0 0 / .22); font-size: 12px; font-weight: 500; }
+.live-projection-banner { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 44; display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 8px; background: var(--surface); color: var(--text); border: 1px solid #d97706; box-shadow: 0 6px 20px rgb(0 0 0 / .22); font-size: 12px; font-weight: 500; max-width: min(680px, calc(100vw - 32px)); }
+.live-projection-banner.is-error { border-color: var(--danger, #d14343); }
+.live-projection-banner.has-conflicts { bottom: 86px; }
 .source-conflict-dialog { width: min(680px, calc(100vw - 32px)); max-height: min(82vh, 720px); }
 .source-conflict-body { overflow-y: auto; padding: 12px 18px; max-height: 52vh; }
 .source-conflict-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
