@@ -6,6 +6,12 @@
 - **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 345/345 (on merged main).
 - **Next:** A3 (AWS 12→20 + EBS volume/snapshot chain) and A4 (GCP 7→17 + disk/snapshot/image chain), same 9-field metadata + refTypes pattern.
 
+## A2 progress (Claude, 1 December 2026) — pushed to `fXrazor/docs-handoff-investigation-findings`
+
+- **A3 AWS catalog at 20 + EBS chain fixed (metadata on new resources).** Added `aws_ebs_volume` (→ `snapshot_id`→`aws_ebs_snapshot`, `kms_key_id`→`aws_kms_key`), `aws_ebs_snapshot` (→ `volume_id`→`aws_ebs_volume`), `aws_ami` (→ `from_instance_id`→`aws_instance`), `aws_volume_attachment` (→ instance+volume), `aws_lb`, `aws_lb_target_group`, `aws_cloudwatch_log_group`, `aws_sqs_queue`. SKU-like fields (`instance_type`, volume `type`) kept as plain **string + default/placeholder** (no hardcoded `options`) so a live SKU selection list can replace them later. Shared `tags` carries metadata.
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 367/367.
+- **Remaining A3:** metadata sweep on the original 12 AWS attributes. Then A4 (GCP 7→17 + disk/snapshot/image chain), same pattern; keep SKU fields as strings.
+
 ## Status: A1 Complete → A2-A4 Ready for Next Agent
 
 **Branch:** `fXrazor/basketstar` (or new worktree)
