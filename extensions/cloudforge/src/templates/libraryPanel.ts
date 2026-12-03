@@ -118,7 +118,7 @@ export class TemplateLibraryPanel implements Disposable {
 			retainContextWhenHidden: false,
 			localResourceRoots: roots,
 		});
-		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'templates', 'templates-mark.svg');
+		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'templates', 'templates-mark-purple.svg');
 		this.panel = panel;
 		this.ready = false;
 		this.pendingFocus = focus;

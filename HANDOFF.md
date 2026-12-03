@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Templates mark: fill the slot + purple tab version — Claude, 2 December 2026
+
+Dale wanted the Templates "T"/lightning mark to fill 100% of its space and a purple version in the template tab. Branch **claude/merge-editable-forms-final**. Desktop only.
+
+- **Activity-bar Templates mark:** tightened `resources/templates/templates-mark.svg` viewBox to the glyph bounds (`182 263 907 726`) so it fills the 24px slot (was padded in a 1254² box).
+- **Template tab icon:** new `resources/templates/templates-mark-purple.svg` (purple `#8B5CF6`, same tight viewBox); `libraryPanel.ts` `panel.iconPath` now uses it (editor tabs don't tint `currentColor`, so a fixed purple is used).
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0. Applied to the `Z:\CFStage` stage build (backup kept). Reload (Ctrl+R) to view.
+
 ## Studio: more field-label acronyms (CDN/WAF/DDoS/mTLS/…) — Claude, 2 December 2026
 
 Continuing with small Studio slices. Branch **claude/merge-editable-forms-final**. Studio only.
