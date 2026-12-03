@@ -324,13 +324,25 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		const project = host.projectName();
 		if (project) {
 			const architectures = projectArchitectures();
-			nodes.push(group('status.project', project, () => architectures.map(row => leaf(`status.project.${row.architectureId}`, row.name, {
-				icon: row.active ? 'record' : row.diagnostics?.errors ? 'error' : row.diagnostics?.warnings ? 'warning' : 'type-hierarchy',
-				description: row.active ? l10n.t('Active') : row.diagnostics
-					? l10n.t('Last read · {0} errors · {1} warnings', row.diagnostics.errors, row.diagnostics.warnings)
-					: l10n.t('Diagnostics pending'),
-				command: { command: 'cloudforge.openArchitectureCanvas', title: l10n.t('Open Architecture Canvas'), arguments: [row.architectureId] },
-			})), { description: l10n.t('{0} architectures', architectures.length), icon: 'folder-library' }));
+			nodes.push(group('status.project', project, () => architectures.map(row => {
+				const errors = row.diagnostics?.errors ?? 0;
+				const warnings = row.diagnostics?.warnings ?? 0;
+				const icon = errors > 0 ? 'circle-filled' : warnings > 0 ? 'warning' : row.active ? 'record' : 'type-hierarchy';
+				const color = errors > 0 ? 'problemsErrorIcon.foreground' : warnings > 0 ? 'problemsWarningIcon.foreground' : row.active ? 'charts.purple' : undefined;
+				const description = row.active
+					? (errors > 0 || warnings > 0
+						? l10n.t('Active · {0} errors · {1} warnings', errors, warnings)
+						: l10n.t('Active'))
+					: row.diagnostics
+						? l10n.t('Last read · {0} errors · {1} warnings', errors, warnings)
+						: l10n.t('Diagnostics pending');
+				return leaf(`status.project.${row.architectureId}`, row.name, {
+					icon,
+					color,
+					description,
+					command: { command: 'cloudforge.openArchitectureCanvas', title: l10n.t('Open Architecture Canvas'), arguments: [row.architectureId] },
+				});
+			}), { description: l10n.t('{0} architectures', architectures.length), icon: 'folder-library' }));
 		}
 		if (!graph) {
 			nodes.push(leaf('status.none', l10n.t('No architecture open'), { icon: 'circle-slash', command: { command: 'cloudforge.openWorkspace', title: l10n.t('Open Workspace') } }));

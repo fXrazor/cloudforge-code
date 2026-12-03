@@ -85,7 +85,10 @@ test('project overview distinguishes active, previously read, and unread archite
 	}, 'nonce', 'vscode-resource:');
 	assert.match(html, /Project architectures/);
 	assert.match(html, /Hub<\/strong> <span class="muted">Active<\/span>/);
+	assert.match(html, /class="arch-dot is-warning"[^>]*><\/span><strong>Hub/);
+	assert.match(html, /class="arch-dot is-error"[^>]*><\/span><strong>Test/);
 	assert.match(html, /Test<\/strong><div class="muted">Last read · 2 errors · 3 warnings/);
+	assert.match(html, /class="arch-dot is-pending"[^>]*><\/span><strong>Prod &amp; DR/);
 	assert.match(html, /Prod &amp; DR<\/strong><div class="muted">Graph diagnostics available after opening/);
 	assert.match(html, /data-architecture="arch-prod" aria-label="Open Prod &amp; DR"/);
 	assert.deepEqual(parseStatusPageMessage({ type: 'openArchitecture', architectureId: 'arch-prod' }), { type: 'openArchitecture', architectureId: 'arch-prod' });

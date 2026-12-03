@@ -1,5 +1,22 @@
 # CloudForge Code OSS handoff
 
+## Terraform/OpenTofu Workspace M6 T17: Source-Backed Next-Step Guidance, Project Error Dots & Errors/Warnings Separation — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t17-next-step-guidance`, base `origin/main` (`96db37b22b04`). Desktop Studio + Extension Project/Status views only; zero Rust backend or canonical protocol changes.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-source-backed-guidance.md](spec/SPEC-source-backed-guidance.md), implementation plan [source-backed-guidance-plan.md](tasks/source-backed-guidance-plan.md), and completed checklist [source-backed-guidance-todo.md](tasks/source-backed-guidance-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Source-backed next-step guidance (`studio/src/nextStepGuidance.ts`, `nextStepGuidance.test.ts`, `NextStepGuidanceCard.tsx`, `IssuesPanel.tsx`, `ResourceWorkspace.tsx`, `App.tsx`, `editor-refinement.css`, `studio/package.json`):** Added pure deterministic `evaluateArchitectureGuidance` and `evaluateResourceGuidance` engines with strict evidence provenance (`source-fact`, `schema-fact`, `local-check`, `engine-result`, `unavailable`), freshness (`current`, `provisional-buffer`, `stale`, `unavailable`), explicit *"what this does not establish"* boundaries, zero secret leakage, zero network/AI calls, and navigation-only actions. Surfaced contextually at the top of `IssuesPanel` and inside `ResourceWorkspace`'s **Checks** tab.
+  - **Clear Errors vs. Warnings separation (`VisualTopbar.tsx`, `IssuesPanel.tsx`, `ResourceWorkspace.tsx`, `App.tsx`, `editor-refinement.css`):** Replaced the lumped `Issues (N)` Inspector tab count with distinct red error and amber warning badges; added accessible **All / Errors / Warnings** segmented filter tabs inside `IssuesPanel`; wired clicking the topbar **`N errors`** vs. **`N warnings`** pills directly to the matching severity filter; and split `ResourceWorkspace` header counts into separate error and warning counts.
+  - **Visual error-dot markers in Project panels & Project Status (`src/project/model.ts`, `controller.ts`, `projectsView.ts`, `extension.ts`, `src/sidePanel/sidePanel.ts`, `src/sidePanel/model.ts`, `test/architectureStatus.test.ts`, `test/sidePanel.test.ts`):** Added pure `describeArchitectureMarker` and tracked per-architecture graph + CLI validate error/warning counts in `extension.ts`. Both `CloudForge Project` trees (`cloudforge.projects` / `cloudforge.panel.projects`), the `Project Status` sidebar tree, and the `Project Status` webview now display a red error dot (`circle-filled` with `problemsErrorIcon.foreground` / `.arch-dot.is-error`) next to any architecture with errors (even when active), distinctly separated from amber warning indicators.
+- **Checks run here (fresh after final edits):**
+  - Full Studio unit test suite (45 files): **364/364 passed, 0 failed** (including **7/7** new TDD tests in `src/nextStepGuidance.test.ts`).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 42 files): **264/264 passed, 0 failed** (including **3/3** new TDD tests in `test/architectureStatus.test.ts` and updated `test/sidePanel.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through (verifying red error dots on project architectures in `CloudForge Project` and `Project Status`, clicking topbar Errors/Warnings pills into filtered `IssuesPanel`, and inspecting `NextStepGuidanceCard` in `IssuesPanel` and `ResourceWorkspace`).
+- **Next:** Merge `fXrazor/m6-t17-next-step-guidance` into `origin/main`, then begin **M6 `T19`–`T21`** (Backend `T19` secret-safe variable provenance metadata + Studio `T20`/`T21` runtime-specific variable provenance & metadata-only source-declared outputs).
+
 ## Terraform/OpenTofu Workspace M4 T12 + M6 T22: Guarded Change Review with Source Provenance & Preserved Unsupported HCL — 3 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m4-t12-m6-change-review`, base `origin/main` (`220cf9578b02`). Desktop Studio only; zero Rust backend or canonical protocol changes.

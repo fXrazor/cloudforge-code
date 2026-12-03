@@ -579,3 +579,77 @@ export function describeImportCopies(reports: readonly ImportCopyReport[]): { re
 		? { info, warning: `Module sources in ${outside.slice(0, 3).join(', ')}${outside.length > 3 ? ` and ${outside.length - 3} more` : ''} point outside the copied folder, so those modules are missing. Copy them into the architecture or use a registry or Git source.` }
 		: { info };
 }
+
+export interface ArchitectureDiagnosticCounts {
+	readonly errors: number;
+	readonly warnings: number;
+}
+
+export interface ArchitectureMarker {
+	readonly icon: 'circle-filled' | 'warning' | 'type-hierarchy';
+	readonly color?: 'problemsErrorIcon.foreground' | 'problemsWarningIcon.foreground' | 'charts.purple';
+	readonly description?: string;
+	readonly tooltip: string;
+}
+
+/**
+ * Pure presentation descriptor for an architecture row in Project panels.
+ * Errors always surface a red dot (`circle-filled` + `problemsErrorIcon.foreground`) even when
+ * active, keeping errors visibly distinct from warnings.
+ */
+export function describeArchitectureMarker(
+	counts: ArchitectureDiagnosticCounts | undefined,
+	active: boolean,
+	readable: boolean,
+	displayName: string,
+): ArchitectureMarker {
+	if (!readable) {
+		return {
+			icon: 'type-hierarchy',
+			description: 'unavailable',
+			tooltip: `${displayName} (unavailable)`,
+		};
+	}
+
+	const errors = counts?.errors ?? 0;
+	const warnings = counts?.warnings ?? 0;
+	const countParts: string[] = [];
+	if (errors > 0) {
+		countParts.push(`${errors} ${errors === 1 ? 'error' : 'errors'}`);
+	}
+	if (warnings > 0) {
+		countParts.push(`${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`);
+	}
+
+	const descParts: string[] = [];
+	if (active) {
+		descParts.push('active');
+	}
+	descParts.push(...countParts);
+	const description = descParts.length > 0 ? descParts.join(' · ') : undefined;
+
+	if (errors > 0) {
+		return {
+			icon: 'circle-filled',
+			color: 'problemsErrorIcon.foreground',
+			description,
+			tooltip: `${displayName}${active ? ' (active)' : ''} · ${countParts.join(' · ')}`,
+		};
+	}
+
+	if (warnings > 0) {
+		return {
+			icon: 'warning',
+			color: 'problemsWarningIcon.foreground',
+			description,
+			tooltip: `${displayName}${active ? ' (active)' : ''} · ${countParts.join(' · ')}`,
+		};
+	}
+
+	return {
+		icon: 'type-hierarchy',
+		...(active ? { color: 'charts.purple' as const } : {}),
+		description,
+		tooltip: active ? `${displayName} (active architecture)` : displayName,
+	};
+}
