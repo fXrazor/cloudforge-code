@@ -58,6 +58,7 @@ import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
 import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
+import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
@@ -136,6 +137,9 @@ export function Studio() {
 	const [sourceValues, setSourceValues] = useState<readonly FileResourceValues[] | undefined>(undefined);
 	const [hasSourceById, setHasSourceById] = useState<Readonly<Record<string, boolean>>>({});
 	const [hostNotice, setHostNotice] = useState<HostNotice | null>(null);
+	const [liveProjection, setLiveProjection] = useState<LiveProjectionState>(() => initialLiveProjectionState());
+	const liveProjectionRef = useRef<LiveProjectionState>(liveProjection);
+	liveProjectionRef.current = liveProjection;
 	const [pendingConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
 	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
 	pendingConflictsRef.current = pendingConflicts;
@@ -329,6 +333,9 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
+					const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
+					liveProjectionRef.current = resetLive;
+					setLiveProjection(resetLive);
 					setEnginePlanReport(null);
 					setEngineInitReport(null);
 					setHasSourceById(projected.hasSourceById);
@@ -446,6 +453,9 @@ export function Studio() {
 						setHostSnapshot(null);
 						setHostBaseline(null);
 						setHostNotice(null);
+						const emptyLive = initialLiveProjectionState();
+						liveProjectionRef.current = emptyLive;
+						setLiveProjection(emptyLive);
 						pendingConflictsRef.current = [];
 						setPendingConflicts([]);
 						setConflictDialogOpen(false);
@@ -495,6 +505,96 @@ export function Studio() {
 				case 'resourceDraftRendered':
 					setSchemaPreviews(prev => ({ ...prev, [incoming.resourceId]: parseSchemaPreview(incoming.preview) ?? null }));
 					break;
+				case 'liveProjection': {
+					const projection = incoming.projection;
+					if (!hostGraphRef.current || projection.architectureId !== hostGraphRef.current.architectureId) {
+						break;
+					}
+					if (projection.status !== 'saved' && projection.generation < liveProjectionRef.current.generation) {
+						break;
+					}
+					const nextLive = reduceLiveProjectionState(liveProjectionRef.current, { type: 'incoming', payload: projection });
+					liveProjectionRef.current = nextLive;
+					setLiveProjection(nextLive);
+					if (projection.status === 'invalid' || projection.status === 'stale' || projection.status === 'unavailable' || projection.status === 'saved' || !projection.graph) {
+						break;
+					}
+					const liveGraph = projection.graph;
+					const saved = savedFilesRef.current;
+					savedFilesRef.current = null;
+					const priorBaseline = hostBaselineRef.current
+						? (saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current)
+						: null;
+					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, saved?.state, hostBaselineRef.current]);
+					const rekey = createRekeyer(idMap);
+					const previousBaseline = rekey(priorBaseline);
+					const projected = projectGraphSnapshotToArchitecture(liveGraph, {
+						previousArchitecture: refreshPrevious(previousBaseline, rekey(architectureRef.current)),
+					});
+					const parsedValues = parseResourceValues(projection.resourceValues);
+					let nextBaseline = projected.architecture;
+					if (parsedValues && parsedValues.sourceRevision === liveGraph.sourceRevision) {
+						const last = lastFileValuesRef.current;
+						nextBaseline = hydrateResourceValues(
+							projected.architecture,
+							liveGraph,
+							parsedValues.resources,
+							parsedValues.variables,
+							last?.architectureId === liveGraph.architectureId && !last.values.truncated && !parsedValues.truncated ? last.values : undefined,
+							parsedValues.outputs,
+						);
+						lastFileValuesRef.current = { architectureId: liveGraph.architectureId, values: parsedValues };
+						setScaffoldInventory(parseScaffoldInventory((projection.resourceValues as { scaffold?: unknown } | null)?.scaffold));
+						sourceValuesRef.current = parsedValues;
+						setSourceValues(parsedValues.resources);
+					}
+					if (priorBaseline) {
+						const nextConflicts = reconcilePendingConflicts(
+							pendingConflictsRef.current,
+							architectureRef.current,
+							priorBaseline,
+							nextBaseline,
+							liveGraph.sourceRevision,
+						);
+						pendingConflictsRef.current = nextConflicts;
+						setPendingConflicts(nextConflicts);
+						if (!nextConflicts.length) {
+							setConflictDialogOpen(false);
+						}
+					}
+					dispatch({
+						type: 'rebase',
+						architecture: nextBaseline,
+						...(priorBaseline ? { base: priorBaseline } : {}),
+						...(idMap.size ? { rekey: idMap } : {}),
+						preserveConflicts: true,
+					});
+					setHostSnapshot(liveGraph);
+					hostGraphRef.current = liveGraph;
+					setHasSourceById(projected.hasSourceById);
+					setHostBaseline(nextBaseline);
+					hostBaselineRef.current = nextBaseline;
+					if (idMap.size > 0 || Object.keys(projected.idRemap).length > 0) {
+						const id = (value: string) => idMap.get(value) ?? value;
+						const graphIdMap = new Map([...idMap]);
+						presentGraph({ type: 'rekey', map: graphIdMap });
+						const validIds = new Set([
+							...nextBaseline.resources.map(r => r.id),
+							...nextBaseline.items.map(i => i.id),
+						]);
+						setSelectedIds(prev => [...new Set(prev.map(item => projected.idRemap[item] ?? id(item)))].filter(item => validIds.has(item)));
+						setWorkspaceResourceId(prev => {
+							if (!prev) { return prev; }
+							const nextId = projected.idRemap[prev] ?? id(prev);
+							if (!nextBaseline.resources.some(r => r.id === nextId)) {
+								setWorkspaceOpen(false);
+								return '';
+							}
+							return nextId;
+						});
+					}
+					break;
+				}
 				case 'liveSchema':
 					if (incoming.schema) {
 						registerLiveFormSchema(incoming.schema);
@@ -962,6 +1062,13 @@ export function Studio() {
 	const organiseFileBlocks = useMemo(() => hostSnapshot ? organiseBlocks(architecture, hostSnapshot.nodes) : [], [architecture, hostSnapshot]);
 	const organiseAdvice = useMemo(() => splitAdvice(organiseFileBlocks), [organiseFileBlocks]);
 	const canvasDirty = hostBaseline ? history.present !== hostBaseline : false;
+	const liveBanner = hostBridge.isHosted ? formatLiveProjectionBanner(liveProjection) : undefined;
+	const liveBufferState = liveProjection.status === 'live'
+		|| liveProjection.status === 'partial'
+		|| liveProjection.status === 'invalid-stale'
+		|| liveProjection.status === 'stale'
+		? liveProjection.status
+		: undefined;
 	const adviceKey = hostSnapshot ? hostSnapshot.architectureId + ':' + (organiseAdvice?.fileName ?? '') : '';
 	// Dismissed advice returns once the file has grown by another ten blocks.
 	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && (adviceDismissed[adviceKey] === undefined || organiseAdvice.count >= adviceDismissed[adviceKey] + 10);
@@ -1360,6 +1467,7 @@ export function Studio() {
 					sourceRevision: hostSnapshot?.sourceRevision,
 					status: hostSnapshot?.status,
 					notice: hostNotice,
+					liveProjection,
 					isDirty: hostBaseline ? history.present !== hostBaseline : history.past.length > 0,
 					missingProjectFiles: projectFileAdditions.length,
 					onOrganiseFiles: organiseFileBlocks.length > 1 ? openOrganise : undefined,
@@ -1394,7 +1502,7 @@ export function Studio() {
 						)}
 						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
 							selectedId={selectedId} onSelect={setSelectedId} onOpenDetails={openDetails} onEdit={graphEdit}
-							sourceRevision={hostSnapshot?.sourceRevision} draftModified={canvasDirty}
+							sourceRevision={hostSnapshot?.sourceRevision} draftModified={canvasDirty} ephemeralSnapshotKey={liveProjection.ephemeralSnapshotKey} liveBufferState={liveBufferState}
 							onInit={instance => setFlow(instance as never)} viewports={viewport}
 							onExportImage={(svg, format) => { if (hostBridge.isHosted) { exportHostArtifact(format, svg, '-graph'); } else { void downloadSvg(svg, format, sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '') + '-graph').catch(() => setMessage('Graph export failed')); } }}
 							diagnostics={findings} hasSource={hasSourceById} onOpenSource={hostBridge.isHosted ? id => hostBridge.post({ type: 'openSource', nodeId: id }) : undefined}
@@ -1460,6 +1568,12 @@ export function Studio() {
      </div>
 				</aside>
 			</div>
+			{liveBanner && (
+				<div className={'live-projection-banner' + (liveBanner.tone === 'error' ? ' is-error' : '') + (pendingConflicts.length > 0 ? ' has-conflicts' : '')} role={liveBanner.tone === 'error' ? 'alert' : 'status'}>
+					<span>{liveBanner.text}</span>
+					<button type="button" className="quiet-button" onClick={() => hostBridge.post({ type: 'refresh' })}>Refresh</button>
+				</div>
+			)}
 			{pendingConflicts.length > 0 && (
 				<div className="source-conflict-banner" role="alert">
 					<span>{pendingConflicts.length === 1 ? '1 source conflict to review' : `${pendingConflicts.length} source conflicts to review`}</span>

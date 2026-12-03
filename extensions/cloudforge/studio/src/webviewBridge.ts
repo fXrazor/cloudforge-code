@@ -49,6 +49,45 @@ export interface HostGraphSnapshot {
 	readonly diagnostics: readonly HostDiagnosticSummary[];
 }
 
+export interface HostLiveBufferFileState {
+	readonly relativePath: string;
+	readonly kind: 'hcl' | 'tfvars' | 'lockfile';
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly dirty: boolean;
+	readonly parseStatus: 'valid' | 'invalid' | 'metadataOnly' | 'childModuleOnly';
+	readonly projectedInRootGraph: boolean;
+	readonly redacted: boolean;
+}
+
+export interface HostLiveBufferDiagnostic {
+	readonly code: string;
+	readonly severity: string;
+	readonly message: string;
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly file?: string;
+	readonly line?: number;
+}
+
+export interface HostLiveProjectionPayload {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly diskSourceRevision: string;
+	readonly ephemeralSnapshotKey?: string;
+	readonly generation: number;
+	readonly status: 'saved' | 'live' | 'partial' | 'invalid' | 'stale' | 'unavailable';
+	readonly incomplete: boolean;
+	readonly hasDirtyBuffers: boolean;
+	readonly dirtyFiles: readonly string[];
+	readonly omittedFiles: readonly { readonly relativePath: string; readonly reason: string }[];
+	readonly fileStates: readonly HostLiveBufferFileState[];
+	readonly diagnostics: readonly HostLiveBufferDiagnostic[];
+	readonly graph?: HostGraphSnapshot;
+	readonly resourceValues?: unknown;
+	readonly reason?: string;
+}
+
 export interface HostPoint {
 	readonly x: number;
 	readonly y: number;
@@ -422,6 +461,7 @@ export type HostInboundMessage =
 	| { readonly type: 'catalogueSnapshots'; readonly snapshots: readonly HostCatalogueSnapshot[] }
 	| { readonly type: 'liveSchema'; readonly typeName: string; readonly schema: HostFormSchema | null }
 	| { readonly type: 'resourceValues'; readonly sourceRevision: string; readonly values: unknown }
+	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }

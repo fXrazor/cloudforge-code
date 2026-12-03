@@ -24,6 +24,7 @@ import {
 	type CanvasExportAuditReport,
 	type CanvasGraphSnapshot,
 	type CanvasHostAction,
+	type CanvasLiveProjectionPayload,
 	type CanvasModuleInspection,
 	type CanvasNotice,
 	type CanvasOfflineMirrorReadiness,
@@ -161,6 +162,8 @@ export interface CanvasPanelHost {
 	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	onToggleFocusMode?(active?: boolean): Promise<boolean>;
 	isFocusModeActive?(): boolean;
+	/** Called when the Studio webview finishes initializing for the active graph. */
+	onCanvasReady?(graph: CanvasGraphSnapshot): void;
 }
 
 type ArchitectureScope = Pick<CanvasGraphSnapshot, 'workspaceId' | 'architectureId'>;
@@ -327,6 +330,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 			return;
 		}
 		this.post({ type: 'selectNode', nodeId });
+	}
+
+	/** Sends a Stage 14 live editor-buffer projection (or fail-closed invalid diagnostic state) to the open canvas. */
+	postLiveProjection(projection: CanvasLiveProjectionPayload): void {
+		if (!this.panel || !this.ready || !this.graph) {
+			return;
+		}
+		if (this.graph.workspaceId !== projection.workspaceId || this.graph.architectureId !== projection.architectureId) {
+			return;
+		}
+		this.post({ type: 'liveProjection', projection });
 	}
 
 	/** Opens or reveals the Architecture Canvas and selects a specific resource node. */
@@ -588,6 +602,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'ready':
 				this.ready = true;
 				this.postCurrentState();
+				if (this.graph) {
+					this.host.onCanvasReady?.(this.graph);
+				}
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
@@ -1290,6 +1307,18 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	updateIfOpen(graph: CanvasGraphSnapshot): void {
 		this.tabs.get(this.key(graph))?.panel.updateIfOpen(graph);
+	}
+
+	get isOpen(): boolean {
+		return this.tabs.size > 0 || this.start.isOpen;
+	}
+
+	isOpenFor(scope: ArchitectureScope): boolean {
+		return this.tabs.get(this.key(scope))?.panel.isOpen === true;
+	}
+
+	postLiveProjection(projection: CanvasLiveProjectionPayload): void {
+		this.tabs.get(this.key(projection))?.panel.postLiveProjection(projection);
 	}
 
 	/** Keeps the existing draft tab when the guarded save path recovers its project grant. */
