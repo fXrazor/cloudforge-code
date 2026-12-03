@@ -1,12 +1,13 @@
 # CloudForge Code OSS handoff
 
-## Logos: cube activity mark + official registry marks — Claude, 2 December 2026
+## Logos: F activity mark, cube Providers mark, official registry marks — Claude, 2 December 2026
 
 Dale supplied a cube glyph and wanted official provider logos in the downloaded registry. Branch **claude/merge-all-into-main**. Desktop only.
 
-- **Activity bar mark:** `resources/cloudforge-activity.svg` now uses the supplied cube glyph (`fill="currentColor"`, so VS Code tints it for light/dark).
-- **Downloaded registry logos:** added `resources/providers/terraform.svg` and `opentofu.svg` (from theSVG); `ProvidersViewProvider` now takes `context` and sets `providerMark(address)` (Terraform vs OpenTofu) on the installed/downloaded and browse rows, so packages aren't mixed up.
-- **Files:** `resources/cloudforge-activity.svg`, `resources/providers/{terraform,opentofu}.svg`, `src/providers/providersView.ts`, `src/extension.ts`.
+- **Activity bar mark:** `resources/cloudforge-activity.svg` keeps the **F** glyph (`fill="currentColor"`, theme-adaptive), viewBox tightened to its bounds so it fills the 24px slot.
+- **Providers activity mark:** `resources/providers/providers-mark.svg` uses the supplied **cube** glyph (`currentColor`).
+- **Downloaded registry logos:** added `resources/providers/terraform.svg` and `opentofu.svg` (from theSVG); `ProvidersViewProvider` takes `context` and sets `providerMark(address)` (Terraform vs OpenTofu) on the installed/downloaded and browse rows, so packages aren't mixed up.
+- **Files:** `resources/cloudforge-activity.svg`, `resources/providers/{providers-mark,terraform,opentofu}.svg`, `src/providers/providersView.ts`, `src/extension.ts`.
 - **Checks:** extension `tsc` clean, `node --test` 272/272. Applied to the `Z:\CFStage` stage build (extension). macOS `code.icns` untouched.
 
 ## Templates mark: fill the slot + purple tab version — Claude, 2 December 2026
