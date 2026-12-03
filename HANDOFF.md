@@ -2,7 +2,7 @@
 
 ## Terraform/OpenTofu Workspace M6 T19–T21: Secret-Safe Variable Provenance & Metadata-Only Source-Declared Outputs — 3 December 2026
 
-- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t19-t21-variables-outputs`, base `origin/main` (`fe3fcf8aa69e`). Paired Backend `T19` merged in `CloudForge-Backend` PR #19 (`589109a`, commit `6c63612`; additive `nullable?`, `ephemeral?`, ephemeral default redaction, and filename-only `variableFiles[]` on `readResourceValues` & Stage 14 `projectEphemeralSnapshot`). Zero Rust edits in this Desktop branch.
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t19-t21-variables-outputs`, integrated with `origin/main` (`339d9929b7d5`). Paired Backend `T19` merged in `CloudForge-Backend` PR #19 (`589109a`, commit `6c63612`; additive `nullable?`, `ephemeral?`, ephemeral default redaction, and filename-only `variableFiles[]` on `readResourceValues` & Stage 14 `projectEphemeralSnapshot`). Zero Rust edits in this Desktop branch.
 - **Spec-driven artifacts:** Approved V1 specification [SPEC-variables-outputs-provenance.md](spec/SPEC-variables-outputs-provenance.md), implementation plan [variables-outputs-provenance-plan.md](tasks/variables-outputs-provenance-plan.md), and checklist [variables-outputs-provenance-todo.md](tasks/variables-outputs-provenance-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md) (closes Milestone M6).
 - **What changed:**
   - **Adapter & pure provenance model (`studio/src/resourceValues.ts`, `variableProvenance.ts`, `variableProvenance.test.ts`, `studio/package.json`):** Extended `parseResourceValues` backwards-compatibly to parse `nullable`, `ephemeral`, and filename-only `variableFiles[]`. Added `runtimeVariablePrecedence` (keeps Terraform and OpenTofu documented precedence strictly separate; never guesses an unknown runtime), `buildVariableProvenance` (declaration file vs. Studio draft origin, `required`/`defaulted`/`redacted-default`, observed disk `.tfvars` filenames + unsaved `.tfvars` buffer candidates, conservative `effectiveStatus: 'unknown'`, and `sensitive` non-persistence warning), and `buildOutputsProvenance` (strictly separated `declared` HCL outputs with sensitive redaction, existing `planChanges` with staleness/non-applied/unverified-input boundary, and explicit `runtimeState: unavailable`).
@@ -15,6 +15,14 @@
   - `git diff --check`: clean.
 - **Not run:** Live Windows Code OSS Workbench click-through against a staged build packaging `CloudForge-Backend` `589109a` (verifying `VariablePanel` precedence disclosure with disk `.tfvars` filenames and `OutputsPanel` 3-section metadata separation).
 - **Next:** Merge `fXrazor/m6-t19-t21-variables-outputs` into `origin/main`, then draft the Phase 1 spec for the approved **opt-in free TFLint + Trivy architecture linting** slice before M7 integrated verification.
+
+## CF-SDK-001: Cloud SDK product handoff — 3 December 2026
+
+- **Start here:** [Cloud SDK status and public summary](docs/cloudforge/cloud-sdk/README.md); the detailed Code-side discovery snapshot is [here](docs/cloudforge/multicloud-sdk-discovery.md).
+- **Approval status:** Requirements drafts are accepted as a baseline. Gate A remains incomplete pending Graphify. Gates B–E are open. Gate F is approved as planning direction with blockers open. Gate G, application implementation, is not authorized. Provider research is not an implemented capability.
+- **Cross-workstream record:** [Backend public-safe entry](https://github.com/fXrazor/cloudforge-backend/blob/main/docs/cloudforge/cloud-sdk/public-entry.md); [canonical Backend dossier, for authorized readers](https://github.com/fXrazor/cloudforge-backend/blob/main/docs/cloudforge/cloud-sdk/README.md). The public summary links the current Code/Backend task crosswalk without reproducing private Backend evidence.
+- **Existing work:** Preserve the separate [Terraform/OpenTofu workspace](docs/cloudforge/terraform-workspace/README.md) and [agent/learning](docs/cloudforge/agent-learning/README.md) handoffs and their incomplete plans.
+- **Scope:** Documentation-only handoff. No application changes, dependency installation, cloud/IaC operation, or SDK/provider implementation is authorized by this entry.
 
 ## Terraform/OpenTofu Workspace M6 T17: Source-Backed Next-Step Guidance, Project Error Dots & Errors/Warnings Separation — 3 December 2026
 
