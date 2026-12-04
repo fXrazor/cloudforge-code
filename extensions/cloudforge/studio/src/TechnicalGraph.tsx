@@ -224,6 +224,8 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
 	const nodesById = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node])), [snapshot.nodes]);
 	const [zoom, setZoom] = useState(1);
+	const [miniMapOverride, setMiniMapOverride] = useState<boolean>();
+	const showMiniMap = miniMapOverride ?? (snapshot.nodes.length > 40 && snapshot.nodes.length <= 400);
 	const [query, setQuery] = useState('');
 	const [hoverNode, setHoverNode] = useState('');
 	const [hoverEdge, setHoverEdge] = useState('');
@@ -480,7 +482,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			minZoom={0.08} maxZoom={2.5} proOptions={{ hideAttribution: true }} onlyRenderVisibleElements={snapshot.nodes.length > 300}>
 			<LaneRuler lanes={[...(inputLayout.lane ? [inputLayout.lane] : []), ...layout.lanes.filter(lane => lane.kind === 'layer')]} />
 			<Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--grid-pattern)" bgColor="var(--canvas)" />
-			{snapshot.nodes.length > 40 && <MiniMap pannable zoomable nodeColor={node => node.type === 'lane' ? 'transparent' : 'var(--tg-mini)'} />}
+			{showMiniMap && <MiniMap pannable zoomable nodeColor={node => node.type === 'lane' ? 'transparent' : 'var(--tg-mini)'} />}
 		</ReactFlow>}
 		{presentation.layout === 'force' && <div className="tg-spread-float"><SpreadDial value={presentation.network.spread} onChange={spread => onPresentation({ type: 'set', patch: { network: { ...presentation.network, spread } } })} /></div>}
 		<div className="tg-toolbar tg-rail" role="toolbar" aria-label="Technical graph view options" aria-orientation="vertical">
@@ -509,6 +511,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 					<label>Detail<select aria-label="Card detail" value={presentation.density} onChange={event => onPresentation({ type: 'set', patch: { density: event.target.value as GraphPresentation['density'] } })}>
 				<option value="auto">Auto</option><option value="detailed">Detailed</option><option value="compact">Compact</option></select></label>
 					</>}
+					{!bundled && <button className="tg-text-button" aria-pressed={showMiniMap} onClick={() => setMiniMapOverride(!showMiniMap)}>Minimap</button>}
 					<button className="tg-text-button" aria-pressed={presentation.showMembership} title="Show resource group membership as lines (otherwise shown on each card)" onClick={() => onPresentation({ type: 'set', patch: { showMembership: !presentation.showMembership } })}>Membership</button>
 					<button className="tg-text-button" aria-pressed={presentation.showInputs} disabled={!snapshot.inputs.length} title={snapshot.inputs.length ? 'Show variables, locals and data sources as ghost cards above the graph' : 'No var., local. or data. references in this draft'} onClick={() => onPresentation({ type: 'set', patch: { showInputs: !presentation.showInputs } })}>Inputs{snapshot.inputs.length ? ' (' + snapshot.inputs.length + ')' : ''}</button>
 					{onExportImage && <div className="tg-export-row"><span>Save image</span><button className="tg-text-button" disabled={exporting} onClick={() => void exportImage('svg')}>SVG</button><button className="tg-text-button" disabled={exporting} onClick={() => void exportImage('png')}>PNG</button></div>}

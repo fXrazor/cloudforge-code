@@ -44,6 +44,12 @@ function ranges(resource:Resource) {
 
 /** Deterministic local feedback; this never represents a Terraform/provider validation run. */
 export function architectureDiagnostics(architecture:Architecture, liveSchemas?: LiveSchemaMap):Diagnostic[] {
+	const rangeCache = new Map<Resource, ReturnType<typeof ranges>>();
+	const resourceRanges = (resource: Resource) => {
+		let result = rangeCache.get(resource);
+		if (!result) { result = ranges(resource); rangeCache.set(resource, result); }
+		return result;
+	};
 	const out:Diagnostic[]=[]; const add=(resourceId:string,severity:Diagnostic['severity'],message:string,path?:string)=>out.push({id:[resourceId,path??'',severity,message].join(':'),resourceId,severity,message,path,source:'local'});
 	for(const finding of checkDraft(architecture)){add(finding.resourceId,'error',finding.message,'name');}
 	for(const resource of architecture.resources){
@@ -62,22 +68,22 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		if(resource.parentId&&!resourcePlacement(architecture,resource,resource.parentId).ok){add(resource.id,'error','The parent container is incompatible. Choose a compatible parent or move to the canvas.','parent');}
 		if(resourceAncestors(architecture,resource).some(parent=>parent.parentId===resource.id)){add(resource.id,'error','The container hierarchy contains a cycle.','parent');}
 		if(!getDef(typeName)&&!liveSchemas?.[typeName]&&resource.kind!=='module'){add(resource.id,'warning','Only primitive catalogue fields are checked; a complete nested schema is unavailable.');}
-		for(const item of ranges(resource)){
+		for(const item of resourceRanges(resource)){
 			if(resource.fieldBindings?.[bindingKey({kind:'setting',name:item.name})]||item.value.startsWith('var.')){continue;}
 			if(item.value.includes(':')){add(resource.id,'warning','IPv6 range checks are not available locally.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 			else if(item.value&&!item.range){add(resource.id,'error','Enter a valid IPv4 CIDR range.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 		}
 		if(resource.kind==='subnet'||['azurerm_subnet','aws_subnet','google_compute_subnetwork'].includes(resourceDefinition(resource).type)){
 			const parent=resourceAncestors(architecture,resource).find(item=>['azurerm_virtual_network','aws_vpc','google_compute_network'].includes(resourceDefinition(item).type));
-			const outer=parent?ranges(parent).flatMap(item=>item.range?[item.range]:[]):[];
-			for(const item of ranges(resource)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet address range must fit inside its parent network.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
+			const outer=parent?resourceRanges(parent).flatMap(item=>item.range?[item.range]:[]):[];
+			for(const item of resourceRanges(resource)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet address range must fit inside its parent network.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
 		}
 	}
 	for(const finding of securityRuleFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of policyDiagnostics(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of outputFindings(architecture,liveSchemas)){if(finding.resourceId){add(finding.resourceId,finding.severity,finding.message,'outputs');}}
 	const networks=architecture.resources.filter(resource=>['azurerm_virtual_network','aws_vpc'].includes(resourceDefinition(resource).type));
-	for(let index=0;index<networks.length;index++){for(const other of networks.slice(index+1)){const resource=networks[index];if(resource.provider!==other.provider){continue;}if(ranges(resource).some(a=>a.range&&ranges(other).some(b=>b.range&&a.range!.start<=b.range.end&&b.range.start<=a.range!.end))){const rangePath=(network:Resource)=>{const first=ranges(network)[0];return first?fieldTargetPath(network,{kind:'setting',name:first.name}).join('.'):'address_space';};const path=rangePath(resource);out.push({id:[resource.id,other.id,'overlap'].join(':'),resourceId:resource.id,severity:'warning',message:'Address ranges overlap with '+other.name+'. Review before connecting these networks.',path,source:'local',targets:[{resourceId:resource.id,path},{resourceId:other.id,path:rangePath(other)}]});}}}
+	for(let index=0;index<networks.length;index++){for(const other of networks.slice(index+1)){const resource=networks[index];if(resource.provider!==other.provider){continue;}if(resourceRanges(resource).some(a=>a.range&&resourceRanges(other).some(b=>b.range&&a.range!.start<=b.range.end&&b.range.start<=a.range!.end))){const rangePath=(network:Resource)=>{const first=resourceRanges(network)[0];return first?fieldTargetPath(network,{kind:'setting',name:first.name}).join('.'):'address_space';};const path=rangePath(resource);out.push({id:[resource.id,other.id,'overlap'].join(':'),resourceId:resource.id,severity:'warning',message:'Address ranges overlap with '+other.name+'. Review before connecting these networks.',path,source:'local',targets:[{resourceId:resource.id,path},{resourceId:other.id,path:rangePath(other)}]});}}}
 	return [...new Map(out.map(item=>[[item.resourceId,item.severity,item.path,item.message.replace(/^.*?: /,'')].join('|'),item])).values()];
 }
 

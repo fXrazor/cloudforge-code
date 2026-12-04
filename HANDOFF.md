@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Studio performance continuation
+
+- Desktop worktree `C:/cf-studio-perf` on `codex/studio-performance`, based on `46270373b17`. Carried forward Gemini's saved graph traversal patch, benchmarks and planning documents in `828f49e4497`.
+- Reused node and resource indexes in `TechnicalGraph.tsx` and `resourceHierarchy.ts`. Fixed Layers viewport fitting after the Network view remounts the graph. Large graphs hide the minimap by default above 400 resources, with a toggle in View options. Force collisions use node indexes in spatial buckets to avoid a second lookup on every tick. Network overlap checks reuse CIDR parsing within each diagnostics pass. Architecture Overview renders 50 resources at a time, with search across the full list.
+- Studio typecheck and all 375 Studio tests passed. All 272 extension tests passed with Backend fixtures at `109a290`. Built production previews and verified Network → Layers in Edge. The 900-node force benchmark used 30 paired runs and produced identical node positions and velocities after 12 ticks. Before/after timings were 215.0/208.6 ms p50 and 246.7/230.4 ms p95 on a Ryzen 9 3900X.
+- Two production Edge previews compared graph opening on the 2,016-card fixture. Thirty measurements per build after three warm-ups gave 3,446 → 3,091 ms p50 and 3,715 → 3,547 ms p95 for the node and hierarchy indexing patch. Each switch waited for cards and two animation frames. The runs were sequential on a shared host and do not include the later viewport, minimap, force, diagnostics or overview changes. The 1,890-resource diagnostics fixture returned identical findings after the cache change and measured 143.3 → 124.9 ms p50 and 156.6 → 146.6 ms p95 over 30 paired runs.
+- Backend worktree `C:/cf-perf-backend` on `codex/graph-performance-backend` carries the ignored Rust graph-read benchmark in `413d4f9`. The release run passed with a median 86.41 ms end-to-end and a maximum 96.72 ms across three samples on the 2,000-node fixture. The Desktop broker source keys services by window ID. Native renderer CPU, working set and contention still require measurements in a paired Windows build.
+- Continue with the remaining controlled interaction measurements in [the performance plan](tasks/desktop-resource-performance-todo.md), especially Canvas drag, resource detail open/edit/undo, and the small and low-diagnostic controls. Profile those paths before changing their behavior.
+
 ## Studio fixes and backlog integration — 4 December 2026
 
 - Integrated from `codex/studio-batch-integration` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, on desktop main base `0d37183719e`. The integrated fixes are `7a813da3556` (Technical Graph icon recovery), `51bc09be98c` (saved template containment repair), and `821a4a7ef72` (explicit Terraform review in Auto mode). The desktop Studio owns these changes.

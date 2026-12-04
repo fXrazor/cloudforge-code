@@ -194,12 +194,32 @@ function approximateBodies(nodes: ForceNode[], options: ForceOptions, alpha: num
 			for (const kid of quad.kids ?? []) { if (kid) { stack.push(kid); } }
 		}
 	}
-	const cell = 2 * Math.max(...nodes.map(node => node.r)) + forceSettings.labelPad * options.spread; const grid = new Map<string, ForceNode[]>();
-	for (const node of nodes) { const key = Math.floor(node.x / cell) + ',' + Math.floor(node.y / cell); (grid.get(key) ?? grid.set(key, []).get(key)!).push(node); }
-	const order = new Map(nodes.map((node, i) => [node, i]));
-	for (const a of nodes) {
+	let maxRadius = 0;
+	for (const node of nodes) { maxRadius = Math.max(maxRadius, node.r); }
+	const cell = 2 * maxRadius + forceSettings.labelPad * options.spread;
+	const grid = new Map<string, number[]>();
+	for (let i = 0; i < nodes.length; i++) {
+		const node = nodes[i];
+		const key = Math.floor(node.x / cell) + ',' + Math.floor(node.y / cell);
+		const bucket = grid.get(key);
+		if (bucket) { bucket.push(i); } else { grid.set(key, [i]); }
+	}
+	for (let i = 0; i < nodes.length; i++) {
+		const a = nodes[i];
 		const gx = Math.floor(a.x / cell); const gy = Math.floor(a.y / cell);
-		for (let ox = -1; ox <= 1; ox++) { for (let oy = -1; oy <= 1; oy++) { for (const b of grid.get((gx + ox) + ',' + (gy + oy)) ?? []) { if (order.get(b)! <= order.get(a)!) { continue; } let dx = b.x - a.x; let dy = b.y - a.y; let d2 = dx * dx + dy * dy; if (d2 === 0) { dx = 1e-3; dy = 1e-3; d2 = 2e-6; } collide(a, b, dx, dy, d2, options); } } }
+		for (let ox = -1; ox <= 1; ox++) {
+			for (let oy = -1; oy <= 1; oy++) {
+				const bucket = grid.get((gx + ox) + ',' + (gy + oy));
+				if (!bucket) { continue; }
+				for (const j of bucket) {
+					if (j <= i) { continue; }
+					const b = nodes[j];
+					let dx = b.x - a.x; let dy = b.y - a.y; let d2 = dx * dx + dy * dy;
+					if (d2 === 0) { dx = 1e-3; dy = 1e-3; d2 = 2e-6; }
+					collide(a, b, dx, dy, d2, options);
+				}
+			}
+		}
 	}
 }
 
