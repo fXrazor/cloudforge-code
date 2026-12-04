@@ -11,7 +11,8 @@ import { layoutTechnicalGraph } from './technicalGraphLayout.ts';
 import { downstreamCounts, indexGraphEdges, projectTechnicalGraph, traceNode, traceNodeFromIndex } from './technicalGraph.ts';
 import { createForceSimulation, settleForce } from './technicalGraphForce.ts';
 
-const repetitions = 3;
+const repetitions = 30;
+const warmups = 3;
 const percentile = (values: number[], fraction: number) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1];
 function measure(name: string, fixture: Record<string, number>, action: () => unknown) {
 	action();

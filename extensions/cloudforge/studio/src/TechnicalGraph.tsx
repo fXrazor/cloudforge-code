@@ -222,6 +222,7 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 
 export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
+	const nodesById = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node])), [snapshot.nodes]);
 	const [zoom, setZoom] = useState(1);
 	const [query, setQuery] = useState('');
 	const [hoverNode, setHoverNode] = useState('');
@@ -264,7 +265,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			const change = overlays.byNode[node.id]?.plan;
 			if (!plan) { return undefined; }
 			const affected = overlays.byNode[node.id]?.affectedBy;
-			const affectedTitle = affected?.length ? ' · depends on planned replace/destroy of ' + affected.map(id => snapshot.nodes.find(item => item.id === id)?.label ?? id).slice(0, 4).join(', ') : '';
+			const affectedTitle = affected?.length ? ' · depends on planned replace/destroy of ' + affected.slice(0, 4).map(id => nodesById.get(id)?.label ?? id).join(', ') : '';
 			const inside = overlays.byNode[node.id]?.inside;
 			if (inside && (!change || change.action === 'noOp')) { const parts = [inside.create && '+' + inside.create, inside.update && '~' + inside.update, inside.replace && '±' + inside.replace, inside.delete && '−' + inside.delete].filter(Boolean); return { kind: 'plan', text: 'module ' + parts.join(' '), tone: inside.delete ? 'delete' : inside.replace ? 'replace' : inside.update ? 'update' : 'create', title: 'Planned inside this module: ' + inside.create + ' create, ' + inside.update + ' update, ' + inside.replace + ' replace, ' + inside.delete + ' destroy' + (plan.stale ? ' · plan is older than this draft' : '') }; }
 			if (!change || change.action === 'noOp') { return affected?.length ? { kind: 'plan', text: '⚠ affected', tone: 'affected', title: 'No planned change of its own' + affectedTitle + '. Check that its references survive.' } : { kind: 'plan', text: 'no change', tone: 'muted', title: 'Not in the latest plan, or no changes planned' }; }
@@ -274,8 +275,8 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		if (presentation.overlay === 'order') { const wave = waves[node.id]; return wave === undefined ? { kind: 'order', text: 'cycle', tone: 'delete', title: 'In a reference cycle; Terraform cannot order it' } : { kind: 'order', text: 'wave ' + (wave + 1), tone: 'order', title: 'Longest prerequisite chain before this resource. Resources in the same wave can be created in parallel; destroy runs in reverse.' }; }
 		if (presentation.overlay === 'impact') { const count = impact[node.id] ?? 0; return { kind: 'impact', text: count ? 'used by ' + count : 'leaf', tone: count >= 8 ? 'replace' : count >= 3 ? 'update' : 'muted', title: 'Configured resources downstream of this one. Not an outage or replacement prediction.' }; }
 		return undefined;
-	}, [presentation.overlay, overlays, plan, waves, impact, snapshot.nodes]);
-	const selectedNode = snapshot.nodes.find(node => node.id === selectedId);
+	}, [presentation.overlay, overlays, plan, waves, impact, nodesById]);
+	const selectedNode = nodesById.get(selectedId);
 	const trace = useMemo(() => selectedNode ? traceNodeFromIndex(visibleAdjacency, selectedNode.id) : undefined, [visibleAdjacency, selectedNode]);
 	const selectedEdge = snapshot.edges.find(edge => edge.id === selectedEdgeId);
 	useEffect(() => { if (selectedEdgeId && !selectedEdge) { setSelectedEdgeId(''); } }, [selectedEdgeId, selectedEdge]);
@@ -337,7 +338,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		const cardIds = new Set(Object.keys(layout.positions));
 		const visiblePort = (edge: GraphEdge) => {
 			if (compact) { return 'in'; }
-			const node = snapshot.nodes.find(item => item.id === edge.target); if (!node) { return 'in'; }
+			const node = nodesById.get(edge.target); if (!node) { return 'in'; }
 			const { shown } = visiblePortCount(node, expanded.has(node.id));
 			return node.ports.slice(0, shown).some(port => port.id === edge.targetPort) ? edge.targetPort : 'in';
 		};
@@ -362,9 +363,9 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 				: hoverNode && !selectedNode ? (hovered ? 'trace' : 'dim')
 				: pathEdges ? (pathEdges.has(edge.id) ? 'trace' : 'dim')
 				: !trace ? 'normal' : trace.edges.has(edge.id) ? 'trace' : 'dim';
-			const sourceLabel = snapshot.nodes.find(node => node.id === edge.source)?.label ?? edge.source;
+			const sourceLabel = nodesById.get(edge.source)?.label ?? edge.source;
 			return { id: edge.id, type: 'graph', source: edge.source, target: edge.target, sourceHandle, targetHandle, selectable: true, deletable: false, focusable: true, className: spotlight && !(spotlight.has(edge.source) && spotlight.has(edge.target)) ? 'is-outside' : undefined,
-				ariaLabel: categoryNames[edge.category] + ' from ' + (snapshot.nodes.find(node => node.id === edge.source)?.label ?? edge.source) + ' to ' + (snapshot.nodes.find(node => node.id === edge.target)?.label ?? edge.target),
+				ariaLabel: categoryNames[edge.category] + ' from ' + sourceLabel + ' to ' + (nodesById.get(edge.target)?.label ?? edge.target),
 				markerEnd: { type: 'arrowclosed' as never, width: targetHandle === 'in' || targetHandle.startsWith('in-') ? 16 : 11, height: targetHandle === 'in' || targetHandle.startsWith('in-') ? 16 : 11, color: 'var(--tg-edge-' + edge.category + ')' },
 				data: { edge, route: presentation.route, state, animate: !reducedMotion && (!!trace || !!pathEdges) && (state === 'trace' || edge.id === selectedEdgeId), label: sourceLabel + ' → ' + [...new Set(edge.evidence.map(item => item.field))].join(', ') + ' · ' + categoryNames[edge.category] } };
 		});
@@ -387,7 +388,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			}
 		}
 		return graphEdges;
-	}, [inputLayout, visibleEdges, layout, snapshot, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
+	}, [inputLayout, visibleEdges, layout, snapshot, nodesById, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
 
 	const bounds = useRef<HTMLDivElement>(null);
 	const lastFit = useRef('');

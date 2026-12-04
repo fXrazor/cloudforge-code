@@ -122,17 +122,17 @@ export function containedDescendants(architecture: Architecture, id: string): Re
 /** Diagram ownership is independent of the nearest provider-compatible inheritance container. */
 export function visualResourcePlacement(architecture: Architecture, child: Resource, parentId?: string): Placement {
 	if (!parentId) { return { ok: true, reason: 'Move to the canvas · clear container inheritance' }; }
-	const parent = architecture.resources.find(item => item.id === parentId);
+	const parent = resourceById(architecture, parentId);
 	if (!parent || !isResourceContainer(parent) || child.provider !== parent.provider) { return { ok: false, reason: 'Choose a container from the same cloud provider.' }; }
 	if (parent.id === child.id || [...visualAncestors(architecture, parent), ...resourceAncestors(architecture, parent)].some(item => item.id === child.id)) { return { ok: false, reason: 'A container cannot be placed inside itself or its descendants.' }; }
 	const semantic = resourcePlacement(architecture, child, parentId);
 	const inheritedParent = semantic.ok ? semantic.parentId : child.parentId;
-	return { ok: true, parentId: inheritedParent, reason: 'Place visually inside ' + (parent.label || parent.name) + (inheritedParent !== parentId ? ' · Terraform inheritance ' + (inheritedParent ? 'from ' + (architecture.resources.find(item => item.id === inheritedParent)?.name ?? inheritedParent) : 'unchanged') : '') };
+	return { ok: true, parentId: inheritedParent, reason: 'Place visually inside ' + (parent.label || parent.name) + (inheritedParent !== parentId ? ' · Terraform inheritance ' + (inheritedParent ? 'from ' + (resourceById(architecture, inheritedParent)?.name ?? inheritedParent) : 'unchanged') : '') };
 }
 export type Placement = { ok: boolean; parentId?: string; reason: string };
 export function resourcePlacement(architecture: Architecture, child: Resource, parentId?: string): Placement {
 	if (!parentId) { return {ok:true,reason:'Move to the canvas'}; }
-	const parent = architecture.resources.find(item=>item.id===parentId);
+	const parent = resourceById(architecture, parentId);
 	if (!parent || !isResourceContainer(parent)) { return {ok:false,reason:'Choose an infrastructure container.'}; }
 	if (parent.id===child.id || resourceAncestors(architecture,parent).some(item=>item.id===child.id)) { return {ok:false,reason:'A resource cannot be nested inside itself or its descendants.'}; }
 	if (child.provider!==parent.provider) { return {ok:false,reason:'Resources from different cloud providers cannot share an infrastructure container.'}; }
@@ -215,7 +215,7 @@ export function fitResourceContainers(architecture: Architecture): Architecture 
 	return changed ? current : architecture;
 }
 export function reparentResource(architecture: Architecture, id: string, parentId: string|undefined, visualContainerId?: string|null): Architecture {
-	const child = architecture.resources.find(item=>item.id===id); if (!child || child.canvasLocked) { return architecture; }
+	const child = resourceById(architecture, id); if (!child || child.canvasLocked) { return architecture; }
 	const placement = resourcePlacement(architecture,child,parentId); if (!placement.ok) { return architecture; }
 	if (visualContainerId && !visualResourcePlacement(architecture, child, visualContainerId).ok) { return architecture; }
 	const visual = visualContainerId === placement.parentId ? undefined : visualContainerId;
