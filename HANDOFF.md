@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Templates: online package listing + single download core (Q08–Q09) — Claude, 4 December 2026
+
+Next open items from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md), node-verifiable core. Branch **claude/merge-editable-forms-final**. Desktop extension only.
+
+- **What:** wired the two online-package operations the desktop previously lacked. Added strict parsers `parseOnlineTemplatePackagePage` (`listOnlineTemplatePackages` → `{ templateId, version, name, summary, availability: 'downloaded' | 'notDownloaded' }`, malformed entries skipped) and `parseOnlineTemplateDownload` (`downloadOnlineTemplatePackage` success/failure shapes), plus `client.listOnline()` / `client.downloadOnline()`. `TemplateStore` gained `loadOnline(force)` (reads the verified cached index only — no network; `INVALID_STATE` surfaces as `onlinePackagesError`) and `downloadOnline(id, version)` (downloads one not-downloaded package, then reloads both the usable list and availability on success). Browse (`listOnline`) stays separate from the usable `page` list and from download.
+- **Files:** `src/templates/model.ts`, `src/templates/store.ts`, `test/templateLibraryModel.test.ts`.
+- **Checks:** extension `tsc --noEmit` clean, esbuild bundle exit 0, full extension suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`) **276/276** (incl. 3 new Q08/Q09 tests). Not run / remaining: the Template Library webview "browse not-downloaded" shelf + per-row Download button (live-host UI), and live download against a paired Rust binary.
+
 ## Templates: route downloaded-template removal to the online operation (Q07) — Claude, 4 December 2026
 
 Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Desktop extension only.
