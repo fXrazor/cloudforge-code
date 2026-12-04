@@ -266,10 +266,11 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const collapsedSet = useMemo(() => new Set(presentation.collapsed), [presentation.collapsed]);
 	// Descendant counts for the tree's fold toggles (configured ownership only).
 	const treeDescendants = useMemo(() => {
+		if (presentation.layout !== 'tree') { return {}; }
 		const parents = treeParents(snapshot.nodes); const count: Record<string, number> = {};
 		for (const node of snapshot.nodes) { let parent = parents.get(node.id); while (parent) { count[parent] = (count[parent] ?? 0) + 1; parent = parents.get(parent); } }
 		return count;
-	}, [snapshot.nodes]);
+	}, [presentation.layout, snapshot.nodes]);
 	const toggleTree = useCallback((id: string) => onPresentation({ type: 'toggleCollapsed', id }), [onPresentation]);
 	const focusSet = useMemo(() => presentation.focus && snapshot.nodes.some(node => node.id === presentation.focus!.id) ? neighbourhood(visibleEdges, presentation.focus.id, presentation.focus.depth) : undefined, [presentation.focus, snapshot, visibleEdges]);
 	// Scope spotlight: the chosen scope and everything it owns stay in colour; the rest greys out.

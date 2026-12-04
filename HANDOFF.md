@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Graph renderer checklist follow-up
+
+- Continued in `C:/cf-studio-perf` on `codex/studio-performance`, based on `bd6a8c89d5d`. `TechnicalGraph.tsx` computes ownership descendant counts only when the Ownership tree needs them. This avoids a 0.62 ms median calculation on the 2,016-node fixture (30 measurements).
+- Tested skipping the React Flow card and edge projections while an SVG graph is active, including a variant that preserved card measurements. The latter went from 339 ms to 383 ms median across ten alternating, warmed Network switches per build with 1,008 nodes. Backed out the experiment. This comparison also exercised returning to Layers.
+- TypeScript and 387 Studio tests passed on the retained change. Next checklist work is a browser trace for Canvas drag and resource detail open/edit/undo under the large fixture, followed by native one- and two-window CPU and memory attribution.
+
 ## Technical Graph scope counts
 
 - Continued in `C:/cf-studio-perf` on `codex/studio-performance`, based on `489e98dc3d2`. `TechnicalGraph.tsx` now counts scope members by traversing the node scope paths once instead of scanning all nodes for each selectable scope.
