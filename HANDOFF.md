@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Dev tooling: extension hot-swap script (rolling updates) — Claude, 4 December 2026
+
+Extension/Studio changes do not need a full installer rebuild. Added `build/cloudforge/sync-extension.ps1` — rebuilds only `extensions/cloudforge` (esbuild) + the Studio webview (`build.ts --stage-media`) and copies the runtime artifacts (`dist`, `media`, `resources`, `scripts`, `syntaxes`, `package.json`, `package.nls.json`, `terraform.language-configuration.json`) over an installed CloudForge at `%LOCALAPPDATA%\Programs\CloudForge`. Reload the window (Ctrl+R) to pick up the change. Flags: `-InstallDir`, `-SkipBuild`, `-DryRun`. The file is standalone and self-documenting, including a **Removal / rollback** section (delete the file; nothing references it; to undo an applied swap, reinstall the released installer). This is a dev convenience, not a release mechanism; the desktop core and bundled Rust service are untouched. True background auto-update is inert because `product.json` has no `updateUrl`/`win32InnoUpdateUrl`.
+
 ## Studio: record layout origin, stop auto-reordering user canvases (Q21) — Claude, 4 December 2026
 
 Last open code item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (policy call: **record layout origin**). Branch **claude/merge-editable-forms-final**. Studio only.
