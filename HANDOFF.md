@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Studio: persist drawing items across close/reopen (Q20) — Claude, 4 December 2026
+
+Next open P1 from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** drawings (frames/notes/text/shapes/ink/icons) were lost on reopen — `buildHostViewState` wrote empty `frames`/`annotations` and the projection only restored items from the in-memory `previousArchitecture` (live refresh). Added a pure `drawingItems.ts`: `serializeDrawingItems` splits `architecture.items` into `frames`/`annotations` (capped 4096), and `restoreDrawingItems` validates each persisted item against the `BoardItem` shape, drops malformed/duplicate entries, and follows each saved member id to its current resource id (via the saved addresses map) while dropping members that no longer resolve. Wired `buildHostViewState` to serialize items and the projection to restore them on reopen (no `previousArchitecture`), with member resolution through `savedAddresses` → `idByAddress`. Close/reopen now retains drawings, identities, parent/member links and positions.
+- **Files:** `studio/src/drawingItems.ts` (+new), `studio/src/drawingItems.test.ts` (+new), `studio/src/serviceAdapter.ts`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **401/401** (incl. 8 new drawingItems tests; existing reopen/layout-repair tests still green), `build.ts --stage-media` exit 0. Not run: live Workbench close/reopen of an architecture with frames and notes.
+
 ## Studio forms: resolve nested-field impact guidance by exact path (Q13) — Claude, 4 December 2026
 
 Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (Editable Forms E4). Branch **claude/merge-editable-forms-final**. Studio only.
