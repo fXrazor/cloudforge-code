@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'listCloudRegions', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -195,6 +195,34 @@ function isName(value: unknown): value is string {
 /** A single path component the broker may join onto a path it chose. */
 function isPathComponent(value: unknown): value is string {
 	return isName(value) && value !== '.' && value !== '..' && !/[<>:"/\\|?*]/.test(value);
+}
+
+/** Validates a POSIX relative path (1-4 segments) inside an architecture root for Stage 14 overlays. */
+function isEphemeralRelativePath(value: unknown): value is string {
+	if (typeof value !== 'string' || value.length === 0 || value.length > 512) {
+		return false;
+	}
+	if (value.startsWith('/') || value.endsWith('/') || value.includes('\\') || value.includes(':') || value.includes('\0')) {
+		return false;
+	}
+	const segments = value.split('/');
+	if (segments.length < 1 || segments.length > 4) {
+		return false;
+	}
+	for (let index = 0; index < segments.length; index++) {
+		const segment = segments[index];
+		if (!isPathComponent(segment)) {
+			return false;
+		}
+		const lower = segment.toLowerCase();
+		if (index < segments.length - 1 && lower.startsWith('.')) {
+			return false;
+		}
+		if (index === segments.length - 1 && lower.startsWith('.') && lower !== '.terraform.lock.hcl') {
+			return false;
+		}
+	}
+	return true;
 }
 
 /** A local absolute Windows path with a drive letter. UNC and device paths are refused. */
@@ -790,6 +818,105 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				workspaceId: value.workspaceId,
 				architectureId: value.architectureId,
 				...(value.expectedSourceRevision === undefined ? {} : { expectedSourceRevision: value.expectedSourceRevision })
+			};
+		}
+		case 'projectEphemeralSnapshot': {
+			const keys = ['workspaceId', 'architectureId', 'expectedDiskSourceRevision', 'generation', 'clientSnapshotKey', 'incomplete', 'omittedFiles', 'buffers'];
+			if (!hasOnlyKeys(value, keys) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
+				return undefined;
+			}
+			if (typeof value.expectedDiskSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedDiskSourceRevision)) {
+				return undefined;
+			}
+			if (typeof value.generation !== 'number' || !Number.isSafeInteger(value.generation) || value.generation < 1) {
+				return undefined;
+			}
+			if (value.clientSnapshotKey !== undefined && (typeof value.clientSnapshotKey !== 'string' || !/^[0-9a-f]{64}$/.test(value.clientSnapshotKey))) {
+				return undefined;
+			}
+			if (value.incomplete !== undefined && typeof value.incomplete !== 'boolean') {
+				return undefined;
+			}
+			let validatedOmitted: { readonly relativePath: string; readonly reason: string }[] | undefined;
+			if (value.omittedFiles !== undefined) {
+				if (!Array.isArray(value.omittedFiles) || value.omittedFiles.length > 256) {
+					return undefined;
+				}
+				validatedOmitted = [];
+				for (const entry of value.omittedFiles) {
+					if (!isRecord(entry) || !hasOnlyKeys(entry, ['relativePath', 'reason']) || !isEphemeralRelativePath(entry.relativePath)) {
+						return undefined;
+					}
+					if (entry.reason !== 'oversized' && entry.reason !== 'fileLimit' && entry.reason !== 'totalByteLimit') {
+						return undefined;
+					}
+					validatedOmitted.push({ relativePath: entry.relativePath, reason: entry.reason });
+				}
+			}
+			if (!Array.isArray(value.buffers) || value.buffers.length > 256) {
+				return undefined;
+			}
+			const seenPaths = new Set<string>();
+			let totalBytes = 0;
+			const validatedBuffers: Record<string, unknown>[] = [];
+			for (const entry of value.buffers) {
+				if (!isRecord(entry) || !hasOnlyKeys(entry, ['relativePath', 'kind', 'documentVersion', 'dirty', 'redacted', 'text']) || !isEphemeralRelativePath(entry.relativePath)) {
+					return undefined;
+				}
+				const lowerPath = entry.relativePath.toLowerCase();
+				if (seenPaths.has(lowerPath)) {
+					return undefined;
+				}
+				seenPaths.add(lowerPath);
+				if (entry.kind !== 'hcl' && entry.kind !== 'tfvars' && entry.kind !== 'lockfile') {
+					return undefined;
+				}
+				if (typeof entry.documentVersion !== 'number' || !Number.isSafeInteger(entry.documentVersion) || entry.documentVersion < 1) {
+					return undefined;
+				}
+				if (typeof entry.dirty !== 'boolean' || typeof entry.redacted !== 'boolean') {
+					return undefined;
+				}
+				if (entry.kind === 'tfvars') {
+					if (!entry.redacted || entry.text !== undefined) {
+						return undefined;
+					}
+				} else if (entry.redacted) {
+					if (entry.text !== undefined) {
+						return undefined;
+					}
+				} else if (entry.kind === 'hcl') {
+					if (typeof entry.text !== 'string') {
+						return undefined;
+					}
+					totalBytes += Buffer.byteLength(entry.text, 'utf8');
+				} else if (entry.text !== undefined) {
+					if (typeof entry.text !== 'string') {
+						return undefined;
+					}
+					totalBytes += Buffer.byteLength(entry.text, 'utf8');
+				}
+				if (totalBytes > maxBatchBytes) {
+					return undefined;
+				}
+				validatedBuffers.push({
+					relativePath: entry.relativePath,
+					kind: entry.kind,
+					documentVersion: entry.documentVersion,
+					dirty: entry.dirty,
+					redacted: entry.redacted,
+					...(entry.text === undefined ? {} : { text: entry.text }),
+				});
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				expectedDiskSourceRevision: value.expectedDiskSourceRevision,
+				generation: value.generation,
+				...(value.clientSnapshotKey === undefined ? {} : { clientSnapshotKey: value.clientSnapshotKey }),
+				...(value.incomplete === undefined ? {} : { incomplete: value.incomplete }),
+				...(validatedOmitted === undefined ? {} : { omittedFiles: validatedOmitted }),
+				buffers: validatedBuffers,
 			};
 		}
 		case 'inspectDependencies': {

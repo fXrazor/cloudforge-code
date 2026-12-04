@@ -160,6 +160,22 @@ test('qualifies current, draft-modified, and preview freshness with short source
 	assert.equal(preview.freshness, 'preview');
 	assert.equal(preview.sourceRevisionShort, undefined);
 	assert.match(preview.freshnessNote, /preview/i);
+
+	const provisional = summarizeEdgeProvenance(sourceEdge, {
+		sourceRevision: 'a1b2c3d4e5f67890',
+		ephemeralSnapshotKey: 'deadbeef99887766',
+		liveBufferState: 'live',
+	});
+	assert.equal(provisional.freshness, 'provisional-buffer');
+	assert.match(provisional.freshnessNote, /snapshot deadbeef over rev a1b2c3d4/);
+	assert.match(provisional.freshnessNote, /not saved to disk/i);
+
+	const staleBuffer = summarizeEdgeProvenance(sourceEdge, {
+		sourceRevision: 'a1b2c3d4e5f67890',
+		liveBufferState: 'invalid-stale',
+	});
+	assert.equal(staleBuffer.freshness, 'stale-buffer');
+	assert.match(staleBuffer.freshnessNote, /last valid projection/i);
 });
 
 test('redacts expressions on sensitive field names while preserving safe references', () => {

@@ -139,6 +139,8 @@
 .tg-prov-unclassified { border-style: dashed; color: var(--muted); }
 .tg-why-freshness { margin: 0 0 6px; padding: 5px 8px; border-radius: 6px; font-size: 11px; line-height: 1.4; border: 1px solid var(--border); background: var(--input); color: var(--muted); }
 .tg-fresh-draft-modified { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); color: var(--text); }
+.tg-fresh-provisional-buffer { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); color: var(--text); }
+.tg-fresh-stale-buffer { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--text); }
 .tg-why-expr.is-redacted { font-style: italic; color: var(--warning); }
 .tg-why-edges { margin: 8px 0 4px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--accent) 4%, var(--input)); }
 .tg-why-edges > summary { cursor: pointer; padding: 6px 9px; font-size: 11.5px; font-weight: 600; color: var(--text); user-select: none; }

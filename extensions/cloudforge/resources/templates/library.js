@@ -520,8 +520,8 @@
 			const saveMine = S.project && S.project.activeName ? '<button type="button" class="btn secondary shelf-action" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '';
 			const downloaded = all.filter(t => t.source === 'remote');
 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
-				(mine.length || saveMine ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span>' + saveMine + '</div>' + (mine.length ? collection(sorted(mine)) : '<p class="hint">Save an architecture as a template to reuse it in other projects. Account ids, credentials, state backends and sensitive defaults are left out, and you see the list before anything is saved.</p>') + '</section>' : '') +
-				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">' + esc(downloadedHint()) + '</p>') + '</section>' +
+				(mine.length || saveMine ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span>' + saveMine + '<button type="button" class="btn ghost shelf-action" data-openfolder title="Open the templates folder on this PC">Open folder</button></div>' + (mine.length ? collection(sorted(mine)) : '<p class="hint">Save an architecture as a template to reuse it in other projects. Account ids, credentials, state backends and sensitive defaults are left out, and you see the list before anything is saved.</p>') + '</section>' : '') +
+				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span><button type="button" class="btn ghost shelf-action" data-openfolder title="Open the templates folder on this PC">Open folder</button></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">' + esc(downloadedHint()) + '</p>') + '</section>' +
 				levelShelves;
 		}
 		const activeChip = S.provider;

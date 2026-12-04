@@ -455,6 +455,47 @@ export interface CanvasGraphSnapshot {
 	readonly diagnostics: readonly CanvasDiagnosticSummary[];
 }
 
+export interface CanvasLiveBufferFileState {
+	readonly relativePath: string;
+	readonly kind: 'hcl' | 'tfvars' | 'lockfile';
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly dirty: boolean;
+	readonly parseStatus: 'valid' | 'invalid' | 'metadataOnly' | 'childModuleOnly';
+	readonly projectedInRootGraph: boolean;
+	readonly redacted: boolean;
+}
+
+export interface CanvasLiveBufferDiagnostic {
+	readonly code: string;
+	readonly severity: string;
+	readonly message: string;
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly file?: string;
+	readonly line?: number;
+}
+
+export type CanvasLiveProjectionStatus = 'saved' | 'live' | 'partial' | 'invalid' | 'stale' | 'unavailable';
+
+export interface CanvasLiveProjectionPayload {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly diskSourceRevision: string;
+	readonly ephemeralSnapshotKey?: string;
+	readonly generation: number;
+	readonly status: CanvasLiveProjectionStatus;
+	readonly incomplete: boolean;
+	readonly hasDirtyBuffers: boolean;
+	readonly dirtyFiles: readonly string[];
+	readonly omittedFiles: readonly { readonly relativePath: string; readonly reason: string }[];
+	readonly fileStates: readonly CanvasLiveBufferFileState[];
+	readonly diagnostics: readonly CanvasLiveBufferDiagnostic[];
+	readonly graph?: CanvasGraphSnapshot;
+	readonly resourceValues?: unknown;
+	readonly reason?: string;
+}
+
 export interface CanvasViewState {
 	readonly mode: CanvasViewMode;
 	readonly theme: CanvasTheme;
@@ -690,6 +731,11 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'resourceValues';
 		readonly sourceRevision: string;
 		readonly values: unknown;
+	}
+	| {
+		/** Stage 14 live editor-buffer projection or fail-closed invalid diagnostic state (M3 T06-T08). */
+		readonly type: 'liveProjection';
+		readonly projection: CanvasLiveProjectionPayload;
 	}
 	| {
 		/** Rust `renderResourceDraft` result for one canvas resource (null when unavailable). */

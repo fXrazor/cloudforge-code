@@ -19,9 +19,11 @@ export type RevealCode = { id: number; query?: string }
 interface EditorInstance extends Disposable {
   getValue: () => string
   setValue: (value: string) => void
+  getSelection: () => EditorRange | null
   updateOptions: (options: Record<string, unknown>) => void
+  layout: () => void
   onDidChangeModelContent: (listener: () => void) => Disposable
-  getModel: () => (Disposable & { findMatches: (text: string, editable: boolean, regex: boolean, matchCase: boolean, separators: string | null, captures: boolean, limit?: number) => { range: EditorRange }[] }) | null
+  getModel: () => (Disposable & { findMatches: (text: string, editable: boolean, regex: boolean, matchCase: boolean, separators: string | null, captures: boolean, limit?: number) => { range: EditorRange }[]; getLineCount: () => number; getLineMaxColumn: (lineNumber: number) => number }) | null
   setSelection: (range: EditorRange) => void
   revealRangeInCenter: (range: EditorRange) => void
   focus: () => void
@@ -134,6 +136,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
       editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
       instance.current = editor
       subscription = editor.onDidChangeModelContent(() => { if (!syncing.current) latest.current.onChange(editor!.getValue()) })
+      void document.fonts?.ready.then(() => { if (!cancelled) editor?.layout() })
       editor.addAction({ id: "forge.applyCode", label: "Apply code to diagram", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onApply?.() } })
       editor.addAction({ id: "forge.discardCode", label: "Discard code changes", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyR], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onDiscard?.() } })
       setState("ready")
@@ -143,9 +146,20 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
   }, [attempt, label, language])
 
   useLayoutEffect(() => {
-    if (instance.current && instance.current.getValue() !== value) {
+    const editor = instance.current
+    if (editor && editor.getValue() !== value) {
+      const selection = editor.getSelection()
       syncing.current = true
-      try { instance.current.setValue(value) } finally { syncing.current = false }
+      try {
+        editor.setValue(value)
+        const model = editor.getModel()
+        if (selection && model) {
+          const clamp = (line: number, column: number) => Math.min(column, model.getLineMaxColumn(Math.max(1, Math.min(line, model.getLineCount()))))
+          const startLineNumber = Math.max(1, Math.min(selection.startLineNumber, model.getLineCount()))
+          const endLineNumber = Math.max(1, Math.min(selection.endLineNumber, model.getLineCount()))
+          editor.setSelection({ startLineNumber, startColumn: clamp(startLineNumber, selection.startColumn), endLineNumber, endColumn: clamp(endLineNumber, selection.endColumn) })
+        }
+      } finally { syncing.current = false }
     }
   }, [value, state, generation])
 
@@ -167,7 +181,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     <div ref={element} className="monaco-host" style={{ visibility: state === "ready" ? "visible" : "hidden" }} />
     {state !== "ready" && <div className="editor-fallback">
       {state === "error" && <div role="status" className="editor-load-error">Using basic editor. <button className="btn small" onClick={() => { setState("loading"); setAttempt(attempt + 1) }}>Retry advanced editor</button></div>}
-      <textarea aria-label={label} spellCheck={false} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} style={{ color: palette.foreground, fontSize: prefs.fontSize, lineHeight: 1.55 }} onKeyDown={(e) => {
+      <textarea aria-label={label} spellCheck={false} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} style={{ color: palette.foreground, fontSize: prefs.fontSize, lineHeight: 1.55, fontFamily: "'JetBrains Mono', Consolas, monospace" }} onKeyDown={(e) => {
         if (readOnly || !(e.ctrlKey || e.metaKey)) return
         if (e.key === "Enter" || e.key.toLowerCase() === "s") { e.preventDefault(); onApply?.() }
         else if (e.shiftKey && e.key.toLowerCase() === "r") { e.preventDefault(); onDiscard?.() }

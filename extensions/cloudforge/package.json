@@ -195,6 +195,16 @@
 					"default": true,
 					"description": "%config.templates.trivy%"
 				},
+				"cloudforge.lint.tflint": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.lint.tflint%"
+				},
+				"cloudforge.lint.trivy": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.lint.trivy%"
+				},
 				"cloudforge.startup.preload": {
 					"type": "boolean",
 					"default": true,
@@ -427,6 +437,18 @@
 				"title": "%command.planProjectArchitecture%",
 				"category": "%displayName%",
 				"icon": "$(diff)"
+			},
+			{
+				"command": "cloudforge.lintArchitecture",
+				"title": "%command.lintArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(shield)"
+			},
+			{
+				"command": "cloudforge.clearLintFindings",
+				"title": "%command.clearLintFindings%",
+				"category": "%displayName%",
+				"icon": "$(clear-all)"
 			},
 			{
 				"command": "cloudforge.renameArchitecture",
@@ -885,17 +907,20 @@
 			],
 			"cloudforge": [
 				{
-					"id": "cloudforge.status",
-					"name": "%view.status%",
-					"icon": "$(dashboard)"
+					"id": "cloudforge.panel.projects",
+					"name": "%view.panel.projects%",
+					"initialSize": 2
 				},
 				{
-					"id": "cloudforge.panel.projects",
-					"name": "%view.projects%"
+					"id": "cloudforge.status",
+					"name": "%view.status%",
+					"icon": "$(dashboard)",
+					"initialSize": 2
 				},
 				{
 					"id": "cloudforge.panel.resources",
-					"name": "%view.resources%"
+					"name": "%view.panel.resources%",
+					"initialSize": 3
 				},
 				{
 					"id": "cloudforge.state",
@@ -904,11 +929,13 @@
 				},
 				{
 					"id": "cloudforge.connections",
-					"name": "%view.connections%"
+					"name": "%view.connections%",
+					"visibility": "collapsed"
 				},
 				{
 					"id": "cloudforge.learn",
-					"name": "%view.learn%"
+					"name": "%view.learn%",
+					"visibility": "collapsed"
 				}
 			],
 			"cloudforge-templates": [
@@ -1359,6 +1386,11 @@
 					"command": "cloudforge.planProjectArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
 					"group": "1_actions@2"
+				},
+				{
+					"command": "cloudforge.lintArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.architecture.local.readable",
+					"group": "1_actions@3"
 				},
 				{
 					"command": "cloudforge.renameArchitecture",

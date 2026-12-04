@@ -24,6 +24,7 @@ import { fieldImpact } from './fieldImpact.ts';
 import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
 import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
+import { classifyFieldTier, groupFieldsByTier, type FormTier } from './formTiers.ts';
 import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, terraformValueText, withExtraFieldValue } from './additionalTerraform.ts';
 import type { VariableDefinition } from './variables.ts';
 
@@ -130,18 +131,33 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 					<details className="field-change-guide"><summary>Before changing existing infrastructure</summary><p>Provider rules and the current state determine whether a change updates, restarts or replaces a resource. Review a Terraform plan before applying. The diagram does not evaluate replacement impact.</p><a href="https://developer.hashicorp.com/terraform/cli/commands/plan" target="_blank" rel="noreferrer">Understand Terraform plans</a></details>
 				</div>
 			</details>
-			<details className="form-section" open>
-				<summary>Main Parameters</summary>
-				<div className="form-section-body">
-					{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
-					{!properties.length && !Object.keys(resource.settings).length && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
-					{settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b)).map(([name, value]) => field(name, value))}
-					{settings.some(([name]) => poolFields.includes(name)) && <details className="nested-block" open>
-						<summary>Default Node Pool<span>{poolFields.length} fields</span></summary>
-						<div className="nested-block-body">{settings.filter(([name]) => poolFields.includes(name)).map(([name, value]) => field(name, value))}</div>
-					</details>}
-				</div>
-			</details>
+			{(() => {
+				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
+				const tierOf = (name: string): FormTier => classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
+				const grouped = groupFieldsByTier(ordered.map(([name, value]) => ({ tier: tierOf(name), value: { name, value } })));
+				const pool = settings.filter(([name]) => poolFields.includes(name));
+				const hasAny = ordered.length > 0 || pool.length > 0;
+				return <details className="form-section" open>
+					<summary>Essential Parameters</summary>
+					<div className="form-section-body">
+						{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
+						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
+						{grouped.essential.map(({ name, value }) => field(name, value))}
+						{pool.length > 0 && <details className="nested-block" open>
+							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
+							<div className="nested-block-body">{pool.map(([name, value]) => field(name, value))}</div>
+						</details>}
+					</div>
+				</details>
+				{grouped.recommended.length > 0 && <details className="form-section" open>
+					<summary>Recommended Configuration<span className="schema-type">{grouped.recommended.length}</span></summary>
+					<div className="form-section-body">{grouped.recommended.map(({ name, value }) => field(name, value))}</div>
+				</details>}
+				{grouped.advanced.length > 0 && <details className="form-section">
+					<summary>Advanced Configuration<span className="schema-type">{grouped.advanced.length}</span></summary>
+					<div className="form-section-body">{grouped.advanced.map(({ name, value }) => field(name, value))}</div>
+				</details>}
+			})()}
 			{resource.kind === 'module' && moduleInspection && (
 				<details className="form-section module-inspection-section" open>
 					<summary>Child module interface<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Rust Stage 7'}</span></summary>
@@ -205,7 +221,22 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 			<MetaArguments key={resource.id} resource={resource} architecture={architecture} dispatch={dispatch} providerConfigs={providerConfigs} onConfigureTerraform={onConfigureTerraform} fieldNames={[...new Set([...properties.map(field => field.name), ...resource.blocks.map(block => block.type)])].filter(name => !['name', 'id'].includes(name))} />
 			{(resource.catalogue || liveSchema) && <details className="form-section advanced-properties"><summary>Advanced properties<span className="schema-type">{liveSchema ? liveSchema.providerSource + ' ' + liveSchema.providerVersion : 'Optional additions'}</span></summary><div className="form-section-body"><p className="field-help">{liveSchema ? 'Add optional arguments from the imported Rust provider schema. Check its version against your architecture lock file. Required arguments stay in Main Parameters.' : 'Add optional arguments from the bundled catalogue. Required arguments stay in Main Parameters.'}</p><label className="add-provider-property">Add property<select aria-label="Add provider property" value="" onChange={event=>{const field=properties.find(field=>field.name===event.target.value);if(field) {dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[field.name]:field.default===undefined?'':typeof field.default==='string'?field.default:JSON.stringify(field.default)}}});}}}><option value="">Choose an optional property…</option>{properties.filter(field=>!field.required&&!['name','location','region'].includes(field.name)&&!paths.has(field.name)).map(field=><option key={field.name} value={field.name} title={field.description}>{fieldLabel(field.name)} ({field.name})</option>)}</select></label></div></details>}
    <p className="form-coverage">{liveSchema ? (liveSchema.selection?.lockedVersionVerified ? "Architecture lock matched · " : "Imported schema · ") + liveSchema.providerSource + " " + liveSchema.providerVersion : formEvidence?.schemaCapture ? "Captured provider schema · " + formEvidence.schemaCapture.provider + " " + formEvidence.schemaCapture.version + ". Compare this version with your architecture lock. Local shape checks do not replace provider validation." : "Schema details unavailable for this resource."}</p>
-   {onConfigureTerraform && <details className="form-section additional-configuration" open={additional.length>0}><summary>Additional configuration{additional.length>0&&<span className="schema-type">Configured in Terraform</span>}</summary><div className="form-section-body"><p className="field-help">Use Form for ordinary values, lists, maps and nested blocks. Terraform expressions and dynamic blocks use the same resource-scoped code editor and Undo history.</p>{additional.map(item=><div className="additional-config-item" key={item.path}><strong>{item.path}</strong><p className="field-help">{item.description}</p><button type="button" className="code-action" onClick={()=>onConfigureTerraform(item.query)}><Code2 size={14} aria-hidden="true"/>Configure in Terraform</button></div>)}{additional.length===0&&<button type="button" className="code-action" onClick={()=>onConfigureTerraform()}><Code2 size={14} aria-hidden="true"/>Configure in Terraform</button>}<p className="field-help">Additional code is preserved after Apply. Provider validation is shown only when available; Save still opens the guarded file review.</p>{formEvidence?.url&&<a href={liveSchema?.docsUrl || formEvidence.url} target="_blank" rel="noreferrer">Provider documentation for this resource</a>}{formEvidence?.exampleHcl&&<details className="provider-example"><summary>Provider documentation example</summary><p className="field-help">Captured from the recorded provider documentation and parsed locally. This example has not been executed or adapted to your resource; its compatibility with the selected schema has not been established.</p><pre>{formEvidence.exampleHcl}</pre></details>}</div></details>}
+			{onConfigureTerraform && <details className="form-section additional-configuration" open={additional.length > 0}>
+				<summary>Additional configuration{additional.length > 0 && <span className="schema-type">Configured in Terraform</span>}</summary>
+				<div className="form-section-body">
+					<p className="field-help">Use the resource Terraform editor for expressions and dynamic blocks. Apply updates this form and uses the same Undo history.</p>
+					{additional.map((item, index) => <div className="additional-config-item" key={item.path + ':' + index}>
+						<strong>{item.path}</strong>
+						<p className="field-help">{item.description}</p>
+						{item.preview && <details><summary>Show HCL</summary><pre><code>{item.preview}</code></pre></details>}
+						<button type="button" className="code-action" onClick={() => onConfigureTerraform(item.query)}><Code2 size={14} aria-hidden="true" />Configure in Terraform</button>
+					</div>)}
+					{additional.length === 0 && <button type="button" className="code-action" onClick={() => onConfigureTerraform()}><Code2 size={14} aria-hidden="true" />Configure in Terraform</button>}
+					<p className="field-help">Save opens the guarded file review. Provider validation is shown when available.</p>
+					{formEvidence?.url && <a href={liveSchema?.docsUrl || formEvidence.url} target="_blank" rel="noreferrer">Provider documentation for this resource</a>}
+					{formEvidence?.exampleHcl && <details className="provider-example"><summary>Provider documentation example</summary><p className="field-help">Captured from the recorded provider documentation and parsed locally. This example has not been executed or adapted to your resource; its compatibility with the selected schema has not been established.</p><pre>{formEvidence.exampleHcl}</pre></details>}
+				</div>
+			</details>}
    {!liveSchema && formEvidence && <details className="form-coverage form-coverage-gaps"><summary>{formEvidence.unmappedArgumentNames.length || !formEvidence.argumentSectionRecognized ? 'Documentation differences from captured schema' : 'Documentation source and version'}</summary><p>{formEvidence.matchesDeclaredVersionTag ? 'Documentation matches the declared catalogue version.' : 'Documentation version applicability is unverified. Import the matching provider schema before relying on these fields.'}</p>{formEvidence.url && <a href={formEvidence.url} target="_blank" rel="noreferrer">Open recorded provider documentation</a>}{formEvidence.unmappedArgumentNames.length > 0 && <ul>{formEvidence.unmappedArgumentNames.map(name => <li key={name}><code>{name}</code> · absent from this captured provider schema</li>)}</ul>}</details>}
    {liveSchema?.coverage && (coverageGaps.length === 0
     ? <p className="form-coverage">No reported editable paths need a code-only editor · {liveSchema.coverage.paths} schema paths{liveSchema.coverage.readOnly ? ', ' + liveSchema.coverage.readOnly + ' read-only outputs' : ''}.</p>

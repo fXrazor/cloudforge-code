@@ -1,5 +1,260 @@
 # CloudForge Code OSS handoff
 
+## Studio: persist drawing items across close/reopen (Q20) — Claude, 4 December 2026
+
+Next open P1 from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** drawings (frames/notes/text/shapes/ink/icons) were lost on reopen — `buildHostViewState` wrote empty `frames`/`annotations` and the projection only restored items from the in-memory `previousArchitecture` (live refresh). Added a pure `drawingItems.ts`: `serializeDrawingItems` splits `architecture.items` into `frames`/`annotations` (capped 4096), and `restoreDrawingItems` validates each persisted item against the `BoardItem` shape, drops malformed/duplicate entries, and follows each saved member id to its current resource id (via the saved addresses map) while dropping members that no longer resolve. Wired `buildHostViewState` to serialize items and the projection to restore them on reopen (no `previousArchitecture`), with member resolution through `savedAddresses` → `idByAddress`. Close/reopen now retains drawings, identities, parent/member links and positions.
+- **Files:** `studio/src/drawingItems.ts` (+new), `studio/src/drawingItems.test.ts` (+new), `studio/src/serviceAdapter.ts`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **401/401** (incl. 8 new drawingItems tests; existing reopen/layout-repair tests still green), `build.ts --stage-media` exit 0. Not run: live Workbench close/reopen of an architecture with frames and notes.
+
+## Studio forms: resolve nested-field impact guidance by exact path (Q13) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (Editable Forms E4). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** `fieldImpact` read only top-level `schema.attributes`, so a nested block attribute (e.g. `security_rule.destination_port_range`) never matched its real description and could fall through to an unrelated one. Extracted a pure `resolveFieldDescription(schema, field)` that searches top-level attributes first (exact `path`/`name`), then each block's nested attributes by full path, returning `''` for an unknown path rather than a wrong description. `fieldImpact` now uses it before the flat catalogue fallback. Version-pinned replacement/restart rules are unchanged (still evidence-gated).
+- **Files:** `studio/src/fieldImpact.ts`, `studio/src/fieldImpact.test.ts` (+new), `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **393/393** (incl. 4 new fieldImpact tests). Not run: live Workbench hover of a nested block field's impact hint.
+
+## Studio forms: progressive 4-tier disclosure (Essential → Recommended → Advanced → Technical) (Q12) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (Editable Forms E1/E3). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** replaced the single "Main Parameters" section with metadata-driven tiers. Added a pure `formTiers.ts` (`classifyFieldTier` buckets a field strictly from existing catalog/live metadata: read-only/computed → **technical**, required → **essential**, risk-flagged or medium/high sensitivity → **recommended**, every other optional → **advanced**; `groupFieldsByTier` preserves order and never drops a field). `ResourceFields.tsx` now renders Essential Parameters (open), then Recommended Configuration (open, only when present), then Advanced Configuration (collapsed, only when present). The classifier invents no security recommendation and hides no configured field — every setting renders exactly once; the existing "Advanced properties" add-a-property section and Technical metadata/outputs sections are unchanged.
+- **Files:** `studio/src/formTiers.ts` (+new), `studio/src/formTiers.test.ts` (+new), `studio/src/ResourceFields.tsx`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **389/389** (incl. 6 new formTiers tests), `build.ts --stage-media` exit 0. Not run: live Workbench click-through of the tiered sections on a resource with required + risk-flagged + optional fields.
+
+## Studio forms: expose field risk guidance + validated doc/tutorial links (Q11) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** the catalog already populates `riskGuidance`, `helpUrl`, and `tutorialUrl` per attribute, but no TSX consumed them. Added a pure `fieldHelp.ts` (`safeHttpsUrl` accepts only absolute https URLs — drops http/relative/`javascript:`/`data:`/malformed; `fieldHelpLinks` returns validated `{ docs?, tutorial? }`), and extended the `SchemaField` help popover to show risk guidance (with a warning icon) and the validated Provider documentation / Tutorial links (`target="_blank" rel="noopener noreferrer"`). Canvas stays free of persistent extra UI — it's all inside the existing contextual popover.
+- **Files:** `studio/src/fieldHelp.ts` (+new), `studio/src/fieldHelp.test.ts` (+new), `studio/src/SchemaField.tsx`, `studio/src/styles.css`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **383/383** (incl. 3 new fieldHelp tests), `build.ts --stage-media` exit 0. Not run: live Workbench hover of the help popover on a field with risk guidance/links.
+
+## Templates: online package listing + single download core (Q08–Q09) — Claude, 4 December 2026
+
+Next open items from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md), node-verifiable core. Branch **claude/merge-editable-forms-final**. Desktop extension only.
+
+- **What:** wired the two online-package operations the desktop previously lacked. Added strict parsers `parseOnlineTemplatePackagePage` (`listOnlineTemplatePackages` → `{ templateId, version, name, summary, availability: 'downloaded' | 'notDownloaded' }`, malformed entries skipped) and `parseOnlineTemplateDownload` (`downloadOnlineTemplatePackage` success/failure shapes), plus `client.listOnline()` / `client.downloadOnline()`. `TemplateStore` gained `loadOnline(force)` (reads the verified cached index only — no network; `INVALID_STATE` surfaces as `onlinePackagesError`) and `downloadOnline(id, version)` (downloads one not-downloaded package, then reloads both the usable list and availability on success). Browse (`listOnline`) stays separate from the usable `page` list and from download.
+- **Files:** `src/templates/model.ts`, `src/templates/store.ts`, `test/templateLibraryModel.test.ts`.
+- **Checks:** extension `tsc --noEmit` clean, esbuild bundle exit 0, full extension suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`) **276/276** (incl. 3 new Q08/Q09 tests). Not run / remaining: the Template Library webview "browse not-downloaded" shelf + per-row Download button (live-host UI), and live download against a paired Rust binary.
+
+## Templates: route downloaded-template removal to the online operation (Q07) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Desktop extension only.
+
+- **What:** `client.remove()` always called `removeCachedTemplate`, which deletes the private cached file but records no removal intent — so `refreshTemplateCatalogue` silently redownloaded the exact `id@version`. Added a strict `client.removeOnline()` → `removeOnlineTemplatePackage` (persists durable removal intent in `state.json`; only the newest indexed official version is eligible, else `TEMPLATE_NOT_FOUND`), and the Remove command now routes `source === 'remote'` templates to it while local imports still use `removeCachedTemplate`. Downloaded shelf refreshes after removal as before.
+- **Files:** `src/templates/model.ts`, `src/templates/index.ts`, `test/templateLibraryModel.test.ts`.
+- **Checks:** extension `tsc --noEmit` clean, esbuild bundle exit 0, full extension suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`) **273/273** (incl. 1 new Q07 routing test). Not run: live Workbench removal of a downloaded template against the paired Rust binary that implements `removeOnlineTemplatePackage`.
+
+## Auto-save queue: per-file coalescing, revision-ordered drain, mode gating (Q02–Q04) — Claude, 4 December 2026
+
+Small Studio slice from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** replaced the single global `latest` Auto-save slot with a pure per-file queue (`studio/src/autoSaveQueue.ts`, `autoSaveQueue.test.ts`), fixing three defects:
+  - **Q02** — a queued edit to file B is no longer clobbered by a later edit to file A while one guarded write is in flight; same-file edits coalesce in place, and a newer edit to the in-flight file queues behind it and supersedes the stale preview.
+  - **Q03** — the queue advances to the next file only after the acknowledged disk `newSourceRevision` is observed (`noteAutoSaveRevisionObserved`), including out-of-order apply responses; the old code short-circuited to idle before the revision landed.
+  - **Q04** — `startAutoCodeSave`/`autoApplyCode` now gate on `codeSyncMode === 'auto'`, so selecting Restricted retains queued drafts instead of draining them.
+- **Files:** `studio/src/autoSaveQueue.ts` (+new), `studio/src/autoSaveQueue.test.ts` (+new), `studio/src/App.tsx`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **380/380** (incl. 12 new Q02–Q04 tests). Not run: live Workbench click-through of Auto/Restricted against the paired Rust binary (Q16).
+
+## Studio fixes and backlog integration — 4 December 2026
+
+- Integrated from `codex/studio-batch-integration` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, on desktop main base `0d37183719e`. The integrated fixes are `7a813da3556` (Technical Graph icon recovery), `51bc09be98c` (saved template containment repair), and `821a4a7ef72` (explicit Terraform review in Auto mode). The desktop Studio owns these changes.
+- Combined Studio TypeScript check and 91 focused tests passed. Packaged UI verification remains open for all three fixes, including the Azure icon scenario and reopening an affected VNet/subnet template.
+- Start with Auto-save queue ordering and mode changes (Q02–Q04), then verify guarded saves on a disposable multi-file project (Q16). See the [prioritized backlog](docs/cloudforge/outstanding-work.md) for drawing persistence, Template Library operations, and the remaining checks.
+
+## Providers: pure providerMarkFile helper + test — Claude, 2 December 2026
+
+Small follow-up on the registry marks. Branch **claude/merge-all-into-main**. Desktop only.
+
+- **What:** extracted the Terraform-vs-OpenTofu mark choice into a pure `providerMarkFile(address)` in `providers/model.ts` (used by `ProvidersViewProvider.providerMark`), and added test assertions (terraform / opentofu / unknown→terraform).
+- **Files:** `src/providers/model.ts`, `src/providers/providersView.ts`, `test/m7IntegratedVerification.test.ts`.
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0 (full suite pending). Applied to stage dist on reload.
+
+## Focus mode: fire-and-forget settings writes (faster activation) — Claude, 2 December 2026
+
+Dale wanted Focus Mode to activate faster. Branch **claude/merge-all-into-main**. Desktop only (extension code).
+
+- **What:** `setCanvasFocusMode` no longer `await`s the `zenMode.centerLayout` / `zenMode.showTabs` settings writes on enter or restore — they're fire-and-forget (`.then(undefined, …)`), so the slow Zen transition isn't blocked on settings-file disk I/O. The Zen toggle + canvas re-render remain.
+- **Files:** `src/extension.ts`.
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0. Applied to the `Z:\CFStage` stage build (dist). Reload (Ctrl+R) to use it. (The workbench-core Zen transition itself still needs a full product build to change.)
+
+## Logos: F activity mark, cube Providers mark, official registry marks — Claude, 2 December 2026
+
+Dale supplied a cube glyph and wanted official provider logos in the downloaded registry. Branch **claude/merge-all-into-main**. Desktop only.
+
+- **Activity bar mark:** `resources/cloudforge-activity.svg` keeps the **F** glyph (`fill="currentColor"`, theme-adaptive), viewBox tightened to its bounds so it fills the 24px slot.
+- **Providers activity mark:** `resources/providers/providers-mark.svg` uses the supplied **cube** glyph (`currentColor`).
+- **Downloaded registry logos:** added `resources/providers/terraform.svg` and `opentofu.svg` (from theSVG); `ProvidersViewProvider` takes `context` and sets `providerMark(address)` (Terraform vs OpenTofu) on the installed/downloaded and browse rows, so packages aren't mixed up.
+- **Files:** `resources/cloudforge-activity.svg`, `resources/providers/{providers-mark,terraform,opentofu}.svg`, `src/providers/providersView.ts`, `src/extension.ts`.
+- **Checks:** extension `tsc` clean, `node --test` 272/272. Applied to the `Z:\CFStage` stage build (extension). macOS `code.icns` untouched.
+
+## Templates mark: fill the slot + purple tab version — Claude, 2 December 2026
+
+Dale wanted the Templates "T"/lightning mark to fill 100% of its space and a purple version in the template tab. Branch **claude/merge-editable-forms-final**. Desktop only.
+
+- **Activity-bar Templates mark:** tightened `resources/templates/templates-mark.svg` viewBox to the glyph bounds (`182 263 907 726`) so it fills the 24px slot (was padded in a 1254² box).
+- **Template tab icon:** new `resources/templates/templates-mark-purple.svg` (purple `#8B5CF6`, same tight viewBox); `libraryPanel.ts` `panel.iconPath` now uses it (editor tabs don't tint `currentColor`, so a fixed purple is used).
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0. Applied to the `Z:\CFStage` stage build (backup kept). Reload (Ctrl+R) to view.
+
+## Studio: more field-label acronyms (CDN/WAF/DDoS/mTLS/…) — Claude, 2 December 2026
+
+Continuing with small Studio slices. Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** added common cloud acronyms to `fieldLabel` so form labels read correctly for the new 58-catalog resources — CDN, WAF, DDoS, SMTP, SFTP, VLAN, QoS, BGP, OSPF, mTLS, HCI, ToF (e.g. "enable_waf" → "Enable WAF", "mtls_mode" → "mTLS mode").
+- **Files:** `studio/src/fieldLabel.ts`, `studio/src/fieldLabel.test.ts` (+3 assertions).
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 367/367.
+
+## Templates: Open-folder button on My Library / Downloaded shelves — Claude, 2 December 2026
+
+Dale asked for more small tasks. Branch **claude/merge-editable-forms-final**. Desktop only.
+
+- **What:** added a compact **Open folder** button to the **My Library** and **Downloaded** shelf headers (the existing `data-openfolder` → `cloudforge.templates.openFolder` handler), so the PC templates folder is reachable right where the templates are listed, not only from the page hero.
+- **Files:** `resources/templates/library.js`.
+- **Checks:** `node --check library.js`, extension `tsc`, 231/231. Browser click-through to confirm the button opens the folder.
+
+## UI fixes: F main mark, Lightning Templates mark, taller wizard fields — Claude, 2 December 2026
+
+Dale reported the Templates activity mark had become a literal "T" and a create-architecture wizard field was too short. Branch **claude/merge-editable-forms-final**.
+
+- **Marks:** the **F** stays as the main logo — `resources/cloudforge-activity.svg` (theme-adaptive `currentColor`) and editor tab `resources/brand/cloudforge-editor.svg` (purple). The **Lightning** glyph is on the **Templates** activity mark (`resources/templates/templates-mark.svg`, `currentColor`).
+- **Wizard field height:** `.field .input, .field select.input { height: 32px }` in `resources/templates/library.css` (were 26px / cramped); search/sort unaffected.
+- **Checks:** extension `tsc` clean, `node --test` 272/272. Resource/CSS/SVG only. Workbench click-through to confirm the marks and field height.
+
+## Gate G Live Release-Binary, TFLint & Chromium Verification + T26 Asset Cleanup — 3 December 2026
+
+- **Workspace & paired release binary:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/gate-g-live-smoke-and-polish` (based on `origin/main` `e78152b916da`), verified live against release `cloudforge-service.exe` built from `CloudForge-Backend` `e3db57778b56c501934c0266e7ab528a42609761` (**10,332,672 bytes**, SHA-256 `3bb72e0950d0dbfa67534e83a7f4dd4b97ea4b67d9c4b03f4dd1964f0e2caeb8`, protocol v1). Full record in [M7-VERIFICATION-REPORT.md](docs/cloudforge/terraform-workspace/M7-VERIFICATION-REPORT.md) and [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - Removed orphaned unused `extensions/cloudforge/resources/providers/terraform-mark.svg` (0 references; closes T26 advisory #1) and verified neutral `providers-mark.svg` `#8B5CF6` WCAG non-text contrast (**4.23:1** light `#ffffff`, **3.94:1** dark `#1e1e1e`, **4.96:1** high-contrast `#000000` — all > 3:1).
+- **Live end-to-end smokes executed (zero mocks for Rust service, `tflint`, or Chromium):**
+  - **Service artifact staging & verify:** `node build/cloudforge/serviceArtifact.ts` + `--verify` passed against the real 10.3 MiB release `cloudforge-service.exe` (`e3db57778b56c501934c0266e7ab528a42609761`).
+  - **Live JSON-RPC stdio (`cloudforge-service.exe`):** `initialize` (protocol `1`), `openWorkspace`, `readArchitecture` (1 node), `readResourceValues` (`nullable: false`, `ephemeral: true`, `{ kind: "redacted" }` default, filename-only `prod.auto.tfvars`), Stage 14 `projectEphemeralSnapshot` valid overlay (2 nodes, disk untouched), invalid overlay fail-closed (`status: "invalid"`, `graph: undefined`, `resourceValues: undefined`), and stale revision (`-32005 STALE_SOURCE`) all passed with **0 canary secrets leaked**.
+  - **Live opt-in linting:** Real `tflint.exe 0.66.0` returned `status: "ok"` with 4 real findings (`terraform_required_providers`, `terraform_required_version`, `terraform_unused_declarations`); missing `trivy` returned `{ status: "unavailable" }`.
+  - **Live headless Chromium Playwright:** Provider Library (`providers-mark.svg` loaded, `alt=""`, 4 tabs `minTabHeight: 28px`, `aria-pressed` on `OpenTofu Registry` → `registry.opentofu.org` without download, taxonomy disclosure, 0 errors) and compiled production `media/studio/studio.js` fed with real Rust service responses (`staleBannerVisible`, `severityTablistVisible`, `guidanceVisible`, `varEphemeralVisible`, `tfvarsFilenameVisible`, `outputsPanelVisible`, `outputsRedactedAndUnavailable`, 0 console/page errors, 0 canary secrets in DOM).
+- **Fresh automated suites after final edit:** Service artifact (**73/73**), Extension (44 files, **272/272**, `tsc`, `esbuild`), Studio (48 files, **371/371**, `check`, `build:webview`), plus Backend `e3db577` (`cargo test --locked` **298/298**, Clippy, `rustfmt`, 52 protocol fixtures).
+- **Not run:** Full Inno Setup Windows `.exe` installer build (`package-win32-x64.ps1` — `iscc` is not installed on this machine) and native Windows screen-reader traversal inside an installed desktop binary.
+- **Next:** Terraform/OpenTofu Workspace Milestones M2–M7 + Opt-In Linting are complete and verified on `main`; install Inno Setup (`iscc`) when ready to cut a signed/unsigned Windows installer via `package-win32-x64.ps1`, or begin the next separate initiative.
+
+## Terraform/OpenTofu Workspace M7: Integrated Verification & Cross-Repo Handoff Reconciliation (T23–T27) — 3 December 2026
+
+- **Workspace & paired revisions:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/m7-integrated-verification` (based on `origin/main` `03553c8f1c82`), reconciled with Backend `E:\Orca\CloudForge-Backend\gate-b-ephemeral-snapshot` (`origin/main` `589109a`, protocol v1 Stages 2–14). Reconciled Backend handoff updated on paired docs-only branch `fXrazor/m7-handoff-reconciliation`.
+- **Verification artifacts:** Full M7 report in [M7-VERIFICATION-REPORT.md](docs/cloudforge/terraform-workspace/M7-VERIFICATION-REPORT.md) and updated capability matrix in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **T23 & T25 cross-repo contract suite (`extensions/cloudforge/test/m7IntegratedVerification.test.ts`):** Verifies real Backend `589109a` Stage 14 fixtures (`valid-overlay.json`, `invalid-syntax-fails-closed.json`, `rejected-inputs.json`) through `parseEphemeralSnapshotResponse` with fail-closed `graph`/`resourceValues` withholding and zero secret leakage, proves `.tfvars` redaction + dirty-buffer save blocking + `BufferSnapshotCoordinator` cancellation/newest-only delivery, and proves deterministic `registry.terraform.io` vs. `registry.opentofu.org` vs. `search.opentofu.org` separation, browse-without-download guard, and 4-way artifact taxonomy.
+  - **T23 & T24 Studio single-model reconciliation suite (`extensions/cloudforge/studio/src/m7IntegratedReconciliation.test.ts`, `studio/package.json`):** Proves one `Architecture` + semantic undo history across valid live projection (0 undo steps), invalid-stale retention, out-of-order generation rejection, simultaneous same-field conflict preservation & secret redaction, one-step undoable conflict resolution, `T11` structured expression attribution, preserved unsupported HCL, fail-closed `buildChangeReviewSummary`, and `T20`–`T21` runtime-specific variable provenance & metadata-only outputs.
+  - **T26 accessibility & brand-fallback audit + T27 handoff reconciliation:** Confirmed `cloudforge-providers` uses neutral `providers-mark.svg` (`terraform-mark.svg` has 0 references), explicit localized labels, WCAG ≥24 px target heights (`min-height: 28px` / `24px`), `:focus-visible` outlines, ARIA roles/landmarks, and theme CSS variables; recorded two non-blocking advisories (unused legacy `terraform-mark.svg` file; `#8B5CF6` stroke contrast check in light/dark/high-contrast webview).
+- **Checks run here (fresh across BOTH repos — 1,014 / 1,014 tests passed, 0 failed):**
+  - Backend (`589109a`): `cargo test --locked` (**298/298**: 238 lib + 60 integration), `cargo clippy --locked --all-targets -- -D warnings`, `cargo fmt --check`, `node docs/protocol/fixtures/check-fixtures.mjs` (52 fixtures across Stages 2–14): all clean.
+  - Desktop service artifact tool (`build/lib/test/cloudforgeServiceArtifact.test.ts`): **73/73 passed, 0 failed**.
+  - Desktop Extension (44 files, `CLOUDFORGE_REPO=E:\Orca\CloudForge-Backend\gate-b-ephemeral-snapshot`): **272/272 passed, 0 failed** (including **3/3** in `m7IntegratedVerification.test.ts`); `tsc --noEmit` and `esbuild.mts` clean.
+  - Desktop Studio (48 files): **371/371 passed, 0 failed** (including **2/2** in `m7IntegratedReconciliation.test.ts`); `pnpm check` and `pnpm build:webview` clean.
+  - Desktop root Electron-main/client `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean.
+- **Not run / Gate G release boundary:** Live Windows Code OSS Workbench click-through (including screen-reader/theme visual inspection for `T26`, live `tflint`/`trivy` lint run, and staged installer smoke packaging `CloudForge-Backend` `589109a`) and compiled `out/` Electron-main Mocha execution (`cloudForgeServiceChannel.test.ts`). **No release or installer build is authorized by this verification handoff alone.**
+- **Next:** Merge M7 verification PRs in Code and Backend; next decision for maintainer is whether to authorize a **staged Windows installer build + live Workbench smoke** packaging Backend `589109a` + Code `main` (Gate G release sign-off).
+
+## Opt-In Local Architecture Linting with TFLint & Trivy — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/optin-tflint-trivy-linting`, base `origin/main` (`775807486e60`). Desktop extension only; zero Rust backend or canonical protocol changes.
+- **Spec-driven artifacts:** Approved specification [SPEC-optin-tflint-trivy-linting.md](spec/SPEC-optin-tflint-trivy-linting.md), implementation plan [optin-tflint-trivy-linting-plan.md](tasks/optin-tflint-trivy-linting-plan.md), and completed checklist [optin-tflint-trivy-linting-todo.md](tasks/optin-tflint-trivy-linting-todo.md).
+- **What changed:**
+  - **Pure TFLint parser, combined severity normalizer & runner (`extensions/cloudforge/src/lint/tflintScan.ts`, `tflintRunner.ts`, `test/tflintScan.test.ts`):** Added shell-free `tflint --format=json --no-color` runner handling exit codes `0` (clean) and `2` (issues found) plus graceful `unavailable` on `ENOENT`, 8 MiB stdout safety cap, 120 s timeout, strict JSON parsing with 500-finding cap, path-traversal rejection (`sanitizeRelativeLintFile`), and HTTPS-only rule links. Added `normalizeLintFindings` pairing TFLint with existing `scanWithTrivy` under explicit error/warning separation (`TFLint error` + `Trivy CRITICAL/HIGH` → Error; `TFLint warning` + `Trivy MEDIUM/LOW` → Warning; `TFLint notice` + `Trivy UNKNOWN` → Info).
+  - **On-demand commands, settings & Problems/Project integration (`extensions/cloudforge/package.json`, `package.nls.json`, `src/extension.ts`):** Added `cloudforge.lintArchitecture` (Command Palette + local architecture context menu) and `cloudforge.clearLintFindings`, plus opt-in settings `cloudforge.lint.tflint` and `cloudforge.lint.trivy` (both default `true`, never auto-downloading or running background timers). Published lint diagnostics into a dedicated `cloudforge-lint` Problems collection (`CloudForge (TFLint)` / `CloudForge (Trivy)` with clickable rule-doc links) and folded per-architecture lint error/warning counts into `getArchitectureDiagnostics` so Project panels show red error dots for lint errors without clearing graph/CLI validation diagnostics.
+- **Checks run here (fresh after final edits):**
+  - Manifest JSON validation (`package.json`, `package.nls.json`): clean.
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 43 files): **269/269 passed, 0 failed** (including **5/5** new TDD tests in `test/tflintScan.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite (47 files): **369/369 passed, 0 failed**.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through running `CloudForge: Lint Architecture (TFLint & Trivy)` with local `tflint`/`trivy` binaries on `PATH` and verifying red error-dot updates in `CloudForge Project` and `Project Status`.
+- **Next:** Merge `fXrazor/optin-tflint-trivy-linting` into `origin/main`, then proceed to **M7 Integrated Verification & Release Readiness**.
+
+## Terraform/OpenTofu Workspace M6 T19–T21: Secret-Safe Variable Provenance & Metadata-Only Source-Declared Outputs — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t19-t21-variables-outputs`, integrated with `origin/main` (`339d9929b7d5`). Paired Backend `T19` merged in `CloudForge-Backend` PR #19 (`589109a`, commit `6c63612`; additive `nullable?`, `ephemeral?`, ephemeral default redaction, and filename-only `variableFiles[]` on `readResourceValues` & Stage 14 `projectEphemeralSnapshot`). Zero Rust edits in this Desktop branch.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-variables-outputs-provenance.md](spec/SPEC-variables-outputs-provenance.md), implementation plan [variables-outputs-provenance-plan.md](tasks/variables-outputs-provenance-plan.md), and checklist [variables-outputs-provenance-todo.md](tasks/variables-outputs-provenance-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md) (closes Milestone M6).
+- **What changed:**
+  - **Adapter & pure provenance model (`studio/src/resourceValues.ts`, `variableProvenance.ts`, `variableProvenance.test.ts`, `studio/package.json`):** Extended `parseResourceValues` backwards-compatibly to parse `nullable`, `ephemeral`, and filename-only `variableFiles[]`. Added `runtimeVariablePrecedence` (keeps Terraform and OpenTofu documented precedence strictly separate; never guesses an unknown runtime), `buildVariableProvenance` (declaration file vs. Studio draft origin, `required`/`defaulted`/`redacted-default`, observed disk `.tfvars` filenames + unsaved `.tfvars` buffer candidates, conservative `effectiveStatus: 'unknown'`, and `sensitive` non-persistence warning), and `buildOutputsProvenance` (strictly separated `declared` HCL outputs with sensitive redaction, existing `planChanges` with staleness/non-applied/unverified-input boundary, and explicit `runtimeState: unavailable`).
+  - **Contextual Studio UI (`VariablePanel.tsx`, `OutputsPanel.tsx`, `ResourceOutputs.tsx`, `ResourceWorkspace.tsx`, `App.tsx`, `editor-refinement.css`):** Upgraded `VariablePanel` with per-variable source file & provenance badges, `nullable = false`/`ephemeral` chips, redacted labels, and a collapsed-by-default **Input sources & precedence** disclosure. Added an **Outputs** button beside Resources & Variables in `.inspector-categories` rendering metadata-only `OutputsPanel.tsx`, and clarified metadata-only declaration copy in `ResourceOutputs.tsx`.
+- **Checks run here (fresh after final edits):**
+  - Full Studio unit test suite (46 files): **367/367 passed, 0 failed** (including **3/3** new TDD tests in `src/variableProvenance.test.ts`).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 42 files): **264/264 passed, 0 failed**.
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a staged build packaging `CloudForge-Backend` `589109a` (verifying `VariablePanel` precedence disclosure with disk `.tfvars` filenames and `OutputsPanel` 3-section metadata separation).
+- **Next:** Merge `fXrazor/m6-t19-t21-variables-outputs` into `origin/main`, then draft the Phase 1 spec for the approved **opt-in free TFLint + Trivy architecture linting** slice before M7 integrated verification.
+
+## CF-SDK-001: Cloud SDK product handoff — 3 December 2026
+
+- **Start here:** [Cloud SDK status and public summary](docs/cloudforge/cloud-sdk/README.md); the detailed Code-side discovery snapshot is [here](docs/cloudforge/multicloud-sdk-discovery.md).
+- **Approval status:** Requirements drafts are accepted as a baseline. Gate A remains incomplete pending Graphify. Gates B–E are open. Gate F is approved as planning direction with blockers open. Gate G, application implementation, is not authorized. Provider research is not an implemented capability.
+- **Cross-workstream record:** [Backend public-safe entry](https://github.com/fXrazor/cloudforge-backend/blob/main/docs/cloudforge/cloud-sdk/public-entry.md); [canonical Backend dossier, for authorized readers](https://github.com/fXrazor/cloudforge-backend/blob/main/docs/cloudforge/cloud-sdk/README.md). The public summary links the current Code/Backend task crosswalk without reproducing private Backend evidence.
+- **Existing work:** Preserve the separate [Terraform/OpenTofu workspace](docs/cloudforge/terraform-workspace/README.md) and [agent/learning](docs/cloudforge/agent-learning/README.md) handoffs and their incomplete plans.
+- **Scope:** Documentation-only handoff. No application changes, dependency installation, cloud/IaC operation, or SDK/provider implementation is authorized by this entry.
+
+## Terraform/OpenTofu Workspace M6 T17: Source-Backed Next-Step Guidance, Project Error Dots & Errors/Warnings Separation — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m6-t17-next-step-guidance`, base `origin/main` (`96db37b22b04`). Desktop Studio + Extension Project/Status views only; zero Rust backend or canonical protocol changes.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-source-backed-guidance.md](spec/SPEC-source-backed-guidance.md), implementation plan [source-backed-guidance-plan.md](tasks/source-backed-guidance-plan.md), and completed checklist [source-backed-guidance-todo.md](tasks/source-backed-guidance-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Source-backed next-step guidance (`studio/src/nextStepGuidance.ts`, `nextStepGuidance.test.ts`, `NextStepGuidanceCard.tsx`, `IssuesPanel.tsx`, `ResourceWorkspace.tsx`, `App.tsx`, `editor-refinement.css`, `studio/package.json`):** Added pure deterministic `evaluateArchitectureGuidance` and `evaluateResourceGuidance` engines with strict evidence provenance (`source-fact`, `schema-fact`, `local-check`, `engine-result`, `unavailable`), freshness (`current`, `provisional-buffer`, `stale`, `unavailable`), explicit *"what this does not establish"* boundaries, zero secret leakage, zero network/AI calls, and navigation-only actions. Surfaced contextually at the top of `IssuesPanel` and inside `ResourceWorkspace`'s **Checks** tab.
+  - **Clear Errors vs. Warnings separation (`VisualTopbar.tsx`, `IssuesPanel.tsx`, `ResourceWorkspace.tsx`, `App.tsx`, `editor-refinement.css`):** Replaced the lumped `Issues (N)` Inspector tab count with distinct red error and amber warning badges; added accessible **All / Errors / Warnings** segmented filter tabs inside `IssuesPanel`; wired clicking the topbar **`N errors`** vs. **`N warnings`** pills directly to the matching severity filter; and split `ResourceWorkspace` header counts into separate error and warning counts.
+  - **Visual error-dot markers in Project panels & Project Status (`src/project/model.ts`, `controller.ts`, `projectsView.ts`, `extension.ts`, `src/sidePanel/sidePanel.ts`, `src/sidePanel/model.ts`, `test/architectureStatus.test.ts`, `test/sidePanel.test.ts`):** Added pure `describeArchitectureMarker` and tracked per-architecture graph + CLI validate error/warning counts in `extension.ts`. Both `CloudForge Project` trees (`cloudforge.projects` / `cloudforge.panel.projects`), the `Project Status` sidebar tree, and the `Project Status` webview now display a red error dot (`circle-filled` with `problemsErrorIcon.foreground` / `.arch-dot.is-error`) next to any architecture with errors (even when active), distinctly separated from amber warning indicators.
+- **Checks run here (fresh after final edits):**
+  - Full Studio unit test suite (45 files): **364/364 passed, 0 failed** (including **7/7** new TDD tests in `src/nextStepGuidance.test.ts`).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 42 files): **264/264 passed, 0 failed** (including **3/3** new TDD tests in `test/architectureStatus.test.ts` and updated `test/sidePanel.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through (verifying red error dots on project architectures in `CloudForge Project` and `Project Status`, clicking topbar Errors/Warnings pills into filtered `IssuesPanel`, and inspecting `NextStepGuidanceCard` in `IssuesPanel` and `ResourceWorkspace`).
+- **Next:** Merge `fXrazor/m6-t17-next-step-guidance` into `origin/main`, then begin **M6 `T19`–`T21`** (Backend `T19` secret-safe variable provenance metadata + Studio `T20`/`T21` runtime-specific variable provenance & metadata-only source-declared outputs).
+
+## Terraform/OpenTofu Workspace M4 T12 + M6 T22: Guarded Change Review with Source Provenance & Preserved Unsupported HCL — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m4-t12-m6-change-review`, base `origin/main` (`220cf9578b02`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **Spec-driven artifacts:** Approved V1 specification [SPEC-guarded-change-review.md](spec/SPEC-guarded-change-review.md), implementation plan [guarded-change-review-plan.md](tasks/guarded-change-review-plan.md), and completed checklist [guarded-change-review-todo.md](tasks/guarded-change-review-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Pure change-review provenance model (`extensions/cloudforge/studio/src/changeReview.ts`, `changeReview.test.ts`, `studio/package.json`):** Added `summarizeTargetFileChanges` (diffs Studio draft against baseline for target files, attributing `T11` structured expressions `varRef`/`resourceAttrRef`/`stringTemplate` vs. guided form fields vs. raw additional HCL, listing preserved unsupported HCL expressions/blocks as kept untouched, and redacting sensitive field values to `[Redacted sensitive value]`), `summarizeReviewDiagnostics` (strictly separates `buffer-parse`, `local`, `validation`, `cli`, and existing read-only `plan` previews with explicit revision/staleness and non-applied/unverified-input boundary notes), `evaluateSaveReadiness` (fail-closed gate blocking saves on `UNRESOLVED_CONFLICTS`, target-file `DIRTY_EDITOR_BUFFER`, `STALE_PREVIEW`, or `FILE_MISMATCH`), and `buildChangeReviewSummary`.
+  - **Contextual guarded save UI (`ChangeReviewProvenance.tsx`, `DraftSaveDialog.tsx`, `SaveAllDialog.tsx`, `App.tsx`, `editor-refinement.css`):** Rendered compact disk vs. preview vs. live-buffer provenance, blocking alerts with **Review conflicts** / **Refresh preview** recovery actions, collapsible Studio edits, preserved unsupported HCL, and origin-grouped diagnostics inside both guarded save modals (memoized only while open — zero canvas overhead). When sensitive fields changed, `DraftSaveDialog` collapses the raw HCL `<details>` disclosure by default with an explicit *"Contains sensitive fields — review before expanding"* warning.
+- **Checks run here (fresh after final edits):**
+  - Full Studio unit test suite (44 files): **357/357 passed, 0 failed** (including **7/7** new TDD tests in `src/changeReview.test.ts`).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 41 files): **261/261 passed, 0 failed**.
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through (editing a `T11` structured expression on a resource that also contains unsupported HCL, opening `DraftSaveDialog` and `SaveAllDialog`, verifying stale-preview and dirty-buffer save blocks, and testing sensitive-field collapsed raw HCL disclosure).
+- **Next:** Merge `fXrazor/m4-t12-m6-change-review` into `origin/main`, then draft the Phase 1 spec for **M6 `T17` (Source-Backed Next-Step Guidance)**.
+
+## Terraform/OpenTofu Workspace M3: Live Editor-Buffer Projection & Stale Last-Valid Retention (T06–T08) — 3 December 2026
+
+- **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/m3-live-buffer-projection`, integrated with `origin/main` (`87609c50c652`; paired Backend Stage 14 `projectEphemeralSnapshot` merged in `CloudForge-Backend` PR #14 `f7db918`, commit `e9461cb`; `Z:\CloudForge-Backend` read-only reference). Zero Rust or canonical protocol edits in this branch.
+- **Spec-driven artifacts:** Approved Gate C V1 specification [SPEC-live-buffer-projection.md](spec/SPEC-live-buffer-projection.md), implementation plan [live-buffer-projection-plan.md](tasks/live-buffer-projection-plan.md), and completed checklist [live-buffer-projection-todo.md](tasks/live-buffer-projection-todo.md); capability table updated in [GATE-A-DECISIONS.md](docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md).
+- **What changed:**
+  - **Electron-main broker allowlist & validation (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`, `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts`):** Allowlisted `projectEphemeralSnapshot` and validated opaque workspace/architecture IDs, 64-hex `expectedDiskSourceRevision` / `clientSnapshotKey`, positive `generation`, POSIX relative paths (`isEphemeralRelativePath`, depth 1–4, zero traversal/backslashes), mandatory `.tfvars` redaction (`redacted: true` + zero `text`), bounded arrays (<= 256), and `maxBatchBytes` (1.9 MiB).
+  - **Extension host live projection adapter & coordinator (`extensions/cloudforge/src/canvas/protocol.ts`, `liveProjection.ts`, `canvasPanel.ts`, `extension.ts`, `test/liveProjection.test.ts`):** Added `liveProjection` messages, `postLiveProjection` + `isOpenFor` routing across `CloudForgeCanvasTabs` independent architecture tabs, `onCanvasReady`, pure `buildEphemeralSnapshotRequest` (sends dirty buffers + `.tfvars`/`.terraform.lock.hcl` metadata within 1.85 MiB cap with `omittedFiles` overflow reporting) and `parseEphemeralSnapshotResponse` (orients edges via `orientServiceEdgesForCanvas`, stamps `diskSourceRevision` on `graph` & `resourceValues`, and fails closed with `graph: undefined` / `resourceValues: undefined` on `status: 'invalid'`). Wired `BufferSnapshotCoordinator` (250 ms debounce while the architecture's canvas tab is open), `STALE_SOURCE` recovery refresh, and clean-buffer revert reset in `extension.ts` while retaining the fail-closed `DIRTY_EDITOR_BUFFER` save guard.
+  - **Studio freshness provenance & last-valid retention (`extensions/cloudforge/studio/src/liveProjectionState.ts`, `liveProjectionState.test.ts`, `webviewBridge.ts`, `graphProvenance.ts`, `graphProvenance.test.ts`, `VisualTopbar.tsx`, `TechnicalGraph.tsx`, `App.tsx`, `styles.css`, `technical-graph.css`, `studio/package.json`):** Added pure `LiveProjectionState` reducer enforcing monotonic `generation` ordering and retaining `lastValidSnapshotKey` across `'invalid-stale'` errors; extended `EdgeFreshnessState` with `'provisional-buffer'` and `'stale-buffer'`; updated the topbar revision pill (`Live unsaved` / `Partial live` / `Stale · syntax error`); added a contextual `.live-projection-banner` naming invalid file/version with **Refresh**; and wired `case 'liveProjection':` into `App.tsx` using conflict-preserving `rebase` (`preserveConflicts: true`) with zero per-keystroke Studio undo entries.
+- **Checks run here (fresh after `origin/main` integration at `87609c50c652`):**
+  - Full Studio unit test suite (43 files): **350/350 passed, 0 failed** (including **3/3** in `src/liveProjectionState.test.ts` and **7/7** in `src/graphProvenance.test.ts`).
+  - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 41 files): **261/261 passed, 0 failed** (including **4/4** in `test/liveProjection.test.ts` and **8/8** in `test/bufferSnapshot.test.ts`).
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - Client/Electron-main TypeScript (`tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`): clean (exit 0).
+  - `git diff --check`: clean.
+- **Not run:** Runtime execution of `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` (requires compiled `out/` + `.build/electron` test runner, not built in this worktree) and live Windows Code OSS Workbench click-through against a staged build packaging `CloudForge-Backend` commit `e9461cb` (`f7db918`).
+- **Next:** Merge PR #32 into `main`, then begin **M4 `T12` / M6 `T17`, `T19`–`T22`**.
+
+## Architecture tabs, Project Status, and Configure
+
+- **Worktree and revision** `C:/cf-tabs`, branch `codex/architecture-tabs-project-status`, based on `4b3e056cc821081143097286dbb0ee78fa1cbaaa`. Under `extensions/cloudforge`, Desktop changes are in `src/{canvas,project,sidePanel,templates}`, `src/extension.ts`, the manifest and brand assets. Under `studio/src`, the fixes are in `ResourceFields.tsx`, `additionalTerraform.ts`, and `editor-refinement.css`. The Backend repository and service protocol were used as read-only references.
+- **Commits** `fa803149925` adds independent architecture tabs, Project Status diagnostics, and tab icons. `f76ea5f5ef5` restores Configure scrolling and shows applied additional Terraform blocks in the form.
+- **Issue records** [Project tabs and diagnostics](docs/cloudforge/issues/project-architecture-tabs.md), [Configure scrolling](docs/cloudforge/issues/studio-configure-scroll.md), and [Additional block edits](docs/cloudforge/issues/studio-additional-block-form.md).
+- **Verification** 257 extension tests and 347 Studio tests passed, along with both TypeScript checks, the extension bundle, the Studio production webview build, and `git diff --check`. Chromium reproduced and verified the Configure fixes in the inspector, focused resource workspace, and both Studio views. The canvas host test exercised dirty-draft isolation, active-tab save routing, and background refresh. The installed Workbench with the development extension and an isolated local project verified independent editor tabs, tab reuse, architecture reactivation, current, last-read, and pending diagnostics, and the F and T artwork in the native editor tabs.
+- **Integration** [Desktop PR #31](https://github.com/fXrazor/cloudforge-code/pull/31) includes the current `main` base `fc4e5d0b9aea`. All 257 extension tests, 347 Studio tests, both TypeScript checks, and the Studio webview build passed on the integrated branch.
+- **Workbench smoke** The isolated Windows check used the installed protocol 1 service at `460456e02f196e70cb41821a27c1c60c4d3386ed` and the development extension from this worktree.
+
 ## Terraform/OpenTofu Workspace M6 Studio: Technical Graph Relationship Provenance & Accessible Evidence List (T18) — 2 December 2026
 
 - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `0521c8893a0` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
@@ -197,9 +452,43 @@ The current Code mainline has distinct **Export package…** and **Download…**
 - **Other limits:** The service exposes neither a user-facing canonical package-folder path nor an individual uncached-template fetch. Download exports a package already present in the service cache.
 - **Historical checks:** The earlier extension test suite and webview syntax check passed for the prior working tree. This documentation refresh does not change template UI code; see the focused refresh test handoff below for its own validation.
 
-## Terraform/OpenTofu workspace research — documentation only
+## Terraform/OpenTofu workspace — current status
 
-The research and proposed specifications from the prior planning sessions are now preserved under [docs/cloudforge/terraform-workspace](docs/cloudforge/terraform-workspace/README.md), with an index, plan, task breakdown, specifications, and supporting audits. This is a durable planning handoff only: Gate A remains unresolved, implementation is not authorized by these documents, and no infrastructure operation was performed. The source audits cite historical Code and Backend revisions; recheck current repositories and handoffs before relying on source details or beginning implementation.
+The research and proposed specifications are preserved under [docs/cloudforge/terraform-workspace](docs/cloudforge/terraform-workspace/README.md), with the latest decision matrix, plan, task breakdown, specifications, and supporting audits. The user approved Gate A product decisions and the Backend snapshot proposal at Gate B for incremental implementation. Code implementation evidence at `4b3e056cc82` includes desktop buffer capture and a dirty-buffer save guard, Studio same-field source conflict detection/resolution, structured expression editing, guided registry discovery, and Technical Graph provenance; subsequent Code mainline merges were documentation-only. Those bounded changes do not complete cross-repository live projection or the agent/learning slice.
+
+Backend PR [#15](https://github.com/fXrazor/cloudforge-backend/pull/15) merged a private bounded snapshot/projection proof, and PR [#16](https://github.com/fXrazor/cloudforge-backend/pull/16) updated the Backend handoff. The proof is not wired into the public Stage 14 RPC, so it does not complete cross-repository live projection. The selected strict policy for a new snapshot containing unrepresentable constructs remains unimplemented in the public path: withhold the new graph, preserve raw text, and retain the last valid view clearly marked stale; distinguish `parser-unavailable` from invalid syntax and unsupported constructs. Exact supported constructs and detection coverage, numeric error-code allocation, capability-discovery placement, and retained-graph memory bound remain open. No broader scope or unselected design choice is approved.
+
+The approved agent/learning requirements and their current status are preserved in [docs/cloudforge/agent-learning](docs/cloudforge/agent-learning/README.md). The capability map and integrated handoff are approved only within their stated boundaries; the five module specifications remain drafts for project-owner review. Their approval does not authorize implementation, content acquisition, or infrastructure operations.
+
+### Gate B proposal approval and T03 start — 2 December 2026
+
+At Gate B approval, the user approved the Backend editor-buffer snapshot proposal for incremental implementation: repository `fXrazor/cloudforge-backend`, branch `fxrazor-backend-synchronization-decisions` (then an unmerged review workspace), exact file `docs/superpowers/specs/2026-12-02-terraform-editor-snapshot-protocol-proposal.md`. At that time it was not on Backend main and had no committed revision or GitHub link. The CloudForge Project coordinator is the single cross-repository integration owner.
+
+The approved bounds include saved-file disk authority; top-level project `.tf`/`.tf.json` only; raw editing for both, but no structured `.tf.json` edits until preservation is proven; complete buffer snapshots with per-file versions and rejection of incomplete/oversized snapshots without chunking; transient, unlogged buffers cleared on workspace close; and conflict detection that preserves both drafts and requires explicit resolution, with no automatic merge. If a new snapshot contains a construct the first projection cannot represent, withhold the new graph, preserve raw text, and retain the last valid view clearly marked stale. Distinguish `parser-unavailable` from invalid syntax and unsupported constructs. `.tofu`/`.tofu.json`, persistent profiles, state/runtime access, final performance targets, and unverified registry package-download claims remain outside the approved scope.
+
+At that Gate B checkpoint, **T03 Backend snapshot validation/identity was beginning** against the approved proposal. Live snapshot synchronization was not implemented or tested in that Code session; no implementation PR for that feature was opened. The exact supported-construct set and detection coverage, numeric error-code allocation, capability-discovery placement, and retained-graph memory bound remain open. The strict unsupported-construct behavior was approved, but not a complete syntax subset or a claim that the behavior was implemented.
+
+**Additional selected Studio visibility gate:** the user chose to add settings support before showing any live source updates in Studio; topology-only updates must remain private. Current Code evidence shows why: the graph DTO contains topology and identity, not resource settings (`extensions/cloudforge/studio/src/webviewBridge.ts:18-49`); `extensions/cloudforge/src/canvas/canvasPanel.ts:1057-1066` posts the graph and then asynchronously posts `readResourceValues` for the same graph revision; Studio currently dispatches the graph in `extensions/cloudforge/studio/src/App.tsx:286-354`, then separately hydrates matching-revision values in `App.tsx:433-448`. The settings path is already present in `resourceValues.ts:27-29,330-397,469-494`, but covers the current model/schema rather than arbitrary HCL. `serviceAdapter.ts:186-207` gives new graph resources illustrative defaults before overlays; `fixture.ts:18-25` includes example network, capacity, and VM settings. Publishing graph-only updates can therefore briefly present defaults as if they were source values. `parseResourceValues` marks truncated input, but the current event handler still hydrates it (`resourceValues.ts:92-120`; `App.tsx:443-448`).
+
+**Backend/UI integration proposal (not an API decision):** stage each live graph and its resource-value projection privately under one snapshot identity/revision. Release one Studio refresh only after the settings projection is available, complete, non-truncated, parseable, and within the approved representable subset; hydrate the existing `Architecture` using the existing adapter and preserve raw source. If that readiness check fails, keep the last valid Studio view, mark it stale, and do not expose the new topology. Minimum candidate coverage is the existing editable form/block model, not arbitrary settings round-trip: current literal values and already-supported direct variable bindings can populate fields; redacted values stay hidden, and unsupported expressions remain preserved as raw source rather than fabricated/defaulted form values. New-resource defaults must never count as source data. Before applying, detect overlapping raw-buffer and Studio edits: `historyRebase.ts:81-110,237-250` preserves non-overlapping edits but incoming file values win on the same field, so the existing rebase cannot silently stand in for the approved explicit conflict resolution/no-auto-merge policy.
+
+**Open Backend/Code boundaries:** define what proves settings coverage complete (including missing attributes versus source-absent/defaulted values), how expression/unsupported constructs and parser-unavailable are signaled, how redaction and truncation affect the readiness barrier, and whether graph plus settings arrive atomically or as paired revision-bound results. Also specify the conflict-preflight boundary and retain the existing one-`Architecture`/one-history model. These are recommendations/questions for the Backend session, not approval of a full syntax subset, protocol shape, or implementation. This Code update changes only the decision matrix and handoff; `git diff --check` is the applicable validation, with no build, test, Terraform/OpenTofu command, or infrastructure operation run.
+
+**Cross-repository documentation mismatch observed at Gate B recording:** the proposal's status then said “Proposed for Gate A/T02 review only. Not approved, implemented, or part of the canonical protocol contract.” The Backend `HANDOFF.md` also said T02 drafting only and that the proposal was not approved or implemented. Both were in the unmerged Backend review workspace, not Backend main. The earlier Code update recorded the user's subsequent Gate B approval and asked the Backend owner to update its proposal and handoff status there. No GitHub link or committed revision is claimed for that proposal.
+
+### Studio source conflict foundation — mainline
+
+The narrow, settings-only preflight prototyped in the earlier `fxrazor-terraform-workspace-gate-a` worktree is superseded and is not carried as a separate helper. Code mainline already contains the broader `extensions/cloudforge/studio/src/sourceConflicts.ts` implementation and `SourceConflictDialog.tsx` integration from commit `ac338155f76`, including same-field property, setting, and binding conflict detection, preservation, review, and explicit resolution. Its focused and full Studio validation is recorded in the associated mainline decision/specification handoffs; this session will rerun the focused checks after integrating current `origin/main`.
+
+The mainline conflict foundation does not complete snapshot transport, settings-first staging/publication, unsupported-source gating, or Backend validation. A detected field conflict is not permission to publish other unvalidated source; the approved snapshot and strict unsupported-input boundaries continue to apply. No Terraform/OpenTofu command, state access, protocol change, or infrastructure operation was performed.
+
+### Documentation integration record — 2 December 2026
+
+**Code workspace:** isolated worktree on branch `fxrazor-terraform-workspace-gate-a`, based on Code `origin/main` revision `4b3e056cc821081143097286dbb0ee78fa1cbaaa`. Documentation integration commits `fa1e28c2337` and `f9c4334247c` were merged into `main` by PR #28 at merge commit `b1402f0a0b7c1e3ce4aaa26e4457e0e0b18de81c`. No Backend files were changed. The integration updates this handoff, the Terraform workspace README, plan, task list, Gate A decision record and detailed decision matrix; it also adds `docs/cloudforge/agent-learning/` with an index and the preserved capability map, integrated and Code/product handoffs, discovery report, cross-cutting review, and five module drafts. The narrower settings-only conflict helper was not retained because the broader `sourceConflicts.ts` implementation is already in mainline.
+
+**Checks:** `corepack pnpm --dir extensions\cloudforge\studio exec node --test src\sourceConflicts.test.ts` passed (6 tests); `corepack pnpm --dir extensions\cloudforge\studio check` passed; local Markdown targets in the 16 Terraform/agent-learning documents and `git diff --check` passed. No Terraform/OpenTofu execution, infrastructure operation, or Backend validation was performed.
+
+**Remaining and next action:** Code mainline still lacks the public Stage 14 RPC integration, settings-first live Studio publication, and strict unsupported-source stale-view behavior. The private Backend proof in PR #15 does not close these gates or establish a complete supported syntax subset. GitHub Issues are disabled, so the PR template's issue-association request could not be followed; it is a template recommendation, not an enforced rule. GitHub reported no `main` branch protection and no applicable repository/inherited rulesets, and the documentation PR was clean with no required checks; it was merged through the normal PR route without an issue link. No unrelated issue was invented and no protection was bypassed.
 
 ## Explicit catalogue refresh retries an unavailable status read — 1 December 2026
 
@@ -2616,3 +2905,39 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 - **Installer:** [CloudForgeSetup-x64-d8c253fd95b.exe](Z:/CFStage/CloudForgeSetup-x64-d8c253fd95b.exe) (`324,910,951` bytes, SHA-256 `2269158abd048c8f5d46e62ff57b2601e5f1675ef28608f5ca59675c228b33e1`, unsigned `ServiceSigned: false`), paired with Rust service `f6ccff1af12a8c60911b8e9977f7127700d2df5c` (`4,847,104` bytes, SHA-256 `ee20be59e58febef29b01877ae117914605284ae94d69871ed89fdfa31ba35ba`) and VSIX `7accf785...`.
 - **Live Packaged Smoke ([report-cloudforge-d8c253fd95b.json](Z:/CFStage/smoke/report-cloudforge-d8c253fd95b.json)):** **5/5 passed** ([01-packaged-cloudforge-terraform-editor.png](Z:/CFStage/smoke/run-cloudforge-d8c253fd95b/01-packaged-cloudforge-terraform-editor.png) & [02-packaged-cloudforge-studio-stage10.png](Z:/CFStage/smoke/run-cloudforge-d8c253fd95b/02-packaged-cloudforge-studio-stage10.png) visually inspected): confirmed `CloudForge` title branding, zero VS Code onboarding modal on cold launch, Terraform grammar + Breadcrumbs + Schema Hover, CloudForge Side Panel Activity Bar icon, Codex provider mark/version selector, live Stage 10 offline init (`101 ms`), Stage 9A validate (`75 ms`), Stage 9B plan (`176 ms`, zero secret/path leaks), and `0` payload `cloudforge-service.exe` orphans on quit.
 - **Installed Upgrade (`%LOCALAPPDATA%\Programs\CloudForge\CloudForge.exe`):** Silent per-user upgrade exited `0`; `serviceArtifact.ts --verify` passed (`nameLong=CloudForge`, `applicationName=cloudforge`, `commit=d8c253fd95b`, Rust `f6ccff1af12a`).
+
+## Studio Canvas and Code Sync — Auto/Restricted and editor caret fix — 3 December 2026
+
+- Isolated Code worktree: `C:\Users\dalep\.codex\worktrees\canvas-code-sync\CloudForge-Code`, branch `codex/canvas-code-sync`; implemented from `8bcc840c7573733ce312724b76c68b76ed00eadd`, then rebased onto fetched `origin/main` at `d77b2ab4e9f` before integration.
+- Implemented Auto/Restricted sync in `extensions/cloudforge/studio/src/CodePanel.tsx`, `ResourceWorkspace.tsx`, and `App.tsx`. Restricted remains the default and is persisted per user. Auto applies valid Terraform edits to the shared Studio architecture after a short pause, then saves only the edited source file through the existing Rust guarded preview/apply flow. Saves serialize against the returned source revision; invalid/additional Terraform remains manual. Native VS Code dirty buffers are not autosaved.
+- Fixed the Studio editor's external value synchronization in `extensions/cloudforge/studio/src/CodeEditor.tsx`: preserve/clamp the Monaco selection across model replacement, relayout after local fonts load, and use Monaco's monospace stack in the fallback textarea. This directly addresses the reported visible-caret/Backspace mismatch in `azurerm_resource_group.main.name`.
+- Added a compact sync-mode selector and mode-specific editing guidance to both Studio code surfaces. `git diff --check` and the Studio TypeScript check passed. Tests and full webview/desktop builds were not run.
+- **Remaining:** manually reproduce the reported caret case in the hosted Studio and exercise Auto/Restricted with edits, invalid intermediate syntax, a concurrent disk revision, and edits made during an in-flight auto-save. Verify no unrelated source file changes occur.
+
+## Technical Graph — stale icon recovery — 3 December 2026
+
+- Isolated Code worktree: `C:\Users\dalep\.codex\worktrees\canvas-code-sync\CloudForge-Code`, branch `codex/studio-icon-recovery`, based on `origin/main` `4a6ded8536aa83e86a4a06ed9db6f6ccde20e706`.
+- Repaired stale persisted catalogue icon paths from the currently loaded type-to-icon map in `extensions/cloudforge/studio/src/coreIcons.ts` / `catalogue.ts`. Explicit resource `iconOverride` remains authoritative.
+- Added one-time provider-specific fallback behavior to both Technical Graph card and network icon renderers in `extensions/cloudforge/studio/src/TechnicalGraph.tsx`; added a regression case for stale saved paths in `extensions/cloudforge/studio/src/serviceAdapter.test.ts`.
+- Follow-up review keys both image elements by provider and icon path so a corrected catalogue image resets failed-image fallback/hidden state.
+- Checks: Studio TypeScript check passed; focused service-adapter and Technical Graph tests passed **62/62**; `git diff --check` passed. The screenshot scenario has not yet been manually reproduced in a running desktop/webview.
+- **Next action:** review the code diff, then manually confirm old and current Azure resource icons load in the packaged Technical Graph and inspect browser console/network failures if any remain.
+
+## Studio saved template layout repair — 3 December 2026
+
+- Isolated Code worktree: `C:\Users\dalep\.codex\worktrees\template-layout-reopen\CloudForge-Code`, branch `codex/studio-template-layout-reopen`, based on `origin/main` `755f42ec16ea381561c3c8d52403d3058a330b47`.
+- The template containment work is already present in this baseline. Reopening older diagrams with saved node positions bypassed the first-open arrange pass, leaving legacy VNet/subnet placements unchanged.
+- Shared geometry checks now drive both template insertion and saved-layout recovery. On the first complete projection of a saved resource-only diagram with containment or sibling-overlap violations, Studio reruns the existing hierarchy-aware arranger; valid saved layouts keep their layout. Recovery is suppressed when saved frames or annotations exist, because those overlays are not projected into `assembled.items` on reopen; incomplete graphs also cannot trigger recovery.
+- Files: `extensions/cloudforge/studio/src/autoLayout.ts`, `templateLayout.ts`, `serviceAdapter.ts`, and `serviceAdapter.test.ts`.
+- Checks after review fixes: Studio TypeScript check passed; focused service adapter, auto-layout, and template-layout tests passed **39/39** and `git diff --check` passed. Review coverage reproduced the saved-overlay positioning regression before fixing it and checks overlay/partial-graph preservation and stable positions on a second reopen. The hosted/packaged Studio has not been manually checked.
+- Separate remaining gap: `buildHostViewState` currently writes empty frames/annotations and reopening projects only restores drawing items from `previousArchitecture`; durable Studio drawing persistence needs its own implementation.
+- Limitation: saved state has no template-origin marker, so intentionally overlapping resource-only diagrams can also trigger recovery on reopen. Saved drawing overlays suppress recovery, and valid non-overlapping layouts retain their positions.
+- **Next:** reopen an affected Terraform template project in a current packaged Code OSS build and verify that subnet workloads and nested containers render in their expected parents.
+
+## Studio Auto mode: restore explicit additional-Terraform review — 3 December 2026
+
+- Worktree `C:/cf-autosave-followup`, branch `codex/autosave-followup`, base `755f42ec16ea381561c3c8d52403d3058a330b47`. Desktop Studio only; ownership is `extensions/cloudforge/studio/src/CodePanel.tsx` and this handoff entry.
+- Fixed the explicit Review action in Auto mode: it previously re-entered the automatic path, which either returned immediately for existing additional Terraform or repeated the needs-review error for newly added additional Terraform. Explicit actions now reach the existing guarded review flow. Ordinary explicitly applied edits in Auto mode still request the existing automatic file save.
+- Checks: Studio TypeScript passed; focused `providerForms.test.ts` and `attributeBlocks.test.ts` passed 18/18; `git diff --check` passed. These suites cover HCL preservation, schema guards and code application; the Review button has not been exercised in a running webview.
+- Outstanding source-audit findings in `App.tsx`: one global latest request can discard a pending edit to a different file; queued preview/apply work does not recheck Auto/Restricted mode; a successful apply can return to idle before its new source revision refresh. These remain separate follow-up work, not fixes in this slice.
+- Next action: exercise Review with existing and newly added additional Terraform in Auto mode in the hosted Studio, then prioritize the multi-file save queue and mode/revision races above.

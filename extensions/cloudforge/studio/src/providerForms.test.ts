@@ -138,6 +138,18 @@ test('resource Terraform adds ordinary fields to forms and preserves dynamic blo
 	let history = historyReducer(createHistory(architecture), { type: 'applyResourceCode', resources });
 	assert.equal(history.past.length, 1);
 	assert.match(terraformCode(history.present, resource.id), /dynamic "network_interface"/);
+	assert.match(additionalTerraformItems(history.present.resources[0])[0].preview!, /for_each = var\.interfaces/);
+	const updatedCode = terraformCode(history.present, resource.id)
+		.replace('var.interfaces', 'var.updated_interfaces')
+		.replace('name = network_interface.value.name', 'name = network_interface.value.name\n      settings = { api_key = "test-value", enabled = true }');
+	const updated = applyTerraformDraft(history.present, updatedCode, resource.id, { allowAdditional: true });
+	history = historyReducer(history, { type: 'applyResourceCode', resources: updated });
+	const preview = additionalTerraformItems(history.present.resources[0])[0].preview!;
+	assert.match(preview, /for_each = var\.updated_interfaces/);
+	assert.match(preview, /api_key = "\[Sensitive value omitted\]", enabled = true/);
+	assert.match(terraformCode(history.present, resource.id), /api_key = "test-value"/);
+	history = historyReducer(history, { type: 'undo' });
+	assert.match(additionalTerraformItems(history.present.resources[0])[0].preview!, /for_each = var\.interfaces/);
 	history = historyReducer(history, { type: 'update', id: resource.id, patch: { settings: { ...resources[0].settings, sku: 'Standard_D8_v5' } } });
 	assert.match(terraformCode(history.present, resource.id), /dynamic "network_interface"/);
 	history = historyReducer(history, { type: 'undo' });

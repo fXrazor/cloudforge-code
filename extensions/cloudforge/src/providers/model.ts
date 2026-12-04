@@ -97,6 +97,14 @@ export function registryDisplayName(addressOrHost: string): string {
 	return rawHost ?? addressOrHost;
 }
 
+/**
+ * Which official mark file a provider address should use, so Terraform and OpenTofu
+ * packages aren't mixed up. Unknown hosts fall back to the Terraform mark.
+ */
+export function providerMarkFile(address: string): 'terraform' | 'opentofu' {
+	return registryHostOf(address) === OPENTOFU_REGISTRY_HOST ? 'opentofu' : 'terraform';
+}
+
 /** `registry.terraform.io/hashicorp/azurerm` → `hashicorp/azurerm`. */
 export function shortProviderName(address: string): string {
 	const parts = address.split('/');

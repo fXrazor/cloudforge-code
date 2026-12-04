@@ -7,7 +7,7 @@
 // Activity Bar container ("In This Architecture", "Downloaded", "Terraform Registry", and
 // "OpenTofu Registry"). Every download, extraction, and removal stays behind the Rust service.
 
-import { EventEmitter, l10n, MarkdownString, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, type Event, type TreeDataProvider } from 'vscode';
+import { EventEmitter, l10n, MarkdownString, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, Uri, type Event, type ExtensionContext, type TreeDataProvider } from 'vscode';
 import { formatMirrorBytes } from '../providerMirror/model';
 import {
 	BROWSE_GROUPS,
@@ -21,6 +21,7 @@ import {
 	providerGuidance,
 	registryDisplayName,
 	registryHostOf,
+	providerMarkFile,
 	registryPageUrl,
 	shortProviderName,
 	type BrowseGroup,
@@ -61,7 +62,16 @@ export class ProvidersViewProvider {
 	constructor(
 		private readonly load: () => Promise<ProvidersModel | undefined>,
 		private readonly loadVersions: (address: string, refresh: boolean) => Promise<{ readonly versions: readonly string[]; readonly stale: boolean } | undefined>,
+		private readonly context?: ExtensionContext,
 	) { }
+
+	/** Official provider mark for a registry address (Terraform vs OpenTofu), so downloads don't get mixed up. */
+	private providerMark(address: string): ThemeIcon | Uri {
+		if (!this.context) {
+			return new ThemeIcon('package');
+		}
+		return Uri.joinPath(this.context.extensionUri, 'resources', 'providers', providerMarkFile(address) + '.svg');
+	}
 
 	/** Creates a focused VS Code TreeDataProvider for one split view under `cloudforge-providers`. */
 	sectionProvider(section: ProvidersSectionKind): TreeDataProvider<ProvidersNode> {
@@ -217,7 +227,7 @@ export class ProvidersViewProvider {
 				const item = new TreeItem(row.display, TreeItemCollapsibleState.Collapsed);
 				item.id = 'provider:' + row.address;
 				item.description = registryDisplayName(row.address);
-				item.iconPath = new ThemeIcon('package');
+				item.iconPath = this.providerMark(row.address);
 				item.contextValue = 'providerInstalled.registry';
 				item.tooltip = installedProviderTooltip(row);
 				return item;
@@ -252,7 +262,7 @@ export class ProvidersViewProvider {
 				const installed = this.model?.installed.find(row => row.address === provider.address);
 				const used = this.model?.project.find(row => row.address === provider.address);
 				item.description = provider.description + (installed ? ' · ' + l10n.t('{0} downloaded', installed.versions.length) : '') + (used?.version ? ' · ' + l10n.t('project uses {0}', used.version) : '');
-				item.iconPath = new ThemeIcon(installed ? 'package' : 'cloud');
+				item.iconPath = this.providerMark(provider.address);
 				item.contextValue = 'providerBrowse.registry';
 				item.tooltip = browseProviderTooltip(provider);
 				return item;

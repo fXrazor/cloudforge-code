@@ -12,6 +12,7 @@ import { parseVariableInput } from './variableInputs.ts';
 import { providerRegions } from './fixture.ts';
 import { acceptsAzureRegionInput } from './fieldBindings.ts';
 import type { HostCloudRegionsPayload } from './webviewBridge.ts';
+import type { VariableProvenanceSummary } from './variableProvenance.ts';
 
 const displayValue = (value: VariableValue | undefined) => value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
 
@@ -68,9 +69,10 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 	</form>;
 }
 
-export function VariablePanel({ architecture, dispatch, code, azureRegions, selectedIds = [] }: {
-	architecture: Architecture; dispatch: Dispatch<Action>; code: boolean; azureRegions?: HostCloudRegionsPayload; selectedIds?: readonly string[];
+export function VariablePanel({ architecture, dispatch, code, azureRegions, selectedIds = [], provenance }: {
+	architecture: Architecture; dispatch: Dispatch<Action>; code: boolean; azureRegions?: HostCloudRegionsPayload; selectedIds?: readonly string[]; provenance?: VariableProvenanceSummary;
 }) {
+	const provenanceByName = new Map((provenance?.entries ?? []).map(entry => [entry.name, entry]));
 	const variables = architecture.variables ?? [];
 	const uses = variableUses(architecture);
 	const [importing, setImporting] = useState(false);
@@ -130,14 +132,61 @@ export function VariablePanel({ architecture, dispatch, code, azureRegions, sele
 	return <section ref={list} className="variables-panel">
 		<header><h2>Variables <span className="faint">{variables.length}</span></h2><span className="spacer"/><button aria-label="Import variables" title="Import .tf or .tfvars variables" onClick={() => setImporting(true)}><Download size={16}/></button><button aria-label="Create variable" title="Create variable" onClick={() => edit({ id: crypto.randomUUID(), name: '', type: 'string', description: '', sensitive: false })}><Plus size={16} /></button></header>
 		<button type="button" className="quiet-button" data-region-input onClick={() => { returnFocus.current = 'azure-region'; setAddingRegion(true); }}><MapPin size={14} aria-hidden="true" />Add Azure region</button>
+		{provenance && (
+			<details className="variable-provenance-guide">
+				<summary>
+					<span>Input sources &amp; precedence</span>
+					<span className="provenance-chip">
+						{provenance.precedence.runtime === 'opentofu' ? 'OpenTofu' : provenance.precedence.runtime === 'terraform' ? 'Terraform' : 'Runtime unknown'}
+						{provenance.observedVariableFiles.length > 0 ? ` · ${provenance.observedVariableFiles.length} .tfvars` : ''}
+					</span>
+				</summary>
+				<div className="variable-provenance-body">
+					<p className="field-help"><strong>Effective runtime values are unknown in Studio.</strong> Unobserved sources: {provenance.unobservedSources.join(', ')}.</p>
+					{provenance.observedVariableFiles.length > 0 && (
+						<div>
+							<p className="field-help"><strong>Observed .tfvars files on disk (filenames only, values redacted):</strong></p>
+							<ul className="provenance-file-list">
+								{provenance.observedVariableFiles.map(vf => (
+									<li key={vf.file}><code>{vf.file}</code><span>{vf.autoLoaded ? 'auto-loaded · redacted' : 'explicit -var-file · redacted'}</span></li>
+								))}
+							</ul>
+						</div>
+					)}
+					{provenance.unsavedVariableFileCandidates.length > 0 && (
+						<p className="field-help"><strong>Unsaved .tfvars buffer candidate(s) (not applied):</strong> {provenance.unsavedVariableFileCandidates.join(', ')}.</p>
+					)}
+					<p className="field-help"><strong>{provenance.precedence.label}</strong></p>
+					<ol className="provenance-tiers">
+						{provenance.precedence.tiers.map(tier => <li key={tier}>{tier}</li>)}
+					</ol>
+					<small>{provenance.precedence.runtimeNote}</small>
+					<small>{provenance.sensitiveBoundaryNote}</small>
+				</div>
+			</details>
+		)}
 		{variables.length>0&&<label className="lab-search"><Search size={14} /><input aria-label="Search variables" placeholder="Search variables" value={query} onChange={event => setQuery(event.target.value)} /></label>}
   {variables.length>0&&<div className="variable-list-options"><select aria-label="Sort variables" value={sort} onChange={event => setSort(event.target.value)}><option value="name-asc">Name asc</option><option value="name-desc">Name desc</option><option value="updated-asc">Last updated asc</option><option value="updated-desc">Last updated desc</option></select><select aria-label="Filter variables" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All variables</option><option value="sensitive">Sensitive</option><option value="required">Required inputs</option><option value="referenced">Referenced</option></select></div>}
   {copied && <p role="status" className="field-help">{copied}</p>}
 		{missing.length > 0 && <div className="variable-discovery"><p>{missing.length} referenced inputs have no declaration. Review their types after adding.</p><button onClick={() => dispatch({ type: 'addVariables', variables: missing.map(name => ({ id: crypto.randomUUID(), name, type: 'any', description: 'Discovered from a draft var reference; review the type.', sensitive: isSensitiveProperty(name) })) })}>Add referenced variables</button></div>}
-		{filtered.map(variable => <article className="variable-card" key={variable.id}>
-			<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} onClick={() => edit(variable)}><strong>{variable.name}</strong><span className="variable-scope">Architecture</span><span>{variable.sensitive ? <><LockKeyhole size={12} /> Sensitive value</> : (variable.value === undefined && variable.defaultValue === undefined ? 'Required input' : displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""')}</span></button>
-			<footer><button aria-label={'Copy reference to ' + variable.name} onClick={() => { void navigator.clipboard.writeText('var.' + variable.name).then(() => setCopied('Copied var.' + variable.name), () => setCopied('Clipboard unavailable. Reference: var.' + variable.name)); }}><Copy size={12}/></button><span>{variable.type} · {uses.get(variable.name)?.size ?? 0} resource uses</span><button disabled={uses.has(variable.name)} title={uses.has(variable.name) ? 'Remove resource references first' : 'Delete variable'} onClick={() => dispatch({ type: 'deleteVariable', id: variable.id })}>Delete</button></footer>
-		</article>)}
+		{filtered.map(variable => {
+			const meta = provenanceByName.get(variable.name);
+			const originLabel = meta?.origin === 'source-declared' && meta.file ? meta.file : meta ? 'Studio draft' : 'Architecture';
+			return <article className="variable-card" key={variable.id}>
+				<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} onClick={() => edit(variable)}>
+					<strong>{variable.name}</strong>
+					<span className="variable-scope">{originLabel}</span>
+					<span>{variable.sensitive || meta?.ephemeral ? <><LockKeyhole size={12} /> {meta?.ephemeral ? 'Ephemeral (redacted)' : 'Sensitive (redacted)'}</> : (variable.value === undefined && variable.defaultValue === undefined ? 'Required input · effective unknown' : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""') + (meta ? ' (default · effective unknown)' : ''))}</span>
+				</button>
+				{meta && (meta.nullable === false || meta.ephemeral) && (
+					<div className="variable-meta-chips">
+						{meta.nullable === false && <span className="provenance-chip">nullable = false</span>}
+						{meta.ephemeral && <span className="provenance-chip is-warning">ephemeral</span>}
+					</div>
+				)}
+				<footer><button aria-label={'Copy reference to ' + variable.name} onClick={() => { void navigator.clipboard.writeText('var.' + variable.name).then(() => setCopied('Copied var.' + variable.name), () => setCopied('Clipboard unavailable. Reference: var.' + variable.name)); }}><Copy size={12}/></button><span>{variable.type} · {uses.get(variable.name)?.size ?? 0} resource uses</span><button disabled={uses.has(variable.name)} title={uses.has(variable.name) ? 'Remove resource references first' : 'Delete variable'} onClick={() => dispatch({ type: 'deleteVariable', id: variable.id })}>Delete</button></footer>
+			</article>;
+		})}
 		{!variables.length && <div className="variable-empty"><Variable size={24}/><h3>Define once, reuse in your resources</h3><p>An input keeps shared settings, such as a region, consistent across the architecture.</p><div className="variable-empty-example"><span>Example input</span><code>deployment_region</code><span>Example value</span><code>uksouth</code></div><p>Choose <strong>Variable</strong> beside a resource field to connect an input.</p><button onClick={()=>edit({id:crypto.randomUUID(),name:'',type:'string',description:'',sensitive:false})}><Plus size={15}/>Create your first variable</button></div>}
 		{variables.length > 0 && !filtered.length && <p role="status">No matching variables.</p>}
 	</section>;

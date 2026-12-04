@@ -43,6 +43,11 @@ type GraphFlowNode = CardNode | LaneNode | GhostNode;
 type EdgeData = { edge?: GraphEdge; tree?: boolean; input?: boolean; /** Precomputed path (tree connectors). */ d?: string; route: RouteStyle; state: 'normal' | 'trace' | 'dim' | 'selected'; animate: boolean; label: string };
 type GraphFlowEdge = Edge<EdgeData, 'graph'>;
 
+function graphFallbackIcon(provider: string) {
+	const icon = provider === 'aws' ? 'catalog-icons/aws/aws-management-console.svg' : provider === 'gcp' ? 'catalog-icons/gcp/gcp-cloud-generic.svg' : 'catalog-icons/azure/azure-all-resources.svg';
+	return './assets/' + icon;
+}
+
 export const categoryNames: Record<GraphCategory, string> = relationshipNames;
 const graphLayouts = [
 	{ id: 'layers', label: 'Layers', short: 'Layers', icon: Rows3, hint: 'rows in reading order: scope, network, security, identity, compute, data, monitoring' },
@@ -70,7 +75,11 @@ const GraphCard = memo(function GraphCard({ data, selected }: NodeProps<CardNode
 		<Handle type="source" id="out-left" position={HandlePosition.Left} className="tg-handle" isConnectable={false} />
 		<Handle type="source" id="out-right" position={HandlePosition.Right} className="tg-handle" isConnectable={false} />
 		<div className="tg-card-head">
-			<img src={'./assets/' + node.icon} alt="" className="tg-icon" />
+			<img key={node.provider + ':' + node.icon} src={'./assets/' + node.icon} alt="" className="tg-icon" onError={event => {
+				const image = event.currentTarget;
+				if (image.dataset.fallback) { image.hidden = true; return; }
+				image.dataset.fallback = 'true'; image.src = graphFallbackIcon(node.provider);
+			}} />
 			<div className="tg-card-title">
 				{editing
 					? <input className="tg-rename nodrag nopan" aria-label={'Rename ' + node.label} autoFocus value={draft} onChange={event => setDraft(event.target.value)}
@@ -199,6 +208,10 @@ export interface TechnicalGraphProps {
 	sourceRevision?: string;
 	/** True when Studio has unsaved canvas edits relative to the last saved host revision (presentation-only). */
 	draftModified?: boolean;
+	/** Active Stage 14 ephemeral snapshot key when projecting unsaved editor buffers (presentation-only). */
+	ephemeralSnapshotKey?: string;
+	/** Active live editor-buffer projection freshness state (presentation-only). */
+	liveBufferState?: 'live' | 'partial' | 'invalid-stale' | 'stale';
 }
 
 /** Refuse any action that could move or restructure the project. */
@@ -207,7 +220,7 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 	onEdit(action); return true;
 }
 
-export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified }: TechnicalGraphProps) {
+export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
 	const [zoom, setZoom] = useState(1);
 	const [query, setQuery] = useState('');
@@ -512,7 +525,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		{(selectedEdge || selectedNode) && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
 			focused={!!selectedNode && presentation.focus?.id === selectedNode.id} onFocus={id => onPresentation({ type: 'set', patch: { focus: presentation.focus?.id === id ? undefined : { id, depth: 2 } } })}
 			onOpenSource={onOpenSource} hasSource={hasSource}
-			sourceRevision={sourceRevision} draftModified={draftModified} includeMembership={presentation.showMembership}
+			sourceRevision={sourceRevision} draftModified={draftModified} ephemeralSnapshotKey={ephemeralSnapshotKey} liveBufferState={liveBufferState} includeMembership={presentation.showMembership}
 			moduleInspections={moduleInspections} onInspectModule={onInspectModule}
 			pathTargetId={pathTargetId} onPathTarget={setPathTargetId} tracedPath={tracedPath}
 			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onSelectEdge={setSelectedEdgeId} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); onSelect(''); }} />}
@@ -521,12 +534,12 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	</main>;
 });
 
-function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, hasSource, sourceRevision, draftModified, includeMembership, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onSelectEdge, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; hasSource: Readonly<Record<string, boolean>>; sourceRevision?: string; draftModified?: boolean; includeMembership: boolean; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onSelectEdge: (edgeId: string) => void; onClose: () => void }) {
+function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, hasSource, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState, includeMembership, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onSelectEdge, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; hasSource: Readonly<Record<string, boolean>>; sourceRevision?: string; draftModified?: boolean; ephemeralSnapshotKey?: string; liveBufferState?: 'live' | 'partial' | 'invalid-stale' | 'stale'; includeMembership: boolean; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onSelectEdge: (edgeId: string) => void; onClose: () => void }) {
 	const [modulePath, setModulePath] = useState<readonly string[]>(() => node?.module ? [node.name] : []);
 	useEffect(() => { setModulePath(node?.module ? [node.name] : []); }, [node?.id, node?.name, node?.module]);
 	const label = (id: string) => snapshot.nodes.find(item => item.id === id)?.label ?? id;
 	if (edge) {
-		const summary = summarizeEdgeProvenance(edge, { sourceRevision, draftModified });
+		const summary = summarizeEdgeProvenance(edge, { sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState });
 		const canOpenConsumerSource = !!onOpenSource && !!hasSource[edge.target];
 		return <aside className="tg-why" aria-label="Why this relationship exists">
 			<header>
@@ -929,7 +942,11 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 					{node.exposure && node.exposure.kind !== 'behind-entry' && <circle r={r + 7} className="tg-force-exposed" />}
 					<circle r={r + 4} className="tg-force-halo" />
 					<circle r={r} className="tg-force-disc" />
-					<image href={'./assets/' + node.icon} x={-icon / 2} y={-icon / 2} width={icon} height={icon} />
+					<image key={node.provider + ':' + node.icon} href={'./assets/' + node.icon} x={-icon / 2} y={-icon / 2} width={icon} height={icon} onError={event => {
+						const image = event.currentTarget;
+						if (image.getAttribute('data-fallback')) { image.setAttribute('visibility', 'hidden'); return; }
+						image.setAttribute('data-fallback', 'true'); image.setAttribute('href', graphFallbackIcon(node.provider));
+					}} />
 					{issues > 0 && <g transform={`translate(${r * 0.72} ${-r * 0.72})`} className={overlay?.errors ? 'tg-force-issue is-error' : 'tg-force-issue'}><circle r={7.5} /><text dy="0.35em" textAnchor="middle">{issues > 9 ? '9+' : issues}</text></g>}
 					{showLabel(node.id, r) && <text y={r + 15} textAnchor="middle" className="tg-force-label" style={{ fontSize: Math.min(15, 11.5 + (r - base) * 0.12) + 'px' }}>{node.label.length > 24 ? node.label.slice(0, 23) + '…' : node.label}</text>}
 				</g>;

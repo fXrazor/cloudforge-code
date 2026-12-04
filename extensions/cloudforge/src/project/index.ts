@@ -36,7 +36,7 @@ function extractArchitectureId(arg: unknown): string | undefined {
 export function activateProjects(context: ExtensionContext, graph: GraphHost): ProjectController {
 	const controller = new ProjectController(context, graph);
 	const view = new ProjectsViewProvider(controller);
-	const gallery = new ProjectGalleryPanel(controller);
+	const gallery = new ProjectGalleryPanel(controller, context.extensionUri);
 	const projectTree = { treeDataProvider: view, dragAndDropController: view };
 	context.subscriptions.push(controller, view, gallery, window.createTreeView('cloudforge.projects', projectTree), window.createTreeView('cloudforge.panel.projects', projectTree));
 
