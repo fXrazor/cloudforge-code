@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Local performance checklist measurements
+
+- Built a production Studio preview from Desktop `fbfe4fd9149` in `C:/cf-studio-perf`. Used Edge 158, a 1440 × 900 viewport, reduced motion, and the large estate fixture with 16 copies (2,016 resources).
+- Measured 30 warmed Impact overlay openings, each from No overlay to the rendered overlay plus two animation frames, after three excluded warm-ups. Median 868 ms, p95 973 ms, 55 long tasks observed during the 30 samples. No uncaught browser errors.
+- Measured 30 warmed resource detail openings from a graph card double click to the rendered Close resource details control plus two animation frames. Closed details between samples. Median 1,820 ms, p95 2,170 ms, and 42 long tasks. No uncaught browser errors. Profile this path first because it has the higher median and tail latency of the two measured interactions.
+- These preview timings do not establish native CPU, memory, or sidecar use. Use a matched Windows build for the one- and two-window checklist. Canvas drag and the full edit/undo sequence still need controlled runs.
+
 ## Graph renderer checklist follow-up
 
 - Continued in `C:/cf-studio-perf` on `codex/studio-performance`, based on `bd6a8c89d5d`. `TechnicalGraph.tsx` computes ownership descendant counts only when the Ownership tree needs them. This avoids a 0.62 ms median calculation on the 2,016-node fixture (30 measurements).
