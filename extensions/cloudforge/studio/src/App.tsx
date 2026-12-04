@@ -63,6 +63,7 @@ import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
+import { beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveSuperseded, pauseAutoSave, type AutoSaveQueueState } from './autoSaveQueue.ts';
 import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAction } from './nextStepGuidance.ts';
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
@@ -194,7 +195,8 @@ export function Studio() {
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
 	const [codeSyncMode, setCodeSyncMode] = useState<CodeSyncMode>(() => localStorage.getItem('cloudforge.studio.codeSyncMode') === 'auto' ? 'auto' : 'restricted');
-	const autoCodeSaveRef = useRef<{ phase: 'idle' | 'preview' | 'apply' | 'refresh'; latest: { architecture: Architecture; fileName: string; resourceId?: string } | null; active: { request: { architecture: Architecture; fileName: string; resourceId?: string }; contents: string } | null; awaitingRevision?: string }>({ phase: 'idle', latest: null, active: null });
+	type AutoSaveRequest = { architecture: Architecture; fileName: string; resourceId?: string };
+	const autoCodeSaveRef = useRef<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>());
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
 	const hostArchitectureIdRef = useRef<string | null>(null);
@@ -680,19 +682,20 @@ export function Studio() {
 					break;
 				case 'draftSavePreview':
 					if (autoCodeSaveRef.current.phase === 'preview') {
-						const state = autoCodeSaveRef.current;
 						if (!incoming.result.ok) {
-							state.phase = 'idle'; state.active = null; state.latest = null;
+							autoCodeSaveRef.current = pauseAutoSave(autoCodeSaveRef.current);
 							setSaving(false);
 							setMessage('Auto-save paused: ' + incoming.result.error.message);
 							break;
 						}
-						if (!state.active || state.latest !== state.active.request) {
-							state.phase = 'idle'; state.active = null; startAutoCodeSaveRef.current();
+						if (!autoCodeSaveRef.current.active || isAutoSaveSuperseded(autoCodeSaveRef.current)) {
+							// A newer edit to this file arrived while the preview was in flight: drop it and re-drain.
+							autoCodeSaveRef.current = noteAutoSaveSuperseded(autoCodeSaveRef.current);
+							startAutoCodeSaveRef.current();
 							break;
 						}
-						state.phase = 'apply';
-						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: state.active.contents, previewToken: incoming.result.preview.previewToken });
+						autoCodeSaveRef.current = noteAutoSavePreviewReady(autoCodeSaveRef.current);
+						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: autoCodeSaveRef.current.active!.contents, previewToken: incoming.result.preview.previewToken });
 						break;
 					}
 					setSaving(false);
@@ -706,16 +709,14 @@ export function Studio() {
 					break;
 				case 'draftSaveApplied':
 					if (autoCodeSaveRef.current.phase === 'apply') {
-						const state = autoCodeSaveRef.current;
 						setSaving(false);
-						if (incoming.result.ok && state.active) {
-							const active = state.active;
-							savedFilesRef.current = { state: active.request.architecture, files: new Set([incoming.result.applied.fileName]) };
-							state.phase = 'refresh'; state.awaitingRevision = incoming.result.applied.newSourceRevision; state.active = null;
-							if (state.latest === active.request) { state.latest = null; state.phase = 'idle'; state.awaitingRevision = undefined; }
+						if (incoming.result.ok && autoCodeSaveRef.current.active) {
+							savedFilesRef.current = { state: autoCodeSaveRef.current.active.request.architecture, files: new Set([incoming.result.applied.fileName]) };
+							// Q03: wait for the acknowledged disk revision before draining the next queued file.
+							autoCodeSaveRef.current = noteAutoSaveApplied(autoCodeSaveRef.current, incoming.result.applied.newSourceRevision);
 							setMessage('Auto-saved ' + incoming.result.applied.fileName);
 						} else {
-							state.phase = 'idle'; state.active = null; state.latest = null;
+							autoCodeSaveRef.current = pauseAutoSave(autoCodeSaveRef.current);
 							setMessage('Auto-save paused: ' + (incoming.result.ok ? 'the editor changed during save.' : incoming.result.error.message));
 						}
 						break;
@@ -1031,29 +1032,30 @@ export function Studio() {
 	useEffect(() => { localStorage.setItem('cloudforge.studio.codeSyncMode', codeSyncMode); }, [codeSyncMode]);
 	const startAutoCodeSave = useCallback(() => {
 		const state = autoCodeSaveRef.current;
-		if (!hostBridge.isHosted || saveDialogOpen || saveAllOpen || state.phase !== 'idle' || !state.latest || !hostSnapshot) { return; }
-		const active = state.latest;
-		const payload = buildDraftSavePayload(active.architecture, active.fileName, active.resourceId, hostSnapshot, hostBaseline);
-		state.active = { request: active, contents: payload.contents };
-		state.phase = 'preview';
+		// Q04: only Auto mode drains the queue; Restricted keeps queued drafts untouched.
+		if (!hostBridge.isHosted || saveDialogOpen || saveAllOpen || codeSyncMode !== 'auto' || !canBeginAutoSave(state) || !hostSnapshot) { return; }
+		const head = state.pending[0];
+		const payload = buildDraftSavePayload(head.architecture, head.fileName, head.resourceId, hostSnapshot, hostBaseline);
+		const next = beginAutoSave(state, () => payload.contents);
+		autoCodeSaveRef.current = next;
 		setSaving(true);
 		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
-	}, [hostBridge, hostSnapshot, hostBaseline, saveDialogOpen, saveAllOpen]);
+	}, [hostBridge, hostSnapshot, hostBaseline, saveDialogOpen, saveAllOpen, codeSyncMode]);
 	const startAutoCodeSaveRef = useRef<() => void>(() => undefined);
 	startAutoCodeSaveRef.current = startAutoCodeSave;
 	const autoApplyCode = useCallback((nextArchitecture: Architecture, fileName: string, resourceId?: string) => {
-		const state = autoCodeSaveRef.current;
-		state.latest = { architecture: nextArchitecture, fileName, ...(resourceId ? { resourceId } : {}) };
+		// Q02: coalesce per file so a later edit to another file never drops this one.
+		autoCodeSaveRef.current = enqueueAutoSave(autoCodeSaveRef.current, { architecture: nextArchitecture, fileName, ...(resourceId ? { resourceId } : {}) });
 		if (saveDialogOpen || saveAllOpen) { setMessage('The code updated the canvas. Auto saving will resume after the save review closes.'); return; }
-		if (state.phase === 'idle') { startAutoCodeSave(); }
-	}, [startAutoCodeSave, saveDialogOpen, saveAllOpen]);
+		if (codeSyncMode !== 'auto') { return; }
+		startAutoCodeSave();
+	}, [startAutoCodeSave, saveDialogOpen, saveAllOpen, codeSyncMode]);
 	useEffect(() => { if (!saveDialogOpen && !saveAllOpen) { startAutoCodeSave(); } }, [saveDialogOpen, saveAllOpen, startAutoCodeSave]);
 	useEffect(() => {
-		const state = autoCodeSaveRef.current;
-		if (state.phase === 'refresh' && state.awaitingRevision && hostSnapshot?.sourceRevision === state.awaitingRevision) {
-			state.phase = 'idle';
-			state.active = null;
-			state.awaitingRevision = undefined;
+		// Q03: drain the next queued file only once the acknowledged disk revision is observed.
+		const next = noteAutoSaveRevisionObserved(autoCodeSaveRef.current, hostSnapshot?.sourceRevision);
+		if (next !== autoCodeSaveRef.current) {
+			autoCodeSaveRef.current = next;
 			startAutoCodeSave();
 		}
 	}, [hostSnapshot?.sourceRevision, startAutoCodeSave]);
