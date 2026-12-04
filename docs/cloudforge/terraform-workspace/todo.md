@@ -1,5 +1,7 @@
 # Proposed future engineering task breakdown: Terraform/OpenTofu workspace
 
+> **Reconciled 4 December 2026 (Q19).** This is a historical pre-Stage-14 planning document. The milestones below are now substantially delivered and verified: the [M7 verification report](M7-VERIFICATION-REPORT.md) and [Gate A decisions](GATE-A-DECISIONS.md) record M2–M7 + opt-in linting complete on `main`, with live JSON-RPC, `tflint`/`trivy`, and headless-Chromium smokes. The authoritative open queue is [outstanding-work.md](../outstanding-work.md); the remaining items are manual/release verification (Q15–Q18), not the "Next: implement" steps this file still shows. Preserved for evidence.
+
 **Planning with one approved implementation slice.** This list decomposes the former broad work packages into repository-scoped tasks. Backend PR #15 merged a private bounded snapshot/projection proof, and PR #16 updated the Backend handoff. The proof is not wired into public Stage 14 RPC and does not establish completion of T03 acceptance or the integrated feature. Some bounded Code desktop/Studio slices are already in mainline; see [GATE-A-DECISIONS.md](GATE-A-DECISIONS.md). Their presence does not complete cross-repository tasks or authorize broader work. Remaining tasks are proposed unless separately authorized; do not infer scope beyond the approved proposal. Owners are boundaries, not new assignments. File counts are rough planning ranges, not promises; refresh the current tree and handoffs before work begins.
 
 ## Current mainline overlap

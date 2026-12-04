@@ -1,5 +1,7 @@
 # Task List: Editable Forms Expansion & Non-Technical UI — V1
 
+> **Reconciled 4 December 2026 (Q19).** This is a historical V1 planning checklist; the checkboxes below are **not** a current status signal. Shipped work includes: A1–A4 catalogue/metadata (merged via `d77b2ab4e9f`), E1/E3 progressive 4-tier disclosure (`74092e1d46c`), E2 contextual help with risk guidance + validated doc/tutorial links (`217c447c155`), E4 nested-field impact by exact path (`9f060167354`). The authoritative open queue is [outstanding-work.md](../outstanding-work.md); do not reopen shipped items as new work. Preserved for evidence.
+
 ## A. Catalog & Types (Foundation)
 - [x] **A1**: Add help metadata fields to `AttrDef` in `cloudlab-core/catalog/types.ts`
   - Fields: `placeholder`, `helpUrl`, `tutorialUrl`, `riskGuidance`, `provider`, `versionApplicability`, `sensitivity`, `sourceProvenance`, `verificationDate`
