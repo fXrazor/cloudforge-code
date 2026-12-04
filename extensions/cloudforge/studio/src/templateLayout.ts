@@ -15,7 +15,7 @@ import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
 import { arrangeArchitecture, hasLayoutViolations, LAYOUT } from './autoLayout.ts';
-import { isResourceContainer, visualAncestors, visualResourcePlacement } from './resourceHierarchy.ts';
+import { isResourceContainer, visualResourcePlacement } from './resourceHierarchy.ts';
 
 export const TEMPLATE_LAYOUT_VERSION = '1.0.0';
 const MAX_RESOURCES = 2000;

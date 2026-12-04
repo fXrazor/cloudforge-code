@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Studio fixes and backlog integration — 4 December 2026
+
+- Integrated from `codex/studio-batch-integration` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, on desktop main base `0d37183719e`. The integrated fixes are `7a813da3556` (Technical Graph icon recovery), `51bc09be98c` (saved template containment repair), and `821a4a7ef72` (explicit Terraform review in Auto mode). The desktop Studio owns these changes.
+- Combined Studio TypeScript check and 91 focused tests passed. Packaged UI verification remains open for all three fixes, including the Azure icon scenario and reopening an affected VNet/subnet template.
+- Start with Auto-save queue ordering and mode changes (Q02–Q04), then verify guarded saves on a disposable multi-file project (Q16). See the [prioritized backlog](docs/cloudforge/outstanding-work.md) for drawing persistence, Template Library operations, and the remaining checks.
+
 ## Providers: pure providerMarkFile helper + test — Claude, 2 December 2026
 
 Small follow-up on the registry marks. Branch **claude/merge-all-into-main**. Desktop only.
