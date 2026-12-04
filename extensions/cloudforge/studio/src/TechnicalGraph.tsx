@@ -439,6 +439,11 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 
 	const [exporting, setExporting] = useState(false);
 	const forceNodesRef = useRef<readonly ForceNode[]>([]);
+	const layoutCache = useRef<NetworkLayoutCache | undefined>(undefined);
+	const networkLayoutKey = useMemo(() => ({}), [snapshot, visibleEdges, membershipEdges, focusSet, presentation.network, reducedMotion]);
+	useEffect(() => {
+		if (layoutCache.current?.key !== networkLayoutKey) { layoutCache.current = undefined; }
+	}, [networkLayoutKey]);
 	const exportImage = useCallback(async (format: 'svg' | 'png') => {
 		if (!onExportImage) { return; }
 		setExporting(true);
@@ -464,7 +469,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const pinCount = Object.keys(presentation.pins).length;
 	const categoriesShown = categoryOrder.filter(category => visibleEdges.some(edge => edge.category === category));
 	return <main ref={bounds} tabIndex={0} className={'canvas technical-graph theme-' + theme + (compact ? ' is-compact-view' : '')} data-read-only="true" data-graph="technical" aria-label="Technical graph" onKeyDownCapture={handleKeys}>
-		{presentation.layout === 'force' ? <ForceGraph spotlight={spotlight} onSpotlight={id => onPresentation({ type: 'set', patch: { spotlight: id || undefined } })} snapshot={snapshot} edges={visibleEdges} membership={membershipEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} overlays={overlays} network={presentation.network} nodesRef={forceNodesRef} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
+		{presentation.layout === 'force' ? <ForceGraph spotlight={spotlight} onSpotlight={id => onPresentation({ type: 'set', patch: { spotlight: id || undefined } })} snapshot={snapshot} edges={visibleEdges} membership={membershipEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} overlays={overlays} network={presentation.network} nodesRef={forceNodesRef} layoutCache={layoutCache} layoutKey={networkLayoutKey} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
 		bundled ? <BundledGraph spotlight={spotlight} snapshot={snapshot} edges={visibleEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
 		<ReactFlow<GraphFlowNode, GraphFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
 			onInit={instance => { setFlow(instance); onInit?.(instance); setZoom(instance.getZoom()); }}
@@ -814,12 +819,15 @@ function LaneRuler({ lanes }: { lanes: readonly GraphLane[] }) {
 	</div>;
 }
 
+type NetworkLayoutCache = { key: object; positions: Float64Array; alpha: number };
+const maxCachedNetworkNodes = 2500;
+
 /**
  * Force-directed network (after d3's force-directed graph). Nodes are the resources' own icons in a
  * layer-coloured ring. Dragging moves a node only inside this view and reheats the simulation; it
  * never pins, moves or edits the project. Hover or select lights up uses and used-by.
  */
-function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visible, selectedId, pathTargetId, pathNodes, pathEdges, pathDirection, query, overlays, network, nodesRef, onSelect, onOpenDetails, reducedMotion }: { spotlight?: ReadonlySet<string>; onSpotlight: (id: string) => void; snapshot: TechnicalGraphSnapshot; edges: readonly GraphEdge[]; membership: readonly GraphEdge[]; visible?: ReadonlySet<string>; selectedId: string; pathTargetId?: string; pathNodes?: ReadonlySet<string>; pathEdges?: ReadonlySet<string>; pathDirection?: 'downstream' | 'upstream'; query: string; overlays: { byNode: Record<string, NodeOverlay> }; network: NetworkOptions; nodesRef?: RefObject<readonly ForceNode[]>; onSelect: (id: string) => void; onOpenDetails: (id: string) => void; reducedMotion: boolean }) {
+function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visible, selectedId, pathTargetId, pathNodes, pathEdges, pathDirection, query, overlays, network, nodesRef, layoutCache, layoutKey, onSelect, onOpenDetails, reducedMotion }: { spotlight?: ReadonlySet<string>; onSpotlight: (id: string) => void; snapshot: TechnicalGraphSnapshot; edges: readonly GraphEdge[]; membership: readonly GraphEdge[]; visible?: ReadonlySet<string>; selectedId: string; pathTargetId?: string; pathNodes?: ReadonlySet<string>; pathEdges?: ReadonlySet<string>; pathDirection?: 'downstream' | 'upstream'; query: string; overlays: { byNode: Record<string, NodeOverlay> }; network: NetworkOptions; nodesRef?: RefObject<readonly ForceNode[]>; layoutCache: RefObject<NetworkLayoutCache | undefined>; layoutKey: object; onSelect: (id: string) => void; onOpenDetails: (id: string) => void; reducedMotion: boolean }) {
 	const nodes = useMemo(() => snapshot.nodes.filter(node => !visible || visible.has(node.id)), [snapshot.nodes, visible]);
 	const sim = useRef<ForceSimulation | null>(null);
 	const [, setFrame] = useState(0);
@@ -830,6 +838,9 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 	const lastClusters = useRef(network.clusters);
 	const lastSpread = useRef(network.spread);
 	const animationFrame = useRef<number | null>(null);
+	useEffect(() => () => {
+		if (nodesRef) { nodesRef.current = []; }
+	}, [nodesRef]);
 	const fit = useCallback((only?: ReadonlySet<string>) => {
 		const all = sim.current?.nodes ?? []; const chosen = only ? all.filter(node => only.has(node.id)) : all; if (!chosen.length) { return; }
 		const xs = chosen.map(node => node.x); const ys = chosen.map(node => node.y); const big = Math.max(...chosen.map(node => node.r)); const pad = 70 + big;
@@ -845,7 +856,7 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 	const stopAnimation = useCallback(() => {
 		if (animationFrame.current !== null) { cancelAnimationFrame(animationFrame.current); animationFrame.current = null; }
 	}, []);
-	const animate = useCallback((maxTicks = 300) => {
+	const animate = useCallback((maxTicks = 300, onComplete?: () => void) => {
 		if (animationFrame.current !== null || reducedMotion) { return; }
 		const current = sim.current;
 		if (!current) { return; }
@@ -854,7 +865,7 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 			if (sim.current !== current) { return; }
 			const moving = tickForce(current);
 			setFrame(frame => frame + 1);
-			if (moving && --maxTicks > 0) { animationFrame.current = requestAnimationFrame(step); }
+			if (moving && --maxTicks > 0) { animationFrame.current = requestAnimationFrame(step); } else { onComplete?.(); }
 		};
 		animationFrame.current = requestAnimationFrame(step);
 	}, [reducedMotion]);
@@ -864,6 +875,27 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 	useEffect(() => {
 		const previous = new Map((sim.current?.nodes ?? []).map(node => [node.id, node]));
 		const next = createForceSimulation(nodes, [...edges, ...membership], { radii, network });
+		const cached = layoutCache.current;
+		if (cached?.key === layoutKey && cached.positions.length === next.nodes.length * 2) {
+			next.nodes.forEach((node, index) => {
+				node.x = cached.positions[index * 2];
+				node.y = cached.positions[index * 2 + 1];
+			});
+			next.alpha = cached.alpha;
+			sim.current = next;
+			fit();
+			setFrame(frame => frame + 1);
+			return stopAnimation;
+		}
+		const rememberLayout = () => {
+			if (next.nodes.length <= 600 || next.nodes.length > maxCachedNetworkNodes || next.nodes.some(node => node.fx !== undefined)) { return; }
+			const positions = new Float64Array(next.nodes.length * 2);
+			next.nodes.forEach((node, index) => {
+				positions[index * 2] = node.x;
+				positions[index * 2 + 1] = node.y;
+			});
+			layoutCache.current = { key: layoutKey, positions, alpha: next.alpha };
+		};
 		// A new grouping starts fresh so clusters separate; other changes keep the reader's mental map.
 		const regroup = lastClusters.current !== network.clusters; lastClusters.current = network.clusters;
 		let reused = 0; if (!regroup) { for (const node of next.nodes) { const old = previous.get(node.id); if (old) { node.x = old.x; node.y = old.y; reused++; } } }
@@ -879,9 +911,9 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 		if (spreadOnly) { const all = settled.nodes; const mx = all.reduce((sum, node) => sum + node.x, 0) / all.length; const my = all.reduce((sum, node) => sum + node.y, 0) / all.length; setView(current => current ? { ...current, x: mx - current.w / 2, y: my - current.h / 2 } : current); } else { fit(); }
 		setFrame(frame => frame + 1);
 		// Keep the first render bounded and do the rest of the existing 120-tick budget between paints.
-		if (progressive) { animate(116); }
+		if (progressive) { animate(116, rememberLayout); } else { rememberLayout(); }
 		return stopAnimation;
-	}, [nodes, edges, membership, radii, network, fit, reducedMotion, animate, stopAnimation]);
+	}, [nodes, edges, membership, radii, network, fit, reducedMotion, animate, stopAnimation, layoutCache, layoutKey]);
 	// Keep the selected resource in view (for example after Find → Enter) without changing the zoom.
 	useEffect(() => {
 		const node = sim.current?.nodes.find(item => item.id === selectedId);

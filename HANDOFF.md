@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Bounded Studio Network layout cache
+
+- Continued in `C:/cf-studio-perf` on `codex/studio-performance`, based on `6e13fb7aec9`. `TechnicalGraph.tsx` keeps one completed Network layout while the Technical Graph is open. Reopening Network restores coordinates and skips the solver when the graph and options still match. Changing graph inputs invalidates the cache. Leaving Technical Graph releases it.
+- Cached coordinate payload is capped at 40,000 bytes per graph view (2,500 nodes × two 64-bit coordinates). Live simulation nodes are released from the export ref on unmount. This cap does not represent total Studio or Windows process memory.
+- Edge 158 production preview with reduced motion and 2,016 nodes, 10 measured reopenings per build after three warm-ups. Median time to rendered nodes plus two animation frames improved from 1,770 to 840 ms. Slowest sample improved from 2,024 to 971 ms. The 1,008-node check preserved all positions on reopening and recomputed after changing cluster settings in both motion modes.
+- Studio TypeScript, 387 tests and webview staging passed. Native one- and two-window memory measurements remain open. Next, measure whether retaining the last graph projection across Design/Configuration switches saves enough time to justify its memory cost.
+
 ## Progressive Network layout
 
 - Continued in `C:/cf-studio-perf` on `codex/studio-performance`, using baseline `abc2e185978`. For Network graphs above 600 nodes, Studio now runs four solver ticks before drawing and schedules the remainder of the existing 120-tick budget across animation frames. Pending frames are cancelled when the graph changes or unmounts. Reduced motion keeps the settled first render.
