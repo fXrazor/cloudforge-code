@@ -115,6 +115,11 @@ Small Studio slice from the [outstanding-work backlog](docs/cloudforge/outstandi
 - **Files:** `studio/src/autoSaveQueue.ts` (+new), `studio/src/autoSaveQueue.test.ts` (+new), `studio/src/App.tsx`, `studio/package.json`.
 - **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **380/380** (incl. 12 new Q02–Q04 tests). Not run: live Workbench click-through of Auto/Restricted against the paired Rust binary (Q16).
 
+## Template Library verification — 4 December 2026
+
+- Audited 30 built-in and 30 official templates in disposable copies. Terraform 1.15.8 formatting, initialization with the backend disabled, and provider schema validation passed all 60. Studio model fixtures retained all 979 declared parent relationships through load and reopen.
+- The [per-template report](docs/cloudforge/template-library-verification.md) records revisions, checks, and gaps. Next action is to document the six missing parameter descriptions across Azure Management Groups and GCP Shared VPC Foundation, then verify rendering in packaged Studio.
+
 ## Studio fixes and backlog integration — 4 December 2026
 
 - Integrated from `codex/studio-batch-integration` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, on desktop main base `0d37183719e`. The integrated fixes are `7a813da3556` (Technical Graph icon recovery), `51bc09be98c` (saved template containment repair), and `821a4a7ef72` (explicit Terraform review in Auto mode). The desktop Studio owns these changes.
