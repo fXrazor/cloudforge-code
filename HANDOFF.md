@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Auto-save queue: per-file coalescing, revision-ordered drain, mode gating (Q02–Q04) — Claude, 4 December 2026
+
+Small Studio slice from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** replaced the single global `latest` Auto-save slot with a pure per-file queue (`studio/src/autoSaveQueue.ts`, `autoSaveQueue.test.ts`), fixing three defects:
+  - **Q02** — a queued edit to file B is no longer clobbered by a later edit to file A while one guarded write is in flight; same-file edits coalesce in place, and a newer edit to the in-flight file queues behind it and supersedes the stale preview.
+  - **Q03** — the queue advances to the next file only after the acknowledged disk `newSourceRevision` is observed (`noteAutoSaveRevisionObserved`), including out-of-order apply responses; the old code short-circuited to idle before the revision landed.
+  - **Q04** — `startAutoCodeSave`/`autoApplyCode` now gate on `codeSyncMode === 'auto'`, so selecting Restricted retains queued drafts instead of draining them.
+- **Files:** `studio/src/autoSaveQueue.ts` (+new), `studio/src/autoSaveQueue.test.ts` (+new), `studio/src/App.tsx`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **380/380** (incl. 12 new Q02–Q04 tests). Not run: live Workbench click-through of Auto/Restricted against the paired Rust binary (Q16).
+
 ## Studio fixes and backlog integration — 4 December 2026
 
 - Integrated from `codex/studio-batch-integration` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, on desktop main base `0d37183719e`. The integrated fixes are `7a813da3556` (Technical Graph icon recovery), `51bc09be98c` (saved template containment repair), and `821a4a7ef72` (explicit Terraform review in Auto mode). The desktop Studio owns these changes.
