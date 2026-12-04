@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Studio forms: resolve nested-field impact guidance by exact path (Q13) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (Editable Forms E4). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** `fieldImpact` read only top-level `schema.attributes`, so a nested block attribute (e.g. `security_rule.destination_port_range`) never matched its real description and could fall through to an unrelated one. Extracted a pure `resolveFieldDescription(schema, field)` that searches top-level attributes first (exact `path`/`name`), then each block's nested attributes by full path, returning `''` for an unknown path rather than a wrong description. `fieldImpact` now uses it before the flat catalogue fallback. Version-pinned replacement/restart rules are unchanged (still evidence-gated).
+- **Files:** `studio/src/fieldImpact.ts`, `studio/src/fieldImpact.test.ts` (+new), `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **393/393** (incl. 4 new fieldImpact tests). Not run: live Workbench hover of a nested block field's impact hint.
+
 ## Studio forms: progressive 4-tier disclosure (Essential → Recommended → Advanced → Technical) (Q12) — Claude, 4 December 2026
 
 Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (Editable Forms E1/E3). Branch **claude/merge-editable-forms-final**. Studio only.
