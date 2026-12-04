@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Studio forms: progressive 4-tier disclosure (Essential → Recommended → Advanced → Technical) (Q12) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (Editable Forms E1/E3). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** replaced the single "Main Parameters" section with metadata-driven tiers. Added a pure `formTiers.ts` (`classifyFieldTier` buckets a field strictly from existing catalog/live metadata: read-only/computed → **technical**, required → **essential**, risk-flagged or medium/high sensitivity → **recommended**, every other optional → **advanced**; `groupFieldsByTier` preserves order and never drops a field). `ResourceFields.tsx` now renders Essential Parameters (open), then Recommended Configuration (open, only when present), then Advanced Configuration (collapsed, only when present). The classifier invents no security recommendation and hides no configured field — every setting renders exactly once; the existing "Advanced properties" add-a-property section and Technical metadata/outputs sections are unchanged.
+- **Files:** `studio/src/formTiers.ts` (+new), `studio/src/formTiers.test.ts` (+new), `studio/src/ResourceFields.tsx`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **389/389** (incl. 6 new formTiers tests), `build.ts --stage-media` exit 0. Not run: live Workbench click-through of the tiered sections on a resource with required + risk-flagged + optional fields.
+
 ## Studio forms: expose field risk guidance + validated doc/tutorial links (Q11) — Claude, 4 December 2026
 
 Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.
