@@ -391,17 +391,18 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	}, [inputLayout, visibleEdges, layout, snapshot, nodesById, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
 
 	const bounds = useRef<HTMLDivElement>(null);
-	const lastFit = useRef('');
+	const lastFit = useRef<{ flow: ReactFlowInstance<GraphFlowNode, GraphFlowEdge>; key: string } | undefined>(undefined);
 	useEffect(() => {
 		// Refit when the layout kind, the resources, or (in the parentage tree) which branches are open changes.
 		// Opening or closing a branch reflows the whole tree, so the view follows that new shape.
 		if (!flow || bundled) { return; }
 		const branches = presentation.layout === 'tree' ? presentation.collapsed.join('\n') : '';
 		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + branches + ':' + snapshot.nodes.map(node => node.id).join(',');
-		if (lastFit.current === key) { return; }
-		const first = !lastFit.current; lastFit.current = key;
+		if (lastFit.current?.flow === flow && lastFit.current.key === key) { return; }
+		const first = !lastFit.current;
 		const saved = first ? viewports?.current?.technical : undefined;
-		requestAnimationFrame(() => { if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
+		const frame = requestAnimationFrame(() => { lastFit.current = { flow, key }; if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
+		return () => cancelAnimationFrame(frame);
 	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, presentation.collapsed, snapshot.nodes, viewports]);
 
 	const [cycleCursor, setCycleCursor] = useState(0);
