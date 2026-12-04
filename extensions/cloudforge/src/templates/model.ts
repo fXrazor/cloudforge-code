@@ -5,7 +5,7 @@
 
 // Template Library: strict parsers for the Rust service's template methods (listTemplates,
 // getTemplateDetails, checkTemplateCompatibility, listTemplateSources, importTemplatePackageFile,
-// removeCachedTemplate) and a small client over `_cloudforge.callService`. Anything that does
+// removeCachedTemplate, removeOnlineTemplatePackage) and a small client over `_cloudforge.callService`. Anything that does
 // not match the documented shape is dropped rather than trusted. Zero vscode imports; tested
 // directly in Node.
 
@@ -655,6 +655,17 @@ export function createTemplateClient(call: ServiceCall) {
 				return Promise.resolve(fail('INVALID_PARAMS'));
 			}
 			return run(call, 'removeCachedTemplate', { templateId, version }, v => (isRecord(v) && v.removed === true ? { removed: true as const } : undefined));
+		},
+		/**
+		 * Remove a downloaded official online package. Unlike removeCachedTemplate this persists a
+		 * durable removal intent, so refreshTemplateCatalogue does not silently redownload the exact
+		 * coordinate. Only the newest indexed official version is eligible (else TEMPLATE_NOT_FOUND).
+		 */
+		removeOnline(templateId: string, version: string): Promise<TemplateResult<{ removed: true }>> {
+			if (!isTemplateId(templateId) || !isTemplateVersion(version)) {
+				return Promise.resolve(fail('INVALID_PARAMS'));
+			}
+			return run(call, 'removeOnlineTemplatePackage', { templateId, version }, v => (isRecord(v) && v.removed === true ? { removed: true as const } : undefined));
 		},
 		/** Builds, checks and stores a My Library package. The service refuses one that holds a secret. */
 		saveLocal(request: SaveLocalTemplateRequest): Promise<TemplateResult<TemplateSaveResult>> {

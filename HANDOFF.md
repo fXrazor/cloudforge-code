@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Templates: route downloaded-template removal to the online operation (Q07) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Desktop extension only.
+
+- **What:** `client.remove()` always called `removeCachedTemplate`, which deletes the private cached file but records no removal intent — so `refreshTemplateCatalogue` silently redownloaded the exact `id@version`. Added a strict `client.removeOnline()` → `removeOnlineTemplatePackage` (persists durable removal intent in `state.json`; only the newest indexed official version is eligible, else `TEMPLATE_NOT_FOUND`), and the Remove command now routes `source === 'remote'` templates to it while local imports still use `removeCachedTemplate`. Downloaded shelf refreshes after removal as before.
+- **Files:** `src/templates/model.ts`, `src/templates/index.ts`, `test/templateLibraryModel.test.ts`.
+- **Checks:** extension `tsc --noEmit` clean, esbuild bundle exit 0, full extension suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`) **273/273** (incl. 1 new Q07 routing test). Not run: live Workbench removal of a downloaded template against the paired Rust binary that implements `removeOnlineTemplatePackage`.
+
 ## Auto-save queue: per-file coalescing, revision-ordered drain, mode gating (Q02–Q04) — Claude, 4 December 2026
 
 Small Studio slice from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.

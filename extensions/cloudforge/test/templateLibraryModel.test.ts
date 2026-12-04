@@ -131,6 +131,28 @@ test('client sends only documented params, validates ids, and maps faults to pla
 	assert.ok(!broken.ok && broken.code === 'SERVICE_ERROR');
 });
 
+test('Q07: removeOnline routes to removeOnlineTemplatePackage, remove() to removeCachedTemplate', async () => {
+	const calls: { method: string; params: Record<string, unknown> }[] = [];
+	const call: ServiceCall = async <T>(method: string, params: Record<string, unknown>) => {
+		calls.push({ method, params });
+		return { ok: true as const, value: { removed: true } as T };
+	};
+	const client = createTemplateClient(call);
+
+	const online = await client.removeOnline('example.team.net', '1.0.0');
+	assert.ok(online.ok);
+	assert.deepEqual(calls[0], { method: 'removeOnlineTemplatePackage', params: { templateId: 'example.team.net', version: '1.0.0' } });
+
+	const cached = await client.remove('example.team.net', '1.0.0');
+	assert.ok(cached.ok);
+	assert.deepEqual(calls[1], { method: 'removeCachedTemplate', params: { templateId: 'example.team.net', version: '1.0.0' } });
+
+	// Invalid ids never reach the service.
+	const bad = await client.removeOnline('../etc', '1.0.0');
+	assert.equal(bad.ok, false);
+	assert.equal(calls.length, 2, 'invalid ids never reach the service');
+});
+
 test('save and export replies are parsed strictly', async () => {
 	const { parseTemplateSave, parseTemplateExport } = await import('../src/templates/model.ts');
 	assert.deepEqual(parseTemplateSave({ saved: true, outcome: 'added', templateId: 'mine.hub', version: '1.0.0', resourceCount: 3, problems: [], findings: [] }),
