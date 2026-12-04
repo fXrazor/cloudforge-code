@@ -122,6 +122,8 @@ export interface HostViewState {
 	readonly appearance?: Readonly<Record<string, HostResourceAppearance>>;
 	/** Resource id → Terraform address when this state was written, so renumbered ids can be followed. */
 	readonly addresses?: Readonly<Record<string, string>>;
+	/** Q21: how the saved arrangement came to be; only `'template'` may be auto-repaired on reopen. */
+	readonly layoutOrigin?: 'template' | 'user';
 }
 
 export interface HostResourceAppearance {

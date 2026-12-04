@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Studio: record layout origin, stop auto-reordering user canvases (Q21) — Claude, 4 December 2026
+
+Last open code item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md) (policy call: **record layout origin**). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** a reopened saved diagram could be auto-rearranged when geometry looked tangled, even if the person had deliberately overlapped two bare resources — geometry alone can't prove a layout is defective. Added `layoutOrigin?: 'template' | 'user'` to `Architecture` and to the persisted `HostViewState`. A template/import stamps `'template'` (in `applyTemplateLayout`); a user move on a template-origin canvas downgrades it to `'user'` (in `applyCanvasCommand`); `buildHostViewState` persists it and the projection restores it across refresh and reopen. The reopen auto-repair (`canRepairSavedLayout`) now runs **only** when the saved origin is explicitly `'template'`; user-arranged and legacy/unmarked canvases are never reordered. Updated the legacy-repair test to the new policy and added a test asserting user/unmarked layouts keep their saved positions and containment.
+- **Files:** `studio/src/model.ts`, `studio/src/webviewBridge.ts`, `studio/src/canvasOperations.ts`, `studio/src/templateLayout.ts`, `studio/src/serviceAdapter.ts`, `studio/src/serviceAdapter.test.ts`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **402/402** (legacy history no-op-drop test still green; +1 new Q21 test), `build.ts --stage-media` exit 0. Not run: live Workbench reopen of a user-arranged vs template layout.
+
 ## Studio: persist drawing items across close/reopen (Q20) — Claude, 4 December 2026
 
 Next open P1 from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.

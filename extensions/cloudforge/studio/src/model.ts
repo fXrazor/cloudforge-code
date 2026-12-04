@@ -100,6 +100,13 @@ export interface Architecture {
 	groups?: { id: string; label: string; members: string[] }[];
 	layerOrder?: string[];
 	name: string;
+	/**
+	 * How the current resource arrangement came to be (Q21). `'template'` means a template/import
+	 * laid the resources out and a defective saved layout may be auto-repaired on reopen;
+	 * `'user'` means the person arranged the canvas, so geometry alone never justifies reordering
+	 * it. Absent on legacy states, which are treated conservatively as user-arranged.
+	 */
+	layoutOrigin?: 'template' | 'user';
 	variables?: VariableDefinition[];
 	/** Root module outputs, read from and written to the files. */
 	outputs?: OutputDefinition[];
