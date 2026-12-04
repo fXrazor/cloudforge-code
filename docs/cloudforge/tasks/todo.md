@@ -1,7 +1,7 @@
 # Task List: Editable Forms Expansion & Non-Technical UI — V1
 
 ## A. Catalog & Types (Foundation)
-- [ ] **A1**: Add help metadata fields to `AttrDef` in `cloudlab-core/catalog/types.ts`
+- [x] **A1**: Add help metadata fields to `AttrDef` in `cloudlab-core/catalog/types.ts`
   - Fields: `placeholder`, `helpUrl`, `tutorialUrl`, `riskGuidance`, `provider`, `versionApplicability`, `sensitivity`, `sourceProvenance`, `verificationDate`
 - [ ] **A2**: Expand Azure catalog (`azure.ts`) — 21 types with full metadata
   - Ensure all 21 have: `description`, `placeholder`, `options`, `required`, `helpUrl`, `tutorialUrl`, `riskGuidance`
@@ -62,3 +62,33 @@
 - [ ] **G3**: Full suite pass
   - `pnpm test` → all 35+ tests pass
   - `pnpm check` → zero TypeScript errors
+
+## H. Bug Fixes (Discovered During Audit)
+- [ ] **BUG-001**: Critical - `azurerm_linux_virtual_machine` missing `managed_disk_id` in `os_disk` block
+- [ ] **BUG-002**: Critical - `azurerm_linux_virtual_machine` missing `managed_disk_id` in `data_disk` block
+- [ ] **BUG-003**: Critical - Missing `azurerm_managed_disk` resource
+- [ ] **BUG-004**: Critical - Missing `azurerm_snapshot` resource
+- [ ] **BUG-004**: Critical - Missing `azurerm_image` resource
+- [ ] **BUG-006**: Critical - Missing `azurerm_disk_encryption_set` resource
+- [ ] **BUG-007**: High - `azurerm_linux_virtual_machine` missing `data_disk` block
+- [ ] **BUG-008**: High - `azurerm_linux_virtual_machine` missing `os_disk` fields
+- [ ] **BUG-009**: Medium - Missing new metadata fields on all attributes
+- [ ] **BUG-010**: Medium - `azurerm_network_interface` missing fields in `ip_configuration`
+- [ ] **BUG-011**: Medium - `azurerm_kubernetes_cluster` missing `default_node_pool` fields
+- [ ] **BUG-012**: Medium - `azurerm_storage_account` missing blocks
+- [ ] **BUG-013**: Low - Missing new metadata fields on all attributes
+- [ ] **BUG-014**: Critical - Missing `azurerm_managed_disk` resource
+- [ ] **BUG-015**: Critical - Missing `azurerm_snapshot` resource
+- [ ] **BUG-016**: Critical - Missing `azurerm_image` resource
+- [ ] **BUG-017**: Critical - Missing `azurerm_disk_encryption_set` resource
+- [ ] **BUG-018**: Critical - Missing `azurerm_windows_virtual_machine` resource
+- [ ] **BUG-019**: Critical - Missing `azurerm_linux_virtual_machine_scale_set` resource
+- [ ] **BUG-019**: Critical - Missing `azurerm_availability_set` resource
+- [ ] **BUG-020**: Critical - Missing `azurerm_lb` resource
+- [ ] **BUG-021**: Critical - Missing `azurerm_application_gateway` resource
+- [ ] **BUG-022**: Critical - Missing `azurerm_private_endpoint` resource
+- [ ] **BUG-023**: Critical - Missing `azurerm_route_table` resource
+- [ ] **BUG-024**: Critical - Missing `azurerm_bastion_host` resource
+- [ ] **BUG-025**: Critical - Missing `azurerm_virtual_network_gateway` resource
+- [ ] **BUG-026**: Critical - Missing `azurerm_dns_zone` resource
+- [ ] **BUG-027**: Critical - Missing `azurerm_private_link_service` resource
