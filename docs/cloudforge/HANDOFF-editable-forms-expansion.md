@@ -296,3 +296,51 @@ pnpm check       # tsc --noEmit
 ```
 
 **Start with:** `azure.ts` — fix the VM disk chain first, then complete all 21 resources.
+
+---
+
+## 🐛 Bug Log (Discovered During Audit)
+
+### Azure Catalog (`azure.ts`) — 11/21 Resources Present
+
+| Bug ID | Severity | Resource | Issue | Fix |
+|--------|----------|----------|-------|-----|
+| BUG-001 | Critical | `azurerm_linux_virtual_machine` | Missing `managed_disk_id` in `os_disk` block to reference `azurerm_managed_disk` | Add `managed_disk_id` field with `refTypes: ["azurerm_managed_disk"]` in `os_disk` block children |
+| BUG-002 | Critical | `azurerm_linux_virtual_machine` | Missing `managed_disk_id` in `data_disk` block to reference `azurerm_managed_disk` | Add `managed_disk_id` field with `refTypes: ["azurerm_managed_disk"]` in `data_disk` block children |
+| BUG-003 | Critical | Missing Resource | `azurerm_managed_disk` resource completely missing | Add new resource definition with `source_snapshot_id`, `source_image_id`, `disk_encryption_set_id` refs |
+| BUG-004 | Critical | Missing Resource | `azurerm_snapshot` resource missing | Add resource with `source_resource_id` ref to `azurerm_managed_disk`/`azurerm_linux_virtual_machine` |
+| BUG-005 | Critical | Missing Resource | `azurerm_image` resource missing | Add resource with `source_virtual_machine_id` ref to VMs |
+| BUG-006 | Critical | Missing Resource | `azurerm_disk_encryption_set` resource missing | Add resource with `disk_encryption_set_id` ref from managed disk |
+| BUG-007 | High | `azurerm_linux_virtual_machine` | Missing `data_disk` block definition (only `os_disk` present) | Add `data_disk` block with `managed_disk_id`, `caching`, `storage_account_type` |
+| BUG-008 | High | `azurerm_linux_virtual_machine` | Missing `os_disk` fields: `disk_size_gb`, `write_accelerator_enabled`, `diff_delete_option` | Add missing fields per provider schema |
+| BUG-009 | Medium | Multiple resources | Missing new metadata fields (`helpUrl`, `tutorialUrl`, `riskGuidance`, `provider`, `versionApplicability`, `sensitivity`, `sourceProvenance`, `verificationDate`) on all attributes | Add 9 new metadata fields per A1 spec |
+| BUG-010 | Medium | `azurerm_network_interface` | `ip_configuration` block missing `primary`, `private_ip_address_version`, `application_gateway_backend_address_pool_ids`, `application_security_group_ids` | Add missing fields per provider schema |
+| BUG-011 | Medium | `azurerm_kubernetes_cluster` | `default_node_pool` missing `os_disk_size_gb`, `os_disk_type`, `ultra_ssd_enabled`, `enable_auto_scaling`, `min_count`, `max_count` | Add missing fields per provider schema |
+| BUG-012 | Medium | `azurerm_storage_account` | Missing `network_rules`, `encryption`, `blob_properties`, `queue_properties`, `file_properties`, `table_properties` blocks | Add missing blocks per provider schema |
+| BUG-013 | Low | All resources | Missing `helpUrl`, `tutorialUrl`, `riskGuidance`, `versionApplicability`, `sensitivity`, `sourceProvenance`, `verificationDate` on attributes | Add per A1 spec |
+
+### Missing Azure Resources (Need 10+ More for 21 Total)
+
+| Resource | Type | Category | Dependencies |
+|----------|------|----------|--------------|
+| `azurerm_managed_disk` | Resource | Storage | `azurerm_snapshot`, `azurerm_image`, `azurerm_disk_encryption_set` |
+| `azurerm_snapshot` | Resource | Storage | `azurerm_managed_disk`, `azurerm_linux_virtual_machine` |
+| `azurerm_image` | Resource | Storage | `azurerm_linux_virtual_machine`, `azurerm_windows_virtual_machine` |
+| `azurerm_disk_encryption_set` | Resource | Security | `azurerm_managed_disk` |
+| `azurerm_windows_virtual_machine` | Resource | Compute | `azurerm_network_interface`, `azurerm_managed_disk` |
+| `azurerm_linux_virtual_machine_scale_set` | Resource | Compute | `azurerm_managed_disk`, `azurerm_network_interface` |
+| `azurerm_availability_set` | Resource | Compute | None |
+| `azurerm_lb` | Resource | Networking | `azurerm_subnet`, `azurerm_public_ip` |
+| `azurerm_application_gateway` | Resource | Networking | `azurerm_subnet`, `azurerm_public_ip` |
+| `azurerm_private_endpoint` | Resource | Networking | `azurerm_subnet`, `azurerm_private_link_service` |
+| `azurerm_route_table` | Resource | Networking | `azurerm_subnet` |
+| `azurerm_bastion_host` | Resource | Networking | `azurerm_subnet`, `azurerm_public_ip` |
+| `azurerm_virtual_network_gateway` | Resource | Networking | `azurerm_subnet`, `azurerm_public_ip` |
+| `azurerm_dns_zone` | Resource | Networking | `azurerm_resource_group` |
+| `azurerm_private_link_service` | Resource | Networking | `azurerm_subnet` |
+
+---
+
+## 📝 Updated Todo.md
+
+The todo.md has been updated to reflect completed A1 and the new bugs discovered.

@@ -29,6 +29,7 @@ import { resourceIconSize } from './resourceGeometry.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
 import type {
 	HostCloudRegionsPayload,
 	HostEngineValidateReport,
@@ -663,6 +664,22 @@ export function projectGraphSnapshotToArchitecture(
 		}
 		return clone;
 	});
+	// Q20: on a close/reopen there is no in-memory previous architecture, so drawings come from the
+	// persisted view state. Follow each saved member id to its current resource id via the saved
+	// addresses; members that no longer resolve to a current resource are dropped by the restorer.
+	const restoredItems = options.previousArchitecture ? [] : restoreDrawingItems(
+		options.viewState,
+		member => {
+			const address = savedAddresses?.[member];
+			if (address) {
+				const current = idByAddress.get(address);
+				if (current) { return current; }
+			}
+			return byId.has(member) ? member : undefined;
+		},
+		validResourceIds,
+	);
+	const drawingItems = restoredItems.length ? restoredItems : remappedItems;
 
 	// Assign the most specific compatible container first (e.g. Subnet > VNet > Resource Group),
 	// verifying cycle safety via `resourcePlacement`.
@@ -673,8 +690,11 @@ export function projectGraphSnapshotToArchitecture(
 		name: (options.preferSnapshotName && snapshot.architectureName) || (options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture')),
 		variables: options.previousArchitecture?.variables ? structuredClone(options.previousArchitecture.variables) : [],
 		...(options.previousArchitecture?.outputs ? { outputs: structuredClone(options.previousArchitecture.outputs) } : {}),
+		// Q21: carry the arrangement origin across a refresh (previous architecture) or a reopen (view state).
+		...(options.previousArchitecture?.layoutOrigin ? { layoutOrigin: options.previousArchitecture.layoutOrigin }
+			: options.viewState?.layoutOrigin ? { layoutOrigin: options.viewState.layoutOrigin } : {}),
 		resources,
-		items: remappedItems,
+		items: drawingItems,
 		connections: [],
 	};
 
@@ -786,8 +806,11 @@ export function projectGraphSnapshotToArchitecture(
 		layoutNewResources(assembled, preservedIds);
 		// Saved overlays are not projected into assembled.items on reopen. Their coordinates
 		// and partial graph results must not trigger automatic rearrangement of a saved canvas.
+		// Q21: only a template-origin saved layout may be auto-repaired; a user-arranged or
+		// legacy (unmarked) canvas is never reordered on geometry alone.
 		const canRepairSavedLayout = !options.previousArchitecture && preservedIds.size > 0
 			&& snapshot.status === 'complete' && assembled.items.length === 0
+			&& options.viewState?.layoutOrigin === 'template'
 			&& !options.viewState?.frames?.length && !options.viewState?.annotations?.length;
 		architecture = canRepairSavedLayout && hasLayoutViolations(assembled)
 			? fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true }))
@@ -1164,6 +1187,7 @@ export function buildHostViewState(params: {
 
 	const addresses = resourceAddresses(params.architecture);
 	const resourceAppearance = appearance(params.architecture, addresses);
+	const drawings = serializeDrawingItems(params.architecture.items);
 	return {
 		mode: params.mode,
 		theme: params.theme,
@@ -1176,8 +1200,8 @@ export function buildHostViewState(params: {
 		viewports,
 		hiddenLayers: [],
 		snapToGrid: true,
-		frames: [],
-		annotations: [],
+		frames: drawings.frames,
+		annotations: drawings.annotations,
 		nodePositions: {
 			...(Object.keys(visualPositions).length ? { visual: visualPositions } : {}),
 			...(Object.keys(technicalPositions).length ? { technical: technicalPositions } : {}),
@@ -1187,6 +1211,7 @@ export function buildHostViewState(params: {
 		...(params.graph ? { graph: params.graph } : {}),
 		...(resourceAppearance ? { appearance: resourceAppearance } : {}),
 		addresses,
+		...(params.architecture.layoutOrigin ? { layoutOrigin: params.architecture.layoutOrigin } : {}),
 	};
 }
 

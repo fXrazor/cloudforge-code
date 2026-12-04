@@ -894,7 +894,7 @@ test('saved visual boxes and parent overrides reload by address after graph ids 
 	assert.deepEqual(restored.resources[1].positions, architecture.resources[1].positions);
 });
 
-test('reopening a legacy layout repairs broken VNet and subnet containment once', () => {
+test('reopening a template-origin layout repairs broken VNet and subnet containment once', () => {
 	const snapshot: HostGraphSnapshot = {
 		workspaceId: 'ws-layout', architectureId: 'arch-layout', architectureName: 'Legacy layout', sourceRevision: '8'.repeat(64), status: 'complete', diagnostics: [],
 		nodes: [
@@ -913,6 +913,8 @@ test('reopening a legacy layout repairs broken VNet and subnet containment once'
 	const positions = [{ x: 0, y: 0 }, { x: 50, y: 40 }, { x: 100, y: 80 }, { x: 900, y: 700 }];
 	const stale = {
 		...original,
+		// Q21: only a template-origin saved layout is eligible for auto-repair on reopen.
+		layoutOrigin: 'template' as const,
 		resources: original.resources.map((resource, index) => ({
 			...resource,
 			positions: { visual: positions[index], technical: positions[index] },
@@ -937,6 +939,41 @@ test('reopening a legacy layout repairs broken VNet and subnet containment once'
 	}
 	const partial = projectGraphSnapshotToArchitecture({ ...snapshot, status: 'partial' }, { viewState }).architecture;
 	assert.deepEqual(partial.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3], 'an incomplete graph cannot justify replacing saved positions');
+});
+
+test('Q21: reopening a user-arranged or unmarked layout never auto-reorders it', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-layout', architectureId: 'arch-layout', architectureName: 'User layout', sourceRevision: '9'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'rg', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'main', label: 'main', hasSource: true },
+			{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'main', label: 'main', hasSource: true },
+			{ id: 'subnet', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+			{ id: 'vm', kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'app', label: 'app', hasSource: true },
+		],
+		edges: [
+			{ fromId: 'vnet', toId: 'rg', kind: 'reference' },
+			{ fromId: 'subnet', toId: 'vnet', kind: 'reference' },
+			{ fromId: 'vm', toId: 'subnet', kind: 'reference' },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const positions = [{ x: 0, y: 0 }, { x: 50, y: 40 }, { x: 100, y: 80 }, { x: 900, y: 700 }];
+	for (const layoutOrigin of ['user', undefined] as const) {
+		const arranged: Architecture = {
+			...original,
+			...(layoutOrigin ? { layoutOrigin } : {}),
+			resources: original.resources.map((resource, index) => ({
+				...resource,
+				positions: { visual: positions[index], technical: positions[index] },
+				...(index < 3 ? { containerSize: { width: 220, height: 160 } } : {}),
+				...(resource.id === 'vm' ? { visualParentId: 'rg' } : {}),
+			})),
+		};
+		const viewState = buildHostViewState({ architecture: arranged, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+		const restored = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+		assert.equal(restored.resources.find(resource => resource.id === 'vm')?.visualParentId, 'rg', `layoutOrigin=${layoutOrigin} is not repaired`);
+		assert.deepEqual(restored.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3], `layoutOrigin=${layoutOrigin} keeps its saved position`);
+	}
 });
 
 test('Kubernetes namespace boxes follow metadata and stay within the same provider configuration', () => {

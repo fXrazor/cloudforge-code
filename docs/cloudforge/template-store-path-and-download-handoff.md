@@ -1,5 +1,7 @@
 # Handoff (backend/protocol): template store path and single-template download
 
+> **Reconciled 4 December 2026 (Q19).** The single-template download gap is now closed with the canonical operation names, not the proposed `downloadTemplate`: desktop wires `downloadOnlineTemplatePackage` (download one not-downloaded official package) and `listOnlineTemplatePackages` (browse with `downloaded`/`notDownloaded` availability) in `14ddbd5fc45`, and removal uses `removeOnlineTemplatePackage` (`1560d0bff93`). The canonical [service protocol](../../Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md) is authoritative — `downloadTemplate` as named here was never added and must not be. The store-path/folder item (Q10) remains a policy decision in [outstanding-work.md](outstanding-work.md). Kept for evidence; not new implementation work.
+
 Status: **proposal for the Rust service + canonical protocol.** Documentation only; no code change.
 Author: Claude, 1 December 2026. Base: desktop `origin/main` at `8ae7b13ef22`.
 Repos: protocol + implementation belong in **`fXrazor/cloudforge-backend`** (the protocol stays in the Rust repo). Desktop wiring lives in **`fXrazor/cloudforge-code`** (`extensions/cloudforge`).

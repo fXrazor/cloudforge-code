@@ -386,6 +386,8 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 			resources,
 			items: [...current.items, ...items],
 			connections,
+			// Q21: a template laid these resources out, so a defective saved layout may be repaired on reopen.
+			layoutOrigin: 'template',
 			...(groups.length ? { groups } : {}),
 		},
 		placed: placedIds.size,

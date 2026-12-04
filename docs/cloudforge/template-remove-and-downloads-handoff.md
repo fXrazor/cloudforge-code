@@ -1,5 +1,7 @@
 # Handoff: remove/delete templates and an easy-to-find package folder
 
+> **Reconciled 4 December 2026 (Q19).** The online-removal gap described here is now closed in desktop `main`: the Remove command routes downloaded packages to `removeOnlineTemplatePackage` (commit `1560d0bff93`), and `listOnlineTemplatePackages` / `downloadOnlineTemplatePackage` are wired in the client/store (`14ddbd5fc45`). The canonical protocol is authoritative for operation names — this document's `removeCachedTemplate`-only boundary is historical. The "easy-to-find folder" item (Q10) remains a policy decision tracked in [outstanding-work.md](outstanding-work.md). Kept for evidence; not new implementation work.
+
 Status: **integration blocker** — the current Code UI exposes downloaded-package removal, but the Backend API only removes imported/local packages. This document records the verified boundary; it is not an implementation approval.
 Evidence: Code `origin/main` at `560ce80597ee5b865120d8dff3b790f85689d625`; Backend `origin/main` at `9bf399fca636034ac3c8f8a70bc1009ef6f538ed`.
 Repo: `fXrazor/cloudforge-code` (desktop). A matching Backend/protocol change or a Code-side guard is needed before claiming downloaded removal works end to end.

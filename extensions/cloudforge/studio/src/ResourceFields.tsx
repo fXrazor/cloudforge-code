@@ -24,6 +24,7 @@ import { fieldImpact } from './fieldImpact.ts';
 import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
 import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
+import { classifyFieldTier, groupFieldsByTier, type FormTier } from './formTiers.ts';
 import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, terraformValueText, withExtraFieldValue } from './additionalTerraform.ts';
 import type { VariableDefinition } from './variables.ts';
 
@@ -130,18 +131,33 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 					<details className="field-change-guide"><summary>Before changing existing infrastructure</summary><p>Provider rules and the current state determine whether a change updates, restarts or replaces a resource. Review a Terraform plan before applying. The diagram does not evaluate replacement impact.</p><a href="https://developer.hashicorp.com/terraform/cli/commands/plan" target="_blank" rel="noreferrer">Understand Terraform plans</a></details>
 				</div>
 			</details>
-			<details className="form-section" open>
-				<summary>Main Parameters</summary>
-				<div className="form-section-body">
-					{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
-					{!properties.length && !Object.keys(resource.settings).length && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
-					{settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b)).map(([name, value]) => field(name, value))}
-					{settings.some(([name]) => poolFields.includes(name)) && <details className="nested-block" open>
-						<summary>Default Node Pool<span>{poolFields.length} fields</span></summary>
-						<div className="nested-block-body">{settings.filter(([name]) => poolFields.includes(name)).map(([name, value]) => field(name, value))}</div>
-					</details>}
-				</div>
-			</details>
+			{(() => {
+				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
+				const tierOf = (name: string): FormTier => classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
+				const grouped = groupFieldsByTier(ordered.map(([name, value]) => ({ tier: tierOf(name), value: { name, value } })));
+				const pool = settings.filter(([name]) => poolFields.includes(name));
+				const hasAny = ordered.length > 0 || pool.length > 0;
+				return <details className="form-section" open>
+					<summary>Essential Parameters</summary>
+					<div className="form-section-body">
+						{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
+						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
+						{grouped.essential.map(({ name, value }) => field(name, value))}
+						{pool.length > 0 && <details className="nested-block" open>
+							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
+							<div className="nested-block-body">{pool.map(([name, value]) => field(name, value))}</div>
+						</details>}
+					</div>
+				</details>
+				{grouped.recommended.length > 0 && <details className="form-section" open>
+					<summary>Recommended Configuration<span className="schema-type">{grouped.recommended.length}</span></summary>
+					<div className="form-section-body">{grouped.recommended.map(({ name, value }) => field(name, value))}</div>
+				</details>}
+				{grouped.advanced.length > 0 && <details className="form-section">
+					<summary>Advanced Configuration<span className="schema-type">{grouped.advanced.length}</span></summary>
+					<div className="form-section-body">{grouped.advanced.map(({ name, value }) => field(name, value))}</div>
+				</details>}
+			})()}
 			{resource.kind === 'module' && moduleInspection && (
 				<details className="form-section module-inspection-section" open>
 					<summary>Child module interface<span className="schema-type">{moduleInspection.inspection ? moduleInspection.inspection.status : 'Rust Stage 7'}</span></summary>

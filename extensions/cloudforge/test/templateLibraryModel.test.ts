@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	createTemplateClient, describeProviderFit, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport,
+	createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport,
 	parseTemplateList, parseTemplateSummary, templateErrorMessage, type ServiceCall
 } from '../src/templates/model.ts';
 
@@ -129,6 +129,75 @@ test('client sends only documented params, validates ids, and maps faults to pla
 	replies.listTemplates = { templates: 'nope' };
 	const broken = await client.list();
 	assert.ok(!broken.ok && broken.code === 'SERVICE_ERROR');
+});
+
+test('Q07: removeOnline routes to removeOnlineTemplatePackage, remove() to removeCachedTemplate', async () => {
+	const calls: { method: string; params: Record<string, unknown> }[] = [];
+	const call: ServiceCall = async <T>(method: string, params: Record<string, unknown>) => {
+		calls.push({ method, params });
+		return { ok: true as const, value: { removed: true } as T };
+	};
+	const client = createTemplateClient(call);
+
+	const online = await client.removeOnline('example.team.net', '1.0.0');
+	assert.ok(online.ok);
+	assert.deepEqual(calls[0], { method: 'removeOnlineTemplatePackage', params: { templateId: 'example.team.net', version: '1.0.0' } });
+
+	const cached = await client.remove('example.team.net', '1.0.0');
+	assert.ok(cached.ok);
+	assert.deepEqual(calls[1], { method: 'removeCachedTemplate', params: { templateId: 'example.team.net', version: '1.0.0' } });
+
+	// Invalid ids never reach the service.
+	const bad = await client.removeOnline('../etc', '1.0.0');
+	assert.equal(bad.ok, false);
+	assert.equal(calls.length, 2, 'invalid ids never reach the service');
+});
+
+test('Q08: parseOnlineTemplatePackagePage keeps entries and skips malformed ones', () => {
+	const page = parseOnlineTemplatePackagePage({
+		packages: [
+			{ templateId: 'example.team.net', version: '1.0.0', name: 'Hub', summary: 'A hub', availability: 'downloaded' },
+			{ templateId: 'example.team.net', version: '2.0.0', name: 'Hub 2', summary: 'A newer hub', availability: 'notDownloaded' },
+			{ templateId: '../bad', version: '1.0.0', name: 'Bad', summary: 'x', availability: 'downloaded' },
+		],
+		total: 2, offset: 0,
+	});
+	assert.ok(page);
+	assert.equal(page.packages.length, 2, 'the malformed id is skipped');
+	assert.equal(page.packages[1].availability, 'notDownloaded');
+	assert.equal(parseOnlineTemplatePackagePage({ packages: 'nope', total: 0, offset: 0 }), undefined);
+});
+
+test('Q09: parseOnlineTemplateDownload separates success from failure', () => {
+	const ok = parseOnlineTemplateDownload({ templateId: 'example.team.net', version: '2.0.0', downloaded: true, outcome: 'downloaded' });
+	assert.ok(ok && ok.downloaded && ok.outcome === 'downloaded');
+	const fail = parseOnlineTemplateDownload({ templateId: 'example.team.net', version: '2.0.0', downloaded: false, code: 'PACKAGE_UNREACHABLE', message: 'offline' });
+	assert.ok(fail && !fail.downloaded && fail.code === 'PACKAGE_UNREACHABLE');
+	assert.equal(parseOnlineTemplateDownload({ templateId: 'example.team.net', version: '2.0.0', downloaded: true, outcome: 'bogus' }), undefined);
+});
+
+test('Q08/Q09: client routes listOnline and downloadOnline to the documented methods', async () => {
+	const calls: { method: string; params: Record<string, unknown> }[] = [];
+	const call: ServiceCall = async <T>(method: string, params: Record<string, unknown>) => {
+		calls.push({ method, params });
+		const value = method === 'listOnlineTemplatePackages'
+			? { packages: [], total: 0, offset: 0 }
+			: { templateId: 'example.team.net', version: '2.0.0', downloaded: true, outcome: 'unchanged' };
+		return { ok: true as const, value: value as T };
+	};
+	const client = createTemplateClient(call);
+
+	const listed = await client.listOnline({ limit: 50 });
+	assert.ok(listed.ok);
+	assert.deepEqual(calls[0], { method: 'listOnlineTemplatePackages', params: { limit: 50 } });
+
+	const downloaded = await client.downloadOnline('example.team.net', '2.0.0');
+	assert.ok(downloaded.ok);
+	assert.deepEqual(calls[1], { method: 'downloadOnlineTemplatePackage', params: { templateId: 'example.team.net', version: '2.0.0' } });
+
+	const bad = await client.downloadOnline('../etc', '2.0.0');
+	assert.equal(bad.ok, false);
+	assert.equal(calls.length, 2, 'invalid ids never reach the service');
 });
 
 test('save and export replies are parsed strictly', async () => {

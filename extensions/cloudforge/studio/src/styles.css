@@ -821,6 +821,9 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .context-popover h2, .variable-picker h2 { font-size: 14px; margin: 0; }
 .context-popover button, .variable-picker button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 5px 8px; border: 1px solid var(--border); background: var(--input); color: var(--text); }
 .context-popover button[aria-pressed=true], .variable-picker button[aria-pressed=true] { background: var(--selection); color: var(--accent); border-color: var(--accent); }
+.context-popover .field-help-risk { display: flex; align-items: flex-start; gap: 6px; color: var(--warning, var(--text)); }
+.context-popover .field-help-risk > svg { flex-shrink: 0; margin-top: 2px; }
+.context-popover .field-help a { color: var(--accent); }
 .element-appearance-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-items: end; }
 .element-appearance-grid > label { display: grid; align-content: start; gap: 5px; font-size: 12px; }
 .element-appearance-grid input, .element-appearance-grid select { width: 100%; min-width: 0; height: 34px; min-height: 34px; border-radius: 5px; box-sizing: border-box; }

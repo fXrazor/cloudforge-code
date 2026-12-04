@@ -10,7 +10,7 @@
 import { EventEmitter, type Event } from 'vscode';
 import { parameterFields, type ParameterField } from './parameters';
 import { buildTemplateDiagram, templateVariables, type CatalogueLookup, type DiagramProvider, type TemplateDiagram } from './preview';
-import { shouldRefreshCatalogue, type CatalogueAutoRefresh, type CatalogueRefreshReport, type OnlineCatalogueStatus, type TemplateClient, type TemplateDetails, type TemplateListPage, type TemplateResult, type TemplateSummary } from './model';
+import { shouldRefreshCatalogue, type CatalogueAutoRefresh, type CatalogueRefreshReport, type OnlineCatalogueStatus, type OnlineTemplateDownloadResult, type OnlineTemplatePackagePage, type TemplateClient, type TemplateDetails, type TemplateListPage, type TemplateResult, type TemplateSummary } from './model';
 
 export interface TemplateView {
 	readonly details: TemplateDetails;
@@ -33,6 +33,8 @@ export class TemplateStore {
 	private statusReadAt = 0;
 	private refreshing: Promise<CatalogueRefreshReport | undefined> | undefined;
 	private downloading = false;
+	private onlinePage: OnlineTemplatePackagePage | undefined;
+	private onlinePageError: string | undefined;
 
 	constructor(
 		private readonly client: TemplateClient,
@@ -134,6 +136,49 @@ export class TemplateStore {
 
 	find(templateId: string, version?: string): TemplateSummary | undefined {
 		return this.page?.templates.find(t => t.id === templateId && (!version || t.version === version));
+	}
+
+	/** Q08: the newest indexed official entries with cached availability, once loaded. */
+	get onlinePackages(): OnlineTemplatePackagePage | undefined {
+		return this.onlinePage;
+	}
+
+	get onlinePackagesError(): string | undefined {
+		return this.onlinePageError;
+	}
+
+	/**
+	 * Q08: load the online catalogue's indexed entries (downloaded vs notDownloaded). Reads the
+	 * verified cached index only — no network. `force` reads it again. The not-downloaded entries
+	 * are the candidates for Q09 download; browse stays separate from the usable `page` list.
+	 */
+	async loadOnline(force = false): Promise<void> {
+		if (this.onlinePage && !force) {
+			return;
+		}
+		const result = await this.client.listOnline({ limit: LIST_LIMIT });
+		if (result.ok) {
+			this.onlinePage = result.value;
+			this.onlinePageError = undefined;
+		} else {
+			this.onlinePageError = result.message;
+		}
+		this.changeEmitter.fire();
+	}
+
+	/**
+	 * Q09: download one not-downloaded official package, then reload availability and the usable
+	 * list so a freshly downloaded template appears in Downloaded. Resolves the download outcome.
+	 */
+	async downloadOnline(templateId: string, version: string): Promise<TemplateResult<OnlineTemplateDownloadResult>> {
+		const result = await this.client.downloadOnline(templateId, version);
+		if (result.ok && result.value.downloaded) {
+			await this.load(true);
+			await this.loadOnline(true);
+		} else {
+			this.changeEmitter.fire();
+		}
+		return result;
 	}
 
 	/** Details plus the derived preview and wizard fields, cached per id and version. */
