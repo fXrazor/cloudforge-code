@@ -501,7 +501,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}
 		}
 		const placement=moved.length===1&&event?placementAt(moved[0],event):undefined;
-		if(placement&&!placement.ok){setNodes(displayNodes);setDropFeedback({ok:false,reason:placement.reason});return;}
+		if(placement&&!placement.ok){setNodes(displayNodes);setDropFeedback(placement);return;}
 		if(placement){dispatch({type:'placeResource',id:moved[0].id,parentId:placement.parentId,visualParentId:placement.visualParentId,mode,positions});}
 		else{dispatch({ type: 'canvas', command: { kind: 'move', mode, positions } });}
 	}

@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Canvas drag and Terraform container placement
+
+- Desktop `C:/cf-studio-perf`, branch `codex/studio-performance`, started at `c8fd685bdea`. Commit `eeb30b2bd63` replaces repeated prefix scans in spacing guides with a sweep through sorted endpoints. The 30-run dense 2,017-box benchmark went from 84.49 to 1.40 ms median. All 500 seeded comparisons matched the previous guide results. End-to-end 20-step shape drag with 2,016 resources went from 3.63 s to 4.14 s median in eight sequential samples per build. Each drag and Undo completed. The denser guide benchmark shows an algorithm improvement and the browser measurement does not establish faster overall drag. Next, profile the actual pointer move and drop commit separately under matched conditions.
+- `resourceHierarchy.ts` resolves a compatible Terraform inheritance parent through the visual ancestry on placement and rejects Azure resource group nesting. `DesignCanvas.tsx` retains the rejected target so the red outline and warning survive release. The local [issue record](issues/2026-12-04-studio-terraform-container-drop.md) describes both behaviors. GitHub Issues is disabled on the repository.
+- Studio TypeScript, 412 tests, production preview build and diff checks passed. Edge verified both container fields update after an actual resource drop and that a rejected group drop leaves the source in place with the red target outline and warning. Packaged desktop verification remains open.
+
 ## Large resource details performance
 
 - Desktop worktree `C:/cf-studio-perf`, branch `codex/studio-performance`, baseline `69c64a8dfcf`. An Edge CPU profile mapped to source identified reference cycle checks rebuilding all dependencies for each candidate. `fieldBindings.ts` now walks reverse dependencies once per field with eligible candidates and excludes the downstream set. `resourceRefs.test.ts` covers direct and transitive exclusions alongside an unrelated candidate.
