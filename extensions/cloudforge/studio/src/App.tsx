@@ -25,7 +25,7 @@ import { ResourceFields } from './ResourceFields.tsx';
 import { ResourceWorkspace } from './ResourceWorkspace.tsx';
 import { ResourceCatalogue } from './ResourceCatalogue.tsx';
 import { DesignCanvas } from './DesignCanvas.tsx';
-import { TechnicalGraph } from './TechnicalGraph.tsx';
+import { TechnicalGraph, type GraphProjectionCache } from './TechnicalGraph.tsx';
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { estateArchitecture } from './estateFixture.ts';
 import { hubSpokeArchitecture } from './graphFixtures.ts';
@@ -205,6 +205,13 @@ export function Studio() {
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	const graphProjectionCache = useRef<GraphProjectionCache | undefined>(undefined);
+	useEffect(() => {
+		const cached = graphProjectionCache.current;
+		if (cached && (cached.architecture !== architecture || cached.fileValues !== sourceValues)) {
+			graphProjectionCache.current = undefined;
+		}
+	}, [architecture, sourceValues]);
 	// A bundle imported through Add Architecture: lay its canvas over the graph once it has loaded.
 	const pendingBundleLayout = useRef<Architecture | null>(null);
 	const [pendingLayoutTick, setPendingLayoutTick] = useState(0);
@@ -1719,7 +1726,7 @@ export function Studio() {
 								<div><button type="button" className="primary-button" onClick={openOrganise}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
 							</aside>
 						)}
-						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
+						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} projectionCache={graphProjectionCache} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
 							selectedId={selectedId} onSelect={setSelectedId} onOpenDetails={openDetails} onEdit={graphEdit}
 							sourceRevision={hostSnapshot?.sourceRevision} draftModified={canvasDirty} ephemeralSnapshotKey={liveProjection.ephemeralSnapshotKey} liveBufferState={liveBufferState}
 							onInit={instance => setFlow(instance as never)} viewports={viewport}

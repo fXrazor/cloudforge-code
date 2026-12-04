@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Studio graph projection reuse across views
+
+- Continued Desktop worktree `C:/cf-studio-perf`, branch `codex/studio-performance`, baseline `de3758216ac`. `App.tsx` owns one cached projection and `TechnicalGraph.tsx` reuses it on remount when the architecture and file values still match by identity.
+- Changing the model or source values releases stale references, including while Design is open. Studio only retains projections up to 2,500 nodes and 15,000 edges, and builds them on demand when Technical Graph opens. This reuses the existing frozen projection without duplicating the shared architecture.
+- Studio TypeScript, 387 Studio tests, the production preview build, and webview staging passed. In Edge, renamed a graph resource, switched to Design and returned, and verified the new label was shown without uncaught page errors.
+
+- Edge 158 production previews on the same Windows host, 1,008 graph cards, ten measured Design → Technical Graph switches per build after three warm-ups. Median time to rendered cards plus two animation frames went from 1,237 to 1,179 ms. The slowest sample went from 1,451 to 1,270 ms. Two long tasks per switch remained in both builds. This is a modest warm-switch gain on the preview fixture, with native memory and detailed browser tracing still open.
+
 ## Bounded Studio Network layout cache
 
 - Continued in `C:/cf-studio-perf` on `codex/studio-performance`, based on `6e13fb7aec9`. `TechnicalGraph.tsx` keeps one completed Network layout while the Technical Graph is open. Reopening Network restores coordinates and skips the solver when the graph and options still match. Changing graph inputs invalidates the cache. Leaving Technical Graph releases it.

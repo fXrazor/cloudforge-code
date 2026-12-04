@@ -179,7 +179,14 @@ export interface GraphModuleInspectionEntry {
 	readonly error?: string;
 }
 
+export interface GraphProjectionCache {
+	readonly architecture: Architecture;
+	readonly fileValues: readonly FileResourceValues[] | undefined;
+	readonly snapshot: TechnicalGraphSnapshot;
+}
+
 export interface TechnicalGraphProps {
+	projectionCache?: RefObject<GraphProjectionCache | undefined>;
 	architecture: Architecture;
 	/** Optional sanitized file values from Rust `readResourceValues` to enrich source-graph edge provenance. */
 	fileValues?: readonly FileResourceValues[];
@@ -220,8 +227,20 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 	onEdit(action); return true;
 }
 
-export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
-	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
+export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, projectionCache, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
+	const snapshot = useMemo(() => {
+		const cached = projectionCache?.current;
+		return cached?.architecture === architecture && cached.fileValues === fileValues
+			? cached.snapshot
+			: projectTechnicalGraph(architecture, fileValues);
+	}, [architecture, fileValues, projectionCache]);
+	useEffect(() => {
+		if (!projectionCache) { return; }
+		// Keep only the most recent projection, and skip very large or dense graphs.
+		projectionCache.current = snapshot.nodes.length <= 2500 && snapshot.edges.length <= 15000
+			? { architecture, fileValues, snapshot }
+			: undefined;
+	}, [architecture, fileValues, projectionCache, snapshot]);
 	const nodesById = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node])), [snapshot.nodes]);
 	const [zoom, setZoom] = useState(1);
 	const [miniMapOverride, setMiniMapOverride] = useState<boolean>();
