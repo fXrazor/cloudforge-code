@@ -58,6 +58,18 @@ test('VM network_interface_ids binds to compatible NIC ID, projects HCL, derives
 	assert.equal(undone.present.resources.find(r => r.id === vm.id)?.resourceRefs, undefined);
 });
 
+test('reference picker excludes direct and transitive cycle targets without excluding unrelated candidates', () => {
+	const base = sampleArchitecture();
+	const vm = base.resources.find(resource => resource.name === 'vm-application')!;
+	const nic = base.resources.find(resource => resource.name === 'nic-application')!;
+	const refs = (resourceId: string) => ({ dependency: { refs: [{ resourceId, attribute: 'id' }] } });
+	const direct = { ...nic, id: 'direct-cycle-nic', resourceRefs: refs(vm.id) };
+	const transitive = { ...nic, id: 'transitive-cycle-nic', resourceRefs: refs(direct.id) };
+	const architecture = { ...base, resources: [...base.resources, direct, transitive] };
+	const field = fieldDefinition(vm, { kind: 'setting', name: 'network_interface_ids' });
+	assert.deepEqual(eligibleReferenceTargets(architecture, vm, field).map(candidate => candidate.resource.id), [nic.id]);
+});
+
 test('Nested block subnet_id reference overrides inheritance, rejects invalid/cyclic targets, remaps on copy, and flags deleted targets', () => {
 	const base = sampleArchitecture();
 	const nic = base.resources.find(r => r.name === 'nic-application')!;

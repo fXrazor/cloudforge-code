@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Large resource details performance
+
+- Desktop worktree `C:/cf-studio-perf`, branch `codex/studio-performance`, baseline `69c64a8dfcf`. An Edge CPU profile mapped to source identified reference cycle checks rebuilding all dependencies for each candidate. `fieldBindings.ts` now walks reverse dependencies once per field with eligible candidates and excludes the downstream set. `resourceRefs.test.ts` covers direct and transitive exclusions alongside an unrelated candidate.
+- Edge 158 production previews, 2,016 resources, 30 warmed openings per revision. Median fell from 1,820 to 511 ms and p95 from 2,170 to 548 ms. The follow-up CPU profile sampled about 2 ms in the new traversal versus about 418 ms in the old per-candidate cycle helper. The largest named browser call remaining was native dialog activation (`showModal`, about 165 ms). The measurements use browser previews and do not establish packaged desktop timing.
+- Studio TypeScript, 410 tests, production preview build and diff checks passed. Next checklist work is tracing native dialog activation and profiling Canvas drag and detail edit/undo. Keep modal focus and keyboard behavior intact.
+
 ## Local performance checklist measurements
 
 - Built a production Studio preview from Desktop `fbfe4fd9149` in `C:/cf-studio-perf`. Used Edge 158, a 1440 × 900 viewport, reduced motion, and the large estate fixture with 16 copies (2,016 resources).
