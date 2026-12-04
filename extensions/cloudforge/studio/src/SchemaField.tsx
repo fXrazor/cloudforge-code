@@ -15,6 +15,7 @@ import { fieldLabel } from './fieldLabel.ts';
 import { resourceAddress, type InheritedReference } from './resourceHierarchy.ts';
 import { resourceDefinition } from './fixture.ts';
 import type { Architecture, Resource } from './model.ts';
+import { fieldHelpLinks } from './fieldHelp.ts';
 
 export type FieldInheritance = { reference?: InheritedReference; available?: InheritedReference; onInherit: (enabled:boolean)=>void; onReveal?: (id:string)=>void };
 export type FieldList = { binding?: ResourceRefBinding; candidates: ResourceRefCandidate[]; issue?: string; onChange: (items: ListEntry[] | null) => void };
@@ -59,7 +60,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		<div className="schema-field-heading">
 			<div className="field-label-help">
 			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>{fieldLabel(name)}{definition?.required&&<span className="field-required" aria-hidden="true"> *</span>}</label>
-			{definition?.description && <ContextPopover compact label={'Help for '+fieldLabel(name)} icon={<CircleHelp size={13}/>} description="Field type and guidance from the current resource definition."><p className="field-help">{definition.description}</p><p className="field-help"><code>{name}</code> · {definition.required?'Required':'Optional'} · {definition.type}{definition.refTypes?.length?' · May reference '+definition.refTypes.join(', '):''}</p>{definition.cidr&&<p className="field-help">Use a CIDR range, such as 10.20.1.0/24. A subnet range must fit inside its parent network.</p>}</ContextPopover>}
+			{definition?.description && <ContextPopover compact label={'Help for '+fieldLabel(name)} icon={<CircleHelp size={13}/>} description="Field type and guidance from the current resource definition."><p className="field-help">{definition.description}</p><p className="field-help"><code>{name}</code> · {definition.required?'Required':'Optional'} · {definition.type}{definition.refTypes?.length?' · May reference '+definition.refTypes.join(', '):''}</p>{definition.cidr&&<p className="field-help">Use a CIDR range, such as 10.20.1.0/24. A subnet range must fit inside its parent network.</p>}{definition.riskGuidance&&<p className="field-help field-help-risk"><TriangleAlert size={13} aria-hidden="true"/>{definition.riskGuidance}</p>}{(() => { const links = fieldHelpLinks(definition); return <>{links.docs&&<p className="field-help"><a href={links.docs} target="_blank" rel="noopener noreferrer">Provider documentation</a></p>}{links.tutorial&&<p className="field-help"><a href={links.tutorial} target="_blank" rel="noopener noreferrer">Tutorial</a></p>}</>; })()}</ContextPopover>}
 			</div>
 			{onBind && !terraform ? <div className="field-value-mode" role="group" aria-label={name+' value mode'}>
 				<button aria-pressed={!binding&&!reference&&!refBinding} onClick={fixed}>Value</button>

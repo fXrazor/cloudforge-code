@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Studio forms: expose field risk guidance + validated doc/tutorial links (Q11) — Claude, 4 December 2026
+
+Next open item from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md). Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** the catalog already populates `riskGuidance`, `helpUrl`, and `tutorialUrl` per attribute, but no TSX consumed them. Added a pure `fieldHelp.ts` (`safeHttpsUrl` accepts only absolute https URLs — drops http/relative/`javascript:`/`data:`/malformed; `fieldHelpLinks` returns validated `{ docs?, tutorial? }`), and extended the `SchemaField` help popover to show risk guidance (with a warning icon) and the validated Provider documentation / Tutorial links (`target="_blank" rel="noopener noreferrer"`). Canvas stays free of persistent extra UI — it's all inside the existing contextual popover.
+- **Files:** `studio/src/fieldHelp.ts` (+new), `studio/src/fieldHelp.test.ts` (+new), `studio/src/SchemaField.tsx`, `studio/src/styles.css`, `studio/package.json`.
+- **Checks:** Studio `tsc --noEmit` clean, `node --test src/*.test.ts` **383/383** (incl. 3 new fieldHelp tests), `build.ts --stage-media` exit 0. Not run: live Workbench hover of the help popover on a field with risk guidance/links.
+
 ## Templates: online package listing + single download core (Q08–Q09) — Claude, 4 December 2026
 
 Next open items from the [outstanding-work backlog](docs/cloudforge/outstanding-work.md), node-verifiable core. Branch **claude/merge-editable-forms-final**. Desktop extension only.
