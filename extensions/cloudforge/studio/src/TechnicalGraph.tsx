@@ -274,7 +274,15 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const focusSet = useMemo(() => presentation.focus && snapshot.nodes.some(node => node.id === presentation.focus!.id) ? neighbourhood(visibleEdges, presentation.focus.id, presentation.focus.depth) : undefined, [presentation.focus, snapshot, visibleEdges]);
 	// Scope spotlight: the chosen scope and everything it owns stay in colour; the rest greys out.
 	const spotlight = useMemo(() => presentation.spotlight && snapshot.nodes.some(node => node.id === presentation.spotlight) ? new Set(snapshot.nodes.filter(node => node.id === presentation.spotlight || node.scopePath.includes(presentation.spotlight!)).map(node => node.id)) : undefined, [presentation.spotlight, snapshot]);
-	const scopeChoices = useMemo(() => snapshot.nodes.filter(node => node.isScope && node.scopePath.length <= 1).sort((a, b) => (a.scopePath[0] ?? a.id).localeCompare(b.scopePath[0] ?? b.id) || a.scopePath.length - b.scopePath.length || a.label.localeCompare(b.label)).map(node => ({ id: node.id, label: (node.scopePath.length ? '\u2003' : '') + node.label + ' · ' + node.typeLabel, members: snapshot.nodes.filter(item => item.scopePath.includes(node.id)).length })), [snapshot]);
+	const scopeChoices = useMemo(() => {
+		const memberCounts = new Map<string, number>();
+		for (const node of snapshot.nodes) {
+			for (const scope of node.scopePath) { memberCounts.set(scope, (memberCounts.get(scope) ?? 0) + 1); }
+		}
+		return snapshot.nodes.filter(node => node.isScope && node.scopePath.length <= 1)
+			.sort((a, b) => (a.scopePath[0] ?? a.id).localeCompare(b.scopePath[0] ?? b.id) || a.scopePath.length - b.scopePath.length || a.label.localeCompare(b.label))
+			.map(node => ({ id: node.id, label: (node.scopePath.length ? '\u2003' : '') + node.label + ' · ' + node.typeLabel, members: memberCounts.get(node.id) ?? 0 }));
+	}, [snapshot.nodes]);
 	useEffect(() => { if (spotlight && flow) { void flow.fitView({ nodes: [...spotlight].map(id => ({ id })), padding: 0.12, maxZoom: 1, duration: 280 }); } }, [spotlight, flow]);
 	const layout = useMemo(() => layoutTechnicalGraph(snapshot, { layout: presentation.layout, expanded, compact: false, pins: presentation.pins, edges: visibleEdges, visible: focusSet, spacing: presentation.spacing, height: presentation.height, collapsed: collapsedSet }), [collapsedSet, snapshot, presentation.layout, expanded, presentation.pins, visibleEdges, focusSet, presentation.spacing, presentation.height]);
 	const inputLayout = useMemo(() => presentation.showInputs && presentation.layout !== 'tree' ? placeInputs(snapshot.inputs.map(input => ({ ...input, consumers: input.consumers.filter(consumer => layout.positions[consumer.resourceId]) })), layout) : { positions: {} as Record<string, { x: number; y: number }> }, [presentation.showInputs, presentation.layout, snapshot.inputs, layout]);

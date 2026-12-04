@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Technical Graph scope counts
+
+- Continued in `C:/cf-studio-perf` on `codex/studio-performance`, based on `489e98dc3d2`. `TechnicalGraph.tsx` now counts scope members by traversing the node scope paths once instead of scanning all nodes for each selectable scope.
+- On the 2,016-node fixture with 432 selectable scopes, 30 paired runs produced identical counts. The count calculation median went from 84.24 ms to 0.17 ms. This measures counting only. Studio TypeScript and all 387 Studio tests passed.
+- Tested applying the stored viewport before mount, then backed out that experiment. In ten Edge preview switches per build with 1,008 cards, median time went from 1.14 s to 1.65 s with the early viewport. Keep the current fit path and use a browser trace to isolate React Flow rendering in the next performance pass.
+
 ## Inspector reference picker sizing
 
 - In Desktop worktree `C:/cf-studio-perf`, branch `codex/studio-performance` at base `db799d987c7`, scoped the inline reference picker in `editor-refinement.css` so the inspector's general full-width rule no longer pushes it outside the reference card.
