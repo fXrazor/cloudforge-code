@@ -829,7 +829,7 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 	const host = useRef<HTMLDivElement>(null);
 	const lastClusters = useRef(network.clusters);
 	const lastSpread = useRef(network.spread);
-	const running = useRef(false);
+	const animationFrame = useRef<number | null>(null);
 	const fit = useCallback((only?: ReadonlySet<string>) => {
 		const all = sim.current?.nodes ?? []; const chosen = only ? all.filter(node => only.has(node.id)) : all; if (!chosen.length) { return; }
 		const xs = chosen.map(node => node.x); const ys = chosen.map(node => node.y); const big = Math.max(...chosen.map(node => node.r)); const pad = 70 + big;
@@ -842,6 +842,23 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 		setView(box);
 	}, []);
 	// Size counts every relationship, including group membership, whether or not membership lines are drawn.
+	const stopAnimation = useCallback(() => {
+		if (animationFrame.current !== null) { cancelAnimationFrame(animationFrame.current); animationFrame.current = null; }
+	}, []);
+	const animate = useCallback((maxTicks = 300) => {
+		if (animationFrame.current !== null || reducedMotion) { return; }
+		const current = sim.current;
+		if (!current) { return; }
+		const step = () => {
+			animationFrame.current = null;
+			if (sim.current !== current) { return; }
+			const moving = tickForce(current);
+			setFrame(frame => frame + 1);
+			if (moving && --maxTicks > 0) { animationFrame.current = requestAnimationFrame(step); }
+		};
+		animationFrame.current = requestAnimationFrame(step);
+	}, [reducedMotion]);
+	// Size counts every relationship, including group membership, whether or not membership lines are drawn.
 	const sizing = useMemo(() => lensEdges(snapshot, 'all', true), [snapshot]);
 	const radii = useMemo(() => nodeRadii(nodes, [...edges, ...membership, ...sizing.filter(edge => edge.membership)], network.sizeBy, network.sizeCount), [nodes, edges, membership, sizing, network.sizeBy, network.sizeCount]);
 	useEffect(() => {
@@ -851,25 +868,26 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 		const regroup = lastClusters.current !== network.clusters; lastClusters.current = network.clusters;
 		let reused = 0; if (!regroup) { for (const node of next.nodes) { const old = previous.get(node.id); if (old) { node.x = old.x; node.y = old.y; reused++; } } }
 		if (reused) { next.alpha = 0.5; }
-		const settled = settleForce(next, nodes.length > 600 ? 120 : 300);
+		const progressive = nodes.length > 600 && !reducedMotion;
+		const element = host.current;
+		const aspect = element?.clientWidth ? element.clientWidth / Math.max(1, element.clientHeight) : 1.6;
+		if (progressive && !reused) { orientForce(next, aspect); }
+		const settled = settleForce(next, progressive ? 4 : nodes.length > 600 ? 120 : 300);
 		const spreadOnly = lastSpread.current !== network.spread && reused > 0; lastSpread.current = network.spread;
-		const element = host.current; sim.current = reused ? settled : orientForce(settled, element?.clientWidth ? element.clientWidth / Math.max(1, element.clientHeight) : 1.6);
+		sim.current = reused || progressive ? settled : orientForce(settled, aspect);
 		// A spread change keeps the zoom, so the graph visibly opens out; anything else re-fits.
 		if (spreadOnly) { const all = settled.nodes; const mx = all.reduce((sum, node) => sum + node.x, 0) / all.length; const my = all.reduce((sum, node) => sum + node.y, 0) / all.length; setView(current => current ? { ...current, x: mx - current.w / 2, y: my - current.h / 2 } : current); } else { fit(); }
 		setFrame(frame => frame + 1);
-	}, [nodes, edges, membership, radii, network, fit]);
+		// Keep the first render bounded and do the rest of the existing 120-tick budget between paints.
+		if (progressive) { animate(116); }
+		return stopAnimation;
+	}, [nodes, edges, membership, radii, network, fit, reducedMotion, animate, stopAnimation]);
 	// Keep the selected resource in view (for example after Find → Enter) without changing the zoom.
 	useEffect(() => {
 		const node = sim.current?.nodes.find(item => item.id === selectedId);
 		setView(current => !node || !current || (node.x > current.x + 60 && node.x < current.x + current.w - 60 && node.y > current.y + 60 && node.y < current.y + current.h - 120) ? current : { ...current, x: node.x - current.w / 2, y: node.y - current.h / 2 });
 	}, [selectedId]);
 	useEffect(() => { if (spotlight) { fit(spotlight); } }, [spotlight, fit]);
-	const animate = useCallback(() => {
-		if (running.current || reducedMotion) { return; }
-		running.current = true;
-		const step = () => { const current = sim.current; if (!current) { running.current = false; return; } let moving = false; for (let i = 0; i < 2; i++) { moving = tickForce(current) || moving; } setFrame(frame => frame + 1); if (moving) { requestAnimationFrame(step); } else { running.current = false; } };
-		requestAnimationFrame(step);
-	}, [reducedMotion]);
 	const toLocal = (event: { clientX: number; clientY: number }) => { const element = svg.current; const matrix = element?.getScreenCTM(); if (!element || !matrix) { return { x: 0, y: 0 }; } const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()); return { x: point.x, y: point.y }; };
 	const lastTap = useRef({ id: '', at: 0 });
 	const drag = useRef<{ id?: string; startX: number; startY: number; moved: boolean; view?: { x: number; y: number; w: number; h: number } } | null>(null);

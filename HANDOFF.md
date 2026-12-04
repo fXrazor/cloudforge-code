@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Progressive Network layout
+
+- Continued in `C:/cf-studio-perf` on `codex/studio-performance`, using baseline `abc2e185978`. For Network graphs above 600 nodes, Studio now runs four solver ticks before drawing and schedules the remainder of the existing 120-tick budget across animation frames. Pending frames are cancelled when the graph changes or unmounts. Reduced motion keeps the settled first render.
+- Edge 158 production preview, 1,008 nodes, 10 measured switches per build after three warm-ups. Time from choosing Network to rendered nodes plus two animation frames improved from 641.5 to 401.3 ms median. The slowest of ten samples improved from 1,007.6 to 498.2 ms. These are first-render timings on the same host, not time to full settlement or packaged Windows results.
+- Studio TypeScript and 387 tests passed. Browser checks covered progressive animation, stable positions with reduced motion, and leaving and reopening Network in both modes.
+- The next hardware decision is to measure settlement and frame gaps on the 2,016-node fixture in the hosted webview. If solver ticks still dominate long tasks, put the solver in a cancellable Web Worker to use another CPU core. If SVG rendering dominates, reduce redraw cost first. Keep native one- and two-window CPU and memory checks in the performance plan.
+
 ## Studio performance continuation
 
 - Desktop worktree `C:/cf-studio-perf` on `codex/studio-performance`, based on `46270373b17`. Carried forward Gemini's saved graph traversal patch, benchmarks and planning documents in `828f49e4497`.
