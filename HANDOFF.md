@@ -1,5 +1,10 @@
 # CloudForge Code OSS handoff
 
+## Inspector reference picker sizing
+
+- In Desktop worktree `C:/cf-studio-perf`, branch `codex/studio-performance` at base `db799d987c7`, scoped the inline reference picker in `editor-refinement.css` so the inspector's general full-width rule no longer pushes it outside the reference card.
+- Production Studio preview built successfully. An Edge fixture using the compiled stylesheet reproduced overflow at 240, 280 and 530 px inspector widths before the fix and kept the picker inside the card at all three widths afterward. Resume the Studio performance profile after this UI fix.
+
 ## Studio graph projection reuse across views
 
 - Continued Desktop worktree `C:/cf-studio-perf`, branch `codex/studio-performance`, baseline `de3758216ac`. `App.tsx` owns one cached projection and `TechnicalGraph.tsx` reuses it on remount when the architecture and file values still match by identity.

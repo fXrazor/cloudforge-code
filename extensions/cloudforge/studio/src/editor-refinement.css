@@ -665,7 +665,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .configured-part-name small { color: var(--muted); white-space: nowrap; font-family: var(--font-code); }
 .configured-part .quiet-button { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 7px; font-size: 11px; white-space: nowrap; }
 .configured-part select, .configured-part input { height: 24px; min-height: 24px; padding: 0 6px; font-size: 11px; }
-.configured-part select { flex: 0 0 auto; width: 112px; }
+.configured-part select { flex: 0 1 112px; width: 112px; min-width: 0; }
 .configured-part input { flex: 0 1 180px; font-family: var(--font-code); }
 .configured-part .configured-missing { color: var(--warning, #b7791f); white-space: nowrap; }
 .configured-part .configured-json { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
@@ -725,6 +725,10 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 	width: 100%;
 	min-width: 0;
 	max-width: 100%;
+}
+/* Inline reference controls share the row with the resource label and Open button. */
+.studio .inspector .resource-fields .configured-part select {
+	width: 112px;
 }
 .studio .inspector .policy-field-name,
 .studio .inspector .policy-field-actions { flex-wrap: wrap; }
