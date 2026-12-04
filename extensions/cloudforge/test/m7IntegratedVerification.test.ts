@@ -32,6 +32,7 @@ import {
 	parseProviderLibraryMessage,
 	registryDisplayName,
 	registryHostOf,
+	providerMarkFile,
 	registryPageUrl,
 } from '../src/providers/model.ts';
 
@@ -270,6 +271,9 @@ test('T25: Terraform vs OpenTofu registry hosts, public pages, browse guard, and
 	assert.equal(registryHostOf(tofuAddr), OPENTOFU_REGISTRY_HOST);
 	assert.equal(registryDisplayName(tfAddr), 'Terraform Registry');
 	assert.equal(registryDisplayName(tofuAddr), 'OpenTofu Registry');
+	assert.equal(providerMarkFile(tfAddr), 'terraform');
+	assert.equal(providerMarkFile(tofuAddr), 'opentofu');
+	assert.equal(providerMarkFile('random_id'), 'terraform');
 
 	assert.equal(registryPageUrl(tfAddr, '4.12.0'), 'https://registry.terraform.io/providers/hashicorp/azurerm/4.12.0');
 	assert.equal(registryPageUrl(tofuAddr, '4.12.0'), 'https://search.opentofu.org/provider/hashicorp/azurerm/v4.12.0');

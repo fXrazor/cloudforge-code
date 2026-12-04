@@ -1559,8 +1559,9 @@ export function activate(context: ExtensionContext): void {
 			savedZenCenterLayout = { hadWorkspace: hasWorkspace, value: hasWorkspace ? centerInspect?.workspaceValue : centerInspect?.globalValue };
 			savedZenShowTabs = { hadWorkspace: hasWorkspace, value: hasWorkspace ? tabsInspect?.workspaceValue : tabsInspect?.globalValue };
 			try {
-				await zenConfig.update('centerLayout', false, target);
-				await zenConfig.update('showTabs', 'none', target);
+				// Fire-and-forget: don't block the (slow) Zen transition on settings-file writes.
+				void zenConfig.update('centerLayout', false, target).then(undefined, () => undefined);
+				void zenConfig.update('showTabs', 'none', target).then(undefined, () => undefined);
 			} catch {
 				// Proceed with Zen Mode even if settings are read-only.
 			}
@@ -1575,12 +1576,13 @@ export function activate(context: ExtensionContext): void {
 				await commands.executeCommand('workbench.action.toggleZenMode');
 			} finally {
 				const restoreTarget = savedZenCenterLayout?.hadWorkspace ? ConfigurationTarget.Workspace : ConfigurationTarget.Global;
+				// Fire-and-forget the restore so exiting focus mode isn't blocked on settings writes.
 				if (savedZenCenterLayout !== undefined) {
-					await zenConfig.update('centerLayout', savedZenCenterLayout.value, restoreTarget).then(undefined, () => undefined);
+					void zenConfig.update('centerLayout', savedZenCenterLayout.value, restoreTarget).then(undefined, () => undefined);
 					savedZenCenterLayout = undefined;
 				}
 				if (savedZenShowTabs !== undefined) {
-					await zenConfig.update('showTabs', savedZenShowTabs.value, restoreTarget).then(undefined, () => undefined);
+					void zenConfig.update('showTabs', savedZenShowTabs.value, restoreTarget).then(undefined, () => undefined);
 					savedZenShowTabs = undefined;
 				}
 			}
@@ -3026,7 +3028,7 @@ export function activate(context: ExtensionContext): void {
 	}, async (address, refresh) => {
 		const result = await callService<unknown>('listProviderVersions', { address, ...(refresh ? { refresh: true } : {}) });
 		return result.ok ? parseProviderVersions(result.value) : undefined;
-	});
+	}, context);
 	const checkedUpgradeRecovery = new Set<string>();
 	const checkInterruptedUpgradeJournal = (graph: ArchitectureGraph | undefined): void => {
 		if (!graph) {

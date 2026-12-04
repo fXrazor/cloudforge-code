@@ -1,5 +1,47 @@
 # CloudForge Code OSS handoff
 
+## Providers: pure providerMarkFile helper + test — Claude, 2 December 2026
+
+Small follow-up on the registry marks. Branch **claude/merge-all-into-main**. Desktop only.
+
+- **What:** extracted the Terraform-vs-OpenTofu mark choice into a pure `providerMarkFile(address)` in `providers/model.ts` (used by `ProvidersViewProvider.providerMark`), and added test assertions (terraform / opentofu / unknown→terraform).
+- **Files:** `src/providers/model.ts`, `src/providers/providersView.ts`, `test/m7IntegratedVerification.test.ts`.
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0 (full suite pending). Applied to stage dist on reload.
+
+## Focus mode: fire-and-forget settings writes (faster activation) — Claude, 2 December 2026
+
+Dale wanted Focus Mode to activate faster. Branch **claude/merge-all-into-main**. Desktop only (extension code).
+
+- **What:** `setCanvasFocusMode` no longer `await`s the `zenMode.centerLayout` / `zenMode.showTabs` settings writes on enter or restore — they're fire-and-forget (`.then(undefined, …)`), so the slow Zen transition isn't blocked on settings-file disk I/O. The Zen toggle + canvas re-render remain.
+- **Files:** `src/extension.ts`.
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0. Applied to the `Z:\CFStage` stage build (dist). Reload (Ctrl+R) to use it. (The workbench-core Zen transition itself still needs a full product build to change.)
+
+## Logos: F activity mark, cube Providers mark, official registry marks — Claude, 2 December 2026
+
+Dale supplied a cube glyph and wanted official provider logos in the downloaded registry. Branch **claude/merge-all-into-main**. Desktop only.
+
+- **Activity bar mark:** `resources/cloudforge-activity.svg` keeps the **F** glyph (`fill="currentColor"`, theme-adaptive), viewBox tightened to its bounds so it fills the 24px slot.
+- **Providers activity mark:** `resources/providers/providers-mark.svg` uses the supplied **cube** glyph (`currentColor`).
+- **Downloaded registry logos:** added `resources/providers/terraform.svg` and `opentofu.svg` (from theSVG); `ProvidersViewProvider` takes `context` and sets `providerMark(address)` (Terraform vs OpenTofu) on the installed/downloaded and browse rows, so packages aren't mixed up.
+- **Files:** `resources/cloudforge-activity.svg`, `resources/providers/{providers-mark,terraform,opentofu}.svg`, `src/providers/providersView.ts`, `src/extension.ts`.
+- **Checks:** extension `tsc` clean, `node --test` 272/272. Applied to the `Z:\CFStage` stage build (extension). macOS `code.icns` untouched.
+
+## Templates mark: fill the slot + purple tab version — Claude, 2 December 2026
+
+Dale wanted the Templates "T"/lightning mark to fill 100% of its space and a purple version in the template tab. Branch **claude/merge-editable-forms-final**. Desktop only.
+
+- **Activity-bar Templates mark:** tightened `resources/templates/templates-mark.svg` viewBox to the glyph bounds (`182 263 907 726`) so it fills the 24px slot (was padded in a 1254² box).
+- **Template tab icon:** new `resources/templates/templates-mark-purple.svg` (purple `#8B5CF6`, same tight viewBox); `libraryPanel.ts` `panel.iconPath` now uses it (editor tabs don't tint `currentColor`, so a fixed purple is used).
+- **Checks:** extension `tsc` clean, esbuild bundle exit 0. Applied to the `Z:\CFStage` stage build (backup kept). Reload (Ctrl+R) to view.
+
+## Studio: more field-label acronyms (CDN/WAF/DDoS/mTLS/…) — Claude, 2 December 2026
+
+Continuing with small Studio slices. Branch **claude/merge-editable-forms-final**. Studio only.
+
+- **What:** added common cloud acronyms to `fieldLabel` so form labels read correctly for the new 58-catalog resources — CDN, WAF, DDoS, SMTP, SFTP, VLAN, QoS, BGP, OSPF, mTLS, HCI, ToF (e.g. "enable_waf" → "Enable WAF", "mtls_mode" → "mTLS mode").
+- **Files:** `studio/src/fieldLabel.ts`, `studio/src/fieldLabel.test.ts` (+3 assertions).
+- **Checks:** Studio `tsc` clean, `node --test src/*.test.ts` 367/367.
+
 ## Templates: Open-folder button on My Library / Downloaded shelves — Claude, 2 December 2026
 
 Dale asked for more small tasks. Branch **claude/merge-editable-forms-final**. Desktop only.
