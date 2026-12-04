@@ -114,15 +114,20 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 					const target = part.resource;
 					const alternatives = target ? sameTypeResources(architecture, target, target) : [];
 					return <li key={'r:' + part.address} className="configured-part">
-						{target ? <img src={'./assets/' + resourceDefinition(target).icon} alt="" /> : <Braces size={14} aria-hidden="true" />}
-						<span className="configured-part-name" title={part.address + (part.attribute ? '.' + part.attribute : '')}><strong>{target ? target.label || target.name : part.address}</strong>{part.attribute && <small>.{part.attribute}</small>}</span>
-						{target ? <>
-							{onRevealResource && <button type="button" className="quiet-button" title={'Open ' + part.address + ' in the form'} onClick={() => onRevealResource(target.id)}>Open<ArrowUpRight size={12} aria-hidden="true" /></button>}
-							{onChange && alternatives.length > 0 && <select aria-label={'Use another ' + resourceDefinition(target).label} value="" onChange={event => {
+						<div className="configured-part-main">
+							{target ? <img src={'./assets/' + resourceDefinition(target).icon} alt="" /> : <Braces size={14} aria-hidden="true" />}
+							<span className="configured-part-name" title={part.address + (part.attribute ? '.' + part.attribute : '')}><strong>{target ? target.label || target.name : part.address}</strong>{part.attribute && <small>.{part.attribute}</small>}</span>
+							{target ? <>
+								{onRevealResource && <button type="button" className="quiet-button" title={'Open ' + part.address + ' in the form'} onClick={() => onRevealResource(target.id)}>Open<ArrowUpRight size={12} aria-hidden="true" /></button>}
+							</> : <small className="configured-missing">Not on the canvas</small>}
+						</div>
+						{target && onChange && alternatives.length > 0 && <label className="configured-part-alternative">
+							<span>Use another {resourceDefinition(target).label}</span>
+							<select aria-label={'Use another ' + resourceDefinition(target).label} value="" onChange={event => {
 								const next = alternatives.find(item => item.id === event.target.value);
 								if (next) { onChange(replaceReference(expression, part.address, (part.data ? 'data.' : '') + resourceIdentity(next))); }
-							}}><option value="">Use another…</option>{alternatives.map(item => <option key={item.id} value={item.id}>{choiceLabel(item)}</option>)}</select>}
-						</> : <small className="configured-missing">Not on the canvas</small>}
+							}}><option value="">Choose a resource…</option>{alternatives.map(item => <option key={item.id} value={item.id}>{choiceLabel(item)}</option>)}</select>
+						</label>}
 					</li>;
 				}
 				if (part.kind === 'variable') {
