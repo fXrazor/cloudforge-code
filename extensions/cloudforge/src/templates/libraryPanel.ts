@@ -128,7 +128,7 @@ export class TemplateLibraryPanel implements Disposable {
 			cspSource: webview.cspSource,
 			scriptUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.js')).toString(),
 			styleUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.css')).toString(),
-			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'templates-mark.svg')).toString(),
+			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'templates-mark-purple.svg')).toString(),
 			...(this.host.assetsRoot ? { fontUri: webview.asWebviewUri(Uri.joinPath(this.host.assetsRoot, 'mona-sans-variable.woff2')).toString() } : {}),
 		});
 		panel.onDidDispose(() => {

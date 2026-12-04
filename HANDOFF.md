@@ -2887,3 +2887,9 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 - Checks: Studio TypeScript passed; focused `providerForms.test.ts` and `attributeBlocks.test.ts` passed 18/18; `git diff --check` passed. These suites cover HCL preservation, schema guards and code application; the Review button has not been exercised in a running webview.
 - Outstanding source-audit findings in `App.tsx`: one global latest request can discard a pending edit to a different file; queued preview/apply work does not recheck Auto/Restricted mode; a successful apply can return to idle before its new source revision refresh. These remain separate follow-up work, not fixes in this slice.
 - Next action: exercise Review with existing and newly added additional Terraform in Auto mode in the hosted Studio, then prioritize the multi-file save queue and mode/revision races above.
+
+## Template Library heading mark — 4 December 2026
+
+- Worktree `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, branch `codex/studio-batch-integration`; page heading now loads the existing purple `templates-mark-purple.svg`, matching the Template Library tab icon. File: `extensions/cloudforge/src/templates/libraryPanel.ts`.
+- Check: `git diff --check` passed. A running or packaged webview has not been visually checked.
+- Next action: open the Template Library in a build containing this revision and confirm the heading T is purple.
