@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+
+## 2026-12-05 (Claude, thread 3g35jq): Deploy tab, top-bar rocket, one Name field
+
+- Studio right panel: new Deploy tab (rocket) after Issues (`DeployPanel.tsx`). Deploy, Destroy, plan preview and workspace readiness moved there; Issues only lists issues.
+- Top bar: rocket button (hosted only) opens the Deploy tab. New host action `destroyDeployment`.
+- Resource form: one "Name" field at the top (`resourceNaming.ts`). While unsaved the Terraform identifier follows the name (collisions get `_2`). The identifier is under "Advanced: Terraform identifier", editable after save; saving a renamed identifier writes a `moved` block.
+- Changing the cloud `name` of a deployed resource makes Terraform replace it; the moved block only covers identifier renames.
+
 ## Stage 15 guarded first deploy (Deploy / Destroy commands) — Claude, 5 December 2026
 
 Paired with backend branch `claude/project-thread-3g35jq` (`prepareDeployment`, `startDeployment`, `pollDeployment`). Branch **claude/project-thread-3g35jq** from `origin/main` `c55496b7`.
