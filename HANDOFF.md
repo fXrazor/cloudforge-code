@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Studio: template subnet keeps its container when added to an existing VNet — Claude, 5 December 2026
+
+Bug: a template-created subnet ended up outside its VNet after the template was applied. Root cause: `applyTemplateLayout` resolved a resource's `visualParent` address only against `target` (the resources the template *placed*), so a template that nests a new subnet into an **already-present** VNet (the VNet not in the placement set) never set the subnet's `visualParentId` — it fell to the top level. Fix: `idOfAddress` now falls back to `byAddress` (the current canvas resources, keyed by address), so a parent that already exists on the canvas resolves. Added three guard tests (template subnet survives live refresh, close/reopen with renumbered ids, and nests into a pre-existing VNet). First reproduction attempt (a from-scratch derivation pass) was wrong and reverted — it overrode the deliberate "top level" default and broke container-deletion semantics.
+
 ## Dev tooling: backend service hot-swap script (rolling updates) — Claude, 5 December 2026
 
 Companion to `sync-extension.ps1` for Rust service changes. Added `build/cloudforge/sync-service.ps1` — runs `cargo build --release --locked` with `CLOUDFORGE_SERVICE_COMMIT` set to the backend checkout's HEAD, then re-stages the exe + a matching manifest into the installed app via `build/cloudforge/serviceArtifact.ts` (which verifies the staged bytes). Restart CloudForge fully (child process — Ctrl+R is not enough). Flags: `-ServiceRepo` (default `E:\Orca\CloudForge-Backend`), `-InstallDir`, `-Protocol` (default 1), `-SkipBuild`, `-DryRun`. Same self-documenting style with a **Removal / rollback** section (delete the file; nothing references it; undo an applied swap by reinstalling the released installer). Hard limit: a protocol-version bump needs a desktop core rebuild + reinstall — this cannot bridge it.

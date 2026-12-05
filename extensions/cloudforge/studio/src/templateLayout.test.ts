@@ -160,6 +160,28 @@ test('a template-created subnet stays inside its VNet after a canvas refresh', (
 	assert.equal(visualAncestors(refreshed, subnetAfter)[0]?.id, vnetAfter.id);
 });
 
+test('a template that nests a new subnet in an already-present VNet keeps the container', () => {
+	const sample = sampleArchitecture();
+	const vnet = byAddress(sample, VNET);
+	// The VNet is already on the canvas; the template adds only the subnet into it. A template
+	// authored to extend an existing network names the VNet address as the subnet's parent even
+	// though the VNet is not part of the placement set.
+	const existing: Architecture = {
+		name: 'T', items: [], connections: [],
+		resources: [{ ...vnet, id: 'vnet-live', visualParentId: null, containerSize: { width: 640, height: 570 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } }],
+	};
+	const added = freshlyLoaded({ ...sample, resources: sample.resources.filter(r => r.id === 'subnet') });
+	const layout = parseTemplateLayout({
+		schemaVersion: '1.0.0',
+		resources: { [SUBNET]: { position: { x: 40, y: 40 }, visualParent: VNET } },
+	})!;
+	assert.equal(layout.resources[SUBNET].visualParent, VNET);
+	let n = 0;
+	const result = applyTemplateLayout({ ...existing, resources: [...existing.resources, ...added.resources] }, layout, { placement: 'asIs', newId: () => 'sub-' + n++ }).architecture;
+	const subnet = byAddress(result, SUBNET);
+	assert.equal(subnet.visualParentId, 'vnet-live', 'the subnet nests in the pre-existing VNet');
+});
+
 test('a template-created subnet stays inside its VNet after close and reopen', () => {
 	// Apply a template nesting the subnet in the VNet, persist the view state, then reopen from a
 	// fresh graph with renumbered ids (no in-memory previous architecture). The subnet must keep
