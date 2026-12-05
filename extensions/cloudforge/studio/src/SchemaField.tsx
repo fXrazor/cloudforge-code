@@ -103,6 +103,6 @@ function UnlinkTerraform({ expression, onUnlink }: { expression: string; onUnlin
 	if (!asking) { return <button type="button" className="code-action terraform-unlink" onClick={() => setAsking(true)}><Unlink size={14} aria-hidden="true"/>Set value in form instead</button>; }
 	return <div className="terraform-unlink-confirm" role="alertdialog" aria-label="Set value in form instead">
 		<p className="field-help">This removes <code>{expression}</code> from this field so you can set a value, variable or resource reference here. Your Terraform files do not change until you save, and Preview &amp; save shows the change first.</p>
-		<div className="terraform-unlink-actions"><button type="button" className="btn small" onClick={() => { setAsking(false); onUnlink(); }}>Remove expression</button><button type="button" className="btn small ghost" onClick={() => setAsking(false)}>Cancel</button></div>
+		<div className="terraform-unlink-actions"><button type="button" className="code-action" onClick={() => { setAsking(false); onUnlink(); }}>Remove expression</button><button type="button" className="code-action" onClick={() => setAsking(false)}>Cancel</button></div>
 	</div>;
 }

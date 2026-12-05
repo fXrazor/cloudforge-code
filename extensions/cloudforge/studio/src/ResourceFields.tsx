@@ -284,8 +284,8 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 					: <p className="field-help">This network defines {separate.label.toLowerCase()}s inline. You can keep them, or add {separate.label.toLowerCase()}s as separate resources so each one has its own box on the canvas. Don't mix the two on one network.</p>}
 				{separate.children.length > 0 && <ul className="separate-child-list">{separate.children.map(child => <li key={child.id}><button type="button" className="quiet-button" onClick={() => onRevealResource?.(child.id)}>{resourceDefinition(child).type}.{terraformIdentifier(child)}</button></li>)}</ul>}
 				<div className="separate-child-actions">
-					{onAddChildResource && inlineCount === 0 && <button type="button" className="btn small" onClick={() => onAddChildResource(separate.childType, resource.id)}>＋ Add {separate.label.toLowerCase()} resource inside this network</button>}
-					{separate.children.length > 0 && inlineCount > 0 && <button type="button" className="btn small" onClick={() => onChange(blocks.filter(block => block.type !== separate.blockType))}>Remove {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}</button>}
+					{onAddChildResource && inlineCount === 0 && <button type="button" className="code-action" onClick={() => onAddChildResource(separate.childType, resource.id)}>＋ Add {separate.label.toLowerCase()} resource inside this network</button>}
+					{separate.children.length > 0 && inlineCount > 0 && <button type="button" className="code-action" onClick={() => onChange(blocks.filter(block => block.type !== separate.blockType))}>Remove {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}</button>}
 				</div>
 			</div>}
 			{blocks.map(block => {
