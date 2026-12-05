@@ -34,6 +34,7 @@ type CloudForgeServiceMethod =
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
 	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
+	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility';
 type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage';
@@ -297,7 +298,8 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
 		method !== 'runEngineValidate' &&
-		method !== 'runEnginePlan' && method !== 'runEngineFmt' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInitOffline' &&
+		method !== 'runEnginePlan' && method !== 'runEngineFmt' &&
+		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInitOffline' &&
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
 		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'checkTemplateCompatibility'
 	) {
@@ -352,6 +354,8 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'applyFocusedSaveBatch':
 		case 'previewBlockMoves':
 		case 'applyProviderUpgrade':
+		case 'prepareDeployment':
+		case 'startDeployment':
 			if (!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId || typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)) {
 				return failure('SCOPE_DENIED', 'The requested architecture is not active in this window.');
 			}
@@ -363,6 +367,11 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'checkCloudSignIn':
 		case 'listCloudAccounts':
 			// Workspace-scoped (checked above); Electron main validates the provider and fields.
+			break;
+		case 'pollDeployment':
+			if (!isOpaqueId(params.deploymentId)) {
+				return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
+			}
 			break;
 		case 'pollValidationRun':
 		case 'cancelValidationRun':

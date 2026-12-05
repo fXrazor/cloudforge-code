@@ -71,9 +71,10 @@ const fabrikamWindow: FakeWindow = {
 	resolved: resolved(fabrikamWorkspace, [URI.file('D:\\Work\\Fabrikam'), URI.file('D:\\Work\\fabrikam-network')])
 };
 
-function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[] } = {}) {
+function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly confirm?: boolean } = {}) {
 	const services = new Map<number, FakeService>();
 	const dialogs: electron.OpenDialogOptions[] = [];
+	const messageBoxes: electron.MessageBoxOptions[] = [];
 	const pending = [...windows];
 	const broker = new CloudForgeServiceBroker(
 		'C:\\app',
@@ -94,6 +95,10 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 			showOpenDialog: async dialogOptions => {
 				dialogs.push(dialogOptions);
 				return options.picked ? { canceled: false, filePaths: [...options.picked] } : { canceled: true, filePaths: [] };
+			},
+			showMessageBox: async boxOptions => {
+				messageBoxes.push(boxOptions);
+				return { response: options.confirm ? 1 : 0, checkboxChecked: options.confirm === true };
 			}
 		},
 		() => {
@@ -105,7 +110,7 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 	);
 	const call = (windowId: number, method: string, params: unknown) => broker.call<CloudForgeCallResult>(`window:${windowId}`, method, params);
 	const callsByWindow = () => Object.fromEntries([...services].map(([id, service]) => [id, service.calls]));
-	return { broker, call, callsByWindow, dialogs };
+	return { broker, call, callsByWindow, dialogs, messageBoxes };
 }
 
 suite('CloudForgeServiceChannel', () => {
@@ -379,6 +384,38 @@ suite('CloudForgeServiceChannel', () => {
 			]
 		});
 		await broker.stop();
+	});
+
+	test('keeps the deployment confirmation token in Electron main and asks natively before deploying', async () => {
+		const architectureId = `${workspaceId}-architecture-1`;
+		const deploymentId = 'a'.repeat(32);
+		const revision = 'b'.repeat(64);
+		const token = 'c'.repeat(32);
+		const reply: Reply = method => method === 'prepareDeployment'
+			? { status: 'ready', deploymentId, confirmationToken: token, destroy: false, summary: { create: 1, update: 0, replace: 0, delete: 0 }, resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }], cloudTargets: [{ provider: 'azure', targetName: 'Dev subscription', signedInAs: 'dev@example.com' }] }
+			: { deploymentId, state: 'running', destroy: false };
+		const declined = createBroker([contosoWindow], { reply });
+		const prepared = await declined.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, cloudProviders: ['azure'] });
+		assert.ok(prepared.ok && !JSON.stringify(prepared.value).includes(token));
+		assert.strictEqual(validateCloudForgeServiceParams('startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, confirmationToken: token }), undefined);
+		const cancelled = await declined.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, cloudProviders: ['azure'] });
+		assert.deepStrictEqual(cancelled.ok ? 'ok' : cancelled.error.code, 'CANCELLED');
+		assert.deepStrictEqual(declined.callsByWindow()[1].map(call => call.method), ['prepareDeployment']);
+		assert.match(String(declined.messageBoxes[0].detail), /azure: Dev subscription, signed in as dev@example.com/);
+		const replay = await declined.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.deepStrictEqual(replay.ok ? 'ok' : replay.error.code, 'INVALID_STATE');
+		await declined.broker.stop();
+
+		const confirmed = createBroker([contosoWindow], { reply, confirm: true });
+		await confirmed.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+		const started = await confirmed.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.ok(started.ok);
+		assert.deepStrictEqual(confirmed.callsByWindow()[1][1], {
+			method: 'startDeployment',
+			params: { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, confirmationToken: token },
+			timeoutMs: 2 * 60 * 1000
+		});
+		await confirmed.broker.stop();
 	});
 
 	test('returns fixed messages for Stage 2 service errors', async () => {

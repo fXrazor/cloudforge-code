@@ -517,6 +517,18 @@
 				"icon": "$(diff)"
 			},
 			{
+				"command": "cloudforge.deployArchitecture",
+				"title": "%command.deployArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "cloudforge.destroyDeployment",
+				"title": "%command.destroyDeployment%",
+				"category": "%displayName%",
+				"icon": "$(trash)"
+			},
+			{
 				"command": "cloudforge.cancelValidation",
 				"title": "%command.cancelValidation%",
 				"category": "%displayName%",

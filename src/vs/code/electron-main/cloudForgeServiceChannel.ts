@@ -44,6 +44,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
 	'detectEngines', 'runEngineValidate', 'runEnginePlan', 'runEngineFmt',
+	'prepareDeployment', 'startDeployment', 'pollDeployment',
 	'listMirrorPackages', 'checkOfflineMirrorReadiness', 'runEngineInitOffline', 'extractProviderSchemaFromMirror',
 	'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
@@ -58,6 +59,10 @@ const installGitTimeoutMs = 11 * 60 * 1000;
 /** Stage 9B `runEnginePlan` allows 60 s for `plan` + 30 s for `show -json`; the broker waits 120 s. */
 // A cloud plan first runs up to three 25 s sign-in checks, then plan (60 s) and show (30 s).
 const enginePlanTimeoutMs = 3 * 60 * 1000;
+/** Stage 15 `prepareDeployment`: up to three 25 s sign-in checks, a 10 min plan and a 60 s show. */
+const prepareDeploymentTimeoutMs = 13 * 60 * 1000;
+/** Stage 15 `startDeployment` checks sign-in again before the apply starts in the background. */
+const startDeploymentTimeoutMs = 2 * 60 * 1000;
 /** Stage 10 `runEngineInitOffline` allows 120 s; the broker waits 125 s. */
 const engineInitOfflineTimeoutMs = 125 * 1000;
 /** Stage 10 `extractProviderSchemaFromMirror` allows 120 s init + 120 s schema; the broker waits 245 s. */
@@ -1017,6 +1022,48 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(Array.isArray(providers) && providers.length > 0 ? { cloudProviders: [...providers] } : {})
 			};
 		}
+		case 'prepareDeployment':
+		case 'startDeployment': {
+			const allowed = method === 'prepareDeployment'
+				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders', 'destroy']
+				: ['workspaceId', 'architectureId', 'expectedSourceRevision', 'deploymentId', 'cloudProviders'];
+			// `confirmationToken` is never accepted from a renderer: the broker adds it after the native confirmation.
+			if (!hasOnlyKeys(value, allowed) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
+				return undefined;
+			}
+			if (typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision)) {
+				return undefined;
+			}
+			const providers = value.cloudProviders;
+			if (providers !== undefined && (!Array.isArray(providers) || providers.length > 3 || new Set(providers).size !== providers.length || !providers.every(provider => typeof provider === 'string' && cloudProviders.has(provider)))) {
+				return undefined;
+			}
+			if (method === 'prepareDeployment') {
+				if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
+					return undefined;
+				}
+				if (value.destroy !== undefined && typeof value.destroy !== 'boolean') {
+					return undefined;
+				}
+			} else if (typeof value.deploymentId !== 'string' || !/^[0-9a-f]{32}$/.test(value.deploymentId)) {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				expectedSourceRevision: value.expectedSourceRevision,
+				...(method === 'startDeployment' ? { deploymentId: value.deploymentId } : {}),
+				...(value.engine === undefined ? {} : { engine: value.engine }),
+				...(value.destroy === true ? { destroy: true } : {}),
+				...(Array.isArray(providers) && providers.length > 0 ? { cloudProviders: [...providers] } : {})
+			};
+		}
+		case 'pollDeployment': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'deploymentId']) || !isOpaqueId(value.workspaceId) || typeof value.deploymentId !== 'string' || !/^[0-9a-f]{32}$/.test(value.deploymentId)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, deploymentId: value.deploymentId };
+		}
 		case 'runEngineInitOffline': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'createLockFile']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
 				return undefined;
@@ -1875,10 +1922,84 @@ export interface ICloudForgeWorkspaces {
 
 export interface ICloudForgeDialogs {
 	showOpenDialog(options: electron.OpenDialogOptions, window?: electron.BrowserWindow): Promise<electron.OpenDialogReturnValue>;
+	showMessageBox?(options: electron.MessageBoxOptions, window?: electron.BrowserWindow): Promise<electron.MessageBoxReturnValue>;
+}
+
+/** A prepared deployment whose one-time confirmation token only Electron main holds. */
+interface IPendingDeployment {
+	readonly deploymentId: string;
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly token: string;
+	readonly confirmation: ICloudForgeDeploymentConfirmation;
+}
+
+export interface ICloudForgeDeploymentConfirmation {
+	readonly message: string;
+	readonly detail: string;
+	readonly checkboxLabel: string;
+	readonly confirmLabel: string;
+}
+
+const maxConfirmationLines = 15;
+
+function safeLabel(value: unknown, max = 160): string | undefined {
+	if (typeof value !== 'string') {
+		return undefined;
+	}
+	const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+	return text ? text.slice(0, max) : undefined;
+}
+
+/**
+ * Builds the native confirmation for a `ready` Stage 15 plan, naming the signed-in account and
+ * the intended action. `undefined` when the reply is not a ready plan.
+ */
+export function buildDeploymentConfirmation(value: unknown): ICloudForgeDeploymentConfirmation | undefined {
+	if (!isRecord(value) || value.status !== 'ready' || !isRecord(value.summary)) {
+		return undefined;
+	}
+	const destroy = value.destroy === true;
+	const count = (key: string) => typeof (value.summary as Record<string, unknown>)[key] === 'number' ? (value.summary as Record<string, unknown>)[key] as number : 0;
+	const targets = Array.isArray(value.cloudTargets) ? value.cloudTargets.filter(isRecord) : [];
+	const targetNames = targets.map(target => {
+		const provider = safeLabel(target.provider, 16) ?? 'cloud';
+		const alias = safeLabel(target.alias, 64);
+		const name = safeLabel(target.targetName) ?? 'unknown target';
+		const signedIn = safeLabel(target.signedInAs);
+		return `${provider}${alias ? ` (${alias})` : ''}: ${name}${signedIn ? `, signed in as ${signedIn}` : ''}`;
+	});
+	const where = targetNames.length ? targetNames.join('; ') : 'no linked cloud account (local providers only)';
+	const changes = Array.isArray(value.resourceChanges) ? value.resourceChanges.filter(isRecord) : [];
+	const lines = changes
+		.filter(change => change.actionKind !== 'noOp' && change.actionKind !== 'read')
+		.slice(0, maxConfirmationLines)
+		.map(change => `  ${safeLabel(change.actionKind, 16) ?? 'change'}  ${safeLabel(change.address, 200) ?? ''}`);
+	const changed = count('create') + count('update') + count('replace') + count('delete');
+	const more = changed > lines.length ? [`  …and ${changed - lines.length} more`] : [];
+	const detail = [
+		`Account: ${where}`,
+		`Changes: ${count('create')} to create, ${count('update')} to update, ${count('replace')} to replace, ${count('delete')} to destroy.`,
+		'',
+		...lines,
+		...more,
+		'',
+		'Only this reviewed plan is applied. Keep this window open until it finishes; cloud charges may apply.',
+	].join('\n');
+	const primaryTarget = targets.length ? (safeLabel(targets[0].targetName) ?? 'the signed-in account') : 'this machine';
+	return {
+		message: destroy ? 'Destroy the deployed resources?' : 'Deploy this architecture to the cloud?',
+		detail,
+		checkboxLabel: destroy
+			? `I understand this deletes real resources in ${primaryTarget}`
+			: `I understand this creates or changes real resources in ${primaryTarget}`,
+		confirmLabel: destroy ? 'Destroy' : 'Deploy',
+	};
 }
 
 export class CloudForgeServiceBroker implements IServerChannel<string> {
 	private readonly services = new Map<number, ICloudForgeServiceConnection>();
+	private readonly pendingDeployments = new Map<number, IPendingDeployment>();
 	private readonly openListener: { dispose(): void };
 	private readonly destroyListener: { dispose(): void };
 	private stopped = false;
@@ -1907,9 +2028,22 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
 		}
 		const method = command as CloudForgeServiceMethod;
-		const params = validateCloudForgeServiceParams(method, arg);
+		let params = validateCloudForgeServiceParams(method, arg);
 		if (!params) {
 			return safeFailure(new CloudForgeServiceError('INVALID_PARAMS')) as T;
+		}
+		if (method === 'startDeployment') {
+			// Deploying needs a person to confirm in a native dialog owned by this window; the
+			// renderer never holds the token that the service requires.
+			const pending = this.pendingDeployments.get(id!);
+			this.pendingDeployments.delete(id!);
+			if (!pending || pending.deploymentId !== params.deploymentId || pending.workspaceId !== params.workspaceId || pending.architectureId !== params.architectureId) {
+				return safeFailure(new CloudForgeServiceError('INVALID_STATE')) as T;
+			}
+			if (!(await this.confirmDeployment(pending.confirmation, window.win ?? undefined))) {
+				return safeFailure(new CloudForgeServiceError('CANCELLED')) as T;
+			}
+			params = { ...params, confirmationToken: pending.token };
 		}
 		try {
 			const request = await resolveCloudForgeRequest(method, params, {
@@ -1927,6 +2061,10 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				? installGitTimeoutMs
 				: method === 'runEnginePlan'
 					? enginePlanTimeoutMs
+					: method === 'prepareDeployment'
+						? prepareDeploymentTimeoutMs
+						: method === 'startDeployment'
+							? startDeploymentTimeoutMs
 					: method === 'runEngineInitOffline'
 						? engineInitOfflineTimeoutMs
 						: method === 'extractProviderSchemaFromMirror'
@@ -1941,6 +2079,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 				value = completeCreateProject(value, request.params.parentPath);
 			} else if (method === 'issueMcpGrant') {
 				value = completeIssueMcpGrant(value, this.appRoot);
+			} else if (method === 'prepareDeployment') {
+				value = this.holdDeploymentToken(id!, request.params, value);
 			}
 			const result: CloudForgeCallSuccess = { ok: true, value };
 			return result as T;
@@ -1963,6 +2103,48 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		const services = [...this.services.values()];
 		this.services.clear();
 		await Promise.all(services.map(service => service.stop()));
+	}
+
+	/**
+	 * Keeps a ready plan's one-time confirmation token in Electron main and removes it from the
+	 * reply. A newer prepare in the same window replaces the older pending plan.
+	 */
+	private holdDeploymentToken(windowId: number, params: Record<string, unknown>, value: unknown): unknown {
+		this.pendingDeployments.delete(windowId);
+		if (!isRecord(value)) {
+			return value;
+		}
+		const { confirmationToken, ...rest } = value;
+		const confirmation = buildDeploymentConfirmation(rest);
+		if (typeof confirmationToken === 'string' && typeof rest.deploymentId === 'string' && confirmation && typeof params.workspaceId === 'string' && typeof params.architectureId === 'string') {
+			this.pendingDeployments.set(windowId, {
+				deploymentId: rest.deploymentId,
+				workspaceId: params.workspaceId,
+				architectureId: params.architectureId,
+				token: confirmationToken,
+				confirmation,
+			});
+		}
+		return rest;
+	}
+
+	private async confirmDeployment(confirmation: ICloudForgeDeploymentConfirmation, window: electron.BrowserWindow | undefined): Promise<boolean> {
+		if (!this.dialogMainService.showMessageBox) {
+			return false;
+		}
+		const result = await this.dialogMainService.showMessageBox({
+			type: 'warning',
+			title: 'CloudForge',
+			message: confirmation.message,
+			detail: confirmation.detail,
+			checkboxLabel: confirmation.checkboxLabel,
+			checkboxChecked: false,
+			buttons: ['Cancel', confirmation.confirmLabel],
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+		}, window);
+		return result.response === 1 && result.checkboxChecked === true;
 	}
 
 	private async pickParentFolder(window: electron.BrowserWindow | undefined): Promise<string | undefined> {
@@ -2038,6 +2220,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 	}
 
 	private stopWindow(windowId: number): void {
+		this.pendingDeployments.delete(windowId);
 		const service = this.services.get(windowId);
 		if (!service) {
 			return;

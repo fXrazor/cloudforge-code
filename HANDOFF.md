@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Stage 15 guarded first deploy (Deploy / Destroy commands) — Claude, 5 December 2026
+
+Paired with backend branch `claude/project-thread-3g35jq` (`prepareDeployment`, `startDeployment`, `pollDeployment`). Branch **claude/project-thread-3g35jq** from `origin/main` `c55496b7`.
+
+- **Flow:** `CloudForge: Deploy Architecture to Cloud…` (and `Destroy Deployed Resources…`) refuses while Studio or a `.tf` editor has unsaved changes, plans with the linked, signed-in cloud accounts (normal refresh and locking, plan kept outside the project), writes the plan to the **CloudForge Deploy** output, then Electron main shows a native warning naming the account and every change, with an "I understand…" checkbox. Only Deploy plus the ticked box sends the one-time token; the renderer and extensions never see it. Apply runs in the service background and is polled every 3 s.
+- **Files:** `src/vs/code/electron-main/cloudForgeServiceChannel.ts` (validation, timeouts, `buildDeploymentConfirmation`, token hold + native dialog), `cloudForgeService.ts`, `src/vs/workbench/electron-browser/cloudForgeService.contribution.ts` (active-architecture scope), `extensions/cloudforge/src/deploy/deployment.ts` (+test), `extension.ts` (commands), `canvas/canvasPanel.ts` (`hasUnsavedChangesFor`), `package.json`/`package.nls.json`.
+- **Limits (by design for this slice):** local state only (remote `backend`/`cloud` blocks refused), project architectures only, one deployment at a time, no cancel, the window must stay open during apply. Stage 13's app-scoped coordinator supersedes this when built.
+- **Checks (cloud container):** extension `tsc --noEmit` clean; `node --test test/deployment.test.ts` 3/3; core files type-check with no errors in changed files (unrelated missing-dependency errors only, no `npm install` here). Not run: Electron-main mocha suite (new broker test added), live Windows deploy.
+- **Next:** Windows test pass, then Dale's first deploy into a test Azure subscription.
+
 ## Dev tooling: backend service hot-swap script (rolling updates) — Claude, 5 December 2026
 
 Companion to `sync-extension.ps1` for Rust service changes. Added `build/cloudforge/sync-service.ps1` — runs `cargo build --release --locked` with `CLOUDFORGE_SERVICE_COMMIT` set to the backend checkout's HEAD, then re-stages the exe + a matching manifest into the installed app via `build/cloudforge/serviceArtifact.ts` (which verifies the staged bytes). Restart CloudForge fully (child process — Ctrl+R is not enough). Flags: `-ServiceRepo` (default `E:\Orca\CloudForge-Backend`), `-InstallDir`, `-Protocol` (default 1), `-SkipBuild`, `-DryRun`. Same self-documenting style with a **Removal / rollback** section (delete the file; nothing references it; undo an applied swap by reinstalling the released installer). Hard limit: a protocol-version bump needs a desktop core rebuild + reinstall — this cannot bridge it.

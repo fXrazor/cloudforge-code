@@ -214,6 +214,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 		return this.panel !== undefined;
 	}
 
+	/** Studio edits not yet saved to Terraform. */
+	get hasUnsavedChanges(): boolean {
+		return this.dirty;
+	}
+
 	get isFocused(): boolean {
 		return this.panel?.active === true;
 	}
@@ -1311,6 +1316,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	get isOpen(): boolean {
 		return this.tabs.size > 0 || this.start.isOpen;
+	}
+
+	hasUnsavedChangesFor(scope: ArchitectureScope): boolean {
+		return this.tabs.get(this.key(scope))?.panel.hasUnsavedChanges === true;
 	}
 
 	isOpenFor(scope: ArchitectureScope): boolean {
