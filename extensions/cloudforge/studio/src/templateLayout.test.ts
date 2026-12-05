@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleArchitecture } from './fixture.ts';
 import { resourceDefinition } from './fixture.ts';
-import type { Architecture, Resource } from './model.ts';
+import type { Architecture, Resource, ResourceKind } from './model.ts';
 import type { HostGraphSnapshot } from './webviewBridge.ts';
 import { projectGraphSnapshotToArchitecture, buildHostViewState } from './serviceAdapter.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
@@ -204,4 +204,30 @@ test('a template-created subnet stays inside its VNet after close and reopen', (
 	const vnetAfter = reopened.resources.find(resource => resourceIdentity(resource) === VNET)!;
 	assert.equal(subnetAfter.visualParentId, vnetAfter.id, 'the subnet stays in its VNet across close/reopen');
 	assert.equal(visualAncestors(reopened, subnetAfter)[0]?.id, vnetAfter.id);
+});
+
+test('the existing-container nesting fix is provider-generic (AWS subnet→VPC, GCP subnetwork→network)', () => {
+	const res = (id: string, kind: ResourceKind, type: string, name: string, provider: Resource['provider']): Resource => ({
+		id, kind, provider, name, terraformName: name, region: 'r', settings: {}, blocks: [],
+		catalogue: { type, label: name, service: type, category: 'Network', icon: 'catalog-icons/other.svg', fields: [] },
+		positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } },
+	});
+	const cases: { parentType: string; parentName: string; childType: string; childName: string; provider: Resource['provider'] }[] = [
+		{ provider: 'aws', parentType: 'aws_vpc', parentName: 'main', childType: 'aws_subnet', childName: 'app' },
+		{ provider: 'gcp', parentType: 'google_compute_network', parentName: 'main', childType: 'google_compute_subnetwork', childName: 'app' },
+	];
+	for (const test of cases) {
+		const parentAddress = `${test.parentType}.${test.parentName}`;
+		const childAddress = `${test.childType}.${test.childName}`;
+		const existing: Architecture = {
+			name: 'T', items: [], connections: [],
+			resources: [{ ...res('parent-live', 'network', test.parentType, test.parentName, test.provider), id: 'parent-live', visualParentId: null, containerSize: { width: 640, height: 570 } }],
+		};
+		const child = freshlyLoaded({ name: 'c', items: [], connections: [], resources: [res('child-new', 'subnet', test.childType, test.childName, test.provider)] });
+		const layout = parseTemplateLayout({ schemaVersion: '1.0.0', resources: { [childAddress]: { position: { x: 40, y: 40 }, visualParent: parentAddress } } })!;
+		let n = 0;
+		const result = applyTemplateLayout({ ...existing, resources: [...existing.resources, ...child.resources] }, layout, { placement: 'asIs', newId: () => `${test.provider}-` + n++ }).architecture;
+		const placed = result.resources.find(resource => resourceIdentity(resource) === childAddress)!;
+		assert.equal(placed.visualParentId, 'parent-live', `${childAddress} nests in the pre-existing ${parentAddress}`);
+	}
 });
