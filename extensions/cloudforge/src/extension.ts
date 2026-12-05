@@ -1972,6 +1972,9 @@ export function activate(context: ExtensionContext): void {
 				case 'saveAsTemplate':
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');
 					return;
+				case 'deployArchitecture':
+					await commands.executeCommand('cloudforge.deployArchitecture');
+					return;
 			}
 		},
 		async onSaveSelectionAsTemplate(addresses) {

@@ -1208,6 +1208,16 @@
 					"group": "navigation@4"
 				},
 				{
+					"command": "cloudforge.deployArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "9_deploy@1"
+				},
+				{
+					"command": "cloudforge.destroyDeployment",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "9_deploy@2"
+				},
+				{
 					"command": "cloudforge.inspectArchitectureReadiness",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
 					"group": "1_tools@1"
