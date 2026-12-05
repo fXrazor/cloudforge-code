@@ -855,7 +855,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
@@ -1577,6 +1577,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.action !== 'openTemplateLibrary'
 				&& value.action !== 'saveAsTemplate'
 				&& value.action !== 'deployArchitecture'
+				&& value.action !== 'destroyDeployment'
 			) {
 				return undefined;
 			}

@@ -16,6 +16,7 @@ import { ResourceOutputs } from './ResourceOutputs.tsx';
 import { ResourceLinks } from './ResourceLinks.tsx';
 import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
+import { namePatch } from './resourceNaming.ts';
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
@@ -107,19 +108,20 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
 	return (
 		<div className="resource-fields">
+			<div className="resource-primary-name">
+				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name the cloud gives this resource (Terraform name = "..."). While the resource is not yet saved, its Terraform identifier follows this name.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
+			</div>
 			<details className="form-section">
 				<summary>Graphics</summary>
 				<div className="form-section-body">
 					<ResourceIconPicker resource={resource} dispatch={dispatch}/>
-					<label>Resource label<input value={resource.label ?? ''} placeholder={resource.name} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value } })} /></label>
+					<label>Canvas label (optional)<input value={resource.label ?? ''} placeholder={resource.name} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value } })} /></label>
 					{!isResourceContainer(resource)&&<label>Icon size<input aria-label="Resource icon size" type="number" min={24} max={160} step={4} disabled={resource.canvasLocked} value={resource.iconSize ?? 48} onChange={event => { const iconSize = Number(event.target.value); if (iconSize >= 24 && iconSize <= 160) { dispatch({ type: 'resizeResource', id: resource.id, position: resource.positions.visual, iconSize }); } }}/></label>}
 				</div>
 			</details>
 			<details className="form-section" open={!compactMetadata}>
 				<summary>Metadata<span className="schema-type">{resourceDefinition(resource).type}</span></summary>
 				<div className="form-section-body">
-					<SchemaField name="Resource name" value={resource.name} definition={{name:'name',type:'string',description:'The resource name. A variable changes the Terraform value; the identifier stays stable.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{name:value} })} {...binding({kind:'name'})}/>
-					<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
 					<label>Project Terraform file
 						<div className="source-file-row">
 							<input readOnly value={(resource.sourceFile ?? 'main.tf') + (resource.sourceLine ? ':' + resource.sourceLine : '')} />
@@ -128,6 +130,12 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 					</label>
 					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label>
 					<label>Visual container<select aria-label="Visual resource container" value={visualParentId(resource)??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,visualParentId:event.target.value||null,mode:'visual'})}><option value="">Canvas</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=><option key={parent.id} value={parent.id} disabled={!visualResourcePlacement(architecture,resource,parent.id).ok}>{parent.name} · {resourceDefinition(parent).label}</option>)}</select></label><p className="field-help">Visual grouping can differ from inheritance. Resource references determine network attachments.</p></>}
+					<details className="form-section form-subsection-advanced">
+						<summary>Advanced: Terraform identifier</summary>
+						<div className="form-section-body">
+							<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
+						</div>
+					</details>
 					<details className="field-change-guide"><summary>Before changing existing infrastructure</summary><p>Provider rules and the current state determine whether a change updates, restarts or replaces a resource. Review a Terraform plan before applying. The diagram does not evaluate replacement impact.</p><a href="https://developer.hashicorp.com/terraform/cli/commands/plan" target="_blank" rel="noreferrer">Understand Terraform plans</a></details>
 				</div>
 			</details>
@@ -310,10 +318,10 @@ function TerraformIdentifierField({ resource, architecture, dispatch, sourceBack
 		: architecture?.resources.some(item => item.id !== resource.id && resourceDefinition(item).type === type && terraformIdentifier(item) === draft) ? 'Another ' + type + ' already uses this identifier.' : undefined;
 	const commit = () => { if (draft !== undefined && draft !== current && !issue) { dispatch({ type: 'update', id: resource.id, patch: { terraformName: draft } }); } setDraft(undefined); };
 	const help = sourceBacked
-		? 'This block already exists in your Terraform files. Rename it in the code, together with a moved block, so Terraform does not plan to destroy and recreate it.'
-		: 'The name in resource "' + type + '" "' + current + '". Other resources reference it as ' + type + '.' + current + '. It is separate from the resource name above and does not change when you rename the resource.';
+		? 'Terraform\'s key for this block: resource "' + type + '" "' + current + '". Renaming it here also writes a moved block when you save, so Terraform keeps the existing resource instead of deleting and recreating it.'
+		: 'The name in resource "' + type + '" "' + current + '". Other resources reference it as ' + type + '.' + current + '. It follows the Name until the resource is saved, unless you set it here.';
 	return <div className="terraform-identifier-field">
-		<label>Terraform identifier<input aria-describedby={resource.id + '-tfid-help'} readOnly={sourceBacked} aria-invalid={!!issue} value={value} spellCheck={false}
+		<label>Terraform identifier<input aria-describedby={resource.id + '-tfid-help'} aria-invalid={!!issue} value={value} spellCheck={false}
 			onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { commit(); } if (event.key === 'Escape') { setDraft(undefined); } }} /></label>
 		<p id={resource.id + '-tfid-help'} className={issue ? 'schema-field-error' : 'field-help'}>{issue ?? help}{sourceBacked && onOpenSource && !issue && <> <button type="button" className="quiet-button" onClick={onOpenSource}>Open code</button></>}</p>
 	</div>;

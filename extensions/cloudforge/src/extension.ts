@@ -1975,6 +1975,9 @@ export function activate(context: ExtensionContext): void {
 				case 'deployArchitecture':
 					await commands.executeCommand('cloudforge.deployArchitecture');
 					return;
+				case 'destroyDeployment':
+					await commands.executeCommand('cloudforge.destroyDeployment');
+					return;
 			}
 		},
 		async onSaveSelectionAsTemplate(addresses) {
