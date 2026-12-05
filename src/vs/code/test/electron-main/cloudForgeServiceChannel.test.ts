@@ -71,7 +71,7 @@ const fabrikamWindow: FakeWindow = {
 	resolved: resolved(fabrikamWorkspace, [URI.file('D:\\Work\\Fabrikam'), URI.file('D:\\Work\\fabrikam-network')])
 };
 
-function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly confirm?: boolean } = {}) {
+function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
 	const services = new Map<number, FakeService>();
 	const dialogs: electron.OpenDialogOptions[] = [];
 	const messageBoxes: electron.MessageBoxOptions[] = [];
@@ -98,6 +98,9 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 			},
 			showMessageBox: async boxOptions => {
 				messageBoxes.push(boxOptions);
+				if (Array.isArray(options.confirm)) {
+					return options.confirm[messageBoxes.length - 1] ?? { response: 0, checkboxChecked: false };
+				}
 				return { response: options.confirm ? 1 : 0, checkboxChecked: options.confirm === true };
 			}
 		},
@@ -416,6 +419,15 @@ suite('CloudForgeServiceChannel', () => {
 			timeoutMs: 2 * 60 * 1000
 		});
 		await confirmed.broker.stop();
+
+		// Deploy pressed without the box ticked asks again with a reminder, then proceeds once ticked.
+		const unticked = createBroker([contosoWindow], { reply, confirm: [{ response: 1, checkboxChecked: false }, { response: 1, checkboxChecked: true }] });
+		await unticked.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+		const retried = await unticked.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.ok(retried.ok);
+		assert.strictEqual(unticked.messageBoxes.length, 2);
+		assert.match(String(unticked.messageBoxes[1].detail), /^Tick the box below to confirm/);
+		await unticked.broker.stop();
 	});
 
 	test('returns fixed messages for Stage 2 service errors', async () => {

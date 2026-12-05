@@ -2132,19 +2132,30 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		if (!this.dialogMainService.showMessageBox) {
 			return false;
 		}
-		const result = await this.dialogMainService.showMessageBox({
-			type: 'warning',
-			title: 'CloudForge',
-			message: confirmation.message,
-			detail: confirmation.detail,
-			checkboxLabel: confirmation.checkboxLabel,
-			checkboxChecked: false,
-			buttons: ['Cancel', confirmation.confirmLabel],
-			defaultId: 0,
-			cancelId: 0,
-			noLink: true,
-		}, window);
-		return result.response === 1 && result.checkboxChecked === true;
+		// Pressing the confirm button without ticking the box asks again rather than cancelling silently.
+		let reminder = '';
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const result = await this.dialogMainService.showMessageBox({
+				type: 'warning',
+				title: 'CloudForge',
+				message: confirmation.message,
+				detail: reminder + confirmation.detail,
+				checkboxLabel: confirmation.checkboxLabel,
+				checkboxChecked: false,
+				buttons: ['Cancel', confirmation.confirmLabel],
+				defaultId: 0,
+				cancelId: 0,
+				noLink: true,
+			}, window);
+			if (result.response !== 1) {
+				return false;
+			}
+			if (result.checkboxChecked === true) {
+				return true;
+			}
+			reminder = `Tick the box below to confirm, then press ${confirmation.confirmLabel}.\n\n`;
+		}
+		return false;
 	}
 
 	private async pickParentFolder(window: electron.BrowserWindow | undefined): Promise<string | undefined> {
