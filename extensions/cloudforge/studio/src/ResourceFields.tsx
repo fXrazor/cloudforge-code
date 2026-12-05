@@ -17,6 +17,7 @@ import { ResourceLinks } from './ResourceLinks.tsx';
 import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
 import { namePatch } from './resourceNaming.ts';
+import { separateChildResources } from './childResources.ts';
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
@@ -74,7 +75,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
@@ -223,7 +224,7 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 					</div>
 				</details>
 			)}
-			<NestedBlocks blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
+			<NestedBlocks onAddChildResource={onAddChildResource} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
@@ -254,7 +255,8 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
 	);
 }
 
-function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId }: {
+function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource }: {
+	onAddChildResource?: (type: string, parentId: string) => void;
 	blocks: ResourceBlock[];
 	definitions: BlockDefinition[];
 	scope: string;
@@ -269,9 +271,23 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	onConfigureTerraform?: (query?:string)=>void;
 }) {
 	const [blockFilter, setBlockFilter] = useState('');
-	const available = definitions.filter(definition => blocks.filter(block => block.type === definition.type).length < definition.max);
+	// Child resources (azurerm_subnet inside a virtual network) replace the inline block of the same name.
+	const separate = parentBlockId ? undefined : separateChildResources(resource, architecture);
+	const available = definitions.filter(definition => blocks.filter(block => block.type === definition.type).length < definition.max && definition.type !== separate?.blockType);
+	const inlineCount = separate ? blocks.filter(block => block.type === separate.blockType).length : 0;
 	return (
 		<div className="nested-blocks">
+			{separate && (separate.children.length > 0 || inlineCount > 0) && <div className="separate-child-resources" role="note">
+				<strong>{separate.label}s</strong>
+				{separate.children.length > 0
+					? <p className="field-help">This network's {separate.label.toLowerCase()}s are separate <code>{separate.childType}</code> resources on the canvas. Configure them there. The provider does not support inline {separate.blockType} blocks on the same network as well, because the two overwrite each other.</p>
+					: <p className="field-help">This network defines {separate.label.toLowerCase()}s inline. You can keep them, or add {separate.label.toLowerCase()}s as separate resources so each one has its own box on the canvas. Don't mix the two on one network.</p>}
+				{separate.children.length > 0 && <ul className="separate-child-list">{separate.children.map(child => <li key={child.id}><button type="button" className="quiet-button" onClick={() => onRevealResource?.(child.id)}>{resourceDefinition(child).type}.{terraformIdentifier(child)}</button></li>)}</ul>}
+				<div className="separate-child-actions">
+					{onAddChildResource && inlineCount === 0 && <button type="button" className="btn small" onClick={() => onAddChildResource(separate.childType, resource.id)}>＋ Add {separate.label.toLowerCase()} resource inside this network</button>}
+					{separate.children.length > 0 && inlineCount > 0 && <button type="button" className="btn small" onClick={() => onChange(blocks.filter(block => block.type !== separate.blockType))}>Remove {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}</button>}
+				</div>
+			</div>}
 			{blocks.map(block => {
 			const definition = definitions.find(item => item.type === block.type);
 				const label = definition?.label ?? block.type.replaceAll('_', ' ');
@@ -327,3 +343,4 @@ function TerraformIdentifierField({ resource, architecture, dispatch, sourceBack
 		<p id={resource.id + '-tfid-help'} className={issue ? 'schema-field-error' : 'field-help'}>{issue ?? help}{sourceBacked && onOpenSource && !issue && <> <button type="button" className="quiet-button" onClick={onOpenSource}>Open code</button></>}</p>
 	</div>;
 }
+
