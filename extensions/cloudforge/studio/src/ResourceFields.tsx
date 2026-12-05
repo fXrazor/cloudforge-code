@@ -18,6 +18,7 @@ import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
 import { namePatch } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
+import { addressHint, addressRanges, blockHints, nextFreeRange } from './networkAddressing.ts';
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
@@ -34,6 +35,12 @@ import type { VariableDefinition } from './variables.ts';
 const primaryParameters: Readonly<Record<string, readonly string[]>> = {
 	azurerm_linux_virtual_machine_scale_set: ['instances'],
 	azurerm_windows_virtual_machine_scale_set: ['instances'],
+	// Optional in the provider schema (a subnet can use an IPAM pool instead), but what almost everyone sets.
+	azurerm_subnet: ['address_prefixes'],
+	azurerm_virtual_network: ['address_space'],
+	aws_subnet: ['cidr_block'],
+	aws_vpc: ['cidr_block'],
+	google_compute_subnetwork: ['ip_cidr_range'],
 };
 
 export interface ResourceModuleInspectionProps {
@@ -99,7 +106,9 @@ export function ResourceFields({ onAddChildResource, resource, dispatch, archite
   let display = value;
   if (!resource.catalogue && definition?.type === 'list') { try { JSON.parse(value); } catch { display = JSON.stringify([value]); } }
   if (!resource.catalogue && definition?.type === 'bool' && ['Enabled','Disabled'].includes(value)) { display = value === 'Enabled' ? 'true' : 'false'; }
-  return <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} {...binding({kind:'setting',name})} />;
+  const address = addressHint(architecture, resource, path);
+  const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
+  return <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} {...binding({kind:'setting',name})} />;
  }
 
 	const poolFields = resource.kind === 'cluster' ? ['Node count', 'VM size'] : [];
@@ -143,7 +152,7 @@ export function ResourceFields({ onAddChildResource, resource, dispatch, archite
 			</details>
 			{(() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
-				const tierOf = (name: string): FormTier => classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
+				const tierOf = (name: string): FormTier => primaryParameters[typeName]?.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')) ? 'essential' : classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
 				const grouped = groupFieldsByTier(ordered.map(([name, value]) => ({ tier: tierOf(name), value: { name, value } })));
 				const pool = settings.filter(([name]) => poolFields.includes(name));
 				const hasAny = ordered.length > 0 || pool.length > 0;
@@ -277,12 +286,14 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const inlineCount = separate ? blocks.filter(block => block.type === separate.blockType).length : 0;
 	return (
 		<div className="nested-blocks">
-			{separate && (separate.children.length > 0 || inlineCount > 0) && <div className="separate-child-resources" role="note">
+			{separate && <div className="separate-child-resources" role="note">
 				<strong>{separate.label}s</strong>
 				{separate.children.length > 0
 					? <p className="field-help">This network's {separate.label.toLowerCase()}s are separate <code>{separate.childType}</code> resources on the canvas. Configure them there. The provider does not support inline {separate.blockType} blocks on the same network as well, because the two overwrite each other.</p>
-					: <p className="field-help">This network defines {separate.label.toLowerCase()}s inline. You can keep them, or add {separate.label.toLowerCase()}s as separate resources so each one has its own box on the canvas. Don't mix the two on one network.</p>}
-				{separate.children.length > 0 && <ul className="separate-child-list">{separate.children.map(child => <li key={child.id}><button type="button" className="quiet-button" onClick={() => onRevealResource?.(child.id)}>{resourceDefinition(child).type}.{terraformIdentifier(child)}</button></li>)}</ul>}
+					: inlineCount > 0 ? <p className="field-help">This network defines {separate.label.toLowerCase()}s inline. You can keep them, or add {separate.label.toLowerCase()}s as separate resources so each one has its own box on the canvas. Don't mix the two on one network.</p>
+					: <p className="field-help">In Azure you give the network an address space, then add {separate.label.toLowerCase()}s that each take a smaller range inside it. Here each {separate.label.toLowerCase()} is its own box inside the network, with its range in Address prefixes.</p>}
+				{separate.children.length > 0 && <ul className="separate-child-list">{separate.children.map(child => { const cidrs = addressRanges(child).map(item => item.value).filter(Boolean); return <li key={child.id}><button type="button" className="quiet-button" onClick={() => onRevealResource?.(child.id)}>{resourceDefinition(child).type}.{terraformIdentifier(child)}</button> <span className="faint">{cidrs.length ? cidrs.join(', ') : 'no range yet'}</span></li>; })}</ul>}
+				{architecture && (() => { const space = addressRanges(resource).map(item => item.value).filter(Boolean); const next = nextFreeRange(architecture, resource); return <p className="field-help">{space.length ? 'Address space ' + space.join(', ') + '.' : 'Set the address space below first, for example 10.20.0.0/16.'}{next ? ' Next free /24: ' + next + '.' : ''}</p>; })()}
 				<div className="separate-child-actions">
 					{onAddChildResource && inlineCount === 0 && <button type="button" className="code-action" onClick={() => onAddChildResource(separate.childType, resource.id)}>＋ Add {separate.label.toLowerCase()} resource inside this network</button>}
 					{separate.children.length > 0 && inlineCount > 0 && <button type="button" className="code-action" onClick={() => onChange(blocks.filter(block => block.type !== separate.blockType))}>Remove {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}</button>}
@@ -299,7 +310,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 				return <details key={block.id} className="nested-block" data-block-type={block.type} open>
 					<summary>{label}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
 					<div className="nested-block-body">
-						{definition?.description && <p className="field-help">{definition.description}</p>}
+						{blockHints[block.type] ? <p className="field-help block-hint">{blockHints[block.type]}</p> : definition?.description && <p className="field-help">{definition.description}</p>}
 						{!definition && <p className="field-help">Schema unavailable. Existing values are preserved; review against your provider version.</p>}
 						{fields.map(name => isComputedField(liveSchemas?.[resourceDefinition(resource).type], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
 							? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
@@ -317,7 +328,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 				<div className="add-block-options">{[...available].sort((a, b) => Number(!!b.required) - Number(!!a.required)).filter(definition => definition.label.toLowerCase().includes(blockFilter.trim().toLowerCase())).map(definition => (
 					<button key={definition.type} className={definition.required ? 'is-required' : undefined} aria-label={'Add ' + definition.label + ' to ' + scope} title={definition.type} onClick={() => onChange([...blocks, {
 						id: crypto.randomUUID(), type: definition.type, values: { ...definition.fields }, blocks: []
-					}])}><span aria-hidden="true">＋</span><strong>{fieldLabel(definition.label.replaceAll(' ', '_'))}</strong><small>{definition.required ? 'Required' : definition.max === 1 ? 'Single' : 'Repeatable'}</small></button>
+					}])}><span aria-hidden="true">＋</span><strong>{fieldLabel(definition.label.replaceAll(' ', '_'))}</strong><small title={blockHints[definition.type]}>{definition.required ? 'Required' : blockHints[definition.type] ? 'Rarely needed' : definition.max === 1 ? 'Single' : 'Repeatable'}</small></button>
 				))}</div>
 			</details>}
 		</div>

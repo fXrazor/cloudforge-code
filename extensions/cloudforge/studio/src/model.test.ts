@@ -707,7 +707,7 @@ test('local diagnostics link nested required fields, CIDR containment, overlaps 
  assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='vm'&&item.path==='os_disk'&&item.severity==='error'));
  assert.ok(!architectureDiagnostics(architecture).some(item=>item.resourceId==='vm'&&item.path==='resource_group_name'));
  const subnet=architecture.resources.find(resource=>resource.id==='subnet')!; subnet.settings['Address prefix']='192.168.0.0/24';
- assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='subnet'&&item.message.includes('inside its parent')));
+ assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='subnet'&&item.message.includes('outside the network')));
  subnet.settings['Address prefix']='999.2.3.4/24';
  assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='subnet'&&item.message.includes('valid IPv4')));
  subnet.parentId='missing';

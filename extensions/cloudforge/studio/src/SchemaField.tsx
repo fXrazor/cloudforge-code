@@ -28,11 +28,11 @@ export type FieldResourceReference = {
 	onReveal?: (id: string) => void;
 };
 /** Literal, input, typed resource reference and inherited modes share the same field in both resource editors. */
-export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, inheritance, resourceReference, list, path, impact, terraform }: {
+export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, inheritance, resourceReference, list, path, impact, terraform, hint }: {
 	name:string; value:string; definition?:AttrDef; onChange:(value:string)=>void; variables?:VariableDefinition[]; binding?:VariableBinding;
 	onBind?:(variableId?:string,path?:string[])=>void; onManageVariables?:()=>void; inheritance?:FieldInheritance; resourceReference?:FieldResourceReference; path?:string; impact?:FieldImpact;
 	terraform?: { expression: string; onConfigure?: () => void; onUnlink?: () => void } & Omit<ConfiguredValueProps, 'expression'>;
-	onUnset?: () => void; list?: FieldList;
+	onUnset?: () => void; list?: FieldList; hint?: { text: string; suggestion?: string; onUse?: (value: string) => void };
 }) {
 	const id = useId(); const reference = inheritance?.reference;
 	const shape = definition?.literalShape;
@@ -56,6 +56,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	const isToggle = definition?.type==='bool' && !definition.options?.length && (!value || value==='true' || value==='false');
 	const fixed = () => { inheritance?.onInherit(false); onBind?.(undefined); if (!mixed) { resourceReference?.onSelect(undefined); } };
 	const props = {id,value,'aria-invalid':!!issue,'aria-required':!!definition?.required,'aria-describedby':id+'-help',onChange:(event:React.ChangeEvent<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>)=>onChange(event.target.value)};
+	const hintNode = hint && <p className="field-help address-hint">{hint.text}{hint.suggestion && hint.onUse && <> <button type="button" className="quiet-button" onClick={() => hint.onUse?.(hint.suggestion!)}>Use {hint.suggestion}</button></>}</p>;
 	return <div className="schema-field" data-field-path={path??name}>
 		<div className="schema-field-heading">
 			<div className="field-label-help">
@@ -94,6 +95,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		{!reference&&inheritance?.available&&<button className="restore-inheritance" onClick={()=>inheritance.onInherit(true)}>Use inherited {inheritance.available.source.name}.{inheritance.available.attribute}</button>}
 		<div id={id+'-help'} className={issue?'schema-field-error':'field-help'}>{issue??definition?.description}</div>
 		{impact && <div className="field-impact" role="note"><TriangleAlert size={15}/><div><strong>{impact.kind === 'replacement' ? 'May replace an existing resource' : 'May stop the instance to update'}</strong><p>{impact.kind === 'replacement' ? 'Changing this argument can require a new resource. Review the plan for affected dependencies.' : 'Review allow_stopping_for_update and the instance status before changing this argument.'}</p>{impact.docsUrl ? <a href={impact.docsUrl} target="_blank" rel="noreferrer">{impact.source}</a> : <small>{impact.source}</small>}</div></div>}
+		{hintNode}
 	</div>;
 }
 

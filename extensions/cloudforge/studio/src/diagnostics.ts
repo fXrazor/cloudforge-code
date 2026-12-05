@@ -12,6 +12,8 @@ import { inheritedReference, resourceAncestors, resourcePlacement } from './reso
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
+import { extraFieldValue } from './additionalTerraform.ts';
+import { addressFindings, addressRanges, parentNetwork } from './networkAddressing.ts';
 
 /** One place a diagnostic points at: a resource and, when known, the inspector field path. */
 export type DiagnosticTarget = {resourceId:string;path?:string};
@@ -30,17 +32,7 @@ export function isStaleDiagnostic(finding:Diagnostic, architecture:Architecture,
 	const ids=(finding.targets?.length?finding.targets.map(target=>target.resourceId):[finding.resourceId]).filter(Boolean);
 	return finding.source!==undefined&&finding.source!=='local'&&ids.length>0&&!finding.location&&ids.some(id=>!architecture.resources.some(resource=>resource.id===id));
 }
-function ipv4Range(text:string) {
-	const match=/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(text);
-	if(!match){return undefined;} const bytes=match.slice(1,5).map(Number); const prefix=Number(match[5]);
-	if(bytes.some(value=>value>255)||prefix>32){return undefined;}
-	const value=bytes.reduce((sum,byte)=>sum*256+byte,0); const size=2**(32-prefix); const start=Math.floor(value/size)*size;
-	return {start,end:start+size-1};
-}
-function ranges(resource:Resource) {
-	const entries=Object.entries(resource.settings).filter(([name])=>['address_space','address_prefixes','cidr_block','ip_cidr_range'].includes(fieldTargetPath(resource,{kind:'setting',name}).join('.')));
-	return entries.flatMap(([name,value])=>{let values:unknown=value;try{values=JSON.parse(value);}catch{/* Legacy CIDR text. */}return (Array.isArray(values)?values:[values]).filter((item):item is string=>typeof item==='string').map(value=>({name,value,range:ipv4Range(value)}));});
-}
+const ranges = addressRanges;
 
 /** Deterministic local feedback; this never represents a Terraform/provider validation run. */
 export function architectureDiagnostics(architecture:Architecture, liveSchemas?: LiveSchemaMap):Diagnostic[] {
@@ -53,6 +45,8 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			if(field.name==='name'){continue;}
 			const setting=Object.keys(resource.settings).find(name=>fieldTargetPath(resource,{kind:'setting',name}).join('.')===field.name);
 			const target=field.name==='location'||field.name==='region'?{kind:'region' as const}:{kind:'setting' as const,name:setting??field.name};
+			// A value configured in Terraform (an expression such as azurerm_resource_group.rg.name) is set, not missing.
+			if(extraFieldValue(resource,target)!==undefined){continue;}
 			if(inheritedReference(architecture,resource,[field.name])||resource.fieldBindings?.[bindingKey(target)]||hasRefBinding(resource.resourceRefs?.[bindingKey(target)])){continue;}
 			let value=target.kind==='region'?resource.region:resource.settings[setting??field.name]??'';
 			if(!resource.catalogue&&field.type==='list'&&value&&!value.startsWith('[')){value=JSON.stringify([value]);}
@@ -68,11 +62,12 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			else if(item.value&&!item.range){add(resource.id,'error','Enter a valid IPv4 CIDR range.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 		}
 		if(resource.kind==='subnet'||['azurerm_subnet','aws_subnet','google_compute_subnetwork'].includes(resourceDefinition(resource).type)){
-			const parent=resourceAncestors(architecture,resource).find(item=>['azurerm_virtual_network','aws_vpc','google_compute_network'].includes(resourceDefinition(item).type));
+			const parent=parentNetwork(architecture,resource);
 			const outer=parent?ranges(parent).flatMap(item=>item.range?[item.range]:[]):[];
-			for(const item of ranges(resource)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet address range must fit inside its parent network.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
+			for(const item of ranges(resource)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet range '+item.value+' is outside the network\'s address space ('+ranges(parent!).map(entry=>entry.value).join(', ')+'). Use a range inside it.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
 		}
 	}
+	for(const finding of addressFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of securityRuleFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of policyDiagnostics(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of outputFindings(architecture,liveSchemas)){if(finding.resourceId){add(finding.resourceId,finding.severity,finding.message,'outputs');}}
