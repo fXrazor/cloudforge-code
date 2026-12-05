@@ -1,6 +1,15 @@
 # CloudForge Code OSS handoff
 
 
+
+## 2026-12-05 late (Claude, thread 3g35jq): network addressing, false errors, subnets
+
+- New `studio/src/networkAddressing.ts`: subnet range checks (empty, misaligned, outside space, overlaps), next free range, hints. Plan for the rest: `extensions/cloudforge/studio/NETWORK-ADDRESSING-PLAN.md`.
+- Network form "Subnets" card (`childResources.ts`): lists subnet resources and ranges, hides inline subnet blocks when subnet resources exist, removes inline ones, adds a subnet resource pre-filled with the next free /24.
+- `diagnostics.ts` skips fields set by a Terraform expression (no false "Required value").
+- "Set value in form instead" on Configured-in-Terraform cards (`withoutExtraFieldValue`).
+- Code editor waits for JetBrains Mono before Monaco measures (cursor offset fix).
+
 ## 2026-12-05 (Claude, thread 3g35jq): Deploy tab, top-bar rocket, one Name field
 
 - Studio right panel: new Deploy tab (rocket) after Issues (`DeployPanel.tsx`). Deploy, Destroy, plan preview and workspace readiness moved there; Issues only lists issues.
