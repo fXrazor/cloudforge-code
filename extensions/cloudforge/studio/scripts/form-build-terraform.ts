@@ -73,7 +73,7 @@ if (learn && rules) {
 	const file = path.join(import.meta.dirname, '../src/providerRules.data.ts');
 	const text = fs.readFileSync(file, 'utf8');
 	const headerEnd = text.indexOf('export const providerRuleData');
-	const sets = providerRuleData.map(set => '\t{ provider: ' + JSON.stringify(set.provider).replaceAll('"', "'") + ', version: \'' + set.version + '\', oneOf: {\n' + Object.keys(set.oneOf).sort().map(type => '\t\t' + type + ': [' + set.oneOf[type].map(rule => '{ members: [' + rule.members.map(member => "'" + member + "'").join(', ') + '], exactly: ' + rule.exactly + ' }').join(', ') + '],\n').join('') + '\t} },\n').join('');
+	const sets = providerRuleData.map(set => '\t{ provider: ' + JSON.stringify(set.provider).replaceAll('"', "'") + ', version: \'' + set.version + '\', oneOf: {\n' + Object.keys(set.oneOf).sort().map(type => '\t\t' + type + ': [' + set.oneOf[type].map(rule => '{ members: [' + rule.members.map(member => "'" + member + "'").join(', ') + '], exactly: ' + rule.exactly + (rule.together ? ', together: true' : '') + ' }').join(', ') + '],\n').join('') + '\t} },\n').join('');
 	fs.writeFileSync(file, text.slice(0, headerEnd) + 'export const providerRuleData: readonly ProviderRuleSet[] = [\n' + sets + '];\n');
 	console.log(learnt + ' pick-one groups added to src/providerRules.data.ts');
 }

@@ -39,3 +39,12 @@ test('list members with indexes are parsed whole, and a rule inside a block appl
 	assert.deepEqual(unmet[0].members, ['initialize_params', 'source']);
 	assert.equal(unmet[0].values, resource.blocks[0].values);
 });
+
+test('set-together rules (RequiredWith) and one-member groups', () => {
+	assert.deepEqual(parseOneOfDiagnostic('Missing required argument', '"blob_uri": all of `blob_uri,storage_account_id` must be specified'), { members: ['blob_uri', 'storage_account_id'], exactly: false, together: true });
+	assert.deepEqual(parseOneOfDiagnostic('Invalid combination of arguments', '"json_schema": one of `json_schema` must be specified'), { members: ['json_schema'], exactly: true });
+	const resource = (settings: Record<string, string>) => ({ id: 'r', kind: 'generic', provider: 'azure', name: 'r', region: '', settings, blocks: [], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } }) as unknown as Resource;
+	assert.ok(oneOfIssues(resource({ blob_uri: 'https://x' }), 'azurerm_shared_image_version').includes('storage_account_id: Set together with blob_uri'));
+	assert.ok(!oneOfIssues(resource({}), 'azurerm_shared_image_version').some(issue => /together/.test(issue)));
+	assert.deepEqual(oneOfIssues(resource({}), 'google_discovery_engine_schema'), ['json_schema: Required']);
+});

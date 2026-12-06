@@ -9,7 +9,7 @@ import { providerRegions } from './fixture.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { terraformCode } from './terraformProjection.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
-import { oneOfRules, unmetOneOf } from './providerRules.ts';
+import { oneOfRules, unmetOneOf, unmetTogether } from './providerRules.ts';
 import { additionalBlocks, requiredBlockInstances, type BlockDefinition } from './formDefinition.ts';
 
 export type FormBuildFinding = { type: string; kind: 'blank-written' | 'required-not-flagged' | 'required-not-written' | 'curated-not-required' | 'filled-has-errors' | 'needs-required-block'; field?: string; detail: string };
@@ -43,7 +43,7 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 		fillBlocks(resource.blocks, definitions);
 		// A user picks one member of each pick-one group (at the root or inside a block): the first simple one, as the form lists it.
 		for (let pass = 0; pass < 3; pass++) for (const rule of oneOfRules(entry.type)) {
-			for (const scope of unmetOneOf(resource, rule)) {
+			for (const scope of [...unmetOneOf(resource, rule), ...unmetTogether(resource, rule).flatMap(item => item.missing.map(member => ({ ...item, members: [member] })))]) {
 				let level: readonly BlockDefinition[] = definitions;
 				let attributes: readonly AttrDef[] = getDef(entry.type)?.attributes ?? [];
 				for (const type of scope.prefix) { const definition = level.find(item => item.type === type); level = definition?.children ?? []; attributes = definition?.attributes ?? []; }
