@@ -83,6 +83,12 @@ export function isAutoSaveSuperseded<T extends AutoSaveRequestBase>(state: AutoS
 	return state.pending.some(candidate => candidate.fileName === state.active!.request.fileName);
 }
 
+/** Keep the preview slot until its reply arrives, but require a fresh preview after Auto resumes. */
+export function suspendAutoSavePreview<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
+	if (state.phase !== 'preview' || !state.active) { return state; }
+	const pending = isAutoSaveSuperseded(state) ? state.pending : [state.active.request, ...state.pending];
+	return { ...state, pending, active: null };
+}
 /** Advance an accepted preview to its guarded apply step. */
 export function noteAutoSavePreviewReady<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
 	return state.phase === 'preview' ? { ...state, phase: 'apply' } : state;

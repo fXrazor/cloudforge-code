@@ -2979,3 +2979,6 @@ On codex/backlog-dec6 based on 723bbfabac9 in the canvas-code-sync worktree, dra
 
 ## 6 December 2026 frame drag respects locked descendants
 On codex/backlog-dec6 based on ed7cc882582 in the canvas-code-sync worktree, canvasOperations.ts now applies the existing pinned-container check to frame-driven movement. Verified a frame containing a network with a locked VM and a movable note in model.test.ts (failed before the fix, passed after). Studio typecheck and 412 tests passed. Packaged desktop drag remains unverified.
+
+## 6 December 2026 Restricted mode during an Auto-save preview
+On codex/backlog-dec6 at 9c5188c14d2, App.tsx and autoSaveQueue.ts invalidate the current preview when either Studio editor selects Restricted. The queue consumes the old reply before starting a fresh preview in Auto. Already-issued applies finish their revision handshake. Added autoSaveQueue.test.ts coverage. Studio suite passed 413 tests; final mode-ref guard passed typecheck and all 13 queue tests. Packaged host timing remains unverified.

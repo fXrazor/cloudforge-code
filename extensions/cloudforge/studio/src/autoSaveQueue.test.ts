@@ -16,7 +16,7 @@ import {
 	noteAutoSaveRevisionObserved,
 	noteAutoSaveSuperseded,
 	pauseAutoSave,
-	type AutoSaveRequestBase,
+	suspendAutoSavePreview, type AutoSaveRequestBase,
 } from './autoSaveQueue.ts';
 
 interface Req extends AutoSaveRequestBase {
@@ -145,4 +145,19 @@ test('pauseAutoSave drops the in-flight write and queued drafts', () => {
 	assert.equal(paused.phase, 'idle');
 	assert.equal(paused.active, null);
 	assert.deepEqual(paused.pending, []);
+});
+test('Restricted invalidates an outstanding preview even if Auto resumes before the reply', () => {
+	const first = req('main.tf');
+	const next = req('other.tf');
+	const preview = beginAutoSave(enqueueAutoSave(createAutoSaveQueueState<Req>(), first), contents);
+	const pending = suspendAutoSavePreview(enqueueAutoSave(preview, next));
+	assert.equal(pending.active, null);
+	assert.equal(canBeginAutoSave(pending), false);
+	assert.deepEqual(pending.pending, [first, next]);
+	const newer = req('main.tf', 'updated');
+	const resumed = beginAutoSave(noteAutoSaveSuperseded(enqueueAutoSave(pending, newer)), contents);
+	assert.equal(resumed.active?.contents, contents(newer));
+	assert.deepEqual(resumed.pending, [next]);
+	const applying = noteAutoSavePreviewReady(preview);
+	assert.equal(suspendAutoSavePreview(applying), applying);
 });
