@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { HostAzureVmSizesPayload, HostAzureVmSkuInfo } from './webviewBridge.ts';
 import {
+	aksVersionPreviewWarning,
+	aksVersionsStatusNotice,
 	availableZonesForSku,
 	filterAzureVmSkus,
 	formatSkuSpecs,
@@ -54,4 +56,20 @@ test('vmSkuRestrictionWarning warns on location or zone restriction without bloc
 	assert.match(vmSizesStatusNotice(okPayload), /session-only.*does not guarantee deployment capacity/);
 	assert.match(vmSizesStatusNotice({ ...okPayload, status: 'notSignedIn', skus: [] }), /Not signed in/);
 	assert.match(vmSizesStatusNotice({ ...okPayload, status: 'cliMissing', skus: [] }), /Azure CLI/);
+});
+
+test('aksVersionsStatusNotice and aksVersionPreviewWarning report AKS version status honestly', () => {
+	const aksPayload = {
+		status: 'ok' as const,
+		location: 'uksouth',
+		refreshedAt: '2026-12-06T23:20:00Z',
+		truncated: false,
+		versions: [
+			{ version: '1.32.0', isDefault: false, isPreview: true, isLts: false },
+			{ version: '1.31.2', isDefault: true, isPreview: false, isLts: false },
+		],
+	};
+	assert.match(aksVersionsStatusNotice(aksPayload), /Live AKS versions for uksouth \(2 versions\) · session-only/);
+	assert.match(aksVersionPreviewWarning(aksPayload, '1.32.0') ?? '', /preview release in uksouth/);
+	assert.equal(aksVersionPreviewWarning(aksPayload, '1.31.2'), undefined);
 });

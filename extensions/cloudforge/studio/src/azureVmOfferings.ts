@@ -6,7 +6,7 @@
  * Pure helpers for CF-SDK-001 V1 Azure Live VM Offerings (filtering, formatting, zone availability,
  * and non-blocking restriction notices). Never blocks manual entry or offline authoring.
  */
-import type { HostAzureVmSizesPayload, HostAzureVmSkuInfo } from './webviewBridge.ts';
+import type { HostAzureAksVersionsPayload, HostAzureVmSizesPayload, HostAzureVmSkuInfo } from './webviewBridge.ts';
 
 export const AZURE_VM_RESOURCE_TYPES = new Set([
 	'azurerm_linux_virtual_machine',
@@ -104,4 +104,32 @@ export function vmSizesStatusNotice(payload: HostAzureVmSizesPayload): string {
 		default:
 			return 'Live offerings for ' + payload.location + ' (' + payload.skus.length + (payload.truncated ? '+' : '') + ' SKUs) · session-only · does not guarantee deployment capacity.';
 	}
+}
+
+/** Human-readable status summary for live Azure AKS version discovery. */
+export function aksVersionsStatusNotice(payload: HostAzureAksVersionsPayload): string {
+	switch (payload.status) {
+		case 'cliMissing':
+			return 'Azure CLI (az) was not found on this machine. Enter a Kubernetes version manually or install Azure CLI.';
+		case 'notSignedIn':
+			return 'Not signed in to Azure CLI. Sign in via CloudForge Cloud Accounts or run `az login`, then refresh.';
+		case 'noAccess':
+			return 'Your signed-in Azure account could not list AKS versions for ' + payload.location + '. Check subscription access.';
+		case 'timedOut':
+			return 'Timed out while querying Azure AKS versions for ' + payload.location + '. Try refreshing again.';
+		case 'failed':
+			return payload.detail || ('Unable to load Azure AKS versions for ' + payload.location + '. Manual entry remains available.');
+		default:
+			return 'Live AKS versions for ' + payload.location + ' (' + payload.versions.length + (payload.truncated ? '+' : '') + ' versions) · session-only · regional availability may change.';
+	}
+}
+
+/** Non-blocking warning when the selected AKS version is marked preview in live regional offerings. */
+export function aksVersionPreviewWarning(payload: HostAzureAksVersionsPayload | undefined, selectedVersion: string | undefined): string | undefined {
+	if (!payload || payload.status !== 'ok' || !selectedVersion?.trim()) { return undefined; }
+	const match = payload.versions.find(v => v.version === selectedVersion.trim());
+	if (match?.isPreview) {
+		return 'Kubernetes ' + match.version + ' is a preview release in ' + payload.location + ' and is not recommended for production clusters.';
+	}
+	return undefined;
 }

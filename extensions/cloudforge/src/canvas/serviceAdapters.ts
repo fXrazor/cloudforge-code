@@ -9,6 +9,8 @@
 
 import type { LiteralMember, LiteralShape } from './literalSchema.ts';
 import type {
+	CanvasAzureAksVersionInfo,
+	CanvasAzureAksVersionsPayload,
 	CanvasAzureVmSizesPayload,
 	CanvasAzureVmSizesStatus,
 	CanvasAzureVmSkuInfo,
@@ -1200,6 +1202,38 @@ export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: strin
 		refreshedAt,
 		skus,
 		truncated: value.truncated === true || value.skus.length > 1000,
+	};
+}
+
+export function parseAzureAksVersionsPayload(value: unknown, fallbackLocation: string): CanvasAzureAksVersionsPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.versions)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const versions: CanvasAzureAksVersionInfo[] = [];
+	for (const entry of value.versions) {
+		if (versions.length >= 200) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.version, 32)) { continue; }
+		versions.push({
+			version: entry.version.trim(),
+			isDefault: entry.isDefault === true,
+			isPreview: entry.isPreview === true,
+			isLts: entry.isLts === true,
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
+		refreshedAt,
+		versions,
+		truncated: value.truncated === true || value.versions.length > 200,
 	};
 }
 
