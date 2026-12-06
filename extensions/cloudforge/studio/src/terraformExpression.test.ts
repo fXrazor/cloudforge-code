@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
 import { describeExpression, expressionFunctions, expressionParts, expressionPreview, replaceReference, sameTypeResources } from './terraformExpression.ts';
-import { withExtraFieldValue, extraFieldValue } from './additionalTerraform.ts';
+import { withExtraFieldValue, withoutExtraFieldValue, extraFieldValue } from './additionalTerraform.ts';
 import type { Architecture } from './model.ts';
 import type { VariableDefinition } from './variables.ts';
 
@@ -48,4 +48,15 @@ test('using another resource rewrites only that reference, and the field keeps i
 	const next = withExtraFieldValue(association, target, 'azurerm_network_security_group.edge.id')!;
 	assert.deepEqual(extraFieldValue({ ...association, terraformExtras: next }, target), { $expr: 'azurerm_network_security_group.edge.id' });
 	assert.equal(withExtraFieldValue({ ...association, terraformExtras: undefined }, target, 'x'), undefined);
+});
+
+test('setting a value in the form instead removes only that field from the preserved Terraform', () => {
+	const association = { ...architecture.resources.find(resource => resource.name === 'workload' && resource.id.includes('association'))!, terraformExtras: { attrs: { network_security_group_id: { $expr: 'azurerm_network_security_group.spoke.id' }, subnet_id: { $expr: 'azurerm_subnet.workload.id' } }, blocks: [] } };
+	const target = { kind: 'setting' as const, name: 'network_security_group_id' };
+	const next = withoutExtraFieldValue(association, target)!;
+	assert.equal(extraFieldValue({ ...association, terraformExtras: next }, target), undefined);
+	assert.deepEqual(next.attrs, { subnet_id: { $expr: 'azurerm_subnet.workload.id' } });
+	// The last preserved field leaves nothing behind; a field that was never in Terraform is untouched.
+	assert.equal(withoutExtraFieldValue({ ...association, terraformExtras: { attrs: { network_security_group_id: { $expr: 'x' } }, blocks: [] } }, target), null);
+	assert.equal(withoutExtraFieldValue({ ...association, terraformExtras: undefined }, target), undefined);
 });

@@ -437,7 +437,7 @@ export const awsResources: ResourceDef[] = [
     attributes: [
       { name: "instance_id", type: "string", required: true, description: "EC2 instance to attach to.", refTypes: ["aws_instance"], helpUrl: "https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/volume_attachment#instance_id", sourceProvenance: "curated", verificationDate: "2026-12-01" },
       { name: "volume_id", type: "string", required: true, description: "EBS volume to attach.", refTypes: ["aws_ebs_volume"], helpUrl: "https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/volume_attachment#volume_id", riskGuidance: "Attaching a volume that is already in use can fail or corrupt data.", sensitivity: "high", sourceProvenance: "curated", verificationDate: "2026-12-01" },
-      { name: "device_name", type: "string", description: "Device name on the instance, for example /dev/sdf.", placeholder: "/dev/sdf", sourceProvenance: "curated", verificationDate: "2026-12-01" },
+      { name: "device_name", type: "string", required: true, description: "Device name on the instance, for example /dev/sdf.", placeholder: "/dev/sdf", sourceProvenance: "curated", verificationDate: "2026-12-01" },
     ],
     exported: ["id"],
     inherit: [],

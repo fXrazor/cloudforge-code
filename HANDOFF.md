@@ -1,5 +1,44 @@
 # CloudForge Code OSS handoff
 
+
+
+## 2026-12-06 later (Claude, thread 3g35jq): forms fixed against the provider check
+
+- Provider run on Dale's PC (clean clone Z:\CFStage\form-build-check, OpenTofu 1.13.9) found `name` written on every resource (fixed c0929bc8) and that the check used the flat catalogue instead of the provider-schema forms the app loads (fixed c3b6e9cc).
+- New resources start with their required blocks; required blocks can't be removed (93470545). Pick-one rules per provider version (src/providerRules.ts, data file learnt with `--learn-rules`, 25029e0e). Provider upgrade diff (scripts/provider-schema-diff.ts). Plan + upgrade runbook: extensions/cloudforge/studio/FORM-BUILD-TERRAFORM.md. 421 tests pass.
+- Next: re-run `form-build-terraform.ts --learn-rules` for azure, aws, gcp on Dale's PC and commit the learnt providerRules.data.ts; then value checks (ids, ARNs, IAM members).
+
+## 2026-12-06 (Claude, thread 3g35jq): Form Build Terraform
+
+- `extensions/cloudforge/studio/src/formBuildTerraform.ts` builds every catalogue resource form (Azure, AWS, Google; 4,271 forms) the way a palette click does, fills it, projects it to Terraform and reports blank "" values, required fields not flagged, required fields not written, curated fields wrongly optional, and filled forms that still show errors. `formBuildTerraform.test.ts` fails on any of these (needs-required-block excluded until phase 4). 416/416 Studio tests pass.
+- Provider half: `node scripts/form-build-terraform.ts --engine tofu --provider azure|aws|gcp` writes output/form-build-terraform/<provider>/main.tf pinned to the catalogue version, runs init -backend=false + validate -json, writes report.md/json. Not run yet: needs OpenTofu on Dale's PC (Dale's OK first). No plan or apply.
+- Plan: Claude Doc "Form Build Terraform" (https://claude.ai/artifact/9wZJFXaY53BQWx4wf5gKyp), copy in project files first-deploy/FORM-BUILD-TERRAFORM-PLAN.md. Next: phase 2 provider run, then requiredInPractice from its findings, auto-added required blocks (14 types), per-field value checks.
+
+## 2026-12-05 late (Claude, thread 3g35jq): network addressing, false errors, subnets
+
+- New `studio/src/networkAddressing.ts`: subnet range checks (empty, misaligned, outside space, overlaps), next free range, hints. Plan for the rest: `extensions/cloudforge/studio/NETWORK-ADDRESSING-PLAN.md`.
+- Network form "Subnets" card (`childResources.ts`): lists subnet resources and ranges, hides inline subnet blocks when subnet resources exist, removes inline ones, adds a subnet resource pre-filled with the next free /24.
+- `diagnostics.ts` skips fields set by a Terraform expression (no false "Required value").
+- "Set value in form instead" on Configured-in-Terraform cards (`withoutExtraFieldValue`).
+- Code editor waits for JetBrains Mono before Monaco measures (cursor offset fix).
+
+## 2026-12-05 (Claude, thread 3g35jq): Deploy tab, top-bar rocket, one Name field
+
+- Studio right panel: new Deploy tab (rocket) after Issues (`DeployPanel.tsx`). Deploy, Destroy, plan preview and workspace readiness moved there; Issues only lists issues.
+- Top bar: rocket button (hosted only) opens the Deploy tab. New host action `destroyDeployment`.
+- Resource form: one "Name" field at the top (`resourceNaming.ts`). While unsaved the Terraform identifier follows the name (collisions get `_2`). The identifier is under "Advanced: Terraform identifier", editable after save; saving a renamed identifier writes a `moved` block.
+- Changing the cloud `name` of a deployed resource makes Terraform replace it; the moved block only covers identifier renames.
+
+## Stage 15 guarded first deploy (Deploy / Destroy commands) — Claude, 5 December 2026
+
+Paired with backend branch `claude/project-thread-3g35jq` (`prepareDeployment`, `startDeployment`, `pollDeployment`). Branch **claude/project-thread-3g35jq** from `origin/main` `c55496b7`.
+
+- **Flow:** `CloudForge: Deploy Architecture to Cloud…` (and `Destroy Deployed Resources…`) refuses while Studio or a `.tf` editor has unsaved changes, plans with the linked, signed-in cloud accounts (normal refresh and locking, plan kept outside the project), writes the plan to the **CloudForge Deploy** output, then Electron main shows a native warning naming the account and every change, with an "I understand…" checkbox. Only Deploy plus the ticked box sends the one-time token; the renderer and extensions never see it. Apply runs in the service background and is polled every 3 s.
+- **Files:** `src/vs/code/electron-main/cloudForgeServiceChannel.ts` (validation, timeouts, `buildDeploymentConfirmation`, token hold + native dialog), `cloudForgeService.ts`, `src/vs/workbench/electron-browser/cloudForgeService.contribution.ts` (active-architecture scope), `extensions/cloudforge/src/deploy/deployment.ts` (+test), `extension.ts` (commands), `canvas/canvasPanel.ts` (`hasUnsavedChangesFor`), `package.json`/`package.nls.json`.
+- **Limits (by design for this slice):** local state only (remote `backend`/`cloud` blocks refused), project architectures only, one deployment at a time, no cancel, the window must stay open during apply. Stage 13's app-scoped coordinator supersedes this when built.
+- **Checks (cloud container):** extension `tsc --noEmit` clean; `node --test test/deployment.test.ts` 3/3; core files type-check with no errors in changed files (unrelated missing-dependency errors only, no `npm install` here). Not run: Electron-main mocha suite (new broker test added), live Windows deploy.
+- **Entry points (second commit):** Studio Issues panel **Deploy…** button (host action `deployArchitecture`), and Deploy/Destroy in the Resources view `…` menu. Studio `tsc` clean, Studio tests 404/404.
+- **Next:** Windows test pass, then Dale's first deploy into a test Azure subscription.
 ## Studio: template subnet keeps its container when added to an existing VNet — Claude, 5 December 2026
 
 Bug: a template-created subnet ended up outside its VNet after the template was applied. Root cause: `applyTemplateLayout` resolved a resource's `visualParent` address only against `target` (the resources the template *placed*), so a template that nests a new subnet into an **already-present** VNet (the VNet not in the placement set) never set the subnet's `visualParentId` — it fell to the top level. Fix: `idOfAddress` now falls back to `byAddress` (the current canvas resources, keyed by address), so a parent that already exists on the canvas resolves. Added three guard tests (template subnet survives live refresh, close/reopen with renumbered ids, and nests into a pre-existing VNet). First reproduction attempt (a from-scratch derivation pass) was wrong and reverted — it overrode the deliberate "top level" default and broke container-deletion semantics.

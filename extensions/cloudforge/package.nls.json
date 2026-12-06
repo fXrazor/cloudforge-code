@@ -34,6 +34,8 @@
 	"command.saveStudio": "Save Studio Changes to Terraform Files",
 	"command.validateArchitecture": "Validate Architecture",
 	"command.runEnginePlan": "Preview Local Plan (OpenTofu / Terraform)",
+	"command.deployArchitecture": "Deploy Architecture to Cloud…",
+	"command.destroyDeployment": "Destroy Deployed Resources…",
 	"command.cancelValidation": "Cancel Validation Run",
 	"command.exportCanvas": "Export Architecture Diagram / Report…",
 	"command.exportMultiTarget": "Export Multi-Target IaC / Markdown Report…",

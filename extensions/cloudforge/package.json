@@ -517,6 +517,18 @@
 				"icon": "$(diff)"
 			},
 			{
+				"command": "cloudforge.deployArchitecture",
+				"title": "%command.deployArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "cloudforge.destroyDeployment",
+				"title": "%command.destroyDeployment%",
+				"category": "%displayName%",
+				"icon": "$(trash)"
+			},
+			{
 				"command": "cloudforge.cancelValidation",
 				"title": "%command.cancelValidation%",
 				"category": "%displayName%",
@@ -1194,6 +1206,16 @@
 					"command": "cloudforge.runEnginePlan",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
 					"group": "navigation@4"
+				},
+				{
+					"command": "cloudforge.deployArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "9_deploy@1"
+				},
+				{
+					"command": "cloudforge.destroyDeployment",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "9_deploy@2"
 				},
 				{
 					"command": "cloudforge.inspectArchitectureReadiness",

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { Architecture, DesignMode } from './model.ts';
 import { exportPresentation } from './exportPresentation.ts';
-import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2, LayoutTemplate } from 'lucide-react';
+import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2, LayoutTemplate, Rocket } from 'lucide-react';
 import type { HostNotice } from './webviewBridge.ts';
 import type { LiveProjectionState } from './liveProjectionState.ts';
 import { formatLiveProjectionPillSuffix } from './liveProjectionState.ts';
@@ -33,14 +33,14 @@ export interface TopbarHostProps {
 	readonly onSaveAsTemplate?: () => void;
 }
 
-export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onToggleLibrary, onToggleInspector, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, host }: {
+export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onToggleLibrary, onToggleInspector, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, onDeployPanel, host }: {
  mode: DesignMode; onMode: (mode: DesignMode) => void; architecture: Architecture; name: string;
  onRename: (name: string) => Promise<string | undefined>; onTechnical: () => void; onExport: () => void;
  onExportBundle?: () => void; onImportBundle?: (file: File) => void;
  onToggleLibrary: () => void; onToggleInspector: () => void; revisions: number;
  onUndo: () => void; onRedo: () => void; canRedo: boolean;
  theme: 'light' | 'dark'; onTheme: () => void;
- libraryOpen:boolean; inspectorOpen:boolean; errors:number; warnings:number; onIssues:(filter?: 'all' | 'error' | 'warning')=>void;
+ libraryOpen:boolean; inspectorOpen:boolean; errors:number; warnings:number; onIssues:(filter?: 'all' | 'error' | 'warning')=>void; onDeployPanel?: () => void;
  host?: TopbarHostProps;
 }) {
  const [environment, setEnvironment] = useState('Development');
@@ -73,6 +73,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
    {host?.isHosted && <button aria-label="Validate architecture" title={host.sourceRevision ? 'Validate architecture with CloudForge service' : 'Open an architecture in CloudForge Project to validate'} disabled={host.validating || !host.sourceRevision} onClick={host.onValidate}><ShieldCheck size={15} /></button>}
    {host?.isHosted && host.sourceRevision && (host.isDirty || !!host.missingProjectFiles) && <button className="shell-save-button" aria-label="Preview and save Terraform draft" title={host.isDirty ? 'Preview and save Terraform draft' : 'Add the missing project files (versions, providers, variables, outputs)'} disabled={host.saving} onClick={host.onSaveDraft}><Save size={14} /><span>{host.saving ? 'Previewing…' : 'Save'}</span></button>}
    {host?.isHosted && host.onToggleFocusMode && <button className={host.focusMode ? 'shell-focus-button is-active' : 'shell-focus-button'} aria-label={host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'} title={host.focusMode ? 'Exit Canvas Focus Mode (Ctrl+Alt+F)' : 'Focus Canvas — full-screen workspace (Ctrl+Alt+F)'} aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? <><Minimize2 size={14} /><span>Exit Focus</span></> : <Maximize2 size={15} />}</button>}
+   {host?.isHosted && onDeployPanel && <button aria-label="Deploy" title="Deploy: preview plan, deploy or destroy" onClick={onDeployPanel}><Rocket size={15} /></button>}
    <button aria-label="Undo" disabled={!revisions} onClick={onUndo}><Undo2 /></button>
    <button aria-label="Redo" disabled={!canRedo} onClick={onRedo}><Redo2 /></button>
    {host?.isHosted && host.sourceRevision && host.onInsertTemplate && <button aria-label="Insert template" title="Insert a template into this architecture: pick one in the Template Library, then Add to this architecture" onClick={host.onInsertTemplate}><LayoutTemplate size={15} /></button>}

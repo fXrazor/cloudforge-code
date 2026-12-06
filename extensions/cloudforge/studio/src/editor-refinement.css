@@ -733,3 +733,18 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .studio .inspector .policy-field-name,
 .studio .inspector .policy-field-actions { flex-wrap: wrap; }
 .studio .inspector .policy-values-add input { min-width: 0; flex-basis: 8em; }
+
+/* Resource name first: the one name most people edit. The identifier lives under Advanced. */
+.resource-fields > .resource-primary-name { margin: 4px 0 10px; padding: 0 18px; }
+.form-subsection-advanced { margin-top: 8px; }
+.inspector-deploy-tab svg { flex: none; }
+.studio .terraform-unlink-confirm { margin-top: 8px; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
+.studio .terraform-unlink-actions { display: flex; gap: 6px; margin-top: 6px; }
+.studio .separate-child-resources { margin: 6px 0 10px; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
+.studio .separate-child-list { margin: 6px 0; padding-left: 18px; }
+.studio .separate-child-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.studio .nested-block > summary .block-remove-icon { margin-left: auto; margin-right: 6px; display: inline-flex; align-items: center; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.studio .nested-block > summary .block-remove-icon:hover { color: var(--danger, #f87171); background: var(--panel-2, rgba(255,255,255,.06)); }
+.studio .nested-block > summary .block-remove-icon:disabled, .studio .remove-block:disabled { opacity: .4; cursor: not-allowed; }
+.studio .nested-block > summary .block-remove-icon:disabled:hover { color: var(--muted); background: transparent; }
+.studio .nested-block .remove-block.code-action { font-size: 12px; margin-top: 6px; }
