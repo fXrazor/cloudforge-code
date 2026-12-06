@@ -1123,6 +1123,23 @@ suite('CloudForgeServiceChannel', () => {
 		}), undefined);
 	});
 
+	test('validates Stage 16 recovery snapshot list, preview and apply', () => {
+		const scope = { workspaceId: 'ws-1', architectureId: 'arch-1' };
+		const preview = { ...scope, expectedSourceRevision: 'a'.repeat(64), snapshotId: '0123456789abcdef0123456789abcdef' };
+		const apply = { ...preview, previewToken: 'restore-0123' };
+		assert.deepStrictEqual([
+			validateCloudForgeServiceParams('listRecoverySnapshots', scope),
+			validateCloudForgeServiceParams('listRecoverySnapshots', { ...scope, limit: 5 }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', preview),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...preview, snapshotId: '../main.tf' }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...preview, previewToken: 'restore-0123' }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...scope, snapshotId: preview.snapshotId }),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', apply),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', preview),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', { ...apply, contents: 'resource "a" "b" {}' })
+		], [scope, undefined, preview, undefined, undefined, undefined, apply, undefined, undefined]);
+	});
+
 	test('validates listProviderVersions, downloadProviderPackage, and runEngineInitOffline createLockFile parity', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listProviderVersions', {
 			address: 'registry.opentofu.org/hashicorp/azurerm',

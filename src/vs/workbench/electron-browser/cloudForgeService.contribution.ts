@@ -36,7 +36,8 @@ type CloudForgeServiceMethod =
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
-	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility';
+	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility'
+	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot';
 type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage';
 type CloudForgeProjectMethod = 'createProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
 
@@ -301,7 +302,8 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'runEnginePlan' && method !== 'runEngineFmt' &&
 		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInitOffline' &&
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
-		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'checkTemplateCompatibility'
+		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'checkTemplateCompatibility' &&
+		method !== 'listRecoverySnapshots' && method !== 'previewRestoreSnapshot' && method !== 'applyRestoreSnapshot'
 	) {
 		return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
 	}
@@ -331,6 +333,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'exportPortableBundle':
 		case 'previewProviderUpgrade':
 		case 'recoverUpgradeJournal':
+		case 'listRecoverySnapshots':
 		case 'runEngineValidate':
 		case 'runEnginePlan':
 		case 'runEngineFmt':
@@ -354,6 +357,8 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'applyFocusedSaveBatch':
 		case 'previewBlockMoves':
 		case 'applyProviderUpgrade':
+		case 'previewRestoreSnapshot':
+		case 'applyRestoreSnapshot':
 		case 'prepareDeployment':
 		case 'startDeployment':
 			if (!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId || typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)) {

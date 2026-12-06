@@ -51,7 +51,8 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
-	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage'
+	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
+	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot'
 ]);
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
@@ -1206,6 +1207,29 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				proposalId: value.proposalId
 			};
 		}
+		case 'previewRestoreSnapshot':
+		case 'applyRestoreSnapshot': {
+			// Stage 16: snapshot IDs are the service's 32-hex IDs; the restored text never crosses the wire.
+			const keys = ['workspaceId', 'architectureId', 'expectedSourceRevision', 'snapshotId', ...(method === 'applyRestoreSnapshot' ? ['previewToken'] : [])];
+			if (
+				!hasOnlyKeys(value, keys) ||
+				!isOpaqueId(value.workspaceId) ||
+				!isOpaqueId(value.architectureId) ||
+				typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision) ||
+				typeof value.snapshotId !== 'string' || !/^[0-9a-f]{32}$/.test(value.snapshotId) ||
+				(method === 'applyRestoreSnapshot' && !isOpaqueId(value.previewToken))
+			) {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				expectedSourceRevision: value.expectedSourceRevision,
+				snapshotId: value.snapshotId,
+				...(method === 'applyRestoreSnapshot' ? { previewToken: value.previewToken } : {})
+			};
+		}
+		case 'listRecoverySnapshots':
 		case 'recoverUpgradeJournal': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
 				return undefined;
