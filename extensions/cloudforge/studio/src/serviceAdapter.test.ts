@@ -1022,3 +1022,36 @@ test('Kubernetes namespace boxes follow metadata and stay within the same provid
 test('the first resources of a new architecture go into main.tf, not a file named after it', () => {
 	assert.equal(defaultTargetTfFile({ name: 'projectone', resources: [], items: [], connections: [] }), 'main.tf');
 });
+
+test('Q: a subnet whose VNet parent id went stale after reload is re-nested, not dropped to top level', () => {
+	// The subnet was inside the VNet, but a reload renumbered the VNet's opaque id and the saved
+	// appearance still points at the old one. Edge-based detection cannot help (the vnet link is a
+	// literal name). The schema makes the VNet the subnet's authoritative container, so recovery
+	// re-nests it instead of leaving it outside.
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-contain', architectureId: 'arch-contain', architectureName: 'Contain',
+		sourceRevision: 'c'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'hub', label: 'hub', hasSource: true },
+			{ id: 'subnet', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+		],
+		edges: [], // no reference edge: the subnet's vnet link is a literal name
+	};
+	// The saved view state places the subnet in the VNet, but under the VNet's OLD id 'vnet-old'.
+	const staleViewState = buildHostViewState({
+		architecture: {
+			name: 'Contain', resources: [
+				{ ...projectGraphSnapshotToArchitecture(snapshot).architecture.resources[0], id: 'vnet-old', visualParentId: null, containerSize: { width: 400, height: 300 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } },
+				{ ...projectGraphSnapshotToArchitecture(snapshot).architecture.resources[1], visualParentId: 'vnet-old', positions: { visual: { x: 100, y: 100 }, technical: { x: 100, y: 100 } } },
+			], items: [], connections: [],
+		},
+		mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false,
+	});
+	const projected = projectGraphSnapshotToArchitecture(snapshot, { viewState: staleViewState }).architecture;
+	const subnet = projected.resources.find(resource => resource.id === 'subnet')!;
+	const vnet = projected.resources.find(resource => resource.id === 'vnet')!;
+	assert.equal(subnet.visualParentId, 'vnet', 'the schema-authoritative VNet container recovers the subnet');
+	assert.equal(visualAncestors(projected, subnet)[0]?.id, 'vnet');
+	assert.ok(subnet.positions.visual.x >= vnet.positions.visual.x, 'subnet x is within the VNet box');
+	assert.ok(subnet.positions.visual.y >= vnet.positions.visual.y, 'subnet y is within the VNet box');
+});
