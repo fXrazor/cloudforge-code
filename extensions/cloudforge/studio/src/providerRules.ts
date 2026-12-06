@@ -18,7 +18,18 @@ import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/inde
 export interface OneOfRule { readonly members: readonly string[]; readonly exactly: boolean; readonly together?: boolean }
 /** A value rule for one argument (path without indexes, e.g. `sku.tier`): allowed values, or the shape the provider checks. */
 export interface ValueRule { readonly options?: readonly string[]; readonly itemOptions?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string }
-export interface ProviderRuleSet { readonly provider: string; readonly version: string; readonly oneOf: Readonly<Record<string, readonly OneOfRule[]>>; readonly values?: Readonly<Record<string, Readonly<Record<string, ValueRule>>>> }
+export interface ProviderRuleSet { readonly provider: string; readonly version: string; readonly oneOf: Readonly<Record<string, readonly OneOfRule[]>>; readonly values?: Readonly<Record<string, Readonly<Record<string, ValueRule>>>>; readonly retired?: Readonly<Record<string, string>> }
+
+/** Resource types the provider marks deprecated or retiring (Dale, 6 Dec: hidden from the palette; existing ones get a warning). */
+export function retiredMessage(type: string): string | undefined {
+	for (const set of providerRuleData) { const message = set.retired?.[type]; if (message !== undefined) { return message || 'The provider marks this resource type as deprecated.'; } }
+	return undefined;
+}
+
+/** A retirement notice from a validate diagnostic ("Deprecated Resource"). */
+export function parseRetiredDiagnostic(summary: string, detail: string): string | undefined {
+	return /^Deprecated Resource$/i.test(summary.trim()) ? detail.replace(/\s+/g, ' ').trim().slice(0, 300) : undefined;
+}
 
 export function oneOfRules(type: string): readonly OneOfRule[] {
 	for (const set of providerRuleData) { const rules = set.oneOf[type]; if (rules) { return rules; } }

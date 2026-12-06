@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { filledTerraform } from '../src/formBuildTerraform.ts';
 import { ensureTypes, refreshEnhancedDefinitions, setCatalogReader } from '../src/cloudlab-core/catalog/index.ts';
 import { providerRuleData } from '../src/providerRules.data.ts';
-import { argumentPathAt, mergeOneOf, mergeValue, parseOneOfDiagnostic, parseValueDiagnostic, type OneOfRule, type ProviderRuleSet, type ValueRule } from '../src/providerRules.ts';
+import { argumentPathAt, mergeOneOf, mergeValue, parseOneOfDiagnostic, parseRetiredDiagnostic, parseValueDiagnostic, type OneOfRule, type ProviderRuleSet, type ValueRule } from '../src/providerRules.ts';
 import type { CatalogueEntry, Provider } from '../src/model.ts';
 
 const args = process.argv.slice(2);
@@ -70,6 +70,8 @@ for (let round = 1; round <= (learn ? 10 : 1); round++) {
 	for (const item of result.diagnostics) {
 		const type = typeAt(item.range?.start.line);
 		if (!type.startsWith(spec.local + '_')) { continue; }
+		const retired = parseRetiredDiagnostic(item.summary, item.detail ?? '');
+		if (retired !== undefined) { const list = ((rules as { retired?: Record<string, string> }).retired ??= {}); if (!(type in list)) { list[type] = retired; added++; } continue; }
 		const rule = parseOneOfDiagnostic(item.summary, item.summary + '\n' + (item.detail ?? ''));
 		if (rule && mergeOneOf(rules.oneOf as Record<string, OneOfRule[]>, type, rule)) { added++; continue; }
 		const value = parseValueDiagnostic(item.summary, item.detail ?? '');
@@ -85,7 +87,7 @@ if (learn && rules) {
 	const file = path.join(import.meta.dirname, '../src/providerRules.data.ts');
 	const text = fs.readFileSync(file, 'utf8');
 	const headerEnd = text.indexOf('export const providerRuleData');
-	const sets = providerRuleData.map(set => '\t{ provider: ' + JSON.stringify(set.provider).replaceAll('"', "'") + ', version: \'' + set.version + '\', oneOf: {\n' + Object.keys(set.oneOf).sort().map(type => '\t\t' + type + ': [' + set.oneOf[type].map(rule => '{ members: [' + rule.members.map(member => "'" + member + "'").join(', ') + '], exactly: ' + rule.exactly + (rule.together ? ', together: true' : '') + ' }').join(', ') + '],\n').join('') + '\t}' + (set.values && Object.keys(set.values).length ? ', values: {\n' + Object.keys(set.values).sort().map(type => '\t\t' + type + ': ' + JSON.stringify(set.values![type]) + ',\n').join('') + '\t}' : '') + ' },\n').join('');
+	const sets = providerRuleData.map(set => '\t{ provider: ' + JSON.stringify(set.provider).replaceAll('"', "'") + ', version: \'' + set.version + '\', oneOf: {\n' + Object.keys(set.oneOf).sort().map(type => '\t\t' + type + ': [' + set.oneOf[type].map(rule => '{ members: [' + rule.members.map(member => "'" + member + "'").join(', ') + '], exactly: ' + rule.exactly + (rule.together ? ', together: true' : '') + ' }').join(', ') + '],\n').join('') + '\t}' + (set.values && Object.keys(set.values).length ? ', values: {\n' + Object.keys(set.values).sort().map(type => '\t\t' + type + ': ' + JSON.stringify(set.values![type]) + ',\n').join('') + '\t}' : '') + (set.retired && Object.keys(set.retired).length ? ', retired: {\n' + Object.keys(set.retired).sort().map(type => '\t\t' + type + ': ' + JSON.stringify(set.retired![type]) + ',\n').join('') + '\t}' : '') + ' },\n').join('');
 	fs.writeFileSync(file, text.slice(0, headerEnd) + 'export const providerRuleData: readonly ProviderRuleSet[] = [\n' + sets + '];\n');
 	console.log(learnt + ' pick-one groups and value rules added to src/providerRules.data.ts');
 }

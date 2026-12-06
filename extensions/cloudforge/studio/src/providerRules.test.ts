@@ -90,3 +90,15 @@ test('a learnt rule is kept: a second validator wording never swaps it back and 
 	assert.equal(mergeValue(into, 't', 'id', { options: ['b'] }), false);
 	assert.deepEqual(into.t.id, { format: 'arm-id', example: '/subscriptions/a/resourceGroups/r/providers/X.Y/z/1', options: ['a'] });
 });
+
+test('retired resource types: learnt from "Deprecated Resource", hidden from the palette, warned on existing resources', async () => {
+	const { retiredMessage, parseRetiredDiagnostic } = await import('./providerRules.ts');
+	assert.equal(parseRetiredDiagnostic('Deprecated Resource', 'This resource is deprecated.  Use AWS AppConfig feature flags instead.'), 'This resource is deprecated. Use AWS AppConfig feature flags instead.');
+	assert.equal(parseRetiredDiagnostic('Argument is deprecated', 'x'), undefined);
+	assert.match(retiredMessage('azurerm_spring_cloud_service') ?? '', /Spring Apps/);
+	assert.equal(retiredMessage('azurerm_virtual_network'), undefined);
+	const { architectureDiagnostics } = await import('./diagnostics.ts');
+	const resource = { id: 'r', kind: 'generic', provider: 'gcp', name: 'reg', region: 'europe-west2', settings: {}, blocks: [], catalogue: { type: 'google_container_registry', label: 'Container Registry', service: 'x', category: 'Compute', icon: '', fields: [] }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } } as unknown as Resource;
+	const warnings = architectureDiagnostics({ id: 'a', name: 'a', resources: [resource], connections: [], variables: [] } as never).filter(item => item.severity === 'warning' && /Retired/.test(item.message));
+	assert.equal(warnings.length, 1);
+});

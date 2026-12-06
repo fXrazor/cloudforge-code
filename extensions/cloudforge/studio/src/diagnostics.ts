@@ -14,6 +14,7 @@ import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
 import { extraFieldValue } from './additionalTerraform.ts';
 import { addressFindings, addressRanges, parentNetwork } from './networkAddressing.ts';
+import { retiredMessage } from './providerRules.ts';
 
 /** One place a diagnostic points at: a resource and, when known, the inspector field path. */
 export type DiagnosticTarget = {resourceId:string;path?:string};
@@ -40,6 +41,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 	for(const finding of checkDraft(architecture)){add(finding.resourceId,'error',finding.message,'name');}
 	for(const resource of architecture.resources){
 		const typeName = resourceDefinition(resource).type;
+		const retired = retiredMessage(typeName); if (retired) { add(resource.id, 'warning', 'Retired resource type: ' + retired + ' New projects can\'t add it from the palette.'); }
 		for(const message of resourceFormIssues(resource,architecture.variables,architecture,liveSchemas)){const at=message.indexOf(':');add(resource.id,'error',message,at>=0?message.slice(0,at).replace(/\[\d+\]/g,''):undefined);}
 		for(const field of editableFields(resource,liveSchemas)){
 			if(field.name==='name'){continue;}

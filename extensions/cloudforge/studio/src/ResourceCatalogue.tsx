@@ -6,6 +6,7 @@ import { Fragment, memo, useEffect, useMemo, useState, useRef, useSyncExternalSt
 import * as Tabs from '@radix-ui/react-tabs';
 import type { Architecture, Provider, ResourceKind, BoardItem, CatalogueEntry } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
+import { retiredMessage } from './providerRules.ts';
 import { ProviderMark } from './ProviderMark.tsx';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { loadCatalogue, groupServices, technologySections, serviceOnlyEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
@@ -52,7 +53,8 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  },[provider]);
  const serviceTypesVersion = useSyncExternalStore(subscribeServiceTypes, serviceTypesSnapshot);
  // Types from an imported provider schema that the bundled catalogue does not list yet.
- const entries = useMemo(() => snapshot ? [...snapshot.entries, ...serviceOnlyEntries(provider, snapshot.entries)] : [], [snapshot, provider, serviceTypesVersion]);
+ // Retired resource types are hidden from the palette (Dale, 6 Dec 2026); existing ones still open with a warning.
+ const entries = useMemo(() => snapshot ? [...snapshot.entries, ...serviceOnlyEntries(provider, snapshot.entries)].filter(entry => retiredMessage(entry.type) === undefined) : [], [snapshot, provider, serviceTypesVersion]);
  const services = useMemo(()=>groupServices(entries),[entries]);
  const needle = search.trim().toLowerCase();
  const results = entries.filter(entry => (entry.type+' '+entry.label+' '+entry.service).toLowerCase().includes(needle));
