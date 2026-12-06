@@ -66,6 +66,19 @@ export function formatCidr(start: number, prefix: number): string {
 	return [24, 16, 8, 0].map(shift => Math.floor(start / 2 ** shift) % 256).join('.') + '/' + prefix;
 }
 
+function formatIpv4(address: number): string {
+	return [24, 16, 8, 0].map(shift => Math.floor(address / 2 ** shift) % 256).join('.');
+}
+
+function exactCidrForSpan(start: number, end: number): string | undefined {
+	const size = end - start + 1;
+	if (size <= 0 || (size & (size - 1)) !== 0) { return undefined; }
+	const prefix = 32 - Math.round(Math.log2(size));
+	if (prefix < 0 || prefix > 32) { return undefined; }
+	if (start % size !== 0) { return undefined; }
+	return formatCidr(start, prefix);
+}
+
 /**
  * Evaluates simple Terraform CIDR expressions (`var.<name>` with a non-sensitive default and
  * `cidrsubnet(prefix, newbits, netnum)`) without executing Terraform or exposing sensitive values.
@@ -384,6 +397,203 @@ export function addressHint(architecture: Architecture | undefined, resource: Re
 		return { text: 'A range inside the network\'s address space' + (space.length ? ' (' + space.join(', ') + ')' : '') + ' that no other subnet uses.' + usableSummary + reservedNote + (next ? ' Next free /' + suggestedPrefix + ': ' + next + '.' : ''), ...(next && !current.length ? { suggestion: next } : {}) };
 	}
 	return undefined;
+}
+
+export type AddressPlanSegment = {
+	kind: 'used' | 'free';
+	start: number;
+	end: number;
+	size: number;
+	fraction: number;
+	label: string;
+	cidr?: string;
+	resourceId?: string;
+	resourceName?: string;
+	usableHosts: number;
+};
+
+export type AddressSpacePlan = {
+	cidr: string;
+	start: number;
+	end: number;
+	totalAddresses: number;
+	usedAddresses: number;
+	utilizationPercent: number;
+	segments: AddressPlanSegment[];
+};
+
+export type FreeBlockCandidate = {
+	cidr: string;
+	prefix: number;
+	usableHosts: number;
+};
+
+export type NetworkAddressPlan = {
+	spaces: AddressSpacePlan[];
+	freeBlocks: FreeBlockCandidate[];
+	targetPrefix: number;
+};
+
+const MAX_PLAN_SCAN_STEPS = 4096;
+
+/**
+ * Partitions each of the network's IPv4 address spaces into contiguous used/free segments
+ * and finds up to `maxCandidates` aligned free blocks of size `targetPrefix`.
+ */
+export function networkAddressPlan(
+	architecture: Architecture,
+	network: Resource,
+	targetPrefix = 24,
+	maxCandidates = 6,
+): NetworkAddressPlan {
+	const clampedPrefix = Math.min(29, Math.max(8, Math.round(targetPrefix)));
+	const spacesRaw = addressRanges(network, architecture).flatMap(item => item.range ? [{ value: item.value, range: item.range }] : []);
+	const usedRaw = networkSubnets(architecture, network).flatMap(subnet =>
+		addressRanges(subnet, architecture)
+			.filter(item => item.range)
+			.map(item => ({
+				start: item.range!.start,
+				end: item.range!.end,
+				prefix: item.range!.prefix,
+				cidr: item.value,
+				resourceId: subnet.id,
+				resourceName: subnet.label || subnet.name,
+			}))
+	);
+	const reserved = PROVIDER_SUBNET_LIMITS[network.provider]?.reserved ?? 5;
+	const spaces: AddressSpacePlan[] = [];
+	const freeBlocks: FreeBlockCandidate[] = [];
+
+	for (const spaceEntry of spacesRaw) {
+		const { start: spaceStart, end: spaceEnd, prefix: spacePrefix } = spaceEntry.range;
+		const totalAddresses = spaceEnd - spaceStart + 1;
+		const clipped = usedRaw
+			.filter(item => item.start <= spaceEnd && item.end >= spaceStart)
+			.map(item => ({
+				...item,
+				clippedStart: Math.max(spaceStart, item.start),
+				clippedEnd: Math.min(spaceEnd, item.end),
+			}))
+			.sort((a, b) => a.clippedStart - b.clippedStart || a.clippedEnd - b.clippedEnd);
+
+		const segments: AddressPlanSegment[] = [];
+		let cursor = spaceStart;
+		let usedAddresses = 0;
+
+		for (const item of clipped) {
+			if (item.clippedStart > cursor) {
+				const freeEnd = item.clippedStart - 1;
+				const segSize = freeEnd - cursor + 1;
+				const exact = exactCidrForSpan(cursor, freeEnd);
+				segments.push({
+					kind: 'free',
+					start: cursor,
+					end: freeEnd,
+					size: segSize,
+					fraction: segSize / totalAddresses,
+					label: exact ?? (formatIpv4(cursor) + '–' + formatIpv4(freeEnd)),
+					...(exact ? { cidr: exact } : {}),
+					usableHosts: Math.max(0, segSize - reserved),
+				});
+			}
+			const segStart = Math.max(cursor, item.clippedStart);
+			if (segStart <= item.clippedEnd) {
+				const segSize = item.clippedEnd - segStart + 1;
+				usedAddresses += segSize;
+				segments.push({
+					kind: 'used',
+					start: segStart,
+					end: item.clippedEnd,
+					size: segSize,
+					fraction: segSize / totalAddresses,
+					label: item.cidr,
+					cidr: item.cidr,
+					resourceId: item.resourceId,
+					resourceName: item.resourceName,
+					usableHosts: usableHostCount(item.prefix, network.provider),
+				});
+				cursor = item.clippedEnd + 1;
+			}
+		}
+
+		if (cursor <= spaceEnd) {
+			const segSize = spaceEnd - cursor + 1;
+			const exact = exactCidrForSpan(cursor, spaceEnd);
+			segments.push({
+				kind: 'free',
+				start: cursor,
+				end: spaceEnd,
+				size: segSize,
+				fraction: segSize / totalAddresses,
+				label: exact ?? (formatIpv4(cursor) + '–' + formatIpv4(spaceEnd)),
+				...(exact ? { cidr: exact } : {}),
+				usableHosts: Math.max(0, segSize - reserved),
+			});
+		}
+
+		spaces.push({
+			cidr: spaceEntry.value,
+			start: spaceStart,
+			end: spaceEnd,
+			totalAddresses,
+			usedAddresses,
+			utilizationPercent: totalAddresses > 0 ? Math.min(100, Math.round((usedAddresses / totalAddresses) * 100)) : 0,
+			segments,
+		});
+
+		const effPrefix = Math.max(clampedPrefix, spacePrefix);
+		const blockSize = 2 ** (32 - effPrefix);
+		let steps = 0;
+		for (let pos = spaceStart; pos + blockSize - 1 <= spaceEnd && freeBlocks.length < maxCandidates && steps < MAX_PLAN_SCAN_STEPS; pos += blockSize, steps++) {
+			const blockEnd = pos + blockSize - 1;
+			if (!usedRaw.some(item => item.start <= blockEnd && item.end >= pos)) {
+				freeBlocks.push({
+					cidr: formatCidr(pos, effPrefix),
+					prefix: effPrefix,
+					usableHosts: usableHostCount(effPrefix, network.provider),
+				});
+			}
+		}
+	}
+
+	return { spaces, freeBlocks, targetPrefix: clampedPrefix };
+}
+
+export type InlineSubnetConversion = {
+	blockId: string;
+	name: string;
+	addressPrefixes: string[];
+	securityGroup?: string;
+};
+
+/**
+ * Extracts inline `subnet {}` blocks from an `azurerm_virtual_network` so they can be
+ * converted into separate `azurerm_subnet` resources in one action.
+ */
+export function inlineSubnetsToConvert(network: Resource): InlineSubnetConversion[] {
+	if (resourceDefinition(network).type !== 'azurerm_virtual_network') { return []; }
+	const out: InlineSubnetConversion[] = [];
+	const inlineBlocks = network.blocks.filter(block => block.type === 'subnet');
+	for (let i = 0; i < inlineBlocks.length; i++) {
+		const block = inlineBlocks[i];
+		const rawName = (block.values.name ?? block.values['Subnet name'] ?? '').trim();
+		const name = rawName || ('subnet-' + (i + 1));
+		const rawPrefixes = block.values.address_prefixes ?? block.values['Address prefixes'] ?? block.values.address_prefix ?? '';
+		let parsed: unknown = rawPrefixes;
+		try { parsed = JSON.parse(rawPrefixes); } catch { /* Single CIDR text. */ }
+		const addressPrefixes = (Array.isArray(parsed) ? parsed : [parsed])
+			.filter((item): item is string => typeof item === 'string')
+			.map(item => item.trim())
+			.filter(Boolean);
+		const securityGroup = (block.values.security_group ?? '').trim();
+		out.push({
+			blockId: block.id,
+			name,
+			addressPrefixes,
+			...(securityGroup ? { securityGroup } : {}),
+		});
+	}
+	return out;
 }
 
 /** Default settings to seed a newly created subnet resource with its next free CIDR range. */
