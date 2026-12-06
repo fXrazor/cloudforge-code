@@ -40,7 +40,8 @@ export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap):
 	const live = liveSchemas?.[typeName];
 	const base = live ? liveSchemaAttributes(live, curated) : curated;
 	const fields = new Map(base.map(field => [field.name, field]));
-	for (const field of live || getDef(typeName)?.schemaVersion ? [] : resource.catalogue?.fields ?? []) {
+	// Provider catalogue fields fill the gaps; a required one is kept even beside a curated definition (Form Build Terraform).
+	for (const field of live ? [] : getDef(typeName)?.schemaVersion ? (resource.catalogue?.fields ?? []).filter(item => item.required) : resource.catalogue?.fields ?? []) {
 		if (!fields.has(field.name)) { fields.set(field.name, { ...field, description: field.description ?? '' }); }
 	}
 	return [...fields.values()];

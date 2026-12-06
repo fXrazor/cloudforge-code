@@ -1,0 +1,86 @@
+/*---------------------------------------------------------------------------------------------
+ *  Form Build Terraform: build the Terraform each catalogue resource form writes and check it.
+ *  Local half (this file, no network): blank values never written, required arguments flagged
+ *  while empty and written once filled. Provider half: scripts/form-build-terraform.mjs writes the
+ *  filled configurations so `tofu validate` can check them against the real provider.
+ *--------------------------------------------------------------------------------------------*/
+import type { Architecture, CatalogueEntry, CatalogueField, Provider, Resource } from './model.ts';
+import { providerRegions } from './fixture.ts';
+import { architectureDiagnostics } from './diagnostics.ts';
+import { terraformCode } from './terraformProjection.ts';
+import { getDef } from './cloudlab-core/catalog/index.ts';
+
+export type FormBuildFinding = { type: string; kind: 'blank-written' | 'required-not-flagged' | 'required-not-written' | 'curated-not-required' | 'filled-has-errors' | 'needs-required-block'; field?: string; detail: string };
+
+/** The resource a palette click creates (App.addCatalogueResource), optionally with every required field filled. */
+export function formResource(entry: CatalogueEntry, provider: Provider, fill = false): Resource {
+	const id = 'fbt-' + entry.type;
+	const curated = getDef(entry.type)?.attributes ?? [];
+	const skip = ['name', 'location', 'region'];
+	const required = entry.fields.filter(field => field.required && !skip.includes(field.name));
+	const settings: Record<string, string> = Object.fromEntries(required.map(field => [field.name, fill ? placeholder(field) : field.default === undefined ? '' : String(field.default)]));
+	if (fill) {
+		// What the user must also fill: fields the curated form marks required, and one-of groups the provider enforces in code.
+		const extra = [...curated.filter(attribute => attribute.required && attribute.type !== 'block' && !skip.includes(attribute.name)).map(attribute => attribute.name), ...requiredInPractice[entry.type] ?? []];
+		for (const name of extra) {
+			const attribute = curated.find(item => item.name === name);
+			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, description: '' } as unknown as CatalogueField : undefined);
+			if (field && !settings[name]) { settings[name] = placeholder(field); }
+		}
+		// Identity policies (attached to a user, role or group) carry no Principal.
+		if (/^aws_(iam_(group_|role_|user_)?policy|iot_policy|ssoadmin_permission_set_inline_policy)$/.test(entry.type)) { const key = settings.policy !== undefined ? 'policy' : 'inline_policy'; if (settings[key] !== undefined) settings[key] = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 'example:Read', Resource: '*' }] }); }
+		// A listed value must come from the curated list when there is one.
+		for (const name of Object.keys(settings)) { const options = curated.find(item => item.name === name)?.options; if (options?.length && !options.includes(settings[name])) { settings[name] = options[0]; } }
+	}
+	return { id, kind: 'generic', catalogue: entry, provider, name: entry.type.replace(/^(azurerm|aws|google)_/, '') + '_fbt', region: providerRegions[provider][0], settings, blocks: [], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } } as Resource;
+}
+
+/** One-of groups the provider enforces in code (not visible in its schema): the usual member of each. */
+export const requiredInPractice: Record<string, readonly string[]> = {
+	azurerm_virtual_network: ['address_space'],
+	azurerm_subnet: ['address_prefixes'],
+};
+
+/** A syntactically valid stand-in for a required value; provider validation decides if it is acceptable. */
+export function placeholder(field: CatalogueField): string {
+	if (field.default !== undefined) { return typeof field.default === 'object' ? JSON.stringify(field.default) : String(field.default); }
+	if (field.options?.length) { return field.options[0]; }
+	if (field.type === 'number') { return '1'; }
+	if (field.type === 'bool') { return 'false'; }
+	if (/^policy_data$/.test(field.name)) { return '{"bindings":[]}'; }
+	if ((field.type as string) === 'json' || /policy|document|_json$/.test(field.name)) { return JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::111122223333:root' }, Action: 'example:Read', Resource: '*' }] }); }
+	if (/password|secret/.test(field.name)) { return 'Fbt-Placeholder-1!'; }
+	const text = /^(tenant|subscription|client|object|principal|application)_id$/.test(field.name) ? '00000000-0000-0000-0000-000000000000' : /_ids?$/.test(field.name) ? '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fbt/providers/Example/items/fbt' : /prefix|cidr|address_space/.test(field.name) ? '10.0.1.0/24' : 'fbt-' + field.name.replaceAll('_', '-');
+	return (field.type as string) === 'list' || /_ids$|prefixes$|address_space$/.test(field.name) ? JSON.stringify([text]) : text;
+}
+
+const architectureOf = (resource: Resource): Architecture => ({ id: 'fbt', name: 'fbt', resources: [resource], connections: [], variables: [] } as unknown as Architecture);
+
+export function auditEntry(entry: CatalogueEntry, provider: Provider): FormBuildFinding[] {
+	const out: FormBuildFinding[] = [];
+	const blank = formResource(entry, provider);
+	const blankCode = terraformCode(architectureOf(blank), blank.id);
+	if (/=\s*""|\[\s*""\s*\]/.test(blankCode)) { out.push({ type: entry.type, kind: 'blank-written', detail: 'Blank form values are written as "" in the Terraform.' }); }
+	const flagged = new Set(architectureDiagnostics(architectureOf(blank)).filter(item => item.resourceId === blank.id).map(item => item.path ?? item.message.split(':')[0]));
+	for (const field of entry.fields.filter(item => item.required && !['name', 'location', 'region'].includes(item.name))) {
+		if (!blank.settings[field.name] && !flagged.has(field.name)) { out.push({ type: entry.type, kind: 'required-not-flagged', field: field.name, detail: field.name + ' is required but an empty form shows no issue.' }); }
+	}
+	// The hand-curated form must not mark a provider-required argument optional.
+	for (const attribute of getDef(entry.type)?.attributes ?? []) {
+		if (!attribute.required && entry.fields.some(field => field.name === attribute.name && field.required) && !['name', 'location', 'region'].includes(attribute.name)) { out.push({ type: entry.type, kind: 'curated-not-required', field: attribute.name, detail: attribute.name + ' is required by the provider but optional in the curated form.' }); }
+	}
+	const filled = formResource(entry, provider, true);
+	const filledCode = terraformCode(architectureOf(filled), filled.id);
+	for (const item of architectureDiagnostics(architectureOf(filled)).filter(item => item.resourceId === filled.id && item.severity === 'error')) {
+		out.push({ type: entry.type, kind: /Required block count/.test(item.message) ? 'needs-required-block' : 'filled-has-errors', field: item.path, detail: item.message });
+	}
+	for (const field of entry.fields.filter(item => item.required && !['location', 'region'].includes(item.name))) {
+		if (!new RegExp('^\\s*' + field.name + '\\s*=', 'm').test(filledCode)) { out.push({ type: entry.type, kind: 'required-not-written', field: field.name, detail: field.name + ' is required but the filled form does not write it.' }); }
+	}
+	return out;
+}
+
+/** Filled configurations for the provider half: one resource per type, for `tofu validate`. */
+export function filledTerraform(entries: readonly CatalogueEntry[], provider: Provider): string {
+	return entries.map(entry => { const resource = formResource(entry, provider, true); return terraformCode(architectureOf(resource), resource.id); }).join('\n');
+}

@@ -138,7 +138,10 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 				if (mapped === regionField && resource.fieldBindings?.[bindingKey({ kind: 'region' })]) { continue; }
 				const path = mapped.split('.');
 				const attr = attribute(def?.attributes, path) ?? resource.catalogue?.fields.find(field => field.name === key);
-				set(node.config, path, resolve({ kind: 'setting', name: key }, isSensitiveProperty(key, attr?.sensitive) ? { $expr: 'var.' + node.name + '_' + path.join('_') } : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type }));
+				const resolved = resolve({ kind: 'setting', name: key }, isSensitiveProperty(key, attr?.sensitive) ? { $expr: 'var.' + node.name + '_' + path.join('_') } : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type });
+				// A blank field is unset, not "": Terraform rejects empty names, IDs and SKUs (Form Build Terraform).
+				if (resolved === '') { continue; }
+				set(node.config, path, resolved);
 				list.push({ path, target: 'setting', key, original: text });
 			}
 			const blocks = (items: ResourceBlock[], config: Record<string, Value>, prefix: string[]) => {
@@ -146,7 +149,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 					const entries = items.filter(block => block.type === type); const repeat = attribute(def?.attributes, [...prefix, type])?.repeat ?? entries.length > 1;
 					const values = entries.map((block, index) => {
 						const path = [...prefix, type, ...(repeat ? [String(index)] : [])]; const value: Record<string, Value> = {};
-						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const attr = attribute(def?.attributes, [...path, field]); value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, isSensitiveProperty(key, attr?.sensitive) ? { $expr: 'var.' + node.name + '_' + [...path, field].join('_') } : valueFor(text, attr), attr); list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
+						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const attr = attribute(def?.attributes, [...path, field]); value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, isSensitiveProperty(key, attr?.sensitive) ? { $expr: 'var.' + node.name + '_' + [...path, field].join('_') } : valueFor(text, attr), attr); if (value[field] === '') { delete value[field]; continue; } list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
 						blocks(block.blocks, value, path); return value;
 					}); config[type] = repeat ? values : values[0];
 				}
