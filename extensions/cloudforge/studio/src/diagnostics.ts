@@ -48,7 +48,8 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			// A value configured in Terraform (an expression such as azurerm_resource_group.rg.name) is set, not missing.
 			if(extraFieldValue(resource,target)!==undefined){continue;}
 			if(inheritedReference(architecture,resource,[field.name])||resource.fieldBindings?.[bindingKey(target)]||hasRefBinding(resource.resourceRefs?.[bindingKey(target)])){continue;}
-			let value=target.kind==='region'?resource.region:resource.settings[setting??field.name]??'';
+			// A location the provider fixes (one allowed value, e.g. global) is written as that value, whatever the region.
+			let value=target.kind==='region'?(field.options?.length===1?field.options[0]:resource.region):resource.settings[setting??field.name]??'';
 			if(!resource.catalogue&&field.type==='list'&&value&&!value.startsWith('[')){value=JSON.stringify([value]);}
 			if(field.type==='bool'&&['Enabled','Disabled'].includes(value)){value=value==='Enabled'?'true':'false';}
 			const issue=fieldIssue(value,field); if(issue){add(resource.id,'error',field.name+': '+issue,field.name);}

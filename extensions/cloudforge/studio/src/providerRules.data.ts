@@ -243,7 +243,7 @@ export const providerRuleData: readonly ProviderRuleSet[] = [
 		aws_vpclattice_listener_rule: [{ members: ['match.http_match.header_matches', 'match.http_match.method', 'match.http_match.path_match'], exactly: false }, { members: ['action.fixed_response', 'action.forward'], exactly: true }],
 		aws_vpclattice_resource_configuration: [{ members: ['protocol', 'resource_configuration_definition.arn_resource', 'resource_configuration_group_id'], exactly: false }],
 	}, values: {
-		aws_dynamodb_global_secondary_index: {"key_schema.key_type":{"options":["HASH","RANGE"]}},
+		aws_dynamodb_global_secondary_index: {"key_schema.key_type":{"options":["HASH","RANGE"]},"key_schema.attribute_type":{"options":["S","N","B"]}},
 		aws_batch_job_queue: {"state":{"options":["ENABLED","DISABLED"]}},
 		aws_bedrock_custom_model: {"base_model_identifier":{"format":"arn"}},
 		aws_ce_anomaly_subscription: {"monitor_arn_list":{"format":"arn"}},
@@ -401,6 +401,7 @@ export const providerRuleData: readonly ProviderRuleSet[] = [
 		google_vertex_ai_rag_file: [{ members: ['gcs_source', 'google_drive_source'], exactly: true }],
 		google_vpc_access_connector: [{ members: ['network', 'subnet.name'], exactly: true }],
 	}, values: {
+		google_network_services_mesh: {"location":{"options":["global"]}},
 		google_storage_notification: {"payload_format":{"options":["JSON_API_V1","NONE"]}},
 	} },
 ];

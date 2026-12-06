@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { argumentPathAt, formatIssue, mergeOneOf, oneOfIssues, parseOneOfDiagnostic, parseValueDiagnostic, unmetOneOf, type OneOfRule } from './providerRules.ts';
+import { argumentPathAt, formatIssue, mergeOneOf, mergeValue, oneOfIssues, parseOneOfDiagnostic, parseValueDiagnostic, unmetOneOf, type OneOfRule } from './providerRules.ts';
 import type { Resource } from './model.ts';
 
 test('pick-one rules are read from OpenTofu validate diagnostics (SDK and plugin framework wording)', () => {
@@ -80,4 +80,13 @@ test('AWS framework wording: one (and only one), schema-hidden required blocks, 
 test('learnt lists: item values checked per item, blanks dropped, sibling paths expanded', () => {
 	assert.deepEqual(parseValueDiagnostic('Invalid value', 'expected time_zone_id to be one of ["" "UTC" "GMT Standard Time"], got fbt'), { options: ['UTC', 'GMT Standard Time'] });
 	assert.deepEqual(parseOneOfDiagnostic('Invalid Attribute Combination', 'No attribute specified when one (and only one) of [missing_data_action[0].skip.<.mark_as_anomaly] is required')?.members, ['missing_data_action.mark_as_anomaly', 'missing_data_action.skip']);
+});
+
+test('a learnt rule is kept: a second validator wording never swaps it back and forth', () => {
+	const into: Record<string, Record<string, import('./providerRules.ts').ValueRule>> = {};
+	assert.equal(mergeValue(into, 't', 'id', { format: 'arm-id', example: '/subscriptions/a/resourceGroups/r/providers/X.Y/z/1' }), true);
+	assert.equal(mergeValue(into, 't', 'id', { format: 'arm-id', example: '/subscriptions/a/resourceGroups/r/providers/X.Y/other/2' }), false);
+	assert.equal(mergeValue(into, 't', 'id', { options: ['a'] }), true);
+	assert.equal(mergeValue(into, 't', 'id', { options: ['b'] }), false);
+	assert.deepEqual(into.t.id, { format: 'arm-id', example: '/subscriptions/a/resourceGroups/r/providers/X.Y/z/1', options: ['a'] });
 });

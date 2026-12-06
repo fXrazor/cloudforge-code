@@ -63,7 +63,7 @@ for (let round = 1; round <= (learn ? 10 : 1); round++) {
 	const syntax = result.diagnostics.filter(item => /Invalid character|Argument or block definition required|Invalid argument name|Invalid block definition|Missing newline|Invalid expression|Unclosed/.test(item.summary));
 	// A provider crash ("Plugin did not respond") leaves every later resource unchecked: never count that as a pass either.
 	const crashed = result.diagnostics.filter(item => /Plugin did not respond/.test(item.summary));
-	if (crashed.length) { console.error('The provider crashed during validate (' + crashed.length + ' resources unchecked). First affected: ' + typeAt(crashed[0].range?.start.line) + '. Re-run with TF_LOG=ERROR to find the panic, then seed that value in src/providerRules.data.ts.'); process.exit(1); }
+	if (crashed.length) { console.error('The provider crashed during validate: ' + crashed.length + ' resources were left unchecked, starting at ' + typeAt(crashed[0].range?.start.line) + ' (not necessarily the cause). Re-run with TF_LOG=ERROR to find the panic and the resource that caused it, then seed that value in src/providerRules.data.ts.'); process.exit(1); }
 	if (syntax.length) { console.error('main.tf has HCL syntax errors, so validate checked nothing:'); for (const item of syntax.slice(0, 10)) { console.error('  ' + typeAt(item.range?.start.line) + ': ' + item.summary + ' ' + (item.detail ?? '')); } process.exit(1); }
 	if (!learn || !rules) { break; }
 	let added = 0;

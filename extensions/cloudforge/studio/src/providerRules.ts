@@ -157,9 +157,11 @@ export function argumentPathAt(code: readonly string[], line: number): string | 
 
 export function mergeValue(into: Record<string, Record<string, ValueRule>>, type: string, path: string, rule: ValueRule): boolean {
 	const rules = into[type] ??= {};
-	const existing = rules[path];
-	if (existing && JSON.stringify(existing) === JSON.stringify({ ...existing, ...rule })) { return false; }
-	rules[path] = { ...existing, ...rule };
+	// Keep what was learnt first: only add missing parts, so two validators that disagree can't swap the rule every round.
+	const existing = rules[path] ?? {};
+	const added = Object.fromEntries(Object.entries(rule).filter(([key]) => !(key in existing)));
+	if (!Object.keys(added).length) { return false; }
+	rules[path] = { ...existing, ...added };
 	return true;
 }
 
