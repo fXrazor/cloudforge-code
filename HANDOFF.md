@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Template Wizard Input Height Fix & Unsaved-Progress Close Guard — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/template-wizard-height-and-close-guard`, based on `origin/main` (`645188a7042`). Desktop Extension template library UI only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/resources/templates/library.css`, `library.js`, `extensions/cloudforge/test/templateLibraryUi.test.ts`):**
+  - **Uniform 32px wizard input heights (`library.css`):** Added `.m-body > * { flex-shrink: 0; }` and `width: 100%; height: 32px; min-height: 32px; flex-shrink: 0;` on `.field .input, .field select.input` (and `width: 100%; flex-shrink: 0;` on `textarea.input`) so Chromium's vertical flex overflow inside `.m-body` can no longer crush individual parameter inputs to uneven heights.
+  - **Unsaved-progress close guard (`library.js`, `library.css`):** Added `modalHasProgress()`, `requestCloseModal()`, and an inline `.m-confirm-close` confirmation bar (`role="alert"`, **Keep editing** / **Discard & close**) whenever a user accidentally clicks the backdrop (`data-scrim`), clicks Close/Cancel (`data-close-modal`), or presses `Escape` while the Create or Add Template wizard has progress (past Step 1 or any entered value). Clean modals with no progress still close immediately.
+  - **Regression test (`test/templateLibraryUi.test.ts`):** Verifies the CSS flex-shrink/height rules and the JS close-guard wiring.
+- **Checks run here (fresh after final edits):**
+  - `node --check extensions/cloudforge/resources/templates/library.js`: clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - Extension unit tests (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): all passed, 0 failed (including **2/2** in `test/templateLibraryUi.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Ready for next Studio feature or `CF-SDK-001` Gates B–E specification.
+
 ## Multi-AZ Subnet Helper, Azure Delegation Presets, AWS SG Inline Conversion & SQL/RDS/EKS/Firewall Rules — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/studio-multicloud-rules-and-helpers`, based on `origin/main` (`8c5db0e6439`). Desktop Studio only; zero Rust backend or canonical protocol changes.
