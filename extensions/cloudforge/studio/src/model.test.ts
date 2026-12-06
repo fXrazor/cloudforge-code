@@ -1068,3 +1068,20 @@ test('duplicate redirects explicit Terraform dependencies only when their target
 	assert.deepEqual(copied.resources.find(resource => resource.id === 'vm-copy')?.meta?.dependsOn, ['nic-copy', 'network']);
 	assert.deepEqual(vm.meta.dependsOn, ['nic', 'network']);
 });
+
+test('duplicating preserves the form association of additional Terraform inside nested blocks', () => {
+	const architecture = sampleArchitecture();
+	const vm = architecture.resources.find(resource => resource.id === 'vm')!;
+	vm.blocks = [{ id: 'outer', type: 'outer', values: {}, blocks: [{ id: 'inner', type: 'inner', values: {}, blocks: [] }] }];
+	vm.terraformExtras = { attrs: {}, blocks: [{ type: 'outer', labels: [], resourceBlockId: 'outer', body: { attrs: {}, blocks: [
+		{ type: 'inner', labels: [], resourceBlockId: 'inner', body: { attrs: { setting: 'preserved' }, blocks: [] } },
+	] } }] };
+	const fragment = selectionFragment(architecture, ['vm']);
+	const result = applyCanvasCommand(architecture, { kind: 'duplicate', fragment, idMap: { vm: 'copy' }, offset: 20 });
+	const copy = result.resources.find(resource => resource.id === 'copy')!;
+	const outer = copy.terraformExtras!.blocks[0];
+	assert.equal(outer.resourceBlockId, copy.blocks[0].id);
+	assert.equal(outer.body.blocks[0].resourceBlockId, copy.blocks[0].blocks[0].id);
+	assert.deepEqual(outer.body.blocks[0].body.attrs, { setting: 'preserved' });
+	assert.equal(vm.terraformExtras.blocks[0].resourceBlockId, 'outer');
+});
