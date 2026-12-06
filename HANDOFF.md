@@ -39,6 +39,9 @@ Paired with backend branch `claude/project-thread-3g35jq` (`prepareDeployment`, 
 - **Checks (cloud container):** extension `tsc --noEmit` clean; `node --test test/deployment.test.ts` 3/3; core files type-check with no errors in changed files (unrelated missing-dependency errors only, no `npm install` here). Not run: Electron-main mocha suite (new broker test added), live Windows deploy.
 - **Entry points (second commit):** Studio Issues panel **Deploy…** button (host action `deployArchitecture`), and Deploy/Destroy in the Resources view `…` menu. Studio `tsc` clean, Studio tests 404/404.
 - **Next:** Windows test pass, then Dale's first deploy into a test Azure subscription.
+## Studio: template subnet keeps its container when added to an existing VNet — Claude, 5 December 2026
+
+Bug: a template-created subnet ended up outside its VNet after the template was applied. Root cause: `applyTemplateLayout` resolved a resource's `visualParent` address only against `target` (the resources the template *placed*), so a template that nests a new subnet into an **already-present** VNet (the VNet not in the placement set) never set the subnet's `visualParentId` — it fell to the top level. Fix: `idOfAddress` now falls back to `byAddress` (the current canvas resources, keyed by address), so a parent that already exists on the canvas resolves. Added three guard tests (template subnet survives live refresh, close/reopen with renumbered ids, and nests into a pre-existing VNet). First reproduction attempt (a from-scratch derivation pass) was wrong and reverted — it overrode the deliberate "top level" default and broke container-deletion semantics.
 
 ## Dev tooling: backend service hot-swap script (rolling updates) — Claude, 5 December 2026
 
