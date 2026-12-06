@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { filledTerraform } from '../src/formBuildTerraform.ts';
+import { ensureTypes, setCatalogReader } from '../src/cloudlab-core/catalog/index.ts';
 import type { CatalogueEntry, Provider } from '../src/model.ts';
 
 const args = process.argv.slice(2);
@@ -30,6 +31,9 @@ const entries = catalogue.entries.filter(entry => !only || only.includes(entry.t
 const root = path.resolve(import.meta.dirname, '../output/form-build-terraform', provider);
 fs.mkdirSync(root, { recursive: true });
 const header = `terraform {\n  required_providers {\n    ${spec.local} = {\n      source  = "${spec.source}"\n      version = "${catalogue.version}"\n    }\n  }\n}\n\n${spec.block}\n`;
+// Load the full provider-schema forms the app loads on demand (lists, nested blocks), so the check measures what users see.
+setCatalogReader(async file => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../assets/provider-forms', file), 'utf8')));
+await ensureTypes(entries.map(entry => entry.type));
 fs.writeFileSync(path.join(root, 'main.tf'), header + filledTerraform(entries, provider));
 const env = { ...process.env, TF_IN_AUTOMATION: '1', TF_INPUT: '0', CHECKPOINT_DISABLE: '1' };
 const run = (command: string[]) => spawnSync(engine, command, { cwd: root, env, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
