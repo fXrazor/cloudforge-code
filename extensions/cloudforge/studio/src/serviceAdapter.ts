@@ -181,7 +181,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 					...(attr.options ? { options: [...attr.options] } : {}),
 					...(attr.sensitive ? { sensitive: true } : {}),
 				})),
-		}
+			}
 		: undefined;
 
 	const defaultSettings = isModule
@@ -219,6 +219,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.visualParentId !== undefined ? { visualParentId: preserved.visualParentId } : {}),
 		...(preserved?.canvasLocked ? { canvasLocked: true } : {}),
 		positions,
+		hasSource: node.hasSource,
 	};
 }
 
