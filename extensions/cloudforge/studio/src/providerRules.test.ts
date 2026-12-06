@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeOneOf, oneOfIssues, parseOneOfDiagnostic, type OneOfRule } from './providerRules.ts';
+import { mergeOneOf, oneOfIssues, parseOneOfDiagnostic, unmetOneOf, type OneOfRule } from './providerRules.ts';
 import type { Resource } from './model.ts';
 
 test('pick-one rules are read from OpenTofu validate diagnostics (SDK and plugin framework wording)', () => {
@@ -27,4 +27,15 @@ test('the form flags an unmet pick-one group and a group with more than one set'
 	assert.deepEqual(oneOfIssues(resource({}, [{ id: 'b', type: 'draft', values: {}, blocks: [] }]), 'azurerm_automation_runbook'), []);
 	assert.deepEqual(oneOfIssues(resource({ data: 'x', key_vault_secret_id: 'y' }), 'azurerm_api_management_certificate'), ['data: Set only one of data or key_vault_secret_id']);
 	assert.deepEqual(oneOfIssues(resource({}), 'azurerm_virtual_network', true), []);
+});
+
+test('list members with indexes are parsed whole, and a rule inside a block applies to each block', () => {
+	assert.deepEqual(parseOneOfDiagnostic('Invalid Attribute Combination', 'At least one attribute out of [table_data[0].column_names,table_data[0].column_wildcard] must be specified')?.members, ['table_data.column_names', 'table_data.column_wildcard']);
+	assert.equal(parseOneOfDiagnostic('Invalid Attribute Combination', 'Exactly one of these attributes must be configured: [table_data[0]'), undefined);
+	const resource = { id: 'r', kind: 'generic', provider: 'gcp', name: 'r', region: '', settings: {}, blocks: [{ id: 'a', type: 'boot_disk', values: {}, blocks: [] }, { id: 'b', type: 'boot_disk', values: { source: 'x' }, blocks: [] }], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } } as unknown as Resource;
+	const rule = { members: ['boot_disk.initialize_params', 'boot_disk.source'], exactly: false };
+	const unmet = unmetOneOf(resource, rule);
+	assert.equal(unmet.length, 1);
+	assert.deepEqual(unmet[0].members, ['initialize_params', 'source']);
+	assert.equal(unmet[0].values, resource.blocks[0].values);
 });

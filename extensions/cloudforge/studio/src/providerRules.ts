@@ -24,15 +24,16 @@ export function oneOfRules(type: string): readonly OneOfRule[] {
 /** A pick-one rule from a validate diagnostic, or undefined when the diagnostic is something else. */
 export function parseOneOfDiagnostic(summary: string, detail: string): OneOfRule | undefined {
 	const sdk = /one of `([^`]+)` must be specified/.exec(detail);
-	if (sdk) { return { members: normalise(sdk[1].split(',')), exactly: /Invalid combination of arguments/.test(summary) }; }
-	const exactly = /Exactly one of these attributes must be configured:\s*\[([^\]]+)\]/.exec(detail);
-	if (exactly) { return { members: normalise(exactly[1].split(',')), exactly: true }; }
-	const atLeast = /At least one attribute out of \[([^\]]+)\] must be specified/.exec(detail);
-	if (atLeast) { return { members: normalise(atLeast[1].split(',')), exactly: false }; }
+	if (sdk) { const members = normalise(sdk[1].split(',')); return members.length > 1 ? { members, exactly: /Invalid combination of arguments/.test(summary) } : undefined; }
+	const exactly = /Exactly one of these attributes must be configured:\s*\[(.+)\]/.exec(detail);
+	if (exactly) { const members = normalise(splitList(exactly[1])); return members.length > 1 ? { members, exactly: true } : undefined; }
+	const atLeast = /At least one attribute out of \[(.+)\] must be specified/.exec(detail);
+	if (atLeast) { const members = normalise(splitList(atLeast[1])); return members.length > 1 ? { members, exactly: false } : undefined; }
 	return undefined;
 }
 
-const normalise = (members: string[]) => [...new Set(members.map(member => member.trim().replace(/^Root\(|\)$/g, '').replace(/\[\d+\]|\.\d+(?=\.|$)/g, '').replace(/^\./, '')).filter(Boolean))].sort();
+const splitList = (text: string): string[] => { const out: string[] = []; let depth = 0, current = ''; for (const char of text) { if (char === '[') { depth++; } if (char === ']') { depth--; } if (char === ',' && depth === 0) { out.push(current); current = ''; } else { current += char; } } out.push(current); return out; };
+const normalise = (members: string[]) => [...new Set(members.map(member => member.trim().replace(/^Root\(|\)$/g, '').replace(/\[\d+\]|\.\d+(?=\.|$)/g, '').replace(/^\./, '')).filter(member => /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(member)))].sort();
 
 /** Merge rules, keeping existing ones; returns the number added. */
 export function mergeOneOf(into: Record<string, OneOfRule[]>, type: string, rule: OneOfRule): boolean {
@@ -66,6 +67,11 @@ function present(resource: Resource, scope: { values: Record<string, string>; bl
 		if (resource.terraformExtras?.blocks?.some(block => block.type === head)) { return true; }
 	}
 	return false;
+}
+
+/** Places where a pick-one rule has no member set: the values and blocks to fill there, and the members relative to it. */
+export function unmetOneOf(resource: Resource, rule: OneOfRule): { prefix: string[]; values: Record<string, string>; blocks: ResourceBlock[]; members: string[] }[] {
+	return scopes(resource, rule).flatMap(scope => { const relative = rule.members.map(member => member.split('.').slice(scope.prefix.length)); return relative.some(path => present(resource, scope, path)) ? [] : [{ prefix: scope.prefix, values: scope.values, blocks: scope.blocks, members: relative.map(path => path.join('.')) }]; });
 }
 
 /** Form issues for unmet pick-one rules, worded for the form: "address_space: Set one of address_space or ip_address_pool". */

@@ -9,7 +9,7 @@ import { providerRegions } from './fixture.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { terraformCode } from './terraformProjection.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
-import { oneOfRules } from './providerRules.ts';
+import { oneOfRules, unmetOneOf } from './providerRules.ts';
 import { additionalBlocks, requiredBlockInstances, type BlockDefinition } from './formDefinition.ts';
 
 export type FormBuildFinding = { type: string; kind: 'blank-written' | 'required-not-flagged' | 'required-not-written' | 'curated-not-required' | 'filled-has-errors' | 'needs-required-block'; field?: string; detail: string };
@@ -41,15 +41,20 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 	resource.blocks = requiredBlockInstances(definitions, () => id + '-block-' + next++);
 	if (fill) {
 		fillBlocks(resource.blocks, definitions);
-		// A user picks one member of each pick-one group: the first, as the form lists it.
-		for (const rule of oneOfRules(entry.type)) {
-			if (rule.members.some(member => member.includes('.'))) { continue; }
-			if (rule.members.some(member => (resource.settings[member] ?? '') !== '' || resource.blocks.some(block => block.type === member))) { continue; }
-			const choice = rule.members.find(member => getDef(entry.type)?.attributes.some(attribute => attribute.name === member && !attribute.readOnly)) ?? rule.members[0];
-			const attribute = getDef(entry.type)?.attributes.find(item => item.name === choice);
-			const block = definitions.find(item => item.type === choice);
-			if (block) { const added = requiredBlockInstances([{ ...block, min: 1 }], () => id + '-block-' + next++); fillBlocks(added, definitions); resource.blocks.push(...added); }
-			else { resource.settings[choice] = placeholder({ name: choice, type: attribute?.type ?? 'string', element: attribute ? elementKind(attribute) : undefined, description: '' } as unknown as CatalogueField); }
+		// A user picks one member of each pick-one group (at the root or inside a block): the first simple one, as the form lists it.
+		for (let pass = 0; pass < 3; pass++) for (const rule of oneOfRules(entry.type)) {
+			for (const scope of unmetOneOf(resource, rule)) {
+				let level: readonly BlockDefinition[] = definitions;
+				let attributes: readonly AttrDef[] = getDef(entry.type)?.attributes ?? [];
+				for (const type of scope.prefix) { const definition = level.find(item => item.type === type); level = definition?.children ?? []; attributes = definition?.attributes ?? []; }
+				const simple = scope.members.filter(member => !member.includes('.'));
+				const choice = simple.find(member => attributes.some(attribute => attribute.name === member && !attribute.readOnly && attribute.type !== 'block')) ?? simple.find(member => level.some(item => item.type === member));
+				if (!choice) { continue; }
+				const block = level.find(item => item.type === choice);
+				if (block) { const added = requiredBlockInstances([{ ...block, min: 1 }], () => id + '-block-' + next++); fillBlocks(added, level); scope.blocks.push(...added); continue; }
+				const attribute = attributes.find(item => item.name === choice);
+				scope.values[choice] = attribute?.options?.length ? attribute.options[0] : placeholder({ name: choice, type: attribute?.type ?? 'string', element: attribute ? elementKind(attribute) : undefined, description: '' } as unknown as CatalogueField);
+			}
 		}
 	}
 	return resource;

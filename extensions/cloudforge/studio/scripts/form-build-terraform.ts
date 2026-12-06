@@ -59,6 +59,9 @@ for (let round = 1; round <= (learn ? 6 : 1); round++) {
 	fs.writeFileSync(path.join(root, 'validate.json'), validate.stdout);
 	result = JSON.parse(validate.stdout);
 	code = fs.readFileSync(path.join(root, 'main.tf'), 'utf8').split('\n');
+	// A syntax error stops validate before it checks anything: never count that as a pass.
+	const syntax = result.diagnostics.filter(item => /Invalid character|Argument or block definition required|Invalid argument name|Invalid block definition|Missing newline|Invalid expression|Unclosed/.test(item.summary));
+	if (syntax.length) { console.error('main.tf has HCL syntax errors, so validate checked nothing:'); for (const item of syntax.slice(0, 10)) { console.error('  ' + typeAt(item.range?.start.line) + ': ' + item.summary + ' ' + (item.detail ?? '')); } process.exit(1); }
 	if (!learn || !rules) { break; }
 	let added = 0;
 	for (const item of result.diagnostics) { const rule = parseOneOfDiagnostic(item.summary, item.detail ?? ''); const type = typeAt(item.range?.start.line); if (rule && type.startsWith(spec.local + '_') && mergeOneOf(rules.oneOf as Record<string, OneOfRule[]>, type, rule)) { added++; } }
