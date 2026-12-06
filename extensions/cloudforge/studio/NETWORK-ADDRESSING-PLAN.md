@@ -23,20 +23,18 @@ only kept for imported code; never mix the two on one network (the provider over
 - Address space / prefixes always in Essential Parameters.
 - No false "Required value" for fields set by a Terraform expression.
 
-## Slices 2–4 (done)
+## Slices 1–4 & 6 (done)
 
-- **Reserved and special subnets + usable host count:** enforces exact names (`GatewaySubnet` /27, `AzureFirewallSubnet` /26, `AzureFirewallManagementSubnet` /26, `AzureBastionSubnet` /26, `RouteServerSubnet` /27), warns on near-miss spellings, checks provider minimum subnet sizes (Azure `/29`, AWS `/28`, GCP `/29`), and shows usable host counts (Azure/AWS reserve 5, GCP reserves 4) in subnet hints and the network Subnets card.
-- **Cross-network overlap:** `peeredNetworkPairs` detects directly connected or peered networks (`azurerm_virtual_network_peering`, `aws_vpc_peering_connection`, `google_compute_network_peering`) and flags overlapping address spaces as an error.
-- **Variables and expressions:** `evaluateCidrExpression` resolves `var.<name>` (non-sensitive defaults only) and `cidrsubnet(prefix, newbits, netnum)` so expression-built ranges participate in overlap, containment, and reserved-subnet checks.
-- **AWS/GCP seed parity (partial Slice 5):** `subnetSeedSettings` seeds `cidr_block` (`aws_subnet`) and `ip_cidr_range` (`google_compute_subnetwork`) alongside `address_prefixes` (`azurerm_subnet`).
+- **Slice 1 (Address planner on the network form):** `networkAddressPlan` partitions each VNet/VPC IPv4 space into contiguous used/free segments with utilization percentage and aligned free-block candidates; rendered in the Network **Subnets** card (`ResourceFields.tsx`) with a proportional bar (click used block to reveal subnet), `/24 /26 /27 /28` size picker, and clickable free-block chips that create a subnet pre-filled with that exact CIDR.
+- **Slice 2 (Reserved and special subnets + usable host count):** enforces exact names (`GatewaySubnet` /27, `AzureFirewallSubnet` /26, `AzureFirewallManagementSubnet` /26, `AzureBastionSubnet` /26, `RouteServerSubnet` /27), warns on near-miss spellings, checks provider minimum subnet sizes (Azure `/29`, AWS `/28`, GCP `/29`), and shows usable host counts (Azure/AWS reserve 5, GCP reserves 4) in subnet hints and the network Subnets card.
+- **Slice 3 (Cross-network overlap):** `peeredNetworkPairs` detects directly connected or peered networks (`azurerm_virtual_network_peering`, `aws_vpc_peering_connection`, `google_compute_network_peering`) and flags overlapping address spaces as an error.
+- **Slice 4 (Variables and expressions):** `evaluateCidrExpression` resolves `var.<name>` (non-sensitive defaults only) and `cidrsubnet(prefix, newbits, netnum)` so expression-built ranges participate in overlap, containment, and reserved-subnet checks.
+- **Slice 5 (partial AWS/GCP parity):** `subnetSeedSettings` seeds `cidr_block` (`aws_subnet`) and `ip_cidr_range` (`google_compute_subnetwork`) alongside `address_prefixes` (`azurerm_subnet`).
+- **Slice 6 (Convert inline subnets):** `inlineSubnetsToConvert` + one-click **Convert N inline subnets to separate resources** action in the Network Subnets card turns inline `subnet {}` blocks into separate `azurerm_subnet` resources inside the VNet and removes the inline blocks cleanly.
 
 ## Remaining slices
 
-1. **Address planner on the network form**: a bar showing the space, used and free blocks; pick a size
-   (/24, /26, /27) and click a free block to create a subnet with that range.
 5. **AWS and Google parity (remaining)**: VPC secondary ranges, Google secondary ranges, and per-AZ subnet layout helper.
-6. **Convert inline subnets**: one click to turn inline `subnet {}` blocks into `azurerm_subnet` resources with
-   `moved`-safe Terraform (needs the guarded save preview).
 7. **Delegations and service endpoints**: guided pickers for common delegations (App Service, Container Apps,
    SQL MI) with their minimum subnet sizes.
 8. **IPv6**: dual-stack ranges once IPv4 is solid.

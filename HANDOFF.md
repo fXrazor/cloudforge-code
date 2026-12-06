@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Network Addressing Slices 1 & 6: Visual Address Planner & Inline Subnet Conversion — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-addressing-slices-1-6`, based on `origin/main` (`1598eee05bd`). Desktop Studio only; zero Rust backend or canonical protocol changes. Paired Backend docs cleanup merged in `CloudForge-Backend` PR #24 (`78457e7`).
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `ResourceFields.tsx`, `App.tsx`, `editor-refinement.css`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Slice 1 (Visual Address-Planner Bar):** Added pure `networkAddressPlan(architecture, network, targetPrefix, maxCandidates)` partitioning each VNet/VPC IPv4 space into contiguous used/free segments with utilization percentage and bounded aligned free-block discovery (`MAX_PLAN_SCAN_STEPS = 4096`). Rendered contextually inside the Network **Subnets** card (`ResourceFields.tsx`, styled in `editor-refinement.css`) with a proportional bar (clicking a used segment reveals that subnet), `/24 /26 /27 /28` size selector (`aria-pressed`), and clickable free-block chips that create a subnet pre-filled with the exact chosen CIDR.
+  - **Slice 6 (One-Click Inline Subnet Conversion):** Added pure `inlineSubnetsToConvert(network)` extracting inline `subnet {}` blocks from `azurerm_virtual_network` (name with fallback, `address_prefixes`/`address_prefix`, optional `security_group`), wired to **Convert N inline subnets to separate resources** in `ResourceFields.tsx` + `App.tsx` (creates matching `azurerm_subnet` resources inside the VNet preserving their names and CIDRs, and removes the inline blocks cleanly).
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **441/441 passed, 0 failed** (including **11/11** in `src/networkAddressing.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **279/279 passed, 0 failed**.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Remaining slices in `NETWORK-ADDRESSING-PLAN.md` are Slice 5 remainder (AWS/GCP secondary ranges & per-AZ helper), Slice 7 (subnet delegations & service endpoints), and Slice 8 (IPv6).
+
 ## Network Addressing Slices 2–4 & Multi-Cloud Subnet Parity — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-addressing-slices-2-3`, based on `origin/main` (`a6943d8008d`). Desktop Studio only; zero Rust backend or canonical protocol changes.

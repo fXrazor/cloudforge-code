@@ -6,7 +6,9 @@ import {
 	addressHint,
 	addressRanges,
 	evaluateCidrExpression,
+	inlineSubnetsToConvert,
 	ipv4Range,
+	networkAddressPlan,
 	networkSubnets,
 	nextFreeRange,
 	reservedSubnetRule,
@@ -208,4 +210,57 @@ test('subnetSeedSettings and AWS/GCP provider subnet limits work across clouds',
 	};
 	architecture.resources.push(awsSub);
 	assert.ok(addressFindings(architecture).some(item => item.resourceId === 'aws-sub' && item.severity === 'error' && /AWS subnets must be at least \/28/.test(item.message)));
+});
+
+test('networkAddressPlan partitions space into used/free segments and lists free candidate blocks', () => {
+	const { architecture, network, subnet, prefixKey } = setup();
+	// 10.20.0.0/22 has 4 /24 blocks: 10.20.0.0/24 (used), 10.20.1.0/24 (free), 10.20.2.0/24 (used), 10.20.3.0/24 (free).
+	const spaceKey = Object.keys(network.settings).find(key => /address/i.test(key))!;
+	network.settings[spaceKey] = '10.20.0.0/22';
+	subnet.settings[prefixKey] = '10.20.0.0/24';
+	architecture.resources.push({
+		...subnet,
+		id: 'subnet-2',
+		name: 'snet-data',
+		label: 'Data Subnet',
+		settings: { ...subnet.settings, [prefixKey]: '10.20.2.0/24' },
+	});
+
+	const plan24 = networkAddressPlan(architecture, network, 24);
+	assert.equal(plan24.spaces.length, 1);
+	assert.equal(plan24.spaces[0].cidr, '10.20.0.0/22');
+	assert.equal(plan24.spaces[0].utilizationPercent, 50);
+	assert.deepEqual(
+		plan24.spaces[0].segments.map(seg => [seg.kind, seg.cidr ?? seg.label]),
+		[
+			['used', '10.20.0.0/24'],
+			['free', '10.20.1.0/24'],
+			['used', '10.20.2.0/24'],
+			['free', '10.20.3.0/24'],
+		]
+	);
+	assert.deepEqual(plan24.freeBlocks.map(block => block.cidr), ['10.20.1.0/24', '10.20.3.0/24']);
+	assert.equal(plan24.freeBlocks[0].usableHosts, 251);
+
+	// Picking /26 yields aligned /26 candidates inside the free /24 blocks.
+	const plan26 = networkAddressPlan(architecture, network, 26, 4);
+	assert.deepEqual(
+		plan26.freeBlocks.map(block => block.cidr),
+		['10.20.1.0/26', '10.20.1.64/26', '10.20.1.128/26', '10.20.1.192/26']
+	);
+	assert.equal(plan26.freeBlocks[0].usableHosts, 59);
+});
+
+test('inlineSubnetsToConvert extracts inline Azure subnet blocks cleanly with fallback names', () => {
+	const { network } = setup();
+	network.blocks = [
+		{ id: 'b1', type: 'subnet', values: { name: 'app-tier', address_prefixes: '["10.20.1.0/24"]' }, blocks: [] },
+		{ id: 'b2', type: 'subnet', values: { name: '', address_prefix: '10.20.2.0/24', security_group: 'nsg-web' }, blocks: [] },
+		{ id: 'b3', type: 'ddos_protection_plan', values: { id: 'plan-1', enable: 'true' }, blocks: [] },
+	];
+	const conversions = inlineSubnetsToConvert(network);
+	assert.deepEqual(conversions, [
+		{ blockId: 'b1', name: 'app-tier', addressPrefixes: ['10.20.1.0/24'] },
+		{ blockId: 'b2', name: 'subnet-2', addressPrefixes: ['10.20.2.0/24'], securityGroup: 'nsg-web' },
+	]);
 });
