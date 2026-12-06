@@ -1046,3 +1046,15 @@ test('addConnectedItem preserves non-default dragged sourcePort with matching op
 	assert.equal(undone.present.items.length, 1);
 	assert.equal(undone.present.connections.length, 0);
 });
+
+test('moving a frame respects a locked descendant of a member container', () => {
+	const architecture = sampleArchitecture();
+	const before = {
+		...architecture,
+		resources: architecture.resources.map(resource => resource.id === 'vm' ? { ...resource, canvasLocked: true } : resource),
+		items: [{ ...drawing('frame', 0), kind: 'frame' as const, members: ['network', 'note'] }, drawing('note', 20)],
+	};
+	const moved = applyCanvasCommand(before, { kind: 'move', mode: 'visual', positions: { frame: { x: 100, y: 100 } } });
+	assert.equal(moved.items.find(item => item.id === 'note')!.positions.visual.x, 120);
+	assert.deepEqual(moved.resources, before.resources);
+});

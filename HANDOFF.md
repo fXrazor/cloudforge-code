@@ -2976,3 +2976,6 @@ On codex/backlog-dec6, based on 9271438bdc7 in the canvas-code-sync worktree, co
 
 ## 6 December 2026 mixed frame membership on reopen
 On codex/backlog-dec6 based on 723bbfabac9 in the canvas-code-sync worktree, drawingItems.ts now resolves frame membership after all valid drawing IDs are known. Regression tests in drawingItems.test.ts and serviceAdapter.test.ts cover forward drawing references, missing members, and reopening through host view state with a renumbered Terraform resource. Reproduced the dropped note before the fix. Studio typecheck and all 411 tests passed. Packaged desktop reopen remains unverified.
+
+## 6 December 2026 frame drag respects locked descendants
+On codex/backlog-dec6 based on ed7cc882582 in the canvas-code-sync worktree, canvasOperations.ts now applies the existing pinned-container check to frame-driven movement. Verified a frame containing a network with a locked VM and a movable note in model.test.ts (failed before the fix, passed after). Studio typecheck and 412 tests passed. Packaged desktop drag remains unverified.
