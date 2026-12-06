@@ -59,7 +59,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, continuesArchitecture, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -324,7 +324,7 @@ export function Studio() {
 					setLiveSchemas({});
 					setSchemaPreviews({});
 					requestedSchemasRef.current.clear();
-					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId;
+					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId || continuesArchitecture(hostGraphRef.current, incoming.graph);
 					hostArchitectureIdRef.current = incoming.graph.architectureId;
 					// Project from what the files said last time, not from the canvas: unsaved canvas edits
 					// are then rebased onto the refresh instead of being folded into the new baseline.

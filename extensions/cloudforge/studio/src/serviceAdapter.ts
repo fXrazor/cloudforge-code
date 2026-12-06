@@ -1034,6 +1034,15 @@ export function buildDraftSavePayload(
 }
 
 /**
+ * True when `next` is the architecture already on the canvas under new ids: the service mints a
+ * new workspace id, and so new architecture ids, each time it reconnects to the project (for
+ * example after a template writes its files), and the canvas then keeps its layout and edits.
+ */
+export function continuesArchitecture(previous: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureName'> | null, next: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureName'>): boolean {
+	return !!previous && previous.workspaceId !== next.workspaceId && previous.architectureName === next.architectureName;
+}
+
+/**
  * What a refresh of the same architecture is projected from: the last state the files said
  * (`baseline`), not the canvas with its unsaved edits, so the new baseline stays a faithful copy
  * of the files and the next three-way save still sees those edits. Resources and connections

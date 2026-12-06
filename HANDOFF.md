@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Template layout kept after save (6 December 2026, late)
+
+Dale's report: after importing the Azure zone-redundant web app template, saving moved resources out of their boxes on the canvas.
+
+Cause: creating an architecture from a template writes its marker file, the project watcher reconnects, and the service mints a new workspace id on every `openProject`, so every architecture id changes. The save recovers the tab (`recoverWritableTarget` → `canvas.rebind`), but the refreshed graph then reaches Studio under a new id. Studio treated it as a different architecture and auto-arranged it, and the host found no saved layout under the new id.
+
+Fix (desktop only, no service change):
+- `canvasPanel.ts`: the canvas view state is also stored under `name:<architecture name>` and read from there when the id is new. The cap is raised to 64 entries because each architecture now uses two.
+- `serviceAdapter.ts` `continuesArchitecture` and `App.tsx`: a graph with a new workspace id and the same architecture name is treated as the same canvas (layout, edits and baseline kept).
+- Test: "a reconnect that gives the same architecture new ids keeps the canvas" in serviceAdapter.test.ts.
+
+Tests: Studio `npx tsc --noEmit -p .` clean; `npm test` 456 pass, 0 fail. The host change (canvasPanel.ts) was not type-checked here. Run `pnpm run gulp compile-extensions` before the next installer.
+
+Open: the cleaner fix is in the service, which could reuse the workspace id when it reopens the same folder. No installer was built for this.
+
 ## Non-subnet fixes on main (Dale's go, 6 December 2026, evening)
 
 Built on main 8c5db0e6 (PR #48). Dale asked for the non-subnet parts of PR 42 only; the address planner and Azure reserved-subnet checks stay out because main already has them (networkAddressing.ts, providerFormRules.ts, diagnostics.ts).

@@ -8,7 +8,7 @@ import { createHistory, historyReducer } from './model.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, liveSchemaOutputs, type HostFormSchema } from './liveSchema.ts';
 import { additionalBlocks, editableFields } from './formDefinition.ts';
 import { architectureDiagnostics, isStaleDiagnostic } from './diagnostics.ts';
-import { sourceChanges, buildDraftSavePayload, changedFilePayloads, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
+import { sourceChanges, buildDraftSavePayload, changedFilePayloads, continuesArchitecture, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
 import { projectResourceFiles, terraformCode, terraformCode as codeFor } from './terraformProjection.ts';
 import { describeMerge } from './draftSaveMerge.ts';
 import { buildResourceDraft, parseSchemaPreview } from './resourceDraft.ts';
@@ -496,6 +496,16 @@ test('a refresh is projected from the file baseline plus resources that exist on
 	assert.equal(previous.resources[0].name, baseline.resources[0].name, 'file baseline wins for known resources');
 	assert.equal(previous.resources.at(-1)?.id, 'canvas-only');
 	assert.equal(refreshPrevious(null, edited), edited);
+});
+
+test('a reconnect that gives the same architecture new ids keeps the canvas (template layout no longer re-arranged on save)', () => {
+	const shown = { workspaceId: 'ws-1', architectureName: 'web-app' };
+	assert.deepEqual([
+		continuesArchitecture(shown, { workspaceId: 'ws-2', architectureName: 'web-app' }),
+		continuesArchitecture(shown, { workspaceId: 'ws-2', architectureName: 'other' }),
+		continuesArchitecture(shown, { workspaceId: 'ws-1', architectureName: 'web-app' }),
+		continuesArchitecture(null, { workspaceId: 'ws-2', architectureName: 'web-app' }),
+	], [true, false, false, false]);
 });
 
 test('after a save the saved files take the canvas version in the next baseline', () => {
