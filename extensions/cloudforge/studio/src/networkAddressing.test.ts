@@ -6,8 +6,10 @@ import {
 	addressHint,
 	addressRanges,
 	evaluateCidrExpression,
+	formatIpv6Cidr,
 	inlineSubnetsToConvert,
 	ipv4Range,
+	ipv6Range,
 	networkAddressPlan,
 	networkSubnets,
 	nextFreeRange,
@@ -316,4 +318,50 @@ test('Slice 5: GCP secondary_ip_range blocks and AWS secondary VPC CIDR associat
 	const gcpFindings = addressFindings(architecture).filter(item => item.resourceId === 'gcp-sub');
 	assert.ok(gcpFindings.some(item => item.severity === 'error' && /overlaps/i.test(item.message)));
 	assert.ok(gcpFindings.some(item => item.severity === 'error' && /Use 10\.41\.1\.0\/24/.test(item.message)));
+});
+
+test('Slice 8: IPv6 dual-stack CIDR parsing, host-bit alignment, containment, and overlap detection', () => {
+	const r1 = ipv6Range('2001:db8:1::/64');
+	assert.ok(r1);
+	assert.equal(r1.prefix, 64);
+	assert.equal(r1.aligned, true);
+	assert.equal(formatIpv6Cidr(r1.start, 64), '2001:db8:1::/64');
+
+	const misaligned = ipv6Range('2001:db8:1::5/64');
+	assert.ok(misaligned);
+	assert.equal(misaligned.aligned, false);
+	assert.equal(formatIpv6Cidr(misaligned.start, 64), '2001:db8:1::/64');
+
+	assert.equal(ipv6Range('2001:db8::/129'), undefined);
+	assert.equal(ipv6Range('2001:db8:::1/64'), undefined);
+
+	// Dual-stack VNet with IPv6 address space + overlapping & misaligned IPv6 subnets.
+	const { architecture, network, subnet, prefixKey } = setup();
+	const spaceKey = Object.keys(network.settings).find(key => /address/i.test(key))!;
+	network.settings[spaceKey] = JSON.stringify(['10.20.0.0/16', 'fd00:10:20::/48']);
+	subnet.settings[prefixKey] = JSON.stringify(['10.20.0.0/24', 'fd00:10:20:1::/64']);
+	assert.deepEqual(addressFindings(architecture), []);
+
+	// Misaligned IPv6 subnet.
+	subnet.settings[prefixKey] = JSON.stringify(['10.20.0.0/24', 'fd00:10:20:1::9/64']);
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === subnet.id && item.severity === 'error' && /Use fd00:10:20:1::\/64/.test(item.message)));
+
+	// Overlapping IPv6 subnets in the same VNet.
+	subnet.settings[prefixKey] = JSON.stringify(['10.20.0.0/24', 'fd00:10:20:1::/64']);
+	architecture.resources.push({
+		...subnet,
+		id: 'subnet-v6-overlap',
+		name: 'snet-v6-overlap',
+		settings: { ...subnet.settings, [prefixKey]: JSON.stringify(['10.20.1.0/24', 'fd00:10:20:1::/64']) },
+	});
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === 'subnet-v6-overlap' && item.severity === 'error' && /overlaps fd00:10:20:1::\/64/.test(item.message)));
+
+	// IPv6 subnet outside VNet's IPv6 address space.
+	architecture.resources.push({
+		...subnet,
+		id: 'subnet-v6-outside',
+		name: 'snet-v6-outside',
+		settings: { ...subnet.settings, [prefixKey]: JSON.stringify(['10.20.2.0/24', 'fd00:99:99::/64']) },
+	});
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === 'subnet-v6-outside' && item.severity === 'error' && /outside.*fd00:10:20::\/48/.test(item.message)));
 });

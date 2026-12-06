@@ -32,8 +32,8 @@ only kept for imported code; never mix the two on one network (the provider over
 - **Slice 5 (AWS/GCP seed parity & secondary CIDR ranges):** `subnetSeedSettings` seeds `cidr_block` (`aws_subnet`) and `ip_cidr_range` (`google_compute_subnetwork`); `addressRanges` includes `aws_vpc_ipv4_cidr_block_association` secondary VPC CIDRs; `addressFindings` validates GCP `secondary_ip_range` alignment and overlaps against primary and sibling secondary ranges.
 - **Slice 6 (Convert inline subnets):** `inlineSubnetsToConvert` + one-click **Convert N inline subnets to separate resources** action in the Network Subnets card turns inline `subnet {}` blocks into separate `azurerm_subnet` resources inside the VNet and removes the inline blocks cleanly.
 - **Slice 7 (Azure subnet delegations):** `AZURE_SUBNET_DELEGATIONS` / `subnetDelegationRule` enforce minimum subnet CIDR sizes for common Azure service delegations (`Microsoft.Web/serverFarms`, `Microsoft.App/environments`, `Microsoft.Sql/managedInstances`, `Microsoft.DBforPostgreSQL/flexibleServers`, `Microsoft.DBforMySQL/flexibleServers`, `Microsoft.ContainerInstance/containerGroups`, `Microsoft.Netapp/volumes`) and Azure's single-delegation-per-subnet limit.
+- **Slice 8 (IPv6 / dual-stack validation):** `ipv6Range` & `formatIpv6Cidr` (128-bit `BigInt`, RFC 4291/5952 `::` compression) validate IPv6 CIDR syntax, host-bit alignment, subnet-inside-network containment, intra-network overlap, and peered-network overlap locally.
 
 ## Remaining slices
 
 5. **AWS/GCP per-AZ layout helper**: optional multi-AZ subnet spread helper.
-8. **IPv6**: dual-stack ranges once IPv4 is solid.

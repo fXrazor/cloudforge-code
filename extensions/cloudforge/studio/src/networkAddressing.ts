@@ -9,6 +9,7 @@ import { bindingKey, fieldTargetPath } from './fieldBindings.ts';
 import { resourceAncestors } from './resourceHierarchy.ts';
 
 export type Ipv4Range = { start: number; end: number; prefix: number; aligned: boolean };
+export type Ipv6Range = { start: bigint; end: bigint; prefix: number; aligned: boolean };
 export const NETWORK_TYPES = ['azurerm_virtual_network', 'aws_vpc', 'google_compute_network'];
 export const SUBNET_TYPES = ['azurerm_subnet', 'aws_subnet', 'google_compute_subnetwork'];
 const PEERING_TYPES = ['azurerm_virtual_network_peering', 'aws_vpc_peering_connection', 'google_compute_network_peering'];
@@ -85,6 +86,73 @@ export function ipv4Range(text: string): Ipv4Range | undefined {
 	return { start, end: start + size - 1, prefix, aligned: start === value };
 }
 
+/** Parses an RFC 4291 IPv6 CIDR (including `::` zero compression) into an exact 128-bit range. */
+export function ipv6Range(text: string): Ipv6Range | undefined {
+	const trimmed = text.trim();
+	const slash = trimmed.indexOf('/');
+	if (slash <= 0 || trimmed.indexOf('/', slash + 1) !== -1) { return undefined; }
+	const addrPart = trimmed.slice(0, slash);
+	const prefixPart = trimmed.slice(slash + 1);
+	if (!/^\d{1,3}$/.test(prefixPart)) { return undefined; }
+	const prefix = Number(prefixPart);
+	if (prefix < 0 || prefix > 128) { return undefined; }
+	if (addrPart.includes(':::')) { return undefined; }
+	const halves = addrPart.split('::');
+	if (halves.length > 2) { return undefined; }
+	const parseGroups = (part: string): number[] | undefined => {
+		if (!part) { return []; }
+		const pieces = part.split(':');
+		const groups: number[] = [];
+		for (const piece of pieces) {
+			if (!/^[0-9a-fA-F]{1,4}$/.test(piece)) { return undefined; }
+			groups.push(parseInt(piece, 16));
+		}
+		return groups;
+	};
+	const left = parseGroups(halves[0]);
+	const right = halves.length === 2 ? parseGroups(halves[1]) : [];
+	if (!left || !right) { return undefined; }
+	let groups: number[];
+	if (halves.length === 2) {
+		const missing = 8 - (left.length + right.length);
+		if (missing < 1) { return undefined; }
+		groups = [...left, ...Array<number>(missing).fill(0), ...right];
+	} else {
+		if (left.length !== 8) { return undefined; }
+		groups = left;
+	}
+	let value = 0n;
+	for (const group of groups) { value = (value << 16n) | BigInt(group); }
+	const hostBits = BigInt(128 - prefix);
+	const size = 1n << hostBits;
+	const mask = hostBits === 128n ? 0n : (~0n << hostBits) & ((1n << 128n) - 1n);
+	const start = value & mask;
+	return { start, end: start + size - 1n, prefix, aligned: start === value };
+}
+
+/** Formats a 128-bit IPv6 address and prefix using canonical RFC 5952 `::` compression. */
+export function formatIpv6Cidr(start: bigint, prefix: number): string {
+	const groups: number[] = [];
+	for (let shift = 112n; shift >= 0n; shift -= 16n) {
+		groups.push(Number((start >> shift) & 0xffffn));
+	}
+	let bestStart = -1;
+	let bestLen = 0;
+	for (let i = 0; i < 8;) {
+		if (groups[i] !== 0) { i++; continue; }
+		let j = i;
+		while (j < 8 && groups[j] === 0) { j++; }
+		if (j - i > bestLen) { bestStart = i; bestLen = j - i; }
+		i = j;
+	}
+	if (bestLen >= 2) {
+		const left = groups.slice(0, bestStart).map(g => g.toString(16)).join(':');
+		const right = groups.slice(bestStart + bestLen).map(g => g.toString(16)).join(':');
+		return left + '::' + right + '/' + prefix;
+	}
+	return groups.map(g => g.toString(16)).join(':') + '/' + prefix;
+}
+
 export function formatCidr(start: number, prefix: number): string {
 	return [24, 16, 8, 0].map(shift => Math.floor(start / 2 ** shift) % 256).join('.') + '/' + prefix;
 }
@@ -155,10 +223,10 @@ export function evaluateCidrExpression(expr: string, variables?: readonly Variab
 	return undefined;
 }
 
-/** Every CIDR text in the resource's address fields, with its parsed range (undefined when not IPv4 CIDR). */
+/** Every CIDR text in the resource's address fields, with its parsed IPv4 and/or IPv6 range. */
 export function addressRanges(resource: Resource, architecture?: Architecture) {
 	const variables = architecture?.variables;
-	const out: { name: string; value: string; range: Ipv4Range | undefined; fromExpression?: boolean }[] = [];
+	const out: { name: string; value: string; range: Ipv4Range | undefined; ipv6?: Ipv6Range; fromExpression?: boolean }[] = [];
 	const seenPaths = new Set<string>();
 	const entries = Object.entries(resource.settings).filter(([name]) => RANGE_FIELDS.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')));
 	for (const [name, value] of entries) {
@@ -171,9 +239,13 @@ export function addressRanges(resource: Resource, architecture?: Architecture) {
 		for (const text of items) {
 			if (!text.trim() && (hasExtraExpr || hasBinding)) { continue; }
 			const direct = ipv4Range(text);
+			const direct6 = direct ? undefined : ipv6Range(text);
 			if (direct) {
 				seenPaths.add(targetPath);
 				out.push({ name, value: text, range: direct });
+			} else if (direct6) {
+				seenPaths.add(targetPath);
+				out.push({ name, value: text, range: undefined, ipv6: direct6 });
 			} else {
 				const evaluated = evaluateCidrExpression(text, variables);
 				if (evaluated) {
@@ -308,6 +380,7 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 		for (const item of items) {
 			if (!item.value.trim()) { out.push({ resourceId: resource.id, severity: 'error', message: 'Address range is empty. Enter a CIDR range such as 10.0.1.0/24, or remove the entry.', path: path(resource, item.name) }); }
 			else if (item.range && !item.range.aligned) { out.push({ resourceId: resource.id, severity: 'error', message: item.value + ' is not the start of a /' + item.range.prefix + ' range. Use ' + formatCidr(item.range.start, item.range.prefix) + '.', path: path(resource, item.name) }); }
+			else if (item.ipv6 && !item.ipv6.aligned) { out.push({ resourceId: resource.id, severity: 'error', message: item.value + ' is not the start of a /' + item.ipv6.prefix + ' IPv6 range. Use ' + formatIpv6Cidr(item.ipv6.start, item.ipv6.prefix) + '.', path: path(resource, item.name) }); }
 		}
 		if (isSubnet(resource)) {
 			const limit = PROVIDER_SUBNET_LIMITS[resource.provider];
@@ -440,34 +513,70 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 	};
 	for (const resource of architecture.resources) { visit(resource, resource.blocks, ''); }
 	for (const network of architecture.resources.filter(isNetwork)) {
-		const subnets = networkSubnets(architecture, network).map(subnet => ({ subnet, items: addressRanges(subnet, architecture).filter(item => item.range) }));
+		const netIpv6Spaces = addressRanges(network, architecture).filter(item => item.ipv6);
+		const subnets = networkSubnets(architecture, network).map(subnet => ({
+			subnet,
+			items: addressRanges(subnet, architecture).filter(item => item.range),
+			items6: addressRanges(subnet, architecture).filter(item => item.ipv6),
+		}));
+		for (const entry of subnets) {
+			if (netIpv6Spaces.length > 0) {
+				for (const v6 of entry.items6) {
+					if (!netIpv6Spaces.some(space => space.ipv6!.start <= v6.ipv6!.start && space.ipv6!.end >= v6.ipv6!.end)) {
+						out.push({
+							resourceId: entry.subnet.id,
+							severity: 'error',
+							message: 'IPv6 subnet range ' + v6.value + ' is outside the network\'s IPv6 address space (' + netIpv6Spaces.map(space => space.value).join(', ') + ').',
+							path: path(entry.subnet, v6.name),
+						});
+					}
+				}
+			}
+		}
 		for (let i = 0; i < subnets.length; i++) {
 			for (let j = i + 1; j < subnets.length; j++) {
 				for (const a of subnets[i].items) {
 					const b = subnets[j].items.find(other => other.range!.start <= a.range!.end && other.range!.end >= a.range!.start);
 					if (b) { out.push({ resourceId: subnets[j].subnet.id, severity: 'error', message: 'Subnet range ' + b.value + ' overlaps ' + a.value + ' in ' + (subnets[i].subnet.label || subnets[i].subnet.name) + '. Subnets in one network need separate ranges.', path: path(subnets[j].subnet, b.name) }); }
 				}
+				for (const a of subnets[i].items6) {
+					const b = subnets[j].items6.find(other => other.ipv6!.start <= a.ipv6!.end && other.ipv6!.end >= a.ipv6!.start);
+					if (b) { out.push({ resourceId: subnets[j].subnet.id, severity: 'error', message: 'IPv6 subnet range ' + b.value + ' overlaps ' + a.value + ' in ' + (subnets[i].subnet.label || subnets[i].subnet.name) + '. Subnets in one network need separate ranges.', path: path(subnets[j].subnet, b.name) }); }
+				}
 			}
 		}
 	}
-	// Peered or connected networks cannot share overlapping CIDR blocks.
+	// Peered or connected networks cannot share overlapping IPv4 or IPv6 CIDR blocks.
 	const effectiveRanges = (network: Resource) => {
-		const direct = addressRanges(network, architecture).filter(item => item.range);
+		const direct = addressRanges(network, architecture).filter(item => item.range || item.ipv6);
 		if (direct.length > 0) { return direct; }
-		return networkSubnets(architecture, network).flatMap(subnet => addressRanges(subnet, architecture).filter(item => item.range));
+		return networkSubnets(architecture, network).flatMap(subnet => addressRanges(subnet, architecture).filter(item => item.range || item.ipv6));
 	};
 	for (const [first, second] of peeredNetworkPairs(architecture)) {
 		const firstRanges = effectiveRanges(first);
 		const secondRanges = effectiveRanges(second);
 		for (const a of firstRanges) {
-			const b = secondRanges.find(other => other.range!.start <= a.range!.end && other.range!.end >= a.range!.start);
-			if (b) {
-				out.push({
-					resourceId: second.id,
-					severity: 'error',
-					message: 'Peered network range ' + b.value + ' overlaps ' + a.value + ' in ' + (first.label || first.name) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
-					path: path(second, b.name),
-				});
+			if (a.range) {
+				const b = secondRanges.find(other => other.range && other.range.start <= a.range!.end && other.range.end >= a.range!.start);
+				if (b) {
+					out.push({
+						resourceId: second.id,
+						severity: 'error',
+						message: 'Peered network range ' + b.value + ' overlaps ' + a.value + ' in ' + (first.label || first.name) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
+						path: path(second, b.name),
+					});
+				}
+			}
+			if (a.ipv6) {
+				const b6 = secondRanges.find(other => other.ipv6 && other.ipv6.start <= a.ipv6!.end && other.ipv6.end >= a.ipv6!.start);
+				if (b6) {
+					out.push({
+						resourceId: second.id,
+						severity: 'error',
+						message: 'Peered IPv6 network range ' + b6.value + ' overlaps ' + a.value + ' in ' + (first.label || first.name) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
+						path: path(second, b6.name),
+					});
+				}
 			}
 		}
 	}

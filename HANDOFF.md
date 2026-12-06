@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## IPv6 Dual-Stack Validation (Slice 8), NSG Rule UX & Cross-Cloud Provider Form Rules — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/ipv6-nsg-ux-and-form-rules`, based on `origin/main` (`e8ed318f3a6`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `providerFormRules.ts`, `providerFormRules.test.ts`, `diagnostics.ts`, `ResourceFields.tsx`, `App.tsx`, `package.json`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Network Addressing Slice 8 (IPv6 / Dual-Stack):** Added 128-bit `BigInt` `ipv6Range` & `formatIpv6Cidr` (RFC 4291/5952 `::` compression) and wired IPv6 CIDR syntax, host-bit alignment, subnet-inside-network containment, intra-network overlap, and peered-network overlap checks into `networkAddressing.ts` and `diagnostics.ts` (replacing the previous "IPv6 range checks are not available locally" warning).
+  - **NSG Rule UX Polish (`providerFormRules.ts`, `ResourceFields.tsx`, `App.tsx`):** Added `nextNsgRulePriority(architecture, nsg, direction)` (computes next free Inbound/Outbound priority in `100..4096` across inline and separate rules) and `inlineNsgRulesToConvert(nsg)` + one-click **Convert N inline rules to separate resources** action (creates separate `azurerm_network_security_rule` resources wired to the NSG via `network_security_group_name` and removes the inline blocks).
+  - **Cross-Cloud Provider Form Rules (`providerFormRules.ts`, `providerFormRules.test.ts`, wired into `diagnostics.ts`):** Added deterministic local validation (independent of live Cloud SDKs) for `azurerm_storage_account` (3–24 lowercase alphanumeric name, `min_tls_version >= TLS1_2`), `azurerm_key_vault` (naming + `soft_delete_retention_days` `7..90`), `azurerm_container_registry` (5–50 alphanumeric name), `azurerm_kubernetes_cluster` (`default_node_pool` autoscaler `min_count <= max_count`), `aws_s3_bucket` (DNS/IPv4 bucket naming), `aws_vpc_security_group_*_rule` / `aws_security_group_rule` (`from_port <= to_port` in `0..65535` + public `0.0.0.0/0` SSH/RDP warning), and `google_storage_bucket` (naming & `goog`/`google` prefix ban).
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **449/449 passed, 0 failed** (including **14/14** in `src/networkAddressing.test.ts` and **3/3** in `src/providerFormRules.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - Impeccable mechanical detector (`impeccable detect --json src/ResourceFields.tsx src/App.tsx`): `[]` (0 findings).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Network Addressing Slices 0–8 (all IPv4 & IPv6 checks) are complete; only the optional per-AZ layout helper remains. Ready to design/align live SDK-backed form pickers once `CF-SDK-001` gates open.
+
 ## Network Addressing Slices 5 & 7 + NSG Rule & Association Validation Overhaul — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-slice-7-and-nsg-rules`, based on `origin/main` (`5eacf862e0f`). Desktop Studio only; zero Rust backend or canonical protocol changes.

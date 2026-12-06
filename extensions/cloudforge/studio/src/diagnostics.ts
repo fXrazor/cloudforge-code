@@ -14,6 +14,7 @@ import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
 import { extraFieldValue } from './additionalTerraform.ts';
 import { addressFindings, addressRanges, parentNetwork } from './networkAddressing.ts';
+import { providerFormFindings } from './providerFormRules.ts';
 import { retiredMessage } from './providerRules.ts';
 
 /** One place a diagnostic points at: a resource and, when known, the inspector field path. */
@@ -61,7 +62,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		if(!getDef(typeName)&&!liveSchemas?.[typeName]&&resource.kind!=='module'){add(resource.id,'warning','Only primitive catalogue fields are checked; a complete nested schema is unavailable.');}
 		for(const item of ranges(resource,architecture)){
 			if(resource.fieldBindings?.[bindingKey({kind:'setting',name:item.name})]||item.value.startsWith('var.')||item.fromExpression){continue;}
-			if(item.value.includes(':')){add(resource.id,'warning','IPv6 range checks are not available locally.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
+			if(item.value.includes(':')){if(!item.ipv6){add(resource.id,'error','Enter a valid IPv6 CIDR range (for example fd00:10:20::/48).',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
 			else if(item.value&&!item.range){add(resource.id,'error','Enter a valid IPv4 CIDR range.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 		}
 		if(resource.kind==='subnet'||['azurerm_subnet','aws_subnet','google_compute_subnetwork'].includes(resourceDefinition(resource).type)){
@@ -71,6 +72,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		}
 	}
 	for(const finding of addressFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
+	for(const finding of providerFormFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of securityRuleFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of policyDiagnostics(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of outputFindings(architecture,liveSchemas)){if(finding.resourceId){add(finding.resourceId,finding.severity,finding.message,'outputs');}}
