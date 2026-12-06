@@ -20,6 +20,7 @@ import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fi
 import { namePatch } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
 import { addressHint, addressRanges, blockHints, nextFreeRange } from './networkAddressing.ts';
+import { PLANNER_PREFIXES, freeBlocks, plannerSpaces } from './addressPlanner.ts';
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
@@ -83,7 +84,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, range?: string) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
@@ -266,7 +267,7 @@ export function ResourceFields({ onAddChildResource, resource, dispatch, archite
 }
 
 function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource }: {
-	onAddChildResource?: (type: string, parentId: string) => void;
+	onAddChildResource?: (type: string, parentId: string, range?: string) => void;
 	blocks: ResourceBlock[];
 	definitions: BlockDefinition[];
 	scope: string;
@@ -295,6 +296,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 					: <p className="field-help">In Azure you give the network an address space, then add {separate.label.toLowerCase()}s that each take a smaller range inside it. Here each {separate.label.toLowerCase()} is its own box inside the network, with its range in Address prefixes.</p>}
 				{separate.children.length > 0 && <ul className="separate-child-list">{separate.children.map(child => { const cidrs = addressRanges(child).map(item => item.value).filter(Boolean); return <li key={child.id}><button type="button" className="quiet-button" onClick={() => onRevealResource?.(child.id)}>{resourceDefinition(child).type}.{terraformIdentifier(child)}</button> <span className="faint">{cidrs.length ? cidrs.join(', ') : 'no range yet'}</span></li>; })}</ul>}
 				{architecture && (() => { const space = addressRanges(resource).map(item => item.value).filter(Boolean); const next = nextFreeRange(architecture, resource); return <p className="field-help">{space.length ? 'Address space ' + space.join(', ') + '.' : 'Set the address space below first, for example 10.20.0.0/16.'}{next ? ' Next free /24: ' + next + '.' : ''}</p>; })()}
+				{architecture && onAddChildResource && inlineCount === 0 && <AddressPlanner architecture={architecture} network={resource} onAdd={range => onAddChildResource(separate.childType, resource.id, range)} />}
 				<div className="separate-child-actions">
 					{onAddChildResource && inlineCount === 0 && <button type="button" className="code-action" onClick={() => onAddChildResource(separate.childType, resource.id)}>＋ Add {separate.label.toLowerCase()} resource inside this network</button>}
 					{separate.children.length > 0 && inlineCount > 0 && <button type="button" className="code-action" onClick={() => onChange(blocks.filter(block => block.type !== separate.blockType))}>Remove {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}</button>}
@@ -361,3 +363,26 @@ function TerraformIdentifierField({ resource, architecture, dispatch, sourceBack
 	</div>;
 }
 
+/** Draws a network's address spaces: used subnet ranges as a bar, free blocks of a chosen size as buttons. */
+function AddressPlanner({ architecture, network, onAdd }: { architecture: Architecture; network: Resource; onAdd: (range: string) => void }) {
+	const [prefix, setPrefix] = useState<number>(24);
+	const spaces = plannerSpaces(architecture, network);
+	if (spaces.length === 0) { return null; }
+	return <div className="address-planner" aria-label="Address planner">
+		<strong>Address planner</strong>
+		<label className="address-planner-size">Block size <select aria-label="Block size" value={prefix} onChange={event => setPrefix(Number(event.target.value))}>{PLANNER_PREFIXES.map(item => <option key={item} value={item}>/{item}</option>)}</select></label>
+		{spaces.map(space => {
+			const free = freeBlocks(space, prefix);
+			const size = space.range.end - space.range.start + 1;
+			return <div className="address-planner-space" key={space.cidr}>
+				<p className="field-help">{space.cidr} · {Math.round(space.utilisation * 100)}% used</p>
+				<div className="address-bar" role="img" aria-label={space.cidr + ' is ' + Math.round(space.utilisation * 100) + '% used'}>
+					{space.used.map(block => <span key={block.cidr + block.start} className="address-bar-used" title={block.cidr} style={{ left: ((block.start - space.range.start) / size * 100) + '%', width: ((block.end - block.start + 1) / size * 100) + '%' }} />)}
+				</div>
+				{free.length === 0
+					? <p className="field-help">No free /{prefix} block is left in this space.</p>
+					: <div className="address-planner-free">{free.slice(0, 8).map(block => <button key={block.cidr} type="button" className="code-action" title={'Add a subnet with range ' + block.cidr} onClick={() => onAdd(block.cidr)}>{block.cidr}</button>)}{free.length > 8 && <span className="field-help">{free.length - 8} more free</span>}</div>}
+			</div>;
+		})}
+	</div>;
+}
