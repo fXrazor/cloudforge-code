@@ -62,7 +62,11 @@ function valueFor(text: string, attr?: Pick<AttrDef, 'type'>): Value {
 	if (attr?.type === 'bool') { if (['true', 'Enabled'].includes(text)) { return true; } if (['false', 'Disabled'].includes(text)) { return false; } }
 	// A rule list kept from before its attribute became a block still writes as blocks.
 	if (attr?.type === 'block') { try { const parsed = JSON.parse(text) as Value; if (parsed && typeof parsed === 'object') { return parsed; } } catch { /* not JSON: written as text */ } }
-	if (attr?.type === 'list' || attr?.type === 'map' || attr?.type === 'json') { try { return JSON.parse(text) as Value; } catch { return attr.type === 'list' ? [text] : text; } }
+	if (attr?.type === 'list') {
+		// An empty form entry ("Entry 1" left blank) is not a value: Terraform rejects "" in address and ID lists.
+		try { const parsed = JSON.parse(text) as Value; if (Array.isArray(parsed)) { const kept = parsed.filter(item => item !== ''); return kept.length || !parsed.length ? kept : ''; } return parsed; } catch { return [text]; }
+	}
+	if (attr?.type === 'map' || attr?.type === 'json') { try { return JSON.parse(text) as Value; } catch { return text; } }
 	return text;
 }
 

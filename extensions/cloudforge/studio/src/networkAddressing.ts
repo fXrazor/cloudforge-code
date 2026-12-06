@@ -76,6 +76,34 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 			else if (item.range && !item.range.aligned) { out.push({ resourceId: resource.id, severity: 'error', message: item.value + ' is not the start of a /' + item.range.prefix + ' range. Use ' + formatCidr(item.range.start, item.range.prefix) + '.', path: path(resource, item.name) }); }
 		}
 	}
+	// Azure needs a range or an IPAM pool on every network and subnet (provider: "one of address_space,ip_address_pool").
+	const required: Record<string, { field: string; label: string; example: string }> = {
+		azurerm_virtual_network: { field: 'address_space', label: 'Address space', example: '10.20.0.0/16' },
+		azurerm_subnet: { field: 'address_prefixes', label: 'Address prefixes', example: '10.20.1.0/24' },
+	};
+	for (const resource of architecture.resources) {
+		const rule = required[resourceDefinition(resource).type];
+		if (!rule) { continue; }
+		const set = addressRanges(resource).some(item => item.value.trim()) || resource.terraformExtras?.attrs[rule.field] !== undefined
+			|| Object.keys(resource.fieldBindings ?? {}).some(key => key.includes(rule.field) || /address/i.test(key))
+			|| resource.blocks.some(block => block.type === 'ip_address_pool') || resource.terraformExtras?.blocks.some(block => block.type === 'ip_address_pool');
+		if (!set) { out.push({ resourceId: resource.id, severity: 'error', message: rule.label + ' is required: enter a range such as ' + rule.example + ' (or add an IP address pool).', path: rule.field }); }
+	}
+	// Inline blocks: blank list entries and inline subnets without a name are rejected by Terraform.
+	const visit = (resource: Resource, blocks: Resource['blocks'], prefix: string) => {
+		for (const block of blocks) {
+			const at = prefix + block.type;
+			for (const [name, text] of Object.entries(block.values)) {
+				let parsed: unknown; try { parsed = JSON.parse(text); } catch { continue; }
+				if (Array.isArray(parsed) && parsed.some(item => item === '')) { out.push({ resourceId: resource.id, severity: 'error', message: at + ': ' + name.replaceAll('_', ' ') + ' has an empty entry. Fill it in or remove it.', path: at + '.' + name }); }
+			}
+			if (resourceDefinition(resource).type === 'azurerm_virtual_network' && block.type === 'subnet' && !(block.values.name ?? block.values['Subnet name'] ?? '').trim()) {
+				out.push({ resourceId: resource.id, severity: 'error', message: 'Inline subnet block needs a name. Better: remove inline subnets and use subnet resources inside the network.', path: at + '.name' });
+			}
+			visit(resource, block.blocks, at + '.');
+		}
+	};
+	for (const resource of architecture.resources) { visit(resource, resource.blocks, ''); }
 	for (const network of architecture.resources.filter(isNetwork)) {
 		const subnets = networkSubnets(architecture, network).map(subnet => ({ subnet, items: addressRanges(subnet).filter(item => item.range) }));
 		for (let i = 0; i < subnets.length; i++) {

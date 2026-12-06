@@ -45,3 +45,18 @@ test('fields set by a Terraform expression are not reported as missing', async (
 	const after = architectureDiagnostics({ ...architecture, resources: [subnet] }).filter(item => /resource_group_name|virtual_network_name/.test(item.message));
 	assert.deepEqual(after.map(item => item.message), []);
 });
+
+test('Terraform-rejected network shapes are caught before a plan', async () => {
+	const { terraformCode } = await import('./terraformProjection.ts');
+	const { architecture, network } = setup();
+	const spaceKey = Object.keys(network.settings).find(key => /address/i.test(key))!;
+	network.settings[spaceKey] = '';
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === 'network' && /Address space is required/.test(item.message)));
+	network.settings[spaceKey] = '10.20.0.0/16';
+	network.blocks = [{ id: 'b1', type: 'subnet', values: { address_prefixes: '[""]' }, blocks: [] }];
+	const messages = addressFindings(architecture).filter(item => item.resourceId === 'network').map(item => item.message);
+	assert.ok(messages.some(message => /empty entry/.test(message)));
+	assert.ok(messages.some(message => /needs a name/.test(message)));
+	// The blank entry is never written to Terraform.
+	assert.ok(!/""/.test(terraformCode(architecture, 'network')));
+});
