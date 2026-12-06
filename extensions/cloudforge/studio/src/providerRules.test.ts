@@ -67,3 +67,12 @@ test('value rules are read from validate: allowed values, Azure id shape, ARNs a
 	assert.equal(formatIssue('["user:a@example.com","serviceAccount:b@p.iam.gserviceaccount.com"]', { type: 'list', format: 'iam-member' }), undefined);
 	assert.match(formatIssue('["dale"]', { type: 'list', format: 'iam-member' }) ?? '', /user:name@example.com/);
 });
+
+test('AWS framework wording: one (and only one), schema-hidden required blocks, Valid Values lists; ids and enums found in the summary', () => {
+	assert.deepEqual(parseOneOfDiagnostic('Invalid Attribute Combination', 'No attribute specified when one (and only one) of [host_key_body,host_key_body_wo] is required'), { members: ['host_key_body', 'host_key_body_wo'], exactly: true });
+	assert.deepEqual(parseOneOfDiagnostic('Invalid Block', 'Block key_schema must have a configuration value as the provider has marked it as required'), { members: ['key_schema'], exactly: true });
+	assert.deepEqual(parseValueDiagnostic('Invalid String Enum Value', 'Path: entity_type Given Value: fbt-entity-type Valid Values: [DOMAIN_UNIT ENVIRONMENT_PROFILE ASSET_TYPE ]'), { options: ['DOMAIN_UNIT', 'ENVIRONMENT_PROFILE', 'ASSET_TYPE'] });
+	assert.deepEqual(parseValueDiagnostic('"location" ("europe-west2") doesn\'t match regexp "^global$"', ''), { options: ['global'] });
+	assert.deepEqual(parseValueDiagnostic('expected address_family to be one of ["ipv4" "ipv6"], got fbt-address-family', ''), { options: ['ipv4', 'ipv6'] });
+	assert.deepEqual(parseValueDiagnostic('parsing "/subscriptions/0/resourceGroups/rg-fbt/providers/Example/items/fbt": parsing the Factory ID: the segment at position 5 didn\'t match. Expected a Factory ID that matched: > /subscriptions/12345678-1234-9876-4563-123456789012/resourceGroups/example-resource-group/providers/Microsoft.DataFactory/factories/factoryName', ''), { format: 'arm-id', example: '/subscriptions/12345678-1234-9876-4563-123456789012/resourceGroups/example-resource-group/providers/Microsoft.DataFactory/factories/factoryName' });
+});

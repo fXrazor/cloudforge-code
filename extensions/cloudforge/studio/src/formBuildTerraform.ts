@@ -17,6 +17,7 @@ export type FormBuildFinding = { type: string; kind: 'blank-written' | 'required
 /** The resource a palette click creates (App.addCatalogueResource), optionally with every required field filled. */
 export function formResource(entry: CatalogueEntry, provider: Provider, fill = false): Resource {
 	const id = 'fbt-' + entry.type;
+	placeholderProvider = provider;
 	const curated = getDef(entry.type)?.attributes ?? [];
 	const skip = ['name', 'location', 'region'];
 	const required = entry.fields.filter(field => field.required && !skip.includes(field.name));
@@ -77,6 +78,9 @@ function fillBlocks(blocks: ResourceBlock[], definitions: readonly BlockDefiniti
 }
 
 
+/** Which provider's id style placeholders use (set per form by formResource). */
+let placeholderProvider: Provider = 'azure';
+
 /** A syntactically valid stand-in for a required value; provider validation decides if it is acceptable. */
 export function placeholder(field: CatalogueField): string {
 	const rule = field as CatalogueField & { format?: string; example?: string };
@@ -92,7 +96,7 @@ export function placeholder(field: CatalogueField): string {
 	if ((field.type as string) === 'list' && /policy|secret/.test(field.name)) { return JSON.stringify(['fbt-' + field.name.replaceAll('_', '-')]); }
 	if ((field.type as string) === 'json' || /policy|document|_json$/.test(field.name)) { return JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::111122223333:root' }, Action: 'example:Read', Resource: '*' }] }); }
 	if (/password|secret/.test(field.name)) { return 'Fbt-Placeholder-1!'; }
-	const text = /^(tenant|subscription|client|object|principal|application)_id$/.test(field.name) ? '00000000-0000-0000-0000-000000000000' : /_ids?$/.test(field.name) ? '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fbt/providers/Example/items/fbt' : /prefix|cidr|address_space/.test(field.name) ? '10.0.1.0/24' : 'fbt-' + field.name.replaceAll('_', '-');
+	const text = /^(tenant|subscription|client|object|principal|application)_id$/.test(field.name) ? '00000000-0000-0000-0000-000000000000' : /^account_id$/.test(field.name) && placeholderProvider === 'aws' ? '111122223333' : /_ids?$/.test(field.name) ? (placeholderProvider === 'azure' ? '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fbt/providers/Example/items/fbt' : 'fbt-' + field.name.replaceAll('_', '-')) : /prefix|cidr|address_space/.test(field.name) ? '10.0.1.0/24' : 'fbt-' + field.name.replaceAll('_', '-');
 	return (field.type as string) === 'list' || /_ids$|prefixes$|address_space$/.test(field.name) ? JSON.stringify([text]) : text;
 }
 

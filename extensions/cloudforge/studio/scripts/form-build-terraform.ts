@@ -67,7 +67,7 @@ for (let round = 1; round <= (learn ? 6 : 1); round++) {
 	for (const item of result.diagnostics) {
 		const type = typeAt(item.range?.start.line);
 		if (!type.startsWith(spec.local + '_')) { continue; }
-		const rule = parseOneOfDiagnostic(item.summary, item.detail ?? '');
+		const rule = parseOneOfDiagnostic(item.summary, item.summary + '\n' + (item.detail ?? ''));
 		if (rule && mergeOneOf(rules.oneOf as Record<string, OneOfRule[]>, type, rule)) { added++; continue; }
 		const value = parseValueDiagnostic(item.summary, item.detail ?? '');
 		const argument = item.range ? argumentPathAt(code, item.range.start.line) : undefined;

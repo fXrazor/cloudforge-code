@@ -31,6 +31,10 @@ export function parseOneOfDiagnostic(summary: string, detail: string): OneOfRule
 	if (together) { const members = normalise(together[1].split(',')); return members.length > 1 ? { members, exactly: false, together: true } : undefined; }
 	const sdk = /one of `([^`]+)` must be specified/.exec(detail);
 	if (sdk) { const members = normalise(sdk[1].split(',')); return members.length > 0 ? { members, exactly: /Invalid combination of arguments/.test(summary) } : undefined; }
+	const onlyOne = /one \(and only one\) of \[(.+?)\] is required/.exec(detail);
+	if (onlyOne) { const members = normalise(splitList(onlyOne[1])); return members.length > 1 ? { members, exactly: true } : undefined; }
+	const block = /Block ([A-Za-z_][A-Za-z0-9_]*) must have a configuration value as the provider has marked it as required/.exec(detail);
+	if (block) { return { members: [block[1]], exactly: true }; }
 	const exactly = /Exactly one of these attributes must be configured:\s*\[(.+)\]/.exec(detail);
 	if (exactly) { const members = normalise(splitList(exactly[1])); return members.length > 1 ? { members, exactly: true } : undefined; }
 	const atLeast = /At least one attribute out of \[(.+)\] must be specified/.exec(detail);
@@ -117,13 +121,19 @@ export function valueRules(type: string): Readonly<Record<string, ValueRule>> {
 
 /** A value rule from a validate diagnostic: allowed values, an Azure id shape (with the validator's example), an ARN or an IAM member. */
 export function parseValueDiagnostic(summary: string, detail: string): ValueRule | undefined {
+	detail = summary + '\n' + detail;
 	const quoted = (list: string) => [...list.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1]);
 	const sdkEnum = /expected .+? to be one of \[(.*?)\], got /s.exec(detail);
 	if (sdkEnum) { const options = sdkEnum[1].includes('"') ? quoted(sdkEnum[1]) : sdkEnum[1].split(/\s+/).filter(Boolean); return options.length ? { options } : undefined; }
 	const frameworkEnum = /value must be one of:\s*\[(.*?)\]/s.exec(detail);
 	if (frameworkEnum) { const options = quoted(frameworkEnum[1]); return options.length ? { options } : undefined; }
-	const armId = /^>?\s*(\/subscriptions\/\S+)\s*$/m.exec(detail);
-	if (armId && /ID/.test(detail)) { return { format: 'arm-id', example: armId[1] }; }
+	const awsEnum = /Valid Values:\s*\[([^\]]*)\]/.exec(detail);
+	if (awsEnum) { const options = awsEnum[1].split(/\s+/).filter(Boolean); return options.length ? { options } : undefined; }
+	const literal = /doesn't match regexp "\^([A-Za-z0-9_.-]+)\$"/.exec(detail);
+	if (literal) { return { options: [literal[1]] }; }
+	// The validator's own example id; never the check's stand-in (…/providers/Example/items/fbt).
+	const armId = [...detail.matchAll(/(\/subscriptions\/[^\s`"',]+)/g)].map(match => match[1]).find(id => !/\/Example\/items\//.test(id));
+	if (armId && /ID/.test(detail)) { return { format: 'arm-id', example: armId.replace(/[.:]$/, '') }; }
 	if (/Invalid ARN|is an invalid ARN/.test(summary + ' ' + detail)) { return { format: 'arn' }; }
 	if (/invalid value .* for member/i.test(detail)) { return { format: 'iam-member' }; }
 	return undefined;
@@ -164,7 +174,12 @@ const conventions = (type: string, attributes: AttrDef[]): AttrDef[] => attribut
 	const next = !attribute.format && (arn || member) ? { ...attribute, format: arn ? 'arn' as const : 'iam-member' as const } : attribute;
 	return next.children ? { ...next, children: conventions(type, next.children) } : next;
 });
-setAttributeEnhancer((type, attributes) => { const rules = valueRules(type); return conventions(type, Object.keys(rules).length ? enhance(attributes, rules, '') : attributes); });
+/** A one-member pick-one group is a plain requirement: mark the argument or block required so the form flags it and new resources get the block. */
+const requiredByRule = (type: string, attributes: AttrDef[]): AttrDef[] => {
+	const names = new Set(oneOfRules(type).filter(rule => rule.members.length === 1 && !rule.together && !rule.members[0].includes('.')).map(rule => rule.members[0]));
+	return names.size ? attributes.map(attribute => names.has(attribute.name) && !attribute.required && !attribute.readOnly ? { ...attribute, required: true } : attribute) : attributes;
+};
+setAttributeEnhancer((type, attributes) => { const rules = valueRules(type); return requiredByRule(type, conventions(type, Object.keys(rules).length ? enhance(attributes, rules, '') : attributes)); });
 
 const looksLikeExpression = (value: string) => /^(var|local|data|module)\.|^[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_]|\$\{/.test(value.trim());
 
