@@ -2982,3 +2982,6 @@ On codex/backlog-dec6 based on ed7cc882582 in the canvas-code-sync worktree, can
 
 ## 6 December 2026 Restricted mode during an Auto-save preview
 On codex/backlog-dec6 at 9c5188c14d2, App.tsx and autoSaveQueue.ts invalidate the current preview when either Studio editor selects Restricted. The queue consumes the old reply before starting a fresh preview in Auto. Already-issued applies finish their revision handshake. Added autoSaveQueue.test.ts coverage. Studio suite passed 413 tests; final mode-ref guard passed typecheck and all 13 queue tests. Packaged host timing remains unverified.
+
+## 6 December 2026 duplicate Terraform dependencies
+On codex/backlog-dec6 based on b666a32932b, the duplicate command in canvasOperations.ts now maps explicit depends_on IDs through the selection copy map. A model.test.ts regression reproduced the original resource reference when copying a VM and NIC together. Patch whitespace check passed. At handoff the post-fix test and typecheck processes had not reported results.

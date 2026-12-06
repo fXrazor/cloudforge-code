@@ -1058,3 +1058,13 @@ test('moving a frame respects a locked descendant of a member container', () => 
 	assert.equal(moved.items.find(item => item.id === 'note')!.positions.visual.x, 120);
 	assert.deepEqual(moved.resources, before.resources);
 });
+
+test('duplicate redirects explicit Terraform dependencies only when their targets were copied', () => {
+	const architecture = sampleArchitecture();
+	const vm = architecture.resources.find(resource => resource.id === 'vm')!;
+	vm.meta = { dependsOn: ['nic', 'network'] };
+	const fragment = selectionFragment(architecture, ['vm', 'nic']);
+	const copied = applyCanvasCommand(architecture, { kind: 'duplicate', fragment, idMap: { vm: 'vm-copy', nic: 'nic-copy' }, offset: 20 });
+	assert.deepEqual(copied.resources.find(resource => resource.id === 'vm-copy')?.meta?.dependsOn, ['nic-copy', 'network']);
+	assert.deepEqual(vm.meta.dependsOn, ['nic', 'network']);
+});
