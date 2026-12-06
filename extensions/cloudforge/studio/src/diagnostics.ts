@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { listedRegion } from './regionMatch.ts';
+import { reservedSubnetFindings } from './reservedSubnets.ts';
 import type { Architecture, Resource } from './model.ts';
 import { checkDraft } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -65,6 +66,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			if(item.value.includes(':')){add(resource.id,'warning','IPv6 range checks are not available locally.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 			else if(item.value&&!item.range){add(resource.id,'error','Enter a valid IPv4 CIDR range.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 		}
+		for(const message of reservedSubnetFindings(resource)){add(resource.id,'error',message,'address_prefixes');}
 		if(resource.kind==='subnet'||['azurerm_subnet','aws_subnet','google_compute_subnetwork'].includes(resourceDefinition(resource).type)){
 			const parent=parentNetwork(architecture,resource);
 			const outer=parent?ranges(parent).flatMap(item=>item.range?[item.range]:[]):[];

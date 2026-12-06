@@ -27,7 +27,7 @@ only kept for imported code; never mix the two on one network (the provider over
 
 1. **Address planner on the network form**: a bar showing the space, used and free blocks; pick a size
    (/24, /26, /27) and click a free block to create a subnet with that range.
-2. **Reserved and special subnets**: names and minimum sizes (GatewaySubnet /27, AzureFirewallSubnet /26,
+2. **Reserved and special subnets** (done 6 Dec: local check flags GatewaySubnet, RouteServerSubnet, AzureFirewallSubnet, AzureBastionSubnet and AzureFirewallManagementSubnet when the range is smaller than the minimum; usable-host count still to do): names and minimum sizes (GatewaySubnet /27, AzureFirewallSubnet /26,
    AzureBastionSubnet /26, AzureFirewallManagementSubnet /26); warn on wrong name or too small.
    Note Azure keeps 5 addresses in every subnet; show usable host count.
 3. **Cross-network overlap**: warn when peered networks (or hub and spoke) overlap; check VPN / on-prem ranges
