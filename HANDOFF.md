@@ -116,6 +116,15 @@
 - **Not run:** Live Windows Code OSS Workbench click-through.
 - **Next:** Remaining items in `NETWORK-ADDRESSING-PLAN.md` are per-AZ subnet layout helper (Slice 5 remainder) and IPv6/dual-stack validation (Slice 8).
 
+## Project board: delete architecture (spec-driven, option A) — Claude, 6 December 2026
+
+Spec [SPEC-project-board-delete.md](spec/SPEC-project-board-delete.md) (approved, deletion authority = new Rust method). Plan [project-board-delete-plan.md](docs/cloudforge/tasks/project-board-delete-plan.md). Cross-repo: Backend `deleteArchitecture` + guarded `remove_child` (CloudForge-Backend `c16dc2e`), desktop wiring here.
+
+- **What (desktop):** added `controller.deleteArchitecture` (confirmation naming the architecture → service `deleteArchitecture` → on success reload project + clear an open canvas for it + truthful message; on failure leave board unchanged), registered `cloudforge.deleteArchitecture` command (palette + tree context menu on readable architecture rows, nls title), and added a per-card delete control to the gallery/board webview (posts a `delete` message). Strict parsing preserved; the extension reads no files — the Rust service deletes.
+- **Files:** `src/project/controller.ts`, `src/project/index.ts`, `src/project/galleryPanel.ts`, `src/project/galleryHtml.ts`, `package.json`, `package.nls.json`, `test/projectGallery.test.ts`.
+- **Checks:** extension `tsc` clean, full suite **281/281**, esbuild exit 0, manifests valid JSON. Backend `c16dc2e`: build, 244 tests, clippy, fmt clean. Not run: live Workbench delete (needs a rebuilt service with `deleteArchitecture`).
+- **Remaining (capabilities 2–3):** board-view health surfacing and layout CSS fixes still to do per the plan.
+
 ## Network Addressing Slices 1 & 6: Visual Address Planner & Inline Subnet Conversion — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-addressing-slices-1-6`, based on `origin/main` (`1598eee05bd`). Desktop Studio only; zero Rust backend or canonical protocol changes. Paired Backend docs cleanup merged in `CloudForge-Backend` PR #24 (`78457e7`).

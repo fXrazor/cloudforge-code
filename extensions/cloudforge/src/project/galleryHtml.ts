@@ -59,6 +59,14 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 .secondary:hover { background: var(--vscode-toolbar-hoverBackground); }
 :focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--cf-accent-text)); outline-offset: 2px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
+.grid > li { position: relative; }
+.card-delete {
+	position: absolute; top: 8px; right: 8px; z-index: 1; width: 26px; height: 26px; min-height: 0; padding: 0;
+	display: grid; place-items: center; color: var(--vscode-foreground); background: var(--cf-card);
+	border: 1px solid var(--cf-border); border-radius: 6px; opacity: 0; transition: opacity 0.12s ease;
+}
+.grid > li:hover .card-delete, .grid > li:focus-within .card-delete { opacity: 1; }
+.card-delete:hover { color: var(--vscode-errorForeground, #C0392B); border-color: var(--vscode-errorForeground, #C0392B); }
 .card {
 	width: 100%; height: 100%; text-align: left; padding: 0; overflow: hidden; display: flex; flex-direction: column;
 	color: inherit; background: var(--cf-card); border: 1px solid var(--cf-border); border-radius: 10px;
@@ -177,6 +185,13 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 			button.appendChild(body);
 			button.addEventListener('click', () => vscode.postMessage({ type: 'open', architectureId: card.architectureId }));
 			item.appendChild(button);
+			const remove = el('button', 'card-delete');
+			remove.type = 'button';
+			remove.setAttribute('aria-label', 'Delete ' + card.displayName);
+			remove.title = 'Delete ' + card.displayName;
+			remove.textContent = '×';
+			remove.addEventListener('click', () => vscode.postMessage({ type: 'delete', architectureId: card.architectureId }));
+			item.appendChild(remove);
 			grid.appendChild(item);
 		}
 		const total = state.cards.length;

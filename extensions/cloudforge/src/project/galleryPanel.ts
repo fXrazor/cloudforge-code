@@ -13,7 +13,8 @@ import { callProjectService } from './service';
 
 type GalleryMessage =
 	| { readonly type: 'ready' | 'newArchitecture' | 'openTemplates' | 'refresh' }
-	| { readonly type: 'open'; readonly architectureId: string };
+	| { readonly type: 'open'; readonly architectureId: string }
+	| { readonly type: 'delete'; readonly architectureId: string };
 
 function parseMessage(value: unknown): GalleryMessage | undefined {
 	if (typeof value !== 'object' || value === null) {
@@ -25,6 +26,8 @@ function parseMessage(value: unknown): GalleryMessage | undefined {
 			return { type: message.type };
 		case 'open':
 			return typeof message.architectureId === 'string' ? { type: 'open', architectureId: message.architectureId } : undefined;
+		case 'delete':
+			return typeof message.architectureId === 'string' ? { type: 'delete', architectureId: message.architectureId } : undefined;
 		default:
 			return undefined;
 	}
@@ -94,6 +97,11 @@ export class ProjectGalleryPanel implements Disposable {
 			case 'open':
 				if (this.controller.current?.architectures.some(item => item.architectureId === message.architectureId)) {
 					await this.controller.openArchitectureCanvas(message.architectureId);
+				}
+				break;
+			case 'delete':
+				if (this.controller.current?.architectures.some(item => item.architectureId === message.architectureId)) {
+					await this.controller.deleteArchitecture(message.architectureId);
 				}
 				break;
 			case 'newArchitecture':

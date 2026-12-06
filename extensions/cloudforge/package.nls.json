@@ -24,6 +24,7 @@
 	"command.lintArchitecture": "Lint Architecture (TFLint & Trivy)",
 	"command.clearLintFindings": "Clear Lint Findings",
 	"command.renameArchitecture": "Rename Architecture",
+	"command.deleteArchitecture": "Delete Architecture",
 	"command.revealArchitectureFolder": "Reveal Architecture Folder in Explorer",
 	"command.revealRepositoryFolder": "Reveal Repository Folder in Explorer",
 	"command.reattachRepository": "Add Repository Folder to Workspace…",
