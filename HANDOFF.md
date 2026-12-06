@@ -1,6 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Network Addressing Slices 2–4 & Multi-Cloud Subnet Parity — 6 December 2026
 
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-addressing-slices-2-3`, based on `origin/main` (`a6943d8008d`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `diagnostics.ts`, `ResourceFields.tsx`, `App.tsx`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Slice 2 (Reserved Azure subnets & usable host counts):** Added `usableHostCount(prefix, provider)` (Azure/AWS reserve 5, GCP reserves 4), `reservedSubnetRule` enforcing exact names and minimum CIDRs (`GatewaySubnet` `/27`, `AzureFirewallSubnet` `/26`, `AzureFirewallManagementSubnet` `/26`, `AzureBastionSubnet` `/26`, `RouteServerSubnet` `/27`), near-miss reserved name warnings, provider minimum subnet size checks (Azure `/29`, AWS `/28`, GCP `/29`), and usable host count display in `addressHint` and the Network **Subnets** card (`ResourceFields.tsx`).
+  - **Slice 3 (Peered/connected cross-network overlap):** Added `peeredNetworkPairs` detecting directly connected networks and peering resources (`azurerm_virtual_network_peering`, `aws_vpc_peering_connection`, `google_compute_network_peering`) and flagging overlapping CIDR ranges as an `error`.
+  - **Slice 4 (CIDR expressions & variable defaults):** Added `evaluateCidrExpression` supporting `var.<name>` (non-sensitive defaults only; sensitive variables never expanded) and `cidrsubnet(prefix, newbits, netnum)`, integrated into `addressRanges` and `diagnostics.ts` so expression-built CIDRs participate in overlap, containment, and reserved-subnet checks.
+  - **Slice 5 (partial AWS/GCP parity):** Added `subnetSeedSettings` seeding `cidr_block` (`aws_subnet`) and `ip_cidr_range` (`google_compute_subnetwork`) alongside `address_prefixes` (`azurerm_subnet`) in `App.tsx`.
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **438/438 passed, 0 failed** (including **9/9** in `src/networkAddressing.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **279/279 passed, 0 failed**.
+  - Cross-repo audit check: verified all 8 `ponytail-audit` Must-Fix items (and Should-Fix #9–#17) are already fixed and passing on `CloudForge-Backend` `origin/main` (`afc629f`, **303/303** Rust tests + Clippy + `rustfmt` + 52 protocol fixtures clean).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Merge PR into `main`; remaining Network Addressing slices in `NETWORK-ADDRESSING-PLAN.md` are Slice 1 (visual address-planner bar on the network form), Slice 5 remainder (secondary ranges / per-AZ layout), Slice 6 (convert inline subnets), Slice 7 (delegations/service endpoints), and Slice 8 (IPv6).
 
 ## 2026-12-06 later (Claude, thread 3g35jq): forms fixed against the provider check
 
