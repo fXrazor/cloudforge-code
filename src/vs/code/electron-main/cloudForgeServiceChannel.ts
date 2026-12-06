@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -787,6 +787,24 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				return undefined;
 			}
 			return { workspaceId: value.workspaceId, provider: value.provider, ...(value.alias !== undefined ? { alias: value.alias } : {}) };
+		case 'listAzureVmSizes':
+		case 'listAzureAksVersions': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'location', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
+			if (!/^[a-z0-9]{2,40}$/.test(location)) {
+				return undefined;
+			}
+			let subscriptionId: string | undefined;
+			if (value.subscriptionId !== undefined) {
+				if (typeof value.subscriptionId !== 'string' || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value.subscriptionId.trim())) {
+					return undefined;
+				}
+				subscriptionId = value.subscriptionId.trim().toLowerCase();
+			}
+			return { workspaceId: value.workspaceId, location, ...(subscriptionId ? { subscriptionId } : {}) };
+		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':
 		case 'removeCloudConnection': {

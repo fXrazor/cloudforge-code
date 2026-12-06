@@ -15,6 +15,8 @@ import {
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
 	type CanvasStartContext,
+	type CanvasAzureAksVersionsPayload,
+	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
 	type CanvasDependencyReport,
 	type CanvasDetectedEngine,
@@ -107,6 +109,8 @@ export interface CanvasPanelHost {
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
+	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
+	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasDependencyReport | undefined>;
 	onReadModule?(
 		workspaceId: string,
@@ -904,6 +908,50 @@ export class CloudForgeCanvasPanel implements Disposable {
 					} else {
 						this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: null, error: outcome.message });
 					}
+				}
+				return;
+			}
+			case 'requestAzureVmSizes': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzureVmSizes) {
+					this.post({
+						type: 'azureVmSizes',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live Azure VM SKU discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							skus: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzureVmSizes(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azureVmSizes', data: payload });
+				}
+				return;
+			}
+			case 'requestAzureAksVersions': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzureAksVersions) {
+					this.post({
+						type: 'azureAksVersions',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live Azure AKS version discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzureAksVersions(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azureAksVersions', data: payload });
 				}
 				return;
 			}

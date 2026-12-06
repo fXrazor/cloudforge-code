@@ -788,6 +788,7 @@
 	let lastFocus = null;
 	function openModal(html, size) {
 		lastFocus = document.activeElement;
+		S.confirmClose = false;
 		$('#modal-root').innerHTML = '<div class="modal-wrap" data-scrim><div class="modal' + (size ? ' ' + size : '') + '" role="dialog" aria-modal="true" aria-labelledby="m-title">' + html + '</div></div>';
 		sizePanAreas();
 		const f = $('#modal-root .modal [autofocus]') || $('#modal-root .modal button, #modal-root .modal input');
@@ -795,8 +796,32 @@
 	}
 	function closeModal() {
 		$('#modal-root').innerHTML = '';
-		S.modal = undefined; S.quick = undefined; S.wizard = undefined; S.add = undefined;
+		S.modal = undefined; S.quick = undefined; S.wizard = undefined; S.add = undefined; S.confirmClose = false;
 		if (lastFocus && lastFocus.focus && document.body.contains(lastFocus)) { lastFocus.focus(); }
+	}
+	function modalHasProgress() {
+		if (S.modal === 'create' && S.wizard) {
+			const W = S.wizard;
+			if (W.step > 1 || (W.name && W.name.trim() !== '')) { return true; }
+			return Object.values(W.values || {}).some(v => typeof v === 'string' && v.trim() !== '');
+		}
+		if (S.modal === 'add' && S.add) {
+			const A = S.add;
+			if (A.stage !== 'values') { return true; }
+			return Object.values(A.values || {}).some(v => typeof v === 'string' && v.trim() !== '');
+		}
+		return false;
+	}
+	function requestCloseModal() {
+		if (!modalHasProgress()) { closeModal(); return; }
+		S.confirmClose = true;
+		refreshModal('m-keep-editing');
+	}
+	function confirmCloseBarHtml() {
+		if (!S.confirmClose) { return ''; }
+		return '<div class="m-confirm-close" role="alert"><span class="ic">' + ICON.warn + '</span><span>You have unsaved wizard progress. Discard your entries and close?</span><span class="sp"></span>' +
+			'<button type="button" class="btn secondary" id="m-keep-editing" data-keep-modal>Keep editing</button>' +
+			'<button type="button" class="btn primary" data-discard-modal>Discard &amp; close</button></div>';
 	}
 	const modalOpen = () => !!$('#modal-root .modal');
 	function quickHtml(t) {
@@ -920,7 +945,7 @@
 		return '<div class="m-head"><div class="top"><h2 id="m-title">Create architecture from ' + esc(t.name) + '</h2><button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div>' +
 			'<ol class="steps">' + STEPS.map((s, i) => '<li' + (i + 1 === W.step ? ' aria-current="step"' : i + 1 < W.step ? ' class="done"' : '') + '><b>' + (i + 1 < W.step ? '✓' : i + 1) + '</b>' + s + '</li>').join('') + '</ol></div>' +
 			'<div class="m-body">' + body + '</div>' +
-			'<div class="m-foot"><span class="note">Step ' + W.step + ' of 4</span><span class="sp"></span>' + (W.step > 1 ? '<button type="button" class="btn secondary" data-wstep="-1"' + (busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal>Cancel</button>') +
+			'<div class="m-foot">' + confirmCloseBarHtml() + '<span class="note">Step ' + W.step + ' of 4</span><span class="sp"></span>' + (W.step > 1 ? '<button type="button" class="btn secondary" data-wstep="-1"' + (busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal>Cancel</button>') +
 			(W.step < 4 ? '<button type="button" class="btn primary" data-wstep="1"' + (nextDisabled ? ' disabled' : '') + '>Next</button>' : '<button type="button" class="btn primary" data-wcreate' + (busy || !ready || !S.project || !d.details.usable ? ' disabled' : '') + '>' + (busy ? 'Creating…' : 'Create architecture') + '</button>') + '</div>';
 	}
 	function createDraft(key, name = '', values = {}) {
@@ -976,7 +1001,7 @@
 				: d.error ? '<p role="alert">' + esc(d.error) + '</p>'
 					: parameterSummaryHtml(d.fields) + d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, A); }).join('') +
 						'<p class="note">A value you enter becomes the default of the variable the template adds. If ' + esc(S.project && S.project.activeName ? S.project.activeName : 'the architecture') + ' already declares a variable with that name, its own value is kept.</p>';
-			return head + '<div class="m-body">' + (A.failure ? '<div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.failure) + '</p></div>' : '') + body + '</div><div class="m-foot"><span class="note">' + esc(plural(asked.length, 'value', 'values')) + ' you can set</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button>' +
+			return head + '<div class="m-body">' + (A.failure ? '<div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.failure) + '</p></div>' : '') + body + '</div><div class="m-foot">' + confirmCloseBarHtml() + '<span class="note">' + esc(plural(asked.length, 'value', 'values')) + ' you can set</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button>' +
 				'<button type="button" class="btn primary" data-addreview' + (!d || d.pending || d.error ? ' disabled' : '') + '>Review</button></div>';
 		}
 		if (A.pending && !A.plan) {
@@ -1000,7 +1025,7 @@
 			(ranges.length ? '<p><strong>Address ranges</strong></p>' + addRows(ranges.map(item => esc(item.message))) : '') +
 			'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> Existing variables are kept. New variables use the values you entered, or the template defaults. CloudForge does not run terraform init, plan or apply.</p></div>';
 		const busy = !!A.applying;
-		return head + '<div class="m-body">' + body + '</div><div class="m-foot"><span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span><button type="button" class="btn secondary" data-addback' + (busy ? ' disabled' : '') + '>Back</button><button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>' +
+		return head + '<div class="m-body">' + body + '</div><div class="m-foot">' + confirmCloseBarHtml() + '<span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span><button type="button" class="btn secondary" data-addback' + (busy ? ' disabled' : '') + '>Back</button><button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>' +
 			'<button type="button" class="btn primary" data-addapply' + (busy || !files.length ? ' disabled' : '') + '>' + (busy ? 'Adding…' : 'Add to architecture') + '</button></div>';
 	}
 	function openAdd(key) {
@@ -1185,8 +1210,10 @@
 			if (d.zoom === 'fit') { setVB(svg, svg.dataset.vb.split(' ').map(Number)); if (svg.closest('#hero')) { S.heroVB = undefined; } } else { zoomSvg(svg, d.zoom === 'in' ? 1 / 1.25 : 1.25); }
 			return;
 		}
-		if (d.scrim !== undefined) { if (e.target === el) { closeModal(); } return; }
-		if (d.closeModal !== undefined) { closeModal(); return; }
+		if (d.scrim !== undefined) { if (e.target === el) { requestCloseModal(); } return; }
+		if (d.closeModal !== undefined) { requestCloseModal(); return; }
+		if (d.keepModal !== undefined) { S.confirmClose = false; refreshModal(); return; }
+		if (d.discardModal !== undefined) { closeModal(); return; }
 		if (d.quick) { e.stopPropagation(); openQuick(d.quick); return; }
 		if (d.wizard) { e.stopPropagation(); if (!el.disabled) { openWizard(d.wizard); } return; }
 		if (d.add && d.addapply === undefined) { e.stopPropagation(); if (!el.disabled) { openAdd(d.add); } return; }
@@ -1272,7 +1299,10 @@
 		const active = document.activeElement;
 		const typing = active && /INPUT|TEXTAREA|SELECT/.test(active.tagName);
 		if (e.key === 'Escape') {
-			if (modalOpen()) { closeModal(); }
+			if (modalOpen()) {
+				if (S.confirmClose) { S.confirmClose = false; refreshModal(); }
+				else { requestCloseModal(); }
+			}
 			else if (S.drawer) { S.drawer = false; render(); }
 			else if (S.menu) { S.menu = false; render(); }
 			return;

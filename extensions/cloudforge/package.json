@@ -457,6 +457,12 @@
 				"icon": "$(edit)"
 			},
 			{
+				"command": "cloudforge.deleteArchitecture",
+				"title": "%command.deleteArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(trash)"
+			},
+			{
 				"command": "cloudforge.revealArchitectureFolder",
 				"title": "%command.revealArchitectureFolder%",
 				"category": "%displayName%",
@@ -1424,6 +1430,11 @@
 					"command": "cloudforge.renameArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
 					"group": "1_actions@0"
+				},
+				{
+					"command": "cloudforge.deleteArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
+					"group": "1_actions@4"
 				},
 				{
 					"command": "cloudforge.revealArchitectureFolder",

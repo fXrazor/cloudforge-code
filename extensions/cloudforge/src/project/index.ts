@@ -55,6 +55,10 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 		commands.registerCommand('cloudforge.resetIgnoredImports', () => controller.resetIgnoredImports()),
 		commands.registerCommand('cloudforge.installGit', () => ensureGit()),
 		commands.registerCommand('cloudforge.renameArchitecture', (arg?: unknown) => controller.renameArchitecture(extractArchitectureId(arg))),
+		commands.registerCommand('cloudforge.deleteArchitecture', (arg?: unknown) => {
+			const id = extractArchitectureId(arg);
+			return id ? controller.deleteArchitecture(id) : undefined;
+		}),
 		commands.registerCommand('cloudforge.openArchitecture', (arg?: unknown) => {
 			const id = extractArchitectureId(arg);
 			return id ? controller.openArchitecture(id) : undefined;
