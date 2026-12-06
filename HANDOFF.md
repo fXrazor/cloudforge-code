@@ -2988,3 +2988,6 @@ On codex/backlog-dec6 based on b666a32932b, the duplicate command in canvasOpera
 
 ## Nested Terraform copy verification
 Branch codex/backlog-dec6, base 1e1e415cdea. Duplicate now retargets terraformExtras block associations recursively in the cloned resource. The nested block regression and the previous explicit dependency regression both passed in a standalone Node test bundle of the current canvasOperations.ts and model.test.ts. Standard worktree test execution stalled, so this verifies the two focused cases only. The form autosave edits remain separate.
+
+## Terraform issue inventory, 6 December 2026
+See [individual Terraform follow-ups](docs/cloudforge/terraform-issue-handoff.md) for eight separately assignable Studio tasks, source evidence, existing fixes and acceptance cases. Documentation only on codex/backlog-dec6 based on 02e5f1796a8. Cross-check Plane before filing tickets.
