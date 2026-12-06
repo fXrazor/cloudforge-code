@@ -1,5 +1,25 @@
 # CloudForge Code OSS handoff
 
+## Network Addressing Slices 5 & 7 + NSG Rule & Association Validation Overhaul — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-slice-7-and-nsg-rules`, based on `origin/main` (`5eacf862e0f`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `diagnostics.ts`, `resourceLinks.ts`, `ResourceLinks.tsx`, `attributeBlocks.test.ts`, `resourceLinks.test.ts`, `formBuildTerraform.ts`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Network Addressing Slice 7 (Azure Subnet Delegations):** Added `AZURE_SUBNET_DELEGATIONS` / `subnetDelegationRule` enforcing minimum subnet sizes for common Azure service delegations (`Microsoft.Web/serverFarms` `/28`, `Microsoft.App/environments` `/27`, `Microsoft.Sql/managedInstances` `/27`, `Microsoft.DBforPostgreSQL/flexibleServers` `/28`, `Microsoft.DBforMySQL/flexibleServers` `/28`, `Microsoft.ContainerInstance/containerGroups` `/29`, `Microsoft.Netapp/volumes` `/28`) and Azure's single-delegation-per-subnet limit.
+  - **Network Addressing Slice 5 (AWS/GCP Secondary CIDRs):** Extended `addressRanges` to include `aws_vpc_ipv4_cidr_block_association` secondary VPC CIDR blocks and extended `addressFindings` to validate GCP `secondary_ip_range` CIDR alignment and overlap against primary and sibling secondary ranges.
+  - **NSG Rules & Association Rules Overhaul (`diagnostics.ts`, `resourceLinks.ts`, `ResourceLinks.tsx`, `formBuildTerraform.ts`):**
+    - Extended `securityRuleFindings` to validate **separate `azurerm_network_security_rule` resources** (priority `100..4096`, unique priority per direction, unique rule name per NSG) in addition to inline `security_rule {}` blocks.
+    - Enforced Azure's singular vs. plural exclusivity (`source_port_range`/`source_port_ranges`, `destination_port_range`/`destination_port_ranges`, `source_address_prefix`/`source_address_prefixes`, `destination_address_prefix`/`destination_address_prefixes`) and added public admin-port exposure warnings (Inbound `Allow` from `*`/`Internet`/`0.0.0.0/0` to ports `22`, `3389`, `5985`, `5986`, or `*`).
+    - Added 1-to-1 single-slot association conflict checks (`azurerm_subnet_network_security_group_association`, `azurerm_network_interface_security_group_association`, `azurerm_subnet_route_table_association`), forbidden NSG association errors on `AzureFirewallSubnet` / `AzureFirewallManagementSubnet` / `RouteServerSubnet`, and unassociated NSG warnings when an NSG has rules but no subnet/NIC association.
+    - Added `associationConflictReason` in `resourceLinks.ts` and wired it into `ResourceLinks.tsx` so the **Associate with** picker prevents creating duplicate 1-to-1 NSG/route-table associations or associating NSGs with forbidden reserved subnets.
+    - Updated `formBuildTerraform.ts` to seed `priority` fields with `'100'` instead of `'1'` so generated Azure NSG rules satisfy the `100..4096` rule.
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **445/445 passed, 0 failed** (including **13/13** in `src/networkAddressing.test.ts`, **6/6** in `src/attributeBlocks.test.ts`, and **4/4** in `src/resourceLinks.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Remaining items in `NETWORK-ADDRESSING-PLAN.md` are per-AZ subnet layout helper (Slice 5 remainder) and IPv6/dual-stack validation (Slice 8).
+
 ## Network Addressing Slices 1 & 6: Visual Address Planner & Inline Subnet Conversion — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-addressing-slices-1-6`, based on `origin/main` (`1598eee05bd`). Desktop Studio only; zero Rust backend or canonical protocol changes. Paired Backend docs cleanup merged in `CloudForge-Backend` PR #24 (`78457e7`).

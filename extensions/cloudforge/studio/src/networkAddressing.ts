@@ -29,6 +29,29 @@ const AZURE_RESERVED_SUBNETS: readonly ReservedSubnetRule[] = [
 	{ exactName: 'RouteServerSubnet', minPrefix: 27, service: 'Azure Route Server', aliases: ['routeserversubnet'] },
 ];
 
+export type SubnetDelegationRule = {
+	readonly serviceName: string;
+	readonly label: string;
+	readonly minPrefix: number;
+	readonly recommendedPrefix?: number;
+};
+
+export const AZURE_SUBNET_DELEGATIONS: readonly SubnetDelegationRule[] = [
+	{ serviceName: 'Microsoft.Web/serverFarms', label: 'Azure App Service VNet Integration', minPrefix: 28, recommendedPrefix: 26 },
+	{ serviceName: 'Microsoft.App/environments', label: 'Azure Container Apps Environment', minPrefix: 27, recommendedPrefix: 23 },
+	{ serviceName: 'Microsoft.Sql/managedInstances', label: 'Azure SQL Managed Instance', minPrefix: 27 },
+	{ serviceName: 'Microsoft.DBforPostgreSQL/flexibleServers', label: 'PostgreSQL Flexible Server', minPrefix: 28 },
+	{ serviceName: 'Microsoft.DBforMySQL/flexibleServers', label: 'MySQL Flexible Server', minPrefix: 28 },
+	{ serviceName: 'Microsoft.ContainerInstance/containerGroups', label: 'Azure Container Instances', minPrefix: 29 },
+	{ serviceName: 'Microsoft.Netapp/volumes', label: 'Azure NetApp Files', minPrefix: 28 },
+];
+
+export function subnetDelegationRule(serviceName: string): SubnetDelegationRule | undefined {
+	const normalized = serviceName.trim().toLowerCase();
+	if (!normalized) { return undefined; }
+	return AZURE_SUBNET_DELEGATIONS.find(rule => rule.serviceName.toLowerCase() === normalized);
+}
+
 const PROVIDER_SUBNET_LIMITS: Record<Provider, { reserved: number; maxPrefix: number; label: string }> = {
 	azure: { reserved: 5, maxPrefix: 29, label: 'Azure' },
 	aws: { reserved: 5, maxPrefix: 28, label: 'AWS' },
@@ -188,6 +211,18 @@ export function addressRanges(resource: Resource, architecture?: Architecture) {
 			}
 		}
 	}
+	// AWS secondary VPC CIDR blocks (`aws_vpc_ipv4_cidr_block_association`) extend the VPC's address space.
+	if (architecture && resourceDefinition(resource).type === 'aws_vpc') {
+		for (const other of architecture.resources) {
+			if (resourceDefinition(other).type !== 'aws_vpc_ipv4_cidr_block_association') { continue; }
+			const attached = other.parentId === resource.id
+				|| Object.values(other.resourceRefs ?? {}).some(binding => binding.refs.some(ref => ref.resourceId === resource.id));
+			if (!attached) { continue; }
+			for (const secondary of addressRanges(other, architecture)) {
+				if (secondary.range) { out.push(secondary); }
+			}
+		}
+	}
 	return out;
 }
 
@@ -303,6 +338,75 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 						message: limit.label + ' subnets must be at least /' + limit.maxPrefix + ' (currently /' + item.range.prefix + '; ' + limit.label + ' reserves ' + limit.reserved + ' addresses per subnet).',
 						path: path(resource, item.name),
 					});
+				}
+			}
+			// Azure subnet delegations: at most one delegation per subnet, and respect delegated service min CIDR.
+			if (isAzureSubnet) {
+				const delegations = resource.blocks.filter(block => block.type === 'delegation');
+				if (delegations.length > 1) {
+					out.push({
+						resourceId: resource.id,
+						severity: 'error',
+						message: 'Azure allows only one delegation per subnet (currently ' + delegations.length + ').',
+						path: 'delegation',
+					});
+				}
+				for (const delegation of delegations) {
+					const serviceBlock = delegation.blocks.find(child => child.type === 'service_delegation');
+					const serviceName = (serviceBlock?.values.name ?? delegation.values.service_name ?? '').trim();
+					const rule = subnetDelegationRule(serviceName);
+					if (!rule) { continue; }
+					for (const item of items) {
+						if (item.range && item.range.prefix > rule.minPrefix) {
+							out.push({
+								resourceId: resource.id,
+								severity: 'error',
+								message: 'Subnet delegated to ' + rule.serviceName + ' (' + rule.label + ') must be at least /' + rule.minPrefix + ' (currently /' + item.range.prefix + ').',
+								path: path(resource, item.name),
+							});
+						}
+					}
+				}
+			}
+			// GCP secondary_ip_range blocks: validate CIDR alignment and overlap against primary & sibling secondary ranges.
+			if (resourceDefinition(resource).type === 'google_compute_subnetwork') {
+				const secondaryRanges: { label: string; value: string; range: Ipv4Range }[] = [];
+				for (const block of resource.blocks.filter(child => child.type === 'secondary_ip_range')) {
+					const cidr = (block.values.ip_cidr_range ?? '').trim();
+					const label = (block.values.range_name ?? '').trim() || 'secondary_ip_range';
+					if (!cidr) { continue; }
+					const parsed = ipv4Range(cidr);
+					if (parsed && !parsed.aligned) {
+						out.push({
+							resourceId: resource.id,
+							severity: 'error',
+							message: 'secondary_ip_range ' + label + ': ' + cidr + ' is not the start of a /' + parsed.prefix + ' range. Use ' + formatCidr(parsed.start, parsed.prefix) + '.',
+							path: 'secondary_ip_range.ip_cidr_range',
+						});
+					}
+					if (parsed) {
+						for (const primary of items) {
+							if (primary.range && primary.range.start <= parsed.end && primary.range.end >= parsed.start) {
+								out.push({
+									resourceId: resource.id,
+									severity: 'error',
+									message: 'secondary_ip_range ' + label + ' (' + cidr + ') overlaps the subnet primary range ' + primary.value + '.',
+									path: 'secondary_ip_range.ip_cidr_range',
+								});
+							}
+						}
+						for (const prev of secondaryRanges) {
+							if (prev.range.start <= parsed.end && prev.range.end >= parsed.start) {
+								out.push({
+									resourceId: resource.id,
+									severity: 'error',
+									message: 'secondary_ip_range ' + label + ' (' + cidr + ') overlaps secondary range ' + prev.label + ' (' + prev.value + ').',
+									path: 'secondary_ip_range.ip_cidr_range',
+								});
+							}
+						}
+						secondaryRanges.push({ label, value: cidr, range: parsed });
+					}
 				}
 			}
 		}

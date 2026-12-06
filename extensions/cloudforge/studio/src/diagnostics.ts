@@ -8,7 +8,7 @@ import { resourceDefinition } from './fixture.ts';
 import { editableFields, fieldIssue, resourceFormIssues } from './formDefinition.ts';
 import { bindingKey, fieldTargetPath, hasRefBinding } from './fieldBindings.ts';
 import { getDef } from './cloudlab-core/catalog/index.ts';
-import { inheritedReference, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
+import { inheritedReference, inheritedReferences, resourceAncestors, resourcePlacement } from './resourceHierarchy.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { policyDiagnostics } from './policyDocuments.ts';
 import { outputFindings } from './outputs.ts';
@@ -87,19 +87,233 @@ const separateRules: Record<string, { readonly inline: readonly string[]; readon
 	aws_route_table: { inline: ['route'], rules: { aws_route: 'route_table_id' } },
 };
 
+const NSG_FORBIDDEN_SUBNET_NAMES = new Set(['AzureFirewallSubnet', 'AzureFirewallManagementSubnet', 'RouteServerSubnet']);
+const NSG_EXCLUSIVITY_PAIRS: ReadonlyArray<[string, string]> = [
+	['source_port_range', 'source_port_ranges'],
+	['destination_port_range', 'destination_port_ranges'],
+	['source_address_prefix', 'source_address_prefixes'],
+	['destination_address_prefix', 'destination_address_prefixes'],
+];
+const PUBLIC_SOURCE_PREFIXES = new Set(['*', 'internet', 'any', '0.0.0.0/0', '::/0']);
+const SENSITIVE_ADMIN_PORTS = new Set(['*', '22', '3389', '5985', '5986']);
+
+function nonEmptyRuleValue(value: string | undefined): boolean {
+	if (!value) { return false; }
+	const trimmed = value.trim();
+	if (!trimmed || trimmed === '[]') { return false; }
+	try {
+		const parsed: unknown = JSON.parse(trimmed);
+		if (Array.isArray(parsed)) { return parsed.some(item => typeof item === 'string' ? item.trim().length > 0 : item != null); }
+	} catch { /* plain text */ }
+	return true;
+}
+
+function ruleValuesList(value: string | undefined): string[] {
+	if (!value) { return []; }
+	const trimmed = value.trim();
+	if (!trimmed) { return []; }
+	try {
+		const parsed: unknown = JSON.parse(trimmed);
+		if (Array.isArray(parsed)) { return parsed.map(item => String(item).trim()).filter(Boolean); }
+	} catch { /* plain text */ }
+	return [trimmed];
+}
+
+function linkedResourceId(architecture: Architecture, resource: Resource, field: string): string | undefined {
+	const direct = resource.resourceRefs?.[bindingKey({ kind: 'setting', name: field })]?.refs[0]?.resourceId;
+	if (direct) { return direct; }
+	return inheritedReferences(architecture, resource).find(ref => ref.path.join('.') === field)?.source.id;
+}
+
 /**
- * Rule checks Azure and AWS would reject or that Terraform warns about: two NSG rules with the
- * same priority and direction, and inline rules mixed with separate rule resources for the same
- * group (the provider documentation: "you cannot use ... in-line rules in conjunction with any
- * rule resources. Doing so will cause a conflict of rule settings and will overwrite rules").
+ * Rule and association checks Azure and AWS would reject or that Terraform warns about:
+ * - NSG inline `security_rule` blocks and separate `azurerm_network_security_rule` resources:
+ *   priority range (100–4096), unique priority per direction, unique rule names, singular/plural
+ *   port & address exclusivity, and risky public admin-port exposure warnings.
+ * - Inline vs. separate rule mixing on NSGs, AWS security groups, and route tables.
+ * - Single-slot 1-to-1 association conflicts (only one NSG per subnet/NIC, one route table per subnet),
+ *   forbidden NSG associations on reserved Azure subnets, and unassociated NSGs that have rules.
  */
 export function securityRuleFindings(architecture: Architecture): { resourceId: string; severity: Diagnostic['severity']; message: string; path: string }[] {
 	const out: { resourceId: string; severity: Diagnostic['severity']; message: string; path: string }[] = [];
+	const byId = new Map(architecture.resources.map(item => [item.id, item]));
+
+	const checkRuleShape = (resourceId: string, label: string, values: Record<string, string | undefined>, pathPrefix: string) => {
+		for (const [singular, plural] of NSG_EXCLUSIVITY_PAIRS) {
+			if (nonEmptyRuleValue(values[singular]) && nonEmptyRuleValue(values[plural])) {
+				out.push({
+					resourceId,
+					severity: 'error',
+					message: label + ': set either ' + singular + ' or ' + plural + ', not both.',
+					path: pathPrefix + singular,
+				});
+			}
+		}
+		const direction = (values.direction ?? 'Inbound').trim().toLowerCase();
+		const access = (values.access ?? 'Allow').trim().toLowerCase();
+		if (direction === 'inbound' && access === 'allow') {
+			const sources = [...ruleValuesList(values.source_address_prefix), ...ruleValuesList(values.source_address_prefixes)].map(item => item.toLowerCase());
+			const ports = [...ruleValuesList(values.destination_port_range), ...ruleValuesList(values.destination_port_ranges)];
+			const exposedPort = ports.find(port => SENSITIVE_ADMIN_PORTS.has(port));
+			if (sources.some(src => PUBLIC_SOURCE_PREFIXES.has(src)) && exposedPort) {
+				out.push({
+					resourceId,
+					severity: 'warning',
+					message: label + ': allows public inbound traffic to port ' + exposedPort + ' from ' + (sources[0] || '*') + '. Restrict source_address_prefix or use Azure Bastion.',
+					path: pathPrefix + 'destination_port_range',
+				});
+			}
+		}
+	};
+
+	// Track separate azurerm_network_security_rule resources grouped by target NSG.
+	const separateNsgRules = new Map<string, Resource[]>();
+	for (const resource of architecture.resources) {
+		if (resourceDefinition(resource).type !== 'azurerm_network_security_rule') { continue; }
+		const nsgId = linkedResourceId(architecture, resource, 'network_security_group_name') ?? '__unlinked__';
+		const list = separateNsgRules.get(nsgId) ?? [];
+		list.push(resource);
+		separateNsgRules.set(nsgId, list);
+	}
+
+	// Track single-slot 1-to-1 associations and associated NSGs.
+	const subnetNsgAssocs = new Map<string, Resource[]>();
+	const nicNsgAssocs = new Map<string, Resource[]>();
+	const subnetRtAssocs = new Map<string, Resource[]>();
+	const associatedNsgIds = new Set<string>();
+
+	for (const resource of architecture.resources) {
+		const type = resourceDefinition(resource).type;
+		if (type === 'azurerm_subnet_network_security_group_association') {
+			const subnetId = linkedResourceId(architecture, resource, 'subnet_id');
+			const nsgId = linkedResourceId(architecture, resource, 'network_security_group_id');
+			if (nsgId) { associatedNsgIds.add(nsgId); }
+			if (subnetId) {
+				const list = subnetNsgAssocs.get(subnetId) ?? [];
+				list.push(resource);
+				subnetNsgAssocs.set(subnetId, list);
+				const subnet = byId.get(subnetId);
+				if (subnet && NSG_FORBIDDEN_SUBNET_NAMES.has(subnet.name.trim())) {
+					out.push({
+						resourceId: resource.id,
+						severity: 'error',
+						message: 'Azure does not allow associating a network security group with ' + subnet.name + '.',
+						path: 'subnet_id',
+					});
+				}
+			}
+		} else if (type === 'azurerm_network_interface_security_group_association') {
+			const nicId = linkedResourceId(architecture, resource, 'network_interface_id');
+			const nsgId = linkedResourceId(architecture, resource, 'network_security_group_id');
+			if (nsgId) { associatedNsgIds.add(nsgId); }
+			if (nicId) {
+				const list = nicNsgAssocs.get(nicId) ?? [];
+				list.push(resource);
+				nicNsgAssocs.set(nicId, list);
+			}
+		} else if (type === 'azurerm_subnet_route_table_association') {
+			const subnetId = linkedResourceId(architecture, resource, 'subnet_id');
+			if (subnetId) {
+				const list = subnetRtAssocs.get(subnetId) ?? [];
+				list.push(resource);
+				subnetRtAssocs.set(subnetId, list);
+			}
+		}
+	}
+
+	for (const [subnetId, list] of subnetNsgAssocs) {
+		if (list.length > 1) {
+			const subnet = byId.get(subnetId);
+			for (const assoc of list.slice(1)) {
+				out.push({
+					resourceId: assoc.id,
+					severity: 'error',
+					message: 'Azure allows only one NSG association per subnet (' + (subnet?.name ?? subnetId) + ' has ' + list.length + '). Remove the duplicate association.',
+					path: 'subnet_id',
+				});
+			}
+		}
+	}
+	for (const [nicId, list] of nicNsgAssocs) {
+		if (list.length > 1) {
+			const nic = byId.get(nicId);
+			for (const assoc of list.slice(1)) {
+				out.push({
+					resourceId: assoc.id,
+					severity: 'error',
+					message: 'Azure allows only one NSG association per network interface (' + (nic?.name ?? nicId) + ' has ' + list.length + '). Remove the duplicate association.',
+					path: 'network_interface_id',
+				});
+			}
+		}
+	}
+	for (const [subnetId, list] of subnetRtAssocs) {
+		if (list.length > 1) {
+			const subnet = byId.get(subnetId);
+			for (const assoc of list.slice(1)) {
+				out.push({
+					resourceId: assoc.id,
+					severity: 'error',
+					message: 'Azure allows only one route table association per subnet (' + (subnet?.name ?? subnetId) + ' has ' + list.length + '). Remove the duplicate association.',
+					path: 'subnet_id',
+				});
+			}
+		}
+	}
+
+	// Validate separate azurerm_network_security_rule resources per NSG.
+	for (const [, rules] of separateNsgRules) {
+		const seenPriority = new Map<string, Resource[]>();
+		const seenName = new Map<string, Resource[]>();
+		for (const rule of rules) {
+			const ruleName = (rule.settings.name || rule.name).trim();
+			checkRuleShape(rule.id, 'azurerm_network_security_rule ' + ruleName, rule.settings, '');
+			if (ruleName) {
+				const byName = seenName.get(ruleName.toLowerCase()) ?? [];
+				byName.push(rule);
+				seenName.set(ruleName.toLowerCase(), byName);
+			}
+			const priority = rule.settings.priority?.trim();
+			if (!priority || priority.startsWith('var.')) { continue; }
+			const number = Number(priority);
+			if (!Number.isInteger(number) || number < 100 || number > 4096) {
+				out.push({ resourceId: rule.id, severity: 'error', message: ruleName + ': priority must be a whole number from 100 to 4096.', path: 'priority' });
+				continue;
+			}
+			const key = (rule.settings.direction || 'Inbound') + ' ' + number;
+			const list = seenPriority.get(key) ?? [];
+			list.push(rule);
+			seenPriority.set(key, list);
+		}
+		for (const [key, list] of seenPriority) {
+			if (list.length > 1) {
+				const [direction, priority] = key.split(' ');
+				for (const dup of list.slice(1)) {
+					out.push({ resourceId: dup.id, severity: 'error', message: 'Priority ' + priority + ' is used by ' + list.length + ' ' + direction.toLowerCase() + ' security rules on the same NSG. Azure needs a unique priority per direction.', path: 'priority' });
+				}
+			}
+		}
+		for (const [, list] of seenName) {
+			if (list.length > 1) {
+				const dupName = (list[0].settings.name || list[0].name).trim();
+				for (const dup of list.slice(1)) {
+					out.push({ resourceId: dup.id, severity: 'error', message: 'Duplicate rule name "' + dupName + '" on the same NSG. Azure requires unique security rule names.', path: 'name' });
+				}
+			}
+		}
+	}
+
 	for (const resource of architecture.resources) {
 		const type = resourceDefinition(resource).type;
 		if (type === 'azurerm_network_security_group') {
 			const seen = new Map<string, number>();
-			for (const rule of resource.blocks.filter(block => block.type === 'security_rule')) {
+			const seenNames = new Map<string, number>();
+			const inlineRules = resource.blocks.filter(block => block.type === 'security_rule');
+			for (const rule of inlineRules) {
+				const ruleLabel = 'security_rule ' + (rule.values.name || rule.values.priority || '');
+				checkRuleShape(resource.id, ruleLabel.trim(), rule.values, 'security_rule.');
+				const ruleName = rule.values.name?.trim();
+				if (ruleName) { seenNames.set(ruleName.toLowerCase(), (seenNames.get(ruleName.toLowerCase()) ?? 0) + 1); }
 				const priority = rule.values.priority?.trim();
 				if (!priority || priority.startsWith('var.')) { continue; }
 				const number = Number(priority);
@@ -108,6 +322,16 @@ export function securityRuleFindings(architecture: Architecture): { resourceId: 
 				seen.set(key, (seen.get(key) ?? 0) + 1);
 			}
 			for (const [key, count] of seen) { if (count > 1) { const [direction, priority] = key.split(' '); out.push({ resourceId: resource.id, severity: 'error', message: 'Priority ' + priority + ' is used by ' + count + ' ' + direction.toLowerCase() + ' security rules. Azure needs a unique priority per direction.', path: 'security_rule.priority' }); } }
+			for (const [lowerName, count] of seenNames) { if (count > 1) { out.push({ resourceId: resource.id, severity: 'error', message: 'Duplicate rule name "' + lowerName + '" (' + count + ' inline security rules). Azure requires unique rule names.', path: 'security_rule.name' }); } }
+			const hasRules = inlineRules.length > 0 || (separateNsgRules.get(resource.id)?.length ?? 0) > 0;
+			if (hasRules && !associatedNsgIds.has(resource.id)) {
+				out.push({
+					resourceId: resource.id,
+					severity: 'warning',
+					message: 'This NSG has rules configured but is not associated with any subnet or network interface. Add an association under Links so its rules take effect.',
+					path: 'security_rule',
+				});
+			}
 		}
 		const style = separateRules[type];
 		if (!style || !resource.blocks.some(block => style.inline.includes(block.type))) { continue; }
