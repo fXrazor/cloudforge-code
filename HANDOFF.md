@@ -2,6 +2,12 @@
 
 
 
+## 2026-12-06 later (Claude, thread 3g35jq): forms fixed against the provider check
+
+- Provider run on Dale's PC (clean clone Z:\CFStage\form-build-check, OpenTofu 1.13.9) found `name` written on every resource (fixed c0929bc8) and that the check used the flat catalogue instead of the provider-schema forms the app loads (fixed c3b6e9cc).
+- New resources start with their required blocks; required blocks can't be removed (93470545). Pick-one rules per provider version (src/providerRules.ts, data file learnt with `--learn-rules`, 25029e0e). Provider upgrade diff (scripts/provider-schema-diff.ts). Plan + upgrade runbook: extensions/cloudforge/studio/FORM-BUILD-TERRAFORM.md. 421 tests pass.
+- Next: re-run `form-build-terraform.ts --learn-rules` for azure, aws, gcp on Dale's PC and commit the learnt providerRules.data.ts; then value checks (ids, ARNs, IAM members).
+
 ## 2026-12-06 (Claude, thread 3g35jq): Form Build Terraform
 
 - `extensions/cloudforge/studio/src/formBuildTerraform.ts` builds every catalogue resource form (Azure, AWS, Google; 4,271 forms) the way a palette click does, fills it, projects it to Terraform and reports blank "" values, required fields not flagged, required fields not written, curated fields wrongly optional, and filled forms that still show errors. `formBuildTerraform.test.ts` fails on any of these (needs-required-block excluded until phase 4). 416/416 Studio tests pass.
