@@ -3,12 +3,17 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { auditEntry, filledTerraform, type FormBuildFinding } from './formBuildTerraform.ts';
 import type { CatalogueEntry } from './model.ts';
+import { ensureTypes, setCatalogReader } from './cloudlab-core/catalog/index.ts';
+
+// Load the full provider-schema forms the app loads when a form opens (lists, nested blocks, min items).
+setCatalogReader(async file => JSON.parse(readFileSync(new URL('../assets/provider-forms/' + file, import.meta.url), 'utf8')));
+await ensureTypes(['azure.json', 'aws.json', 'gcp.json'].flatMap(file => (JSON.parse(readFileSync(new URL('../assets/catalogue/' + file, import.meta.url), 'utf8')) as { entries: CatalogueEntry[] }).entries.map(entry => entry.type)));
 
 const catalogue = (file: string) => JSON.parse(readFileSync(new URL('../assets/catalogue/' + file, import.meta.url), 'utf8')) as { version: string; entries: CatalogueEntry[] };
 
 test('Form Build Terraform: every Azure resource form writes no blanks, flags empty required fields and writes them once filled', () => {
 	const { entries } = catalogue('azure.json');
-	const findings: FormBuildFinding[] = entries.flatMap(entry => auditEntry(entry, 'azure')).filter(item => item.kind !== 'needs-required-block');
+	const findings: FormBuildFinding[] = entries.flatMap(entry => auditEntry(entry, 'azure'));
 	const kinds = [...new Set(findings.map(item => item.kind))];
 	const summary = kinds.map(kind => { const items = findings.filter(item => item.kind === kind); return kind + ': ' + items.length + ' (e.g. ' + items.slice(0, 5).map(item => item.type + (item.field ? '.' + item.field : '')).join(', ') + ')'; });
 	assert.deepEqual(summary, []);
@@ -17,7 +22,7 @@ test('Form Build Terraform: every Azure resource form writes no blanks, flags em
 for (const [file, provider] of [['aws.json', 'aws'], ['gcp.json', 'gcp']] as const) {
 	test('Form Build Terraform: every ' + provider + ' resource form writes no blanks, flags empty required fields and writes them once filled', () => {
 		const { entries } = catalogue(file);
-		const findings = entries.flatMap(entry => auditEntry(entry, provider)).filter(item => item.kind !== 'needs-required-block');
+		const findings = entries.flatMap(entry => auditEntry(entry, provider));
 		const kinds = [...new Set(findings.map(item => item.kind))];
 		assert.deepEqual(kinds.map(kind => { const items = findings.filter(item => item.kind === kind); return kind + ': ' + items.length + ' (e.g. ' + items.slice(0, 5).map(item => item.type + (item.field ? '.' + item.field : '')).join(', ') + ')'; }), []);
 	});
@@ -37,4 +42,13 @@ test('Form Build Terraform: name is written only where the provider has a config
 		const used = [...new Set([...code.matchAll(/\bvar\.([A-Za-z_][A-Za-z0-9_-]*)/g)].map(match => match[1]))];
 		assert.deepEqual(used.filter(name => !declared.has(name)), [], provider + ' undeclared inputs');
 	}
+});
+
+test('A new resource starts with the blocks its provider requires (Application Gateway, CodeBuild)', async () => {
+	const { formResource } = await import('./formBuildTerraform.ts');
+	const find = (file: string, type: string) => catalogue(file).entries.find(entry => entry.type === type)!;
+	const gateway = formResource(find('azure.json', 'azurerm_application_gateway'), 'azure');
+	for (const type of ['frontend_port', 'frontend_ip_configuration', 'sku', 'backend_address_pool', 'gateway_ip_configuration']) { assert.ok(gateway.blocks.some(block => block.type === type), type); }
+	const build = formResource(find('aws.json', 'aws_codebuild_project'), 'aws');
+	for (const type of ['artifacts', 'environment', 'source']) { assert.ok(build.blocks.some(block => block.type === type), type); }
 });

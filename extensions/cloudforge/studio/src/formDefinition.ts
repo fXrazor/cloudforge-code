@@ -33,6 +33,14 @@ export function blockDefinitions(attributes: AttrDef[]): BlockDefinition[] {
 	}));
 }
 
+/** How many of a block the provider requires (min_items, or 1 for a required block). */
+export const requiredBlockCount = (definition: BlockDefinition): number => definition.min ?? (definition.required ? 1 : 0);
+
+/** The blocks a new resource starts with: every required block (and the required blocks inside it), with schema defaults. */
+export function requiredBlockInstances(definitions: readonly BlockDefinition[], newId: () => string = () => crypto.randomUUID()): ResourceBlock[] {
+	return definitions.flatMap(definition => Array.from({ length: Math.min(requiredBlockCount(definition), 8) }, () => ({ id: newId(), type: definition.type, values: { ...definition.fields }, blocks: requiredBlockInstances(definition.children, newId) })));
+}
+
 /** Merge live version-matched Rust FormSchema, curated metadata, and imported primitive descriptors. */
 export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap): AttrDef[] {
 	const typeName = resourceDefinition(resource).type;

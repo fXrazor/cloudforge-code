@@ -9,6 +9,7 @@ import { exportableArchitecture } from './variables.ts';
 import type { ShapeId } from './shapes.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
+import { additionalBlocks, requiredBlockInstances } from './formDefinition.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
 import type { ReactFlowInstance, Viewport } from '@xyflow/react';
 import {
@@ -1581,13 +1582,17 @@ export function Studio() {
 
  const addCatalogueResource = useCallback((entry: CatalogueEntry, provider: Provider, position?: Position, parentId?:string, initialSettings?: Record<string,string>) => {
   if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+  // Load the provider-schema form first so the resource starts with its required blocks.
+  void ensureTypes([entry.type]).catch(() => undefined).then(() => {
   const id = crypto.randomUUID();
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
   const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]).concat(Object.entries(initialSettings ?? {})));
   const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:providerRegions[provider][0], settings, blocks:[], positions:{visual:placed,technical:placed} };
+  resource.blocks=requiredBlockInstances(additionalBlocks(resource));
   const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+  });
  },[flow,architecture]);
 
  /** A library policy becomes its resource (a definition, IAM policy, role or resource policy) with the policy filled in. */

@@ -4,11 +4,12 @@
  *  while empty and written once filled. Provider half: scripts/form-build-terraform.mjs writes the
  *  filled configurations so `tofu validate` can check them against the real provider.
  *--------------------------------------------------------------------------------------------*/
-import type { Architecture, CatalogueEntry, CatalogueField, Provider, Resource } from './model.ts';
+import type { Architecture, CatalogueEntry, CatalogueField, Provider, Resource, ResourceBlock } from './model.ts';
 import { providerRegions } from './fixture.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { terraformCode } from './terraformProjection.ts';
-import { getDef } from './cloudlab-core/catalog/index.ts';
+import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { additionalBlocks, requiredBlockInstances, type BlockDefinition } from './formDefinition.ts';
 
 export type FormBuildFinding = { type: string; kind: 'blank-written' | 'required-not-flagged' | 'required-not-written' | 'curated-not-required' | 'filled-has-errors' | 'needs-required-block'; field?: string; detail: string };
 
@@ -24,7 +25,7 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 		const extra = [...curated.filter(attribute => attribute.required && attribute.type !== 'block' && !skip.includes(attribute.name)).map(attribute => attribute.name), ...requiredInPractice[entry.type] ?? []];
 		for (const name of extra) {
 			const attribute = curated.find(item => item.name === name);
-			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, description: '' } as unknown as CatalogueField : undefined);
+			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, element: elementKind(attribute), description: '' } as unknown as CatalogueField : undefined);
 			if (field && !settings[name]) { settings[name] = placeholder(field); }
 		}
 		// Identity policies (attached to a user, role or group) carry no Principal.
@@ -32,7 +33,28 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 		// A listed value must come from the curated list when there is one.
 		for (const name of Object.keys(settings)) { const options = curated.find(item => item.name === name)?.options; if (options?.length && !options.includes(settings[name])) { settings[name] = options[0]; } }
 	}
-	return { id, kind: 'generic', catalogue: entry, provider, name: entry.type.replace(/^(azurerm|aws|google)_/, '') + '_fbt', region: providerRegions[provider][0], settings, blocks: [], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } } as Resource;
+	const resource = { id, kind: 'generic', catalogue: entry, provider, name: entry.type.replace(/^(azurerm|aws|google)_/, '') + '_fbt', region: providerRegions[provider][0], settings, blocks: [], positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } } as Resource;
+	// A palette click starts the resource with its required blocks (App.addCatalogueResource does the same).
+	let next = 0;
+	const definitions = additionalBlocks(resource);
+	resource.blocks = requiredBlockInstances(definitions, () => id + '-block-' + next++);
+	if (fill) { fillBlocks(resource.blocks, definitions); }
+	return resource;
+}
+
+const elementKind = (attribute: AttrDef): string | undefined => { const shape = attribute.literalShape as { kind?: string; element?: { kind?: string } } | undefined; return shape?.kind === 'map' ? shape.element?.kind : undefined; };
+
+/** Fill the required fields of each block the way a user would. */
+function fillBlocks(blocks: ResourceBlock[], definitions: readonly BlockDefinition[]): void {
+	for (const block of blocks) {
+		const definition = definitions.find(item => item.type === block.type);
+		if (!definition) { continue; }
+		for (const attribute of definition.attributes ?? []) {
+			if (!attribute.required || block.values[attribute.name]) { continue; }
+			block.values[attribute.name] = attribute.options?.length ? attribute.options[0] : placeholder({ name: attribute.name, type: attribute.type, element: elementKind(attribute), description: '', ...(attribute.default !== undefined ? { default: attribute.default } : {}) } as unknown as CatalogueField);
+		}
+		fillBlocks(block.blocks, definition.children);
+	}
 }
 
 /** One-of groups the provider enforces in code (not visible in its schema): the usual member of each. */
@@ -47,7 +69,9 @@ export function placeholder(field: CatalogueField): string {
 	if (field.options?.length) { return field.options[0]; }
 	if (field.type === 'number') { return '1'; }
 	if (field.type === 'bool') { return 'false'; }
+	if ((field.type as string) === 'map') { const element = (field as { element?: string }).element; return JSON.stringify({ fbt: element === 'bool' ? true : element === 'object' ? { source_bot_version: '1' } : 'fbt' }); }
 	if (/^policy_data$/.test(field.name)) { return '{"bindings":[]}'; }
+	if ((field.type as string) === 'list' && /policy|secret/.test(field.name)) { return JSON.stringify(['fbt-' + field.name.replaceAll('_', '-')]); }
 	if ((field.type as string) === 'json' || /policy|document|_json$/.test(field.name)) { return JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::111122223333:root' }, Action: 'example:Read', Resource: '*' }] }); }
 	if (/password|secret/.test(field.name)) { return 'Fbt-Placeholder-1!'; }
 	const text = /^(tenant|subscription|client|object|principal|application)_id$/.test(field.name) ? '00000000-0000-0000-0000-000000000000' : /_ids?$/.test(field.name) ? '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fbt/providers/Example/items/fbt' : /prefix|cidr|address_space/.test(field.name) ? '10.0.1.0/24' : 'fbt-' + field.name.replaceAll('_', '-');

@@ -745,4 +745,6 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .studio .separate-child-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .studio .nested-block > summary .block-remove-icon { margin-left: auto; margin-right: 6px; display: inline-flex; align-items: center; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
 .studio .nested-block > summary .block-remove-icon:hover { color: var(--danger, #f87171); background: var(--panel-2, rgba(255,255,255,.06)); }
+.studio .nested-block > summary .block-remove-icon:disabled, .studio .remove-block:disabled { opacity: .4; cursor: not-allowed; }
+.studio .nested-block > summary .block-remove-icon:disabled:hover { color: var(--muted); background: transparent; }
 .studio .nested-block .remove-block.code-action { font-size: 12px; margin-top: 6px; }
