@@ -291,11 +291,25 @@
 .studio .lab-tabs .lib-templates-link { display:inline-flex; align-items:center; gap:5px; color:var(--muted); }
 .studio .lab-tabs .lib-templates-link:hover { color:var(--accent); background:var(--panel-2); }
 /* Code tab: one header row (file and actions), then the editor toolbar, all on the same 12px inset. */
-.studio .resource-code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 4px; flex-shrink: 0; }
-.studio .resource-code-head .resource-code-caption { padding: 0; min-width: 0; }
-.studio .resource-code-head .resource-code-actions { padding: 0; }
+/* The row wraps rather than squeezing: the caption keeps one readable line (ellipsis, full text in
+   its title) and the actions drop below it when the panel is narrow. */
+.studio .resource-code-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; row-gap: 6px; padding: 10px 12px 4px; flex-shrink: 0; }
+.studio .resource-code-head .resource-code-caption { padding: 0; margin: 0; flex: 1 1 10rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.studio .resource-code-head .resource-code-actions { padding: 0; flex: 0 1 auto; flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+.studio .resource-code-actions .shell-count { white-space: nowrap; color: var(--muted); font-size: 11px; }
+.studio .inspector { container: inspector / inline-size; }
+@container inspector (max-width: 420px) {
+  .studio .resource-code-head .resource-code-caption { flex-basis: 100%; }
+  .studio .resource-code-head .resource-code-actions { flex: 1 1 100%; justify-content: flex-start; }
+  .studio .code-panel:not(.code-panel-focused) .forge-code-editor { margin: 0 8px 8px; }
+  .studio .code-panel:not(.code-panel-focused) .editor-toolbar { padding: 2px 8px 8px; }
+  .studio .editor-toolbar .editor-keys { display: none; }
+}
 .studio .resource-code-head .resource-code-actions:has(button) { padding: 0; }
 .studio .resource-code-actions .quiet-button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .studio .code-panel:not(.code-panel-focused) .editor-toolbar { padding: 2px 12px 8px; flex-shrink: 0; }
 .studio .editor-toolbar .editor-keys { margin-left: auto; font-size: 10.5px; white-space: nowrap; }
 .studio .code-panel:not(.code-panel-focused) .forge-code-editor { margin: 0 12px 12px; }
+/* A subsection inside a form section lines up with that section's fields, not with section titles. */
+.studio .inspector .form-section .form-section > summary { min-height: 32px; padding: 6px 0; font-size: 12px; font-weight: 500; border-top: 0; }
+.studio .inspector .form-section .form-section > .form-section-body { padding: 2px 0 8px; }

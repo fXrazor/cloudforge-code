@@ -894,6 +894,28 @@ test('saved visual boxes and parent overrides reload by address after graph ids 
 	assert.deepEqual(restored.resources[1].positions, architecture.resources[1].positions);
 });
 
+test('a subnet nested by its Terraform parent stays in its VNet after reopen without reference edges', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Net', sourceRevision: '7'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: [
+			{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'rg', label: 'rg', hasSource: true },
+			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'vnet', label: 'vnet', hasSource: true },
+			{ id: 'node-3', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const architecture: Architecture = { ...original, resources: [
+		{ ...original.resources[0], containerSize: { width: 700, height: 500 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } },
+		{ ...original.resources[1], parentId: 'node-1', containerSize: { width: 500, height: 300 }, positions: { visual: { x: 40, y: 60 }, technical: { x: 40, y: 60 } } },
+		{ ...original.resources[2], parentId: 'node-2', positions: { visual: { x: 80, y: 120 }, technical: { x: 80, y: 120 } } },
+	] };
+	const viewState = buildHostViewState({ architecture, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const restored = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+	const byName = new Map(restored.resources.map(resource => [resource.name, resource]));
+	assert.equal(visualAncestors(restored, byName.get('app')!)[0]?.id, 'node-2');
+	assert.equal(visualAncestors(restored, byName.get('vnet')!)[0]?.id, 'node-1');
+});
+
 test('reopening a template-origin layout repairs broken VNet and subnet containment once', () => {
 	const snapshot: HostGraphSnapshot = {
 		workspaceId: 'ws-layout', architectureId: 'arch-layout', architectureName: 'Legacy layout', sourceRevision: '8'.repeat(64), status: 'complete', diagnostics: [],

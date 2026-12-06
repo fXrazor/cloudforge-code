@@ -2,6 +2,14 @@
 
 
 
+## 2026-12-06 afternoon (Claude, thread 3g35jq): reopen nesting and side-panel layout
+
+- Subnets fell out of their VNet after reopening when the box came from the Terraform parent (parentId) and not a visual override: the view state only saved visualParentId. `appearance()` in serviceAdapter.ts now saves the effective parent. Test: "a subnet nested by its Terraform parent stays in its VNet after reopen without reference edges".
+- Code view header (CodePanel.tsx + cloudlab-layout.css) wraps instead of squashing; the caption is one line with an ellipsis and a title. The inspector is a size container (`container: inspector`) and stacks the header under 420px.
+- Monaco (CodeEditor.tsx) wraps lines (`wordWrap: on`) and resets horizontal scroll after revealing a value, so the start of each line is never cut off.
+- `.inspector` overflow-wrap is now break-word, not anywhere (anywhere let flex text shrink to one letter per line).
+- Open: the resource group "choose region" error Dale saw is not reproduced; need the Issues text.
+
 ## 2026-12-06 later (Claude, thread 3g35jq): forms fixed against the provider check
 
 - Provider run on Dale's PC (clean clone Z:\CFStage\form-build-check, OpenTofu 1.13.9) found `name` written on every resource (fixed c0929bc8) and that the check used the flat catalogue instead of the provider-schema forms the app loads (fixed c3b6e9cc).
