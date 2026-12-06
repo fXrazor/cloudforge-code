@@ -42,6 +42,7 @@ import {
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
+import { architectureViewStateKey } from './viewStateKey';
 
 const VIEW_STATE_KEY = 'cloudforge.canvasViewStates';
 const MAX_STORED_ARCHITECTURES = 32;
@@ -670,7 +671,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'viewState':
 				if (this.graph) {
-					await this.saveViewState(this.graph.architectureId, message.state);
+					await this.saveViewState(architectureViewStateKey(this.graph), message.state);
 				}
 				return;
 			case 'refresh':
@@ -1113,7 +1114,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			});
 			return;
 		}
-		const saved = this.loadViewState(this.graph.architectureId);
+		const saved = this.loadViewState(architectureViewStateKey(this.graph));
 		const validSelection = saved.selectedId && this.graph.nodes.some(node => node.id === saved.selectedId)
 			? saved.selectedId
 			: null;
