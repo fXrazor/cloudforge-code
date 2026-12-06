@@ -2961,3 +2961,6 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 - Checks: Studio TypeScript passed; focused `providerForms.test.ts` and `attributeBlocks.test.ts` passed 18/18; `git diff --check` passed. These suites cover HCL preservation, schema guards and code application; the Review button has not been exercised in a running webview.
 - Outstanding source-audit findings in `App.tsx`: one global latest request can discard a pending edit to a different file; queued preview/apply work does not recheck Auto/Restricted mode; a successful apply can return to idle before its new source revision refresh. These remain separate follow-up work, not fixes in this slice.
 - Next action: exercise Review with existing and newly added additional Terraform in Auto mode in the hosted Studio, then prioritize the multi-file save queue and mode/revision races above.
+
+## 6 December 2026 backlog integration
+Branch codex/backlog-dec6 in the canvas-code-sync worktree, based on ba8e085491e. Integrated the resourceHierarchy.ts, DesignCanvas.tsx and annotationFollowup.test.ts changes for issue 40 and the libraryPanel.ts purple heading mark. Studio typecheck and 409 tests passed. Next verify in the packaged desktop before closing the issue.
