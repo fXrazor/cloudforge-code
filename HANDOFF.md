@@ -2967,3 +2967,6 @@ Branch codex/backlog-dec6 in the canvas-code-sync worktree, based on ba8e085491e
 
 ## 6 December 2026 editable forms roadmap C4
 On codex/backlog-dec6 in the canvas-code-sync worktree, based on f1c3181fa84, extended fieldLabel.ts and fieldLabel.test.ts for three argument patterns present in the Azure catalogue. Focused label tests and Studio typecheck passed. Next verify labels in a packaged form.
+
+## 6 December 2026 lint roadmap reconciliation
+On codex/backlog-dec6 at 9d6f6203de2, verified the existing approved lint specification, implementation checklist and focused TFLint suite. Closed the stale T7 entry in tasks/variables-outputs-provenance-todo.md and linked the evidence. Documentation only.
