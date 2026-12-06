@@ -2964,3 +2964,6 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 
 ## 6 December 2026 backlog integration
 Branch codex/backlog-dec6 in the canvas-code-sync worktree, based on ba8e085491e. Integrated the resourceHierarchy.ts, DesignCanvas.tsx and annotationFollowup.test.ts changes for issue 40 and the libraryPanel.ts purple heading mark. Studio typecheck and 409 tests passed. Next verify in the packaged desktop before closing the issue.
+
+## 6 December 2026 editable forms roadmap C4
+On codex/backlog-dec6 in the canvas-code-sync worktree, based on f1c3181fa84, extended fieldLabel.ts and fieldLabel.test.ts for three argument patterns present in the Azure catalogue. Focused label tests and Studio typecheck passed. Next verify labels in a packaged form.
