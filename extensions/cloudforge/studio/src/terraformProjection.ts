@@ -128,7 +128,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 		};
 		if (resource.kind === 'module') { node.moduleId = 'custom'; node.module = { source: resource.settings.Source ?? '', version: resource.settings.Version === 'Unpinned' ? '' : resource.settings.Version ?? '', inputs: {} }; }
 		else {
-			if (!def || def.attributes.some(attr => attr.name === 'name')) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
+			if (def ? def.attributes.some(attr => attr.name === 'name') : !resource.catalogue?.fields.length || resource.catalogue.fields.some(field => field.name === 'name')) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
 			const regionField = regionAttribute(resource);
 			if (regionField && (resource.region.trim() || resource.fieldBindings?.[bindingKey({ kind: 'region' })])) { node.config[regionField] = resolve({ kind: 'region' }, regionCode(resource.region)); list.push({ path: [regionField], target: 'region', key: regionField, original: resource.region }); }
 			for (const [key, text] of Object.entries(resource.settings)) {

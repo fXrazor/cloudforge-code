@@ -82,5 +82,8 @@ export function auditEntry(entry: CatalogueEntry, provider: Provider): FormBuild
 
 /** Filled configurations for the provider half: one resource per type, for `tofu validate`. */
 export function filledTerraform(entries: readonly CatalogueEntry[], provider: Provider): string {
-	return entries.map(entry => { const resource = formResource(entry, provider, true); return terraformCode(architectureOf(resource), resource.id); }).join('\n');
+	const code = entries.map(entry => { const resource = formResource(entry, provider, true); return terraformCode(architectureOf(resource), resource.id); }).join('\n');
+	// Sensitive fields are written as var.<resource>_<field>; Save declares them in variables.tf, so declare them here too.
+	const inputs = [...new Set([...code.matchAll(/\bvar\.([A-Za-z_][A-Za-z0-9_-]*)/g)].map(match => match[1]))].sort();
+	return code + inputs.map(name => '\nvariable "' + name + '" {\n  type      = string\n  sensitive = true\n}\n').join('');
 }
