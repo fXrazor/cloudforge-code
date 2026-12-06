@@ -6,7 +6,8 @@
  * Pure helpers for CF-SDK-001 V1 Azure Live VM Offerings (filtering, formatting, zone availability,
  * and non-blocking restriction notices). Never blocks manual entry or offline authoring.
  */
-import type { HostAzureAksVersionsPayload, HostAzureVmSizesPayload, HostAzureVmSkuInfo } from './webviewBridge.ts';
+import type { ResourceBlock } from './model.ts';
+import type { HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVmImageInfo, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostAzureVmSkuInfo } from './webviewBridge.ts';
 
 export const AZURE_VM_RESOURCE_TYPES = new Set([
 	'azurerm_linux_virtual_machine',
@@ -132,4 +133,64 @@ export function aksVersionPreviewWarning(payload: HostAzureAksVersionsPayload | 
 		return 'Kubernetes ' + match.version + ' is a preview release in ' + payload.location + ' and is not recommended for production clusters.';
 	}
 	return undefined;
+}
+
+/** Human-readable status summary for live Azure Managed Disk SKU discovery. */
+export function diskSkusStatusNotice(payload: HostAzureDiskSkusPayload): string {
+	switch (payload.status) {
+		case 'cliMissing':
+			return 'Azure CLI (az) was not found on this machine. Enter storage_account_type manually or install Azure CLI.';
+		case 'notSignedIn':
+			return 'Not signed in to Azure CLI. Sign in via CloudForge Cloud Accounts or run `az login`, then refresh.';
+		case 'noAccess':
+			return 'Your signed-in Azure account could not list disk SKUs for ' + payload.location + '. Check subscription access.';
+		case 'timedOut':
+			return 'Timed out while querying Azure disk SKUs for ' + payload.location + '. Try refreshing again.';
+		case 'failed':
+			return payload.detail || ('Unable to load Azure disk SKUs for ' + payload.location + '. Manual entry remains available.');
+		default:
+			return 'Live disk SKUs for ' + payload.location + ' (' + payload.skus.length + (payload.truncated ? '+' : '') + ' SKUs) · session-only · does not guarantee deployment capacity.';
+	}
+}
+
+/** Non-blocking warning when the selected managed disk SKU is reported restricted in live offerings. */
+export function diskSkuRestrictionWarning(payload: HostAzureDiskSkusPayload | undefined, selectedSku: string | undefined): string | undefined {
+	if (!payload || payload.status !== 'ok' || !selectedSku?.trim()) { return undefined; }
+	const match = payload.skus.find(sku => sku.name.toLowerCase() === selectedSku.trim().toLowerCase());
+	if (!match?.restricted) { return undefined; }
+	const reason = match.restrictionReason ? ' (' + match.restrictionReason + ')' : '';
+	return match.name + ' is reported restricted in ' + payload.location + reason + '. Choose another disk SKU or check subscription availability.';
+}
+
+/** Human-readable status summary for live Azure popular VM image discovery. */
+export function vmImagesStatusNotice(payload: HostAzureVmImagesPayload): string {
+	switch (payload.status) {
+		case 'cliMissing':
+			return 'Azure CLI (az) was not found on this machine. Configure source_image_reference manually or install Azure CLI.';
+		case 'notSignedIn':
+			return 'Not signed in to Azure CLI. Sign in via CloudForge Cloud Accounts or run `az login`, then refresh.';
+		case 'noAccess':
+			return 'Your signed-in Azure account could not list VM images for ' + payload.location + '.';
+		case 'timedOut':
+			return 'Timed out while querying Azure VM images for ' + payload.location + '.';
+		case 'failed':
+			return payload.detail || ('Unable to load Azure VM images for ' + payload.location + '.');
+		default:
+			return 'Live VM images for ' + payload.location + ' (' + payload.images.length + (payload.truncated ? '+' : '') + ' images) · session-only · clicking an image updates source_image_reference.';
+	}
+}
+
+/** Updates an existing `source_image_reference` block or appends one populated from `image`. */
+export function applyVmImageToBlocks(blocks: readonly ResourceBlock[], image: HostAzureVmImageInfo, newBlockId: string): ResourceBlock[] {
+	const nextValues = {
+		publisher: image.publisher,
+		offer: image.offer,
+		sku: image.sku,
+		version: image.version || 'latest',
+	};
+	const existingIndex = blocks.findIndex(block => block.type === 'source_image_reference');
+	if (existingIndex >= 0) {
+		return blocks.map((block, index) => index === existingIndex ? { ...block, values: { ...block.values, ...nextValues } } : block);
+	}
+	return [...blocks, { id: newBlockId, type: 'source_image_reference', values: nextValues, blocks: [] }];
 }

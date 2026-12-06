@@ -78,7 +78,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasAzureAksVersionsPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isValidTfFileName, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -90,6 +90,8 @@ import {
 	mapServiceValidationPollToRun,
 	parseCatalogueSnapshots,
 	parseAzureAksVersionsPayload,
+	parseAzureDiskSkusPayload,
+	parseAzureVmImagesPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
 	parseDependencyReport,
@@ -1167,6 +1169,56 @@ export function activate(context: ExtensionContext): void {
 		return parsed;
 	}
 
+	/** Session-only in-memory caches for Azure disk SKUs & popular VM images. Never persisted or sent to AI. */
+	const cachedAzureDiskSkus = new Map<string, CanvasAzureDiskSkusPayload>();
+	const cachedAzureVmImages = new Map<string, CanvasAzureVmImagesPayload>();
+
+	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureDiskSkus.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureDiskSkus', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseAzureDiskSkusPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure Managed Disk SKUs from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAzureDiskSkus.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAzureVmImages(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmImagesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureVmImages.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureVmImages', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseAzureVmImagesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure VM images from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				images: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
+		return parsed;
+	}
+
 	async function loadCloudRegions(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined> {
 		const cached = cachedCloudRegions.get(provider);
 		if (cached !== undefined) {
@@ -1952,6 +2004,8 @@ export function activate(context: ExtensionContext): void {
 		onLoadCloudRegions: loadCloudRegions,
 		onLoadAzureVmSizes: loadAzureVmSizes,
 		onLoadAzureAksVersions: loadAzureAksVersions,
+		onLoadAzureDiskSkus: loadAzureDiskSkus,
+		onLoadAzureVmImages: loadAzureVmImages,
 		onInspectDependencies: inspectArchitectureDependencies,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadiness,
