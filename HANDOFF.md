@@ -17,6 +17,22 @@ Tests: `npx tsc --noEmit -p .` clean; `npm test` 453 pass, 0 fail (in the cloud 
 Open:
 - Windows check and a new installer build (needs Dale's go).
 - Dale's region error on his installed build should be gone with this; confirm on the new build.
+## Multi-AZ Subnet Helper, Azure Delegation Presets, AWS SG Inline Conversion & SQL/RDS/EKS/Firewall Rules — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/studio-multicloud-rules-and-helpers`, based on `origin/main` (`8c5db0e6439`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `providerFormRules.ts`, `providerFormRules.test.ts`, `ResourceFields.tsx`, `App.tsx`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Multi-AZ Subnet Layout Helper (`networkAddressing.ts`, `ResourceFields.tsx`, `App.tsx`):** Added `planMultiAzSubnets(architecture, network, count, prefix)` and one-click `+ 2 zones` / `+ 3 zones` actions in the expandable Network Subnets section (pre-filling non-overlapping aligned CIDRs and AWS `availability_zone` `<region>a/b/c`), completing **all 8 slices** of `NETWORK-ADDRESSING-PLAN.md`.
+  - **Guided Azure Service Delegation Presets (`networkAddressing.ts`, `ResourceFields.tsx`):** Added `buildDelegationBlock` + a collapsible **Service delegation (Optional)** preset picker on `azurerm_subnet` listing common Azure PaaS delegations with their minimum CIDR sizes (`App Service /28`, `Container Apps /27`, `SQL MI /27`, `PostgreSQL /28`, `MySQL /28`, `ACI /29`, `NetApp /28`).
+  - **AWS Security Group Inline Rule Conversion (`providerFormRules.ts`, `ResourceFields.tsx`, `App.tsx`):** Added `inlineAwsSgRulesToConvert` + one-click **Convert N inline rules to separate resources** turning inline `ingress {}` / `egress {}` blocks on `aws_security_group` into separate `aws_vpc_security_group_ingress_rule` / `aws_vpc_security_group_egress_rule` resources wired to `security_group_id`.
+  - **Expanded Cross-Cloud Form Rules (`providerFormRules.ts`, `providerFormRules.test.ts`):** Added local provider validation for `azurerm_mssql_server` / `azurerm_postgresql_flexible_server` (naming), `aws_db_instance` (identifier naming + `backup_retention_period` `0..35`), `aws_eks_cluster` (naming), and `google_compute_firewall` (`priority` `0..65535` + public `0.0.0.0/0` SSH/RDP ingress warning).
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **453/453 passed, 0 failed** (including **16/16** in `src/networkAddressing.test.ts` and **4/4** in `src/providerFormRules.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - Impeccable mechanical detector (`impeccable detect --json src/ResourceFields.tsx src/App.tsx`): `[]` (0 findings).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** All slices in `NETWORK-ADDRESSING-PLAN.md` (0–8) and inline→separate conversions across Azure/AWS networks, NSGs, SGs, and route tables are complete. Ready for `CF-SDK-001` Gates B–E specification or next Studio feature.
 
 ## Expandable Multi-Cloud Subnets, Custom/Variable Subnet Creation, Attach Existing & Route Table Conversion — 6 December 2026
 

@@ -5,6 +5,8 @@ import {
 	addressFindings,
 	addressHint,
 	addressRanges,
+	AZURE_SUBNET_DELEGATIONS,
+	buildDelegationBlock,
 	evaluateCidrExpression,
 	formatIpv6Cidr,
 	formatUtilizationLabel,
@@ -14,6 +16,7 @@ import {
 	networkAddressPlan,
 	networkSubnets,
 	nextFreeRange,
+	planMultiAzSubnets,
 	reservedSubnetRule,
 	subnetDelegationRule,
 	subnetRangeFieldBinding,
@@ -376,4 +379,31 @@ test('formatUtilizationLabel and subnetRangeFieldBinding support large spaces an
 	assert.deepEqual(subnetRangeFieldBinding('aws_subnet', 'var-2'), { '["setting","cidr_block"]': { variableId: 'var-2' } });
 	assert.deepEqual(subnetRangeFieldBinding('google_compute_subnetwork', 'var-3'), { '["setting","ip_cidr_range"]': { variableId: 'var-3' } });
 	assert.equal(subnetRangeFieldBinding('azurerm_subnet', undefined), undefined);
+});
+
+test('planMultiAzSubnets allocates non-overlapping multi-AZ subnets and buildDelegationBlock builds valid Azure delegations', () => {
+	const { architecture, network } = setup();
+	const awsVpc = {
+		...network,
+		id: 'aws-vpc',
+		provider: 'aws' as const,
+		name: 'prod-vpc',
+		region: 'us-east-1',
+		catalogue: { type: 'aws_vpc', label: 'VPC', service: 'VPC', category: 'Networking', icon: 'network', fields: [] },
+		settings: { cidr_block: '10.60.0.0/22' },
+	};
+	architecture.resources.push(awsVpc);
+	const azPlan = planMultiAzSubnets(architecture, awsVpc, 3, 24);
+	assert.equal(azPlan.length, 3);
+	assert.deepEqual(azPlan.map(s => [s.name, s.cidr, s.availabilityZone]), [
+		['subnet-az-a', '10.60.0.0/24', 'us-east-1a'],
+		['subnet-az-b', '10.60.1.0/24', 'us-east-1b'],
+		['subnet-az-c', '10.60.2.0/24', 'us-east-1c'],
+	]);
+
+	const appServiceRule = AZURE_SUBNET_DELEGATIONS.find(r => r.serviceName === 'Microsoft.Web/serverFarms')!;
+	const block = buildDelegationBlock(appServiceRule, 'del-app');
+	assert.equal(block.type, 'delegation');
+	assert.equal(block.blocks[0].type, 'service_delegation');
+	assert.equal(block.blocks[0].values.name, 'Microsoft.Web/serverFarms');
 });
