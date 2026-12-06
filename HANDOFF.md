@@ -2970,3 +2970,6 @@ On codex/backlog-dec6 in the canvas-code-sync worktree, based on f1c3181fa84, ex
 
 ## 6 December 2026 lint roadmap reconciliation
 On codex/backlog-dec6 at 9d6f6203de2, verified the existing approved lint specification, implementation checklist and focused TFLint suite. Closed the stale T7 entry in tasks/variables-outputs-provenance-todo.md and linked the evidence. Documentation only.
+
+## 6 December 2026 canvas find navigation
+On codex/backlog-dec6, based on 9271438bdc7 in the canvas-code-sync worktree, corrected the initial search position in DesignCanvas.tsx. Production preview in Edge verified first Enter, first Shift+Enter, wrapping, and reset after retyping against ten matches. Studio typecheck and all 409 tests passed. Next integrate the local commit.
