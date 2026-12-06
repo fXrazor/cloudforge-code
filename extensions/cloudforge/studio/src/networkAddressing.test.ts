@@ -7,6 +7,7 @@ import {
 	addressRanges,
 	evaluateCidrExpression,
 	formatIpv6Cidr,
+	formatUtilizationLabel,
 	inlineSubnetsToConvert,
 	ipv4Range,
 	ipv6Range,
@@ -15,6 +16,7 @@ import {
 	nextFreeRange,
 	reservedSubnetRule,
 	subnetDelegationRule,
+	subnetRangeFieldBinding,
 	subnetSeedSettings,
 	usableHostCount,
 } from './networkAddressing.ts';
@@ -364,4 +366,14 @@ test('Slice 8: IPv6 dual-stack CIDR parsing, host-bit alignment, containment, an
 		settings: { ...subnet.settings, [prefixKey]: JSON.stringify(['10.20.2.0/24', 'fd00:99:99::/64']) },
 	});
 	assert.ok(addressFindings(architecture).some(item => item.resourceId === 'subnet-v6-outside' && item.severity === 'error' && /outside.*fd00:10:20::\/48/.test(item.message)));
+});
+
+test('formatUtilizationLabel and subnetRangeFieldBinding support large spaces and variable-bound subnets', () => {
+	assert.equal(formatUtilizationLabel(0, 0), '0% used');
+	assert.equal(formatUtilizationLabel(768, 0), '<1% used');
+	assert.equal(formatUtilizationLabel(512, 50), '50% used');
+	assert.deepEqual(subnetRangeFieldBinding('azurerm_subnet', 'var-1'), { '["setting","address_prefixes"]': { variableId: 'var-1' } });
+	assert.deepEqual(subnetRangeFieldBinding('aws_subnet', 'var-2'), { '["setting","cidr_block"]': { variableId: 'var-2' } });
+	assert.deepEqual(subnetRangeFieldBinding('google_compute_subnetwork', 'var-3'), { '["setting","ip_cidr_range"]': { variableId: 'var-3' } });
+	assert.equal(subnetRangeFieldBinding('azurerm_subnet', undefined), undefined);
 });

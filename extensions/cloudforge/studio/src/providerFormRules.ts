@@ -244,3 +244,30 @@ export function inlineNsgRulesToConvert(nsg: Resource): InlineNsgRuleConversion[
 		return { blockId: block.id, name, settings };
 	});
 }
+
+export type InlineRouteConversion = {
+	blockId: string;
+	targetType: 'azurerm_route' | 'aws_route';
+	name: string;
+	settings: Record<string, string>;
+};
+
+/**
+ * Extracts inline `route {}` blocks from `azurerm_route_table` or `aws_route_table`
+ * so they can be converted into separate `azurerm_route` / `aws_route` resources.
+ */
+export function inlineRoutesToConvert(routeTable: Resource): InlineRouteConversion[] {
+	const type = resourceDefinition(routeTable).type;
+	if (type !== 'azurerm_route_table' && type !== 'aws_route_table') { return []; }
+	const targetType = type === 'azurerm_route_table' ? 'azurerm_route' : 'aws_route';
+	return routeTable.blocks
+		.filter(block => block.type === 'route')
+		.map((block, index) => {
+			const name = (block.values.name ?? '').trim() || ('route_' + (index + 1));
+			const settings: Record<string, string> = {};
+			for (const [key, value] of Object.entries(block.values)) {
+				if (key !== 'name' && value.trim() !== '') { settings[key] = value; }
+			}
+			return { blockId: block.id, targetType, name, settings };
+		});
+}

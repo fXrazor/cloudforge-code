@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Architecture, Resource } from './model.ts';
 import { bindingKey } from './fieldBindings.ts';
-import { inlineNsgRulesToConvert, nextNsgRulePriority, providerFormFindings } from './providerFormRules.ts';
+import { inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, providerFormFindings } from './providerFormRules.ts';
 
 const make = (id: string, type: string, provider: Resource['provider'], extra: Partial<Resource> = {}): Resource => ({
 	id,
@@ -83,4 +83,13 @@ test('nextNsgRulePriority and inlineNsgRulesToConvert work across inline and sep
 	assert.equal(converted[0].name, 'allow-https');
 	assert.equal(converted[0].settings.destination_port_range, '443');
 	assert.equal(converted[1].name, 'rule_2');
+
+	const rt = make('rt-1', 'azurerm_route_table', 'azure', {
+		blocks: [{ id: 'rt-b1', type: 'route', values: { name: 'to-fw', address_prefix: '0.0.0.0/0', next_hop_type: 'VirtualAppliance' }, blocks: [] }],
+	});
+	const routes = inlineRoutesToConvert(rt);
+	assert.equal(routes.length, 1);
+	assert.equal(routes[0].targetType, 'azurerm_route');
+	assert.equal(routes[0].name, 'to-fw');
+	assert.equal(routes[0].settings.address_prefix, '0.0.0.0/0');
 });
