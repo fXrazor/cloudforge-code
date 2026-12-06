@@ -91,7 +91,7 @@ export function placeholder(field: CatalogueField): string {
 	const items = (field as { itemOptions?: string[] }).itemOptions;
 	if (items?.length) { return JSON.stringify([items[0]]); }
 	if (field.options?.length) { return (field.type as string) === 'list' ? JSON.stringify([field.options[0]]) : field.options[0]; }
-	if (field.type === 'number') { return '1'; }
+	if (field.type === 'number') { return field.name === 'priority' ? '100' : '1'; }
 	if (field.type === 'bool') { return 'false'; }
 	if ((field.type as string) === 'map') { const element = (field as { element?: string }).element; return JSON.stringify({ fbt: element === 'bool' ? true : element === 'object' ? { source_bot_version: '1' } : 'fbt' }); }
 	if (/^policy_data$/.test(field.name)) { return '{"bindings":[]}'; }

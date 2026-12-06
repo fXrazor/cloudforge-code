@@ -12,6 +12,7 @@ import {
 	networkSubnets,
 	nextFreeRange,
 	reservedSubnetRule,
+	subnetDelegationRule,
 	subnetSeedSettings,
 	usableHostCount,
 } from './networkAddressing.ts';
@@ -263,4 +264,56 @@ test('inlineSubnetsToConvert extracts inline Azure subnet blocks cleanly with fa
 		{ blockId: 'b1', name: 'app-tier', addressPrefixes: ['10.20.1.0/24'] },
 		{ blockId: 'b2', name: 'subnet-2', addressPrefixes: ['10.20.2.0/24'], securityGroup: 'nsg-web' },
 	]);
+});
+
+test('Slice 7: Azure subnet delegations enforce minimum subnet sizes and single-delegation limit', () => {
+	assert.equal(subnetDelegationRule('Microsoft.Sql/managedInstances')?.minPrefix, 27);
+	assert.equal(subnetDelegationRule('Microsoft.Web/serverFarms')?.minPrefix, 28);
+	assert.equal(subnetDelegationRule('Microsoft.App/environments')?.minPrefix, 27);
+
+	const { architecture, subnet, prefixKey } = setup();
+	subnet.settings[prefixKey] = '10.20.1.0/28';
+	subnet.blocks = [{
+		id: 'del-1',
+		type: 'delegation',
+		values: { name: 'sqlmi' },
+		blocks: [{ id: 'sdel-1', type: 'service_delegation', values: { name: 'Microsoft.Sql/managedInstances' }, blocks: [] }],
+	}];
+	const findings = addressFindings(architecture).filter(item => item.resourceId === subnet.id);
+	assert.ok(findings.some(item => item.severity === 'error' && /Microsoft\.Sql\/managedInstances/.test(item.message) && /\/27/.test(item.message)));
+
+	// Resizing to /27 satisfies SQL MI delegation.
+	subnet.settings[prefixKey] = '10.20.1.0/27';
+	assert.equal(addressFindings(architecture).filter(item => item.resourceId === subnet.id && /managedInstances/.test(item.message)).length, 0);
+
+	// Adding a second delegation block triggers Azure's single-delegation-per-subnet error.
+	subnet.blocks.push({
+		id: 'del-2',
+		type: 'delegation',
+		values: { name: 'webapp' },
+		blocks: [{ id: 'sdel-2', type: 'service_delegation', values: { name: 'Microsoft.Web/serverFarms' }, blocks: [] }],
+	});
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === subnet.id && item.severity === 'error' && /only one delegation/i.test(item.message)));
+});
+
+test('Slice 5: GCP secondary_ip_range blocks and AWS secondary VPC CIDR associations are validated', () => {
+	const { architecture, subnet } = setup();
+	const gcpSub = {
+		...subnet,
+		id: 'gcp-sub',
+		provider: 'gcp' as const,
+		name: 'gke-sub',
+		parentId: undefined,
+		visualParentId: undefined,
+		catalogue: { type: 'google_compute_subnetwork', label: 'Subnetwork', service: 'VPC', category: 'Networking', icon: 'subnet', fields: [] },
+		settings: { ip_cidr_range: '10.40.0.0/24' },
+		blocks: [
+			{ id: 'sec-1', type: 'secondary_ip_range', values: { range_name: 'pods', ip_cidr_range: '10.40.0.128/25' }, blocks: [] },
+			{ id: 'sec-2', type: 'secondary_ip_range', values: { range_name: 'bad', ip_cidr_range: '10.41.1.5/24' }, blocks: [] },
+		],
+	};
+	architecture.resources.push(gcpSub);
+	const gcpFindings = addressFindings(architecture).filter(item => item.resourceId === 'gcp-sub');
+	assert.ok(gcpFindings.some(item => item.severity === 'error' && /overlaps/i.test(item.message)));
+	assert.ok(gcpFindings.some(item => item.severity === 'error' && /Use 10\.41\.1\.0\/24/.test(item.message)));
 });
