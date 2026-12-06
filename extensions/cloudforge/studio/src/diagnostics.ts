@@ -59,15 +59,15 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		if(resource.parentId&&!resourcePlacement(architecture,resource,resource.parentId).ok){add(resource.id,'error','The parent container is incompatible. Choose a compatible parent or move to the canvas.','parent');}
 		if(resourceAncestors(architecture,resource).some(parent=>parent.parentId===resource.id)){add(resource.id,'error','The container hierarchy contains a cycle.','parent');}
 		if(!getDef(typeName)&&!liveSchemas?.[typeName]&&resource.kind!=='module'){add(resource.id,'warning','Only primitive catalogue fields are checked; a complete nested schema is unavailable.');}
-		for(const item of ranges(resource)){
-			if(resource.fieldBindings?.[bindingKey({kind:'setting',name:item.name})]||item.value.startsWith('var.')){continue;}
+		for(const item of ranges(resource,architecture)){
+			if(resource.fieldBindings?.[bindingKey({kind:'setting',name:item.name})]||item.value.startsWith('var.')||item.fromExpression){continue;}
 			if(item.value.includes(':')){add(resource.id,'warning','IPv6 range checks are not available locally.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 			else if(item.value&&!item.range){add(resource.id,'error','Enter a valid IPv4 CIDR range.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}
 		}
 		if(resource.kind==='subnet'||['azurerm_subnet','aws_subnet','google_compute_subnetwork'].includes(resourceDefinition(resource).type)){
 			const parent=parentNetwork(architecture,resource);
-			const outer=parent?ranges(parent).flatMap(item=>item.range?[item.range]:[]):[];
-			for(const item of ranges(resource)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet range '+item.value+' is outside the network\'s address space ('+ranges(parent!).map(entry=>entry.value).join(', ')+'). Use a range inside it.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
+			const outer=parent?ranges(parent,architecture).flatMap(item=>item.range?[item.range]:[]):[];
+			for(const item of ranges(resource,architecture)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet range '+item.value+' is outside the network\'s address space ('+ranges(parent!,architecture).map(entry=>entry.value).join(', ')+'). Use a range inside it.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
 		}
 	}
 	for(const finding of addressFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}

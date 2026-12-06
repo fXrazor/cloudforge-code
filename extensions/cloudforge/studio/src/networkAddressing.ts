@@ -2,15 +2,56 @@
  *  Network addressing: a virtual network (VPC) owns an address space; each subnet takes a
  *  smaller range inside it. These helpers check that plan locally and suggest the next free range.
  *--------------------------------------------------------------------------------------------*/
-import type { Architecture, Resource } from './model.ts';
+import type { Architecture, Provider, Resource } from './model.ts';
+import type { VariableDefinition } from './variables.ts';
 import { resourceDefinition } from './fixture.ts';
-import { fieldTargetPath } from './fieldBindings.ts';
+import { bindingKey, fieldTargetPath } from './fieldBindings.ts';
 import { resourceAncestors } from './resourceHierarchy.ts';
 
 export type Ipv4Range = { start: number; end: number; prefix: number; aligned: boolean };
 export const NETWORK_TYPES = ['azurerm_virtual_network', 'aws_vpc', 'google_compute_network'];
 export const SUBNET_TYPES = ['azurerm_subnet', 'aws_subnet', 'google_compute_subnetwork'];
+const PEERING_TYPES = ['azurerm_virtual_network_peering', 'aws_vpc_peering_connection', 'google_compute_network_peering'];
 const RANGE_FIELDS = ['address_space', 'address_prefixes', 'cidr_block', 'ip_cidr_range'];
+
+export type ReservedSubnetRule = {
+	readonly exactName: string;
+	readonly minPrefix: number;
+	readonly service: string;
+	readonly aliases: readonly string[];
+};
+
+const AZURE_RESERVED_SUBNETS: readonly ReservedSubnetRule[] = [
+	{ exactName: 'GatewaySubnet', minPrefix: 27, service: 'VPN / ExpressRoute Gateway', aliases: ['gatewaysubnet'] },
+	{ exactName: 'AzureFirewallSubnet', minPrefix: 26, service: 'Azure Firewall', aliases: ['azurefirewallsubnet', 'firewallsubnet'] },
+	{ exactName: 'AzureFirewallManagementSubnet', minPrefix: 26, service: 'Azure Firewall Management', aliases: ['azurefirewallmanagementsubnet', 'azurefirewallmgmtsubnet'] },
+	{ exactName: 'AzureBastionSubnet', minPrefix: 26, service: 'Azure Bastion', aliases: ['azurebastionsubnet', 'azurebastion', 'bastionsubnet'] },
+	{ exactName: 'RouteServerSubnet', minPrefix: 27, service: 'Azure Route Server', aliases: ['routeserversubnet'] },
+];
+
+const PROVIDER_SUBNET_LIMITS: Record<Provider, { reserved: number; maxPrefix: number; label: string }> = {
+	azure: { reserved: 5, maxPrefix: 29, label: 'Azure' },
+	aws: { reserved: 5, maxPrefix: 28, label: 'AWS' },
+	gcp: { reserved: 4, maxPrefix: 29, label: 'Google Cloud' },
+};
+
+export function usableHostCount(prefix: number, provider: Provider = 'azure'): number {
+	if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) { return 0; }
+	const reserved = PROVIDER_SUBNET_LIMITS[provider]?.reserved ?? 5;
+	return Math.max(0, 2 ** (32 - prefix) - reserved);
+}
+
+export function reservedSubnetRule(name: string): ReservedSubnetRule | undefined {
+	const trimmed = name.trim();
+	return AZURE_RESERVED_SUBNETS.find(rule => rule.exactName === trimmed);
+}
+
+function nearMissReservedSubnet(name: string): ReservedSubnetRule | undefined {
+	const trimmed = name.trim();
+	if (!trimmed || reservedSubnetRule(trimmed)) { return undefined; }
+	const normalized = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '');
+	return AZURE_RESERVED_SUBNETS.find(rule => rule.aliases.includes(normalized));
+}
 
 export function ipv4Range(text: string): Ipv4Range | undefined {
 	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(text.trim());
@@ -25,14 +66,116 @@ export function formatCidr(start: number, prefix: number): string {
 	return [24, 16, 8, 0].map(shift => Math.floor(start / 2 ** shift) % 256).join('.') + '/' + prefix;
 }
 
+/**
+ * Evaluates simple Terraform CIDR expressions (`var.<name>` with a non-sensitive default and
+ * `cidrsubnet(prefix, newbits, netnum)`) without executing Terraform or exposing sensitive values.
+ */
+export function evaluateCidrExpression(expr: string, variables?: readonly VariableDefinition[]): string | undefined {
+	let text = expr.trim();
+	if (!text) { return undefined; }
+	if (text.startsWith('[') && text.endsWith(']')) {
+		const inner = text.slice(1, -1).trim();
+		if (!inner || inner.includes(',')) {
+			// Only unwrap single-element list wrappers like [cidrsubnet(...)] or [var.cidr];
+			// allow commas inside function calls like cidrsubnet(a, b, c).
+			if (!/^[a-z_][a-z0-9_]*\([^()]*\)$/i.test(inner)) { return undefined; }
+		}
+		text = inner;
+	}
+	const quoted = /^"([^"]+)"$/.exec(text);
+	if (quoted) { return ipv4Range(quoted[1]) ? quoted[1].trim() : undefined; }
+	const varMatch = /^var\.([a-zA-Z_][a-zA-Z0-9_-]*)$/.exec(text);
+	if (varMatch) {
+		const variable = variables?.find(item => item.name === varMatch[1]);
+		if (!variable || variable.sensitive || variable.defaultValue === undefined || variable.defaultValue === null) { return undefined; }
+		if (typeof variable.defaultValue === 'string') {
+			const raw = variable.defaultValue.trim();
+			if (!raw) { return undefined; }
+			if (ipv4Range(raw)) { return raw; }
+			try {
+				const parsed: unknown = JSON.parse(raw);
+				if (Array.isArray(parsed) && typeof parsed[0] === 'string' && ipv4Range(parsed[0])) { return parsed[0].trim(); }
+			} catch { /* Not a JSON list default. */ }
+			return undefined;
+		}
+		if (Array.isArray(variable.defaultValue) && typeof variable.defaultValue[0] === 'string' && ipv4Range(variable.defaultValue[0])) {
+			return variable.defaultValue[0].trim();
+		}
+		return undefined;
+	}
+	const fnMatch = /^cidrsubnet\(\s*([^,]+?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(text);
+	if (fnMatch) {
+		const baseText = evaluateCidrExpression(fnMatch[1], variables);
+		if (!baseText) { return undefined; }
+		const base = ipv4Range(baseText);
+		const newbits = Number(fnMatch[2]);
+		const netnum = Number(fnMatch[3]);
+		if (!base || !Number.isInteger(newbits) || !Number.isInteger(netnum) || newbits < 0 || base.prefix + newbits > 32) { return undefined; }
+		if (netnum < 0 || netnum >= 2 ** newbits) { return undefined; }
+		const nextPrefix = base.prefix + newbits;
+		const subnetSize = 2 ** (32 - nextPrefix);
+		return formatCidr(base.start + netnum * subnetSize, nextPrefix);
+	}
+	return undefined;
+}
+
 /** Every CIDR text in the resource's address fields, with its parsed range (undefined when not IPv4 CIDR). */
-export function addressRanges(resource: Resource) {
+export function addressRanges(resource: Resource, architecture?: Architecture) {
+	const variables = architecture?.variables;
+	const out: { name: string; value: string; range: Ipv4Range | undefined; fromExpression?: boolean }[] = [];
+	const seenPaths = new Set<string>();
 	const entries = Object.entries(resource.settings).filter(([name]) => RANGE_FIELDS.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')));
-	return entries.flatMap(([name, value]) => {
+	for (const [name, value] of entries) {
+		const targetPath = fieldTargetPath(resource, { kind: 'setting', name }).join('.');
+		const hasExtraExpr = resource.terraformExtras?.attrs[targetPath] !== undefined;
+		const hasBinding = !!resource.fieldBindings?.[bindingKey({ kind: 'setting', name })];
 		let values: unknown = value;
 		try { values = JSON.parse(value); } catch { /* Legacy CIDR text. */ }
-		return (Array.isArray(values) ? values : [values]).filter((item): item is string => typeof item === 'string').map(text => ({ name, value: text, range: ipv4Range(text) }));
-	});
+		const items = (Array.isArray(values) ? values : [values]).filter((item): item is string => typeof item === 'string');
+		for (const text of items) {
+			if (!text.trim() && (hasExtraExpr || hasBinding)) { continue; }
+			const direct = ipv4Range(text);
+			if (direct) {
+				seenPaths.add(targetPath);
+				out.push({ name, value: text, range: direct });
+			} else {
+				const evaluated = evaluateCidrExpression(text, variables);
+				if (evaluated) {
+					seenPaths.add(targetPath);
+					out.push({ name, value: evaluated, range: ipv4Range(evaluated), fromExpression: true });
+				} else {
+					out.push({ name, value: text, range: undefined });
+				}
+			}
+		}
+	}
+	if (architecture && resource.fieldBindings) {
+		for (const [key, binding] of Object.entries(resource.fieldBindings)) {
+			if (!key.startsWith('setting:')) { continue; }
+			const settingName = key.slice('setting:'.length);
+			const targetPath = fieldTargetPath(resource, { kind: 'setting', name: settingName }).join('.');
+			if (!RANGE_FIELDS.includes(targetPath) || seenPaths.has(targetPath)) { continue; }
+			const boundVar = variables?.find(item => item.id === binding.variableId);
+			const evaluated = boundVar ? evaluateCidrExpression('var.' + boundVar.name, variables) : undefined;
+			if (evaluated) {
+				seenPaths.add(targetPath);
+				out.push({ name: settingName, value: evaluated, range: ipv4Range(evaluated), fromExpression: true });
+			}
+		}
+	}
+	if (architecture && resource.terraformExtras?.attrs) {
+		for (const [attrName, extraValue] of Object.entries(resource.terraformExtras.attrs)) {
+			if (!RANGE_FIELDS.includes(attrName) || seenPaths.has(attrName)) { continue; }
+			if (extraValue && typeof extraValue === 'object' && '$expr' in extraValue && typeof extraValue.$expr === 'string') {
+				const evaluated = evaluateCidrExpression(extraValue.$expr, variables);
+				if (evaluated) {
+					seenPaths.add(attrName);
+					out.push({ name: attrName, value: evaluated, range: ipv4Range(evaluated), fromExpression: true });
+				}
+			}
+		}
+	}
+	return out;
 }
 
 export const isNetwork = (resource: Resource) => NETWORK_TYPES.includes(resourceDefinition(resource).type);
@@ -49,10 +192,52 @@ export function networkSubnets(architecture: Architecture, network: Resource): R
 	return architecture.resources.filter(item => isSubnet(item) && parentNetwork(architecture, item)?.id === network.id);
 }
 
+/** Distinct pairs of networks connected directly or through a cloud peering resource. */
+export function peeredNetworkPairs(architecture: Architecture): Array<[Resource, Resource]> {
+	const networksById = new Map(architecture.resources.filter(isNetwork).map(network => [network.id, network]));
+	const pairs = new Map<string, [Resource, Resource]>();
+	const addPair = (a: Resource | undefined, b: Resource | undefined) => {
+		if (!a || !b || a.id === b.id) { return; }
+		const [first, second] = a.id < b.id ? [a, b] : [b, a];
+		pairs.set(first.id + '|' + second.id, [first, second]);
+	};
+	for (const connection of architecture.connections) {
+		if (connection.source.kind === 'element' && connection.target.kind === 'element') {
+			addPair(networksById.get(connection.source.elementId), networksById.get(connection.target.elementId));
+		}
+	}
+	for (const resource of architecture.resources) {
+		if (!PEERING_TYPES.includes(resourceDefinition(resource).type)) { continue; }
+		const linked = new Set<string>();
+		if (resource.parentId && networksById.has(resource.parentId)) { linked.add(resource.parentId); }
+		for (const connection of architecture.connections) {
+			if (connection.source.kind === 'element' && connection.target.kind === 'element') {
+				if (connection.source.elementId === resource.id && networksById.has(connection.target.elementId)) { linked.add(connection.target.elementId); }
+				if (connection.target.elementId === resource.id && networksById.has(connection.source.elementId)) { linked.add(connection.source.elementId); }
+			}
+		}
+		for (const refBinding of Object.values(resource.resourceRefs ?? {})) {
+			for (const ref of refBinding.refs) {
+				if (networksById.has(ref.resourceId)) { linked.add(ref.resourceId); }
+			}
+			for (const item of refBinding.items ?? []) {
+				if (item.kind === 'ref' && networksById.has(item.resourceId)) { linked.add(item.resourceId); }
+			}
+		}
+		const ids = [...linked];
+		for (let i = 0; i < ids.length; i++) {
+			for (let j = i + 1; j < ids.length; j++) {
+				addPair(networksById.get(ids[i]), networksById.get(ids[j]));
+			}
+		}
+	}
+	return [...pairs.values()];
+}
+
 /** The first free block of the given size inside the network's address space, or undefined when full. */
 export function nextFreeRange(architecture: Architecture, network: Resource, prefix = 24): string | undefined {
-	const spaces = addressRanges(network).flatMap(item => item.range ? [item.range] : []);
-	const used = networkSubnets(architecture, network).flatMap(subnet => addressRanges(subnet).flatMap(item => item.range ? [item.range] : []));
+	const spaces = addressRanges(network, architecture).flatMap(item => item.range ? [item.range] : []);
+	const used = networkSubnets(architecture, network).flatMap(subnet => addressRanges(subnet, architecture).flatMap(item => item.range ? [item.range] : []));
 	for (const space of spaces) {
 		const size = 2 ** (32 - Math.max(prefix, space.prefix));
 		for (let start = space.start; start + size - 1 <= space.end; start += size) {
@@ -65,15 +250,48 @@ export function nextFreeRange(architecture: Architecture, network: Resource, pre
 
 export type AddressFinding = { resourceId: string; severity: 'error' | 'warning'; message: string; path: string };
 
-/** Subnet ranges against their network: empty entries, host bits set, outside the space, overlaps. */
+/** Subnet ranges against their network: empty entries, host bits set, reserved subnet rules, overlaps, peering overlaps. */
 export function addressFindings(architecture: Architecture): AddressFinding[] {
 	const out: AddressFinding[] = [];
 	const path = (resource: Resource, name: string) => fieldTargetPath(resource, { kind: 'setting', name }).join('.');
 	for (const resource of architecture.resources) {
 		if (!isNetwork(resource) && !isSubnet(resource)) { continue; }
-		for (const item of addressRanges(resource)) {
+		const items = addressRanges(resource, architecture);
+		for (const item of items) {
 			if (!item.value.trim()) { out.push({ resourceId: resource.id, severity: 'error', message: 'Address range is empty. Enter a CIDR range such as 10.0.1.0/24, or remove the entry.', path: path(resource, item.name) }); }
 			else if (item.range && !item.range.aligned) { out.push({ resourceId: resource.id, severity: 'error', message: item.value + ' is not the start of a /' + item.range.prefix + ' range. Use ' + formatCidr(item.range.start, item.range.prefix) + '.', path: path(resource, item.name) }); }
+		}
+		if (isSubnet(resource)) {
+			const limit = PROVIDER_SUBNET_LIMITS[resource.provider];
+			const isAzureSubnet = resourceDefinition(resource).type === 'azurerm_subnet';
+			const reserved = isAzureSubnet ? reservedSubnetRule(resource.name) : undefined;
+			const nearMiss = isAzureSubnet ? nearMissReservedSubnet(resource.name) : undefined;
+			if (nearMiss) {
+				out.push({
+					resourceId: resource.id,
+					severity: 'warning',
+					message: 'Azure requires the exact subnet name "' + nearMiss.exactName + '" for ' + nearMiss.service + ' (currently "' + resource.name + '").',
+					path: 'name',
+				});
+			}
+			for (const item of items) {
+				if (!item.range) { continue; }
+				if (reserved && item.range.prefix > reserved.minPrefix) {
+					out.push({
+						resourceId: resource.id,
+						severity: 'error',
+						message: reserved.exactName + ' (' + reserved.service + ') must be at least /' + reserved.minPrefix + ' (currently /' + item.range.prefix + ').',
+						path: path(resource, item.name),
+					});
+				} else if (limit && item.range.prefix > limit.maxPrefix) {
+					out.push({
+						resourceId: resource.id,
+						severity: 'error',
+						message: limit.label + ' subnets must be at least /' + limit.maxPrefix + ' (currently /' + item.range.prefix + '; ' + limit.label + ' reserves ' + limit.reserved + ' addresses per subnet).',
+						path: path(resource, item.name),
+					});
+				}
+			}
 		}
 	}
 	// Azure needs a range or an IPAM pool on every network and subnet (provider: "one of address_space,ip_address_pool").
@@ -84,7 +302,7 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 	for (const resource of architecture.resources) {
 		const rule = required[resourceDefinition(resource).type];
 		if (!rule) { continue; }
-		const set = addressRanges(resource).some(item => item.value.trim()) || resource.terraformExtras?.attrs[rule.field] !== undefined
+		const set = addressRanges(resource, architecture).some(item => item.value.trim()) || resource.terraformExtras?.attrs[rule.field] !== undefined
 			|| Object.keys(resource.fieldBindings ?? {}).some(key => key.includes(rule.field) || /address/i.test(key))
 			|| resource.blocks.some(block => block.type === 'ip_address_pool') || resource.terraformExtras?.blocks.some(block => block.type === 'ip_address_pool');
 		if (!set) { out.push({ resourceId: resource.id, severity: 'error', message: rule.label + ' is required: enter a range such as ' + rule.example + ' (or add an IP address pool).', path: rule.field }); }
@@ -105,13 +323,34 @@ export function addressFindings(architecture: Architecture): AddressFinding[] {
 	};
 	for (const resource of architecture.resources) { visit(resource, resource.blocks, ''); }
 	for (const network of architecture.resources.filter(isNetwork)) {
-		const subnets = networkSubnets(architecture, network).map(subnet => ({ subnet, items: addressRanges(subnet).filter(item => item.range) }));
+		const subnets = networkSubnets(architecture, network).map(subnet => ({ subnet, items: addressRanges(subnet, architecture).filter(item => item.range) }));
 		for (let i = 0; i < subnets.length; i++) {
 			for (let j = i + 1; j < subnets.length; j++) {
 				for (const a of subnets[i].items) {
 					const b = subnets[j].items.find(other => other.range!.start <= a.range!.end && other.range!.end >= a.range!.start);
 					if (b) { out.push({ resourceId: subnets[j].subnet.id, severity: 'error', message: 'Subnet range ' + b.value + ' overlaps ' + a.value + ' in ' + (subnets[i].subnet.label || subnets[i].subnet.name) + '. Subnets in one network need separate ranges.', path: path(subnets[j].subnet, b.name) }); }
 				}
+			}
+		}
+	}
+	// Peered or connected networks cannot share overlapping CIDR blocks.
+	const effectiveRanges = (network: Resource) => {
+		const direct = addressRanges(network, architecture).filter(item => item.range);
+		if (direct.length > 0) { return direct; }
+		return networkSubnets(architecture, network).flatMap(subnet => addressRanges(subnet, architecture).filter(item => item.range));
+	};
+	for (const [first, second] of peeredNetworkPairs(architecture)) {
+		const firstRanges = effectiveRanges(first);
+		const secondRanges = effectiveRanges(second);
+		for (const a of firstRanges) {
+			const b = secondRanges.find(other => other.range!.start <= a.range!.end && other.range!.end >= a.range!.start);
+			if (b) {
+				out.push({
+					resourceId: second.id,
+					severity: 'error',
+					message: 'Peered network range ' + b.value + ' overlaps ' + a.value + ' in ' + (first.label || first.name) + '. Connected or peered networks cannot use overlapping CIDR ranges.',
+					path: path(second, b.name),
+				});
 			}
 		}
 	}
@@ -125,18 +364,34 @@ export function addressHint(architecture: Architecture | undefined, resource: Re
 	if (!architecture || !RANGE_FIELDS.includes(path)) { return undefined; }
 	if (isNetwork(resource)) {
 		const subnets = networkSubnets(architecture, resource);
-		const used = subnets.flatMap(subnet => addressRanges(subnet).filter(item => item.value).map(item => item.value + ' (' + (subnet.label || subnet.name) + ')'));
+		const used = subnets.flatMap(subnet => addressRanges(subnet, architecture).filter(item => item.value).map(item => item.value + ' (' + (subnet.label || subnet.name) + ')'));
 		const next = nextFreeRange(architecture, resource);
 		return { text: 'The whole address range of this network, for example 10.20.0.0/16. Each subnet takes a smaller range inside it.' + (used.length ? ' In use: ' + used.join(', ') + '.' : ' No subnets yet.') + (next ? ' Next free /24: ' + next + '.' : '') };
 	}
 	if (isSubnet(resource)) {
 		const network = parentNetwork(architecture, resource);
-		const space = network ? addressRanges(network).filter(item => item.value).map(item => item.value) : [];
-		const current = addressRanges(resource).filter(item => item.range);
-		const next = network ? nextFreeRange(architecture, network) : undefined;
-		if (!network) { return { text: 'A range for this subnet, for example 10.0.1.0/24. Place the subnet inside its network on the canvas to check it against the network\'s address space.' }; }
-		return { text: 'A range inside the network\'s address space' + (space.length ? ' (' + space.join(', ') + ')' : '') + ' that no other subnet uses.' + (next ? ' Next free /24: ' + next + '.' : ''), ...(next && !current.length ? { suggestion: next } : {}) };
+		const space = network ? addressRanges(network, architecture).filter(item => item.value).map(item => item.value) : [];
+		const current = addressRanges(resource, architecture).filter(item => item.range);
+		const reserved = resourceDefinition(resource).type === 'azurerm_subnet' ? reservedSubnetRule(resource.name) : undefined;
+		const suggestedPrefix = reserved ? reserved.minPrefix : 24;
+		const next = network ? nextFreeRange(architecture, network, suggestedPrefix) : undefined;
+		const limit = PROVIDER_SUBNET_LIMITS[resource.provider];
+		const usableSummary = current.length && limit
+			? ' ' + current.map(item => item.value + ' has ' + usableHostCount(item.range!.prefix, resource.provider) + ' usable addresses').join('; ') + ' (' + limit.label + ' reserves ' + limit.reserved + ').'
+			: '';
+		const reservedNote = reserved ? ' ' + reserved.exactName + ' requires at least /' + reserved.minPrefix + '.' : '';
+		if (!network) { return { text: 'A range for this subnet, for example 10.0.1.0/24. Place the subnet inside its network on the canvas to check it against the network\'s address space.' + usableSummary + reservedNote }; }
+		return { text: 'A range inside the network\'s address space' + (space.length ? ' (' + space.join(', ') + ')' : '') + ' that no other subnet uses.' + usableSummary + reservedNote + (next ? ' Next free /' + suggestedPrefix + ': ' + next + '.' : ''), ...(next && !current.length ? { suggestion: next } : {}) };
 	}
+	return undefined;
+}
+
+/** Default settings to seed a newly created subnet resource with its next free CIDR range. */
+export function subnetSeedSettings(subnetType: string, cidr: string | undefined): Record<string, string> | undefined {
+	if (!cidr) { return undefined; }
+	if (subnetType === 'azurerm_subnet') { return { address_prefixes: JSON.stringify([cidr]) }; }
+	if (subnetType === 'aws_subnet') { return { cidr_block: cidr }; }
+	if (subnetType === 'google_compute_subnetwork') { return { ip_cidr_range: cidr }; }
 	return undefined;
 }
 

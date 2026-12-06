@@ -23,19 +23,18 @@ only kept for imported code; never mix the two on one network (the provider over
 - Address space / prefixes always in Essential Parameters.
 - No false "Required value" for fields set by a Terraform expression.
 
-## Next slices
+## Slices 2–4 (done)
+
+- **Reserved and special subnets + usable host count:** enforces exact names (`GatewaySubnet` /27, `AzureFirewallSubnet` /26, `AzureFirewallManagementSubnet` /26, `AzureBastionSubnet` /26, `RouteServerSubnet` /27), warns on near-miss spellings, checks provider minimum subnet sizes (Azure `/29`, AWS `/28`, GCP `/29`), and shows usable host counts (Azure/AWS reserve 5, GCP reserves 4) in subnet hints and the network Subnets card.
+- **Cross-network overlap:** `peeredNetworkPairs` detects directly connected or peered networks (`azurerm_virtual_network_peering`, `aws_vpc_peering_connection`, `google_compute_network_peering`) and flags overlapping address spaces as an error.
+- **Variables and expressions:** `evaluateCidrExpression` resolves `var.<name>` (non-sensitive defaults only) and `cidrsubnet(prefix, newbits, netnum)` so expression-built ranges participate in overlap, containment, and reserved-subnet checks.
+- **AWS/GCP seed parity (partial Slice 5):** `subnetSeedSettings` seeds `cidr_block` (`aws_subnet`) and `ip_cidr_range` (`google_compute_subnetwork`) alongside `address_prefixes` (`azurerm_subnet`).
+
+## Remaining slices
 
 1. **Address planner on the network form**: a bar showing the space, used and free blocks; pick a size
    (/24, /26, /27) and click a free block to create a subnet with that range.
-2. **Reserved and special subnets**: names and minimum sizes (GatewaySubnet /27, AzureFirewallSubnet /26,
-   AzureBastionSubnet /26, AzureFirewallManagementSubnet /26); warn on wrong name or too small.
-   Note Azure keeps 5 addresses in every subnet; show usable host count.
-3. **Cross-network overlap**: warn when peered networks (or hub and spoke) overlap; check VPN / on-prem ranges
-   entered as variables.
-4. **Variables and expressions**: evaluate `cidrsubnet(var.space, 8, n)` and simple variable defaults so ranges
-   built from expressions are checked too.
-5. **AWS and Google parity**: VPC `cidr_block` / subnet `cidr_block`, VPC secondary ranges, Google
-   `ip_cidr_range` and secondary ranges; per-AZ subnet layout helper.
+5. **AWS and Google parity (remaining)**: VPC secondary ranges, Google secondary ranges, and per-AZ subnet layout helper.
 6. **Convert inline subnets**: one click to turn inline `subnet {}` blocks into `azurerm_subnet` resources with
    `moved`-safe Terraform (needs the guarded save preview).
 7. **Delegations and service endpoints**: guided pickers for common delegations (App Service, Container Apps,

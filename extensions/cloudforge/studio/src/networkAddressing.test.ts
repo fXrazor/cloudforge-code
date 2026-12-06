@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sampleArchitecture } from './fixture.ts';
-import { addressFindings, nextFreeRange, networkSubnets, ipv4Range } from './networkAddressing.ts';
+import {
+	addressFindings,
+	addressHint,
+	addressRanges,
+	evaluateCidrExpression,
+	ipv4Range,
+	networkSubnets,
+	nextFreeRange,
+	reservedSubnetRule,
+	subnetSeedSettings,
+	usableHostCount,
+} from './networkAddressing.ts';
 
 const setup = () => {
 	const architecture = sampleArchitecture();
@@ -59,4 +70,142 @@ test('Terraform-rejected network shapes are caught before a plan', async () => {
 	assert.ok(messages.some(message => /needs a name/.test(message)));
 	// The blank entry is never written to Terraform.
 	assert.ok(!/""/.test(terraformCode(architecture, 'network')));
+});
+
+test('usableHostCount accounts for cloud-provider reserved addresses', () => {
+	assert.equal(usableHostCount(24, 'azure'), 251);
+	assert.equal(usableHostCount(26, 'azure'), 59);
+	assert.equal(usableHostCount(27, 'azure'), 27);
+	assert.equal(usableHostCount(29, 'azure'), 3);
+	assert.equal(usableHostCount(30, 'azure'), 0);
+	assert.equal(usableHostCount(24, 'aws'), 251);
+	assert.equal(usableHostCount(28, 'aws'), 11);
+	assert.equal(usableHostCount(24, 'gcp'), 252);
+	assert.equal(usableHostCount(29, 'gcp'), 4);
+});
+
+test('reserved Azure subnets enforce exact names and minimum CIDR sizes', () => {
+	assert.equal(reservedSubnetRule('GatewaySubnet')?.minPrefix, 27);
+	assert.equal(reservedSubnetRule('AzureFirewallSubnet')?.minPrefix, 26);
+	assert.equal(reservedSubnetRule('AzureBastionSubnet')?.minPrefix, 26);
+	assert.equal(reservedSubnetRule('AzureFirewallManagementSubnet')?.minPrefix, 26);
+	assert.equal(reservedSubnetRule('RouteServerSubnet')?.minPrefix, 27);
+
+	const { architecture, subnet, prefixKey } = setup();
+	// GatewaySubnet with /28 is too small (needs /27 or larger).
+	subnet.name = 'GatewaySubnet';
+	subnet.settings[prefixKey] = '10.20.1.0/28';
+	const gwErrors = addressFindings(architecture).filter(item => item.resourceId === subnet.id && item.severity === 'error');
+	assert.ok(gwErrors.some(item => /GatewaySubnet/.test(item.message) && /\/27/.test(item.message)));
+
+	// GatewaySubnet with /27 passes.
+	subnet.settings[prefixKey] = '10.20.1.0/27';
+	assert.equal(addressFindings(architecture).filter(item => item.resourceId === subnet.id).length, 0);
+
+	// AzureFirewallSubnet with /27 is too small (needs /26 or larger).
+	subnet.name = 'AzureFirewallSubnet';
+	subnet.settings[prefixKey] = '10.20.1.0/27';
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === subnet.id && item.severity === 'error' && /\/26/.test(item.message)));
+
+	// Near-miss reserved subnet name warns with exact required spelling.
+	subnet.name = 'gateway_subnet';
+	subnet.settings[prefixKey] = '10.20.1.0/27';
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === subnet.id && item.severity === 'warning' && /GatewaySubnet/.test(item.message)));
+
+	// Subnet hint shows usable host count (Azure reserves 5).
+	subnet.name = 'AzureBastionSubnet';
+	subnet.settings[prefixKey] = '10.20.1.0/26';
+	const hint = addressHint(architecture, subnet, 'address_prefixes');
+	assert.ok(hint);
+	assert.match(hint.text, /59 usable/);
+	assert.match(hint.text, /Azure reserves 5/);
+	assert.match(hint.text, /\/26/);
+
+	// General Azure subnet smaller than /29 is rejected.
+	subnet.name = 'app-subnet';
+	subnet.settings[prefixKey] = '10.20.1.0/30';
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === subnet.id && item.severity === 'error' && /\/29/.test(item.message)));
+});
+
+test('peered or connected networks with overlapping address spaces emit an error', () => {
+	const { architecture, network } = setup();
+	const spoke = {
+		...network,
+		id: 'network-spoke',
+		name: 'vnet-spoke',
+		label: 'Spoke VNet',
+		settings: { ...network.settings },
+	};
+	const spaceKey = Object.keys(spoke.settings).find(key => /address/i.test(key))!;
+	spoke.settings[spaceKey] = '10.20.128.0/17';
+	architecture.resources.push(spoke);
+
+	// Before connecting/peering: no peering error in addressFindings.
+	assert.equal(addressFindings(architecture).filter(item => /peered|connected/i.test(item.message)).length, 0);
+
+	// Connect the two VNets: now overlapping spaces produce an error.
+	architecture.connections.push({
+		id: 'conn-peer',
+		source: { kind: 'element', elementId: network.id },
+		target: { kind: 'element', elementId: spoke.id },
+		label: 'peering',
+	});
+	const peerErrors = addressFindings(architecture).filter(item => item.severity === 'error' && /overlap/i.test(item.message));
+	assert.ok(peerErrors.length > 0);
+	assert.ok(peerErrors.some(item => item.resourceId === spoke.id && /10\.20\.0\.0\/16/.test(item.message)));
+
+	// Non-overlapping peered VNets are clean.
+	spoke.settings[spaceKey] = '10.30.0.0/16';
+	assert.equal(addressFindings(architecture).filter(item => /overlap/i.test(item.message)).length, 0);
+});
+
+test('evaluateCidrExpression resolves cidrsubnet() and non-sensitive variable defaults', () => {
+	const variables = [
+		{ id: 'v1', name: 'vnet_cidr', type: 'string' as const, defaultValue: '10.50.0.0/16', description: '', sensitive: false },
+		{ id: 'v2', name: 'secret_cidr', type: 'string' as const, defaultValue: '10.99.0.0/16', description: '', sensitive: true },
+	];
+	assert.equal(evaluateCidrExpression('cidrsubnet("10.20.0.0/16", 8, 2)', variables), '10.20.2.0/24');
+	assert.equal(evaluateCidrExpression('cidrsubnet(var.vnet_cidr, 8, 3)', variables), '10.50.3.0/24');
+	assert.equal(evaluateCidrExpression('var.vnet_cidr', variables), '10.50.0.0/16');
+	// Sensitive variables are never expanded.
+	assert.equal(evaluateCidrExpression('var.secret_cidr', variables), undefined);
+	assert.equal(evaluateCidrExpression('cidrsubnet(var.secret_cidr, 8, 1)', variables), undefined);
+	// Out-of-bounds netnum returns undefined cleanly.
+	assert.equal(evaluateCidrExpression('cidrsubnet("10.20.0.0/16", 8, 300)', variables), undefined);
+
+	// Expression-built subnet ranges participate in overlap checks via addressRanges(resource, architecture).
+	const { architecture, network, subnet, prefixKey } = setup();
+	architecture.variables = [...(architecture.variables ?? []), ...variables];
+	const spaceKey = Object.keys(network.settings).find(key => /address/i.test(key))!;
+	network.settings[spaceKey] = '10.50.0.0/16';
+	subnet.settings[prefixKey] = '10.50.3.0/24';
+	const exprSubnet = {
+		...subnet,
+		id: 'subnet-expr',
+		name: 'snet-expr',
+		settings: { ...subnet.settings, [prefixKey]: '' },
+		terraformExtras: { attrs: { address_prefixes: { $expr: '[cidrsubnet(var.vnet_cidr, 8, 3)]' } }, blocks: [] },
+	};
+	architecture.resources.push(exprSubnet);
+	assert.equal(addressRanges(exprSubnet, architecture)[0]?.value, '10.50.3.0/24');
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === 'subnet-expr' && /overlaps 10\.50\.3\.0\/24/.test(item.message)));
+});
+
+test('subnetSeedSettings and AWS/GCP provider subnet limits work across clouds', () => {
+	assert.deepEqual(subnetSeedSettings('azurerm_subnet', '10.20.1.0/24'), { address_prefixes: '["10.20.1.0/24"]' });
+	assert.deepEqual(subnetSeedSettings('aws_subnet', '10.20.1.0/24'), { cidr_block: '10.20.1.0/24' });
+	assert.deepEqual(subnetSeedSettings('google_compute_subnetwork', '10.20.1.0/24'), { ip_cidr_range: '10.20.1.0/24' });
+	assert.equal(subnetSeedSettings('azurerm_subnet', undefined), undefined);
+
+	const { architecture } = setup();
+	const awsSub = {
+		...architecture.resources.find(item => item.id === 'subnet')!,
+		id: 'aws-sub',
+		provider: 'aws' as const,
+		name: 'app-aws',
+		catalogue: { type: 'aws_subnet', label: 'Subnet', service: 'VPC', category: 'Networking', icon: 'subnet', fields: [] },
+		settings: { cidr_block: '10.30.1.0/29' },
+	};
+	architecture.resources.push(awsSub);
+	assert.ok(addressFindings(architecture).some(item => item.resourceId === 'aws-sub' && item.severity === 'error' && /AWS subnets must be at least \/28/.test(item.message)));
 });
