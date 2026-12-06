@@ -64,6 +64,7 @@ export function fieldIssue(value: string, attribute?: AttrDef): string | undefin
 	if (attribute?.type === 'bool' && !['true', 'false'].includes(value)) { return 'Choose true or false'; }
 	if (attribute?.options?.length && !attribute.options.includes(value)) { return 'Choose a listed value'; }
 	if (attribute?.format) { const issue = formatIssue(value, attribute); if (issue) { return issue; } }
+	if (attribute?.itemOptions?.length && attribute.type === 'list') { try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) { const wrong = parsed.find(item => typeof item === 'string' && !attribute.itemOptions!.includes(item)); if (wrong !== undefined) { return 'Each item must be one of ' + attribute.itemOptions.join(', '); } } } catch { /* the list check below reports it */ } }
 	if (attribute?.type === 'json') { try { return literalIssue(JSON.parse(value), attribute.literalShape); } catch { return 'Enter a JSON value'; } }
 	if (attribute?.type === 'list' || attribute?.type === 'map') {
 		try { const parsed: unknown = JSON.parse(value); if (attribute.type === 'list' ? !Array.isArray(parsed) : !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return 'Enter a JSON ' + (attribute.type === 'list' ? 'array' : 'object'); } const issue = literalIssue(parsed, attribute.literalShape); if (issue) { return issue; } }

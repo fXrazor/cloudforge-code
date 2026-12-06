@@ -17,7 +17,7 @@ import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/inde
 /** `together`: the provider's RequiredWith ("all of … must be specified"): once one member is set, all must be. A one-member group is simply required. */
 export interface OneOfRule { readonly members: readonly string[]; readonly exactly: boolean; readonly together?: boolean }
 /** A value rule for one argument (path without indexes, e.g. `sku.tier`): allowed values, or the shape the provider checks. */
-export interface ValueRule { readonly options?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string }
+export interface ValueRule { readonly options?: readonly string[]; readonly itemOptions?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string }
 export interface ProviderRuleSet { readonly provider: string; readonly version: string; readonly oneOf: Readonly<Record<string, readonly OneOfRule[]>>; readonly values?: Readonly<Record<string, Readonly<Record<string, ValueRule>>>> }
 
 export function oneOfRules(type: string): readonly OneOfRule[] {
@@ -43,7 +43,9 @@ export function parseOneOfDiagnostic(summary: string, detail: string): OneOfRule
 }
 
 const splitList = (text: string): string[] => { const out: string[] = []; let depth = 0, current = ''; for (const char of text) { if (char === '[') { depth++; } if (char === ']') { depth--; } if (char === ',' && depth === 0) { out.push(current); current = ''; } else { current += char; } } out.push(current); return out; };
-const normalise = (members: string[]) => [...new Set(members.map(member => member.trim().replace(/^Root\(|\)$/g, '').replace(/\[\d+\]|\.\d+(?=\.|$)/g, '').replace(/^\./, '')).filter(member => /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(member)))].sort();
+/** Plugin framework sibling paths: `a[0].b.<.c` means `a[0].b` and `a[0].c`. */
+const siblings = (members: string[]): string[] => members.flatMap(member => { const parts = member.trim().split('.<.'); if (parts.length === 1) { return [member]; } const base = parts[0].split('.').slice(0, -1).join('.'); return [parts[0], ...parts.slice(1).map(part => (base ? base + '.' : '') + part)]; });
+const normalise = (raw: string[]) => { const members = siblings(raw); return [...new Set(members.map(member => member.trim().replace(/^Root\(|\)$/g, '').replace(/\[\d+\]|\.\d+(?=\.|$)/g, '').replace(/^\./, '')).filter(member => /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(member)))].sort(); };
 
 /** Merge rules, keeping existing ones; returns the number added. */
 export function mergeOneOf(into: Record<string, OneOfRule[]>, type: string, rule: OneOfRule): boolean {
@@ -124,9 +126,9 @@ export function parseValueDiagnostic(summary: string, detail: string): ValueRule
 	detail = summary + '\n' + detail;
 	const quoted = (list: string) => [...list.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1]);
 	const sdkEnum = /expected .+? to be one of \[(.*?)\], got /s.exec(detail);
-	if (sdkEnum) { const options = sdkEnum[1].includes('"') ? quoted(sdkEnum[1]) : sdkEnum[1].split(/\s+/).filter(Boolean); return options.length ? { options } : undefined; }
+	if (sdkEnum) { const options = (sdkEnum[1].includes('"') ? quoted(sdkEnum[1]) : sdkEnum[1].split(/\s+/)).filter(Boolean); return options.length ? { options } : undefined; }
 	const frameworkEnum = /value must be one of:\s*\[(.*?)\]/s.exec(detail);
-	if (frameworkEnum) { const options = quoted(frameworkEnum[1]); return options.length ? { options } : undefined; }
+	if (frameworkEnum) { const options = quoted(frameworkEnum[1]).filter(Boolean); return options.length ? { options } : undefined; }
 	const awsEnum = /Valid Values:\s*\[([^\]]*)\]/.exec(detail);
 	if (awsEnum) { const options = awsEnum[1].split(/\s+/).filter(Boolean); return options.length ? { options } : undefined; }
 	const literal = /doesn't match regexp "\^([A-Za-z0-9_.-]+)\$"/.exec(detail);
@@ -164,7 +166,8 @@ export function mergeValue(into: Record<string, Record<string, ValueRule>>, type
 /** Fold value rules into loaded provider forms, so fields get their allowed values, formats and examples. */
 const enhance = (attributes: AttrDef[], rules: Readonly<Record<string, ValueRule>>, prefix: string): AttrDef[] => attributes.map(attribute => {
 	const rule = rules[prefix + attribute.name];
-	const next = rule ? { ...attribute, ...(rule.options ? { options: [...rule.options] } : {}), ...(rule.format ? { format: rule.format } : {}), ...(rule.example ? { example: rule.example, placeholder: attribute.placeholder ?? rule.example } : {}) } : attribute;
+	const options = (rule?.options ?? rule?.itemOptions)?.filter(Boolean);
+	const next = rule ? { ...attribute, ...(options ? (attribute.type === 'list' ? { itemOptions: [...options] } : { options: [...options] }) : {}), ...(rule.format ? { format: rule.format } : {}), ...(rule.example ? { example: rule.example, placeholder: attribute.placeholder ?? rule.example } : {}) } : attribute;
 	return next.children ? { ...next, children: enhance(next.children, rules, prefix + attribute.name + '.') } : next;
 });
 /** Formats every provider uses by naming convention, before anything is learnt: AWS *_arn(s), Google IAM members. */

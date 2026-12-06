@@ -5,7 +5,7 @@
  *
  *  Usage (Windows or Linux, OpenTofu or Terraform installed):
  *    node scripts/form-build-terraform.ts --engine "C:\path\tofu.exe" [--provider azure|aws|gcp] [--types azurerm_virtual_network,azurerm_subnet] [--learn-rules]
- *  --learn-rules: read pick-one groups from validate, add them to src/providerRules.data.ts, re-validate until none are new (max 6 rounds).
+ *  --learn-rules: read pick-one groups from validate, add them to src/providerRules.data.ts, re-validate until none are new (max 10 rounds).
  *  Output: output/form-build-terraform/<provider>/{main.tf,validate.json,report.md,report.json}
  *--------------------------------------------------------------------------------------------*/
 import fs from 'node:fs';
@@ -47,7 +47,7 @@ const learn = args.includes('--learn-rules');
 let rules = providerRuleData.find(set => set.provider === spec.source && set.version === catalogue.version);
 if (learn && !rules) { rules = { provider: spec.source, version: catalogue.version, oneOf: {} }; (providerRuleData as ProviderRuleSet[]).push(rules); }
 let learnt = 0;
-for (let round = 1; round <= (learn ? 6 : 1); round++) {
+for (let round = 1; round <= (learn ? 10 : 1); round++) {
 	fs.writeFileSync(path.join(root, 'main.tf'), header + filledTerraform(entries, provider));
 	if (round === 1) {
 		console.log('init (' + spec.source + ' ' + catalogue.version + ') …');
@@ -61,6 +61,9 @@ for (let round = 1; round <= (learn ? 6 : 1); round++) {
 	code = fs.readFileSync(path.join(root, 'main.tf'), 'utf8').split('\n');
 	// A syntax error stops validate before it checks anything: never count that as a pass.
 	const syntax = result.diagnostics.filter(item => /Invalid character|Argument or block definition required|Invalid argument name|Invalid block definition|Missing newline|Invalid expression|Unclosed/.test(item.summary));
+	// A provider crash ("Plugin did not respond") leaves every later resource unchecked: never count that as a pass either.
+	const crashed = result.diagnostics.filter(item => /Plugin did not respond/.test(item.summary));
+	if (crashed.length) { console.error('The provider crashed during validate (' + crashed.length + ' resources unchecked). First affected: ' + typeAt(crashed[0].range?.start.line) + '. Re-run with TF_LOG=ERROR to find the panic, then seed that value in src/providerRules.data.ts.'); process.exit(1); }
 	if (syntax.length) { console.error('main.tf has HCL syntax errors, so validate checked nothing:'); for (const item of syntax.slice(0, 10)) { console.error('  ' + typeAt(item.range?.start.line) + ': ' + item.summary + ' ' + (item.detail ?? '')); } process.exit(1); }
 	if (!learn || !rules) { break; }
 	let added = 0;

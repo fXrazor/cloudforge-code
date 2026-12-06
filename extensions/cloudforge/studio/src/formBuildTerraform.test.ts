@@ -52,3 +52,10 @@ test('A new resource starts with the blocks its provider requires (Application G
 	const build = formResource(find('aws.json', 'aws_codebuild_project'), 'aws');
 	for (const type of ['artifacts', 'environment', 'source']) { assert.ok(build.blocks.some(block => block.type === type), type); }
 });
+
+test('a list with allowed item values is checked per item', async () => {
+	const { fieldIssue } = await import('./formDefinition.ts');
+	const attribute = { name: 'protocols', type: 'list' as const, description: '', itemOptions: ['NFSV3', 'SMB'] };
+	assert.equal(fieldIssue('["NFSV3","SMB"]', attribute), undefined);
+	assert.match(fieldIssue('["NFS"]', attribute) ?? '', /Each item must be one of NFSV3, SMB/);
+});

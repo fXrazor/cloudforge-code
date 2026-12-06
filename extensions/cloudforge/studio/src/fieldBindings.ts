@@ -68,7 +68,8 @@ export function findResourceBlock(blocks: ResourceBlock[], id: string): Resource
 
 export function regionAttribute(resource: Resource): 'location' | 'region' | undefined {
 	const fields = getDef(resourceDefinition(resource).type)?.attributes ?? resource.catalogue?.fields ?? [];
-	return fields.some(field=>field.name==='location') ? 'location' : fields.some(field=>field.name==='region') ? 'region' : undefined;
+	const writable = (name: string) => fields.some(field => field.name === name && !(field as { readOnly?: boolean }).readOnly);
+	return writable('location') ? 'location' : writable('region') ? 'region' : undefined;
 }
 
 export function acceptsAzureRegionInput(resource: Resource): boolean {

@@ -76,3 +76,8 @@ test('AWS framework wording: one (and only one), schema-hidden required blocks, 
 	assert.deepEqual(parseValueDiagnostic('expected address_family to be one of ["ipv4" "ipv6"], got fbt-address-family', ''), { options: ['ipv4', 'ipv6'] });
 	assert.deepEqual(parseValueDiagnostic('parsing "/subscriptions/0/resourceGroups/rg-fbt/providers/Example/items/fbt": parsing the Factory ID: the segment at position 5 didn\'t match. Expected a Factory ID that matched: > /subscriptions/12345678-1234-9876-4563-123456789012/resourceGroups/example-resource-group/providers/Microsoft.DataFactory/factories/factoryName', ''), { format: 'arm-id', example: '/subscriptions/12345678-1234-9876-4563-123456789012/resourceGroups/example-resource-group/providers/Microsoft.DataFactory/factories/factoryName' });
 });
+
+test('learnt lists: item values checked per item, blanks dropped, sibling paths expanded', () => {
+	assert.deepEqual(parseValueDiagnostic('Invalid value', 'expected time_zone_id to be one of ["" "UTC" "GMT Standard Time"], got fbt'), { options: ['UTC', 'GMT Standard Time'] });
+	assert.deepEqual(parseOneOfDiagnostic('Invalid Attribute Combination', 'No attribute specified when one (and only one) of [missing_data_action[0].skip.<.mark_as_anomaly] is required')?.members, ['missing_data_action.mark_as_anomaly', 'missing_data_action.skip']);
+});
