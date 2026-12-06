@@ -167,6 +167,86 @@ export function providerFormFindings(architecture: Architecture): ProviderFormFi
 				});
 			}
 		}
+
+		if (type === 'azurerm_mssql_server' || type === 'azurerm_postgresql_flexible_server') {
+			const name = (resource.settings.name || resource.name).trim();
+			if (name && !isDynamicExpr(name) && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(name)) {
+				out.push({
+					resourceId: resource.id,
+					severity: 'warning',
+					message: 'Azure database server names must be 3–63 lowercase letters, numbers, or hyphens and cannot start or end with a hyphen.',
+					path: 'name',
+				});
+			}
+		}
+
+		if (type === 'aws_db_instance') {
+			const identifier = (resource.settings.identifier || '').trim();
+			if (identifier && !isDynamicExpr(identifier) && (!/^[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(identifier) || identifier.includes('--'))) {
+				out.push({
+					resourceId: resource.id,
+					severity: 'warning',
+					message: 'AWS RDS identifier must be 2–63 lowercase letters, numbers, or hyphens, start with a letter, avoid "--", and not end with a hyphen.',
+					path: 'identifier',
+				});
+			}
+			const retention = (resource.settings.backup_retention_period ?? '').trim();
+			if (retention && !isDynamicExpr(retention)) {
+				const days = Number(retention);
+				if (!Number.isInteger(days) || days < 0 || days > 35) {
+					out.push({
+						resourceId: resource.id,
+						severity: 'error',
+						message: 'backup_retention_period must be a whole number from 0 to 35 days.',
+						path: 'backup_retention_period',
+					});
+				}
+			}
+		}
+
+		if (type === 'aws_eks_cluster') {
+			const name = (resource.settings.name || resource.name).trim();
+			if (name && !isDynamicExpr(name) && !/^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$/.test(name)) {
+				out.push({
+					resourceId: resource.id,
+					severity: 'warning',
+					message: 'AWS EKS cluster names must be 1–100 alphanumeric characters, hyphens, or underscores starting with a letter or digit.',
+					path: 'name',
+				});
+			}
+		}
+
+		if (type === 'google_compute_firewall') {
+			const priorityText = (resource.settings.priority ?? '').trim();
+			if (priorityText && !isDynamicExpr(priorityText)) {
+				const priority = Number(priorityText);
+				if (!Number.isInteger(priority) || priority < 0 || priority > 65535) {
+					out.push({
+						resourceId: resource.id,
+						severity: 'error',
+						message: 'Google Cloud firewall priority must be a whole number from 0 to 65535.',
+						path: 'priority',
+					});
+				}
+			}
+			const direction = (resource.settings.direction ?? 'INGRESS').trim().toUpperCase();
+			const sources = (resource.settings.source_ranges ?? '').trim();
+			if (direction === 'INGRESS' && (sources.includes('0.0.0.0/0') || sources.includes('::/0'))) {
+				const allowsAdmin = resource.blocks.some(block => {
+					if (block.type !== 'allow') { return false; }
+					const ports = (block.values.ports ?? '').trim();
+					return !ports || /\b(22|3389)\b/.test(ports);
+				});
+				if (allowsAdmin) {
+					out.push({
+						resourceId: resource.id,
+						severity: 'warning',
+						message: 'Firewall rule allows public ingress (0.0.0.0/0) to SSH/RDP or all ports. Restrict source_ranges or use IAP.',
+						path: 'source_ranges',
+					});
+				}
+			}
+		}
 	}
 	return out;
 }
@@ -270,4 +350,52 @@ export function inlineRoutesToConvert(routeTable: Resource): InlineRouteConversi
 			}
 			return { blockId: block.id, targetType, name, settings };
 		});
+}
+
+export type InlineAwsSgRuleConversion = {
+	blockId: string;
+	targetType: 'aws_vpc_security_group_ingress_rule' | 'aws_vpc_security_group_egress_rule';
+	name: string;
+	settings: Record<string, string>;
+};
+
+/**
+ * Extracts inline `ingress {}` and `egress {}` blocks from `aws_security_group` so they can
+ * be converted into separate `aws_vpc_security_group_ingress_rule` / `egress_rule` resources.
+ */
+export function inlineAwsSgRulesToConvert(sg: Resource): InlineAwsSgRuleConversion[] {
+	if (resourceDefinition(sg).type !== 'aws_security_group') { return []; }
+	const out: InlineAwsSgRuleConversion[] = [];
+	let index = 0;
+	for (const block of sg.blocks) {
+		if (block.type !== 'ingress' && block.type !== 'egress') { continue; }
+		index++;
+		const targetType = block.type === 'ingress' ? 'aws_vpc_security_group_ingress_rule' : 'aws_vpc_security_group_egress_rule';
+		const settings: Record<string, string> = {};
+		const protocol = (block.values.protocol ?? '').trim();
+		if (protocol) { settings.ip_protocol = protocol; }
+		if (block.values.from_port?.trim()) { settings.from_port = block.values.from_port.trim(); }
+		if (block.values.to_port?.trim()) { settings.to_port = block.values.to_port.trim(); }
+		if (block.values.description?.trim()) { settings.description = block.values.description.trim(); }
+		const firstOf = (raw: string | undefined): string | undefined => {
+			if (!raw?.trim()) { return undefined; }
+			try {
+				const parsed: unknown = JSON.parse(raw);
+				if (Array.isArray(parsed) && typeof parsed[0] === 'string' && parsed[0].trim()) { return parsed[0].trim(); }
+			} catch { /* plain text */ }
+			return raw.trim();
+		};
+		const ipv4 = firstOf(block.values.cidr_blocks);
+		const ipv6 = firstOf(block.values.ipv6_cidr_blocks);
+		if (ipv4) { settings.cidr_ipv4 = ipv4; }
+		else if (ipv6) { settings.cidr_ipv6 = ipv6; }
+		const baseName = (block.values.description ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+		out.push({
+			blockId: block.id,
+			targetType,
+			name: baseName || (block.type + '_rule_' + index),
+			settings,
+		});
+	}
+	return out;
 }
