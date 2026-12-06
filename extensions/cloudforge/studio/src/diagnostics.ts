@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { listedRegion } from './regionMatch.ts';
 import type { Architecture, Resource } from './model.ts';
 import { checkDraft } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -51,7 +52,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			if(extraFieldValue(resource,target)!==undefined){continue;}
 			if(inheritedReference(architecture,resource,[field.name])||resource.fieldBindings?.[bindingKey(target)]||hasRefBinding(resource.resourceRefs?.[bindingKey(target)])){continue;}
 			// A location the provider fixes (one allowed value, e.g. global) is written as that value, whatever the region.
-			let value=target.kind==='region'?(field.options?.length===1?field.options[0]:resource.region):resource.settings[setting??field.name]??'';
+			let value=target.kind==='region'?(field.options?.length===1?field.options[0]:listedRegion(resource.region,field.options??[])):resource.settings[setting??field.name]??'';
 			if(!resource.catalogue&&field.type==='list'&&value&&!value.startsWith('[')){value=JSON.stringify([value]);}
 			if(field.type==='bool'&&['Enabled','Disabled'].includes(value)){value=value==='Enabled'?'true':'false';}
 			const issue=fieldIssue(value,field); if(issue){add(resource.id,'error',field.name+': '+issue,field.name);}

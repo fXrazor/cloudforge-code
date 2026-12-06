@@ -475,7 +475,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 						touched = true;
 					}
 				} else if (binding.target === 'region') {
-					const region = typeof value === 'string' ? providerRegions[resource.provider].find(item => regionCode(item) === regionCode(value)) : undefined;
+					const region = typeof value === 'string' ? providerRegions[resource.provider].find(item => regionCode(item) === regionCode(value)) ?? value : undefined;
 					if (region && region !== next.region) {
 						next.region = region;
 						touched = true;
