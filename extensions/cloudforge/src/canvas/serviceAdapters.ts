@@ -9,6 +9,9 @@
 
 import type { LiteralMember, LiteralShape } from './literalSchema.ts';
 import type {
+	CanvasAzureVmSizesPayload,
+	CanvasAzureVmSizesStatus,
+	CanvasAzureVmSkuInfo,
 	CanvasCatalogueSnapshot,
 	CanvasChildModuleRef,
 	CanvasCloudRegion,
@@ -1150,6 +1153,53 @@ export function parseCloudRegionsPayload(value: unknown): CanvasCloudRegionsPayl
 		stale: value.stale,
 		isFallback: value.isFallback,
 		regions,
+	};
+}
+
+const VALID_VM_SIZES_STATUSES = new Set<CanvasAzureVmSizesStatus>(['ok', 'cliMissing', 'notSignedIn', 'noAccess', 'timedOut', 'failed']);
+
+export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: string): CanvasAzureVmSizesPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.skus)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const skus: CanvasAzureVmSkuInfo[] = [];
+	for (const entry of value.skus) {
+		if (skus.length >= 1000) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.name, 128) || typeof entry.restricted !== 'boolean') {
+			continue;
+		}
+		const zones = Array.isArray(entry.zones)
+			? entry.zones.filter((z): z is string => isNonEmptyString(z, 16))
+			: [];
+		const restrictedZones = Array.isArray(entry.restrictedZones)
+			? entry.restrictedZones.filter((z): z is string => isNonEmptyString(z, 16))
+			: [];
+		skus.push({
+			name: entry.name.trim(),
+			...(isNonEmptyString(entry.family, 128) ? { family: entry.family.trim() } : {}),
+			...(isNonEmptyString(entry.tier, 64) ? { tier: entry.tier.trim() } : {}),
+			...(typeof entry.vCpus === 'number' && Number.isFinite(entry.vCpus) && entry.vCpus > 0 ? { vCpus: Math.round(entry.vCpus) } : {}),
+			...(typeof entry.memoryGb === 'number' && Number.isFinite(entry.memoryGb) && entry.memoryGb > 0 ? { memoryGb: entry.memoryGb } : {}),
+			zones,
+			restricted: entry.restricted,
+			...(restrictedZones.length ? { restrictedZones } : {}),
+			...(isNonEmptyString(entry.restrictionReason, 128) ? { restrictionReason: entry.restrictionReason.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
+		refreshedAt,
+		skus,
+		truncated: value.truncated === true || value.skus.length > 1000,
 	};
 }
 

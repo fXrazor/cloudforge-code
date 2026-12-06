@@ -167,6 +167,29 @@ export interface HostCloudRegionsPayload {
 	readonly regions: readonly HostCloudRegion[];
 }
 
+export interface HostAzureVmSkuInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly tier?: string;
+	readonly vCpus?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictedZones?: readonly string[];
+	readonly restrictionReason?: string;
+}
+
+export type HostAzureVmSizesStatus = 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+
+export interface HostAzureVmSizesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzureVmSkuInfo[];
+	readonly truncated: boolean;
+}
+
 export interface HostProviderDependency {
 	readonly display: string;
 	readonly status: 'locked' | 'unlocked' | 'lockOutsideConstraints' | 'noMatchingRelease' | 'conflict';
@@ -467,6 +490,7 @@ export type HostInboundMessage =
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
+	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -524,6 +548,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
