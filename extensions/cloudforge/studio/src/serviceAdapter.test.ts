@@ -296,6 +296,22 @@ test('buildHostViewState serializes positions, mode, theme, selection, and viewp
 	assert.equal(typeof state.nodePositions.visual?.['rg-1']?.x, 'number');
 });
 
+test('host view state reopens a mixed drawing/resource frame after the graph renumbers its resource', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws', architectureId: 'arch', architectureName: 'Workload',
+		status: 'complete', sourceRevision: '1'.repeat(64), edges: [], diagnostics: [],
+		nodes: [{ id: 'old', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'main', label: 'main', hasSource: true }],
+	};
+	const { architecture } = projectGraphSnapshotToArchitecture(snapshot);
+	const geometry = { positions: { visual: { x: 10, y: 20 }, technical: { x: 0, y: 0 } }, width: 100, height: 80 };
+	architecture.items = [
+		{ ...geometry, id: 'frame', kind: 'frame', text: 'Workload', members: ['old', 'note'] },
+		{ ...geometry, id: 'note', kind: 'note', text: 'Review', members: [] },
+	];
+	const viewState = buildHostViewState({ architecture, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false, viewports: {} });
+	const reopened = projectGraphSnapshotToArchitecture({ ...snapshot, nodes: [{ ...snapshot.nodes[0], id: 'new' }] }, { viewState });
+	assert.deepEqual(reopened.architecture.items.find(item => item.id === 'frame')?.members, ['new', 'note']);
+});
 test('resolveProviderRegions merges live Rust Stage 6 cloudRegions with fallback defaults', () => {
 	const azurePayload: HostCloudRegionsPayload = {
 		provider: 'azure',

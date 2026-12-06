@@ -2973,3 +2973,6 @@ On codex/backlog-dec6 at 9d6f6203de2, verified the existing approved lint specif
 
 ## 6 December 2026 canvas find navigation
 On codex/backlog-dec6, based on 9271438bdc7 in the canvas-code-sync worktree, corrected the initial search position in DesignCanvas.tsx. Production preview in Edge verified first Enter, first Shift+Enter, wrapping, and reset after retyping against ten matches. Studio typecheck and all 409 tests passed. Next integrate the local commit.
+
+## 6 December 2026 mixed frame membership on reopen
+On codex/backlog-dec6 based on 723bbfabac9 in the canvas-code-sync worktree, drawingItems.ts now resolves frame membership after all valid drawing IDs are known. Regression tests in drawingItems.test.ts and serviceAdapter.test.ts cover forward drawing references, missing members, and reopening through host view state with a renumbered Terraform resource. Reproduced the dropped note before the fix. Studio typecheck and all 411 tests passed. Packaged desktop reopen remains unverified.
