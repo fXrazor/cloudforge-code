@@ -1,5 +1,23 @@
 # CloudForge Code OSS handoff
 
+## Non-subnet fixes on main (Dale's go, 6 December 2026, evening)
+
+Built on main 8c5db0e6 (PR #48). Dale asked for the non-subnet parts of PR 42 only; the address planner and Azure reserved-subnet checks stay out because main already has them (networkAddressing.ts, providerFormRules.ts, diagnostics.ts).
+
+Merged in this branch:
+- Region matching: a stored region code (`uksouth`, `francecentral`) maps onto the listed label (`UK South`, `France Central`). Fixes the false "Choose a listed value" on a valid region. `src/regionMatch.ts` (+ test), used in diagnostics.ts, ResourceFields.tsx and resourceValues.ts.
+- Saved resources keep their Terraform identifier: the identifier is read-only once saved and the canvas writes no `moved` blocks. Renaming a label in the code view still produces one; that needs a backend change.
+- Subnets stay in their VNet after reopen: `appearance()` in serviceAdapter.ts saves the effective visual parent (`visualParentId ?? parentId`). Test: "a subnet nested by its Terraform parent stays in its VNet after reopen".
+- Responsive code view: header wraps and stacks below 420px (`container: inspector`), Monaco wraps lines and resets horizontal scroll after reveal, `.inspector` overflow-wrap is break-word.
+
+Not merged (in PR 42's history, dropped on purpose): addressPlanner.ts + its component, reservedSubnets.ts + its test, and the planner CSS. Use main's planner and reserved-subnet code.
+
+Tests: `npx tsc --noEmit -p .` clean; `npm test` 453 pass, 0 fail (in the cloud container).
+
+Open:
+- Windows check and a new installer build (needs Dale's go).
+- Dale's region error on his installed build should be gone with this; confirm on the new build.
+
 ## Expandable Multi-Cloud Subnets, Custom/Variable Subnet Creation, Attach Existing & Route Table Conversion — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/expandable-subnets-multicloud-ux`, based on `origin/main` (`544eb77c4ed`). Desktop Studio only; zero Rust backend or canonical protocol changes.
