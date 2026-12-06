@@ -676,7 +676,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 
 /* Long descriptions and identifiers must wrap inside the inspector. Their min-content
    width otherwise widens the side panel and turns on a horizontal scrollbar. */
-.studio .inspector { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.studio .inspector { min-width: 0; max-width: 100%; overflow-wrap: break-word; }
 .studio .inspector .resource-fields,
 .studio .inspector .form-section,
 .studio .inspector .form-section-body,

@@ -1119,7 +1119,9 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 	const out: Record<string, HostResourceAppearance> = {};
 	for (const resource of architecture.resources.slice(0, 2048)) {
 		const icon = resource.catalogue?.icon && !resource.catalogue.icon.endsWith('azure-resource-groups.svg') ? resource.catalogue.icon : undefined;
-		const parent = resource.visualParentId;
+		// Save the box the resource is shown in, including one it follows from its Terraform parent:
+		// that parent is not rebuilt on reopen when the source holds no reference edge to it.
+		const parent = resource.visualParentId === undefined ? resource.parentId : resource.visualParentId;
 		const visualParent = typeof parent === 'string' ? addresses[parent] : parent;
 		const entry: HostResourceAppearance = {
 			...(icon ? { icon } : {}),
