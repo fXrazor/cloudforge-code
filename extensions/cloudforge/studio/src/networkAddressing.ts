@@ -142,5 +142,5 @@ export function addressHint(architecture: Architecture | undefined, resource: Re
 
 /** Blocks most people should leave out, with a plain reason. */
 export const blockHints: Record<string, string> = {
-	ip_address_pool: 'Only for Azure Virtual Network Manager IP address pools (IPAM). Most subnets leave this out and set Address prefixes instead; a subnet uses one or the other.',
+	ip_address_pool: 'Only for Azure Virtual Network Manager IP address pools (IPAM). Not required: most networks set Address space and most subnets set Address prefixes instead. Use one or the other, not both. Remove this block unless you use IPAM.',
 };
