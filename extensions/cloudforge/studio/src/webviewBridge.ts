@@ -449,6 +449,15 @@ export interface HostEngineInitOfflineReport {
 	readonly summary: string;
 }
 
+/** One saved copy of a .tf file from the recovery history. */
+export interface RecoveryHistoryItem {
+	readonly snapshotId: string;
+	readonly createdAt: number;
+	readonly fileName: string;
+	readonly bytes: number;
+	readonly sha256: string;
+}
+
 export type HostInboundMessage =
 	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
@@ -465,6 +474,7 @@ export type HostInboundMessage =
 	| { readonly type: 'resourceValues'; readonly sourceRevision: string; readonly values: unknown }
 	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
+	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly message?: string }
 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
@@ -505,6 +515,8 @@ export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | '
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
+	| { readonly type: 'requestRecoveryHistory' }
+	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }

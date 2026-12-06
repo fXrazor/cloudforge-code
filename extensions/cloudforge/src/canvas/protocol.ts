@@ -658,7 +658,17 @@ export interface CanvasNotice {
 	readonly message: string;
 }
 
+export interface CanvasRecoverySnapshot {
+	readonly snapshotId: string;
+	/** Unix time in milliseconds. */
+	readonly createdAt: number;
+	readonly fileName: string;
+	readonly bytes: number;
+	readonly sha256: string;
+}
+
 export type ExtensionToWebviewMessage =
+	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly message?: string }
 	| {
 		readonly type: 'graph';
 		readonly graph: CanvasGraphSnapshot;
@@ -859,6 +869,8 @@ export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | '
 
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
+	| { readonly type: 'requestRecoveryHistory' }
+	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
@@ -1298,6 +1310,11 @@ export function isTerraformAddressText(value: unknown): value is string {
 	return typeof value === 'string' && value.length <= 300 && /^(data\.)?(module\.)?[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*$/.test(value);
 }
 
+/** Recovery snapshot IDs are 32 lowercase hex characters from the service. */
+export function isOpaqueRecoveryId(value: unknown): value is string {
+	return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+}
+
 export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') {
 		return undefined;
@@ -1305,6 +1322,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 	switch (value.type) {
 		case 'ready':
 			return { type: 'ready' };
+		case 'requestRecoveryHistory':
+			return { type: 'requestRecoveryHistory' };
+		case 'restoreRecoverySnapshot':
+			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
 		case 'refresh':
 			return { type: 'refresh' };
 		case 'toggleFocusMode':

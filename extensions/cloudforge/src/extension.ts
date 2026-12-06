@@ -78,7 +78,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -1854,6 +1854,17 @@ export function activate(context: ExtensionContext): void {
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {
 			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
 			return result.ok ? result.value : undefined;
+		},
+		async onListRecoveryHistory(workspaceId, architectureId) {
+			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
+			if (!listResult.ok) {
+				return { ok: false as const, message: errorMessage(listResult.error.code) };
+			}
+			const snapshots = parseRecoverySnapshots(listResult.value);
+			return snapshots ? { ok: true as const, snapshots } : { ok: false as const, message: l10n.t('CloudForge received an unexpected recovery history.') };
+		},
+		async onRestoreRecoverySnapshot(snapshotId) {
+			await commands.executeCommand('cloudforge.restoreFromHistory', snapshotId);
 		},
 		async onRenderResourceDraft(resourceId, draft) {
 			const typeName = typeof draft.typeName === 'string' ? draft.typeName : '';
@@ -3668,7 +3679,9 @@ export function activate(context: ExtensionContext): void {
 				l10n.t('Recovered interrupted provider upgrade and restored {0} file(s): {1}.', recovery.restoredFiles.length, recovery.restoredFiles.join(', '))
 			);
 		}),
-		commands.registerCommand('cloudforge.restoreFromHistory', async () => {
+		commands.registerCommand('cloudforge.restoreFromHistory', async (rawSnapshotId?: unknown) => {
+			// The History tab passes the chosen copy's ID; the command palette opens a picker instead.
+			const requestedId = isOpaqueRecoveryId(rawSnapshotId) ? rawSnapshotId : undefined;
 			const graph = provider.getGraph();
 			if (!graph) {
 				void window.showInformationMessage(l10n.t('Open an architecture before restoring a file from history.'));
@@ -3700,7 +3713,12 @@ export function activate(context: ExtensionContext): void {
 				void window.showInformationMessage(l10n.t('No saved history for {0} yet. CloudForge keeps a copy of a file each time the canvas saves over it.', currentArchitectureName));
 				return;
 			}
-			const picked = await window.showQuickPick(
+			const requested = requestedId === undefined ? undefined : snapshots.find(snapshot => snapshot.snapshotId === requestedId);
+			if (requestedId !== undefined && !requested) {
+				void window.showInformationMessage(l10n.t('That saved copy is no longer available. Refresh the History list and try again.'));
+				return;
+			}
+			const picked = requested ? { description: new Date(requested.createdAt).toLocaleString(), snapshot: requested } : await window.showQuickPick(
 				snapshots.map(snapshot => ({
 					label: snapshot.fileName,
 					description: new Date(snapshot.createdAt).toLocaleString(),
