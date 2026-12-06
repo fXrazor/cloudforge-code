@@ -2,6 +2,12 @@
 
 
 
+## 2026-12-06 (Claude, thread 3g35jq): Form Build Terraform
+
+- `extensions/cloudforge/studio/src/formBuildTerraform.ts` builds every catalogue resource form (Azure, AWS, Google; 4,271 forms) the way a palette click does, fills it, projects it to Terraform and reports blank "" values, required fields not flagged, required fields not written, curated fields wrongly optional, and filled forms that still show errors. `formBuildTerraform.test.ts` fails on any of these (needs-required-block excluded until phase 4). 416/416 Studio tests pass.
+- Provider half: `node scripts/form-build-terraform.ts --engine tofu --provider azure|aws|gcp` writes output/form-build-terraform/<provider>/main.tf pinned to the catalogue version, runs init -backend=false + validate -json, writes report.md/json. Not run yet: needs OpenTofu on Dale's PC (Dale's OK first). No plan or apply.
+- Plan: Claude Doc "Form Build Terraform" (https://claude.ai/artifact/9wZJFXaY53BQWx4wf5gKyp), copy in project files first-deploy/FORM-BUILD-TERRAFORM-PLAN.md. Next: phase 2 provider run, then requiredInPractice from its findings, auto-added required blocks (14 types), per-field value checks.
+
 ## 2026-12-05 late (Claude, thread 3g35jq): network addressing, false errors, subnets
 
 - New `studio/src/networkAddressing.ts`: subnet range checks (empty, misaligned, outside space, overlaps), next free range, hints. Plan for the rest: `extensions/cloudforge/studio/NETWORK-ADDRESSING-PLAN.md`.
