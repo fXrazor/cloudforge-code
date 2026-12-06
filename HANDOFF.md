@@ -89,6 +89,7 @@
 - Code view header (CodePanel.tsx + cloudlab-layout.css) wraps instead of squashing; the caption is one line with an ellipsis and a title. The inspector is a size container (`container: inspector`) and stacks the header under 420px.
 - Monaco (CodeEditor.tsx) wraps lines (`wordWrap: on`) and resets horizontal scroll after revealing a value, so the start of each line is never cut off.
 - `.inspector` overflow-wrap is now break-word, not anywhere (anywhere let flex text shrink to one letter per line).
+- Dale (6 Dec 15:20): no moved blocks from the canvas until rename is a full feature. The Terraform identifier of a saved resource is now read-only under Advanced (ResourceFields.tsx); the Name field never changed it. A label edited by hand in the code view still goes through the service's rename path.
 - Open: the resource group "choose region" error Dale saw is not reproduced; need the Issues text.
 
 ## 2026-12-06 later (Claude, thread 3g35jq): forms fixed against the provider check
