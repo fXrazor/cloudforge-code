@@ -1,0 +1,57 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { HostAzureVmSizesPayload, HostAzureVmSkuInfo } from './webviewBridge.ts';
+import {
+	availableZonesForSku,
+	filterAzureVmSkus,
+	formatSkuSpecs,
+	isAzureVmType,
+	normalizeAzureLocation,
+	vmSizesStatusNotice,
+	vmSkuRestrictionWarning,
+} from './azureVmOfferings.ts';
+
+const sampleSkus: HostAzureVmSkuInfo[] = [
+	{ name: 'Standard_B2s', family: 'standardBSFamily', tier: 'Standard', vCpus: 2, memoryGb: 4, zones: ['1', '2', '3'], restricted: false },
+	{ name: 'Standard_D2s_v5', family: 'standardDSv5Family', tier: 'Standard', vCpus: 2, memoryGb: 8, zones: ['1', '2', '3'], restricted: false, restrictedZones: ['3'], restrictionReason: 'NotAvailableForSubscription' },
+	{ name: 'Standard_NC6s_v3', family: 'standardNCSv3Family', tier: 'Standard', vCpus: 6, memoryGb: 112, zones: ['1'], restricted: true, restrictionReason: 'NotAvailableForSubscription' },
+];
+
+const okPayload: HostAzureVmSizesPayload = {
+	status: 'ok',
+	location: 'uksouth',
+	refreshedAt: '2026-12-06T23:10:00Z',
+	skus: sampleSkus,
+	truncated: false,
+};
+
+test('normalizeAzureLocation, isAzureVmType, and formatSkuSpecs work cleanly', () => {
+	assert.equal(normalizeAzureLocation('UK South'), 'uksouth');
+	assert.equal(normalizeAzureLocation('eastus2'), 'eastus2');
+	assert.equal(isAzureVmType('azurerm_linux_virtual_machine'), true);
+	assert.equal(isAzureVmType('azurerm_windows_virtual_machine'), true);
+	assert.equal(isAzureVmType('aws_instance'), false);
+	assert.equal(formatSkuSpecs(sampleSkus[0]), '2 vCPU · 4 GB · Zones 1,2,3');
+	assert.equal(formatSkuSpecs(sampleSkus[1]), '2 vCPU · 8 GB · Zones 1,2');
+	assert.deepEqual(availableZonesForSku(sampleSkus[1]), ['1', '2']);
+});
+
+test('filterAzureVmSkus filters by query and restriction flag', () => {
+	assert.deepEqual(filterAzureVmSkus(sampleSkus, 'd2s').map(s => s.name), ['Standard_D2s_v5']);
+	assert.deepEqual(filterAzureVmSkus(sampleSkus, '', false).map(s => s.name), ['Standard_B2s', 'Standard_D2s_v5']);
+});
+
+test('vmSkuRestrictionWarning warns on location or zone restriction without blocking, and vmSizesStatusNotice is honest', () => {
+	assert.equal(vmSkuRestrictionWarning(okPayload, 'Standard_B2s', '1'), undefined);
+	assert.match(vmSkuRestrictionWarning(okPayload, 'Standard_NC6s_v3') ?? '', /restricted in uksouth.*NotAvailableForSubscription/);
+	assert.match(vmSkuRestrictionWarning(okPayload, 'Standard_D2s_v5', '3') ?? '', /restricted in zone 3.*Available zones: 1, 2/);
+	assert.equal(vmSkuRestrictionWarning(okPayload, 'Standard_D2s_v5', '2'), undefined);
+
+	assert.match(vmSizesStatusNotice(okPayload), /session-only.*does not guarantee deployment capacity/);
+	assert.match(vmSizesStatusNotice({ ...okPayload, status: 'notSignedIn', skus: [] }), /Not signed in/);
+	assert.match(vmSizesStatusNotice({ ...okPayload, status: 'cliMissing', skus: [] }), /Azure CLI/);
+});

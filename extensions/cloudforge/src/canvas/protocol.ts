@@ -195,6 +195,29 @@ export interface CanvasCloudRegionsPayload {
 	readonly regions: readonly CanvasCloudRegion[];
 }
 
+export interface CanvasAzureVmSkuInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly tier?: string;
+	readonly vCpus?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictedZones?: readonly string[];
+	readonly restrictionReason?: string;
+}
+
+export type CanvasAzureVmSizesStatus = 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+
+export interface CanvasAzureVmSizesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzureVmSkuInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -757,6 +780,10 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasCloudRegionsPayload;
 	}
 	| {
+		readonly type: 'azureVmSizes';
+		readonly data: CanvasAzureVmSizesPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -878,6 +905,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1476,6 +1504,14 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				modulePath.push(segment);
 			}
 			return { type: 'requestModule', modulePath };
+		}
+		case 'requestAzureVmSizes': {
+			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
+			if (!/^[a-z0-9]{2,40}$/.test(location)) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: 'requestAzureVmSizes', location, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestSchemaDiff': {
 			const parseKey = (raw: unknown) => {

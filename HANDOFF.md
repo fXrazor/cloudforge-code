@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V1: Azure Live VM Offerings (`listAzureVmSizes`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-azure-vm-offerings` (based on `origin/main` `ac9ba96a750`), paired with `CloudForge-Backend` PR #25 merged on `origin/main` at `06219f18290162b8fe2190df78cacd1a3767c1a6` (protocol v1 additive `listAzureVmSizes`, zero new Cargo dependencies). Specification in [SPEC-cf-sdk-v1-azure-vm-offerings.md](spec/SPEC-cf-sdk-v1-azure-vm-offerings.md).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureVmSizes'` with strict fail-closed validation (`workspaceId` opaque ID, `location` `^[a-z0-9]{2,40}$`, optional UUID `subscriptionId`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureVmSizes` / `azureVmSizes` protocol messages, strict `parseAzureVmSizesPayload` (capped at 1,000 SKUs), and a session-only in-memory cache keyed by `workspaceId|location` (never written to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `editor-refinement.css`, `package.json`):** Added explicit user-initiated **Load live SKUs / Refresh** picker on `azurerm_linux_virtual_machine` and `azurerm_windows_virtual_machine` `size` fields (searchable SKU list with vCPUs, memory, zones, and `Restricted` badge; non-blocking restriction warnings; honest *"session-only · does not guarantee deployment capacity"* notice; automatic `zone` dropdown constraint from the selected SKU's available zones; manual free-text entry always preserved).
+- **Checks run here (fresh across BOTH repos — 1,047 / 1,047 passed, 0 failed):**
+  - Backend (`06219f1`): `cargo test --locked` **307/307** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **284/284** passed (including **2/2** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **456/456** passed (including **3/3** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Rebuild/stage `cloudforge-service.exe` from `06219f1` when ready for live click-through, or proceed to the next `CF-SDK-001` V1 slice (e.g. Azure VM images / disk SKUs / AKS Kubernetes versions, or AWS/GCP live offerings once gated).
+
 ## Template Wizard Input Height Fix & Unsaved-Progress Close Guard — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/template-wizard-height-and-close-guard`, based on `origin/main` (`645188a7042`). Desktop Extension template library UI only; zero Rust backend or canonical protocol changes.

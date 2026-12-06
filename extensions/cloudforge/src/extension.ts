@@ -78,7 +78,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isValidTfFileName, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -89,6 +89,7 @@ import {
 	mapRustFormSchemaToCanvasFormSchema,
 	mapServiceValidationPollToRun,
 	parseCatalogueSnapshots,
+	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
 	parseDependencyReport,
 	parseDetectedEngines,
@@ -1089,6 +1090,43 @@ export function activate(context: ExtensionContext): void {
 	};
 	const selectedSchemaKey = (kind: string, typeName: string) => selectedSchemaKeys.get(`${schemaContext()}:${kind}:${typeName}`);
 	const cachedCloudRegions = new Map<'azure' | 'aws' | 'google', CanvasCloudRegionsPayload | null>();
+	/** Session-only in-memory cache of live Azure VM SKUs keyed by `workspaceId|location`. Never persisted or sent to AI. */
+	const cachedAzureVmSizes = new Map<string, CanvasAzureVmSizesPayload>();
+
+	async function loadAzureVmSizes(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmSizesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureVmSizes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureVmSizes', { workspaceId, location: normalized });
+		if (!result.ok) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure VM SKUs from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				truncated: false,
+			};
+		}
+		const parsed = parseAzureVmSizesPayload(result.value, normalized);
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('The local service returned an unexpected Azure VM SKU response.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') {
+			cachedAzureVmSizes.set(cacheKey, parsed);
+		}
+		return parsed;
+	}
 
 	async function loadCloudRegions(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined> {
 		const cached = cachedCloudRegions.get(provider);
@@ -1873,6 +1911,7 @@ export function activate(context: ExtensionContext): void {
 			return result.ok ? parseSchemaPreview(result.value, resourceId, snap.version) ?? null : null;
 		},
 		onLoadCloudRegions: loadCloudRegions,
+		onLoadAzureVmSizes: loadAzureVmSizes,
 		onInspectDependencies: inspectArchitectureDependencies,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadiness,
