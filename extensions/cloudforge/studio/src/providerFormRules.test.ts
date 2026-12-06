@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Architecture, Resource } from './model.ts';
 import { bindingKey } from './fieldBindings.ts';
-import { inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, providerFormFindings } from './providerFormRules.ts';
+import { inlineAwsSgRulesToConvert, inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, providerFormFindings } from './providerFormRules.ts';
 
 const make = (id: string, type: string, provider: Resource['provider'], extra: Partial<Resource> = {}): Resource => ({
 	id,
@@ -92,4 +92,39 @@ test('nextNsgRulePriority and inlineNsgRulesToConvert work across inline and sep
 	assert.equal(routes[0].targetType, 'azurerm_route');
 	assert.equal(routes[0].name, 'to-fw');
 	assert.equal(routes[0].settings.address_prefix, '0.0.0.0/0');
+});
+
+test('inlineAwsSgRulesToConvert extracts ingress/egress blocks and providerFormFindings checks SQL, RDS & GCP Firewall', () => {
+	const sg = make('sg-web', 'aws_security_group', 'aws', {
+		blocks: [
+			{ id: 'in-1', type: 'ingress', values: { from_port: '443', to_port: '443', protocol: 'tcp', cidr_blocks: '["0.0.0.0/0"]', description: 'HTTPS' }, blocks: [] },
+			{ id: 'eg-1', type: 'egress', values: { from_port: '0', to_port: '0', protocol: '-1', cidr_blocks: '["0.0.0.0/0"]' }, blocks: [] },
+		],
+	});
+	const converted = inlineAwsSgRulesToConvert(sg);
+	assert.equal(converted.length, 2);
+	assert.equal(converted[0].targetType, 'aws_vpc_security_group_ingress_rule');
+	assert.equal(converted[0].settings.ip_protocol, 'tcp');
+	assert.equal(converted[0].settings.cidr_ipv4, '0.0.0.0/0');
+	assert.equal(converted[1].targetType, 'aws_vpc_security_group_egress_rule');
+
+	const arch: Architecture = {
+		name: 'db-fw',
+		items: [],
+		connections: [],
+		resources: [
+			make('sql-bad', 'azurerm_mssql_server', 'azure', { name: 'Bad_SQL-' }),
+			make('rds-bad', 'aws_db_instance', 'aws', { settings: { identifier: '1-bad--db', backup_retention_period: '45' } }),
+			make('fw-bad', 'google_compute_firewall', 'gcp', {
+				settings: { priority: '70000', direction: 'INGRESS', source_ranges: '["0.0.0.0/0"]' },
+				blocks: [{ id: 'al-1', type: 'allow', values: { protocol: 'tcp', ports: '["22"]' }, blocks: [] }],
+			}),
+		],
+	};
+	const findings = providerFormFindings(arch);
+	assert.ok(findings.some(f => f.resourceId === 'sql-bad' && f.severity === 'warning' && /lowercase/.test(f.message)));
+	assert.ok(findings.some(f => f.resourceId === 'rds-bad' && f.severity === 'warning' && /RDS identifier/.test(f.message)));
+	assert.ok(findings.some(f => f.resourceId === 'rds-bad' && f.severity === 'error' && /0 to 35/.test(f.message)));
+	assert.ok(findings.some(f => f.resourceId === 'fw-bad' && f.severity === 'error' && /0 to 65535/.test(f.message)));
+	assert.ok(findings.some(f => f.resourceId === 'fw-bad' && f.severity === 'warning' && /0\.0\.0\.0\/0/.test(f.message)));
 });
