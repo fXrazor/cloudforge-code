@@ -12,9 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { filledTerraform } from '../src/formBuildTerraform.ts';
-import { ensureTypes, setCatalogReader } from '../src/cloudlab-core/catalog/index.ts';
+import { ensureTypes, refreshEnhancedDefinitions, setCatalogReader } from '../src/cloudlab-core/catalog/index.ts';
 import { providerRuleData } from '../src/providerRules.data.ts';
-import { mergeOneOf, parseOneOfDiagnostic, type OneOfRule, type ProviderRuleSet } from '../src/providerRules.ts';
+import { argumentPathAt, mergeOneOf, mergeValue, parseOneOfDiagnostic, parseValueDiagnostic, type OneOfRule, type ProviderRuleSet, type ValueRule } from '../src/providerRules.ts';
 import type { CatalogueEntry, Provider } from '../src/model.ts';
 
 const args = process.argv.slice(2);
@@ -64,18 +64,27 @@ for (let round = 1; round <= (learn ? 6 : 1); round++) {
 	if (syntax.length) { console.error('main.tf has HCL syntax errors, so validate checked nothing:'); for (const item of syntax.slice(0, 10)) { console.error('  ' + typeAt(item.range?.start.line) + ': ' + item.summary + ' ' + (item.detail ?? '')); } process.exit(1); }
 	if (!learn || !rules) { break; }
 	let added = 0;
-	for (const item of result.diagnostics) { const rule = parseOneOfDiagnostic(item.summary, item.detail ?? ''); const type = typeAt(item.range?.start.line); if (rule && type.startsWith(spec.local + '_') && mergeOneOf(rules.oneOf as Record<string, OneOfRule[]>, type, rule)) { added++; } }
+	for (const item of result.diagnostics) {
+		const type = typeAt(item.range?.start.line);
+		if (!type.startsWith(spec.local + '_')) { continue; }
+		const rule = parseOneOfDiagnostic(item.summary, item.detail ?? '');
+		if (rule && mergeOneOf(rules.oneOf as Record<string, OneOfRule[]>, type, rule)) { added++; continue; }
+		const value = parseValueDiagnostic(item.summary, item.detail ?? '');
+		const argument = item.range ? argumentPathAt(code, item.range.start.line) : undefined;
+		if (value && argument) { const values = ((rules as { values?: Record<string, Record<string, ValueRule>> }).values ??= {}); if (mergeValue(values, type, argument, value)) { added++; } }
+	}
+	if (added) { refreshEnhancedDefinitions(); }
 	learnt += added;
-	console.log('  ' + added + ' new pick-one groups');
+	console.log('  ' + added + ' new pick-one groups and value rules');
 	if (!added) { break; }
 }
 if (learn && rules) {
 	const file = path.join(import.meta.dirname, '../src/providerRules.data.ts');
 	const text = fs.readFileSync(file, 'utf8');
 	const headerEnd = text.indexOf('export const providerRuleData');
-	const sets = providerRuleData.map(set => '\t{ provider: ' + JSON.stringify(set.provider).replaceAll('"', "'") + ', version: \'' + set.version + '\', oneOf: {\n' + Object.keys(set.oneOf).sort().map(type => '\t\t' + type + ': [' + set.oneOf[type].map(rule => '{ members: [' + rule.members.map(member => "'" + member + "'").join(', ') + '], exactly: ' + rule.exactly + (rule.together ? ', together: true' : '') + ' }').join(', ') + '],\n').join('') + '\t} },\n').join('');
+	const sets = providerRuleData.map(set => '\t{ provider: ' + JSON.stringify(set.provider).replaceAll('"', "'") + ', version: \'' + set.version + '\', oneOf: {\n' + Object.keys(set.oneOf).sort().map(type => '\t\t' + type + ': [' + set.oneOf[type].map(rule => '{ members: [' + rule.members.map(member => "'" + member + "'").join(', ') + '], exactly: ' + rule.exactly + (rule.together ? ', together: true' : '') + ' }').join(', ') + '],\n').join('') + '\t}' + (set.values && Object.keys(set.values).length ? ', values: {\n' + Object.keys(set.values).sort().map(type => '\t\t' + type + ': ' + JSON.stringify(set.values![type]) + ',\n').join('') + '\t}' : '') + ' },\n').join('');
 	fs.writeFileSync(file, text.slice(0, headerEnd) + 'export const providerRuleData: readonly ProviderRuleSet[] = [\n' + sets + '];\n');
-	console.log(learnt + ' pick-one groups added to src/providerRules.data.ts');
+	console.log(learnt + ' pick-one groups and value rules added to src/providerRules.data.ts');
 }
 const structural = /Missing required argument|Insufficient .* blocks|Invalid combination of arguments|Conflicting configuration arguments|Unsupported argument|Unsupported block type|Too many .* blocks/;
 const rows = result.diagnostics.map(item => ({ type: typeAt(item.range?.start.line), severity: item.severity, kind: structural.test(item.summary) ? 'form' : 'value', summary: item.summary, detail: (item.detail ?? '').replace(/\s+/g, ' ').slice(0, 240) }));

@@ -11,11 +11,14 @@ import type { Resource, ResourceBlock } from './model.ts';
 import { providerRuleData } from './providerRules.data.ts';
 import { bindingKey } from './fieldBindings.ts';
 import { extraFieldValue } from './additionalTerraform.ts';
+import { setAttributeEnhancer, type AttrDef } from './cloudlab-core/catalog/index.ts';
 
 /** Members are argument or block paths from the resource root, without list indexes (e.g. `site_config.application_stack`). */
 /** `together`: the provider's RequiredWith ("all of … must be specified"): once one member is set, all must be. A one-member group is simply required. */
 export interface OneOfRule { readonly members: readonly string[]; readonly exactly: boolean; readonly together?: boolean }
-export interface ProviderRuleSet { readonly provider: string; readonly version: string; readonly oneOf: Readonly<Record<string, readonly OneOfRule[]>> }
+/** A value rule for one argument (path without indexes, e.g. `sku.tier`): allowed values, or the shape the provider checks. */
+export interface ValueRule { readonly options?: readonly string[]; readonly format?: 'arm-id' | 'arn' | 'iam-member'; readonly example?: string }
+export interface ProviderRuleSet { readonly provider: string; readonly version: string; readonly oneOf: Readonly<Record<string, readonly OneOfRule[]>>; readonly values?: Readonly<Record<string, Readonly<Record<string, ValueRule>>>> }
 
 export function oneOfRules(type: string): readonly OneOfRule[] {
 	for (const set of providerRuleData) { const rules = set.oneOf[type]; if (rules) { return rules; } }
@@ -105,4 +108,79 @@ export function oneOfIssues(resource: Resource, type: string, missingCheckedElse
 		}
 	}
 	return issues;
+}
+
+export function valueRules(type: string): Readonly<Record<string, ValueRule>> {
+	for (const set of providerRuleData) { const rules = set.values?.[type]; if (rules) { return rules; } }
+	return {};
+}
+
+/** A value rule from a validate diagnostic: allowed values, an Azure id shape (with the validator's example), an ARN or an IAM member. */
+export function parseValueDiagnostic(summary: string, detail: string): ValueRule | undefined {
+	const quoted = (list: string) => [...list.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(match => match[1]);
+	const sdkEnum = /expected .+? to be one of \[(.*?)\], got /s.exec(detail);
+	if (sdkEnum) { const options = sdkEnum[1].includes('"') ? quoted(sdkEnum[1]) : sdkEnum[1].split(/\s+/).filter(Boolean); return options.length ? { options } : undefined; }
+	const frameworkEnum = /value must be one of:\s*\[(.*?)\]/s.exec(detail);
+	if (frameworkEnum) { const options = quoted(frameworkEnum[1]); return options.length ? { options } : undefined; }
+	const armId = /^>?\s*(\/subscriptions\/\S+)\s*$/m.exec(detail);
+	if (armId && /ID/.test(detail)) { return { format: 'arm-id', example: armId[1] }; }
+	if (/Invalid ARN|is an invalid ARN/.test(summary + ' ' + detail)) { return { format: 'arn' }; }
+	if (/invalid value .* for member/i.test(detail)) { return { format: 'iam-member' }; }
+	return undefined;
+}
+
+/** The argument path (blocks then argument, no indexes) that main.tf line `line` (1-based) sets. */
+export function argumentPathAt(code: readonly string[], line: number): string | undefined {
+	const at = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(code[line - 1] ?? '');
+	if (!at) { return undefined; }
+	const path = [at[2]];
+	let indent = at[1].length;
+	for (let index = line - 2; index >= 0 && indent > 0; index--) {
+		const header = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*$/.exec(code[index]);
+		if (header && header[1].length < indent) { path.unshift(header[2]); indent = header[1].length; }
+		else if (/^\s*resource "/.test(code[index])) { break; }
+	}
+	return path.join('.');
+}
+
+export function mergeValue(into: Record<string, Record<string, ValueRule>>, type: string, path: string, rule: ValueRule): boolean {
+	const rules = into[type] ??= {};
+	const existing = rules[path];
+	if (existing && JSON.stringify(existing) === JSON.stringify({ ...existing, ...rule })) { return false; }
+	rules[path] = { ...existing, ...rule };
+	return true;
+}
+
+/** Fold value rules into loaded provider forms, so fields get their allowed values, formats and examples. */
+const enhance = (attributes: AttrDef[], rules: Readonly<Record<string, ValueRule>>, prefix: string): AttrDef[] => attributes.map(attribute => {
+	const rule = rules[prefix + attribute.name];
+	const next = rule ? { ...attribute, ...(rule.options ? { options: [...rule.options] } : {}), ...(rule.format ? { format: rule.format } : {}), ...(rule.example ? { example: rule.example, placeholder: attribute.placeholder ?? rule.example } : {}) } : attribute;
+	return next.children ? { ...next, children: enhance(next.children, rules, prefix + attribute.name + '.') } : next;
+});
+/** Formats every provider uses by naming convention, before anything is learnt: AWS *_arn(s), Google IAM members. */
+const conventions = (type: string, attributes: AttrDef[]): AttrDef[] => attributes.map(attribute => {
+	const arn = type.startsWith('aws_') && /_arns?$|^arn$/.test(attribute.name) && !attribute.readOnly && (attribute.type === 'string' || attribute.type === 'list');
+	const member = type.startsWith('google_') && /_iam_(member|binding)$/.test(type) && /^members?$/.test(attribute.name);
+	const next = !attribute.format && (arn || member) ? { ...attribute, format: arn ? 'arn' as const : 'iam-member' as const } : attribute;
+	return next.children ? { ...next, children: conventions(type, next.children) } : next;
+});
+setAttributeEnhancer((type, attributes) => { const rules = valueRules(type); return conventions(type, Object.keys(rules).length ? enhance(attributes, rules, '') : attributes); });
+
+const looksLikeExpression = (value: string) => /^(var|local|data|module)\.|^[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_]|\$\{/.test(value.trim());
+
+/** Format check for one literal value (lists are checked item by item). */
+export function formatIssue(value: string, attribute: Pick<AttrDef, 'format' | 'example' | 'type'>): string | undefined {
+	if (!attribute.format || looksLikeExpression(value)) { return undefined; }
+	let items: string[] = [value];
+	if (attribute.type === 'list') { try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) { items = parsed.filter((item): item is string => typeof item === 'string'); } } catch { return undefined; } }
+	for (const item of items) {
+		if (looksLikeExpression(item)) { continue; }
+		if (attribute.format === 'arn' && !/^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:(\d{12})?:.+/.test(item)) { return 'Enter an ARN, for example arn:aws:iam::123456789012:role/name'; }
+		if (attribute.format === 'iam-member' && !/^(allUsers|allAuthenticatedUsers|(user|serviceAccount|group|domain|principal|principalSet|deleted:user|deleted:serviceAccount|deleted:group|projectOwner|projectEditor|projectViewer):\S+)$/.test(item)) { return 'Enter a member such as user:name@example.com or serviceAccount:name@project.iam.gserviceaccount.com'; }
+		if (attribute.format === 'arm-id') {
+			const shape = (text: string) => text.split('/').map((part, index) => index % 2 === 1 ? part.toLowerCase() : '*').join('/');
+			if (!item.startsWith('/subscriptions/') || (attribute.example && shape(item) !== shape(attribute.example))) { return 'Enter an Azure resource ID' + (attribute.example ? ' like ' + attribute.example : ' (/subscriptions/…)'); }
+		}
+	}
+	return undefined;
 }

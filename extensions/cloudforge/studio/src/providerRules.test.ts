@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeOneOf, oneOfIssues, parseOneOfDiagnostic, unmetOneOf, type OneOfRule } from './providerRules.ts';
+import { argumentPathAt, formatIssue, mergeOneOf, oneOfIssues, parseOneOfDiagnostic, parseValueDiagnostic, unmetOneOf, type OneOfRule } from './providerRules.ts';
 import type { Resource } from './model.ts';
 
 test('pick-one rules are read from OpenTofu validate diagnostics (SDK and plugin framework wording)', () => {
@@ -47,4 +47,23 @@ test('set-together rules (RequiredWith) and one-member groups', () => {
 	assert.ok(oneOfIssues(resource({ blob_uri: 'https://x' }), 'azurerm_shared_image_version').includes('storage_account_id: Set together with blob_uri'));
 	assert.ok(!oneOfIssues(resource({}), 'azurerm_shared_image_version').some(issue => /together/.test(issue)));
 	assert.deepEqual(oneOfIssues(resource({}), 'google_discovery_engine_schema'), ['json_schema: Required']);
+});
+
+test('value rules are read from validate: allowed values, Azure id shape, ARNs and IAM members', () => {
+	assert.deepEqual(parseValueDiagnostic('Invalid value', 'expected sku to be one of ["Basic" "Standard"], got fbt-sku'), { options: ['Basic', 'Standard'] });
+	assert.deepEqual(parseValueDiagnostic('Invalid Attribute Value Match', 'Attribute mode value must be one of: ["ALL" "NONE"], got: "fbt-mode"'), { options: ['ALL', 'NONE'] });
+	assert.deepEqual(parseValueDiagnostic('parsing', 'parsing the Subnet ID: the number of segments didn\'t match\n\nExpected a Subnet ID that matched (containing 5 segments):\n\n> /subscriptions/12345678-1234-9876-4563-123456789012/resourceGroups/example-resource-group/providers/Microsoft.Network/virtualNetworks/virtualNetworkName/subnets/subnetName\n\nHowever this value provided'), { format: 'arm-id', example: '/subscriptions/12345678-1234-9876-4563-123456789012/resourceGroups/example-resource-group/providers/Microsoft.Network/virtualNetworks/virtualNetworkName/subnets/subnetName' });
+	assert.deepEqual(parseValueDiagnostic('Invalid ARN Value', '"role_arn" (fbt-role-arn) is an invalid ARN: arn: invalid prefix'), { format: 'arn' });
+	assert.deepEqual(parseValueDiagnostic('Error', 'invalid value "fbt-member" for member'), { format: 'iam-member' });
+	const code = ['resource "azurerm_lb" "x" {', '  sku = "a"', '  frontend_ip_configuration {', '    name = "f"', '  }', '}'];
+	assert.equal(argumentPathAt(code, 2), 'sku');
+	assert.equal(argumentPathAt(code, 4), 'frontend_ip_configuration.name');
+	const subnet = { type: 'string' as const, format: 'arm-id' as const, example: '/subscriptions/1/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/v/subnets/s' };
+	assert.equal(formatIssue('/subscriptions/2/resourceGroups/r/providers/Microsoft.Network/virtualNetworks/net/subnets/app', subnet), undefined);
+	assert.match(formatIssue('/subscriptions/2/resourceGroups/r/providers/Microsoft.Storage/storageAccounts/x', subnet) ?? '', /Azure resource ID like/);
+	assert.equal(formatIssue('azurerm_subnet.app.id', subnet), undefined);
+	assert.match(formatIssue('my-role', { type: 'string', format: 'arn' }) ?? '', /ARN/);
+	assert.equal(formatIssue('arn:aws:iam::123456789012:role/app', { type: 'string', format: 'arn' }), undefined);
+	assert.equal(formatIssue('["user:a@example.com","serviceAccount:b@p.iam.gserviceaccount.com"]', { type: 'list', format: 'iam-member' }), undefined);
+	assert.match(formatIssue('["dale"]', { type: 'list', format: 'iam-member' }) ?? '', /user:name@example.com/);
 });

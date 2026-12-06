@@ -9,7 +9,7 @@ import { bindingKey, bindingTarget, fieldDefinition, fieldTargetPath, resourceRe
 import { inheritedReference } from './resourceHierarchy.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, type LiveSchemaMap } from './liveSchema.ts';
 import { dynamicBlockConfigured, extraFieldValue } from './additionalTerraform.ts';
-import { oneOfIssues } from './providerRules.ts';
+import { formatIssue, oneOfIssues } from './providerRules.ts';
 import { literalIssue } from '../../src/canvas/literalSchema.ts';
 
 export interface BlockDefinition {
@@ -63,6 +63,7 @@ export function fieldIssue(value: string, attribute?: AttrDef): string | undefin
 	if (attribute?.type === 'number' && !Number.isFinite(Number(value))) { return 'Enter a finite number'; }
 	if (attribute?.type === 'bool' && !['true', 'false'].includes(value)) { return 'Choose true or false'; }
 	if (attribute?.options?.length && !attribute.options.includes(value)) { return 'Choose a listed value'; }
+	if (attribute?.format) { const issue = formatIssue(value, attribute); if (issue) { return issue; } }
 	if (attribute?.type === 'json') { try { return literalIssue(JSON.parse(value), attribute.literalShape); } catch { return 'Enter a JSON value'; } }
 	if (attribute?.type === 'list' || attribute?.type === 'map') {
 		try { const parsed: unknown = JSON.parse(value); if (attribute.type === 'list' ? !Array.isArray(parsed) : !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return 'Enter a JSON ' + (attribute.type === 'list' ? 'array' : 'object'); } const issue = literalIssue(parsed, attribute.literalShape); if (issue) { return issue; } }

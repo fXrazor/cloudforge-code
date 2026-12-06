@@ -44,6 +44,10 @@ export interface AttrDef {
   repeat?: boolean;
   /** Placeholder shown in the form. */
   placeholder?: string;
+  /** Value shape the provider checks in code (learnt from validate): an Azure resource id, an AWS ARN or a Google IAM member. */
+  format?: 'arm-id' | 'arn' | 'iam-member';
+  /** A value the provider accepts, e.g. the resource id example from its validator. */
+  example?: string;
   /** The provider documentation marks this argument deprecated. */
   deprecated?: boolean;
   /** Help metadata fields — SPEC-editable-forms-expansion.md A1 */

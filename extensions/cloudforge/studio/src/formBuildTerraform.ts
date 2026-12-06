@@ -20,13 +20,14 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 	const curated = getDef(entry.type)?.attributes ?? [];
 	const skip = ['name', 'location', 'region'];
 	const required = entry.fields.filter(field => field.required && !skip.includes(field.name));
-	const settings: Record<string, string> = Object.fromEntries(required.map(field => [field.name, fill ? placeholder(field) : field.default === undefined ? '' : String(field.default)]));
+	const withRules = (field: CatalogueField) => { const attribute = curated.find(item => item.name === field.name); return (attribute ? { ...field, ...(attribute.options ? { options: attribute.options } : {}), format: attribute.format, example: attribute.example, type: attribute.type === 'list' ? 'list' : field.type } : field) as CatalogueField; };
+	const settings: Record<string, string> = Object.fromEntries(required.map(field => [field.name, fill ? placeholder(withRules(field)) : field.default === undefined ? '' : String(field.default)]));
 	if (fill) {
 		// What the user must also fill: fields the curated form marks required, and one-of groups the provider enforces in code.
 		const extra = [...curated.filter(attribute => attribute.required && attribute.type !== 'block' && !skip.includes(attribute.name)).map(attribute => attribute.name)];
 		for (const name of extra) {
 			const attribute = curated.find(item => item.name === name);
-			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, element: elementKind(attribute), description: '' } as unknown as CatalogueField : undefined);
+			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, element: elementKind(attribute), format: attribute.format, example: attribute.example, options: attribute.options, description: '' } as unknown as CatalogueField : undefined);
 			if (field && !settings[name]) { settings[name] = placeholder(field); }
 		}
 		// Identity policies (attached to a user, role or group) carry no Principal.
@@ -53,7 +54,7 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 				const block = level.find(item => item.type === choice);
 				if (block) { const added = requiredBlockInstances([{ ...block, min: 1 }], () => id + '-block-' + next++); fillBlocks(added, level); scope.blocks.push(...added); continue; }
 				const attribute = attributes.find(item => item.name === choice);
-				scope.values[choice] = attribute?.options?.length ? attribute.options[0] : placeholder({ name: choice, type: attribute?.type ?? 'string', element: attribute ? elementKind(attribute) : undefined, description: '' } as unknown as CatalogueField);
+				scope.values[choice] = attribute?.options?.length ? attribute.options[0] : placeholder({ name: choice, type: attribute?.type ?? 'string', element: attribute ? elementKind(attribute) : undefined, format: attribute?.format, example: attribute?.example, description: '' } as unknown as CatalogueField);
 			}
 		}
 	}
@@ -69,7 +70,7 @@ function fillBlocks(blocks: ResourceBlock[], definitions: readonly BlockDefiniti
 		if (!definition) { continue; }
 		for (const attribute of definition.attributes ?? []) {
 			if (!attribute.required || block.values[attribute.name]) { continue; }
-			block.values[attribute.name] = attribute.options?.length ? attribute.options[0] : placeholder({ name: attribute.name, type: attribute.type, element: elementKind(attribute), description: '', ...(attribute.default !== undefined ? { default: attribute.default } : {}) } as unknown as CatalogueField);
+			block.values[attribute.name] = attribute.options?.length ? attribute.options[0] : placeholder({ name: attribute.name, type: attribute.type, element: elementKind(attribute), format: attribute.format, example: attribute.example, description: '', ...(attribute.default !== undefined ? { default: attribute.default } : {}) } as unknown as CatalogueField);
 		}
 		fillBlocks(block.blocks, definition.children);
 	}
@@ -78,6 +79,10 @@ function fillBlocks(blocks: ResourceBlock[], definitions: readonly BlockDefiniti
 
 /** A syntactically valid stand-in for a required value; provider validation decides if it is acceptable. */
 export function placeholder(field: CatalogueField): string {
+	const rule = field as CatalogueField & { format?: string; example?: string };
+	const listed = (field.type as string) === 'list';
+	const ruled = rule.example ?? (rule.format === 'arn' ? 'arn:aws:iam::111122223333:role/fbt-' + field.name.replaceAll('_', '-') : rule.format === 'iam-member' ? 'user:fbt@example.com' : undefined);
+	if (ruled && field.default === undefined && !field.options?.length) { return listed ? JSON.stringify([ruled]) : ruled; }
 	if (field.default !== undefined) { return typeof field.default === 'object' ? JSON.stringify(field.default) : String(field.default); }
 	if (field.options?.length) { return field.options[0]; }
 	if (field.type === 'number') { return '1'; }
