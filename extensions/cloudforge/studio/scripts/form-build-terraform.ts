@@ -4,7 +4,8 @@
  *  the diagnostics by resource type. No credentials, no plan, no apply: validate never calls the cloud.
  *
  *  Usage (Windows or Linux, OpenTofu or Terraform installed):
- *    node scripts/form-build-terraform.ts --engine "C:\path\tofu.exe" [--provider azure|aws|gcp] [--types azurerm_virtual_network,azurerm_subnet]
+ *    node scripts/form-build-terraform.ts --engine "C:\path\tofu.exe" [--provider azure|aws|gcp] [--types azurerm_virtual_network,azurerm_subnet] [--learn-rules]
+ *  --learn-rules: read pick-one groups from validate, add them to src/providerRules.data.ts, re-validate until none are new (max 6 rounds).
  *  Output: output/form-build-terraform/<provider>/{main.tf,validate.json,report.md,report.json}
  *--------------------------------------------------------------------------------------------*/
 import fs from 'node:fs';
@@ -12,6 +13,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { filledTerraform } from '../src/formBuildTerraform.ts';
 import { ensureTypes, setCatalogReader } from '../src/cloudlab-core/catalog/index.ts';
+import { providerRuleData } from '../src/providerRules.data.ts';
+import { mergeOneOf, parseOneOfDiagnostic, type OneOfRule, type ProviderRuleSet } from '../src/providerRules.ts';
 import type { CatalogueEntry, Provider } from '../src/model.ts';
 
 const args = process.argv.slice(2);
@@ -34,19 +37,43 @@ const header = `terraform {\n  required_providers {\n    ${spec.local} = {\n    
 // Load the full provider-schema forms the app loads on demand (lists, nested blocks), so the check measures what users see.
 setCatalogReader(async file => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../assets/provider-forms', file), 'utf8')));
 await ensureTypes(entries.map(entry => entry.type));
-fs.writeFileSync(path.join(root, 'main.tf'), header + filledTerraform(entries, provider));
 const env = { ...process.env, TF_IN_AUTOMATION: '1', TF_INPUT: '0', CHECKPOINT_DISABLE: '1' };
 const run = (command: string[]) => spawnSync(engine, command, { cwd: root, env, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
-console.log('init (' + spec.source + ' ' + catalogue.version + ') …');
-const init = run(['init', '-input=false', '-backend=false', '-no-color']);
-if (init.status !== 0) { console.error(init.stderr || init.stdout); process.exit(1); }
-console.log('validate ' + entries.length + ' resource forms …');
-const validate = run(['validate', '-json', '-no-color']);
-fs.writeFileSync(path.join(root, 'validate.json'), validate.stdout);
-const result = JSON.parse(validate.stdout) as { valid: boolean; diagnostics: { severity: string; summary: string; detail?: string; address?: string; range?: { start: { line: number } } }[] };
-// Map each diagnostic back to its resource type by the line it points at.
-const code = fs.readFileSync(path.join(root, 'main.tf'), 'utf8').split('\n');
+type Diagnostic = { severity: string; summary: string; detail?: string; address?: string; range?: { start: { line: number } } };
+let result: { valid: boolean; diagnostics: Diagnostic[] } = { valid: true, diagnostics: [] };
+let code: string[] = [];
 const typeAt = (line?: number) => { for (let index = (line ?? 1) - 1; index >= 0; index--) { const match = /^resource "([^"]+)"/.exec(code[index] ?? ''); if (match) { return match[1]; } } return '(provider)'; };
+const learn = args.includes('--learn-rules');
+let rules = providerRuleData.find(set => set.provider === spec.source && set.version === catalogue.version);
+if (learn && !rules) { rules = { provider: spec.source, version: catalogue.version, oneOf: {} }; (providerRuleData as ProviderRuleSet[]).push(rules); }
+let learnt = 0;
+for (let round = 1; round <= (learn ? 6 : 1); round++) {
+	fs.writeFileSync(path.join(root, 'main.tf'), header + filledTerraform(entries, provider));
+	if (round === 1) {
+		console.log('init (' + spec.source + ' ' + catalogue.version + ') …');
+		const init = run(['init', '-input=false', '-backend=false', '-no-color']);
+		if (init.status !== 0) { console.error(init.stderr || init.stdout); process.exit(1); }
+	}
+	console.log('validate ' + entries.length + ' resource forms' + (learn ? ' (round ' + round + ')' : '') + ' …');
+	const validate = run(['validate', '-json', '-no-color']);
+	fs.writeFileSync(path.join(root, 'validate.json'), validate.stdout);
+	result = JSON.parse(validate.stdout);
+	code = fs.readFileSync(path.join(root, 'main.tf'), 'utf8').split('\n');
+	if (!learn || !rules) { break; }
+	let added = 0;
+	for (const item of result.diagnostics) { const rule = parseOneOfDiagnostic(item.summary, item.detail ?? ''); const type = typeAt(item.range?.start.line); if (rule && type.startsWith(spec.local + '_') && mergeOneOf(rules.oneOf as Record<string, OneOfRule[]>, type, rule)) { added++; } }
+	learnt += added;
+	console.log('  ' + added + ' new pick-one groups');
+	if (!added) { break; }
+}
+if (learn && rules) {
+	const file = path.join(import.meta.dirname, '../src/providerRules.data.ts');
+	const text = fs.readFileSync(file, 'utf8');
+	const headerEnd = text.indexOf('export const providerRuleData');
+	const sets = providerRuleData.map(set => '\t{ provider: ' + JSON.stringify(set.provider).replaceAll('"', "'") + ', version: \'' + set.version + '\', oneOf: {\n' + Object.keys(set.oneOf).sort().map(type => '\t\t' + type + ': [' + set.oneOf[type].map(rule => '{ members: [' + rule.members.map(member => "'" + member + "'").join(', ') + '], exactly: ' + rule.exactly + ' }').join(', ') + '],\n').join('') + '\t} },\n').join('');
+	fs.writeFileSync(file, text.slice(0, headerEnd) + 'export const providerRuleData: readonly ProviderRuleSet[] = [\n' + sets + '];\n');
+	console.log(learnt + ' pick-one groups added to src/providerRules.data.ts');
+}
 const structural = /Missing required argument|Insufficient .* blocks|Invalid combination of arguments|Conflicting configuration arguments|Unsupported argument|Unsupported block type|Too many .* blocks/;
 const rows = result.diagnostics.map(item => ({ type: typeAt(item.range?.start.line), severity: item.severity, kind: structural.test(item.summary) ? 'form' : 'value', summary: item.summary, detail: (item.detail ?? '').replace(/\s+/g, ' ').slice(0, 240) }));
 fs.writeFileSync(path.join(root, 'report.json'), JSON.stringify({ provider: spec.source, version: catalogue.version, resources: entries.length, diagnostics: rows }, null, 2));

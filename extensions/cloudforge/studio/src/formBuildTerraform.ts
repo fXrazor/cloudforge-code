@@ -9,6 +9,7 @@ import { providerRegions } from './fixture.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { terraformCode } from './terraformProjection.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
+import { oneOfRules } from './providerRules.ts';
 import { additionalBlocks, requiredBlockInstances, type BlockDefinition } from './formDefinition.ts';
 
 export type FormBuildFinding = { type: string; kind: 'blank-written' | 'required-not-flagged' | 'required-not-written' | 'curated-not-required' | 'filled-has-errors' | 'needs-required-block'; field?: string; detail: string };
@@ -22,7 +23,7 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 	const settings: Record<string, string> = Object.fromEntries(required.map(field => [field.name, fill ? placeholder(field) : field.default === undefined ? '' : String(field.default)]));
 	if (fill) {
 		// What the user must also fill: fields the curated form marks required, and one-of groups the provider enforces in code.
-		const extra = [...curated.filter(attribute => attribute.required && attribute.type !== 'block' && !skip.includes(attribute.name)).map(attribute => attribute.name), ...requiredInPractice[entry.type] ?? []];
+		const extra = [...curated.filter(attribute => attribute.required && attribute.type !== 'block' && !skip.includes(attribute.name)).map(attribute => attribute.name)];
 		for (const name of extra) {
 			const attribute = curated.find(item => item.name === name);
 			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, element: elementKind(attribute), description: '' } as unknown as CatalogueField : undefined);
@@ -38,7 +39,19 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 	let next = 0;
 	const definitions = additionalBlocks(resource);
 	resource.blocks = requiredBlockInstances(definitions, () => id + '-block-' + next++);
-	if (fill) { fillBlocks(resource.blocks, definitions); }
+	if (fill) {
+		fillBlocks(resource.blocks, definitions);
+		// A user picks one member of each pick-one group: the first, as the form lists it.
+		for (const rule of oneOfRules(entry.type)) {
+			if (rule.members.some(member => member.includes('.'))) { continue; }
+			if (rule.members.some(member => (resource.settings[member] ?? '') !== '' || resource.blocks.some(block => block.type === member))) { continue; }
+			const choice = rule.members.find(member => getDef(entry.type)?.attributes.some(attribute => attribute.name === member && !attribute.readOnly)) ?? rule.members[0];
+			const attribute = getDef(entry.type)?.attributes.find(item => item.name === choice);
+			const block = definitions.find(item => item.type === choice);
+			if (block) { const added = requiredBlockInstances([{ ...block, min: 1 }], () => id + '-block-' + next++); fillBlocks(added, definitions); resource.blocks.push(...added); }
+			else { resource.settings[choice] = placeholder({ name: choice, type: attribute?.type ?? 'string', element: attribute ? elementKind(attribute) : undefined, description: '' } as unknown as CatalogueField); }
+		}
+	}
 	return resource;
 }
 
@@ -57,11 +70,6 @@ function fillBlocks(blocks: ResourceBlock[], definitions: readonly BlockDefiniti
 	}
 }
 
-/** One-of groups the provider enforces in code (not visible in its schema): the usual member of each. */
-export const requiredInPractice: Record<string, readonly string[]> = {
-	azurerm_virtual_network: ['address_space'],
-	azurerm_subnet: ['address_prefixes'],
-};
 
 /** A syntactically valid stand-in for a required value; provider validation decides if it is acceptable. */
 export function placeholder(field: CatalogueField): string {

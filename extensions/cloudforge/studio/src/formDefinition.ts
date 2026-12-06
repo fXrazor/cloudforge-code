@@ -9,6 +9,7 @@ import { bindingKey, bindingTarget, fieldDefinition, fieldTargetPath, resourceRe
 import { inheritedReference } from './resourceHierarchy.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, type LiveSchemaMap } from './liveSchema.ts';
 import { dynamicBlockConfigured, extraFieldValue } from './additionalTerraform.ts';
+import { oneOfIssues } from './providerRules.ts';
 import { literalIssue } from '../../src/canvas/literalSchema.ts';
 
 export interface BlockDefinition {
@@ -103,6 +104,9 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 		}
 	};
 	visit(resource.blocks, additionalBlocks(resource, liveSchemas), '');
+	// Pick-one groups the provider enforces in code (networks and subnets get a friendlier message from networkAddressing).
+	const typeName = resourceDefinition(resource).type;
+	issues.push(...oneOfIssues(resource, typeName, typeName === 'azurerm_virtual_network' || typeName === 'azurerm_subnet'));
 	return issues;
 }
 
