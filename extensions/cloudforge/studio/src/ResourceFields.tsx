@@ -18,13 +18,14 @@ import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
 import { namePatch } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
-import { addressHint, addressRanges, blockHints, formatUtilizationLabel, inlineSubnetsToConvert, ipv4Range, ipv6Range, networkAddressPlan, nextFreeRange, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
-import { inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, type InlineNsgRuleConversion, type InlineRouteConversion } from './providerFormRules.ts';
+import { addressHint, addressRanges, AZURE_SUBNET_DELEGATIONS, blockHints, buildDelegationBlock, formatUtilizationLabel, inlineSubnetsToConvert, ipv4Range, ipv6Range, networkAddressPlan, nextFreeRange, planMultiAzSubnets, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
+import { inlineAwsSgRulesToConvert, inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, type InlineAwsSgRuleConversion, type InlineNsgRuleConversion, type InlineRouteConversion } from './providerFormRules.ts';
 
 export type AddChildResourceOptions = {
 	cidr?: string;
 	name?: string;
 	variableId?: string;
+	availabilityZone?: string;
 };
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
@@ -89,7 +90,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
@@ -240,7 +241,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					</div>
 				</details>
 			)}
-			<NestedBlocks onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
+			<NestedBlocks onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
@@ -271,11 +272,12 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	);
 }
 
-function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes }: {
+function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules }: {
 	onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void;
 	onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void;
 	onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void;
 	onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void;
+	onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void;
 	blocks: ResourceBlock[];
 	definitions: BlockDefinition[];
 	scope: string;
@@ -297,6 +299,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const [manualCidr, setManualCidr] = useState('');
 	const [manualVariableId, setManualVariableId] = useState('');
 	const [attachSubnetId, setAttachSubnetId] = useState('');
+	const [delegationService, setDelegationService] = useState<string>(AZURE_SUBNET_DELEGATIONS[0].serviceName);
 	// Child resources (azurerm_subnet / aws_subnet / google_compute_subnetwork inside a network) are managed from an expandable section.
 	const separate = parentBlockId ? undefined : separateChildResources(resource, architecture);
 	const available = definitions.filter(definition => blocks.filter(block => block.type === definition.type).length < definition.max && definition.type !== separate?.blockType);
@@ -308,6 +311,11 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const nextInboundPriority = isAzureNsg && architecture ? nextNsgRulePriority(architecture, resource, 'Inbound') : undefined;
 	const nextOutboundPriority = isAzureNsg && architecture ? nextNsgRulePriority(architecture, resource, 'Outbound') : undefined;
 	const inlineRoutes = !parentBlockId ? inlineRoutesToConvert(resource) : [];
+	const inlineAwsSgRules = !parentBlockId ? inlineAwsSgRulesToConvert(resource) : [];
+	const isAzureSubnet = !parentBlockId && resourceDefinition(resource).type === 'azurerm_subnet';
+	const hasDelegation = isAzureSubnet && blocks.some(block => block.type === 'delegation');
+	const multiAz2 = separate && architecture ? planMultiAzSubnets(architecture, resource, 2, plannerPrefix) : [];
+	const multiAz3 = separate && architecture ? planMultiAzSubnets(architecture, resource, 3, plannerPrefix) : [];
 	const variables = architecture?.variables ?? [];
 	const manualCidrTrimmed = manualCidr.trim();
 	const manualV4 = manualCidrTrimmed ? ipv4Range(manualCidrTrimmed) : undefined;
@@ -317,6 +325,29 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const selectedAttachId = attachSubnetId || separate?.attachable[0]?.id || '';
 	return (
 		<div className="nested-blocks">
+			{isAzureSubnet && !hasDelegation && <details className="form-section separate-child-section">
+				<summary>Service delegation<span className="schema-type">Optional</span></summary>
+				<div className="form-section-body">
+					<p className="field-help">Delegate this subnet to an Azure PaaS service. Azure allows at most one delegation per subnet.</p>
+					<div className="subnet-manual-row">
+						<select aria-label="Azure service delegation preset" value={delegationService} onChange={event => setDelegationService(event.target.value)}>
+							{AZURE_SUBNET_DELEGATIONS.map(rule => (
+								<option key={rule.serviceName} value={rule.serviceName}>{rule.label} (min /{rule.minPrefix})</option>
+							))}
+						</select>
+						<button type="button" className="code-action" onClick={() => { const rule = AZURE_SUBNET_DELEGATIONS.find(r => r.serviceName === delegationService); if (rule) { onChange([...blocks, buildDelegationBlock(rule, crypto.randomUUID())]); } }}>Add</button>
+					</div>
+				</div>
+			</details>}
+			{onConvertInlineAwsSgRules && inlineAwsSgRules.length > 0 && <details className="form-section separate-child-section" open>
+				<summary>Security group rules<span className="schema-type">{inlineAwsSgRules.length} inline</span></summary>
+				<div className="form-section-body">
+					<p className="field-help">This AWS security group defines {inlineAwsSgRules.length} inline ingress/egress block{inlineAwsSgRules.length === 1 ? '' : 's'}. Convert them to separate <code>aws_vpc_security_group_*_rule</code> resources to avoid Terraform overwrite conflicts.</p>
+					<div className="separate-child-actions">
+						<button type="button" className="code-action" onClick={() => onConvertInlineAwsSgRules(resource.id, inlineAwsSgRules)}>Convert {inlineAwsSgRules.length} inline rule{inlineAwsSgRules.length === 1 ? '' : 's'} to separate resources</button>
+					</div>
+				</div>
+			</details>}
 			{isAzureNsg && (nextInboundPriority !== undefined || inlineNsgRules.length > 0) && <details className="form-section separate-child-section" open>
 				<summary>Security rules<span className="schema-type">{inlineNsgRules.length ? inlineNsgRules.length + ' inline' : 'Priority helper'}</span></summary>
 				<div className="form-section-body">
@@ -409,6 +440,8 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 						{onAddChildResource && inlineCount === 0 && (
 							<>
 								<button type="button" className="code-action" onClick={() => onAddChildResource(separate.childType, resource.id)}>+ Add {separate.label.toLowerCase()}</button>
+								{multiAz2.length === 2 && <button type="button" className="quiet-button" title={'Create 2 /' + plannerPrefix + ' subnets across zones'} onClick={() => { for (const item of multiAz2) { onAddChildResource(separate.childType, resource.id, { cidr: item.cidr, name: item.name, availabilityZone: item.availabilityZone }); } }}>+ 2 zones</button>}
+								{multiAz3.length === 3 && <button type="button" className="quiet-button" title={'Create 3 /' + plannerPrefix + ' subnets across zones'} onClick={() => { for (const item of multiAz3) { onAddChildResource(separate.childType, resource.id, { cidr: item.cidr, name: item.name, availabilityZone: item.availabilityZone }); } }}>+ 3 zones</button>}
 								<button type="button" className="quiet-button" aria-expanded={manualOpen} onClick={() => setManualOpen(open => !open)}>{manualOpen ? 'Close custom' : 'Custom / Variable…'}</button>
 							</>
 						)}

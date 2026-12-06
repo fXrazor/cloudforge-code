@@ -2,7 +2,7 @@
  *  Network addressing: a virtual network (VPC) owns an address space; each subnet takes a
  *  smaller range inside it. These helpers check that plan locally and suggest the next free range.
  *--------------------------------------------------------------------------------------------*/
-import type { Architecture, Provider, Resource } from './model.ts';
+import type { Architecture, Provider, Resource, ResourceBlock } from './model.ts';
 import type { VariableDefinition } from './variables.ts';
 import { resourceDefinition } from './fixture.ts';
 import { bindingKey, fieldTargetPath } from './fieldBindings.ts';
@@ -830,6 +830,60 @@ export function subnetSeedSettings(subnetType: string, cidr: string | undefined)
 	if (subnetType === 'aws_subnet') { return { cidr_block: cidr }; }
 	if (subnetType === 'google_compute_subnetwork') { return { ip_cidr_range: cidr }; }
 	return undefined;
+}
+
+export type MultiAzSubnetPlan = {
+	name: string;
+	cidr: string;
+	availabilityZone?: string;
+};
+
+/**
+ * Plans `count` (2 or 3) non-overlapping aligned free CIDR blocks inside `network` for multi-AZ layouts.
+ */
+export function planMultiAzSubnets(
+	architecture: Architecture,
+	network: Resource,
+	count: 2 | 3 = 2,
+	prefix = 24,
+): MultiAzSubnetPlan[] {
+	const plan = networkAddressPlan(architecture, network, prefix, count);
+	if (plan.freeBlocks.length < count) { return []; }
+	const azLetters = ['a', 'b', 'c'];
+	const region = (network.region || 'us-east-1').trim();
+	return plan.freeBlocks.slice(0, count).map((block, index) => {
+		if (network.provider === 'aws') {
+			const letter = azLetters[index] ?? String(index + 1);
+			return {
+				name: 'subnet-az-' + letter,
+				cidr: block.cidr,
+				availabilityZone: region + letter,
+			};
+		}
+		return {
+			name: 'subnet-zone-' + (index + 1),
+			cidr: block.cidr,
+		};
+	});
+}
+
+/** Builds a valid Azure `delegation` -> `service_delegation` nested block for a common Azure service. */
+export function buildDelegationBlock(rule: SubnetDelegationRule, id: string): ResourceBlock {
+	const shortName = rule.serviceName.split('/').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '-') || 'delegation';
+	return {
+		id,
+		type: 'delegation',
+		values: { name: shortName },
+		blocks: [{
+			id: id + '-service',
+			type: 'service_delegation',
+			values: {
+				name: rule.serviceName,
+				actions: JSON.stringify(['Microsoft.Network/virtualNetworks/subnets/action']),
+			},
+			blocks: [],
+		}],
+	};
 }
 
 /** Variable binding map to bind a newly created subnet's range field to an existing Terraform variable. */
