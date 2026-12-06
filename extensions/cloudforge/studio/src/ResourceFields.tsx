@@ -18,8 +18,14 @@ import type { AssociationOption } from './resourceLinks.ts';
 import { bindingKey, canBindField, eligibleReferenceTargets, fieldDefinition, fieldTargetPath, regionAttribute, resourceRefBindingIssue, variableBindingIssue, type FieldTarget, type ListEntry } from './fieldBindings.ts';
 import { namePatch } from './resourceNaming.ts';
 import { separateChildResources } from './childResources.ts';
-import { addressHint, addressRanges, blockHints, inlineSubnetsToConvert, networkAddressPlan, nextFreeRange, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
-import { inlineNsgRulesToConvert, nextNsgRulePriority, type InlineNsgRuleConversion } from './providerFormRules.ts';
+import { addressHint, addressRanges, blockHints, formatUtilizationLabel, inlineSubnetsToConvert, ipv4Range, ipv6Range, networkAddressPlan, nextFreeRange, usableHostCount, type InlineSubnetConversion } from './networkAddressing.ts';
+import { inlineNsgRulesToConvert, inlineRoutesToConvert, nextNsgRulePriority, type InlineNsgRuleConversion, type InlineRouteConversion } from './providerFormRules.ts';
+
+export type AddChildResourceOptions = {
+	cidr?: string;
+	name?: string;
+	variableId?: string;
+};
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
@@ -83,7 +89,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, cidr?: string) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
@@ -234,7 +240,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					</div>
 				</details>
 			)}
-			<NestedBlocks onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
+			<NestedBlocks onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
@@ -265,10 +271,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	);
 }
 
-function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules }: {
-	onAddChildResource?: (type: string, parentId: string, cidr?: string) => void;
+function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes }: {
+	onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void;
 	onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void;
 	onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void;
+	onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void;
 	blocks: ResourceBlock[];
 	definitions: BlockDefinition[];
 	scope: string;
@@ -284,79 +291,173 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 }) {
 	const [blockFilter, setBlockFilter] = useState('');
 	const [plannerPrefix, setPlannerPrefix] = useState<number>(24);
-	// Child resources (azurerm_subnet inside a virtual network) replace the inline block of the same name.
+	const [manualOpen, setManualOpen] = useState(false);
+	const [manualName, setManualName] = useState('');
+	const [manualMode, setManualMode] = useState<'cidr' | 'variable'>('cidr');
+	const [manualCidr, setManualCidr] = useState('');
+	const [manualVariableId, setManualVariableId] = useState('');
+	const [attachSubnetId, setAttachSubnetId] = useState('');
+	// Child resources (azurerm_subnet / aws_subnet / google_compute_subnetwork inside a network) are managed from an expandable section.
 	const separate = parentBlockId ? undefined : separateChildResources(resource, architecture);
 	const available = definitions.filter(definition => blocks.filter(block => block.type === definition.type).length < definition.max && definition.type !== separate?.blockType);
-	const inlineCount = separate ? blocks.filter(block => block.type === separate.blockType).length : 0;
+	const inlineCount = separate?.blockType ? blocks.filter(block => block.type === separate.blockType).length : 0;
 	const addressPlan = separate && architecture ? networkAddressPlan(architecture, resource, plannerPrefix) : undefined;
 	const inlineConversions = separate && inlineCount > 0 ? inlineSubnetsToConvert(resource) : [];
 	const isAzureNsg = !parentBlockId && resourceDefinition(resource).type === 'azurerm_network_security_group';
 	const inlineNsgRules = isAzureNsg ? inlineNsgRulesToConvert(resource) : [];
 	const nextInboundPriority = isAzureNsg && architecture ? nextNsgRulePriority(architecture, resource, 'Inbound') : undefined;
 	const nextOutboundPriority = isAzureNsg && architecture ? nextNsgRulePriority(architecture, resource, 'Outbound') : undefined;
+	const inlineRoutes = !parentBlockId ? inlineRoutesToConvert(resource) : [];
+	const variables = architecture?.variables ?? [];
+	const manualCidrTrimmed = manualCidr.trim();
+	const manualV4 = manualCidrTrimmed ? ipv4Range(manualCidrTrimmed) : undefined;
+	const manualV6 = manualCidrTrimmed && !manualV4 ? ipv6Range(manualCidrTrimmed) : undefined;
+	const manualCidrValid = !manualCidrTrimmed || (!!manualV4 && manualV4.aligned) || (!!manualV6 && manualV6.aligned);
+	const selectedVariableId = manualVariableId || variables[0]?.id || '';
+	const selectedAttachId = attachSubnetId || separate?.attachable[0]?.id || '';
 	return (
 		<div className="nested-blocks">
-			{isAzureNsg && (nextInboundPriority !== undefined || inlineNsgRules.length > 0) && <div className="separate-child-resources" role="note">
-				<strong>Security rules</strong>
-				{(nextInboundPriority !== undefined || nextOutboundPriority !== undefined) && (
-					<p className="field-help">Next free priority: {nextInboundPriority !== undefined ? 'Inbound ' + nextInboundPriority : ''}{nextInboundPriority !== undefined && nextOutboundPriority !== undefined ? ' · ' : ''}{nextOutboundPriority !== undefined ? 'Outbound ' + nextOutboundPriority : ''}. Use either inline rules or separate <code>azurerm_network_security_rule</code> resources, not both.</p>
-				)}
-				{onConvertInlineNsgRules && inlineNsgRules.length > 0 && (
-					<div className="separate-child-actions">
-						<button type="button" className="code-action" onClick={() => onConvertInlineNsgRules(resource.id, inlineNsgRules)}>Convert {inlineNsgRules.length} inline rule{inlineNsgRules.length === 1 ? '' : 's'} to separate resources</button>
-					</div>
-				)}
-			</div>}
-			{separate && <div className="separate-child-resources" role="note">
-				<strong>{separate.label}s</strong>
-				{separate.children.length > 0
-					? <p className="field-help">This network's {separate.label.toLowerCase()}s are separate <code>{separate.childType}</code> resources on the canvas. Configure them there. The provider does not support inline {separate.blockType} blocks on the same network as well, because the two overwrite each other.</p>
-					: inlineCount > 0 ? <p className="field-help">This network defines {separate.label.toLowerCase()}s inline. You can keep them, or convert them into separate resources so each one has its own box on the canvas. Don't mix the two on one network.</p>
-					: <p className="field-help">In Azure you give the network an address space, then add {separate.label.toLowerCase()}s that each take a smaller range inside it. Here each {separate.label.toLowerCase()} is its own box inside the network, with its range in Address prefixes.</p>}
-				{separate.children.length > 0 && <ul className="separate-child-list">{separate.children.map(child => { const items = addressRanges(child, architecture).filter(item => item.value); const summary = items.map(item => item.range ? item.value + ' (' + usableHostCount(item.range.prefix, child.provider) + ' usable)' : item.value); return <li key={child.id}><button type="button" className="quiet-button" onClick={() => onRevealResource?.(child.id)}>{resourceDefinition(child).type}.{terraformIdentifier(child)}</button> <span className="faint">{summary.length ? summary.join(', ') : 'no range yet'}</span></li>; })}</ul>}
-				{architecture && (() => { const space = addressRanges(resource, architecture).map(item => item.value).filter(Boolean); const next = nextFreeRange(architecture, resource, plannerPrefix); return <p className="field-help">{space.length ? 'Address space ' + space.join(', ') + '.' : 'Set the address space below first, for example 10.20.0.0/16.'}{next ? ' Next free /' + plannerPrefix + ': ' + next + '.' : ''}</p>; })()}
-				{addressPlan && addressPlan.spaces.length > 0 && (
-					<div className="address-planner">
-						<div className="address-planner-header">
-							<span className="address-planner-title">Address planner</span>
-							<div className="address-planner-sizes" role="group" aria-label="New subnet size">
-								{[24, 26, 27, 28].map(size => (
-									<button key={size} type="button" className={'address-planner-size' + (plannerPrefix === size ? ' is-active' : '')} aria-pressed={plannerPrefix === size} onClick={() => setPlannerPrefix(size)}>/{size}</button>
-								))}
-							</div>
+			{isAzureNsg && (nextInboundPriority !== undefined || inlineNsgRules.length > 0) && <details className="form-section separate-child-section" open>
+				<summary>Security rules<span className="schema-type">{inlineNsgRules.length ? inlineNsgRules.length + ' inline' : 'Priority helper'}</span></summary>
+				<div className="form-section-body">
+					{(nextInboundPriority !== undefined || nextOutboundPriority !== undefined) && (
+						<p className="field-help">Next free priority: {nextInboundPriority !== undefined ? 'Inbound ' + nextInboundPriority : ''}{nextInboundPriority !== undefined && nextOutboundPriority !== undefined ? ' · ' : ''}{nextOutboundPriority !== undefined ? 'Outbound ' + nextOutboundPriority : ''}. Use either inline rules or separate <code>azurerm_network_security_rule</code> resources, not both.</p>
+					)}
+					{onConvertInlineNsgRules && inlineNsgRules.length > 0 && (
+						<div className="separate-child-actions">
+							<button type="button" className="code-action" onClick={() => onConvertInlineNsgRules(resource.id, inlineNsgRules)}>Convert {inlineNsgRules.length} inline rule{inlineNsgRules.length === 1 ? '' : 's'} to separate resources</button>
 						</div>
-						{addressPlan.spaces.map(space => (
-							<div key={space.cidr} className="address-planner-space">
-								<div className="address-planner-space-meta">
-									<code>{space.cidr}</code>
-									<span className="faint">{space.utilizationPercent}% used</span>
-								</div>
-								<div className="address-planner-bar" role="group" aria-label={'Address usage for ' + space.cidr}>
-									{space.segments.map((seg, index) => (
-										seg.kind === 'used' && seg.resourceId
-											? <button key={space.cidr + ':' + index} type="button" className="address-planner-seg is-used" style={{ flexGrow: Math.max(0.03, seg.fraction) }} title={(seg.resourceName ?? 'Subnet') + ' · ' + seg.label + ' (' + seg.usableHosts + ' usable)'} aria-label={'Reveal subnet ' + (seg.resourceName ?? '') + ' ' + seg.label} onClick={() => onRevealResource?.(seg.resourceId!)} />
-											: <span key={space.cidr + ':' + index} className="address-planner-seg is-free" style={{ flexGrow: Math.max(0.03, seg.fraction) }} title={'Free · ' + seg.label + ' (' + seg.usableHosts + ' usable)'} />
+					)}
+				</div>
+			</details>}
+			{onConvertInlineRoutes && inlineRoutes.length > 0 && <details className="form-section separate-child-section" open>
+				<summary>Routes<span className="schema-type">{inlineRoutes.length} inline</span></summary>
+				<div className="form-section-body">
+					<p className="field-help">This route table defines {inlineRoutes.length} inline route block{inlineRoutes.length === 1 ? '' : 's'}. Convert them to separate <code>{inlineRoutes[0].targetType}</code> resources so rules can be managed independently without overwriting each other.</p>
+					<div className="separate-child-actions">
+						<button type="button" className="code-action" onClick={() => onConvertInlineRoutes(resource.id, inlineRoutes)}>Convert {inlineRoutes.length} inline route{inlineRoutes.length === 1 ? '' : 's'} to separate resources</button>
+					</div>
+				</div>
+			</details>}
+			{separate && <details className="form-section separate-child-section" open>
+				<summary>
+					{separate.label}s
+					<span className="schema-type">{separate.children.length} {separate.children.length === 1 ? separate.label.toLowerCase() : separate.label.toLowerCase() + 's'}{inlineCount > 0 ? ' · ' + inlineCount + ' inline' : ''}</span>
+				</summary>
+				<div className="form-section-body">
+					{separate.children.length === 0 && inlineCount === 0 && (
+						<p className="field-help">Add {separate.label.toLowerCase()}s as separate <code>{separate.childType}</code> resources inside this network, each with its own range or variable binding.</p>
+					)}
+					{inlineCount > 0 && (
+						<p className="field-help">This network has {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}. Convert or remove inline blocks before adding separate <code>{separate.childType}</code> resources so Terraform does not overwrite them.</p>
+					)}
+					{separate.children.length > 0 && (
+						<ul className="separate-child-list" aria-label={separate.label + 's in this network'}>
+							{separate.children.map(child => {
+								const items = addressRanges(child, architecture).filter(item => item.value);
+								const rangeBinding = child.fieldBindings?.[bindingKey({ kind: 'setting', name: separate.rangeField })];
+								const boundVar = rangeBinding ? variables.find(v => v.id === rangeBinding.variableId) : undefined;
+								const rangeLabel = items.length
+									? items.map(item => item.range ? item.value + ' · ' + usableHostCount(item.range.prefix, child.provider) + ' usable' : item.value).join(', ')
+									: boundVar ? 'var.' + boundVar.name : 'no range';
+								return (
+									<li key={child.id} className="separate-child-row">
+										<button type="button" className="separate-child-link" title={resourceDefinition(child).type + '.' + terraformIdentifier(child)} onClick={() => onRevealResource?.(child.id)}>{child.name || terraformIdentifier(child)}</button>
+										<span className="separate-child-cidr">{rangeLabel}</span>
+									</li>
+								);
+							})}
+						</ul>
+					)}
+					{addressPlan && addressPlan.spaces.length > 0 && (
+						<div className="address-planner">
+							<div className="address-planner-header">
+								<span className="address-planner-title">Address planner</span>
+								<div className="address-planner-sizes" role="group" aria-label="New subnet size">
+									{[24, 26, 27, 28].map(size => (
+										<button key={size} type="button" className={'address-planner-size' + (plannerPrefix === size ? ' is-active' : '')} aria-pressed={plannerPrefix === size} onClick={() => setPlannerPrefix(size)}>/{size}</button>
 									))}
 								</div>
 							</div>
-						))}
-						{onAddChildResource && inlineCount === 0 && addressPlan.freeBlocks.length > 0 && (
-							<div className="address-planner-chips" role="group" aria-label={'Free /' + plannerPrefix + ' blocks'}>
-								{addressPlan.freeBlocks.map(block => (
-									<button key={block.cidr} type="button" className="address-planner-chip" title={'Create ' + separate.label.toLowerCase() + ' with ' + block.cidr + ' (' + block.usableHosts + ' usable addresses)'} onClick={() => onAddChildResource(separate.childType, resource.id, block.cidr)}>
-										+ {block.cidr} <span className="faint">({block.usableHosts})</span>
-									</button>
-								))}
-							</div>
+							{addressPlan.spaces.map(space => (
+								<div key={space.cidr} className="address-planner-space">
+									<div className="address-planner-space-meta">
+										<code>{space.cidr}</code>
+										<span className="faint">{formatUtilizationLabel(space.usedAddresses, space.utilizationPercent)}</span>
+									</div>
+									<div className="address-planner-bar" role="group" aria-label={'Address usage for ' + space.cidr}>
+										{space.segments.map((seg, index) => (
+											seg.kind === 'used' && seg.resourceId
+												? <button key={space.cidr + ':' + index} type="button" className="address-planner-seg is-used" style={{ flexGrow: Math.max(0.03, seg.fraction) }} title={(seg.resourceName ?? 'Subnet') + ' · ' + seg.label + ' (' + seg.usableHosts + ' usable)'} aria-label={'Reveal subnet ' + (seg.resourceName ?? '') + ' ' + seg.label} onClick={() => onRevealResource?.(seg.resourceId!)} />
+												: <span key={space.cidr + ':' + index} className="address-planner-seg is-free" style={{ flexGrow: Math.max(0.03, seg.fraction) }} title={'Free · ' + seg.label + ' (' + seg.usableHosts + ' usable)'} />
+										))}
+									</div>
+								</div>
+							))}
+							{onAddChildResource && inlineCount === 0 && addressPlan.freeBlocks.length > 0 && (
+								<div className="address-planner-chips" role="group" aria-label={'Free /' + plannerPrefix + ' blocks'}>
+									{addressPlan.freeBlocks.map(block => (
+										<button key={block.cidr} type="button" className="address-planner-chip" title={'Create ' + separate.label.toLowerCase() + ' with ' + block.cidr + ' (' + block.usableHosts + ' usable addresses)'} onClick={() => onAddChildResource(separate.childType, resource.id, { cidr: block.cidr })}>
+											+ {block.cidr} <span className="faint">({block.usableHosts})</span>
+										</button>
+									))}
+								</div>
+							)}
+						</div>
+					)}
+					<div className="separate-child-actions">
+						{onAddChildResource && inlineCount === 0 && (
+							<>
+								<button type="button" className="code-action" onClick={() => onAddChildResource(separate.childType, resource.id)}>+ Add {separate.label.toLowerCase()}</button>
+								<button type="button" className="quiet-button" aria-expanded={manualOpen} onClick={() => setManualOpen(open => !open)}>{manualOpen ? 'Close custom' : 'Custom / Variable…'}</button>
+							</>
 						)}
+						{onConvertInlineSubnets && inlineConversions.length > 0 && <button type="button" className="code-action" onClick={() => onConvertInlineSubnets(resource.id, inlineConversions)}>Convert {inlineConversions.length} inline {separate.blockType}{inlineConversions.length === 1 ? '' : 's'} to separate resources</button>}
+						{separate.children.length > 0 && inlineCount > 0 && <button type="button" className="code-action" onClick={() => onChange(blocks.filter(block => block.type !== separate.blockType))}>Remove {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}</button>}
 					</div>
-				)}
-				<div className="separate-child-actions">
-					{onAddChildResource && inlineCount === 0 && <button type="button" className="code-action" onClick={() => onAddChildResource(separate.childType, resource.id)}>＋ Add {separate.label.toLowerCase()} resource inside this network</button>}
-					{onConvertInlineSubnets && inlineConversions.length > 0 && <button type="button" className="code-action" onClick={() => onConvertInlineSubnets(resource.id, inlineConversions)}>Convert {inlineConversions.length} inline {separate.blockType}{inlineConversions.length === 1 ? '' : 's'} to separate resources</button>}
-					{separate.children.length > 0 && inlineCount > 0 && <button type="button" className="code-action" onClick={() => onChange(blocks.filter(block => block.type !== separate.blockType))}>Remove {inlineCount} inline {separate.blockType} block{inlineCount === 1 ? '' : 's'}</button>}
+					{manualOpen && onAddChildResource && inlineCount === 0 && (
+						<div className="subnet-manual-form">
+							<div className="subnet-manual-row">
+								<input type="text" aria-label="Custom subnet name" placeholder="Name (optional, e.g. app-subnet)" value={manualName} onChange={event => setManualName(event.target.value)} />
+							</div>
+							<div className="subnet-manual-mode" role="group" aria-label="Subnet range source">
+								<button type="button" className={'address-planner-size' + (manualMode === 'cidr' ? ' is-active' : '')} aria-pressed={manualMode === 'cidr'} onClick={() => setManualMode('cidr')}>Manual CIDR</button>
+								<button type="button" className={'address-planner-size' + (manualMode === 'variable' ? ' is-active' : '')} aria-pressed={manualMode === 'variable'} onClick={() => setManualMode('variable')}>Use variable</button>
+							</div>
+							{manualMode === 'cidr' ? (
+								<div className="subnet-manual-row">
+									<input type="text" aria-label="Custom subnet CIDR" placeholder={nextFreeRange(architecture!, resource, plannerPrefix) ?? '10.0.10.0/24'} value={manualCidr} onChange={event => setManualCidr(event.target.value)} />
+									<button type="button" className="code-action" disabled={!manualCidrTrimmed || !manualCidrValid} onClick={() => { onAddChildResource(separate.childType, resource.id, { cidr: manualCidrTrimmed, name: manualName.trim() || undefined }); setManualName(''); setManualCidr(''); setManualOpen(false); }}>Create</button>
+								</div>
+							) : (
+								<div className="subnet-manual-row">
+									{variables.length > 0 ? (
+										<>
+											<select aria-label="Variable for subnet range" value={selectedVariableId} onChange={event => setManualVariableId(event.target.value)}>
+												{variables.map(v => <option key={v.id} value={v.id}>var.{v.name}</option>)}
+											</select>
+											<button type="button" className="code-action" disabled={!selectedVariableId} onClick={() => { onAddChildResource(separate.childType, resource.id, { name: manualName.trim() || undefined, variableId: selectedVariableId }); setManualName(''); setManualOpen(false); }}>Create</button>
+										</>
+									) : (
+										<span className="field-help">No variables yet.{onManageVariables && <> <button type="button" className="quiet-button" onClick={onManageVariables}>Manage variables</button></>}</span>
+									)}
+								</div>
+							)}
+							{manualMode === 'cidr' && manualCidrTrimmed && (
+								<p className="field-help">{manualV4 && manualV4.aligned ? usableHostCount(manualV4.prefix, resource.provider) + ' usable IPv4 addresses.' : manualV6 && manualV6.aligned ? 'Valid IPv6 /' + manualV6.prefix + ' range.' : 'Enter an aligned IPv4 or IPv6 CIDR (for example 10.0.10.0/24).'}</p>
+							)}
+						</div>
+					)}
+					{separate.attachable.length > 0 && inlineCount === 0 && (
+						<div className="subnet-attach-row">
+							<select aria-label={'Attach existing ' + separate.label.toLowerCase()} value={selectedAttachId} onChange={event => setAttachSubnetId(event.target.value)}>
+								{separate.attachable.map(item => <option key={item.id} value={item.id}>{item.name || terraformIdentifier(item)}</option>)}
+							</select>
+							<button type="button" className="quiet-button" disabled={!selectedAttachId} onClick={() => { if (selectedAttachId) { dispatch({ type: 'placeResource', id: selectedAttachId, parentId: resource.id, mode: 'visual' }); setAttachSubnetId(''); } }}>Attach existing</button>
+						</div>
+					)}
 				</div>
-			</div>}
+			</details>}
 			{blocks.map(block => {
 			const definition = definitions.find(item => item.type === block.type);
 				const label = definition?.label ?? block.type.replaceAll('_', ' ');

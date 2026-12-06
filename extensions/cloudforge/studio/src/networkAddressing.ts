@@ -259,8 +259,16 @@ export function addressRanges(resource: Resource, architecture?: Architecture) {
 	}
 	if (architecture && resource.fieldBindings) {
 		for (const [key, binding] of Object.entries(resource.fieldBindings)) {
-			if (!key.startsWith('setting:')) { continue; }
-			const settingName = key.slice('setting:'.length);
+			let settingName: string | undefined;
+			if (key.startsWith('setting:')) {
+				settingName = key.slice('setting:'.length);
+			} else {
+				try {
+					const parsed: unknown = JSON.parse(key);
+					if (Array.isArray(parsed) && parsed[0] === 'setting' && typeof parsed[1] === 'string') { settingName = parsed[1]; }
+				} catch { /* ignore non-JSON key */ }
+			}
+			if (!settingName) { continue; }
 			const targetPath = fieldTargetPath(resource, { kind: 'setting', name: settingName }).join('.');
 			if (!RANGE_FIELDS.includes(targetPath) || seenPaths.has(targetPath)) { continue; }
 			const boundVar = variables?.find(item => item.id === binding.variableId);
@@ -809,6 +817,12 @@ export function inlineSubnetsToConvert(network: Resource): InlineSubnetConversio
 	return out;
 }
 
+/** Human-readable utilization label that avoids showing "0% used" when small subnets exist in a large /8 space. */
+export function formatUtilizationLabel(usedAddresses: number, utilizationPercent: number): string {
+	if (usedAddresses > 0 && utilizationPercent === 0) { return '<1% used'; }
+	return utilizationPercent + '% used';
+}
+
 /** Default settings to seed a newly created subnet resource with its next free CIDR range. */
 export function subnetSeedSettings(subnetType: string, cidr: string | undefined): Record<string, string> | undefined {
 	if (!cidr) { return undefined; }
@@ -816,6 +830,14 @@ export function subnetSeedSettings(subnetType: string, cidr: string | undefined)
 	if (subnetType === 'aws_subnet') { return { cidr_block: cidr }; }
 	if (subnetType === 'google_compute_subnetwork') { return { ip_cidr_range: cidr }; }
 	return undefined;
+}
+
+/** Variable binding map to bind a newly created subnet's range field to an existing Terraform variable. */
+export function subnetRangeFieldBinding(subnetType: string, variableId: string | undefined): Resource['fieldBindings'] | undefined {
+	if (!variableId) { return undefined; }
+	const field = subnetType === 'azurerm_subnet' ? 'address_prefixes' : subnetType === 'aws_subnet' ? 'cidr_block' : subnetType === 'google_compute_subnetwork' ? 'ip_cidr_range' : undefined;
+	if (!field) { return undefined; }
+	return { [bindingKey({ kind: 'setting', name: field })]: { variableId } };
 }
 
 /** Blocks most people should leave out, with a plain reason. */

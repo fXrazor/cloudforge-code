@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Expandable Multi-Cloud Subnets, Custom/Variable Subnet Creation, Attach Existing & Route Table Conversion — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/expandable-subnets-multicloud-ux`, based on `origin/main` (`544eb77c4ed`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/childResources.ts`, `childResources.test.ts`, `networkAddressing.ts`, `networkAddressing.test.ts`, `providerFormRules.ts`, `providerFormRules.test.ts`, `ResourceFields.tsx`, `App.tsx`, `editor-refinement.css`):**
+  - **Expandable Subnets section & flat Address Planner (`ResourceFields.tsx`, `editor-refinement.css`, `networkAddressing.ts`):** Converted the static nested-card Subnets box into a collapsible `<details className="form-section separate-child-section" open>` matching `Links`/`Outputs`, replaced wrapped bullet lists with single-line flex rows (`subnet_name` left, tabular-nums `CIDR · N usable` or `var.<name>` right), flattened `.address-planner` with a hairline divider (eliminating the nested card), used an aligned auto-fill chip grid, and added `formatUtilizationLabel` so small subnets in large `/8` spaces display `<1% used` instead of `0% used`.
+  - **Manual CIDR, Variable Binding & Attach Existing Subnets (`ResourceFields.tsx`, `App.tsx`, `networkAddressing.ts`, `childResources.ts`):** Added a compact **Custom / Variable…** composer inside the expandable Subnets section supporting optional custom name, live-validated manual IPv4/IPv6 CIDR, or binding to an existing architecture variable (`subnetRangeFieldBinding`, fixing JSON `bindingKey` parsing in `addressRanges`), plus an **Attach existing** picker (`separate.attachable`) to reparent standalone subnets on the canvas into the network in one click.
+  - **Multi-Cloud Parity across Azure, AWS & GCP (`childResources.ts`, `providerFormRules.ts`, `ResourceFields.tsx`, `App.tsx`):** Extended `separateChildResources` to `aws_vpc` → `aws_subnet` (`cidr_block`) and `google_compute_network` → `google_compute_subnetwork` (`ip_cidr_range`), and added `inlineRoutesToConvert` + one-click **Convert N inline routes to separate resources** for `azurerm_route_table` (`azurerm_route`) and `aws_route_table` (`aws_route`), matching Azure NSG inline rule conversion.
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **451/451 passed, 0 failed** (including **2/2** in `src/childResources.test.ts`, **15/15** in `src/networkAddressing.test.ts`, and **3/3** in `src/providerFormRules.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - Impeccable mechanical detector (`impeccable detect --json src/ResourceFields.tsx src/App.tsx src/editor-refinement.css`): 0 findings on all changed lines.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Ready for `CF-SDK-001` Gates B–E specification (V1 Azure Live Offerings) or additional cross-cloud form polish whenever directed.
+
 ## IPv6 Dual-Stack Validation (Slice 8), NSG Rule UX & Cross-Cloud Provider Form Rules — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/ipv6-nsg-ux-and-form-rules`, based on `origin/main` (`e8ed318f3a6`). Desktop Studio only; zero Rust backend or canonical protocol changes.
