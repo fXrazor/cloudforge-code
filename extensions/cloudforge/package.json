@@ -812,6 +812,12 @@
 				"title": "%command.recoverProviderUpgrade%",
 				"category": "%displayName%",
 				"icon": "$(history)"
+			},
+			{
+				"command": "cloudforge.restoreFromHistory",
+				"title": "%command.restoreFromHistory%",
+				"category": "%displayName%",
+				"icon": "$(history)"
 			}
 		],
 		"languageModelChatProviders": [

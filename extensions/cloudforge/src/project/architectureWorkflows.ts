@@ -112,7 +112,35 @@ export interface UpgradeJournalRecoveryResult {
 	readonly sourceRevision: string;
 }
 
+/** One recovery snapshot from `listRecoverySnapshots` (Stage 16). Contents never cross the wire. */
+export interface RecoverySnapshot {
+	readonly snapshotId: string;
+	/** Unix time in milliseconds. */
+	readonly createdAt: number;
+	readonly fileName: string;
+	readonly bytes: number;
+	readonly sha256: string;
+}
+
+export interface RestoreSnapshotPreview {
+	readonly sourceRevision: string;
+	readonly snapshotId: string;
+	readonly fileName: string;
+	readonly created: boolean;
+	readonly addedLines: number;
+	readonly removedLines: number;
+	readonly previewToken: string;
+}
+
+export interface RestoreSnapshotApplyResult {
+	readonly fileName: string;
+	readonly created: boolean;
+	readonly newSourceRevision: string;
+	readonly recoverySnapshotId?: string;
+}
+
 const REVISION_RE = /^[0-9a-f]{64}$/;
+const SNAPSHOT_ID_RE = /^[0-9a-f]{32}$/;
 const SEMVER_RE = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 const PROPOSAL_ID_RE = /^upgrade-[0-9a-f]{32}$/;
 const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
@@ -393,6 +421,73 @@ export function parseProviderUpgradeApply(value: unknown): ProviderUpgradeApplyR
 		updatedFiles: parseStringList(value.updatedFiles, 256, 255),
 		newSourceRevision: value.newSourceRevision,
 		lockRefreshRequired: value.lockRefreshRequired,
+	};
+}
+
+function isCount(value: unknown): value is number {
+	return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Parses `listRecoverySnapshots`; malformed entries are dropped. Newest first, as the service sends them. */
+export function parseRecoverySnapshots(value: unknown): RecoverySnapshot[] | undefined {
+	if (!isRecord(value) || !Array.isArray(value.snapshots)) {
+		return undefined;
+	}
+	const out: RecoverySnapshot[] = [];
+	for (const item of value.snapshots.slice(0, 200)) {
+		const createdAt = isRecord(item) && typeof item.createdAt === 'string' && /^[0-9]{1,16}$/.test(item.createdAt) ? Number(item.createdAt) : NaN;
+		if (
+			!isRecord(item)
+			|| typeof item.snapshotId !== 'string' || !SNAPSHOT_ID_RE.test(item.snapshotId)
+			|| !Number.isSafeInteger(createdAt)
+			|| !isSafeString(item.fileName, 255) || !item.fileName.toLowerCase().endsWith('.tf')
+			|| !isCount(item.bytes)
+			|| typeof item.sha256 !== 'string' || !REVISION_RE.test(item.sha256)
+		) {
+			continue;
+		}
+		out.push({ snapshotId: item.snapshotId, createdAt, fileName: item.fileName, bytes: item.bytes, sha256: item.sha256 });
+	}
+	return out;
+}
+
+export function parseRestoreSnapshotPreview(value: unknown): RestoreSnapshotPreview | undefined {
+	if (
+		!isRecord(value)
+		|| typeof value.sourceRevision !== 'string' || !REVISION_RE.test(value.sourceRevision)
+		|| typeof value.snapshotId !== 'string' || !SNAPSHOT_ID_RE.test(value.snapshotId)
+		|| !isSafeString(value.fileName, 255)
+		|| typeof value.created !== 'boolean'
+		|| !isCount(value.addedLines) || !isCount(value.removedLines)
+		|| !isSafeString(value.previewToken, 256) || value.previewToken.length === 0
+	) {
+		return undefined;
+	}
+	return {
+		sourceRevision: value.sourceRevision,
+		snapshotId: value.snapshotId,
+		fileName: value.fileName,
+		created: value.created,
+		addedLines: value.addedLines,
+		removedLines: value.removedLines,
+		previewToken: value.previewToken,
+	};
+}
+
+export function parseRestoreSnapshotApply(value: unknown): RestoreSnapshotApplyResult | undefined {
+	if (
+		!isRecord(value)
+		|| !isSafeString(value.fileName, 255)
+		|| typeof value.created !== 'boolean'
+		|| typeof value.newSourceRevision !== 'string' || !REVISION_RE.test(value.newSourceRevision)
+	) {
+		return undefined;
+	}
+	return {
+		fileName: value.fileName,
+		created: value.created,
+		newSourceRevision: value.newSourceRevision,
+		...(typeof value.recoverySnapshotId === 'string' && SNAPSHOT_ID_RE.test(value.recoverySnapshotId) ? { recoverySnapshotId: value.recoverySnapshotId } : {}),
 	};
 }
 

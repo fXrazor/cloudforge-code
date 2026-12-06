@@ -65,6 +65,9 @@ import {
 	parsePortableBundleExport,
 	parseProviderUpgradeApply,
 	parseProviderUpgradePreview,
+	parseRecoverySnapshots,
+	parseRestoreSnapshotApply,
+	parseRestoreSnapshotPreview,
 	parseUpgradeJournalRecovery
 } from './project/architectureWorkflows';
 import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type WorkspacePresetId } from './project/workspacePresets';
@@ -3664,6 +3667,92 @@ export function activate(context: ExtensionContext): void {
 			void window.showInformationMessage(
 				l10n.t('Recovered interrupted provider upgrade and restored {0} file(s): {1}.', recovery.restoredFiles.length, recovery.restoredFiles.join(', '))
 			);
+		}),
+		commands.registerCommand('cloudforge.restoreFromHistory', async () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				void window.showInformationMessage(l10n.t('Open an architecture before restoring a file from history.'));
+				return;
+			}
+			const listResult = await callService<unknown>('listRecoverySnapshots', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+			});
+			if (!listResult.ok) {
+				showServiceError(listResult.error);
+				return;
+			}
+			const snapshots = parseRecoverySnapshots(listResult.value);
+			if (!snapshots) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected recovery history.'));
+				return;
+			}
+			if (snapshots.length === 0) {
+				void window.showInformationMessage(l10n.t('No saved history for {0} yet. CloudForge keeps a copy of a file each time the canvas saves over it.', currentArchitectureName));
+				return;
+			}
+			const picked = await window.showQuickPick(
+				snapshots.map(snapshot => ({
+					label: snapshot.fileName,
+					description: new Date(snapshot.createdAt).toLocaleString(),
+					detail: l10n.t('{0} bytes · {1}', snapshot.bytes, snapshot.sha256.slice(0, 8)),
+					snapshot,
+				})),
+				{
+					title: l10n.t('Restore from History ({0})', currentArchitectureName),
+					placeHolder: l10n.t('Choose the saved copy to restore. The copy is from just before that save.'),
+					matchOnDescription: true,
+				}
+			);
+			if (!picked) {
+				return;
+			}
+			const previewResult = await callService<unknown>('previewRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: graph.sourceRevision,
+				snapshotId: picked.snapshot.snapshotId,
+			});
+			if (!previewResult.ok) {
+				showServiceError(previewResult.error);
+				return;
+			}
+			const preview = parseRestoreSnapshotPreview(previewResult.value);
+			if (!preview || preview.snapshotId !== picked.snapshot.snapshotId) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected restore preview.'));
+				return;
+			}
+			const restoreLabel = l10n.t('Restore');
+			const confirm = await window.showWarningMessage(
+				preview.created
+					? l10n.t('Restore {0} from {1}? The file no longer exists and will be created ({2} lines).', preview.fileName, picked.description, preview.addedLines)
+					: l10n.t('Restore {0} from {1}? {2} line(s) added, {3} removed. The current file is kept in history, so you can undo this with another restore.', preview.fileName, picked.description, preview.addedLines, preview.removedLines),
+				{ modal: true },
+				restoreLabel
+			);
+			if (confirm !== restoreLabel) {
+				return;
+			}
+			const applyResult = await callService<unknown>('applyRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: preview.sourceRevision,
+				snapshotId: preview.snapshotId,
+				previewToken: preview.previewToken,
+			});
+			if (!applyResult.ok) {
+				showServiceError(applyResult.error);
+				return;
+			}
+			const applied = parseRestoreSnapshotApply(applyResult.value);
+			// The canvas re-reads the files, so an open canvas shows the restored code.
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			}
+			void window.showInformationMessage(l10n.t('Restored {0}.', applied?.fileName ?? preview.fileName));
 		}),
 	);
 	context.subscriptions.push(commands.registerCommand('cloudforge.extractMirrorSchema', async (rawKey?: unknown) => {
