@@ -42,6 +42,7 @@ import {
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
+import { findViewState, storeViewState, type ViewStateGraphKeys } from './viewStateKeys';
 
 const VIEW_STATE_KEY = 'cloudforge.canvasViewStates';
 const MAX_STORED_ARCHITECTURES = 32;
@@ -670,7 +671,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'viewState':
 				if (this.graph) {
-					await this.saveViewState(this.graph.architectureId, message.state);
+					await this.saveViewState(this.graph, message.state);
 				}
 				return;
 			case 'refresh':
@@ -1113,7 +1114,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			});
 			return;
 		}
-		const saved = this.loadViewState(this.graph.architectureId);
+		const saved = this.loadViewState(this.graph);
 		const validSelection = saved.selectedId && this.graph.nodes.some(node => node.id === saved.selectedId)
 			? saved.selectedId
 			: null;
@@ -1218,19 +1219,18 @@ export class CloudForgeCanvasPanel implements Disposable {
 		void this.panel?.webview.postMessage(message);
 	}
 
-	private loadViewState(architectureId: string): CanvasViewState {
+	private loadViewState(graph: ViewStateGraphKeys): CanvasViewState {
 		const map = this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {});
-		return sanitizeViewState(map[architectureId]);
+		return sanitizeViewState(findViewState(map, graph));
 	}
 
-	private async saveViewState(architectureId: string, state: CanvasViewState): Promise<void> {
-		const current = { ...this.context.workspaceState.get<Record<string, CanvasViewState>>(VIEW_STATE_KEY, {}) };
-		delete current[architectureId];
-		current[architectureId] = state;
+	private async saveViewState(graph: ViewStateGraphKeys, state: CanvasViewState): Promise<void> {
+		let current = storeViewState(this.context.workspaceState.get<Record<string, CanvasViewState>>(VIEW_STATE_KEY, {}), graph, state);
 		const keys = Object.keys(current);
 		while (keys.length > MAX_STORED_ARCHITECTURES) {
 			const oldest = keys.shift();
 			if (oldest) {
+				current = { ...current };
 				delete current[oldest];
 			}
 		}

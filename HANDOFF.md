@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Canvas layout survives a reconnect (6 December 2026, late)
+
+Symptom (Dale, save of the Azure web app template): after save the whole canvas re-lays out. Cause: creating an architecture reconnects the project; the Rust service mints a new workspace id on every openProject, so the architecture id changes. The canvas layout (view state) was stored per id only, so the saved layout was not found and Studio fell back to first-open auto-layout.
+
+Fix (extensions/cloudforge/src/canvas/viewStateKeys.ts, used by canvasPanel.ts): each layout is also stored under `name:<architectureName>`, and loaded from the id first, then the name. Unit tests: viewStateKeys.test.ts (run with `node --experimental-strip-types --test`).
+
+Not done: Studio treating a same-name graph with a new id as the same architecture while unsaved changes are on screen. Backend option (keep the workspace id for the same folder) left for later.
+
 ## Non-subnet fixes on main (Dale's go, 6 December 2026, evening)
 
 Built on main 8c5db0e6 (PR #48). Dale asked for the non-subnet parts of PR 42 only; the address planner and Azure reserved-subnet checks stay out because main already has them (networkAddressing.ts, providerFormRules.ts, diagnostics.ts).
