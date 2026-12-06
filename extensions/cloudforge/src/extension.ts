@@ -3843,6 +3843,15 @@ export function activate(context: ExtensionContext): void {
 				void window.showInformationMessage(l10n.t('Open an architecture before restoring a file from history.'));
 				return;
 			}
+			// A restore writes disk files, so unsaved Studio edits or open editor buffers must not be left behind.
+			if (canvas.hasUnsavedChangesFor(graph)) {
+				void window.showWarningMessage(l10n.t('Save the Studio changes to Terraform or discard them before restoring a file from history.'));
+				return;
+			}
+			if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+				void window.showWarningMessage(l10n.t('Save or discard unsaved Terraform editor changes before restoring a file from history.'));
+				return;
+			}
 			const listResult = await callService<unknown>('listRecoverySnapshots', {
 				workspaceId: graph.workspaceId,
 				architectureId: graph.architectureId,
