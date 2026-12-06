@@ -17,15 +17,14 @@ blocks are added), filled the way a user would, and turned into Terraform. Unit 
 writes `""`, leaves a required field or block unflagged, loses a required value, or still has errors
 when filled. The provider check never signs in, plans or applies.
 
-## Status (6 Dec 2026, PR cloudforge-code#41)
+## Status (6 Dec 2026 ~02:00, PR cloudforge-code#41, rules a91c7ea7)
 
-- Done: blank values never written; `name` only where the provider has a configurable name; required
-  blocks added when a resource is created (and their remove buttons disabled); map placeholders;
-  pick-one rules with "Set one of …" / "Set only one of …" on the form; sensitive inputs declared.
-- First provider run (before these fixes): Azure 125/1109, AWS 236/1766, Google 232/1396 passed.
-  After the name fix: 155 / 689 / 687. Next run: with required blocks and `--learn-rules`.
-- Still open: provider-specific value checks (resource ids, ARNs, IAM members, enums), and the
-  stand-in values the check uses for them.
+- 0 form-structure problems on all three providers (required arguments, required blocks, pick-one and set-together groups).
+- Passing validate: Azure 649/1109, AWS 1424/1766, Google 1286/1396 = 3,359/4,271 (1,123 at the first run).
+- Rules learnt and converged: Azure 1,237, AWS 640, Google 113. aws 6.73.0 panics on bad DynamoDB index key_type/attribute_type: seeded by hand.
+- Left: name and format patterns (the regex is in the message, learnable), AWS required blocks inside set blocks
+  (`[Value({...})]` paths), AWS "One (and only one) of [...] must be configured" wording, Key Vault URL ids,
+  deprecated resources and arguments (hide or mark: Dale to decide). The rest are the check's own stand-in values.
 
 ## Provider upgrade runbook (when a provider schema changes)
 
