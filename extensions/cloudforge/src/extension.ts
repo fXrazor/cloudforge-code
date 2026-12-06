@@ -78,7 +78,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isValidTfFileName, type CanvasAzureAksVersionsPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -89,6 +89,7 @@ import {
 	mapRustFormSchemaToCanvasFormSchema,
 	mapServiceValidationPollToRun,
 	parseCatalogueSnapshots,
+	parseAzureAksVersionsPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
 	parseDependencyReport,
@@ -1128,6 +1129,44 @@ export function activate(context: ExtensionContext): void {
 		return parsed;
 	}
 
+	/** Session-only in-memory cache of live Azure AKS versions keyed by `workspaceId|location`. Never persisted or sent to AI. */
+	const cachedAzureAksVersions = new Map<string, CanvasAzureAksVersionsPayload>();
+
+	async function loadAzureAksVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureAksVersionsPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureAksVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureAksVersions', { workspaceId, location: normalized });
+		if (!result.ok) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure AKS versions from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		const parsed = parseAzureAksVersionsPayload(result.value, normalized);
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('The local service returned an unexpected Azure AKS version response.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') {
+			cachedAzureAksVersions.set(cacheKey, parsed);
+		}
+		return parsed;
+	}
+
 	async function loadCloudRegions(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined> {
 		const cached = cachedCloudRegions.get(provider);
 		if (cached !== undefined) {
@@ -1912,6 +1951,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		onLoadCloudRegions: loadCloudRegions,
 		onLoadAzureVmSizes: loadAzureVmSizes,
+		onLoadAzureAksVersions: loadAzureAksVersions,
 		onInspectDependencies: inspectArchitectureDependencies,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadiness,

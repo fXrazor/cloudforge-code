@@ -15,6 +15,7 @@ import {
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
 	type CanvasStartContext,
+	type CanvasAzureAksVersionsPayload,
 	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
 	type CanvasDependencyReport,
@@ -108,6 +109,7 @@ export interface CanvasPanelHost {
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
+	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasDependencyReport | undefined>;
 	onReadModule?(
 		workspaceId: string,
@@ -927,6 +929,28 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const payload = await this.host.onLoadAzureVmSizes(graph.workspaceId, message.location, message.refresh);
 				if (this.isSameGraph(graph)) {
 					this.post({ type: 'azureVmSizes', data: payload });
+				}
+				return;
+			}
+			case 'requestAzureAksVersions': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzureAksVersions) {
+					this.post({
+						type: 'azureAksVersions',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live Azure AKS version discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzureAksVersions(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azureAksVersions', data: payload });
 				}
 				return;
 			}

@@ -218,6 +218,22 @@ export interface CanvasAzureVmSizesPayload {
 	readonly truncated: boolean;
 }
 
+export interface CanvasAzureAksVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly isPreview: boolean;
+	readonly isLts: boolean;
+}
+
+export interface CanvasAzureAksVersionsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly CanvasAzureAksVersionInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -784,6 +800,10 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasAzureVmSizesPayload;
 	}
 	| {
+		readonly type: 'azureAksVersions';
+		readonly data: CanvasAzureAksVersionsPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -906,6 +926,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1505,13 +1526,14 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'requestModule', modulePath };
 		}
-		case 'requestAzureVmSizes': {
+		case 'requestAzureVmSizes':
+		case 'requestAzureAksVersions': {
 			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 			if (!/^[a-z0-9]{2,40}$/.test(location)) {
 				return undefined;
 			}
 			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
-			return { type: 'requestAzureVmSizes', location, ...(refresh !== undefined ? { refresh } : {}) };
+			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestSchemaDiff': {
 			const parseKey = (raw: unknown) => {
