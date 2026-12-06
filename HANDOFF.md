@@ -1,5 +1,23 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V1.3: Azure Live Managed Disk SKUs & Popular VM Images (`listAzureDiskSkus` & `listAzureVmImages`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-3-azure-disks-images` (based on `origin/main` `509964b2d30`), paired with `CloudForge-Backend` PR #27 merged on `origin/main` at `f98ff55117150cc9a5e5af76624b6d0ef706473f` (protocol v1 additive `listAzureDiskSkus` & `listAzureVmImages`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureDiskSkus'` and `'listAzureVmImages'` sharing the fail-closed `workspaceId` / `location` (`^[a-z0-9]{2,40}$`) / optional UUID `subscriptionId` validator.
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureDiskSkus` / `azureDiskSkus` and `requestAzureVmImages` / `azureVmImages` messages, strict parsers capped at 100 entries each, and session-only in-memory caches (`cachedAzureDiskSkus`, `cachedAzureVmImages`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`):**
+    - Added explicit user-initiated **Load live disk SKUs / Refresh** picker on `azurerm_managed_disk.storage_account_type` (SKU name, tier, zones, `Restricted` badge, non-blocking restriction warning, honest *"session-only · does not guarantee deployment capacity"* notice).
+    - Added collapsible **VM image presets (Optional)** picker on `azurerm_linux_virtual_machine` and `azurerm_windows_virtual_machine` (`applyVmImageToBlocks`) where clicking a live popular image (e.g. `Ubuntu2204`, `Win2022Datacenter`) populates `source_image_reference` (`publisher`, `offer`, `sku`, `version`) in one click.
+- **Checks run here (fresh across BOTH repos — 1,059 / 1,059 passed, 0 failed):**
+  - Backend (`f98ff55`): `cargo test --locked` **314/314** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **287/287** passed (including **4/4** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **458/458** passed (including **5/5** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Build & live-smoke release `cloudforge-service.exe` (`f98ff55`) over framed JSON-RPC stdio against real `az` CLI (V1.4), or begin AWS/GCP live offerings once gated.
+
 ## CF-SDK-001 V1.2: Azure Live AKS Kubernetes Versions (`listAzureAksVersions`) — 6 December 2026
 
 - **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-2-azure-aks-versions` (based on `origin/main` `38a1460c104`), paired with `CloudForge-Backend` PR #26 merged on `origin/main` at `6afa5782b1b86466455910d9b5af5c4491275fe4` (protocol v1 additive `listAzureAksVersions`, zero new Cargo dependencies).

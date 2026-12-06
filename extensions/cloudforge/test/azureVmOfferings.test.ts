@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { parseAzureAksVersionsPayload, parseAzureVmSizesPayload } from '../src/canvas/serviceAdapters.ts';
+import { parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload } from '../src/canvas/serviceAdapters.ts';
 
 test('requestAzureVmSizes validates location strictly and rejects shell/batch metacharacters', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureVmSizes', location: 'UKSouth' }), {
@@ -74,4 +74,32 @@ test('requestAzureAksVersions and parseAzureAksVersionsPayload validate and norm
 	assert.equal(parsed.versions[0].version, '1.31.2');
 	assert.equal(parsed.versions[0].isDefault, true);
 	assert.equal(parsed.versions[1].isLts, true);
+});
+
+test('requestAzureDiskSkus/requestAzureVmImages and their adapters parse disk SKUs and popular images cleanly', () => {
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureDiskSkus', location: 'uksouth' }), { type: 'requestAzureDiskSkus', location: 'uksouth' });
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureVmImages', location: 'eastus', refresh: true }), { type: 'requestAzureVmImages', location: 'eastus', refresh: true });
+	assert.equal(parseWebviewMessage({ type: 'requestAzureDiskSkus', location: 'bad;cmd' }), undefined);
+
+	const disks = parseAzureDiskSkusPayload({
+		status: 'ok',
+		location: 'uksouth',
+		refreshedAt: '2026-12-06T23:35:00Z',
+		truncated: false,
+		skus: [{ name: 'Premium_LRS', tier: 'Premium', zones: ['1', '2', '3'], restricted: false }, { bad: true }],
+	}, 'uksouth');
+	assert.ok(disks);
+	assert.equal(disks.skus.length, 1);
+	assert.equal(disks.skus[0].name, 'Premium_LRS');
+
+	const images = parseAzureVmImagesPayload({
+		status: 'ok',
+		location: 'uksouth',
+		refreshedAt: '2026-12-06T23:35:00Z',
+		truncated: false,
+		images: [{ alias: 'Ubuntu2204', publisher: 'Canonical', offer: '0001-com-ubuntu-server-jammy', sku: '22_04-lts-gen2', version: 'latest' }],
+	}, 'uksouth');
+	assert.ok(images);
+	assert.equal(images.images.length, 1);
+	assert.equal(images.images[0].alias, 'Ubuntu2204');
 });

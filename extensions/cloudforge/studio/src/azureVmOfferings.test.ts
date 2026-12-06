@@ -8,11 +8,15 @@ import type { HostAzureVmSizesPayload, HostAzureVmSkuInfo } from './webviewBridg
 import {
 	aksVersionPreviewWarning,
 	aksVersionsStatusNotice,
+	applyVmImageToBlocks,
 	availableZonesForSku,
+	diskSkuRestrictionWarning,
+	diskSkusStatusNotice,
 	filterAzureVmSkus,
 	formatSkuSpecs,
 	isAzureVmType,
 	normalizeAzureLocation,
+	vmImagesStatusNotice,
 	vmSizesStatusNotice,
 	vmSkuRestrictionWarning,
 } from './azureVmOfferings.ts';
@@ -72,4 +76,30 @@ test('aksVersionsStatusNotice and aksVersionPreviewWarning report AKS version st
 	assert.match(aksVersionsStatusNotice(aksPayload), /Live AKS versions for uksouth \(2 versions\) · session-only/);
 	assert.match(aksVersionPreviewWarning(aksPayload, '1.32.0') ?? '', /preview release in uksouth/);
 	assert.equal(aksVersionPreviewWarning(aksPayload, '1.31.2'), undefined);
+});
+
+test('disk SKU warnings and applyVmImageToBlocks work cleanly for Azure disks and VM images', () => {
+	const diskPayload = {
+		status: 'ok' as const,
+		location: 'uksouth',
+		refreshedAt: '2026-12-06T23:35:00Z',
+		truncated: false,
+		skus: [
+			{ name: 'Premium_LRS', tier: 'Premium', zones: ['1', '2', '3'], restricted: false },
+			{ name: 'UltraSSD_LRS', tier: 'Ultra', zones: ['1'], restricted: true, restrictionReason: 'NotAvailableForSubscription' },
+		],
+	};
+	assert.match(diskSkusStatusNotice(diskPayload), /Live disk SKUs for uksouth \(2 SKUs\) · session-only/);
+	assert.equal(diskSkuRestrictionWarning(diskPayload, 'Premium_LRS'), undefined);
+	assert.match(diskSkuRestrictionWarning(diskPayload, 'UltraSSD_LRS') ?? '', /restricted in uksouth/);
+
+	const image = { alias: 'Ubuntu2204', publisher: 'Canonical', offer: '0001-com-ubuntu-server-jammy', sku: '22_04-lts-gen2', version: 'latest' };
+	assert.match(vmImagesStatusNotice({ status: 'ok', location: 'uksouth', refreshedAt: '2026-12-06T23:35:00Z', truncated: false, images: [image] }), /Live VM images for uksouth/);
+	const added = applyVmImageToBlocks([], image, 'img-1');
+	assert.equal(added.length, 1);
+	assert.equal(added[0].type, 'source_image_reference');
+	assert.equal(added[0].values.publisher, 'Canonical');
+	const updated = applyVmImageToBlocks(added, { ...image, sku: '24_04-lts-gen2' }, 'img-2');
+	assert.equal(updated.length, 1);
+	assert.equal(updated[0].values.sku, '24_04-lts-gen2');
 });

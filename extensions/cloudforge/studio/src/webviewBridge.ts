@@ -206,6 +206,40 @@ export interface HostAzureAksVersionsPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostAzureDiskSkuInfo {
+	readonly name: string;
+	readonly tier?: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface HostAzureDiskSkusPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzureDiskSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureVmImageInfo {
+	readonly alias?: string;
+	readonly publisher: string;
+	readonly offer: string;
+	readonly sku: string;
+	readonly version: string;
+}
+
+export interface HostAzureVmImagesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly images: readonly HostAzureVmImageInfo[];
+	readonly truncated: boolean;
+}
+
 export interface HostProviderDependency {
 	readonly display: string;
 	readonly status: 'locked' | 'unlocked' | 'lockOutsideConstraints' | 'noMatchingRelease' | 'conflict';
@@ -508,6 +542,8 @@ export type HostInboundMessage =
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
+	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
+	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -567,6 +603,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
