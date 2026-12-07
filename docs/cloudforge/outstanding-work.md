@@ -1,6 +1,8 @@
 # Outstanding CloudForge work — 3 December 2026
 
-Reviewed desktop `origin/main` at `755f42ec16ea381561c3c8d52403d3058a330b47`. This is a reconciled queue, not a count of unchecked boxes: several older plans still describe work now implemented. Rows marked in progress refer to the current Codex batch and are not evidence of integration into main or delivery in the installed app.
+Reviewed desktop `origin/main` at `755f42ec16ea381561c3c8d52403d3058a330b47`. Reconciled again on 7 December 2026 against `83fa129` and the Template Library shelf change in this tree. This is a reconciled queue, not a count of unchecked boxes. Rows marked in progress referred to a Codex batch and are not, by themselves, evidence of delivery in the installed app.
+
+**7 December 2026 status, checked in source:** Q01 Review for additional Terraform is on current `CodePanel.tsx` (explicit Review, then guarded auto-apply). Q08/Q09 core was already in the client; the library shelf and per-row Download are now wired (`availableOnlinePackages`, `downloadOnline`). Q05 and Q06 commits `6c23affa9b1` and `23bc47a119e` are still not ancestors of this tree. Q10, Q15–Q18 remain manual or policy. Do not open a second bug list.
 
 ## Implement and integrate first
 

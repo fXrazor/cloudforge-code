@@ -13,7 +13,7 @@ import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, ty
 import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPlan';
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
-import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
+import { availableOnlinePackages, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
 import { scanWithTrivy } from './trivyRunner.ts';
@@ -91,6 +91,8 @@ export class TemplateLibraryPanel implements Disposable {
 	private previewRun = 0;
 	private creating = false;
 	private adding = false;
+	/** Catalogue downloads already sent, so a second click does not start another one. */
+	private readonly onlineDownloads = new Set<string>();
 	/** The plan the page was just shown. Apply refuses a different re-plan. */
 	private reviewedAdd: { readonly key: string; readonly sourceRevision: string; readonly stamp: string } | undefined;
 	private readonly subscriptions: Disposable[] = [];
@@ -184,7 +186,13 @@ export class TemplateLibraryPanel implements Disposable {
 
 	private postList(): void {
 		const page = this.host.store.current;
-		const online = { online: this.host.store.online ?? null, refreshing: this.host.store.isRefreshing };
+		const available = availableOnlinePackages(this.host.store.onlinePackages);
+		const online = {
+			online: this.host.store.online ?? null,
+			refreshing: this.host.store.isRefreshing,
+			catalogue: available.packages,
+			catalogueTotal: available.total,
+		};
 		void this.post(page ? { type: 'list', page, ...online } : { type: 'list', error: this.host.store.error ?? l10n.t('The CloudForge service did not answer.'), ...online });
 		if (page) {
 			void this.postPreviews(page.templates);
@@ -223,12 +231,15 @@ export class TemplateLibraryPanel implements Disposable {
 					await this.host.store.load();
 				}
 				// The daily check runs in the background; the list updates if it brings anything new.
-				void this.host.store.refreshOnline();
+				// The shelf reads the verified index already on disk, without waiting for that check.
+				void this.host.store.loadOnline();
+				void this.host.store.refreshOnline().then(() => this.host.store.loadOnline(true));
 				return;
 			}
 			case 'refresh': {
 				await this.host.store.load(true);
 				const report = await this.host.store.refreshOnline(true);
+				await this.host.store.loadOnline(true);
 				if (report?.state === 'failed' || report?.failed.length) {
 					await this.post({ type: 'toast', kind: 'warn', message: report.message });
 				} else if (report?.state === 'updated') {
@@ -293,12 +304,39 @@ export class TemplateLibraryPanel implements Disposable {
 			case 'download':
 				await commands.executeCommand('cloudforge.templates.download', message.templateId, message.version);
 				return;
+			case 'downloadOnline':
+				await this.downloadCataloguePackage(message.templateId, message.version);
+				return;
 			case 'newVersion':
 				await commands.executeCommand('cloudforge.templates.newVersion', message.templateId, message.version);
 				return;
 			case 'editDetails':
 				await commands.executeCommand('cloudforge.templates.editDetails', message.templateId, message.version);
 				return;
+		}
+	}
+
+	/** Q09: one official package from the verified catalogue index. The page cannot open it until this finishes. */
+	private async downloadCataloguePackage(templateId: string, version: string): Promise<void> {
+		const key = templateKey(templateId, version);
+		if (this.onlineDownloads.has(key)) {
+			return;
+		}
+		this.onlineDownloads.add(key);
+		try {
+			const result = await this.host.store.downloadOnline(templateId, version);
+			if (!result.ok) {
+				await this.post({ type: 'toast', kind: 'err', message: result.message });
+				return;
+			}
+			if (!result.value.downloaded) {
+				await this.post({ type: 'toast', kind: 'warn', message: result.value.message });
+				return;
+			}
+			const name = this.host.store.find(templateId, version)?.name ?? templateId;
+			await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Downloaded {0}. It is in Downloaded.', name) });
+		} finally {
+			this.onlineDownloads.delete(key);
 		}
 	}
 

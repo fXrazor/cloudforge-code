@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport,
+	availableOnlinePackages, createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport,
 	parseTemplateList, parseTemplateSummary, templateErrorMessage, type ServiceCall
 } from '../src/templates/model.ts';
 
@@ -166,6 +166,10 @@ test('Q08: parseOnlineTemplatePackagePage keeps entries and skips malformed ones
 	assert.equal(page.packages.length, 2, 'the malformed id is skipped');
 	assert.equal(page.packages[1].availability, 'notDownloaded');
 	assert.equal(parseOnlineTemplatePackagePage({ packages: 'nope', total: 0, offset: 0 }), undefined);
+	const shelf = availableOnlinePackages(page);
+	assert.equal(shelf.total, 1);
+	assert.equal(shelf.packages[0].version, '2.0.0');
+	assert.equal(availableOnlinePackages(undefined).total, 0);
 });
 
 test('Q09: parseOnlineTemplateDownload separates success from failure', () => {
@@ -221,4 +225,6 @@ test('library page messages for My Library actions are checked', async () => {
 	assert.deepEqual(parseLibraryMessage({ type: 'newVersion', templateId: 'mine.hub', version: '1.0.0' }), { type: 'newVersion', templateId: 'mine.hub', version: '1.0.0' });
 	assert.equal(parseLibraryMessage({ type: 'editDetails', templateId: '../x', version: '1.0.0' }), undefined);
 	assert.deepEqual(parseLibraryMessage({ type: 'createFromArchitecture' }), { type: 'createFromArchitecture' });
+	assert.deepEqual(parseLibraryMessage({ type: 'downloadOnline', templateId: 'example.team.net', version: '2.0.0' }), { type: 'downloadOnline', templateId: 'example.team.net', version: '2.0.0' });
+	assert.equal(parseLibraryMessage({ type: 'downloadOnline', templateId: '../etc', version: '2.0.0' }), undefined);
 });

@@ -53,6 +53,7 @@
 		facets: { templateType: new Set(), categories: new Set(), difficulty: new Set(), trust: new Set(), source: new Set() },
 		drawer: false, menu: false, previews: {}, details: {}, compat: {}, wizard: undefined, quick: undefined, heroVB: undefined,
 		modal: undefined, pending: undefined, creatingKey: undefined,
+		catalogue: [], catalogueTotal: 0, fetching: undefined,
 	};
 	function remember() {
 		try { vscode.setState({ route: S.route, key: S.key, detailTab: S.detailTab, sort: S.sort, layout: S.layout }); } catch { /* ignore */ }
@@ -447,9 +448,35 @@
 	}
 	function downloadedHint() {
 		const o = S.online;
+		if ((S.catalogueTotal || 0) > 0) { return 'Packages you download from Available to download appear here. Refresh checks the catalogue again.'; }
 		if (!o || o.state === 'notConfigured') { return 'Templates from the CloudForge online catalogue appear here. The online catalogue is not set up in this build yet, so there is nothing to download.'; }
 		if (S.refreshing) { return 'Downloading the online catalogue…'; }
 		return 'Templates from the CloudForge online catalogue appear here. Use Refresh to download them; CloudForge checks the catalogue\u2019s signature and every package before showing it.';
+	}
+	function readCatalogue(value) {
+		if (!Array.isArray(value)) { return []; }
+		return value.filter(item => item && typeof item.templateId === 'string' && typeof item.version === 'string' && typeof item.name === 'string').slice(0, 48);
+	}
+	function catalogueRows() {
+		const q = S.q.trim().toLowerCase();
+		// Provider, level and facet chips describe installed templates. The catalogue index has no provider.
+		if (!q && (S.provider !== 'all' || S.level !== 'all' || facetCount() > 0)) { return []; }
+		const rows = S.catalogue || [];
+		if (!q) { return rows; }
+		return rows.filter(item => (item.name + ' ' + (item.summary || '') + ' ' + item.templateId).toLowerCase().includes(q));
+	}
+	function catalogueShelf() {
+		const rows = catalogueRows();
+		if (!rows.length) { return ''; }
+		const total = S.q.trim() ? rows.length : (S.catalogueTotal || rows.length);
+		const body = rows.map(item => {
+			const id = item.templateId + '@' + item.version;
+			const busy = S.fetching === id;
+			return '<article class="offer"><div><h3>' + esc(item.name) + '</h3><p class="sum">' + esc(item.summary || '') + '</p><p class="note mono">' + esc(item.templateId) + ' · v' + esc(item.version) + '</p></div>' +
+				'<button type="button" class="btn secondary" data-fetch="' + esc(id) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Downloading…' : 'Download') + '</button></article>';
+		}).join('');
+		const more = !S.q.trim() && total > rows.length ? '<p class="hint">Showing ' + rows.length + ' of ' + total + '.</p>' : '';
+		return '<section class="shelf"><div class="shelf-head"><h2>Available to download</h2><span class="n">' + total + '</span></div><div class="offers">' + body + '</div>' + more + '</section>';
 	}
 	function onlineStatusHtml() {
 		const o = S.online;
@@ -502,12 +529,16 @@
 			}).join('') + '</fieldset>';
 		}).join('');
 		let results;
+		const offers = catalogueShelf();
 		if (isFiltering()) {
-			results = shown.length
+			const found = shown.length
 				? '<section class="shelf"><div class="shelf-head"><h2>Results</h2><span class="n">' + shown.length + ' of ' + all.length + '</span></div>' + collection(sorted(shown)) + '</section>'
+				: '';
+			results = found || offers
+				? found + offers
 				: '<div class="empty-state"><strong>No templates match</strong><span>Try fewer filters, or search by resource type such as “nat_gateway”.</span><button type="button" class="btn secondary" data-clear>Clear filters</button></div>';
 		} else if (!all.length) {
-			results = '<div class="empty-state"><strong>No templates yet</strong><span>Import a .cftemplate.zip package, or save an architecture of yours, to add one to My Library.</span><button type="button" class="btn secondary" data-import>Import file…</button>' + (S.project && S.project.activeName ? '<button type="button" class="btn secondary" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '') + '</div>';
+			results = '<div class="empty-state"><strong>No templates yet</strong><span>Import a .cftemplate.zip package, or save an architecture of yours, to add one to My Library.</span><button type="button" class="btn secondary" data-import>Import file…</button>' + (S.project && S.project.activeName ? '<button type="button" class="btn secondary" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '') + '</div>' + offers;
 		} else {
 			const eligible = all.filter(t => t.source === 'builtin' && t.trust === 'official' && t.lifecycle !== 'deprecated');
 			const featured = Object.keys(LEVEL).flatMap(level => eligible.filter(t => t.difficulty === level).slice(0, 2));
@@ -522,6 +553,7 @@
 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
 				(mine.length || saveMine ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span>' + saveMine + '<button type="button" class="btn ghost shelf-action" data-openfolder title="Open the templates folder on this PC">Open folder</button></div>' + (mine.length ? collection(sorted(mine)) : '<p class="hint">Save an architecture as a template to reuse it in other projects. Account ids, credentials, state backends and sensitive defaults are left out, and you see the list before anything is saved.</p>') + '</section>' : '') +
 				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span><button type="button" class="btn ghost shelf-action" data-openfolder title="Open the templates folder on this PC">Open folder</button></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">' + esc(downloadedHint()) + '</p>') + '</section>' +
+				offers +
 				levelShelves;
 		}
 		const activeChip = S.provider;
@@ -1119,6 +1151,9 @@
 				S.loading = false;
 				if (m.page) { S.page = m.page; S.error = undefined; } else { S.error = m.error || 'Unknown error.'; }
 				S.online = m.online || undefined; S.refreshing = !!m.refreshing;
+				S.catalogue = readCatalogue(m.catalogue);
+				S.catalogueTotal = Number.isFinite(m.catalogueTotal) ? m.catalogueTotal : S.catalogue.length;
+				S.fetching = undefined;
 				if (S.route === 'details' && S.key) { needDetails(S.key); needCompat(S.key); }
 				// With an architecture open, each card shows whether the template fits it.
 				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
@@ -1193,7 +1228,9 @@
 				applyFocus(m);
 				break;
 			case 'toast':
+				if (m.kind === 'err' || m.kind === 'warn') { S.fetching = undefined; }
 				toast(m.message, m.kind || 'info');
+				if (S.route === 'library') { render(); }
 				break;
 		}
 	});
@@ -1207,7 +1244,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-keep-modal],[data-discard-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-keep-modal],[data-discard-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download],[data-fetch]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1255,6 +1292,15 @@
 			if (d[attr]) { S.menu = false; const t = byKey(d[attr]); if (t) { post({ type, templateId: t.id, version: t.version }); } render(); return; }
 		}
 		if (d.copy) { S.menu = false; post({ type: 'copy', text: d.copy }); render(); return; }
+		if (d.fetch && !el.disabled) {
+			const at = d.fetch.lastIndexOf('@');
+			if (at > 0) {
+				S.fetching = d.fetch;
+				post({ type: 'downloadOnline', templateId: d.fetch.slice(0, at), version: d.fetch.slice(at + 1) });
+				render();
+			}
+			return;
+		}
 		if (d.openfolder) { post({ type: 'openFolder' }); return; }
 		if (d.remove) { S.menu = false; const t = byKey(d.remove); if (t) { post({ type: 'remove', templateId: t.id, version: t.version }); } render(); return; }
 		if (d.openfile) { const t = byKey(S.key); if (t) { post({ type: 'openFile', templateId: t.id, version: t.version, fileName: d.openfile }); } return; }

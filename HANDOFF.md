@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Template Library lists packages that are not downloaded yet (7 December 2026)
+
+The service could already list the verified online catalogue (`listOnlineTemplatePackages`) and download one package (`downloadOnlineTemplatePackage`). The Template Library never called either of them, so Available packages had no shelf and no Download button. Refresh still only refreshed the whole catalogue. The library now reads that index when it opens and after Refresh, shows up to 48 not-downloaded packages, and downloads the one the user chooses. A package already on this PC stays in Downloaded. A missing catalogue does not blank the library. Search matches the shelf by name. Provider and level chips do not, because the index has no provider. Not clicked through in the installed app.
+
+Checks: `node --experimental-strip-types --test` on `templateLibraryModel.test.ts` (12 pass) and `templateLibraryUi.test.ts` (20 pass). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. `node --check` on `resources/templates/library.js` exited 0. Not clicked through in the app.
+
 ## Start Canvas Persistence Across Restart & All-8-RPC Multi-Cloud Release Smoke — 7 December 2026
 
 - **Desktop (`fXrazor/cloudforge-code:main`, branch `fXrazor/persist-start-canvas-draft`):**
@@ -11,7 +17,7 @@
 - **Staged release service & all-8-RPC live smoke (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):**
   - Commit: `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, Protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`.
   - Live framed JSON-RPC smoke across all 8 `CF-SDK-001` RPCs: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing` — `gcloud` not installed on this host); `stderr` 0 bytes; clean exit `0`.
-- **Next:** Build a fresh paired Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first), or implement online templates browse/download webview UI (`Q08`/`Q09`).
+- **Next:** Build a fresh paired Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first). The online-template shelf (`Q08`/`Q09`) is the section above.
 
 ## A no-op canvas save no longer blocks Organise (7 December 2026)
 

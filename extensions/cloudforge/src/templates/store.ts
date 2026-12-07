@@ -35,6 +35,7 @@ export class TemplateStore {
 	private downloading = false;
 	private onlinePage: OnlineTemplatePackagePage | undefined;
 	private onlinePageError: string | undefined;
+	private onlineLoading: Promise<void> | undefined;
 
 	constructor(
 		private readonly client: TemplateClient,
@@ -153,17 +154,34 @@ export class TemplateStore {
 	 * are the candidates for Q09 download; browse stays separate from the usable `page` list.
 	 */
 	async loadOnline(force = false): Promise<void> {
+		while (this.onlineLoading) {
+			await this.onlineLoading;
+			if (!force) {
+				return;
+			}
+		}
 		if (this.onlinePage && !force) {
 			return;
 		}
-		const result = await this.client.listOnline({ limit: LIST_LIMIT });
-		if (result.ok) {
-			this.onlinePage = result.value;
-			this.onlinePageError = undefined;
-		} else {
-			this.onlinePageError = result.message;
+		const run = (async () => {
+			const result = await this.client.listOnline({ limit: LIST_LIMIT });
+			if (result.ok) {
+				this.onlinePage = result.value;
+				this.onlinePageError = undefined;
+			} else {
+				// Keep the last good index. A missing catalogue must not blank the library.
+				this.onlinePageError = result.message;
+			}
+			this.changeEmitter.fire();
+		})();
+		this.onlineLoading = run;
+		try {
+			await run;
+		} finally {
+			if (this.onlineLoading === run) {
+				this.onlineLoading = undefined;
+			}
 		}
-		this.changeEmitter.fire();
 	}
 
 	/**

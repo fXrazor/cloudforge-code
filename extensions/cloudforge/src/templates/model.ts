@@ -125,6 +125,18 @@ export interface OnlineTemplatePackagePage {
 	readonly offset: number;
 }
 
+/** How many not-downloaded catalogue rows the library shelf shows at once. */
+export const ONLINE_SHELF_LIMIT = 48;
+
+/**
+ * Official packages the verified catalogue index says are not on this PC yet.
+ * Already-downloaded entries stay out: they appear in the usable template list.
+ */
+export function availableOnlinePackages(page: OnlineTemplatePackagePage | undefined): { readonly packages: readonly OnlineTemplatePackage[]; readonly total: number } {
+	const pending = page?.packages.filter(item => item.availability === 'notDownloaded') ?? [];
+	return { packages: pending.slice(0, ONLINE_SHELF_LIMIT), total: pending.length };
+}
+
 /** `downloadOnlineTemplatePackage`: a single-package network download outcome. */
 export type OnlineTemplateDownloadResult =
 	| { readonly downloaded: true; readonly outcome: 'downloaded' | 'unchanged'; readonly templateId: string; readonly version: string }

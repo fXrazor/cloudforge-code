@@ -371,6 +371,7 @@ test('webview messages are validated before the extension acts on them', () => {
 	assert.deepEqual(parseLibraryMessage({ type: 'ready' }), { type: 'ready' });
 	assert.deepEqual(parseLibraryMessage({ type: 'openFolder' }), { type: 'openFolder' });
 	assert.deepEqual(parseLibraryMessage({ type: 'download', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'download', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
+	assert.deepEqual(parseLibraryMessage({ type: 'downloadOnline', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'downloadOnline', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
 	assert.deepEqual(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: '../etc', version: '1.0.0' }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: 'latest' }), undefined);
