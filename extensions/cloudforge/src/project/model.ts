@@ -166,9 +166,9 @@ export interface ArchitectureFolderMarker {
 
 /**
  * Picks the `architectures/` child whose marker name is the architecture's display name.
- * Rename changes the marker and leaves the folder in place, so the display name is not a path.
- * The folder from `readArchitecture` wins when its marker matches. Several matches and no
- * preferred folder return undefined rather than guessing.
+ * Rename moves the folder onto that name. This still finds a folder an older rename left
+ * behind, until the service moves it. The folder from `readArchitecture` wins when its
+ * marker matches. Several matches and no preferred folder return undefined rather than guessing.
  */
 export function matchingArchitectureFolder(
 	displayName: string,
@@ -488,6 +488,23 @@ export function findingSummary(finding: Finding): string {
 }
 
 /**
+ * The service gives a project new architecture ids each time it reconnects. Finds `id` from the
+ * previous load in the new one: by id, or else by its name when exactly one architecture has it.
+ */
+export function carryArchitectureId(
+	previous: readonly { readonly architectureId: string; readonly displayName: string }[],
+	next: readonly { readonly architectureId: string; readonly displayName: string }[],
+	id: string | undefined,
+): string | undefined {
+	if (!id || next.some(item => item.architectureId === id)) {
+		return id;
+	}
+	const name = previous.find(item => item.architectureId === id)?.displayName;
+	const matches = next.filter(item => item.displayName === name);
+	return matches.length === 1 ? matches[0].architectureId : undefined;
+}
+
+/**
  * The architecture "Add to current" writes into. The canvas the user is looking at wins when it
  * belongs to this project. Otherwise the architecture the project last opened is used.
  */
@@ -652,4 +669,28 @@ export function describeArchitectureMarker(
 		description,
 		tooltip: active ? `${displayName} (active architecture)` : displayName,
 	};
+}
+
+/**
+ * One tree-row description: the marker (active, errors, warnings), up to two providers, then last edit.
+ * Further providers are counted so a long list does not push the row off the panel.
+ */
+export function architectureBoardDescription(
+	markerDescription: string | undefined,
+	providers: readonly string[],
+	edited: string | undefined,
+): string | undefined {
+	const parts: string[] = [];
+	if (markerDescription) {
+		parts.push(markerDescription);
+	}
+	if (providers.length > 0) {
+		const shown = providers.slice(0, 2);
+		const extra = providers.length - shown.length;
+		parts.push(extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', '));
+	}
+	if (edited) {
+		parts.push(`edited ${edited}`);
+	}
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

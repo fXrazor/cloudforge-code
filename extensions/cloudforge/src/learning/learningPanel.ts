@@ -24,6 +24,7 @@ import {
 	type TreeDataProvider,
 	type WebviewPanel
 } from 'vscode';
+import { staleUserMessage } from '../canvas/staleRefresh';
 import { registerCloudForgeMcpProvider } from './mcpProvider';
 import { registerCloudForgeChatParticipant } from './chatParticipant';
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
@@ -484,10 +485,12 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			action: 'markAccepted'
 		});
 		if (!accepted.ok) {
-			const msg = accepted.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed while reviewing this proposal. Refresh the architecture before applying.')
-				: l10n.t('Could not accept proposal ({0}).', accepted.error.code);
-			void window.showErrorMessage(msg);
+			if (accepted.error.code === 'STALE_SOURCE') {
+				await host.reloadActiveArchitecture();
+				void window.showWarningMessage(l10n.t(staleUserMessage(true)));
+			} else {
+				void window.showErrorMessage(l10n.t('Could not accept proposal ({0}).', accepted.error.code));
+			}
 			await store.refresh();
 			renderPanel();
 			return;

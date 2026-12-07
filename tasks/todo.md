@@ -1,101 +1,121 @@
-# Task List: Guided Provider & Registry Discovery (M5)
+# Typed Configuration Value Model — Task List
 
-Plan: [plan.md](plan.md)  
-Spec: [SPEC-provider-package-discovery.md](../spec/SPEC-provider-package-discovery.md)
+Source: [Implementation plan](plan.md)
+Specification: [Typed Configuration Value Model — V1](../spec/SPEC-typed-value-model.md)
 
-## Task 1: Build pure multi-registry model, constraint-fit, purpose metadata, and strict message parser (TDD)
+This checklist contains executable tasks only for the current `typed-value-model` module. The other five modules are sequenced in the initiative roadmap in `plan.md`; their tasks will be added only after each module spec and plan is reviewed and approved.
 
-**Description:** Extend `extensions/cloudforge/src/providers/model.ts` with canonical registry host helpers (`registry.terraform.io` and `registry.opentofu.org`), curated browse groups generated for both registries with concise purpose copy and explicit Studio-form boundaries (AzureRM, AzAPI, Microsoft Entra ID `azuread`), version constraint-fit classification (`fits` / `outside` / `none`), artifact taxonomy metadata (`provider`, `schema`, `module`, `template`), and host-aware strict `parseProviderLibraryMessage`. Write failing tests first in `extensions/cloudforge/test/providersView.test.ts`, confirm RED, then implement to GREEN.
+## Phase 1: Contract and migration helpers
 
-**Acceptance criteria:**
-- [x] `browseGroupsForRegistry('registry.terraform.io')` and `browseGroupsForRegistry('registry.opentofu.org')` each return valid lowercase canonical addresses with zero duplicates, non-empty purpose copy, and accurate Entra ID (`azuread`) Studio-form boundary wording.
-- [x] `registryHostOf`, `registryDisplayName`, and `classifyVersionConstraintFit` accurately distinguish hosts and constraint fit (`fits`, `outside`, `none`) including prereleases and invalid constraints.
-- [x] `parseProviderLibraryMessage` strictly validates optional `registry` on `browseOther` and continues rejecting invalid actions, addresses, and versions.
-- [x] `PROVIDER_ARTIFACT_TAXONOMY` separates Provider, Provider Schema, Terraform Module, and CloudForge Template with zero conflation.
+### Task 1: Define typed values and schema-aware legacy conversion
 
-**Verification:**
-- [x] Tests pass: `node --test extensions\cloudforge\test\providersView.test.ts`
-- [x] Typecheck succeeds: `.\node_modules\.bin\tsc.cmd -p extensions\cloudforge\tsconfig.json --noEmit`
-
-**Dependencies:** None
-
-**Files likely touched:**
-- `extensions/cloudforge/src/providers/model.ts`
-- `extensions/cloudforge/test/providersView.test.ts`
-
-**Estimated scope:** Small (2 files)
-
----
-
-## Checkpoint: After Task 1
-- [x] Focused provider tests pass (RED → GREEN verified)
-- [x] Extension TypeScript check passes
-
----
-
-## Task 2: Wire four split sidebar views, neutral brand-free icon, manifest menus, and extension commands
-
-**Description:** Create a neutral monochrome `resources/providers/providers-mark.svg`, update `package.json` and `package.nls.json` to contribute four collapsible views under `cloudforge-providers` (`cloudforge.providers` "In This Architecture", `cloudforge.providers.installed` "Downloaded", `cloudforge.providers.terraformRegistry` "Terraform Registry", `cloudforge.providers.opentofuRegistry` "OpenTofu Registry"), refactor `providersView.ts` so one shared data controller drives four focused `TreeDataProvider` views with host provenance and constraint-fit hints, and wire all four views + host-scoped `browseOther` and browse-node `openRegistry` in `extension.ts`.
+**Description:** Add the canonical discriminated value contract and pure adapters for current resource settings, nested-block string values, variable bindings, resource references, and opaque Terraform extras. Preserve ambiguity rather than infer semantics without schema/source evidence.
 
 **Acceptance criteria:**
-- [x] `cloudforge-providers` Activity Bar container uses neutral `resources/providers/providers-mark.svg` and hosts all four views without breaking `cloudforge.providers.focus`.
-- [x] Expanding a provider in `Terraform Registry` queries `registry.terraform.io/...`; expanding one in `OpenTofu Registry` queries `registry.opentofu.org/...`; `Show in Registry` opens `registry.terraform.io` or `search.opentofu.org` for both project/installed and browse nodes.
-- [x] `In This Architecture` and `Downloaded` show exact registry host provenance and remain unified (not duplicated).
-- [x] `Browse Another Provider…` pre-fills the chosen registry host (`registry.terraform.io/` or `registry.opentofu.org/`).
+- [ ] Literal, variable reference, resource/data reference, raw expression with optional recipe metadata, and opaque source are represented distinctly.
+- [ ] Absence, explicit `null`, empty strings/collections, schema defaults, and computed/unknown values are not conflated.
+- [ ] Legacy values are converted only when the schema/source context makes their type clear; otherwise they remain recoverable and produce an explicit diagnostic.
+- [ ] The type and adapter live within the existing `Architecture` model; no second editable architecture or independent undo state is introduced.
 
 **Verification:**
-- [x] Typecheck succeeds: `.\node_modules\.bin\tsc.cmd -p extensions\cloudforge\tsconfig.json --noEmit`
-- [x] JSON manifests valid: `node -e "JSON.parse(require('fs').readFileSync('extensions/cloudforge/package.json','utf8')); JSON.parse(require('fs').readFileSync('extensions/cloudforge/package.nls.json','utf8'));"`
-- [x] Tests pass: `node --test extensions\cloudforge\test\*.test.ts`
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio exec node --test src/configurationValues.test.ts`
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio check`
 
-**Dependencies:** Task 1
+**Dependencies:** None.
+**Files likely touched:** `extensions/cloudforge/studio/src/model.ts`, new `configurationValues.ts`, new `configurationValues.test.ts`.
 
-**Files likely touched:**
-- `extensions/cloudforge/resources/providers/providers-mark.svg`
-- `extensions/cloudforge/package.json`
-- `extensions/cloudforge/package.nls.json`
-- `extensions/cloudforge/src/providers/providersView.ts`
-- `extensions/cloudforge/src/extension.ts`
+## Phase 2: Integrate resource and nested-block values
 
-**Estimated scope:** Medium (5 files)
+### Task 2: Route resource leaf values and bindings through the typed model
 
----
-
-## Checkpoint: After Task 2
-- [x] Extension typecheck and full test suite pass
-- [x] All four views and context menu rules are valid in `package.json`
-
----
-
-## Task 3: Upgrade Provider Library webview to 4 tabs, guided lifecycle/constraint badges, and artifact taxonomy
-
-**Description:** Update `libraryPanel.ts`, `resources/providers/library.js`, and `resources/providers/library.css` to expose four tabs (`In This Architecture`, `Downloaded`, `Terraform Registry`, `OpenTofu Registry`), use the neutral `providers-mark.svg` header icon, display curated provider purpose and Studio-form boundary notes (including AzureRM/AzAPI/Entra ID), show `Fits constraint` / `Outside constraint` alongside `Used here`, `Latest listed`, `Package cached` / `Schema only`, `Schema ready` / `Schema pending`, host provenance, and stale-list status, and include a compact collapsible Artifact Guide separating Providers, Schemas, Modules, and Templates.
+**Description:** Update existing resource field reads, edits, variable bindings, resource references, and draft projection to use the typed canonical values, retaining compatibility only at explicit source or UI boundaries.
 
 **Acceptance criteria:**
-- [x] Provider Library shows 4 distinct tabs and passes host-scoped `browseOther` messages cleanly.
-- [x] Every provider view shows canonical registry host provenance, purpose/boundary note where known, and separate lifecycle/constraint badges without equating `Latest listed` with recommended or compatible.
-- [x] A collapsible Artifact Guide distinguishes Provider, Provider Schema, Terraform Module, and CloudForge Template without adding persistent clutter.
-- [x] Focus is preserved on tab switch and search typing; zero browse/select interactions trigger downloads or side effects.
+- [ ] Existing supported literal, variable, and resource-reference flows preserve their generated HCL and user-visible values.
+- [ ] Sensitive fields remain redacted and computed/unknown values remain non-editable unless the provider schema permits editing.
+- [ ] Updating or clearing one leaf value updates only its semantic field and is one undoable architecture operation.
 
 **Verification:**
-- [x] Webview JS syntax clean: `node --check extensions\cloudforge\resources\providers\library.js`
-- [x] Typecheck succeeds: `.\node_modules\.bin\tsc.cmd -p extensions\cloudforge\tsconfig.json --noEmit`
-- [x] Full extension suite passes: `node --test extensions\cloudforge\test\*.test.ts`
-- [x] Diff hygiene passes: `git diff --check`
+- [ ] Run focused configuration-value, model, and resource-reference tests.
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio check`
 
-**Dependencies:** Task 2
+**Dependencies:** Task 1.
+**Files likely touched:** `model.ts`, `fieldBindings.ts`, `SchemaField.tsx`, `resourceDraft.ts`, and their focused tests; split the task if it exceeds five files.
 
-**Files likely touched:**
-- `extensions/cloudforge/src/providers/libraryPanel.ts`
-- `extensions/cloudforge/resources/providers/library.js`
-- `extensions/cloudforge/resources/providers/library.css`
-- `extensions/cloudforge/test/providersView.test.ts`
+### Task 3: Route nested block values through the typed model
 
-**Estimated scope:** Medium (4 files)
+**Description:** Adapt recursive resource blocks and collection members to typed values while retaining schema-defined cardinality, list ordering, block identity, and existing add/remove behavior.
 
----
+**Acceptance criteria:**
+- [ ] Nested literals and bindings round-trip through the current schema form and draft renderer without changing supported HCL.
+- [ ] Existing block IDs survive edits, hydration, and undo/redo; block order is preserved.
+- [ ] Invalid cardinality or incompatible value kinds are surfaced rather than silently coerced.
 
-## Checkpoint: Complete
-- [x] All acceptance criteria in `spec/SPEC-provider-package-discovery.md` met
-- [x] Full extension test suite, `tsc --noEmit`, `node --check`, JSON validation, and `git diff --check` pass freshly
-- [x] `HANDOFF.md` updated with worktree, branch, revision, files changed, verified checks, and remaining live-Workbench checks
+**Verification:**
+- [ ] Run focused attribute-block, configuration-value, and resource-draft tests.
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio check`
+
+**Dependencies:** Task 1; Task 2 for leaf editing integration.
+**Files likely touched:** `model.ts`, `ResourceFields.tsx`, `terraformProjection.ts`, `resourceDraft.ts`, and focused block tests; split the task if it exceeds five files.
+
+## Phase 3: Preserve source and bundle compatibility
+
+### Task 4: Preserve typed values through existing source hydration and revision checks
+
+**Description:** Adapt the existing source-value hydration and prior-architecture reconciliation to the typed model. Preserve expressions and unsupported constructs through current guarded source APIs, and verify that stale revisions or ambiguous mappings are surfaced. Do not add a new parser, merge, or general round-trip mechanism here; that work belongs to the dependent `source-roundtrip` module.
+
+**Acceptance criteria:**
+- [ ] Existing Terraform literals, references, expressions, and mixed collections map to typed values when semantics are known.
+- [ ] Dynamic blocks and other unsupported constructs remain recoverable as opaque source and are not rewritten from guessed values.
+- [ ] A source-revision mismatch never overwrites newer source; the user receives a reconciliation-required outcome.
+- [ ] Existing Backend `ResourceDraft`/source contracts remain sufficient for this migration, or work stops for a separately approved protocol delta.
+
+**Verification:**
+- [ ] Run focused service-adapter, source-value, and opaque-Terraform regression tests.
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio check`
+
+**Dependencies:** Tasks 1–3.
+**Files likely touched:** `resourceValues.ts`, `serviceAdapter.ts`, `additionalTerraform.ts`, and focused adapter/source tests.
+
+### Task 5: Version bundle serialization and migrate version 1 bundles
+
+**Description:** Serialize the typed model in bundle format version 2 and add a version 1 migration that preserves the existing architecture, bindings, expressions, IDs, drawings, and redaction behavior.
+
+**Acceptance criteria:**
+- [ ] New bundles declare format version 2 and round-trip typed values.
+- [ ] Existing version 1 bundles import through an explicit, tested migration.
+- [ ] Unsupported future format versions fail clearly; malformed values are warned about or rejected, never silently normalized.
+- [ ] Secret values are not copied into ordinary bundle metadata or logs.
+
+**Verification:**
+- [ ] Run focused `projectBundle` and configuration-value tests using existing fixtures.
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio check`
+
+**Dependencies:** Tasks 1–4.
+**Files likely touched:** `projectBundle.ts`, `projectBundle.test.ts`, `variables.ts`, and bundle fixtures.
+
+## Phase 4: Integration verification
+
+### Task 6: Verify draft rendering, undo/redo, and service-contract compatibility
+
+**Description:** Run the cross-path regression set for value creation, form editing, undo/redo, HCL projection, bundle round-trip, and source-revision changes; document any contract gap without silently expanding into Backend protocol work.
+
+**Acceptance criteria:**
+- [ ] One nested field edit remains one undo step and restores the exact prior value on undo.
+- [ ] Redo, source hydration, HCL preview, and bundle import/export agree on each supported value kind.
+- [ ] No new service-protocol behavior, expression evaluator, UI recipe catalog, or data-source/provider-settings form is introduced.
+- [ ] Remaining unsupported semantics are reported as explicit gaps for the next module spec.
+
+**Verification:**
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio test`
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio check`
+- [ ] `corepack pnpm --dir extensions/cloudforge/studio build`
+
+**Dependencies:** Tasks 1–5.
+**Files likely touched:** Existing model, adapter, projection, and bundle tests; update the handoff with exact revisions and checks.
+
+## Checkpoint: Module complete
+
+- [ ] All six tasks meet their acceptance criteria.
+- [ ] Existing source and bundle fixtures pass without loss of modeled or opaque content.
+- [ ] User approval is obtained before planning `source-roundtrip` or any later module.

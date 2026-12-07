@@ -59,6 +59,10 @@ function templateArgs(first: unknown, second: unknown): { templateId: string; ve
 		const template = (first as Extract<TemplatesNode, { kind: 'template' }>).template;
 		return { templateId: template.id, version: template.version };
 	}
+	if (typeof first === 'object' && first !== null && (first as TemplatesNode).kind === 'available') {
+		const pack = (first as Extract<TemplatesNode, { kind: 'available' }>).pack;
+		return { templateId: pack.templateId, version: pack.version };
+	}
 	if (isTemplateId(first)) {
 		return { templateId: first, ...(isTemplateVersion(second) ? { version: second } : {}) };
 	}
@@ -177,13 +181,14 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true }));
 
 	context.subscriptions.push(
-		commands.registerCommand('cloudforge.openTemplateLibrary', () => panel.show()),
+		commands.registerCommand('cloudforge.openTemplateLibrary', (target?: unknown) => panel.show(undefined, target === 'architecture' ? 'architecture' : 'new')),
 		commands.registerCommand('cloudforge.templates.openFolder', () => env.openExternal(context.globalStorageUri)),
 		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
 			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),
 		commands.registerCommand('cloudforge.templates.refresh', async () => {
 			await store.load(true);
 			reportRefresh(await store.refreshOnline(true), autoRefresh());
+			await store.loadOnline(true);
 		}),
 		commands.registerCommand('cloudforge.templates.importFile', () => importTemplate(client, store, panel)),
 		commands.registerCommand('cloudforge.templates.openTemplate', (first: unknown, second: unknown) => {
@@ -228,6 +233,23 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 				await downloadTemplatePackage(myLibrary, template);
 			}
 		}),
+		commands.registerCommand('cloudforge.templates.fetchOnline', async (first: unknown, second: unknown) => {
+			const args = templateArgs(first, second);
+			if (!args?.version) {
+				return;
+			}
+			const result = await store.downloadOnline(args.templateId, args.version);
+			if (!result.ok) {
+				void window.showErrorMessage(result.message);
+				return;
+			}
+			if (!result.value.downloaded) {
+				void window.showWarningMessage(result.value.message);
+				return;
+			}
+			const name = store.find(args.templateId, args.version)?.name ?? args.templateId;
+			void window.showInformationMessage(l10n.t('Downloaded {0}. It is in Downloaded.', name));
+		}),
 		commands.registerCommand('cloudforge.templates.remove', async (first: unknown, second: unknown) => {
 			const args = templateArgs(first, second);
 			const template = args && store.find(args.templateId, args.version);
@@ -259,6 +281,9 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 				return;
 			}
 			await store.load(true);
+			if (downloaded) {
+				await store.loadOnline(true);
+			}
 			void window.showInformationMessage(downloaded
 				? l10n.t('Removed {0} {1} from Downloaded.', template.name, template.version)
 				: l10n.t('Removed {0} {1} from My Library.', template.name, template.version));

@@ -1,5 +1,512 @@
 # CloudForge Code OSS handoff
 
+## Forge History follows the open architecture (7 December 2026)
+
+One architecture, one Timeline. Click a step to undo that step. Other steps stay. Ctrl+Z undoes unsaved canvas edits (the webview shell no longer swallows it). After a saved-step restore, Ctrl+Z starts from the restored files. If files change while you are working, the canvas updates itself, keeps those edits, and asks you to try the action again. Unsaved text in a Terraform editor shows on the canvas and is not treated as the saved file. A save, check, plan, or file move that was in flight when the files changed still gets an answer, and the canvas reloads instead of spinning. The same sentence is used for save, checks, plan, init, and deploy. Renaming the architecture keeps its Timeline steps. Not clicked through in the installed app.
+
+Check: `node --experimental-strip-types --test extensions/cloudforge/test/forgeHistory.test.ts`.
+
+## The canvas draws each node's icon on the first paint (7 December 2026)
+
+The diagram no longer waits for the catalogues or for icon files to decode. A generated map (`extensions/cloudforge/studio/src/catalogueIconSeed.ts`) is registered when the catalogue module loads, so a node already has its icon path. The full Azure, AWS, and Google catalogues still load only for the palette. After those snapshots change, regenerate with `node scripts/build-catalogue-icon-seed.ts` from `extensions/cloudforge/studio`. The catalogue test fails if the map is stale. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (6 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Staged Windows x64 Installer in `Z:\CFStage` (`1c230e4` + `e8e4fcf`) — 7 December 2026
+
+- **Installer (overwrote latest per user confirmation):** `Z:\CFStage\CloudForgeSetup-x64.exe`
+  - **Size:** `337,850,226` bytes (~322.2 MiB)
+  - **Installer SHA-256:** `12041c69ff6308f45a6b8b0dc77a31b67bddefaddd121faec299d9eec47f2bab` (unsigned local build)
+  - **Packaging worktree & payload:** `Z:\CFStage\code-1c230e4` → `Z:\CFStage\VSCode-win32-x64` (logs: `Z:\CFStage\code-1c230e4-install.log`, `Z:\CFStage\code-1c230e4-package.log`)
+- **Paired revisions:**
+  - **Desktop (`fXrazor/cloudforge-code:main`):** `1c230e4b22d95255091e0fe68159251e2a662117` (includes CF-SDK-001 V1 Azure + V2 AWS + V3 GCP, start-canvas persistence, online templates browse/download, icon preloading, Organise/History/Project board updates)
+  - **Bundled `cloudforge-service.exe` (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):** Backend `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`
+- **Fresh verification on packaged payload (`Z:\CFStage\VSCode-win32-x64\resources\app`):**
+  - `node build/cloudforge/serviceArtifact.ts --verify` (all flags pinned): passed (exit 0).
+  - Framed JSON-RPC live smoke across all 8 `CF-SDK-001` RPCs against packaged `cloudforge-service.exe`: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing`); `stderr` 0 bytes; clean exit `0`.
+  - Post-copy SHA-256 of `Z:\CFStage\CloudForgeSetup-x64.exe` verified byte-identical.
+- **Next:** Manual installed Workbench click-through of `Z:\CFStage\CloudForgeSetup-x64.exe`, then Stage 13 app-scoped deployment coordinator if approved.
+
+## The diagram waits only for the icons it shows (7 December 2026)
+
+The first pass held the diagram until every Azure, AWS, and Google icon file had decoded. A view with a few resources waited on the whole palette. The catalogues still load during the connecting status, and the palette keeps loading after that. The diagram is drawn once the icons on that architecture are ready. A missing file is skipped. After eight seconds the diagram is shown anyway. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (7 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Provider icons load before the diagram is shown (7 December 2026)
+
+The canvas is a webview. A resource from Terraform only knows its type, so the diagram used to appear first and then swap in each icon after that cloud’s catalogue file arrived. Opening the canvas now reads the Azure, AWS, and Google catalogues and the icon files they name while the bottom status still says it is connecting. The diagram is drawn once those icons are ready. The status says “Loading provider icons…” if the architecture arrives first. A file that does not load is skipped. After eight seconds the diagram is shown anyway. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (6 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Organise checks the files itself, and the library closes onto the canvas (7 December 2026)
+
+Opening Organise while the canvas still looked dirty stopped at “Save first”, even when a template add had already written those files. Organise now runs the same save check. When the check would write nothing, the baseline catches up and the move buttons enable. A real unsaved edit still has to be saved. After a template is added to the open architecture, or a new architecture is created from one, the Template Library closes. The canvas is what is left on screen, and the same notice is shown in the editor. A second catalogue Refresh now waits for the library list to reload, not only for the download. Not clicked through. Not in the installed app.
+
+## An empty save still unlocks Organise after the canvas object is replaced (7 December 2026)
+
+Adding a template writes the Terraform, then a layout pass or a catalogue-icon refresh replaces the canvas object while Save is asking whether those files would change. The preview comes back with nothing to write. Save stays disabled, and Organise still says to save first, because the baseline was only caught up when the canvas object was the exact one that was checked. The baseline is now caught up when the canvas on screen still generates the same Terraform as that check. An edit made while the preview is in flight keeps the old baseline. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `serviceAdapter.test.ts` passed (36 pass, 0 fail).
+
+## One catalogue download, and removal returns the package to Available (7 December 2026)
+
+The library page ignored a second click on the same package. The Templates view did not, and the two screens did not share a download, so both could fetch the same package. The store now keeps one in-flight download per template and version. A click after that download finishes, including after a failure, starts again. Removing a downloaded package reloaded the library list and left the Available index as it was, so the package did not come back until the view was opened again. Removal now reads that index again. A forced library reload also waits for a read already in flight, then reads again, so it does not keep the list from before the download or the removal. Not clicked through. Not in the installed app.
+
+## Catalogue calls reach the service (7 December 2026)
+
+The library and the Templates view already called `refreshTemplateCatalogue`, `listOnlineTemplatePackages`, `downloadOnlineTemplatePackage`, and `removeOnlineTemplatePackage`. The desktop command and the Electron-main broker dropped those names, so Refresh, the Available shelf, a one-package download, and online removal stopped before the service. The command now forwards them. The broker accepts only an empty refresh, a page of `offset` and `limit` (limit 1–200), or a template id plus version. A client URL or path is refused. Refresh waits 15 minutes: the service fetches the index, then up to 200 packages one at a time, and skips a package it has already verified. One download waits 90 seconds. List and remove stay on the 30 second default. The same command was also dropping live Azure, AWS, and GCP offering calls and the unsaved-buffer projection (`projectEphemeralSnapshot`). Those now pass the existing workspace check. Not clicked through. Not in the installed app.
+
+## Templates view reads the catalogue index once (7 December 2026)
+
+Opening the Templates view asked for the catalogue index on every tree refresh, then asked again with force after the catalogue check. Each read announces a change, so the view refreshed itself in a loop. A failed library read did the same, because a missing page was treated as "not loaded yet". The view now loads the library and the index once. It reads the index again only when a catalogue refresh wrote packages. While that read is in flight the Available section says it is checking, not that nothing is waiting. The library page uses the same refresh rule. Not clicked through in the installed app.
+
+Check: `node --experimental-strip-types --test` on `templateLibraryModel.test.ts` passed (12 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0.
+
+## Main is restored onto the product history (7 December 2026)
+
+GitHub `main` had been moved onto a side history (`7e51517`) and no longer contained the 55 commits after `645188a`, including the catalogue shelf, the no-op save fix, live Azure/AWS/GCP offerings, and the start-canvas draft. This merge puts that history back and keeps the six commits from the side history: graph traversal indexing, the performance baseline, and the editable-forms expansion. The graph-performance handoff text lives with [the baseline](docs/cloudforge/graph-performance-baseline.md). Not an installer build.
+
+## Templates sidebar can download a catalogue package (7 December 2026)
+
+The library page lists packages that are not on this PC. The Templates view did not. It now has an **Available to download** section, filled from the same verified index, capped at 48 rows. Choosing a row, or the inline Download action, calls `downloadOnlineTemplatePackage`. After that the package moves to Downloaded. Refresh reloads the index. Not clicked through in the installed app.
+
+Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0.
+
+## Template Library lists packages that are not downloaded yet (7 December 2026)
+
+The service could already list the verified online catalogue (`listOnlineTemplatePackages`) and download one package (`downloadOnlineTemplatePackage`). The Template Library never called either of them, so Available packages had no shelf and no Download button. Refresh still only refreshed the whole catalogue. The library now reads that index when it opens and after Refresh, shows up to 48 not-downloaded packages, and downloads the one the user chooses. A package already on this PC stays in Downloaded. A missing catalogue does not blank the library. Search matches the shelf by name. Provider and level chips do not, because the index has no provider. Not clicked through in the installed app.
+
+Checks: `node --experimental-strip-types --test` on `templateLibraryModel.test.ts` (12 pass) and `templateLibraryUi.test.ts` (20 pass). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. `node --check` on `resources/templates/library.js` exited 0. Not clicked through in the app.
+
+## Start Canvas Persistence Across Restart & All-8-RPC Multi-Cloud Release Smoke — 7 December 2026
+
+- **Desktop (`fXrazor/cloudforge-code:main`, branch `fXrazor/persist-start-canvas-draft`):**
+  - Added `extensions/cloudforge/studio/src/startCanvasDraft.ts` + `startCanvasDraft.test.ts` and wired `App.tsx` so an unsaved drawing started from the start screen (no architecture open) is debounced to `localStorage` (`cloudforge.startCanvasDraft.v1`, max 2 MiB, schema-validated), automatically restored on reopening/restarting the app with a status notice, and cleared once saved into a project (`incoming.clear`) or emptied.
+  - Studio `check`, `build:webview`, and **471/471 tests passed** (0 failed).
+- **Backend (`fXrazor/cloudforge-backend:main`, `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`):**
+  - Fixed Clippy warnings (`recovery.rs`, `workspace.rs`, `workspace/project.rs`) and kept read-only `open_workspace` from mutating architecture folders on disk (`align_folders: false` on `open_workspace`, `true` on `open_project`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: clean; `cargo test --locked -- --test-threads=1`: **338/338 passed** (1 ignored).
+- **Staged release service & all-8-RPC live smoke (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):**
+  - Commit: `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, Protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`.
+  - Live framed JSON-RPC smoke across all 8 `CF-SDK-001` RPCs: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing` — `gcloud` not installed on this host); `stderr` 0 bytes; clean exit `0`.
+- **Next:** Build a fresh paired Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first). The online-template shelf (`Q08`/`Q09`) is the section above.
+
+## A no-op canvas save no longer blocks Organise (7 December 2026)
+
+Adding a template writes its `.tf` file, then the canvas can still look dirty: Save lists those files and the guarded merge reports every one unchanged (disk revision and preview revision match, “0 of N files will change”). Organise treated that as unsaved work and refused to run. When a save-all preview changes nothing and the canvas is still the one that was checked, Studio adopts that canvas as the saved baseline and says nothing will be written. Organise can then split files. A real edit that arrives while the preview is in flight is not adopted. Terraform still loads every `.tf` file in the architecture folder as one configuration; moving a block between files in that folder does not change what it applies when the address stays the same. Not in the installed app. The installer was not rebuilt.
+
+Checks: `node --experimental-strip-types --test src/serviceAdapter.test.ts` passed (35 pass, 0 fail). Studio `tsc -p extensions/cloudforge/studio/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
+## Adding a template reselects the open architecture (7 December 2026)
+
+The Template Library can show the open project while the service has a different architecture selected, or still has the ids from before a reconnect. Adding the template then failed with "This canvas lost its link to the open project". The add now uses the same one-time recovery a canvas save uses: select the architecture again and retry the write. Not in the installed app. The installer was not rebuilt.
+
+Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` after this edit.
+
+## CF-SDK-001 V3: GCP Live Offerings (`listGcpMachineTypes` & `listGcpGkeVersions`) — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v3-gcp-live-offerings` (based on `origin/main` `3a9f5f33d63`), paired with `CloudForge-Backend` PR #33 merged on `origin/main` at `4bfa672ce421687ea3678426b14c39e4c6875587` (protocol v1 additive `listGcpMachineTypes` & `listGcpGkeVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listGcpMachineTypes'` and `'listGcpGkeVersions'` with fail-closed validation (`workspaceId`, `location` `4..=40` lowercase alphanumeric + hyphen without `--`, optional `projectId` `6..=30` lowercase letter-start alphanumeric + hyphen without `--`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestGcpMachineTypes` / `gcpMachineTypes` and `requestGcpGkeVersions` / `gcpGkeVersions` messages, strict parsers (capped at 1,000 machine types / 100 GKE versions), and session-only in-memory caches (`cachedGcpMachineTypes`, `cachedGcpGkeVersions`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/gcpOfferings.ts`, `gcpOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `package.json`):**
+    - Added explicit user-initiated **Load live machine types / Refresh** searchable picker on `google_compute_instance.machine_type` and `google_compute_instance_template.machine_type` showing vCPU / RAM / Shared specs, honest *"session-only · does not guarantee deployment capacity"* notice, and manual entry fallback.
+    - Added explicit user-initiated **Load live GKE versions / Refresh** picker on `google_container_cluster.min_master_version` showing `Default` and release channel (`RAPID` / `REGULAR` / `STABLE`) tags, non-blocking `RAPID` channel warning, and manual entry fallback.
+- **Checks run here (fresh across BOTH repos):**
+  - Backend (`4bfa672`): `rustfmt --check` on changed files clean, `cargo test --locked credentials::tests::` **22/22**, `stage11_state_connections` **8/8**, protocol fixtures consistent.
+  - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (6/6 in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **468/468** passed (3/3 in `src/gcpOfferings.test.ts`).
+- **Next:** All 3 major clouds (Azure V1 + AWS V2 + GCP V3) now have live SDK offerings wired end-to-end. Ready to stage a fresh paired release service + Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first).
+
+## Plan initializes an incomplete lock, and Deploy names both engines (7 December 2026)
+
+The Deploy panel named only OpenTofu. OpenTofu remains the engine when the configuration requires `registry.opentofu.org`. The help text now names every installed engine and says which one this plan uses. The preview button still names the engine that will run.
+
+A plan that fails because a required provider has no selected version now runs offline init once from the local mirror and plans again. Init may write `.terraform.lock.hcl` only when the file is absent or a required provider has no selected version. A complete lock is not rewritten. A hash mismatch does not take this path. Protocol stays 1. The running app needs the matching service. The installer was not rebuilt.
+
+Checks: `node --experimental-strip-types --test` on `serviceAdapters.test.ts` and `deployCopy.test.ts` passed (18 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. Studio `tsc -p extensions/cloudforge/studio/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
+## CF-SDK-001 V2: AWS Live Offerings (`listAwsInstanceTypes` & `listAwsEksVersions`) — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v2-aws-live-offerings` (based on `origin/main` `b6d06fa646e`), paired with `CloudForge-Backend` PR #32 merged on `origin/main` at `e71eee3447971859a569efae9a0877ba9c9372b4` (protocol v1 additive `listAwsInstanceTypes` & `listAwsEksVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAwsInstanceTypes'` and `'listAwsEksVersions'` with fail-closed validation (`workspaceId`, `region` `4..=32` lowercase alphanumeric + hyphen without `--`, optional non-flag `profile` `1..=64` `[A-Za-z0-9_.-]`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAwsInstanceTypes` / `awsInstanceTypes` and `requestAwsEksVersions` / `awsEksVersions` messages, strict parsers (capped at 1,000 instance types / 100 EKS versions), and session-only in-memory caches (`cachedAwsInstanceTypes`, `cachedAwsEksVersions`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/awsOfferings.ts`, `awsOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `package.json`):**
+    - Added explicit user-initiated **Load live instance types / Refresh** searchable picker on `aws_instance.instance_type` and `aws_launch_template.instance_type` showing AZ count, honest *"session-only · does not guarantee deployment capacity"* notice, and manual entry fallback.
+    - Added explicit user-initiated **Load live EKS versions / Refresh** picker on `aws_eks_cluster.version` showing `Default` / `Extended` tags, non-blocking Extended Support / Unsupported warnings, and manual entry fallback.
+- **Checks run here (fresh across BOTH repos):**
+  - Backend (`e71eee3`): `rustfmt --check` on changed files clean, `cargo test --locked credentials::tests::` **20/20**, `stage11_state_connections` **7/7**, protocol fixtures consistent.
+  - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (including 5/5 in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **465/465** passed (including 3/3 in `src/awsOfferings.test.ts`).
+- **Next:** **CF-SDK-001 V3 (GCP Live Offerings: `listGcpMachineTypes` & `listGcpGkeVersions`)**, or build a fresh release service + installer in `Z:\CFStage` (asking user for destination/overwrite first).
+
+## Project board shows health, provider and last edit (7 December 2026)
+
+The gallery cards and the Projects tree already knew pieces of an architecture (errors on the tree, providers and last edit on the cards) and neither surface showed all of them. Both now use the same summary the service already returns, plus the diagnostics the open canvas already tracks.
+
+- The tree row description is active / errors / warnings, then up to two providers, then `edited …`. The tooltip lists every provider.
+- Gallery cards show the same error and warning counts on the existing status line, including while details are still loading. Search matches "error" and "warning".
+- Card titles wrap onto two lines instead of one clipped line. Meta text wraps. The grid shrinks to the panel. The delete control stays visible when the device has no hover.
+- Summaries load with the project, so the tree has them even when the gallery is closed. A failed summary still shows the cards as unavailable.
+
+Checks: `node --experimental-strip-types --test` on `architectureStatus.test.ts` and `projectGallery.test.ts` passed (10 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
+## Open PR Sweep, Windows x64 Installer Build & `Z:\CFStage` Staging Rule — 7 December 2026
+
+- **Paired revisions (0 open PRs across both repos):**
+  - Desktop (`fXrazor/cloudforge-code:main`): `1adef2ad68205711a4908757428949f53493e585`
+    - PR #61 (`938fa3199bb`): New Project `+`, reconnect-safe rename/save, and template target routing (`291/291` extension + `462/462` Studio tests).
+    - PR #43 (`ac91c124af9`, PR closed): Unsaved-changes restore guard + Studio History tab (`HistoryPanel.tsx`; commit `7d6aaf1e` was already on `main`).
+    - PR #21 (`1adef2ad682`, PR closed): Superseded on `main` except for the resizable Technical Graph details card (`TechnicalGraph.tsx`, `technical-graph.css`), which was landed and verified (`462/462` Studio tests).
+  - Backend (`fXrazor/cloudforge-backend:main`): `76fbf9be77275a42369bedb7e06a33670f9bace5`
+    - PR #31 (`76fbf9be`): Fixed missing `select_architecture` in `reopening_the_same_project_keeps_workspace_and_architecture_ids`, verified `328/328` Windows Rust tests (1 ignored), and merged.
+- **Packaged Windows x64 installer & live-smoked payload:**
+  - Installer: `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` (`337,793,551` bytes, SHA-256 `54a3154b8eb07c26134e4e1dbbdb31adeb19f810636130f19ea4c6c4d1cce803`, unsigned local build).
+  - Bundled `cloudforge-service.exe`: commit `76fbf9be77275a42369bedb7e06a33670f9bace5`, protocol `1`, `x64`, `10,407,936` bytes, SHA-256 `af5d6f6116b075ceba795db88eef83158b2d3d7694c574a5dfc2f1db703c0d44`.
+  - Verification on packaged payload (`VSCode-win32-x64\resources\app`): `serviceArtifact.ts --verify` passed (all flags pinned); framed JSON-RPC live smoke against the packaged service passed in 12 s (pre-init/pre-workspace/wrong-workspace/metacharacter fail-closed checks OK; live Azure ARM returned `listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`; `stderr` 0 bytes; exit code 0).
+- **Important staging rule (`AGENTS.md` updated in both repos):** This one-off installer was left at `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` per user direction. **All future builds, upgrades, service release builds, and installers MUST be staged in `Z:\CFStage`**, and agents must **always ask the user** before copying/publishing an installer whether to place it at a specific path/name or overwrite `Z:\CFStage\CloudForgeSetup-x64.exe`.
+- **Next:** Manual Workbench click-through of the installed app, or start `CF-SDK-001` V2 (AWS Live Offerings).
+
+## Architecture rename prompt matches the Explorer folder (7 December 2026)
+
+The rename dialog used to say the folder and Terraform files are not moved. The service now moves a local `architectures/<name>/` folder with the display name (backend `6d772fa`, protocol 1). The dialog and the folder-matching comment say that. Files inside the folder stay put. A linked repository folder is not moved. The project folder itself is not renamed. Comment and prompt only; not clicked through in the app. The installed CloudForge still runs the earlier debug service until the next release build.
+
+## New Project "+" in the Project views (7 December 2026)
+
+Dale's ask: a + to create a new project wherever there is a project tab.
+
+- `cloudforge.createProject` now has the `$(add)` icon and sits first in the title bar of both Project views (Explorer and the CloudForge panel), with or without a project open.
+- The no-project welcome now leads with New Project and Open Project buttons (`cloudforge.openWorkspace`, folder picker), then the clone links.
+
+Only `package.json` and `package.nls.json` changed; JSON checked. Not clicked through in the app.
+
+Also: renaming an architecture from the Studio title box failed with "Open a CloudForge project architecture before renaming it." the first time in a new project. The project had reloaded under new service ids while the canvas still held the old ones. `onRenameArchitecture` (extension.ts) now reuses `recoverWritableTarget` to follow the canvas's architecture by name before renaming (and reloads the project first if none is loaded). Host `tsc --noEmit` clean; not clicked through.
+
+Also: templates go into the open architecture. After a reconnect the controller forgot the active architecture (its old id was not in the reloaded project), so "Add to …" was disabled and "Use template" made a new architecture. `setProject` now carries the active id across by name (`carryArchitectureId` in model.ts, tested). In the library page, "Use template" on cards and Quick look becomes "Add to <architecture>" when one is open; the details page leads with "Add to <architecture>" and keeps "New architecture" as the secondary choice. Tests: projectModel + templateLibraryUi 35 pass; host tsc clean; not clicked through.
+
+The library's main buttons now depend on where it was opened. From an architecture's canvas (Studio Templates link, runHostAction `openTemplateLibrary` passes `'architecture'`): "Add to <architecture>" leads, "New architecture" is secondary. From the activity sidebar, Add Architecture or anywhere else: "Use template"/"Create architecture" leads and makes a new architecture in its own canvas tab, with "Add to …" as the secondary choice on the details page. Hover help on all of them.
+
+Save after a fresh template could still fail with SCOPE_DENIED: the service had reconnected (new ids) but the project view had not reloaded yet, so `recoverWritableTarget` matched the stale id. It now reloads the project first when it still holds the stale workspace, then follows the architecture by name and retries. Host tsc clean; not clicked through.
+
+Organise files said "Save first" after a save because it used the canvas-changed flag, which also counts moved or resized shapes. It now checks only for Terraform the files don't have yet (`changedFilePayloads`, the same check as the tab's dirty dot). Studio tsc clean.
+
+Backend root cause (fixed in `cloudforge-backend` PR #31 `76fbf9be`): `openProject` now keeps the workspace id and each architecture's id by folder identity when reopening the same project root.
+
+## CF-SDK-001 V1.4: Live Release Service Binary Staging & Framed JSON-RPC Smoke — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-4-release-smoke` (docs-only, based on `origin/main` `788e875e3ed7f1782703d3bf57f3b5856545e1e5`), paired with `CloudForge-Backend` `origin/main` `14900fd52ca462c436a79d999d2563f98f59f88e` (PR #28 dispatch gate fix + PR #29 server-side regional SKU filtering via `az rest`, protocol `cloudforge-service-v1` version `1`).
+- **Staged & verified release binary:**
+  - Service commit: `14900fd52ca462c436a79d999d2563f98f59f88e`
+  - Protocol version: `1`, Architecture: `x64`, Size: `10323968` bytes
+  - SHA-256: `875b3efbb26f14d139ece005b6c28809d7332d8c5704bc1be411177e5567c049`
+  - `node build/cloudforge/serviceArtifact.ts` staging + `--verify` (all flags pinned to Desktop `788e875e3ed7f1782703d3bf57f3b5856545e1e5`): passed (exit 0).
+- **Live framed JSON-RPC stdio smoke against staged `cloudforge-service.exe` (13 s total, signed-in `az` CLI):**
+  - `initialize` (`protocolVersion=1`, `serviceCommit=14900fd52ca462c436a79d999d2563f98f59f88e`) and `openWorkspace`: OK
+  - Pre-`initialize` (`-32003`), pre-`openWorkspace` (`-32003`), wrong `workspaceId` (`-32004`), and invalid parameter rejection (`-32602`, 16 checks across all 4 RPCs): OK
+  - `listAzureVmSizes` (`eastus`): `status=ok`, `skus=1000`
+  - `listAzureAksVersions` (`eastus`): `status=ok`, `versions=37`
+  - `listAzureDiskSkus` (`eastus`): `status=ok`, `skus=7`
+  - `listAzureVmImages` (`eastus`): `status=ok`, `images=18`
+  - Service `stderr`: empty (0 bytes); clean shutdown `exitCode=0`.
+- **Paired Backend checks (`14900fd`):** `cargo test --locked` **315/315** (1 ignored), Clippy `-D warnings`, `rustfmt --check` clean.
+- **Next:** Package Windows proof installer with `14900fd52ca462c436a79d999d2563f98f59f88e` / `875b3efbb26f14d139ece005b6c28809d7332d8c5704bc1be411177e5567c049`, or begin the next `CF-SDK-001` cloud provider slice (AWS / GCP live offerings once gated).
+
+## Draw first, save into a project in one step (7 December 2026)
+
+Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.
+
+- Save on the start canvas with no project open now asks "Save in a new project" or "Save in an existing project" and opens that project in the same window (no second window). The drawing (files from `newArchitectureFiles` + layout seed) is kept in globalState under `cloudforge.pendingCanvasDraft` across the reload, then:
+  - new project: `startNewProject` creates the first architecture from the draft instead of the empty starter, with the layout seeded as-is;
+  - existing project: `savePendingCanvasDraft` asks for the architecture name and creates it from the draft.
+- The draft is used once, only within 15 minutes, and only by the project it was meant for (`src/project/pendingCanvasDraft.ts`, test `test/pendingCanvasDraft.test.ts`). Drafts over 4 MB are not carried (warning shown).
+- `openProjectInNewWindow` and the new flow share `pickProjectToOpen`.
+
+Tests: extension `tsc --noEmit -p extensions/cloudforge` clean; `node --experimental-strip-types --test test/pendingCanvasDraft.test.ts` 3 pass. Not clicked through in the app.
+
+Open: the start canvas itself is not yet kept across an app restart without Save (next slice).
+## Draw first, save later (7 December 2026)
+
+Dale asked for a simpler way to start: build an architecture freely, then save it.
+
+- The start screen has a **Start drawing** button, both with and without a project. It hides the start screen so you can draw on a blank canvas.
+- If the host refreshes the start screen while you draw (for example, the project changes), the drawing is kept. The canvas only resets to blank when the drawing has been saved as an architecture (the `empty` message's new `clear` flag) or when you leave an architecture.
+- **Save with no project open:** CloudForge asks for a project name and folder, creates the project and opens it in this window. The drawing (files and layout) is carried across the window reload in the pending-new-project note, and becomes the project's first architecture, with its layout kept (`createProject(explicitNewWindow, draft)`, `startNewProject`).
+- **Save with a project but no architecture:** this is unchanged from PR #56. It asks for a name and creates the architecture from the drawing.
+
+Tests: Studio tsc is clean and `npm test` passes 462/462. `tsc -p extensions/cloudforge --noEmit` on the extension host is clean. Not checked in the running app.
+
+## Smoother project start, template redirect, one dev-update script (7 December 2026)
+
+Dale's report: in a new project, Save on a drawn canvas failed ("Guarded draft save is not available") and sent him to the Projects view; adding a template to an architecture left him on the library; updating the installed app for a test needed the installer.
+
+- Save with no architecture open now creates one from the canvas: Studio sends `saveAsNewArchitecture` (every file from `newArchitectureFiles` plus `buildTemplateLayout`), the host asks for a name (default: the project's), creates `architectures/<name>/` through the service with those files, seeds the layout as-is, opens its tab and puts the start canvas back to blank. With no project open it offers New Project / Open Project (in a new window, so the drawing stays). `controller.ts` `createArchitectureFromCanvas`, `promptArchitectureName` (shared with Create Architecture), `protocol.ts`, `canvasPanel.ts`, `extension.ts`, `App.tsx` `openSave` and Ctrl+S.
+- A canvas tab left on old ids after a reconnect no longer says "Open this architecture from the current project to reconnect its tab": when it becomes active it finds its architecture in the reconnected project by name, rebinds to the new ids and opens it (`activate` in extension.ts; `ensureActiveScope` re-checks the rebound graph).
+- Opening an architecture from the Projects view after a reconnect reuses its open tab instead of opening a second copy with a re-arranged layout: `CloudForgeCanvasTabs.entryFor` matches a tab on old ids by architecture name and rebinds it (used by `show` and `updateIfOpen`).
+- Adding a template to the open architecture now brings that architecture's canvas tab forward (`canvas.show` instead of `updateIfOpen` in `applyNewArchitectureFiles`).
+- `build/cloudforge/dev-update.ps1` replaces `sync-extension.ps1` and `sync-service.ps1`. It finds the install from its uninstall entry, builds the extension and Studio into a staging folder and swaps it in by renames, so a failed build or a file in use changes nothing. It keeps the installer's copy as `cloudforge.installer` (`-Restore` puts it back), stamps `dev-update.json` (`-Status`), and with `-Service` builds and stages the backend using the protocol version the installed app already has. It refuses the service update while CloudForge runs. Desktop core (`src/vs`) or protocol changes still need the installer.
+
+Tests: Studio tsc clean, `npm test` 457 pass; host extension `tsc -p extensions/cloudforge --noEmit` clean. `dev-update.ps1` parses, `-Status` works against the installed app, and the folder swap was checked in a temp folder (normal, repeated, and with a file in use). I did not run a real build-and-swap into the installed app.
+
+## Template layout kept after save (6 December 2026, late)
+
+Dale's report: after importing the Azure zone-redundant web app template, saving moved resources out of their boxes on the canvas.
+
+Cause: creating an architecture from a template writes its marker file, the project watcher reconnects, and the service mints a new workspace id on every `openProject`, so every architecture id changes. The save recovers the tab (`recoverWritableTarget` → `canvas.rebind`), but the refreshed graph then reaches Studio under a new id. Studio treated it as a different architecture and auto-arranged it, and the host found no saved layout under the new id.
+
+Fix (desktop only, no service change):
+- `canvasPanel.ts`: the canvas view state is also stored under `name:<architecture name>` and read from there when the id is new. The cap is raised to 64 entries because each architecture now uses two.
+- `serviceAdapter.ts` `continuesArchitecture` and `App.tsx`: a graph with a new workspace id and the same architecture name is treated as the same canvas (layout, edits and baseline kept).
+- Test: "a reconnect that gives the same architecture new ids keeps the canvas" in serviceAdapter.test.ts.
+
+Tests: Studio `npx tsc --noEmit -p .` clean; `npm test` 456 pass, 0 fail. The host change (canvasPanel.ts) was not type-checked here. Run `pnpm run gulp compile-extensions` before the next installer.
+
+Open: the cleaner fix is in the service, which could reuse the workspace id when it reopens the same folder. No installer was built for this.
+
+## Non-subnet fixes on main (Dale's go, 6 December 2026, evening)
+
+Built on main 8c5db0e6 (PR #48). Dale asked for the non-subnet parts of PR 42 only; the address planner and Azure reserved-subnet checks stay out because main already has them (networkAddressing.ts, providerFormRules.ts, diagnostics.ts).
+
+Merged in this branch:
+- Region matching: a stored region code (`uksouth`, `francecentral`) maps onto the listed label (`UK South`, `France Central`). Fixes the false "Choose a listed value" on a valid region. `src/regionMatch.ts` (+ test), used in diagnostics.ts, ResourceFields.tsx and resourceValues.ts.
+- Saved resources keep their Terraform identifier: the identifier is read-only once saved and the canvas writes no `moved` blocks. Renaming a label in the code view still produces one; that needs a backend change.
+- Subnets stay in their VNet after reopen: `appearance()` in serviceAdapter.ts saves the effective visual parent (`visualParentId ?? parentId`). Test: "a subnet nested by its Terraform parent stays in its VNet after reopen".
+- Responsive code view: header wraps and stacks below 420px (`container: inspector`), Monaco wraps lines and resets horizontal scroll after reveal, `.inspector` overflow-wrap is break-word.
+
+Not merged (in PR 42's history, dropped on purpose): addressPlanner.ts + its component, reservedSubnets.ts + its test, and the planner CSS. Use main's planner and reserved-subnet code.
+
+Tests: `npx tsc --noEmit -p .` clean; `npm test` 453 pass, 0 fail (in the cloud container).
+
+Open:
+- Windows check and a new installer build (needs Dale's go).
+- Dale's region error on his installed build should be gone with this; confirm on the new build.
+## CF-SDK-001 V1.3: Azure Live Managed Disk SKUs & Popular VM Images (`listAzureDiskSkus` & `listAzureVmImages`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-3-azure-disks-images` (based on `origin/main` `509964b2d30`), paired with `CloudForge-Backend` PR #27 merged on `origin/main` at `f98ff55117150cc9a5e5af76624b6d0ef706473f` (protocol v1 additive `listAzureDiskSkus` & `listAzureVmImages`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureDiskSkus'` and `'listAzureVmImages'` sharing the fail-closed `workspaceId` / `location` (`^[a-z0-9]{2,40}$`) / optional UUID `subscriptionId` validator.
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureDiskSkus` / `azureDiskSkus` and `requestAzureVmImages` / `azureVmImages` messages, strict parsers capped at 100 entries each, and session-only in-memory caches (`cachedAzureDiskSkus`, `cachedAzureVmImages`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`):**
+    - Added explicit user-initiated **Load live disk SKUs / Refresh** picker on `azurerm_managed_disk.storage_account_type` (SKU name, tier, zones, `Restricted` badge, non-blocking restriction warning, honest *"session-only · does not guarantee deployment capacity"* notice).
+    - Added collapsible **VM image presets (Optional)** picker on `azurerm_linux_virtual_machine` and `azurerm_windows_virtual_machine` (`applyVmImageToBlocks`) where clicking a live popular image (e.g. `Ubuntu2204`, `Win2022Datacenter`) populates `source_image_reference` (`publisher`, `offer`, `sku`, `version`) in one click.
+- **Checks run here (fresh across BOTH repos — 1,059 / 1,059 passed, 0 failed):**
+  - Backend (`f98ff55`): `cargo test --locked` **314/314** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **287/287** passed (including **4/4** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **458/458** passed (including **5/5** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Build & live-smoke release `cloudforge-service.exe` (`f98ff55`) over framed JSON-RPC stdio against real `az` CLI (V1.4), or begin AWS/GCP live offerings once gated.
+
+## CF-SDK-001 V1.2: Azure Live AKS Kubernetes Versions (`listAzureAksVersions`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-2-azure-aks-versions` (based on `origin/main` `38a1460c104`), paired with `CloudForge-Backend` PR #26 merged on `origin/main` at `6afa5782b1b86466455910d9b5af5c4491275fe4` (protocol v1 additive `listAzureAksVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureAksVersions'` sharing the fail-closed `workspaceId` / `location` (`^[a-z0-9]{2,40}$`) / optional UUID `subscriptionId` validator.
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureAksVersions` / `azureAksVersions` messages, strict `parseAzureAksVersionsPayload` (200-version cap), and session-only in-memory cache `cachedAzureAksVersions` keyed by `workspaceId|location` (never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`):** Added explicit user-initiated **Load live AKS versions / Refresh** picker on `azurerm_kubernetes_cluster.kubernetes_version` showing `Default` / `LTS` / `Preview` tags, non-blocking warning when a preview release is selected, honest *"session-only · regional availability may change"* notice, and full manual entry preservation.
+- **Checks run here (fresh across BOTH repos — 1,052 / 1,052 passed, 0 failed):**
+  - Backend (`6afa578`): `cargo test --locked` **310/310** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **285/285** passed (including **3/3** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **457/457** passed (including **4/4** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Rebuild/stage `cloudforge-service.exe` from `6afa578` for live smoke testing against a signed-in `az` session, or continue with the next `CF-SDK-001` V1 slice (Azure Managed Disk SKUs / VM images).
+
+## CF-SDK-001 V1: Azure Live VM Offerings (`listAzureVmSizes`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-azure-vm-offerings` (based on `origin/main` `ac9ba96a750`), paired with `CloudForge-Backend` PR #25 merged on `origin/main` at `06219f18290162b8fe2190df78cacd1a3767c1a6` (protocol v1 additive `listAzureVmSizes`, zero new Cargo dependencies). Specification in [SPEC-cf-sdk-v1-azure-vm-offerings.md](spec/SPEC-cf-sdk-v1-azure-vm-offerings.md).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureVmSizes'` with strict fail-closed validation (`workspaceId` opaque ID, `location` `^[a-z0-9]{2,40}$`, optional UUID `subscriptionId`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureVmSizes` / `azureVmSizes` protocol messages, strict `parseAzureVmSizesPayload` (capped at 1,000 SKUs), and a session-only in-memory cache keyed by `workspaceId|location` (never written to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `editor-refinement.css`, `package.json`):** Added explicit user-initiated **Load live SKUs / Refresh** picker on `azurerm_linux_virtual_machine` and `azurerm_windows_virtual_machine` `size` fields (searchable SKU list with vCPUs, memory, zones, and `Restricted` badge; non-blocking restriction warnings; honest *"session-only · does not guarantee deployment capacity"* notice; automatic `zone` dropdown constraint from the selected SKU's available zones; manual free-text entry always preserved).
+- **Checks run here (fresh across BOTH repos — 1,047 / 1,047 passed, 0 failed):**
+  - Backend (`06219f1`): `cargo test --locked` **307/307** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **284/284** passed (including **2/2** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **456/456** passed (including **3/3** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Rebuild/stage `cloudforge-service.exe` from `06219f1` when ready for live click-through, or proceed to the next `CF-SDK-001` V1 slice (e.g. Azure VM images / disk SKUs / AKS Kubernetes versions, or AWS/GCP live offerings once gated).
+
+## Template Wizard Input Height Fix & Unsaved-Progress Close Guard — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/template-wizard-height-and-close-guard`, based on `origin/main` (`645188a7042`). Desktop Extension template library UI only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/resources/templates/library.css`, `library.js`, `extensions/cloudforge/test/templateLibraryUi.test.ts`):**
+  - **Uniform 32px wizard input heights (`library.css`):** Added `.m-body > * { flex-shrink: 0; }` and `width: 100%; height: 32px; min-height: 32px; flex-shrink: 0;` on `.field .input, .field select.input` (and `width: 100%; flex-shrink: 0;` on `textarea.input`) so Chromium's vertical flex overflow inside `.m-body` can no longer crush individual parameter inputs to uneven heights.
+  - **Unsaved-progress close guard (`library.js`, `library.css`):** Added `modalHasProgress()`, `requestCloseModal()`, and an inline `.m-confirm-close` confirmation bar (`role="alert"`, **Keep editing** / **Discard & close**) whenever a user accidentally clicks the backdrop (`data-scrim`), clicks Close/Cancel (`data-close-modal`), or presses `Escape` while the Create or Add Template wizard has progress (past Step 1 or any entered value). Clean modals with no progress still close immediately.
+  - **Regression test (`test/templateLibraryUi.test.ts`):** Verifies the CSS flex-shrink/height rules and the JS close-guard wiring.
+- **Checks run here (fresh after final edits):**
+  - `node --check extensions/cloudforge/resources/templates/library.js`: clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - Extension unit tests (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): all passed, 0 failed (including **2/2** in `test/templateLibraryUi.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Ready for next Studio feature or `CF-SDK-001` Gates B–E specification.
+
+## Multi-AZ Subnet Helper, Azure Delegation Presets, AWS SG Inline Conversion & SQL/RDS/EKS/Firewall Rules — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/studio-multicloud-rules-and-helpers`, based on `origin/main` (`8c5db0e6439`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `providerFormRules.ts`, `providerFormRules.test.ts`, `ResourceFields.tsx`, `App.tsx`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Multi-AZ Subnet Layout Helper (`networkAddressing.ts`, `ResourceFields.tsx`, `App.tsx`):** Added `planMultiAzSubnets(architecture, network, count, prefix)` and one-click `+ 2 zones` / `+ 3 zones` actions in the expandable Network Subnets section (pre-filling non-overlapping aligned CIDRs and AWS `availability_zone` `<region>a/b/c`), completing **all 8 slices** of `NETWORK-ADDRESSING-PLAN.md`.
+  - **Guided Azure Service Delegation Presets (`networkAddressing.ts`, `ResourceFields.tsx`):** Added `buildDelegationBlock` + a collapsible **Service delegation (Optional)** preset picker on `azurerm_subnet` listing common Azure PaaS delegations with their minimum CIDR sizes (`App Service /28`, `Container Apps /27`, `SQL MI /27`, `PostgreSQL /28`, `MySQL /28`, `ACI /29`, `NetApp /28`).
+  - **AWS Security Group Inline Rule Conversion (`providerFormRules.ts`, `ResourceFields.tsx`, `App.tsx`):** Added `inlineAwsSgRulesToConvert` + one-click **Convert N inline rules to separate resources** turning inline `ingress {}` / `egress {}` blocks on `aws_security_group` into separate `aws_vpc_security_group_ingress_rule` / `aws_vpc_security_group_egress_rule` resources wired to `security_group_id`.
+  - **Expanded Cross-Cloud Form Rules (`providerFormRules.ts`, `providerFormRules.test.ts`):** Added local provider validation for `azurerm_mssql_server` / `azurerm_postgresql_flexible_server` (naming), `aws_db_instance` (identifier naming + `backup_retention_period` `0..35`), `aws_eks_cluster` (naming), and `google_compute_firewall` (`priority` `0..65535` + public `0.0.0.0/0` SSH/RDP ingress warning).
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **453/453 passed, 0 failed** (including **16/16** in `src/networkAddressing.test.ts` and **4/4** in `src/providerFormRules.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - Impeccable mechanical detector (`impeccable detect --json src/ResourceFields.tsx src/App.tsx`): `[]` (0 findings).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** All slices in `NETWORK-ADDRESSING-PLAN.md` (0–8) and inline→separate conversions across Azure/AWS networks, NSGs, SGs, and route tables are complete. Ready for `CF-SDK-001` Gates B–E specification or next Studio feature.
+
+## Expandable Multi-Cloud Subnets, Custom/Variable Subnet Creation, Attach Existing & Route Table Conversion — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/expandable-subnets-multicloud-ux`, based on `origin/main` (`544eb77c4ed`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/childResources.ts`, `childResources.test.ts`, `networkAddressing.ts`, `networkAddressing.test.ts`, `providerFormRules.ts`, `providerFormRules.test.ts`, `ResourceFields.tsx`, `App.tsx`, `editor-refinement.css`):**
+  - **Expandable Subnets section & flat Address Planner (`ResourceFields.tsx`, `editor-refinement.css`, `networkAddressing.ts`):** Converted the static nested-card Subnets box into a collapsible `<details className="form-section separate-child-section" open>` matching `Links`/`Outputs`, replaced wrapped bullet lists with single-line flex rows (`subnet_name` left, tabular-nums `CIDR · N usable` or `var.<name>` right), flattened `.address-planner` with a hairline divider (eliminating the nested card), used an aligned auto-fill chip grid, and added `formatUtilizationLabel` so small subnets in large `/8` spaces display `<1% used` instead of `0% used`.
+  - **Manual CIDR, Variable Binding & Attach Existing Subnets (`ResourceFields.tsx`, `App.tsx`, `networkAddressing.ts`, `childResources.ts`):** Added a compact **Custom / Variable…** composer inside the expandable Subnets section supporting optional custom name, live-validated manual IPv4/IPv6 CIDR, or binding to an existing architecture variable (`subnetRangeFieldBinding`, fixing JSON `bindingKey` parsing in `addressRanges`), plus an **Attach existing** picker (`separate.attachable`) to reparent standalone subnets on the canvas into the network in one click.
+  - **Multi-Cloud Parity across Azure, AWS & GCP (`childResources.ts`, `providerFormRules.ts`, `ResourceFields.tsx`, `App.tsx`):** Extended `separateChildResources` to `aws_vpc` → `aws_subnet` (`cidr_block`) and `google_compute_network` → `google_compute_subnetwork` (`ip_cidr_range`), and added `inlineRoutesToConvert` + one-click **Convert N inline routes to separate resources** for `azurerm_route_table` (`azurerm_route`) and `aws_route_table` (`aws_route`), matching Azure NSG inline rule conversion.
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **451/451 passed, 0 failed** (including **2/2** in `src/childResources.test.ts`, **15/15** in `src/networkAddressing.test.ts`, and **3/3** in `src/providerFormRules.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - Impeccable mechanical detector (`impeccable detect --json src/ResourceFields.tsx src/App.tsx src/editor-refinement.css`): 0 findings on all changed lines.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Ready for `CF-SDK-001` Gates B–E specification (V1 Azure Live Offerings) or additional cross-cloud form polish whenever directed.
+
+## IPv6 Dual-Stack Validation (Slice 8), NSG Rule UX & Cross-Cloud Provider Form Rules — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/ipv6-nsg-ux-and-form-rules`, based on `origin/main` (`e8ed318f3a6`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `providerFormRules.ts`, `providerFormRules.test.ts`, `diagnostics.ts`, `ResourceFields.tsx`, `App.tsx`, `package.json`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Network Addressing Slice 8 (IPv6 / Dual-Stack):** Added 128-bit `BigInt` `ipv6Range` & `formatIpv6Cidr` (RFC 4291/5952 `::` compression) and wired IPv6 CIDR syntax, host-bit alignment, subnet-inside-network containment, intra-network overlap, and peered-network overlap checks into `networkAddressing.ts` and `diagnostics.ts` (replacing the previous "IPv6 range checks are not available locally" warning).
+  - **NSG Rule UX Polish (`providerFormRules.ts`, `ResourceFields.tsx`, `App.tsx`):** Added `nextNsgRulePriority(architecture, nsg, direction)` (computes next free Inbound/Outbound priority in `100..4096` across inline and separate rules) and `inlineNsgRulesToConvert(nsg)` + one-click **Convert N inline rules to separate resources** action (creates separate `azurerm_network_security_rule` resources wired to the NSG via `network_security_group_name` and removes the inline blocks).
+  - **Cross-Cloud Provider Form Rules (`providerFormRules.ts`, `providerFormRules.test.ts`, wired into `diagnostics.ts`):** Added deterministic local validation (independent of live Cloud SDKs) for `azurerm_storage_account` (3–24 lowercase alphanumeric name, `min_tls_version >= TLS1_2`), `azurerm_key_vault` (naming + `soft_delete_retention_days` `7..90`), `azurerm_container_registry` (5–50 alphanumeric name), `azurerm_kubernetes_cluster` (`default_node_pool` autoscaler `min_count <= max_count`), `aws_s3_bucket` (DNS/IPv4 bucket naming), `aws_vpc_security_group_*_rule` / `aws_security_group_rule` (`from_port <= to_port` in `0..65535` + public `0.0.0.0/0` SSH/RDP warning), and `google_storage_bucket` (naming & `goog`/`google` prefix ban).
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **449/449 passed, 0 failed** (including **14/14** in `src/networkAddressing.test.ts` and **3/3** in `src/providerFormRules.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - Impeccable mechanical detector (`impeccable detect --json src/ResourceFields.tsx src/App.tsx`): `[]` (0 findings).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Network Addressing Slices 0–8 (all IPv4 & IPv6 checks) are complete; only the optional per-AZ layout helper remains. Ready to design/align live SDK-backed form pickers once `CF-SDK-001` gates open.
+
+## Network Addressing Slices 5 & 7 + NSG Rule & Association Validation Overhaul — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-slice-7-and-nsg-rules`, based on `origin/main` (`5eacf862e0f`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `diagnostics.ts`, `resourceLinks.ts`, `ResourceLinks.tsx`, `attributeBlocks.test.ts`, `resourceLinks.test.ts`, `formBuildTerraform.ts`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Network Addressing Slice 7 (Azure Subnet Delegations):** Added `AZURE_SUBNET_DELEGATIONS` / `subnetDelegationRule` enforcing minimum subnet sizes for common Azure service delegations (`Microsoft.Web/serverFarms` `/28`, `Microsoft.App/environments` `/27`, `Microsoft.Sql/managedInstances` `/27`, `Microsoft.DBforPostgreSQL/flexibleServers` `/28`, `Microsoft.DBforMySQL/flexibleServers` `/28`, `Microsoft.ContainerInstance/containerGroups` `/29`, `Microsoft.Netapp/volumes` `/28`) and Azure's single-delegation-per-subnet limit.
+  - **Network Addressing Slice 5 (AWS/GCP Secondary CIDRs):** Extended `addressRanges` to include `aws_vpc_ipv4_cidr_block_association` secondary VPC CIDR blocks and extended `addressFindings` to validate GCP `secondary_ip_range` CIDR alignment and overlap against primary and sibling secondary ranges.
+  - **NSG Rules & Association Rules Overhaul (`diagnostics.ts`, `resourceLinks.ts`, `ResourceLinks.tsx`, `formBuildTerraform.ts`):**
+    - Extended `securityRuleFindings` to validate **separate `azurerm_network_security_rule` resources** (priority `100..4096`, unique priority per direction, unique rule name per NSG) in addition to inline `security_rule {}` blocks.
+    - Enforced Azure's singular vs. plural exclusivity (`source_port_range`/`source_port_ranges`, `destination_port_range`/`destination_port_ranges`, `source_address_prefix`/`source_address_prefixes`, `destination_address_prefix`/`destination_address_prefixes`) and added public admin-port exposure warnings (Inbound `Allow` from `*`/`Internet`/`0.0.0.0/0` to ports `22`, `3389`, `5985`, `5986`, or `*`).
+    - Added 1-to-1 single-slot association conflict checks (`azurerm_subnet_network_security_group_association`, `azurerm_network_interface_security_group_association`, `azurerm_subnet_route_table_association`), forbidden NSG association errors on `AzureFirewallSubnet` / `AzureFirewallManagementSubnet` / `RouteServerSubnet`, and unassociated NSG warnings when an NSG has rules but no subnet/NIC association.
+    - Added `associationConflictReason` in `resourceLinks.ts` and wired it into `ResourceLinks.tsx` so the **Associate with** picker prevents creating duplicate 1-to-1 NSG/route-table associations or associating NSGs with forbidden reserved subnets.
+    - Updated `formBuildTerraform.ts` to seed `priority` fields with `'100'` instead of `'1'` so generated Azure NSG rules satisfy the `100..4096` rule.
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **445/445 passed, 0 failed** (including **13/13** in `src/networkAddressing.test.ts`, **6/6** in `src/attributeBlocks.test.ts`, and **4/4** in `src/resourceLinks.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **280/280 passed, 0 failed**.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Remaining items in `NETWORK-ADDRESSING-PLAN.md` are per-AZ subnet layout helper (Slice 5 remainder) and IPv6/dual-stack validation (Slice 8).
+
+## Project board: delete architecture (spec-driven, option A) — Claude, 6 December 2026
+
+Spec [SPEC-project-board-delete.md](spec/SPEC-project-board-delete.md) (approved, deletion authority = new Rust method). Plan [project-board-delete-plan.md](docs/cloudforge/tasks/project-board-delete-plan.md). Cross-repo: Backend `deleteArchitecture` + guarded `remove_child` (CloudForge-Backend `c16dc2e`), desktop wiring here.
+
+- **What (desktop):** added `controller.deleteArchitecture` (confirmation naming the architecture → service `deleteArchitecture` → on success reload project + clear an open canvas for it + truthful message; on failure leave board unchanged), registered `cloudforge.deleteArchitecture` command (palette + tree context menu on readable architecture rows, nls title), and added a per-card delete control to the gallery/board webview (posts a `delete` message). Strict parsing preserved; the extension reads no files — the Rust service deletes.
+- **Files:** `src/project/controller.ts`, `src/project/index.ts`, `src/project/galleryPanel.ts`, `src/project/galleryHtml.ts`, `package.json`, `package.nls.json`, `test/projectGallery.test.ts`.
+- **Checks:** extension `tsc` clean, full suite **281/281**, esbuild exit 0, manifests valid JSON. Backend `c16dc2e`: build, 244 tests, clippy, fmt clean. Not run: live Workbench delete (needs a rebuilt service with `deleteArchitecture`).
+- **Remaining (capabilities 2–3):** board-view health surfacing and layout CSS fixes still to do per the plan.
+
+## Network Addressing Slices 1 & 6: Visual Address Planner & Inline Subnet Conversion — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-addressing-slices-1-6`, based on `origin/main` (`1598eee05bd`). Desktop Studio only; zero Rust backend or canonical protocol changes. Paired Backend docs cleanup merged in `CloudForge-Backend` PR #24 (`78457e7`).
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `ResourceFields.tsx`, `App.tsx`, `editor-refinement.css`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Slice 1 (Visual Address-Planner Bar):** Added pure `networkAddressPlan(architecture, network, targetPrefix, maxCandidates)` partitioning each VNet/VPC IPv4 space into contiguous used/free segments with utilization percentage and bounded aligned free-block discovery (`MAX_PLAN_SCAN_STEPS = 4096`). Rendered contextually inside the Network **Subnets** card (`ResourceFields.tsx`, styled in `editor-refinement.css`) with a proportional bar (clicking a used segment reveals that subnet), `/24 /26 /27 /28` size selector (`aria-pressed`), and clickable free-block chips that create a subnet pre-filled with the exact chosen CIDR.
+  - **Slice 6 (One-Click Inline Subnet Conversion):** Added pure `inlineSubnetsToConvert(network)` extracting inline `subnet {}` blocks from `azurerm_virtual_network` (name with fallback, `address_prefixes`/`address_prefix`, optional `security_group`), wired to **Convert N inline subnets to separate resources** in `ResourceFields.tsx` + `App.tsx` (creates matching `azurerm_subnet` resources inside the VNet preserving their names and CIDRs, and removes the inline blocks cleanly).
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **441/441 passed, 0 failed** (including **11/11** in `src/networkAddressing.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **279/279 passed, 0 failed**.
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Remaining slices in `NETWORK-ADDRESSING-PLAN.md` are Slice 5 remainder (AWS/GCP secondary ranges & per-AZ helper), Slice 7 (subnet delegations & service endpoints), and Slice 8 (IPv6).
+
+## Network Addressing Slices 2–4 & Multi-Cloud Subnet Parity — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/network-addressing-slices-2-3`, based on `origin/main` (`a6943d8008d`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/studio/src/networkAddressing.ts`, `networkAddressing.test.ts`, `diagnostics.ts`, `ResourceFields.tsx`, `App.tsx`, `NETWORK-ADDRESSING-PLAN.md`):**
+  - **Slice 2 (Reserved Azure subnets & usable host counts):** Added `usableHostCount(prefix, provider)` (Azure/AWS reserve 5, GCP reserves 4), `reservedSubnetRule` enforcing exact names and minimum CIDRs (`GatewaySubnet` `/27`, `AzureFirewallSubnet` `/26`, `AzureFirewallManagementSubnet` `/26`, `AzureBastionSubnet` `/26`, `RouteServerSubnet` `/27`), near-miss reserved name warnings, provider minimum subnet size checks (Azure `/29`, AWS `/28`, GCP `/29`), and usable host count display in `addressHint` and the Network **Subnets** card (`ResourceFields.tsx`).
+  - **Slice 3 (Peered/connected cross-network overlap):** Added `peeredNetworkPairs` detecting directly connected networks and peering resources (`azurerm_virtual_network_peering`, `aws_vpc_peering_connection`, `google_compute_network_peering`) and flagging overlapping CIDR ranges as an `error`.
+  - **Slice 4 (CIDR expressions & variable defaults):** Added `evaluateCidrExpression` supporting `var.<name>` (non-sensitive defaults only; sensitive variables never expanded) and `cidrsubnet(prefix, newbits, netnum)`, integrated into `addressRanges` and `diagnostics.ts` so expression-built CIDRs participate in overlap, containment, and reserved-subnet checks.
+  - **Slice 5 (partial AWS/GCP parity):** Added `subnetSeedSettings` seeding `cidr_block` (`aws_subnet`) and `ip_cidr_range` (`google_compute_subnetwork`) alongside `address_prefixes` (`azurerm_subnet`) in `App.tsx`.
+- **Checks run here (fresh after final edits):**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **438/438 passed, 0 failed** (including **9/9** in `src/networkAddressing.test.ts`).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **279/279 passed, 0 failed**.
+  - Cross-repo audit check: verified all 8 `ponytail-audit` Must-Fix items (and Should-Fix #9–#17) are already fixed and passing on `CloudForge-Backend` `origin/main` (`afc629f`, **303/303** Rust tests + Clippy + `rustfmt` + 52 protocol fixtures clean).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Merge PR into `main`; remaining Network Addressing slices in `NETWORK-ADDRESSING-PLAN.md` are Slice 1 (visual address-planner bar on the network form), Slice 5 remainder (secondary ranges / per-AZ layout), Slice 6 (convert inline subnets), Slice 7 (delegations/service endpoints), and Slice 8 (IPv6).
+
+## 2026-12-06 afternoon (Claude, thread 3g35jq): reopen nesting and side-panel layout
+
+- Subnets fell out of their VNet after reopening when the box came from the Terraform parent (parentId) and not a visual override: the view state only saved visualParentId. `appearance()` in serviceAdapter.ts now saves the effective parent. Test: "a subnet nested by its Terraform parent stays in its VNet after reopen without reference edges".
+- Code view header (CodePanel.tsx + cloudlab-layout.css) wraps instead of squashing; the caption is one line with an ellipsis and a title. The inspector is a size container (`container: inspector`) and stacks the header under 420px.
+- Monaco (CodeEditor.tsx) wraps lines (`wordWrap: on`) and resets horizontal scroll after revealing a value, so the start of each line is never cut off.
+- `.inspector` overflow-wrap is now break-word, not anywhere (anywhere let flex text shrink to one letter per line).
+- Dale (6 Dec 15:20): no moved blocks from the canvas until rename is a full feature. The Terraform identifier of a saved resource is now read-only under Advanced (ResourceFields.tsx); the Name field never changed it. A label edited by hand in the code view still goes through the service's rename path.
+- Open: the resource group "choose region" error Dale saw is not reproduced; need the Issues text.
+
+## 2026-12-06 later (Claude, thread 3g35jq): forms fixed against the provider check
+
+- Provider run on Dale's PC (clean clone Z:\CFStage\form-build-check, OpenTofu 1.13.9) found `name` written on every resource (fixed c0929bc8) and that the check used the flat catalogue instead of the provider-schema forms the app loads (fixed c3b6e9cc).
+- New resources start with their required blocks; required blocks can't be removed (93470545). Pick-one rules per provider version (src/providerRules.ts, data file learnt with `--learn-rules`, 25029e0e). Provider upgrade diff (scripts/provider-schema-diff.ts). Plan + upgrade runbook: extensions/cloudforge/studio/FORM-BUILD-TERRAFORM.md. 421 tests pass.
+- Next: re-run `form-build-terraform.ts --learn-rules` for azure, aws, gcp on Dale's PC and commit the learnt providerRules.data.ts; then value checks (ids, ARNs, IAM members).
+
+## 2026-12-06 (Claude, thread 3g35jq): Form Build Terraform
+
+- `extensions/cloudforge/studio/src/formBuildTerraform.ts` builds every catalogue resource form (Azure, AWS, Google; 4,271 forms) the way a palette click does, fills it, projects it to Terraform and reports blank "" values, required fields not flagged, required fields not written, curated fields wrongly optional, and filled forms that still show errors. `formBuildTerraform.test.ts` fails on any of these (needs-required-block excluded until phase 4). 416/416 Studio tests pass.
+- Provider half: `node scripts/form-build-terraform.ts --engine tofu --provider azure|aws|gcp` writes output/form-build-terraform/<provider>/main.tf pinned to the catalogue version, runs init -backend=false + validate -json, writes report.md/json. Not run yet: needs OpenTofu on Dale's PC (Dale's OK first). No plan or apply.
+- Plan: Claude Doc "Form Build Terraform" (https://claude.ai/artifact/9wZJFXaY53BQWx4wf5gKyp), copy in project files first-deploy/FORM-BUILD-TERRAFORM-PLAN.md. Next: phase 2 provider run, then requiredInPractice from its findings, auto-added required blocks (14 types), per-field value checks.
+
+## 2026-12-05 late (Claude, thread 3g35jq): network addressing, false errors, subnets
+
+- New `studio/src/networkAddressing.ts`: subnet range checks (empty, misaligned, outside space, overlaps), next free range, hints. Plan for the rest: `extensions/cloudforge/studio/NETWORK-ADDRESSING-PLAN.md`.
+- Network form "Subnets" card (`childResources.ts`): lists subnet resources and ranges, hides inline subnet blocks when subnet resources exist, removes inline ones, adds a subnet resource pre-filled with the next free /24.
+- `diagnostics.ts` skips fields set by a Terraform expression (no false "Required value").
+- "Set value in form instead" on Configured-in-Terraform cards (`withoutExtraFieldValue`).
+- Code editor waits for JetBrains Mono before Monaco measures (cursor offset fix).
+
+## 2026-12-05 (Claude, thread 3g35jq): Deploy tab, top-bar rocket, one Name field
+
+- Studio right panel: new Deploy tab (rocket) after Issues (`DeployPanel.tsx`). Deploy, Destroy, plan preview and workspace readiness moved there; Issues only lists issues.
+- Top bar: rocket button (hosted only) opens the Deploy tab. New host action `destroyDeployment`.
+- Resource form: one "Name" field at the top (`resourceNaming.ts`). While unsaved the Terraform identifier follows the name (collisions get `_2`). The identifier is under "Advanced: Terraform identifier", editable after save; saving a renamed identifier writes a `moved` block.
+- Changing the cloud `name` of a deployed resource makes Terraform replace it; the moved block only covers identifier renames.
+
+## Stage 15 guarded first deploy (Deploy / Destroy commands) — Claude, 5 December 2026
+
+Paired with backend branch `claude/project-thread-3g35jq` (`prepareDeployment`, `startDeployment`, `pollDeployment`). Branch **claude/project-thread-3g35jq** from `origin/main` `c55496b7`.
+
+- **Flow:** `CloudForge: Deploy Architecture to Cloud…` (and `Destroy Deployed Resources…`) refuses while Studio or a `.tf` editor has unsaved changes, plans with the linked, signed-in cloud accounts (normal refresh and locking, plan kept outside the project), writes the plan to the **CloudForge Deploy** output, then Electron main shows a native warning naming the account and every change, with an "I understand…" checkbox. Only Deploy plus the ticked box sends the one-time token; the renderer and extensions never see it. Apply runs in the service background and is polled every 3 s.
+- **Files:** `src/vs/code/electron-main/cloudForgeServiceChannel.ts` (validation, timeouts, `buildDeploymentConfirmation`, token hold + native dialog), `cloudForgeService.ts`, `src/vs/workbench/electron-browser/cloudForgeService.contribution.ts` (active-architecture scope), `extensions/cloudforge/src/deploy/deployment.ts` (+test), `extension.ts` (commands), `canvas/canvasPanel.ts` (`hasUnsavedChangesFor`), `package.json`/`package.nls.json`.
+- **Limits (by design for this slice):** local state only (remote `backend`/`cloud` blocks refused), project architectures only, one deployment at a time, no cancel, the window must stay open during apply. Stage 13's app-scoped coordinator supersedes this when built.
+- **Checks (cloud container):** extension `tsc --noEmit` clean; `node --test test/deployment.test.ts` 3/3; core files type-check with no errors in changed files (unrelated missing-dependency errors only, no `npm install` here). Not run: Electron-main mocha suite (new broker test added), live Windows deploy.
+- **Entry points (second commit):** Studio Issues panel **Deploy…** button (host action `deployArchitecture`), and Deploy/Destroy in the Resources view `…` menu. Studio `tsc` clean, Studio tests 404/404.
+- **Next:** Windows test pass, then Dale's first deploy into a test Azure subscription.
+## Studio: template subnet keeps its container when added to an existing VNet — Claude, 5 December 2026
+
+Bug: a template-created subnet ended up outside its VNet after the template was applied. Root cause: `applyTemplateLayout` resolved a resource's `visualParent` address only against `target` (the resources the template *placed*), so a template that nests a new subnet into an **already-present** VNet (the VNet not in the placement set) never set the subnet's `visualParentId` — it fell to the top level. Fix: `idOfAddress` now falls back to `byAddress` (the current canvas resources, keyed by address), so a parent that already exists on the canvas resolves. Added three guard tests (template subnet survives live refresh, close/reopen with renumbered ids, and nests into a pre-existing VNet). First reproduction attempt (a from-scratch derivation pass) was wrong and reverted — it overrode the deliberate "top level" default and broke container-deletion semantics.
+
 ## Dev tooling: backend service hot-swap script (rolling updates) — Claude, 5 December 2026
 
 Companion to `sync-extension.ps1` for Rust service changes. Added `build/cloudforge/sync-service.ps1` — runs `cargo build --release --locked` with `CLOUDFORGE_SERVICE_COMMIT` set to the backend checkout's HEAD, then re-stages the exe + a matching manifest into the installed app via `build/cloudforge/serviceArtifact.ts` (which verifies the staged bytes). Restart CloudForge fully (child process — Ctrl+R is not enough). Flags: `-ServiceRepo` (default `E:\Orca\CloudForge-Backend`), `-InstallDir`, `-Protocol` (default 1), `-SkipBuild`, `-DryRun`. Same self-documenting style with a **Removal / rollback** section (delete the file; nothing references it; undo an applied swap by reinstalling the released installer). Hard limit: a protocol-version bump needs a desktop core rebuild + reinstall — this cannot bridge it.

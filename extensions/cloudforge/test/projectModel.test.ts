@@ -17,6 +17,7 @@ import {
 	parseProjectResult,
 	repositoryFolderName,
 	architectureMarkerName,
+	carryArchitectureId,
 	linkedArchitectureId,
 	localArchitectureFolder,
 	matchingArchitectureFolder,
@@ -225,6 +226,18 @@ test('linkedArchitectureId prefers the open canvas, then the architecture the pr
 	assert.equal(linkedArchitectureId(architectures, 'missing', 'b'), 'b');
 	assert.equal(linkedArchitectureId(architectures, 'gone', 'also-gone'), undefined);
 	assert.equal(linkedArchitectureId([], 'a', 'b'), undefined);
+});
+
+test('carryArchitectureId follows an architecture to its new id by name after a reconnect', () => {
+	const before = [{ architectureId: 'w1-architecture-1', displayName: 'Hub' }, { architectureId: 'w1-architecture-2', displayName: 'Spoke' }];
+	const after = [{ architectureId: 'w2-architecture-1', displayName: 'Hub' }, { architectureId: 'w2-architecture-2', displayName: 'Spoke' }];
+	assert.deepEqual([
+		carryArchitectureId(before, after, 'w1-architecture-2'),
+		carryArchitectureId(after, after, 'w2-architecture-1'),
+		carryArchitectureId(before, after, undefined),
+		carryArchitectureId(before, after, 'unknown'),
+		carryArchitectureId(before, [...after, { architectureId: 'w2-architecture-3', displayName: 'Spoke' }], 'w1-architecture-2'),
+	], ['w2-architecture-2', 'w2-architecture-1', undefined, undefined, undefined]);
 });
 
 test('selectDefaultArchitecture prefers remembered available architecture and skips unavailable repos', () => {

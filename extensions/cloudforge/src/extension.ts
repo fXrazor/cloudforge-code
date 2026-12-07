@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { selectLockedSnapshot } from './canvas/lockedCatalogue';
+import { staleUserMessage } from './canvas/staleRefresh';
 import {
 	commands,
 	ConfigurationTarget,
@@ -65,6 +66,9 @@ import {
 	parsePortableBundleExport,
 	parseProviderUpgradeApply,
 	parseProviderUpgradePreview,
+	parseRecoverySnapshots,
+	parseRestoreSnapshotApply,
+	parseRestoreSnapshotPreview,
 	parseUpgradeJournalRecovery
 } from './project/architectureWorkflows';
 import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type WorkspacePresetId } from './project/workspacePresets';
@@ -75,8 +79,10 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
+import { isSafeHistoryFile } from './history/steps';
+import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
 import { activateLearning } from './learning/learningPanel';
@@ -86,6 +92,14 @@ import {
 	mapRustFormSchemaToCanvasFormSchema,
 	mapServiceValidationPollToRun,
 	parseCatalogueSnapshots,
+	parseAzureAksVersionsPayload,
+	parseAzureDiskSkusPayload,
+	parseAwsEksVersionsPayload,
+	parseAwsInstanceTypesPayload,
+	parseGcpGkeVersionsPayload,
+	parseGcpMachineTypesPayload,
+	parseAzureVmImagesPayload,
+	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
 	parseDependencyReport,
 	parseDetectedEngines,
@@ -93,6 +107,7 @@ import {
 	parseDraftSavePreview,
 	parseEngineInitOfflineReport,
 	parseEnginePlanReport,
+	planNeedsInit,
 	parseSaveAllApply,
 	parseSaveAllPreview,
 	parseEngineValidateReport,
@@ -141,6 +156,7 @@ import {
 } from './canvas/liveProjection';
 import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
+import { formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, type DeploymentProgress } from './deploy/deployment';
 import { scanWithTrivy } from './templates/trivyRunner';
 
 interface WorkspaceArchitecture {
@@ -475,7 +491,7 @@ function parseGraph(value: unknown, workspaceId: string, architectureId: string)
 
 function errorMessage(code: string): string {
 	switch (code) {
-		case 'STALE_SOURCE': return l10n.t('The workspace source changed. Reopen it to refresh the graph.');
+		case 'STALE_SOURCE': return l10n.t(staleUserMessage(false));
 		case 'UNSUPPORTED_FORMAT': return l10n.t('This workspace format is not supported.');
 		case 'WORKSPACE_UNAVAILABLE': return l10n.t('The selected workspace is not available.');
 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
@@ -673,12 +689,15 @@ export function activate(context: ExtensionContext): void {
 	const lintProblems = languages.createDiagnosticCollection('cloudforge-lint');
 	context.subscriptions.push(lintProblems);
 	const planOutput = window.createOutputChannel(l10n.t('CloudForge Plan'));
+	const deployOutput = window.createOutputChannel(l10n.t('CloudForge Deploy'));
+	context.subscriptions.push(deployOutput);
 	const readinessOutput = window.createOutputChannel(l10n.t('CloudForge Readiness'));
 	const schemaDiffOutput = window.createOutputChannel(l10n.t('CloudForge Schema Diff'));
 	const statusBar = window.createStatusBarItem(StatusBarAlignment.Left, 100);
 	statusBar.command = 'cloudforge.openCanvas';
 	statusBar.name = l10n.t('CloudForge Architecture');
 	let currentArchitectureName = l10n.t('Architecture');
+	let forgeHistory: ForgeHistory | undefined;
 	const projectControllerRef: { current?: ReturnType<typeof activateProjects> } = {};
 	const terraformProvidersRef: { current?: ReturnType<typeof registerTerraformEditorProviders> } = {};
 	const canvasRef: { current?: CloudForgeCanvasTabs } = {};
@@ -696,7 +715,14 @@ export function activate(context: ExtensionContext): void {
 	async function recoverWritableTarget(stale: WritableTarget): Promise<WritableTarget | undefined> {
 		const before = provider.getGraph();
 		if (before?.workspaceId !== stale.workspaceId || before.architectureId !== stale.architectureId) { return undefined; }
-		const project = projectControllerRef.current?.current;
+		const controller = projectControllerRef.current;
+		let project = controller?.current;
+		if (controller && (!project || project.workspaceId === stale.workspaceId)) {
+			// The service reconnected before the project view heard about it: reload to learn the new ids.
+			await controller.refresh();
+			project = controller.current;
+			if (provider.getGraph() !== before) { return undefined; }
+		}
 		if (!project) {
 			return undefined;
 		}
@@ -925,6 +951,9 @@ export function activate(context: ExtensionContext): void {
 				diagnostics: [],
 				reason: outcome.reason ?? 'SERVICE_ERROR',
 			});
+			// The service missed this projection (crash, restart, or a refused read).
+			// Re-read the files and rebase the canvas. Undo is left alone.
+			scheduleTfRefreshRef.current?.();
 		});
 	}
 
@@ -1041,7 +1070,9 @@ export function activate(context: ExtensionContext): void {
 			const result = await commands.executeCommand<unknown>('_cloudforge.openSource', workspaceId, architectureId, sourceRevision, nodeId);
 			if (isRecord(result) && result.ok === false) {
 				const code = isRecord(result.error) && typeof result.error.code === 'string' ? result.error.code : 'SERVICE_ERROR';
-				showServiceError({ code });
+				if (code !== 'STALE_SOURCE' && code !== 'DIRTY_EDITOR_BUFFER') {
+					showServiceError({ code });
+				}
 				return code;
 			}
 			return undefined;
@@ -1083,6 +1114,227 @@ export function activate(context: ExtensionContext): void {
 	};
 	const selectedSchemaKey = (kind: string, typeName: string) => selectedSchemaKeys.get(`${schemaContext()}:${kind}:${typeName}`);
 	const cachedCloudRegions = new Map<'azure' | 'aws' | 'google', CanvasCloudRegionsPayload | null>();
+	/** Session-only in-memory cache of live Azure VM SKUs keyed by `workspaceId|location`. Never persisted or sent to AI. */
+	const cachedAzureVmSizes = new Map<string, CanvasAzureVmSizesPayload>();
+
+	async function loadAzureVmSizes(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmSizesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureVmSizes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureVmSizes', { workspaceId, location: normalized });
+		if (!result.ok) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure VM SKUs from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				truncated: false,
+			};
+		}
+		const parsed = parseAzureVmSizesPayload(result.value, normalized);
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('The local service returned an unexpected Azure VM SKU response.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') {
+			cachedAzureVmSizes.set(cacheKey, parsed);
+		}
+		return parsed;
+	}
+
+	/** Session-only in-memory cache of live Azure AKS versions keyed by `workspaceId|location`. Never persisted or sent to AI. */
+	const cachedAzureAksVersions = new Map<string, CanvasAzureAksVersionsPayload>();
+
+	async function loadAzureAksVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureAksVersionsPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureAksVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureAksVersions', { workspaceId, location: normalized });
+		if (!result.ok) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure AKS versions from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		const parsed = parseAzureAksVersionsPayload(result.value, normalized);
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('The local service returned an unexpected Azure AKS version response.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') {
+			cachedAzureAksVersions.set(cacheKey, parsed);
+		}
+		return parsed;
+	}
+
+	/** Session-only in-memory caches for Azure disk SKUs & popular VM images. Never persisted or sent to AI. */
+	const cachedAzureDiskSkus = new Map<string, CanvasAzureDiskSkusPayload>();
+	const cachedAzureVmImages = new Map<string, CanvasAzureVmImagesPayload>();
+	const cachedAwsInstanceTypes = new Map<string, CanvasAwsInstanceTypesPayload>();
+	const cachedAwsEksVersions = new Map<string, CanvasAwsEksVersionsPayload>();
+	const cachedGcpMachineTypes = new Map<string, CanvasGcpMachineTypesPayload>();
+	const cachedGcpGkeVersions = new Map<string, CanvasGcpGkeVersionsPayload>();
+
+	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureDiskSkus.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureDiskSkus', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseAzureDiskSkusPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure Managed Disk SKUs from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAzureDiskSkus.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAzureVmImages(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmImagesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureVmImages.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureVmImages', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseAzureVmImagesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('Unable to query Azure VM images from the local service.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				images: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsInstanceTypes(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsInstanceTypesPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsInstanceTypes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsInstanceTypes', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsInstanceTypesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS EC2 instance types for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				instanceTypes: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsEksVersions(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsEksVersionsPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsEksVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsEksVersions', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsEksVersionsPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS EKS versions for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpMachineTypes(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpMachineTypesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpMachineTypes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpMachineTypes', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpMachineTypesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP machine types for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				machineTypes: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpGkeVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpGkeVersionsPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpGkeVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpGkeVersions', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpGkeVersionsPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP GKE versions for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
+		return parsed;
+	}
 
 	async function loadCloudRegions(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined> {
 		const cached = cachedCloudRegions.get(provider);
@@ -1121,11 +1373,11 @@ export function activate(context: ExtensionContext): void {
 			const msg = result.error.code === 'SCOPE_DENIED'
 				? l10n.t('This module source escapes the granted workspace folder.')
 				: result.error.code === 'STALE_SOURCE'
-					? l10n.t('The Terraform source changed on disk. Refresh the graph before inspecting modules.')
+					? l10n.t(staleUserMessage(true))
 					: result.error.code === 'WORKSPACE_UNAVAILABLE'
 						? l10n.t('The child module folder is unavailable or contains no Terraform source.')
 						: l10n.t('The requested module could not be inspected.');
-			return { ok: false as const, message: msg };
+			return { ok: false as const, message: msg, code: result.error.code };
 		}
 		const inspection = parseModuleInspection(result.value, currentArchitectureName);
 		if (!inspection) {
@@ -1161,7 +1413,10 @@ export function activate(context: ExtensionContext): void {
 			expectedSourceRevision: sourceRevision,
 		});
 		if (!result.ok) {
-			return { ok: false as const, message: l10n.t('Could not diff the selected provider schema snapshots.') };
+			const message = result.error.code === 'STALE_SOURCE'
+				? l10n.t(staleUserMessage(true))
+				: l10n.t('Could not diff the selected provider schema snapshots.');
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseSchemaDiffReport(result.value);
 		if (!report) {
@@ -1192,13 +1447,13 @@ export function activate(context: ExtensionContext): void {
 		});
 		if (!result.ok) {
 			const message = result.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed on disk. Refresh the graph before running CLI validation.')
+				? l10n.t(staleUserMessage(true))
 				: result.error.code === 'WORKSPACE_UNAVAILABLE'
 					? l10n.t('No compatible local OpenTofu or Terraform CLI engine was found or validation returned unusable output.')
 					: result.error.code === 'LIMIT_EXCEEDED'
 						? l10n.t('CLI validation exceeded its time or output limit.')
 						: l10n.t('Local CLI validation could not complete.');
-			return { ok: false as const, message };
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseEngineValidateReport(result.value);
 		if (!report) {
@@ -1213,7 +1468,8 @@ export function activate(context: ExtensionContext): void {
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform',
-		cloud: 'linked' | 'off' = 'linked'
+		cloud: 'linked' | 'off' = 'linked',
+		retryInit = true
 	) {
 		const cloudProviders = cloud === 'linked' ? await linkedPlanProviders(workspaceId) : [];
 		const result = await callService<unknown>('runEnginePlan', {
@@ -1232,17 +1488,32 @@ export function activate(context: ExtensionContext): void {
 				};
 			}
 			const message = result.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed on disk. Refresh the graph before running a local plan.')
+				? l10n.t(staleUserMessage(true))
 				: result.error.code === 'WORKSPACE_UNAVAILABLE'
 					? l10n.t('No compatible local OpenTofu or Terraform CLI engine was found or plan capture returned unusable output.')
 					: result.error.code === 'LIMIT_EXCEEDED'
 						? l10n.t('Local plan capture exceeded its time or output limit.')
 						: l10n.t('Local CLI plan capture could not complete.');
-			return { ok: false as const, message };
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseEnginePlanReport(result.value);
 		if (!report) {
 			return { ok: false as const, message: l10n.t('The CloudForge service returned an invalid local plan report.') };
+		}
+		// The engine told the user to run init because a required provider has no selected version.
+		// Do that once from the local mirror, then plan again. A second failure is shown as-is.
+		if (retryInit && report.status === 'failed' && planNeedsInit(report.diagnostics)) {
+			const init = await runArchitectureEngineInitOffline(workspaceId, architectureId, sourceRevision, engine, true);
+			if (init.ok && init.report.status === 'initialized') {
+				const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
+				if (refreshed) {
+					updateStatusBar(refreshed);
+					syncProblems(refreshed);
+					canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+					void providersView.refresh();
+					return runArchitectureEnginePlan(refreshed.workspaceId, refreshed.architectureId, refreshed.sourceRevision, engine, cloud, false);
+				}
+			}
 		}
 		syncProblems(provider.getGraph(), report);
 		return { ok: true as const, report };
@@ -1298,7 +1569,7 @@ export function activate(context: ExtensionContext): void {
 		});
 		if (!result.ok) {
 			const message = result.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed on disk. Refresh the graph before running offline init.')
+				? l10n.t(staleUserMessage(true))
 				: result.error.code === 'SCOPE_DENIED'
 					? l10n.t('Offline init runs only on project architectures, not on linked repositories, so it never changes a repository\'s lock file or provider cache.')
 					: result.error.code === 'SCHEMA_UNAVAILABLE'
@@ -1308,7 +1579,7 @@ export function activate(context: ExtensionContext): void {
 							: result.error.code === 'LIMIT_EXCEEDED'
 								? l10n.t('Offline init exceeded its time or output limit.')
 								: l10n.t('Offline mirror initialization could not complete.');
-			return { ok: false as const, message };
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseEngineInitOfflineReport(result.value);
 		if (!report) {
@@ -1340,6 +1611,10 @@ export function activate(context: ExtensionContext): void {
 			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision, undefined, cloud)
 		);
 		if (!outcome.ok) {
+			if (outcome.code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
 			if ('cloudProviders' in outcome && outcome.cloudProviders?.length) {
 				const check = l10n.t('Check Sign-In');
 				const withoutCloud = l10n.t('Plan Without Cloud');
@@ -1591,6 +1866,25 @@ export function activate(context: ExtensionContext): void {
 		return focusModeActive;
 	}
 
+	/** Reloads the open architecture and rebases the canvas. A history restore does not use this. */
+	async function reloadOpenArchitecture(workspaceId: string, architectureId: string): Promise<ArchitectureGraph | undefined> {
+		await cancelServiceValidation();
+		const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
+		if (refreshed) {
+			updateStatusBar(refreshed);
+			syncProblems(refreshed);
+			canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+		}
+		return refreshed;
+	}
+
+	/** A command hit a stale revision. Reload, then say whether the canvas caught up. */
+	async function warnAfterStaleReload(before: { readonly workspaceId: string; readonly architectureId: string; readonly sourceRevision: string }): Promise<void> {
+		const refreshed = await reloadOpenArchitecture(before.workspaceId, before.architectureId);
+		const landed = !!refreshed && refreshed.workspaceId === before.workspaceId && refreshed.sourceRevision !== before.sourceRevision;
+		void window.showWarningMessage(l10n.t(staleUserMessage(landed)));
+	}
+
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
@@ -1598,13 +1892,7 @@ export function activate(context: ExtensionContext): void {
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
 		async onRefresh(workspaceId, architectureId) {
-			await cancelServiceValidation();
-			const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
-			if (refreshed) {
-				updateStatusBar(refreshed);
-				syncProblems(refreshed);
-				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
-			}
+			await reloadOpenArchitecture(workspaceId, architectureId);
 		},
 		async onRequestValidation(graph, scope, nodeId, onUpdate) {
 			await cancelServiceValidation();
@@ -1814,6 +2102,7 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, error: dirtyError };
 			}
 			saveAllPreviewTargets.delete(previewToken);
+			const historyStartedAt = Date.now();
 			// The merged text of every file stays in the service; only the token goes back.
 			const call = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('applyFocusedSaveBatch', { ...target, expectedSourceRevision, previewToken }));
 			const result = call.result;
@@ -1823,6 +2112,13 @@ export function activate(context: ExtensionContext): void {
 			const applied = parseSaveAllApply(result.value);
 			if (!applied) {
 				return { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
+			}
+			if (applied.files.length > 1) {
+				await forgeHistory?.recordSave({
+					architectureName: currentArchitectureName,
+					startedAt: historyStartedAt,
+					fileNames: applied.files.map(file => file.fileName),
+				});
 			}
 			const refreshed = await showGraph(provider, treeView, call.target.workspaceId, call.target.architectureId);
 			if (refreshed) {
@@ -1849,6 +2145,17 @@ export function activate(context: ExtensionContext): void {
 			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
 			return result.ok ? result.value : undefined;
 		},
+		async onListRecoveryHistory(workspaceId, architectureId) {
+			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
+			if (!listResult.ok) {
+				return { ok: false as const, message: errorMessage(listResult.error.code) };
+			}
+			const snapshots = parseRecoverySnapshots(listResult.value);
+			return snapshots ? { ok: true as const, snapshots } : { ok: false as const, message: l10n.t('CloudForge received an unexpected recovery history.') };
+		},
+		async onRestoreRecoverySnapshot(snapshotId) {
+			await commands.executeCommand('cloudforge.restoreFromHistory', snapshotId);
+		},
 		async onRenderResourceDraft(resourceId, draft) {
 			const typeName = typeof draft.typeName === 'string' ? draft.typeName : '';
 			const graph = provider.getGraph();
@@ -1867,6 +2174,14 @@ export function activate(context: ExtensionContext): void {
 			return result.ok ? parseSchemaPreview(result.value, resourceId, snap.version) ?? null : null;
 		},
 		onLoadCloudRegions: loadCloudRegions,
+		onLoadAzureVmSizes: loadAzureVmSizes,
+		onLoadAzureAksVersions: loadAzureAksVersions,
+		onLoadAzureDiskSkus: loadAzureDiskSkus,
+		onLoadAzureVmImages: loadAzureVmImages,
+		onLoadAwsInstanceTypes: loadAwsInstanceTypes,
+		onLoadAwsEksVersions: loadAwsEksVersions,
+		onLoadGcpMachineTypes: loadGcpMachineTypes,
+		onLoadGcpGkeVersions: loadGcpGkeVersions,
 		onInspectDependencies: inspectArchitectureDependencies,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadiness,
@@ -1919,10 +2234,17 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, message: l10n.t('Could not write the exported file.') };
 			}
 		},
-		async onRenameArchitecture(_workspaceId, architectureId, name) {
+		async onRenameArchitecture(workspaceId, architectureId, name) {
 			const controller = projectControllerRef.current;
 			if (!controller) {
 				return { ok: false, message: l10n.t('Open a CloudForge project to rename its architectures.') };
+			}
+			if (!controller.current) {
+				await controller.refresh();
+			}
+			if (!controller.current?.architectures.some(item => item.architectureId === architectureId)) {
+				// The project reconnected under new ids since this canvas opened: follow the canvas's architecture by name.
+				architectureId = (await recoverWritableTarget({ workspaceId, architectureId }))?.architectureId ?? architectureId;
 			}
 			return controller.renameArchitecture(architectureId, name);
 		},
@@ -1964,15 +2286,31 @@ export function activate(context: ExtensionContext): void {
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
 				case 'openTemplateLibrary':
-					await commands.executeCommand('cloudforge.openTemplateLibrary');
+					await commands.executeCommand('cloudforge.openTemplateLibrary', 'architecture');
 					return;
 				case 'saveAsTemplate':
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');
+					return;
+				case 'deployArchitecture':
+					await commands.executeCommand('cloudforge.deployArchitecture');
+					return;
+				case 'destroyDeployment':
+					await commands.executeCommand('cloudforge.destroyDeployment');
 					return;
 			}
 		},
 		async onSaveSelectionAsTemplate(addresses) {
 			await commands.executeCommand('cloudforge.templates.saveSelection', [...addresses]);
+		},
+		async onSaveAsNewArchitecture(files, layout) {
+			const created = await projectControllerRef.current?.createArchitectureFromCanvas(
+				files.map(file => ({ fileName: file.fileName, contents: file.contents })),
+				{ templateName: l10n.t('Canvas'), layout, remaps: {}, placement: 'asIs' },
+			);
+			if (created) {
+				// The drawing now lives in its own architecture tab; the start canvas goes back to blank.
+				canvas.refreshStartScreen(true);
+			}
 		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
@@ -1988,11 +2326,23 @@ export function activate(context: ExtensionContext): void {
 			const graph = provider.getGraph();
 			return graph?.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId;
 		},
-		activate: scope => {
+		activate: async graph => {
 			const controller = projectControllerRef.current;
-			return controller?.current?.workspaceId === scope.workspaceId
-				? controller.openArchitecture(scope.architectureId, false)
-				: Promise.resolve(false);
+			const project = controller?.current;
+			if (!controller || !project) {
+				return false;
+			}
+			if (project.workspaceId === graph.workspaceId) {
+				return controller.openArchitecture(graph.architectureId, false);
+			}
+			// The project reconnected and its architectures have new ids: follow this tab's
+			// architecture by name instead of asking the user to reopen it from the project.
+			const matches = project.architectures.filter(item => item.displayName === graph.architectureName);
+			if (matches.length !== 1) {
+				return false;
+			}
+			canvasRef.current?.rebind(graph, { workspaceId: project.workspaceId, architectureId: matches[0].architectureId });
+			return controller.openArchitecture(matches[0].architectureId, false);
 		},
 	});
 	canvasRef.current = canvas;
@@ -2298,6 +2648,156 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		canvas.triggerValidation(toCanvasSnapshot(graph, currentArchitectureName), 'architecture');
+	}));
+	/**
+	 * Stage 15 guarded deploy: plan with normal refresh and locking, then a native confirmation
+	 * owned by Electron main that names the account, then apply of exactly that plan. Saving or
+	 * generating Terraform never reaches this path.
+	 */
+	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean): Promise<void> {
+		const verb = destroy ? l10n.t('destroy') : l10n.t('deploy');
+		if (canvas.hasUnsavedChangesFor(graph)) {
+			void window.showWarningMessage(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only deploys saved files.', verb));
+			return;
+		}
+		const dirty = dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl');
+		if (dirty) {
+			void window.showWarningMessage(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
+			return;
+		}
+		const cloudProviders = await linkedPlanProviders(graph.workspaceId);
+		const prepared = await window.withProgress(
+			{
+				location: ProgressLocation.Notification,
+				title: destroy
+					? l10n.t('CloudForge: Planning destroy for {0}…', currentArchitectureName)
+					: l10n.t('CloudForge: Planning deployment for {0}…', currentArchitectureName),
+				cancellable: false,
+			},
+			() => callService<unknown>('prepareDeployment', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: graph.sourceRevision,
+				...(cloudProviders.length ? { cloudProviders } : {}),
+				...(destroy ? { destroy: true } : {}),
+			})
+		);
+		if (!prepared.ok) {
+			const code = prepared.error.code;
+			if (code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
+			void window.showErrorMessage(
+				code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
+					: code === 'INVALID_STATE' ? l10n.t('CloudForge could not prepare the deployment. Check that the linked cloud account is signed in, no other deployment is running, and the architecture has no remote backend block (local state only for now).')
+						: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or the plan output was unusable. Initialise providers first.')
+							: code === 'LIMIT_EXCEEDED' ? l10n.t('The deployment plan exceeded its time or output limit.')
+								: l10n.t('CloudForge could not prepare the deployment.')
+			);
+			return;
+		}
+		const plan = parsePreparedDeployment(prepared.value);
+		if (!plan) {
+			void window.showErrorMessage(l10n.t('The CloudForge service returned an invalid deployment plan.'));
+			return;
+		}
+		deployOutput.clear();
+		deployOutput.append(formatPreparedDeployment(plan, currentArchitectureName));
+		const openLog = l10n.t('Open Deploy Log');
+		if (plan.status === 'failed') {
+			const first = plan.diagnostics[0]?.summary;
+			const picked = await window.showErrorMessage(first ? l10n.t('The deployment plan failed: {0}', first) : l10n.t('The deployment plan failed. Initialise providers and check the log.'), openLog);
+			if (picked === openLog) { deployOutput.show(true); }
+			return;
+		}
+		if (plan.status === 'noChanges' || !plan.deploymentId) {
+			void window.showInformationMessage(destroy ? l10n.t('Nothing to destroy: the state has no resources.') : l10n.t('Nothing to deploy: the cloud already matches the Terraform.'));
+			return;
+		}
+		deployOutput.show(true);
+		// Electron main shows the native confirmation naming the account; cancelling changes nothing.
+		const started = await callService<unknown>('startDeployment', {
+			workspaceId: graph.workspaceId,
+			architectureId: graph.architectureId,
+			expectedSourceRevision: graph.sourceRevision,
+			deploymentId: plan.deploymentId,
+			...(cloudProviders.length ? { cloudProviders } : {}),
+		});
+		if (!started.ok) {
+			const code = started.error.code;
+			if (code === 'CANCELLED') {
+				deployOutput.appendLine(l10n.t('Cancelled. Nothing was changed.'));
+				void window.showInformationMessage(l10n.t('Cancelled. Nothing was changed.'));
+				return;
+			}
+			if (code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
+			void window.showErrorMessage(l10n.t('The reviewed plan is no longer valid (expired, replaced, or the signed-in account changed). Review the plan again.'));
+			return;
+		}
+		const final = await window.withProgress(
+			{
+				location: ProgressLocation.Notification,
+				title: destroy ? l10n.t('CloudForge: Destroying {0}', currentArchitectureName) : l10n.t('CloudForge: Deploying {0}', currentArchitectureName),
+				cancellable: false,
+			},
+			async progress => {
+				const deploymentId = plan.deploymentId!;
+				for (; ;) {
+					await new Promise(resolve => setTimeout(resolve, 3000));
+					const polled = await callService<unknown>('pollDeployment', { workspaceId: graph.workspaceId, deploymentId });
+					const current = polled.ok ? parseDeploymentProgress(polled.value) : undefined;
+					if (!current) {
+						return undefined;
+					}
+					if (current.state !== 'running') {
+						return current;
+					}
+					progress.report({ message: l10n.t('{0} s. Keep this window open.', Math.round(current.durationMs / 1000)) });
+				}
+			}
+		);
+		await presentDeploymentResult(final, destroy);
+	}
+
+	async function presentDeploymentResult(result: DeploymentProgress | undefined, destroy: boolean): Promise<void> {
+		const openLog = l10n.t('Open Deploy Log');
+		if (!result) {
+			deployOutput.appendLine(l10n.t('Lost track of the deployment. It may still be running or may have changed resources; check the cloud and plan again before retrying.'));
+			const picked = await window.showWarningMessage(l10n.t('CloudForge lost track of the deployment. Check the cloud before retrying.'), openLog);
+			if (picked === openLog) { deployOutput.show(true); }
+			return;
+		}
+		deployOutput.appendLine('');
+		deployOutput.append(formatDeploymentResult(result));
+		const message = result.state === 'succeeded'
+			? (destroy ? l10n.t('Destroyed {0}.', currentArchitectureName) : l10n.t('Deployed {0}.', currentArchitectureName))
+			: result.state === 'interrupted'
+				? l10n.t('The deployment was interrupted and its outcome is unknown. Review the state and plan again before retrying.')
+				: l10n.t('The deployment failed and some resources may have changed. Plan again before retrying.');
+		const show = result.state === 'succeeded' ? window.showInformationMessage : window.showErrorMessage;
+		const picked = await show(message, openLog);
+		if (picked === openLog) { deployOutput.show(true); }
+	}
+
+	context.subscriptions.push(commands.registerCommand('cloudforge.deployArchitecture', async () => {
+		const graph = provider.getGraph();
+		if (!graph) {
+			void window.showInformationMessage(l10n.t('Open an architecture before deploying.'));
+			return;
+		}
+		await deployArchitecture(graph, false);
+	}));
+	context.subscriptions.push(commands.registerCommand('cloudforge.destroyDeployment', async () => {
+		const graph = provider.getGraph();
+		if (!graph) {
+			void window.showInformationMessage(l10n.t('Open an architecture before destroying its deployment.'));
+			return;
+		}
+		await deployArchitecture(graph, true);
 	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.runEnginePlan', async () => {
 		const graph = provider.getGraph();
@@ -2762,6 +3262,10 @@ export function activate(context: ExtensionContext): void {
 			() => runArchitectureEngineInitOffline(graph.workspaceId, graph.architectureId, graph.sourceRevision)
 		);
 		if (!outcome.ok) {
+			if (outcome.code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
 			void window.showWarningMessage(outcome.message);
 			return;
 		}
@@ -2961,6 +3465,10 @@ export function activate(context: ExtensionContext): void {
 			() => runArchitectureEngineInitOffline(current.workspaceId, current.architectureId, current.sourceRevision, undefined, creatingLock)
 		);
 		if (!init.ok) {
+			if (init.code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(current);
+				return;
+			}
 			void window.showWarningMessage(init.message, showProviders).then(reveal);
 			return;
 		}
@@ -3511,7 +4019,215 @@ export function activate(context: ExtensionContext): void {
 				l10n.t('Recovered interrupted provider upgrade and restored {0} file(s): {1}.', recovery.restoredFiles.length, recovery.restoredFiles.join(', '))
 			);
 		}),
+		commands.registerCommand('cloudforge.restoreFromHistory', async (rawSnapshotId?: unknown) => {
+			// The History tab passes the chosen copy's ID; the command palette opens a picker instead.
+			const requestedId = isOpaqueRecoveryId(rawSnapshotId) ? rawSnapshotId : undefined;
+			const graph = provider.getGraph();
+			if (!graph) {
+				void window.showInformationMessage(l10n.t('Open an architecture before restoring a file from history.'));
+				return;
+			}
+			// A restore writes disk files, so unsaved Studio edits or open editor buffers must not be left behind.
+			if (canvas.hasUnsavedChangesFor(graph)) {
+				void window.showWarningMessage(l10n.t('Save the Studio changes to Terraform or discard them before restoring a file from history.'));
+				return;
+			}
+			if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+				void window.showWarningMessage(l10n.t('Save or discard unsaved Terraform editor changes before restoring a file from history.'));
+				return;
+			}
+			const listResult = await callService<unknown>('listRecoverySnapshots', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+			});
+			if (!listResult.ok) {
+				showServiceError(listResult.error);
+				return;
+			}
+			const snapshots = parseRecoverySnapshots(listResult.value);
+			if (!snapshots) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected recovery history.'));
+				return;
+			}
+			if (snapshots.length === 0) {
+				void window.showInformationMessage(l10n.t('No saved history for {0} yet. CloudForge keeps a copy of a file each time the canvas saves over it.', currentArchitectureName));
+				return;
+			}
+			const requested = requestedId === undefined ? undefined : snapshots.find(snapshot => snapshot.snapshotId === requestedId);
+			if (requestedId !== undefined && !requested) {
+				void window.showInformationMessage(l10n.t('That saved copy is no longer available. Refresh the History list and try again.'));
+				return;
+			}
+			const picked = requested ? { description: new Date(requested.createdAt).toLocaleString(), snapshot: requested } : await window.showQuickPick(
+				snapshots.map(snapshot => ({
+					label: snapshot.fileName,
+					description: new Date(snapshot.createdAt).toLocaleString(),
+					detail: l10n.t('{0} bytes · {1}', snapshot.bytes, snapshot.sha256.slice(0, 8)),
+					snapshot,
+				})),
+				{
+					title: l10n.t('Restore from History ({0})', currentArchitectureName),
+					placeHolder: l10n.t('Choose the saved copy to restore. The copy is from just before that save.'),
+					matchOnDescription: true,
+				}
+			);
+			if (!picked) {
+				return;
+			}
+			const previewResult = await callService<unknown>('previewRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: graph.sourceRevision,
+				snapshotId: picked.snapshot.snapshotId,
+			});
+			if (!previewResult.ok) {
+				showServiceError(previewResult.error);
+				return;
+			}
+			const preview = parseRestoreSnapshotPreview(previewResult.value);
+			if (!preview || preview.snapshotId !== picked.snapshot.snapshotId) {
+				void window.showErrorMessage(l10n.t('CloudForge received an unexpected restore preview.'));
+				return;
+			}
+			const restoreLabel = l10n.t('Restore');
+			const confirm = await window.showWarningMessage(
+				preview.created
+					? l10n.t('Restore {0} from {1}? The file no longer exists and will be created ({2} lines).', preview.fileName, picked.description, preview.addedLines)
+					: l10n.t('Restore {0} from {1}? {2} line(s) added, {3} removed. The current file is kept in history, so you can undo this with another restore.', preview.fileName, picked.description, preview.addedLines, preview.removedLines),
+				{ modal: true },
+				restoreLabel
+			);
+			if (confirm !== restoreLabel) {
+				return;
+			}
+			const applyResult = await callService<unknown>('applyRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: preview.sourceRevision,
+				snapshotId: preview.snapshotId,
+				previewToken: preview.previewToken,
+			});
+			if (!applyResult.ok) {
+				showServiceError(applyResult.error);
+				return;
+			}
+			const applied = parseRestoreSnapshotApply(applyResult.value);
+			// The canvas re-reads the files. Undo starts from this restored graph so a later undo cannot put the old file back over it.
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
+			}
+			void window.showInformationMessage(l10n.t('Restored {0}.', applied?.fileName ?? preview.fileName));
+		}),
 	);
+	forgeHistory = activateForgeHistory(context, {
+		getScope: () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return undefined;
+			}
+			return { workspaceId: graph.workspaceId, architectureId: graph.architectureId, architectureName: currentArchitectureName };
+		},
+		onDidChangeScope: listener => provider.onDidChangeGraph(listener),
+		listSnapshots: async (workspaceId, architectureId) => {
+			const listed = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
+			return listed.ok ? parseRecoverySnapshots(listed.value) : undefined;
+		},
+		blockReason: () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return l10n.t('Open an architecture before reverting history.');
+			}
+			if (canvas.hasUnsavedChangesFor(graph)) {
+				return l10n.t('Save or discard Studio changes before reverting history.');
+			}
+			if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+				return l10n.t('Save or discard unsaved Terraform editor changes before reverting history.');
+			}
+			return undefined;
+		},
+		restoreSnapshot: async snapshotId => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return { ok: false, message: l10n.t('Open an architecture before restoring history.') };
+			}
+			const previewResult = await callService<unknown>('previewRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: graph.sourceRevision,
+				snapshotId,
+			});
+			if (!previewResult.ok) {
+				return { ok: false, message: errorMessage(previewResult.error.code) };
+			}
+			const preview = parseRestoreSnapshotPreview(previewResult.value);
+			if (!preview || preview.snapshotId !== snapshotId) {
+				return { ok: false, message: l10n.t('CloudForge received an unexpected restore preview.') };
+			}
+			const applyResult = await callService<unknown>('applyRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: preview.sourceRevision,
+				snapshotId: preview.snapshotId,
+				previewToken: preview.previewToken,
+			});
+			if (!applyResult.ok) {
+				return { ok: false, message: errorMessage(applyResult.error.code) };
+			}
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
+			}
+			return { ok: true };
+		},
+		deleteCreatedFile: async fileName => {
+			const folder = projectControllerRef.current?.projectFolder();
+			if (!folder || !isPathComponent(currentArchitectureName) || !isSafeHistoryFile(fileName)) {
+				return { ok: false, message: l10n.t('CloudForge will not remove {0}.', fileName) };
+			}
+			const uri = Uri.joinPath(folder, 'architectures', currentArchitectureName, fileName);
+			let bytes: Uint8Array;
+			try {
+				bytes = await workspace.fs.readFile(uri);
+			} catch {
+				return { ok: true, bytes: new Uint8Array() };
+			}
+			try {
+				await workspace.fs.delete(uri);
+			} catch {
+				return { ok: false, message: l10n.t('CloudForge could not remove {0}.', fileName) };
+			}
+			return { ok: true, bytes };
+		},
+		writeFileBack: async (fileName, bytes) => {
+			const folder = projectControllerRef.current?.projectFolder();
+			if (!folder || !isPathComponent(currentArchitectureName) || !isSafeHistoryFile(fileName)) {
+				return { ok: false, message: l10n.t('CloudForge will not write {0}.', fileName) };
+			}
+			try {
+				await workspace.fs.writeFile(Uri.joinPath(folder, 'architectures', currentArchitectureName, fileName), bytes);
+			} catch {
+				return { ok: false, message: l10n.t('CloudForge could not write {0}.', fileName) };
+			}
+			return { ok: true };
+		},
+		onChanged: async () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return;
+			}
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
+			}
+		},
+	});
 	context.subscriptions.push(commands.registerCommand('cloudforge.extractMirrorSchema', async (rawKey?: unknown) => {
 		const preselectedKey: MirrorPackageKey | undefined = rawKey === undefined ? undefined : parseMirrorPackageKeyStrict(rawKey);
 		if (rawKey !== undefined && !preselectedKey) {
@@ -3750,7 +4466,9 @@ export function activate(context: ExtensionContext): void {
 			if (!graph || graph.architectureId !== architectureId) {
 				return;
 			}
+			const previousName = currentArchitectureName;
 			currentArchitectureName = name;
+			void forgeHistory?.renameArchitecture(previousName, name);
 			updateStatusBar(graph);
 			// Re-send the same graph with the new title; Studio keeps its unsaved canvas edits.
 			canvas.updateIfOpen(toCanvasSnapshot(graph, name));
@@ -3846,36 +4564,49 @@ export function activate(context: ExtensionContext): void {
 		if (!files.length || files.length > 16 || files.some(file => !isArchitectureSourceName(file.fileName))) {
 			return { ok: false as const, message: l10n.t('CloudForge could not add this template. Review the plan again.') };
 		}
-		const previewed = await callService<unknown>('previewFocusedSaveBatch', {
-			workspaceId: graph.workspaceId,
-			architectureId: graph.architectureId,
+		// The project view can stay open while the service has a different architecture selected,
+		// or has minted new ids after a reconnect. The same recovery a canvas save uses selects
+		// this architecture and retries once.
+		const requested = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		const previewed = await callWritable(requested, target => callService<unknown>('previewFocusedSaveBatch', {
+			workspaceId: target.workspaceId,
+			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
 			files: files.map(file => ({ fileName: file.fileName, contents: file.contents })),
-		});
-		if (!previewed.ok) {
-			return { ok: false as const, message: draftSaveErrorMessage(previewed.error.code).message };
+		}));
+		if (!previewed.result.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
 		}
-		const preview = parseSaveAllPreview(previewed.value);
+		const preview = parseSaveAllPreview(previewed.result.value);
 		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
 			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
 		}
-		const applied = await callService<unknown>('applyFocusedSaveBatch', {
-			workspaceId: graph.workspaceId,
-			architectureId: graph.architectureId,
+		const applied = await callWritable(previewed.target, target => callService<unknown>('applyFocusedSaveBatch', {
+			workspaceId: target.workspaceId,
+			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
 			previewToken: preview.previewToken,
-		});
-		if (!applied.ok) {
-			return { ok: false as const, message: draftSaveErrorMessage(applied.error.code).message };
+		}));
+		if (!applied.result.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(applied.result.error.code).message };
 		}
-		if (!parseSaveAllApply(applied.value)) {
+		const appliedSave = parseSaveAllApply(applied.result.value);
+		if (!appliedSave) {
 			return { ok: false as const, message: l10n.t('CloudForge could not confirm the save. Refresh the architecture before trying again.') };
 		}
-		const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+		await forgeHistory?.recordOperation({
+			architectureName: currentArchitectureName,
+			label: l10n.t('Added a template'),
+			createdFiles: appliedSave.files.filter(file => file.created).map(file => file.fileName),
+			snapshotIds: [],
+		});
+		templatesController.rememberOpenArchitecture(applied.target.architectureId);
+		const refreshed = await showGraph(provider, treeView, applied.target.workspaceId, applied.target.architectureId);
 		if (refreshed) {
 			updateStatusBar(refreshed);
 			syncProblems(refreshed);
-			canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			// Take the user to the architecture the template went into, opening its tab if needed.
+			canvas.show(toCanvasSnapshot(refreshed, currentArchitectureName), false);
 		}
 		return { ok: true as const };
 	};
@@ -3891,7 +4622,18 @@ export function activate(context: ExtensionContext): void {
 			} : undefined;
 		},
 		onDidChangeProject: projectChanged.event,
-		createArchitecture: (name, files, layout) => templatesController.createArchitectureFromTemplateFiles(name, files, layout),
+		createArchitecture: async (name, files, layout) => {
+			const created = await templatesController.createArchitectureFromTemplateFiles(name, files, layout);
+			if (created) {
+				await forgeHistory?.recordOperation({
+					architectureName: name,
+					label: l10n.t('Created {0} from a template', name),
+					createdFiles: files.map(file => file.fileName),
+					snapshotIds: [],
+				});
+			}
+			return created;
+		},
 		readActiveArchitecture,
 		applyNewArchitectureFiles,
 		isValidArchitectureName,
@@ -3919,6 +4661,7 @@ export function activate(context: ExtensionContext): void {
 		projectWorkspaceId: () => projectControllerRef.current?.current?.workspaceId,
 		onDidChangeProject: projectChanged.event,
 		openNodeSource: (graph, nodeId) => openNodeSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, nodeId),
+		reloadArchitecture: (workspaceId, architectureId) => reloadOpenArchitecture(workspaceId, architectureId).then(() => undefined),
 	});
 
 	// Stage 12B: Learning Studio, 12 baked-in skills, 6 multi-cloud starter blueprints,
@@ -3928,17 +4671,9 @@ export function activate(context: ExtensionContext): void {
 		getGraph: () => provider.getGraph(),
 		onDidChangeGraph: provider.onDidChangeTreeData,
 		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined,
-		async reloadActiveArchitecture() {
+		reloadActiveArchitecture() {
 			const current = provider.getGraph();
-			if (!current) {
-				return;
-			}
-			const refreshed = await showGraph(provider, treeView, current.workspaceId, current.architectureId);
-			if (refreshed) {
-				updateStatusBar(refreshed);
-				syncProblems(refreshed);
-				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
-			}
+			return current ? reloadOpenArchitecture(current.workspaceId, current.architectureId).then(() => undefined) : Promise.resolve();
 		}
 	});
 

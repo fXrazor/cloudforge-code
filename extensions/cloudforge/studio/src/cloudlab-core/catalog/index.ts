@@ -140,6 +140,11 @@ let reader: CatalogReader = async (path) => {
   if (!response.ok) throw new Error(`Catalogue file ${path} could not be loaded (${response.status}).`);
   return response.json();
 };
+/** Adds provider rules learnt outside the schema (allowed values, value formats) to loaded definitions. */
+let attributeEnhancer: (type: string, attributes: AttrDef[]) => AttrDef[] = (_type, attributes) => attributes;
+export const setAttributeEnhancer = (enhance: (type: string, attributes: AttrDef[]) => AttrDef[]) => { attributeEnhancer = enhance; };
+/** Re-apply the enhancer to loaded definitions after its rules changed (Form Build Terraform --learn-rules). */
+export function refreshEnhancedDefinitions(): void { for (const [type, def] of generated) { generated.set(type, { ...def, attributes: attributeEnhancer(type, def.attributes) }); } changed(); }
 export const setCatalogReader = (r: CatalogReader) => {
   reader = r;
 };
@@ -222,7 +227,7 @@ export async function ensureTypes(types: Iterable<string | undefined>): Promise<
             const data = (await reader(`${key}.json`)) as { resources: ResourceDef[] };
             for (const def of data.resources) {
               const curated = byType.get(def.type);
-              generated.set(def.type, { ...curated, ...def, attributes: promoteAttributeBlocks(def.type, def.attributes, curated?.attributes), ...(curated ? { parents: curated.parents, inherit: curated.inherit, container: curated.container } : {}), generated: true });
+              generated.set(def.type, { ...curated, ...def, attributes: attributeEnhancer(def.type, promoteAttributeBlocks(def.type, def.attributes, curated?.attributes)), ...(curated ? { parents: curated.parents, inherit: curated.inherit, container: curated.container } : {}), generated: true });
               const form = formSchemas.get(def.type);
               if (form) formSchemas.set(def.type, { ...generated.get(def.type)!, attributes: form.attributes });
             }

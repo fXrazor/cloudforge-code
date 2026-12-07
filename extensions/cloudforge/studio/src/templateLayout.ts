@@ -285,7 +285,7 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 	const moveVisual = (position: Position): Position => ({ x: round(position.x + visualOffset.x), y: round(position.y + visualOffset.y) });
 	const moveTechnical = (position: Position): Position => ({ x: round(position.x + technicalOffset.x), y: round(position.y + technicalOffset.y) });
 
-	const idOfAddress = (address: string) => target.get(address)?.id;
+	const idOfAddress = (address: string) => target.get(address)?.id ?? byAddress.get(address)?.id;
 	const parentIds = new Set<string>();
 	for (const [address, resource] of target) {
 		const parentAddress = layout.resources[address].visualParent;

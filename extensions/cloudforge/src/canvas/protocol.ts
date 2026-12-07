@@ -195,6 +195,142 @@ export interface CanvasCloudRegionsPayload {
 	readonly regions: readonly CanvasCloudRegion[];
 }
 
+export interface CanvasAzureVmSkuInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly tier?: string;
+	readonly vCpus?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictedZones?: readonly string[];
+	readonly restrictionReason?: string;
+}
+
+export type CanvasAzureVmSizesStatus = 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+
+export interface CanvasAzureVmSizesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzureVmSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureAksVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly isPreview: boolean;
+	readonly isLts: boolean;
+}
+
+export interface CanvasAzureAksVersionsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly CanvasAzureAksVersionInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureDiskSkuInfo {
+	readonly name: string;
+	readonly tier?: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface CanvasAzureDiskSkusPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzureDiskSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureVmImageInfo {
+	readonly alias?: string;
+	readonly publisher: string;
+	readonly offer: string;
+	readonly sku: string;
+	readonly version: string;
+}
+
+export interface CanvasAzureVmImagesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly images: readonly CanvasAzureVmImageInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsInstanceTypeInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly zones: readonly string[];
+}
+
+export interface CanvasAwsInstanceTypesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly instanceTypes: readonly CanvasAwsInstanceTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsEksVersionInfo {
+	readonly version: string;
+	readonly status?: string;
+	readonly isDefault: boolean;
+	readonly defaultPlatformVersion?: string;
+}
+
+export interface CanvasAwsEksVersionsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly CanvasAwsEksVersionInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpMachineTypeInfo {
+	readonly name: string;
+	readonly guestCpus?: number;
+	readonly memoryMb?: number;
+	readonly isSharedCpu: boolean;
+	readonly description?: string;
+}
+
+export interface CanvasGcpMachineTypesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly machineTypes: readonly CanvasGcpMachineTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpGkeVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly channel?: string;
+}
+
+export interface CanvasGcpGkeVersionsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly CanvasGcpGkeVersionInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -658,12 +794,28 @@ export interface CanvasNotice {
 	readonly message: string;
 }
 
+export interface CanvasRecoverySnapshot {
+	readonly snapshotId: string;
+	/** Unix time in milliseconds. */
+	readonly createdAt: number;
+	readonly fileName: string;
+	readonly bytes: number;
+	readonly sha256: string;
+}
+
 export type ExtensionToWebviewMessage =
+	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly message?: string }
 	| {
 		readonly type: 'graph';
 		readonly graph: CanvasGraphSnapshot;
 		readonly viewState: CanvasViewState;
 		readonly notice: CanvasNotice | null;
+		/**
+		 * A history restore just wrote the files. The canvas adopts this graph as the new
+		 * undo baseline. An ordinary refresh leaves this unset and rebases, so canvas undo
+		 * keeps unsaved edits when something else changes the files.
+		 */
+		readonly historyCheckpoint?: boolean;
 	}
 	| {
 		readonly type: 'selectNode';
@@ -678,6 +830,8 @@ export type ExtensionToWebviewMessage =
 		readonly message: string;
 		/** What the start screen offers when no architecture is open. */
 		readonly start?: CanvasStartContext;
+		/** The drawing on the start canvas was saved as an architecture: start from blank again. */
+		readonly clear?: boolean;
 	}
 	| {
 		readonly type: 'runValidation';
@@ -755,6 +909,38 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'cloudRegions';
 		readonly data: CanvasCloudRegionsPayload;
+	}
+	| {
+		readonly type: 'azureVmSizes';
+		readonly data: CanvasAzureVmSizesPayload;
+	}
+	| {
+		readonly type: 'azureAksVersions';
+		readonly data: CanvasAzureAksVersionsPayload;
+	}
+	| {
+		readonly type: 'azureDiskSkus';
+		readonly data: CanvasAzureDiskSkusPayload;
+	}
+	| {
+		readonly type: 'azureVmImages';
+		readonly data: CanvasAzureVmImagesPayload;
+	}
+	| {
+		readonly type: 'awsInstanceTypes';
+		readonly data: CanvasAwsInstanceTypesPayload;
+	}
+	| {
+		readonly type: 'awsEksVersions';
+		readonly data: CanvasAwsEksVersionsPayload;
+	}
+	| {
+		readonly type: 'gcpMachineTypes';
+		readonly data: CanvasGcpMachineTypesPayload;
+	}
+	| {
+		readonly type: 'gcpGkeVersions';
+		readonly data: CanvasGcpGkeVersionsPayload;
 	}
 	| {
 		readonly type: 'dependencyReport';
@@ -855,12 +1041,16 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
+	| { readonly type: 'requestRecoveryHistory' }
+	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
+	/** Save with no architecture open: create one from the drawn files and keep the canvas layout. */
+	| { readonly type: 'saveAsNewArchitecture'; readonly files: readonly SaveAllFile[]; readonly layout: Record<string, unknown> }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: Readonly<Record<string, unknown>> }
@@ -878,6 +1068,14 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsInstanceTypes'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1298,6 +1496,11 @@ export function isTerraformAddressText(value: unknown): value is string {
 	return typeof value === 'string' && value.length <= 300 && /^(data\.)?(module\.)?[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*$/.test(value);
 }
 
+/** Recovery snapshot IDs are 32 lowercase hex characters from the service. */
+export function isOpaqueRecoveryId(value: unknown): value is string {
+	return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+}
+
 export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') {
 		return undefined;
@@ -1305,6 +1508,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 	switch (value.type) {
 		case 'ready':
 			return { type: 'ready' };
+		case 'requestRecoveryHistory':
+			return { type: 'requestRecoveryHistory' };
+		case 'restoreRecoverySnapshot':
+			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
 		case 'refresh':
 			return { type: 'refresh' };
 		case 'toggleFocusMode':
@@ -1440,6 +1647,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'requestSaveAllPreview', files };
 		}
+		case 'saveAsNewArchitecture': {
+			const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
+			return parsed?.type === 'requestSaveAllPreview' && isRecord(value.layout) && JSON.stringify(value.layout).length <= MAX_TEMPLATE_LAYOUT_BYTES
+				? { type: 'saveAsNewArchitecture', files: parsed.files, layout: value.layout }
+				: undefined;
+		}
 		case 'applySaveAll':
 			return isOpaqueId(value.previewToken) ? { type: 'applySaveAll', previewToken: value.previewToken } : undefined;
 		case 'requestBlockMovePreview': {
@@ -1476,6 +1689,35 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				modulePath.push(segment);
 			}
 			return { type: 'requestModule', modulePath };
+		}
+		case 'requestAzureVmSizes':
+		case 'requestAzureAksVersions':
+		case 'requestAzureDiskSkus':
+		case 'requestAzureVmImages': {
+			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
+			if (!/^[a-z0-9]{2,40}$/.test(location)) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
+		}
+		case 'requestAwsInstanceTypes':
+		case 'requestAwsEksVersions': {
+			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
+			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, region, ...(refresh !== undefined ? { refresh } : {}) };
+		}
+		case 'requestGcpMachineTypes':
+		case 'requestGcpGkeVersions': {
+			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
+			if (location.length < 4 || location.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(location) || !location.includes('-') || location.includes('--')) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestSchemaDiff': {
 			const parseKey = (raw: unknown) => {
@@ -1576,6 +1818,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				&& value.action !== 'upgradeProvider'
 				&& value.action !== 'openTemplateLibrary'
 				&& value.action !== 'saveAsTemplate'
+				&& value.action !== 'deployArchitecture'
+				&& value.action !== 'destroyDeployment'
 			) {
 				return undefined;
 			}

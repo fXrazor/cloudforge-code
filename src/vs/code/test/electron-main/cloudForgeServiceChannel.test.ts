@@ -71,9 +71,10 @@ const fabrikamWindow: FakeWindow = {
 	resolved: resolved(fabrikamWorkspace, [URI.file('D:\\Work\\Fabrikam'), URI.file('D:\\Work\\fabrikam-network')])
 };
 
-function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[] } = {}) {
+function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
 	const services = new Map<number, FakeService>();
 	const dialogs: electron.OpenDialogOptions[] = [];
+	const messageBoxes: electron.MessageBoxOptions[] = [];
 	const pending = [...windows];
 	const broker = new CloudForgeServiceBroker(
 		'C:\\app',
@@ -94,6 +95,13 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 			showOpenDialog: async dialogOptions => {
 				dialogs.push(dialogOptions);
 				return options.picked ? { canceled: false, filePaths: [...options.picked] } : { canceled: true, filePaths: [] };
+			},
+			showMessageBox: async boxOptions => {
+				messageBoxes.push(boxOptions);
+				if (Array.isArray(options.confirm)) {
+					return options.confirm[messageBoxes.length - 1] ?? { response: 0, checkboxChecked: false };
+				}
+				return { response: options.confirm ? 1 : 0, checkboxChecked: options.confirm === true };
 			}
 		},
 		() => {
@@ -105,7 +113,7 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 	);
 	const call = (windowId: number, method: string, params: unknown) => broker.call<CloudForgeCallResult>(`window:${windowId}`, method, params);
 	const callsByWindow = () => Object.fromEntries([...services].map(([id, service]) => [id, service.calls]));
-	return { broker, call, callsByWindow, dialogs };
+	return { broker, call, callsByWindow, dialogs, messageBoxes };
 }
 
 suite('CloudForgeServiceChannel', () => {
@@ -379,6 +387,68 @@ suite('CloudForgeServiceChannel', () => {
 			]
 		});
 		await broker.stop();
+	});
+
+	test('forwards catalogue calls and gives refresh and one download a longer limit', async () => {
+		const { broker, call, callsByWindow } = createBroker([contosoWindow]);
+		const coordinate = { templateId: 'example.team.net', version: '1.0.0' };
+		const refreshed = await call(1, 'refreshTemplateCatalogue', {});
+		const listed = await call(1, 'listOnlineTemplatePackages', { limit: 200 });
+		const downloaded = await call(1, 'downloadOnlineTemplatePackage', coordinate);
+		const removed = await call(1, 'removeOnlineTemplatePackage', coordinate);
+		const rejected = await call(1, 'downloadOnlineTemplatePackage', { ...coordinate, url: 'https://evil' });
+		assert.deepStrictEqual([refreshed, listed, downloaded, removed].map(result => result.ok), [true, true, true, true]);
+		assert.deepStrictEqual(rejected.ok ? 'ok' : rejected.error.code, 'INVALID_PARAMS');
+		assert.deepStrictEqual(callsByWindow(), {
+			1: [
+				{ method: 'refreshTemplateCatalogue', params: {}, timeoutMs: 15 * 60 * 1000 },
+				{ method: 'listOnlineTemplatePackages', params: { limit: 200 } },
+				{ method: 'downloadOnlineTemplatePackage', params: coordinate, timeoutMs: 90 * 1000 },
+				{ method: 'removeOnlineTemplatePackage', params: coordinate },
+			]
+		});
+		await broker.stop();
+	});
+
+	test('keeps the deployment confirmation token in Electron main and asks natively before deploying', async () => {
+		const architectureId = `${workspaceId}-architecture-1`;
+		const deploymentId = 'a'.repeat(32);
+		const revision = 'b'.repeat(64);
+		const token = 'c'.repeat(32);
+		const reply: Reply = method => method === 'prepareDeployment'
+			? { status: 'ready', deploymentId, confirmationToken: token, destroy: false, summary: { create: 1, update: 0, replace: 0, delete: 0 }, resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }], cloudTargets: [{ provider: 'azure', targetName: 'Dev subscription', signedInAs: 'dev@example.com' }] }
+			: { deploymentId, state: 'running', destroy: false };
+		const declined = createBroker([contosoWindow], { reply });
+		const prepared = await declined.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, cloudProviders: ['azure'] });
+		assert.ok(prepared.ok && !JSON.stringify(prepared.value).includes(token));
+		assert.strictEqual(validateCloudForgeServiceParams('startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, confirmationToken: token }), undefined);
+		const cancelled = await declined.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, cloudProviders: ['azure'] });
+		assert.deepStrictEqual(cancelled.ok ? 'ok' : cancelled.error.code, 'CANCELLED');
+		assert.deepStrictEqual(declined.callsByWindow()[1].map(call => call.method), ['prepareDeployment']);
+		assert.match(String(declined.messageBoxes[0].detail), /azure: Dev subscription, signed in as dev@example.com/);
+		const replay = await declined.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.deepStrictEqual(replay.ok ? 'ok' : replay.error.code, 'INVALID_STATE');
+		await declined.broker.stop();
+
+		const confirmed = createBroker([contosoWindow], { reply, confirm: true });
+		await confirmed.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+		const started = await confirmed.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.ok(started.ok);
+		assert.deepStrictEqual(confirmed.callsByWindow()[1][1], {
+			method: 'startDeployment',
+			params: { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, confirmationToken: token },
+			timeoutMs: 2 * 60 * 1000
+		});
+		await confirmed.broker.stop();
+
+		// Deploy pressed without the box ticked asks again with a reminder, then proceeds once ticked.
+		const unticked = createBroker([contosoWindow], { reply, confirm: [{ response: 1, checkboxChecked: false }, { response: 1, checkboxChecked: true }] });
+		await unticked.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+		const retried = await unticked.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.ok(retried.ok);
+		assert.strictEqual(unticked.messageBoxes.length, 2);
+		assert.match(String(unticked.messageBoxes[1].detail), /^Tick the box below to confirm/);
+		await unticked.broker.stop();
 	});
 
 	test('returns fixed messages for Stage 2 service errors', async () => {
@@ -809,6 +879,21 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listTemplateSources', {}), {});
 		assert.strictEqual(validateCloudForgeServiceParams('listTemplateSources', { url: 'https://evil' }), undefined);
 
+		assert.deepStrictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', { url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', {}), {});
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { offset: 0, limit: 200 }), { offset: 0, limit: 200 });
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { limit: 0 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { limit: 201 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { query: 'hub' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0' }), { templateId: 'example.team.net', version: '1.0.0' });
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: '..', version: '1.0.0' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0', url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('removeOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0' }), { templateId: 'example.team.net', version: '1.0.0' });
+		assert.strictEqual(validateCloudForgeServiceParams('removeOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0', path: 'C:/x' }), undefined);
+
 		assert.deepStrictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', {}), {});
 		assert.deepStrictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', { replace: true, acceptHighRisk: false }), { replace: true, acceptHighRisk: false });
 		assert.strictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', { archivePath: 'C:\\x.zip' }), undefined);
@@ -1072,6 +1157,23 @@ suite('CloudForgeServiceChannel', () => {
 			architectureId: `${workspaceId}-architecture-1`,
 			extra: true
 		}), undefined);
+	});
+
+	test('validates Stage 16 recovery snapshot list, preview and apply', () => {
+		const scope = { workspaceId: 'ws-1', architectureId: 'arch-1' };
+		const preview = { ...scope, expectedSourceRevision: 'a'.repeat(64), snapshotId: '0123456789abcdef0123456789abcdef' };
+		const apply = { ...preview, previewToken: 'restore-0123' };
+		assert.deepStrictEqual([
+			validateCloudForgeServiceParams('listRecoverySnapshots', scope),
+			validateCloudForgeServiceParams('listRecoverySnapshots', { ...scope, limit: 5 }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', preview),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...preview, snapshotId: '../main.tf' }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...preview, previewToken: 'restore-0123' }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...scope, snapshotId: preview.snapshotId }),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', apply),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', preview),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', { ...apply, contents: 'resource "a" "b" {}' })
+		], [scope, undefined, preview, undefined, undefined, undefined, apply, undefined, undefined]);
 	});
 
 	test('validates listProviderVersions, downloadProviderPackage, and runEngineInitOffline createLockFile parity', () => {

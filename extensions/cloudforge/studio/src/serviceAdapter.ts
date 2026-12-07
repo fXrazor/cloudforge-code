@@ -181,7 +181,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 					...(attr.options ? { options: [...attr.options] } : {}),
 					...(attr.sensitive ? { sensitive: true } : {}),
 				})),
-		}
+			}
 		: undefined;
 
 	const defaultSettings = isModule
@@ -219,6 +219,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.visualParentId !== undefined ? { visualParentId: preserved.visualParentId } : {}),
 		...(preserved?.canvasLocked ? { canvasLocked: true } : {}),
 		positions,
+		hasSource: node.hasSource,
 	};
 }
 
@@ -1034,6 +1035,15 @@ export function buildDraftSavePayload(
 }
 
 /**
+ * True when `next` is the architecture already on the canvas under new ids: the service mints a
+ * new workspace id, and so new architecture ids, each time it reconnects to the project (for
+ * example after a template writes its files), and the canvas then keeps its layout and edits.
+ */
+export function continuesArchitecture(previous: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureName'> | null, next: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureName'>): boolean {
+	return !!previous && previous.workspaceId !== next.workspaceId && previous.architectureName === next.architectureName;
+}
+
+/**
  * What a refresh of the same architecture is projected from: the last state the files said
  * (`baseline`), not the canvas with its unsaved edits, so the new baseline stays a faithful copy
  * of the files and the next three-way save still sees those edits. Resources and connections
@@ -1086,6 +1096,14 @@ export type DraftSavePayload = ReturnType<typeof buildDraftSavePayload>;
  * blocks the canvas no longer generates. Without a baseline nothing can be compared and the
  * result is empty; the single-file save handles that case.
  */
+/** Every Terraform file of a canvas drawn before any architecture was open, to create one from it. */
+export function newArchitectureFiles(architecture: Architecture): { fileName: string; contents: string }[] {
+	return projectSourceFiles(architecture)
+		.filter(fileName => /^[A-Za-z0-9._-]+\.tf$/i.test(fileName) && !fileName.startsWith('.'))
+		.slice(0, 16)
+		.map(fileName => ({ fileName, contents: terraformCode(architecture, undefined, fileName) }));
+}
+
 export function changedFilePayloads(
 	architecture: Architecture,
 	snapshot?: HostGraphSnapshot | null,
@@ -1110,6 +1128,37 @@ export function changedFilePayloads(
 	return payloads.slice(0, 16);
 }
 
+/** The guarded merge would write nothing: every checked file already matches disk. */
+export function savePreviewMatchesDisk(preview: { readonly files: readonly { readonly changed: boolean }[] } | null | undefined): boolean {
+	return !!preview && preview.files.length > 0 && preview.files.every(file => !file.changed);
+}
+
+/**
+ * A save-all preview that writes nothing can still leave Organise blocked. Catalogue icons
+ * and a template layout replace the canvas object after the preview starts, so the object
+ * that was checked is no longer the one on screen. Adopt the present canvas when it still
+ * generates the same Terraform as that check. An edit during the preview keeps the old baseline.
+ */
+export function baselineAfterEmptySavePreview(
+	present: Architecture,
+	checked: Architecture | null | undefined,
+	snapshot?: HostGraphSnapshot | null,
+): Architecture | null {
+	if (!checked) {
+		return null;
+	}
+	if (present === checked) {
+		return present;
+	}
+	if (changedFilePayloads(present, snapshot, checked).length !== 0) {
+		return null;
+	}
+	if (changedFilePayloads(checked, snapshot, present).length !== 0) {
+		return null;
+	}
+	return present;
+}
+
 /**
  * Serialize Studio's presentation state (mode, theme, selection, inspector, viewports, and
  * node positions) into the canonical `CanvasViewState` contract persisted by `CloudForgeCanvasPanel`.
@@ -1119,7 +1168,9 @@ function appearance(architecture: Architecture, addresses: Readonly<Record<strin
 	const out: Record<string, HostResourceAppearance> = {};
 	for (const resource of architecture.resources.slice(0, 2048)) {
 		const icon = resource.catalogue?.icon && !resource.catalogue.icon.endsWith('azure-resource-groups.svg') ? resource.catalogue.icon : undefined;
-		const parent = resource.visualParentId;
+		// Save the box the resource is shown in, including one it follows from its Terraform parent:
+		// that parent is not rebuilt on reopen when the source holds no reference edge to it.
+		const parent = resource.visualParentId === undefined ? resource.parentId : resource.visualParentId;
 		const visualParent = typeof parent === 'string' ? addresses[parent] : parent;
 		const entry: HostResourceAppearance = {
 			...(icon ? { icon } : {}),

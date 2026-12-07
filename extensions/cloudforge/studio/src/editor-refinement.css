@@ -676,7 +676,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 
 /* Long descriptions and identifiers must wrap inside the inspector. Their min-content
    width otherwise widens the side panel and turns on a horizontal scrollbar. */
-.studio .inspector { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.studio .inspector { min-width: 0; max-width: 100%; overflow-wrap: break-word; }
 .studio .inspector .resource-fields,
 .studio .inspector .form-section,
 .studio .inspector .form-section-body,
@@ -733,3 +733,58 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .studio .inspector .policy-field-name,
 .studio .inspector .policy-field-actions { flex-wrap: wrap; }
 .studio .inspector .policy-values-add input { min-width: 0; flex-basis: 8em; }
+
+/* Resource name first: the one name most people edit. The identifier lives under Advanced. */
+.resource-fields > .resource-primary-name { margin: 4px 0 10px; padding: 0 18px; }
+.form-subsection-advanced { margin-top: 8px; }
+.inspector-deploy-tab svg { flex: none; }
+.studio .terraform-unlink-confirm { margin-top: 8px; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
+.studio .terraform-unlink-actions { display: flex; gap: 6px; margin-top: 6px; }
+.studio .separate-child-section { margin: 0 0 8px; }
+.studio .separate-child-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.studio .separate-child-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding: 2px 6px; border-radius: 4px; background: var(--panel-2, rgba(255,255,255,.03)); }
+.studio .separate-child-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; padding: 0; background: transparent; color: var(--text); font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; }
+.studio .separate-child-link:hover { color: var(--accent, #8b5cf6); text-decoration: underline; text-underline-offset: 2px; }
+.studio .separate-child-link:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: 1px; border-radius: 2px; }
+.studio .separate-child-cidr { flex-shrink: 0; white-space: nowrap; font-size: 11px; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.studio .separate-child-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.studio .address-planner { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.studio .address-planner-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.studio .address-planner-title { font-size: 11px; font-weight: 600; color: var(--text); }
+.studio .address-planner-sizes { display: inline-flex; gap: 4px; }
+.studio .address-planner-size { min-height: 24px; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: 4px; background: transparent; color: var(--muted); font-size: 11px; font-family: var(--mono); cursor: pointer; }
+.studio .address-planner-size.is-active { background: var(--accent, #8b5cf6); border-color: var(--accent, #8b5cf6); color: #fff; font-weight: 600; }
+.studio .address-planner-size:focus-visible, .studio .address-planner-chip:focus-visible, .studio .address-planner-seg:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: 1px; }
+.studio .address-planner-space { display: flex; flex-direction: column; gap: 4px; }
+.studio .address-planner-space-meta { display: flex; justify-content: space-between; font-size: 11px; font-variant-numeric: tabular-nums; }
+.studio .address-planner-bar { display: flex; gap: 2px; height: 10px; border-radius: 3px; overflow: hidden; background: var(--border); }
+.studio .address-planner-seg { flex-basis: 0; min-width: 4px; border: 0; padding: 0; }
+.studio .address-planner-seg.is-used { background: var(--accent, #8b5cf6); cursor: pointer; }
+.studio .address-planner-seg.is-used:hover { opacity: .85; }
+.studio .address-planner-seg.is-free { background: var(--panel-2, rgba(255,255,255,.08)); }
+.studio .address-planner-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 4px; margin-top: 2px; }
+.studio .address-planner-chip { min-height: 26px; padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: 4px; background: transparent; color: var(--text); font-size: 11px; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; cursor: pointer; }
+.studio .address-planner-chip:hover { border-color: var(--accent, #8b5cf6); color: var(--accent, #8b5cf6); }
+.studio .subnet-manual-form { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.studio .subnet-manual-mode { display: inline-flex; gap: 4px; }
+.studio .subnet-manual-row, .studio .subnet-attach-row { display: flex; align-items: center; gap: 6px; }
+.studio .subnet-attach-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.studio .subnet-manual-row input, .studio .subnet-manual-row select, .studio .subnet-attach-row select { flex: 1; min-width: 0; min-height: 28px; }
+.studio .live-sku-panel { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.studio .live-sku-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.studio .live-sku-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); cursor: pointer; }
+.studio .live-sku-warning { margin: 0; padding: 6px 8px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--warn, #f59e0b) 45%, var(--border)); background: color-mix(in srgb, var(--warn, #f59e0b) 10%, transparent); color: var(--text); font-size: 11px; }
+.studio .live-sku-search { width: 100%; min-height: 28px; }
+.studio .live-sku-list { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+.studio .live-sku-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding: 3px 6px; border: 1px solid transparent; border-radius: 4px; background: var(--panel-2, rgba(255,255,255,.03)); color: var(--text); text-align: left; cursor: pointer; }
+.studio .live-sku-item:hover { border-color: var(--border-strong); }
+.studio .live-sku-item.is-selected { border-color: var(--accent, #8b5cf6); background: color-mix(in srgb, var(--accent, #8b5cf6) 14%, transparent); }
+.studio .live-sku-item:focus-visible { outline: 2px solid var(--accent, #8b5cf6); outline-offset: 1px; }
+.studio .live-sku-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-family: var(--mono); display: inline-flex; align-items: center; gap: 6px; }
+.studio .live-sku-specs { flex-shrink: 0; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.studio .live-sku-badge { font-style: normal; font-family: var(--sans, inherit); font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 3px; background: color-mix(in srgb, var(--warn, #f59e0b) 18%, transparent); color: var(--warn, #f59e0b); }
+.studio .nested-block > summary .block-remove-icon { margin-left: auto; margin-right: 6px; display: inline-flex; align-items: center; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.studio .nested-block > summary .block-remove-icon:hover { color: var(--danger, #f87171); background: var(--panel-2, rgba(255,255,255,.06)); }
+.studio .nested-block > summary .block-remove-icon:disabled, .studio .remove-block:disabled { opacity: .4; cursor: not-allowed; }
+.studio .nested-block > summary .block-remove-icon:disabled:hover { color: var(--muted); background: transparent; }
+.studio .nested-block .remove-block.code-action { font-size: 12px; margin-top: 6px; }

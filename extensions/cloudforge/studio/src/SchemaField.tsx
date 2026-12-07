@@ -1,9 +1,9 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { LiteralFields } from './LiteralFields.tsx';
 import { ListEntries } from './ListEntries.tsx';
 import type { AttrDef } from './cloudlab-core/catalog/index.ts';
 import { fieldIssue } from './formDefinition.ts';
-import { CircleHelp, CornerDownRight, Link2, TriangleAlert, Variable, X, Code2 } from 'lucide-react';
+import { CircleHelp, CornerDownRight, Link2, TriangleAlert, Variable, X, Code2, Unlink } from 'lucide-react';
 import type { FieldImpact } from './fieldImpact.ts';
 import { resourceRefBindingIssue, variableBindingIssue, variablePreview, type ListEntry, type ResourceRefBinding, type ResourceRefCandidate, type ResourceRefEntry, type VariableBinding } from './fieldBindings.ts';
 import { isSensitiveProperty, type VariableDefinition } from './variables.ts';
@@ -28,11 +28,11 @@ export type FieldResourceReference = {
 	onReveal?: (id: string) => void;
 };
 /** Literal, input, typed resource reference and inherited modes share the same field in both resource editors. */
-export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, inheritance, resourceReference, list, path, impact, terraform }: {
+export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, inheritance, resourceReference, list, path, impact, terraform, hint }: {
 	name:string; value:string; definition?:AttrDef; onChange:(value:string)=>void; variables?:VariableDefinition[]; binding?:VariableBinding;
 	onBind?:(variableId?:string,path?:string[])=>void; onManageVariables?:()=>void; inheritance?:FieldInheritance; resourceReference?:FieldResourceReference; path?:string; impact?:FieldImpact;
-	terraform?: { expression: string; onConfigure?: () => void } & Omit<ConfiguredValueProps, 'expression'>;
-	onUnset?: () => void; list?: FieldList;
+	terraform?: { expression: string; onConfigure?: () => void; onUnlink?: () => void } & Omit<ConfiguredValueProps, 'expression'>;
+	onUnset?: () => void; list?: FieldList; hint?: { text: string; suggestion?: string; onUse?: (value: string) => void };
 }) {
 	const id = useId(); const reference = inheritance?.reference;
 	const shape = definition?.literalShape;
@@ -56,6 +56,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	const isToggle = definition?.type==='bool' && !definition.options?.length && (!value || value==='true' || value==='false');
 	const fixed = () => { inheritance?.onInherit(false); onBind?.(undefined); if (!mixed) { resourceReference?.onSelect(undefined); } };
 	const props = {id,value,'aria-invalid':!!issue,'aria-required':!!definition?.required,'aria-describedby':id+'-help',onChange:(event:React.ChangeEvent<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>)=>onChange(event.target.value)};
+	const hintNode = hint && <p className="field-help address-hint">{hint.text}{hint.suggestion && hint.onUse && <> <button type="button" className="quiet-button" onClick={() => hint.onUse?.(hint.suggestion!)}>Use {hint.suggestion}</button></>}</p>;
 	return <div className="schema-field" data-field-path={path??name}>
 		<div className="schema-field-heading">
 			<div className="field-label-help">
@@ -68,7 +69,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 				<VariablePicker onManageVariables={onManageVariables} sensitiveField={isSensitiveProperty(name,definition?.sensitive)} name={name} variables={variables} selectedId={binding?.variableId} selectedPath={binding?.path} definition={definition} onSelect={onBind}/>
 			</div>:<span className="schema-field-type">{definition?.type??'value'}</span>}
 		</div>
-		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><strong>Configured in Terraform</strong><ConfiguredValue {...terraform}/><code>{terraform.expression}</code>{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}</div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
+		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><strong>Configured in Terraform</strong><ConfiguredValue {...terraform}/><code>{terraform.expression}</code>{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}{terraform.onUnlink && <UnlinkTerraform expression={terraform.expression} onUnlink={terraform.onUnlink}/>}</div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
 			<span className="inheritance-label"><CornerDownRight size={13}/>Inherited from container</span>
 			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{reference.source.label||reference.source.name}</strong><span>{reference.attribute}</span></button>
 			<code>{reference.expression}</code><button className="inheritance-override" onClick={fixed}>Use own value</button>
@@ -94,5 +95,16 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		{!reference&&inheritance?.available&&<button className="restore-inheritance" onClick={()=>inheritance.onInherit(true)}>Use inherited {inheritance.available.source.name}.{inheritance.available.attribute}</button>}
 		<div id={id+'-help'} className={issue?'schema-field-error':'field-help'}>{issue??definition?.description}</div>
 		{impact && <div className="field-impact" role="note"><TriangleAlert size={15}/><div><strong>{impact.kind === 'replacement' ? 'May replace an existing resource' : 'May stop the instance to update'}</strong><p>{impact.kind === 'replacement' ? 'Changing this argument can require a new resource. Review the plan for affected dependencies.' : 'Review allow_stopping_for_update and the instance status before changing this argument.'}</p>{impact.docsUrl ? <a href={impact.docsUrl} target="_blank" rel="noreferrer">{impact.source}</a> : <small>{impact.source}</small>}</div></div>}
+		{hintNode}
+	</div>;
+}
+
+/** Hands a field back to the form: removes its Terraform expression from the draft only. */
+function UnlinkTerraform({ expression, onUnlink }: { expression: string; onUnlink: () => void }) {
+	const [asking, setAsking] = useState(false);
+	if (!asking) { return <button type="button" className="code-action terraform-unlink" onClick={() => setAsking(true)}><Unlink size={14} aria-hidden="true"/>Set value in form instead</button>; }
+	return <div className="terraform-unlink-confirm" role="alertdialog" aria-label="Set value in form instead">
+		<p className="field-help">This removes <code>{expression}</code> from this field so you can set a value, variable or resource reference here. Your Terraform files do not change until you save, and Preview &amp; save shows the change first.</p>
+		<div className="terraform-unlink-actions"><button type="button" className="code-action" onClick={() => { setAsking(false); onUnlink(); }}>Remove expression</button><button type="button" className="code-action" onClick={() => setAsking(false)}>Cancel</button></div>
 	</div>;
 }

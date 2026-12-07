@@ -26,6 +26,7 @@ interface EditorInstance extends Disposable {
   getModel: () => (Disposable & { findMatches: (text: string, editable: boolean, regex: boolean, matchCase: boolean, separators: string | null, captures: boolean, limit?: number) => { range: EditorRange }[]; getLineCount: () => number; getLineMaxColumn: (lineNumber: number) => number }) | null
   setSelection: (range: EditorRange) => void
   revealRangeInCenter: (range: EditorRange) => void
+  setScrollLeft?: (left: number) => void
   focus: () => void
   addAction: (action: { id: string; label: string; keybindings: number[]; precondition: string; run: () => void }) => Disposable
   getAction: (id: string) => { run: () => Promise<void> } | null
@@ -35,6 +36,7 @@ interface Monaco {
     create: (element: HTMLElement, options: Record<string, unknown>) => EditorInstance
     defineTheme: (name: string, theme: Record<string, unknown>) => void
     setTheme: (name: string) => void
+    remeasureFonts?: () => void
   }
   languages: {
     getLanguages: () => { id: string }[]
@@ -122,27 +124,39 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     editor?.focus()
     const matches = reveal.query ? editor?.getModel()?.findMatches(reveal.query, false, false, true, null, false, 2) : undefined
     const match = matches?.length === 1 ? matches[0] : undefined
-    if (match) { editor?.setSelection(match.range); editor?.revealRangeInCenter(match.range) }
+    // Lines wrap in the side panel, so keep the start of each line in view after revealing a value.
+    if (match) { editor?.setSelection(match.range); editor?.revealRangeInCenter(match.range); editor?.setScrollLeft?.(0) }
   }, [reveal?.id, state, generation])
 
   useEffect(() => {
     let cancelled = false
     let editor: EditorInstance | undefined
     let subscription: Disposable | undefined
+    let fontListener: (() => void) | undefined
     void loadMonaco().then(async (monaco) => {
       // Let the current HCL paint before synchronous editor construction, even with warm assets.
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      // Monaco measures character widths once, at creation. The JetBrains Mono web font loads
+      // lazily (font-display: swap), so measuring before it arrives puts the cursor and selection
+      // off from the text. Load it first (bounded wait), and remeasure if it arrives later.
+      await Promise.race([
+        document.fonts?.load(`14px "JetBrains Mono"`).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ])
       if (cancelled || !element.current) return
-      editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
+      editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, wordWrap: "on", wrappingIndent: "indent", lineNumbersMinChars: 3, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
       instance.current = editor
       subscription = editor.onDidChangeModelContent(() => { if (!syncing.current) latest.current.onChange(editor!.getValue()) })
-      void document.fonts?.ready.then(() => { if (!cancelled) editor?.layout() })
+      const remeasure = () => { if (!cancelled) { monaco.editor.remeasureFonts?.(); editor?.layout() } }
+      void document.fonts?.ready.then(remeasure)
+      document.fonts?.addEventListener?.("loadingdone", remeasure)
+      fontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure)
       editor.addAction({ id: "forge.applyCode", label: "Apply code to diagram", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onApply?.() } })
       editor.addAction({ id: "forge.discardCode", label: "Discard code changes", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyR], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onDiscard?.() } })
       setState("ready")
       setGeneration((n) => n + 1)
     }).catch(() => { if (!cancelled) setState("error") })
-    return () => { cancelled = true; subscription?.dispose(); const model = editor?.getModel(); editor?.dispose(); model?.dispose(); instance.current = null }
+    return () => { cancelled = true; fontListener?.(); subscription?.dispose(); const model = editor?.getModel(); editor?.dispose(); model?.dispose(); instance.current = null }
   }, [attempt, label, language])
 
   useLayoutEffect(() => {

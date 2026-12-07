@@ -53,6 +53,7 @@
 		facets: { templateType: new Set(), categories: new Set(), difficulty: new Set(), trust: new Set(), source: new Set() },
 		drawer: false, menu: false, previews: {}, details: {}, compat: {}, wizard: undefined, quick: undefined, heroVB: undefined,
 		modal: undefined, pending: undefined, creatingKey: undefined,
+		catalogue: [], catalogueTotal: 0, fetching: undefined,
 	};
 	function remember() {
 		try { vscode.setState({ route: S.route, key: S.key, detailTab: S.detailTab, sort: S.sort, layout: S.layout }); } catch { /* ignore */ }
@@ -426,7 +427,7 @@
 		const key = keyOf(t);
 		const tags = t.categories.map(x => '<span class="tag">' + esc(cap(x)) + '</span>').join('') + trustPill(t);
 		return '<article class="card" data-open="' + esc(key) + '" aria-label="' + esc(cardLabel(t)) + '"' + (S.project ? ' draggable="true" data-template-drag="' + esc(key) + '"' : '') + '>' +
-			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button><button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div></div>' +
+			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button>' + useButtonHtml(t) + '</div></div>' +
 			'<div class="card-body">' +
 			'<div class="card-head">' + providerBadge(t, 26) + '<h3><button type="button" class="card-title" data-open="' + esc(key) + '">' + esc(t.name) + '</button></h3></div>' +
 			'<p class="sum">' + esc(t.summary) + '</p>' +
@@ -447,9 +448,35 @@
 	}
 	function downloadedHint() {
 		const o = S.online;
+		if ((S.catalogueTotal || 0) > 0) { return 'Packages you download from Available to download appear here. Refresh checks the catalogue again.'; }
 		if (!o || o.state === 'notConfigured') { return 'Templates from the CloudForge online catalogue appear here. The online catalogue is not set up in this build yet, so there is nothing to download.'; }
 		if (S.refreshing) { return 'Downloading the online catalogue…'; }
 		return 'Templates from the CloudForge online catalogue appear here. Use Refresh to download them; CloudForge checks the catalogue\u2019s signature and every package before showing it.';
+	}
+	function readCatalogue(value) {
+		if (!Array.isArray(value)) { return []; }
+		return value.filter(item => item && typeof item.templateId === 'string' && typeof item.version === 'string' && typeof item.name === 'string').slice(0, 48);
+	}
+	function catalogueRows() {
+		const q = S.q.trim().toLowerCase();
+		// Provider, level and facet chips describe installed templates. The catalogue index has no provider.
+		if (!q && (S.provider !== 'all' || S.level !== 'all' || facetCount() > 0)) { return []; }
+		const rows = S.catalogue || [];
+		if (!q) { return rows; }
+		return rows.filter(item => (item.name + ' ' + (item.summary || '') + ' ' + item.templateId).toLowerCase().includes(q));
+	}
+	function catalogueShelf() {
+		const rows = catalogueRows();
+		if (!rows.length) { return ''; }
+		const total = S.q.trim() ? rows.length : (S.catalogueTotal || rows.length);
+		const body = rows.map(item => {
+			const id = item.templateId + '@' + item.version;
+			const busy = S.fetching === id;
+			return '<article class="offer"><div><h3>' + esc(item.name) + '</h3><p class="sum">' + esc(item.summary || '') + '</p><p class="note mono">' + esc(item.templateId) + ' · v' + esc(item.version) + '</p></div>' +
+				'<button type="button" class="btn secondary" data-fetch="' + esc(id) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Downloading…' : 'Download') + '</button></article>';
+		}).join('');
+		const more = !S.q.trim() && total > rows.length ? '<p class="hint">Showing ' + rows.length + ' of ' + total + '.</p>' : '';
+		return '<section class="shelf"><div class="shelf-head"><h2>Available to download</h2><span class="n">' + total + '</span></div><div class="offers">' + body + '</div>' + more + '</section>';
 	}
 	function onlineStatusHtml() {
 		const o = S.online;
@@ -502,12 +529,16 @@
 			}).join('') + '</fieldset>';
 		}).join('');
 		let results;
+		const offers = catalogueShelf();
 		if (isFiltering()) {
-			results = shown.length
+			const found = shown.length
 				? '<section class="shelf"><div class="shelf-head"><h2>Results</h2><span class="n">' + shown.length + ' of ' + all.length + '</span></div>' + collection(sorted(shown)) + '</section>'
+				: '';
+			results = found || offers
+				? found + offers
 				: '<div class="empty-state"><strong>No templates match</strong><span>Try fewer filters, or search by resource type such as “nat_gateway”.</span><button type="button" class="btn secondary" data-clear>Clear filters</button></div>';
 		} else if (!all.length) {
-			results = '<div class="empty-state"><strong>No templates yet</strong><span>Import a .cftemplate.zip package, or save an architecture of yours, to add one to My Library.</span><button type="button" class="btn secondary" data-import>Import file…</button>' + (S.project && S.project.activeName ? '<button type="button" class="btn secondary" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '') + '</div>';
+			results = '<div class="empty-state"><strong>No templates yet</strong><span>Import a .cftemplate.zip package, or save an architecture of yours, to add one to My Library.</span><button type="button" class="btn secondary" data-import>Import file…</button>' + (S.project && S.project.activeName ? '<button type="button" class="btn secondary" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '') + '</div>' + offers;
 		} else {
 			const eligible = all.filter(t => t.source === 'builtin' && t.trust === 'official' && t.lifecycle !== 'deprecated');
 			const featured = Object.keys(LEVEL).flatMap(level => eligible.filter(t => t.difficulty === level).slice(0, 2));
@@ -522,6 +553,7 @@
 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
 				(mine.length || saveMine ? '<section class="shelf"><div class="shelf-head"><h2>My Library</h2><span class="n">' + mine.length + '</span>' + saveMine + '<button type="button" class="btn ghost shelf-action" data-openfolder title="Open the templates folder on this PC">Open folder</button></div>' + (mine.length ? collection(sorted(mine)) : '<p class="hint">Save an architecture as a template to reuse it in other projects. Account ids, credentials, state backends and sensitive defaults are left out, and you see the list before anything is saved.</p>') + '</section>' : '') +
 				'<section class="shelf"><div class="shelf-head"><h2>Downloaded</h2><span class="n">' + downloaded.length + '</span><button type="button" class="btn ghost shelf-action" data-openfolder title="Open the templates folder on this PC">Open folder</button></div>' + (downloaded.length ? collection(sorted(downloaded)) : '<p class="hint">' + esc(downloadedHint()) + '</p>') + '</section>' +
+				offers +
 				levelShelves;
 		}
 		const activeChip = S.provider;
@@ -583,6 +615,17 @@
 			'<p class="note">Removing a version removes only its stored package. Save a new version from the ⋯ menu.</p></div>';
 	}
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
+	// Opened from an architecture's canvas: its buttons add there. Opened from the sidebar: they create a new one.
+	const addHere = () => !!(S.project && S.project.activeName && S.project.addHere);
+	const CREATE_TIP = 'Create a new architecture from this template';
+	const addTip = () => 'Add this template to ' + S.project.activeName + ', the architecture that is open';
+	function useButtonHtml(t) {
+		const key = keyOf(t);
+		if (addHere()) {
+			return '<button type="button" class="btn primary" data-add="' + esc(key) + '" title="' + esc(addTip()) + '"' + (addBlocker(t, S.details[key]) ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>';
+		}
+		return '<button type="button" class="btn primary" data-wizard="' + esc(key) + '" title="' + esc(CREATE_TIP) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button>';
+	}
 	function canCreate() { return !!S.project && !S.creatingKey; }
 	function versionKey(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
 	function newerThan(a, b) { const x = versionKey(a), y = versionKey(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }
@@ -754,12 +797,15 @@
 		const blocker = createBlocker(t, d);
 		const addWhy = addBlocker(t, d);
 		const c = compatSummary(t);
+		const active = addHere();
+		const createButton = (kind, label) => '<button type="button" class="btn ' + kind + '" data-wizard="' + esc(S.key) + '" title="' + esc(CREATE_TIP) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>' + label + '</button>';
 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
 			'<p>' + esc(t.summary) + '</p>' +
-			'<div class="det-actions"><button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
-			'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>' +
+			'<div class="det-actions">' + (active
+				? '<button type="button" class="btn primary" data-add="' + esc(S.key) + '" title="' + esc(addTip()) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>' + createButton('secondary', 'New architecture')
+				: createButton('primary', 'Create architecture') + '<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (S.project && S.project.activeName ? ' title="' + esc(addTip()) + '"' : '') + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>') +
 			'<button type="button" class="btn ghost" data-menu aria-haspopup="menu" aria-expanded="' + S.menu + '" title="More actions" aria-label="More actions">⋯</button>' +
 			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + '<button role="menuitem" type="button" data-export="' + esc(S.key) + '">Export package…</button>' + '<button role="menuitem" type="button" data-download="' + esc(S.key) + '">Download…</button>' + (t.source === 'local' ? (S.project && S.project.activeName ? '<button role="menuitem" type="button" data-newversion="' + esc(S.key) + '">Save ' + esc(S.project.activeName) + ' as a new version…</button>' : '') + '<button role="menuitem" type="button" data-editdetails="' + esc(S.key) + '">Edit details…</button><button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : t.source === 'remote' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from Downloaded…</button>' : '') + '</div>' : '') +
 			(blocker ? '<span class="why" id="why-create">' + st('info', blocker) + '</span>' : '') +
@@ -788,6 +834,7 @@
 	let lastFocus = null;
 	function openModal(html, size) {
 		lastFocus = document.activeElement;
+		S.confirmClose = false;
 		$('#modal-root').innerHTML = '<div class="modal-wrap" data-scrim><div class="modal' + (size ? ' ' + size : '') + '" role="dialog" aria-modal="true" aria-labelledby="m-title">' + html + '</div></div>';
 		sizePanAreas();
 		const f = $('#modal-root .modal [autofocus]') || $('#modal-root .modal button, #modal-root .modal input');
@@ -795,15 +842,39 @@
 	}
 	function closeModal() {
 		$('#modal-root').innerHTML = '';
-		S.modal = undefined; S.quick = undefined; S.wizard = undefined; S.add = undefined;
+		S.modal = undefined; S.quick = undefined; S.wizard = undefined; S.add = undefined; S.confirmClose = false;
 		if (lastFocus && lastFocus.focus && document.body.contains(lastFocus)) { lastFocus.focus(); }
+	}
+	function modalHasProgress() {
+		if (S.modal === 'create' && S.wizard) {
+			const W = S.wizard;
+			if (W.step > 1 || (W.name && W.name.trim() !== '')) { return true; }
+			return Object.values(W.values || {}).some(v => typeof v === 'string' && v.trim() !== '');
+		}
+		if (S.modal === 'add' && S.add) {
+			const A = S.add;
+			if (A.stage !== 'values') { return true; }
+			return Object.values(A.values || {}).some(v => typeof v === 'string' && v.trim() !== '');
+		}
+		return false;
+	}
+	function requestCloseModal() {
+		if (!modalHasProgress()) { closeModal(); return; }
+		S.confirmClose = true;
+		refreshModal('m-keep-editing');
+	}
+	function confirmCloseBarHtml() {
+		if (!S.confirmClose) { return ''; }
+		return '<div class="m-confirm-close" role="alert"><span class="ic">' + ICON.warn + '</span><span>You have unsaved wizard progress. Discard your entries and close?</span><span class="sp"></span>' +
+			'<button type="button" class="btn secondary" id="m-keep-editing" data-keep-modal>Keep editing</button>' +
+			'<button type="button" class="btn primary" data-discard-modal>Discard &amp; close</button></div>';
 	}
 	const modalOpen = () => !!$('#modal-root .modal');
 	function quickHtml(t) {
 		const d = S.details[keyOf(t)];
 		return '<div class="m-head"><div class="top"><h2 id="m-title">' + esc(t.name) + '</h2>' + trustPill(t) + '<button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>' +
 			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p></div>' +
-			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button><button type="button" class="btn primary" data-wizard="' + esc(keyOf(t)) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div>';
+			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button>' + useButtonHtml(t) + '</div>';
 	}
 	const NAME_BAD = /[<>:"/\\|?*\u0000-\u001f]/;
 	const RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
@@ -920,7 +991,7 @@
 		return '<div class="m-head"><div class="top"><h2 id="m-title">Create architecture from ' + esc(t.name) + '</h2><button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div>' +
 			'<ol class="steps">' + STEPS.map((s, i) => '<li' + (i + 1 === W.step ? ' aria-current="step"' : i + 1 < W.step ? ' class="done"' : '') + '><b>' + (i + 1 < W.step ? '✓' : i + 1) + '</b>' + s + '</li>').join('') + '</ol></div>' +
 			'<div class="m-body">' + body + '</div>' +
-			'<div class="m-foot"><span class="note">Step ' + W.step + ' of 4</span><span class="sp"></span>' + (W.step > 1 ? '<button type="button" class="btn secondary" data-wstep="-1"' + (busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal>Cancel</button>') +
+			'<div class="m-foot">' + confirmCloseBarHtml() + '<span class="note">Step ' + W.step + ' of 4</span><span class="sp"></span>' + (W.step > 1 ? '<button type="button" class="btn secondary" data-wstep="-1"' + (busy ? ' disabled' : '') + '>Back</button>' : '<button type="button" class="btn secondary" data-close-modal>Cancel</button>') +
 			(W.step < 4 ? '<button type="button" class="btn primary" data-wstep="1"' + (nextDisabled ? ' disabled' : '') + '>Next</button>' : '<button type="button" class="btn primary" data-wcreate' + (busy || !ready || !S.project || !d.details.usable ? ' disabled' : '') + '>' + (busy ? 'Creating…' : 'Create architecture') + '</button>') + '</div>';
 	}
 	function createDraft(key, name = '', values = {}) {
@@ -976,7 +1047,7 @@
 				: d.error ? '<p role="alert">' + esc(d.error) + '</p>'
 					: parameterSummaryHtml(d.fields) + d.fields.map(f => { const g = f.group && f.group !== group ? '<p class="group-title">' + esc(f.group) + '</p>' : ''; group = f.group; return g + fieldHtml(f, A); }).join('') +
 						'<p class="note">A value you enter becomes the default of the variable the template adds. If ' + esc(S.project && S.project.activeName ? S.project.activeName : 'the architecture') + ' already declares a variable with that name, its own value is kept.</p>';
-			return head + '<div class="m-body">' + (A.failure ? '<div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.failure) + '</p></div>' : '') + body + '</div><div class="m-foot"><span class="note">' + esc(plural(asked.length, 'value', 'values')) + ' you can set</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button>' +
+			return head + '<div class="m-body">' + (A.failure ? '<div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.failure) + '</p></div>' : '') + body + '</div><div class="m-foot">' + confirmCloseBarHtml() + '<span class="note">' + esc(plural(asked.length, 'value', 'values')) + ' you can set</span><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button>' +
 				'<button type="button" class="btn primary" data-addreview' + (!d || d.pending || d.error ? ' disabled' : '') + '>Review</button></div>';
 		}
 		if (A.pending && !A.plan) {
@@ -1000,7 +1071,7 @@
 			(ranges.length ? '<p><strong>Address ranges</strong></p>' + addRows(ranges.map(item => esc(item.message))) : '') +
 			'<div class="banner info"><span class="ic">' + ICON.info + '</span><p><strong>Nothing is run.</strong> Existing variables are kept. New variables use the values you entered, or the template defaults. CloudForge does not run terraform init, plan or apply.</p></div>';
 		const busy = !!A.applying;
-		return head + '<div class="m-body">' + body + '</div><div class="m-foot"><span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span><button type="button" class="btn secondary" data-addback' + (busy ? ' disabled' : '') + '>Back</button><button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>' +
+		return head + '<div class="m-body">' + body + '</div><div class="m-foot">' + confirmCloseBarHtml() + '<span class="note">' + esc(plan.architectureName || '') + '</span><span class="sp"></span><button type="button" class="btn secondary" data-addback' + (busy ? ' disabled' : '') + '>Back</button><button type="button" class="btn secondary" data-close-modal' + (busy ? ' disabled' : '') + '>Cancel</button>' +
 			'<button type="button" class="btn primary" data-addapply' + (busy || !files.length ? ' disabled' : '') + '>' + (busy ? 'Adding…' : 'Add to architecture') + '</button></div>';
 	}
 	function openAdd(key) {
@@ -1080,6 +1151,9 @@
 				S.loading = false;
 				if (m.page) { S.page = m.page; S.error = undefined; } else { S.error = m.error || 'Unknown error.'; }
 				S.online = m.online || undefined; S.refreshing = !!m.refreshing;
+				S.catalogue = readCatalogue(m.catalogue);
+				S.catalogueTotal = Number.isFinite(m.catalogueTotal) ? m.catalogueTotal : S.catalogue.length;
+				S.fetching = undefined;
 				if (S.route === 'details' && S.key) { needDetails(S.key); needCompat(S.key); }
 				// With an architecture open, each card shows whether the template fits it.
 				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
@@ -1154,7 +1228,9 @@
 				applyFocus(m);
 				break;
 			case 'toast':
+				if (m.kind === 'err' || m.kind === 'warn') { S.fetching = undefined; }
 				toast(m.message, m.kind || 'info');
+				if (S.route === 'library') { render(); }
 				break;
 		}
 	});
@@ -1168,7 +1244,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-keep-modal],[data-discard-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download],[data-fetch]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1185,8 +1261,10 @@
 			if (d.zoom === 'fit') { setVB(svg, svg.dataset.vb.split(' ').map(Number)); if (svg.closest('#hero')) { S.heroVB = undefined; } } else { zoomSvg(svg, d.zoom === 'in' ? 1 / 1.25 : 1.25); }
 			return;
 		}
-		if (d.scrim !== undefined) { if (e.target === el) { closeModal(); } return; }
-		if (d.closeModal !== undefined) { closeModal(); return; }
+		if (d.scrim !== undefined) { if (e.target === el) { requestCloseModal(); } return; }
+		if (d.closeModal !== undefined) { requestCloseModal(); return; }
+		if (d.keepModal !== undefined) { S.confirmClose = false; refreshModal(); return; }
+		if (d.discardModal !== undefined) { closeModal(); return; }
 		if (d.quick) { e.stopPropagation(); openQuick(d.quick); return; }
 		if (d.wizard) { e.stopPropagation(); if (!el.disabled) { openWizard(d.wizard); } return; }
 		if (d.add && d.addapply === undefined) { e.stopPropagation(); if (!el.disabled) { openAdd(d.add); } return; }
@@ -1214,6 +1292,15 @@
 			if (d[attr]) { S.menu = false; const t = byKey(d[attr]); if (t) { post({ type, templateId: t.id, version: t.version }); } render(); return; }
 		}
 		if (d.copy) { S.menu = false; post({ type: 'copy', text: d.copy }); render(); return; }
+		if (d.fetch && !el.disabled) {
+			const at = d.fetch.lastIndexOf('@');
+			if (at > 0) {
+				S.fetching = d.fetch;
+				post({ type: 'downloadOnline', templateId: d.fetch.slice(0, at), version: d.fetch.slice(at + 1) });
+				render();
+			}
+			return;
+		}
 		if (d.openfolder) { post({ type: 'openFolder' }); return; }
 		if (d.remove) { S.menu = false; const t = byKey(d.remove); if (t) { post({ type: 'remove', templateId: t.id, version: t.version }); } render(); return; }
 		if (d.openfile) { const t = byKey(S.key); if (t) { post({ type: 'openFile', templateId: t.id, version: t.version, fileName: d.openfile }); } return; }
@@ -1272,7 +1359,10 @@
 		const active = document.activeElement;
 		const typing = active && /INPUT|TEXTAREA|SELECT/.test(active.tagName);
 		if (e.key === 'Escape') {
-			if (modalOpen()) { closeModal(); }
+			if (modalOpen()) {
+				if (S.confirmClose) { S.confirmClose = false; refreshModal(); }
+				else { requestCloseModal(); }
+			}
 			else if (S.drawer) { S.drawer = false; render(); }
 			else if (S.menu) { S.menu = false; render(); }
 			return;

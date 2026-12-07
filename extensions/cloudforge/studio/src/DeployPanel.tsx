@@ -1,0 +1,142 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import { FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2 } from 'lucide-react';
+import { deployIntro, engineLabel } from './deployCopy.ts';
+import type { IssuesHostContext } from './IssuesPanel.tsx';
+
+/**
+ * Deployment options: preview plan, deploy and destroy (each confirmed natively by the host
+ * with the account named), provider readiness, offline init, provider upgrade and bundle export.
+ * Issues stay in the Issues tab.
+ */
+export function DeployPanel({ host }: { host?: IssuesHostContext }) {
+	if (!host?.isHosted) {
+		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
+	}
+	const hostBusy = !!(host.validating || host.planning || host.initializingOffline);
+	const engineName = host.availableEngine ? engineLabel(host.availableEngine) : undefined;
+	return <section className="issues-panel deploy-panel"><h2>Deploy</h2>
+		<p className="field-help">{deployIntro(host.availableEngine, host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []))}</p>
+		{host.availableEngine && <div className="issues-host-actions deploy-primary-actions">
+			{host.onDeploy && <button type="button" className="primary-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Plan with the linked account, review, then confirm to deploy' : 'Open an architecture in CloudForge Project to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
+			{host.onDestroy && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Plan a destroy of everything in this architecture's state, review, then confirm" onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
+			{host.availableEngine && host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
+		</div>}
+		{host?.isHosted && host.enginePlanReport && (
+			<details className="workspace-readiness-card" open>
+				<summary>
+					{(host.enginePlanReport.engine === 'openTofu' ? 'OpenTofu ' : 'Terraform ') + host.enginePlanReport.engineVersion + ' plan'}
+					<span>{host.enginePlanReport.status === 'planned' ? '+' + host.enginePlanReport.summary.create + ' ~' + host.enginePlanReport.summary.update + ' ±' + host.enginePlanReport.summary.replace + ' -' + host.enginePlanReport.summary.delete : 'Failed'}</span>
+				</summary>
+				<div className="workspace-readiness-body">
+					<p className="field-help">
+						{host.enginePlanReport.status === 'planned'
+							? `Local credential-free plan (-refresh=false) finished in ${host.enginePlanReport.durationMs} ms (${host.enginePlanReport.summary.total} resource changes, ${host.enginePlanReport.outputChanges.length} output changes; literal values stripped).`
+							: `Local CLI plan exited with diagnostics in ${host.enginePlanReport.durationMs} ms.`}
+					</p>
+					{host.enginePlanReport.resourceChanges.length > 0 && (
+						<ul className="readiness-list">
+							{host.enginePlanReport.resourceChanges.map(rc => (
+								<li key={rc.address}>
+									<code>{rc.address}</code>
+									<span>{rc.actionKind}{rc.hasSensitiveAttributes ? ' · sensitive' : ''}{rc.changedAttributePaths.length > 0 ? ' · ' + rc.changedAttributePaths.slice(0, 4).join(', ') : ''}</span>
+								</li>
+							))}
+						</ul>
+					)}
+					{host.enginePlanReport.outputChanges.length > 0 && (
+						<ul className="readiness-list">
+							{host.enginePlanReport.outputChanges.map(oc => (
+								<li key={oc.name}>
+									<code>output.{oc.name}</code>
+									<span>{oc.actions.join('/')}{oc.sensitive ? ' · sensitive' : ''}</span>
+								</li>
+							))}
+						</ul>
+					)}
+					{host.enginePlanReport.diagnostics.length > 0 && (
+						<ul className="readiness-list">
+							{host.enginePlanReport.diagnostics.map((diag, idx) => (
+								<li key={idx}>
+									<code>{diag.filename ? diag.filename + (diag.line ? ':' + diag.line : '') : diag.severity}</code>
+									<span>{diag.summary}</span>
+								</li>
+							))}
+						</ul>
+					)}
+				</div>
+			</details>
+		)}
+		{host?.isHosted && (host.dependencyReport || host.exportAuditReport || host.offlineMirrorReadiness) && (
+			<details className="workspace-readiness-card">
+				<summary>Workspace readiness<span>{host.exportAuditReport ? (host.exportAuditReport.reproducible ? 'Reproducible' : 'Action needed') : host.offlineMirrorReadiness ? (host.offlineMirrorReadiness.isReady ? 'Offline ready' : 'Mirror incomplete') : host.dependencyReport?.lockState}</span></summary>
+				<div className="workspace-readiness-body">
+					{host.dependencyReport && (
+						<div className="readiness-group">
+							<p className="field-help">Engine: <code>{host.dependencyReport.engine}</code> · Lockfile: <code>{host.dependencyReport.lockState}</code></p>
+							{host.dependencyReport.providers.length > 0 && (
+								<ul className="readiness-list">
+									{host.dependencyReport.providers.map(provider => (
+										<li key={provider.display}>
+											<code>{provider.display}</code>
+											<span>{provider.lockedVersion ? 'v' + provider.lockedVersion : provider.status}</span>
+										</li>
+									))}
+								</ul>
+							)}
+						</div>
+					)}
+					{host.exportAuditReport && (
+						<div className="readiness-group">
+							<p className="field-help">Export audit: <strong>{host.exportAuditReport.reproducible ? 'Reproducible' : 'Not yet reproducible'}</strong> · {host.exportAuditReport.lockEntryCount} lock entries · {host.exportAuditReport.moduleCount} modules</p>
+							{host.exportAuditReport.unresolvedReasonKinds.length > 0 && (
+								<p className="field-help">Unresolved: {host.exportAuditReport.unresolvedReasonKinds.join(', ')}</p>
+							)}
+						</div>
+					)}
+					{host.offlineMirrorReadiness && (
+						<div className="readiness-group">
+							<p className="field-help">
+								Offline mirror: <strong>{host.offlineMirrorReadiness.isReady ? 'Offline ready' : `${host.offlineMirrorReadiness.missing.length} missing`}</strong>
+								{' · '}{host.offlineMirrorReadiness.ready.length} ready
+								{host.offlineMirrorReadiness.corrupted.length > 0 ? ` · ${host.offlineMirrorReadiness.corrupted.length} corrupted` : ''}
+								{' · '}lock <code>{host.offlineMirrorReadiness.lockState}</code>
+							</p>
+							{host.availableEngine && host.onRunEngineInitOffline && host.offlineMirrorReadiness.isReady && (
+								<div className="issues-host-actions">
+									<button type="button" className="quiet-button" disabled={host.validating || host.planning || host.initializingOffline || !host.hasWorkspace} title="Run init -backend=false -lockfile=readonly strictly from the local provider mirror" onClick={host.onRunEngineInitOffline}>
+										<HardDriveDownload size={14} />
+										<span>{host.initializingOffline ? 'Initializing offline…' : 'Offline init'}</span>
+									</button>
+								</div>
+							)}
+							{host.engineInitReport && (
+								<p className="field-help">
+									{(host.engineInitReport.engine === 'openTofu' ? 'OpenTofu ' : 'Terraform ') + host.engineInitReport.engineVersion} offline init: <strong>{host.engineInitReport.status}</strong> ({host.engineInitReport.durationMs} ms) — {host.engineInitReport.summary}
+								</p>
+							)}
+						</div>
+					)}
+					{(host.onUpgradeProvider || host.onExportPortableBundle) && (
+						<div className="issues-host-actions">
+							{host.onUpgradeProvider && (host.dependencyReport?.providers.length ?? 0) > 0 && (
+								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Preview and safely upgrade a Terraform provider constraint" onClick={host.onUpgradeProvider}>
+									<ArrowUpCircle size={14} />
+									<span>Upgrade provider…</span>
+								</button>
+							)}
+							{host.onExportPortableBundle && (
+								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Export a portable, reproducible Terraform/OpenTofu zip bundle" onClick={host.onExportPortableBundle}>
+									<Package size={14} />
+									<span>Portable bundle…</span>
+								</button>
+							)}
+						</div>
+					)}
+				</div>
+			</details>
+		)}
+	</section>;
+}

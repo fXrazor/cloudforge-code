@@ -58,7 +58,15 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 .primary:hover { background: var(--vscode-button-hoverBackground, #5131BF); }
 .secondary:hover { background: var(--vscode-toolbar-hoverBackground); }
 :focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--cf-accent-text)); outline-offset: 2px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
+.grid > li { position: relative; min-width: 0; }
+.card-delete {
+	position: absolute; top: 8px; right: 8px; z-index: 1; width: 26px; height: 26px; min-height: 0; padding: 0;
+	display: grid; place-items: center; color: var(--vscode-foreground); background: var(--cf-card);
+	border: 1px solid var(--cf-border); border-radius: 6px; opacity: 0; transition: opacity 0.12s ease;
+}
+.grid > li:hover .card-delete, .grid > li:focus-within .card-delete { opacity: 1; }
+.card-delete:hover { color: var(--vscode-errorForeground, #C0392B); border-color: var(--vscode-errorForeground, #C0392B); }
 .card {
 	width: 100%; height: 100%; text-align: left; padding: 0; overflow: hidden; display: flex; flex-direction: column;
 	color: inherit; background: var(--cf-card); border: 1px solid var(--cf-border); border-radius: 10px;
@@ -66,14 +74,20 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 .card:hover { border-color: var(--cf-violet); }
 .card[aria-current="true"] { border-color: var(--cf-violet); box-shadow: inset 0 0 0 1px var(--cf-violet); }
 .preview { height: 96px; background: var(--vscode-editor-background); border-bottom: 1px solid var(--cf-border); display: block; width: 100%; }
-.body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
-.title { font-size: 14px; line-height: 21px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meta { font-size: 12px; line-height: 18px; color: var(--cf-muted); }
-.chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.chip { font-size: 11px; line-height: 16px; padding: 1px 6px; border-radius: 999px; background: var(--cf-selected); color: var(--cf-accent-text); }
-.status { font-size: 12px; line-height: 18px; color: var(--cf-warning); }
-.empty { padding: 32px; text-align: center; color: var(--cf-muted); border: 1px dashed var(--cf-border); border-radius: 10px; }
-@media (max-width: 760px) { body { padding: 24px; } }
+.body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.title {
+	font-size: 14px; line-height: 21px; font-weight: 600; padding-right: 32px; min-width: 0;
+	display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+.meta, .status { font-size: 12px; line-height: 18px; min-width: 0; overflow-wrap: anywhere; }
+.meta { color: var(--cf-muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.chip { font-size: 11px; line-height: 16px; padding: 1px 6px; border-radius: 999px; background: var(--cf-selected); color: var(--cf-accent-text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.status { color: var(--cf-warning); }
+.empty { padding: 32px 16px; text-align: center; color: var(--cf-muted); border: 1px dashed var(--cf-border); border-radius: 10px; overflow-wrap: anywhere; }
+.toolbar button { min-width: 0; }
+@media (max-width: 760px) { body { padding: 16px 12px 24px; } h1 { font-size: 18px; line-height: 26px; } }
+@media (hover: none) { .card-delete { opacity: 1; } }
 </style>
 </head>
 <body>
@@ -139,7 +153,7 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 		const terms = search.value.trim().toLowerCase().split(/\\s+/).filter(Boolean);
 		const byName = (a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' });
 		const cards = state.cards.filter(card => {
-			const text = [card.displayName, card.repositoryName || '', ...card.providerLabels].join(' ').toLowerCase();
+			const text = [card.displayName, card.repositoryName || '', ...card.providerLabels, card.errors ? 'error' : '', card.warnings ? 'warning' : ''].join(' ').toLowerCase();
 			return terms.every(term => text.includes(term));
 		}).sort((a, b) => {
 			if (sort.value === 'recent') { const l = a.lastModified || '', r = b.lastModified || ''; return l === r ? byName(a, b) : r.localeCompare(l); }
@@ -158,6 +172,10 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 			body.appendChild(el('span', 'title', card.displayName));
 			const source = card.source === 'repository' ? 'Repository' + (card.repositoryName ? ' · ' + card.repositoryName : '') : 'Local';
 			body.appendChild(el('span', 'meta', source));
+			const health = [];
+			if (card.errors) { health.push(card.errors + (card.errors === 1 ? ' error' : ' errors')); }
+			if (card.warnings) { health.push(card.warnings + (card.warnings === 1 ? ' warning' : ' warnings')); }
+			if (health.length) { body.appendChild(el('span', 'status', health.join(' · '))); }
 			if (card.status === 'available') {
 				const parts = [card.resourceCount + (card.resourceCount === 1 ? ' resource' : ' resources')];
 				if (card.dataSourceCount) { parts.push(card.dataSourceCount + ' data'); }
@@ -173,10 +191,17 @@ button { font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cu
 				const text = { loading: 'Loading details…', empty: 'No Terraform files yet', unavailable: 'Unavailable: folder missing, changed or too large', skipped: 'Details skipped: project too large to summarize' }[card.status];
 				body.appendChild(el('span', card.status === 'empty' || card.status === 'loading' ? 'meta' : 'status', text));
 			}
-			button.setAttribute('aria-label', card.displayName + ', ' + source);
+			button.setAttribute('aria-label', card.displayName + ', ' + source + (health.length ? ', ' + health.join(', ') : ''));
 			button.appendChild(body);
 			button.addEventListener('click', () => vscode.postMessage({ type: 'open', architectureId: card.architectureId }));
 			item.appendChild(button);
+			const remove = el('button', 'card-delete');
+			remove.type = 'button';
+			remove.setAttribute('aria-label', 'Delete ' + card.displayName);
+			remove.title = 'Delete ' + card.displayName;
+			remove.textContent = '×';
+			remove.addEventListener('click', () => vscode.postMessage({ type: 'delete', architectureId: card.architectureId }));
+			item.appendChild(remove);
 			grid.appendChild(item);
 		}
 		const total = state.cards.length;

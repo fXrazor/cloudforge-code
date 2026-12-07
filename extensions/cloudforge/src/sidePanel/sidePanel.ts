@@ -19,6 +19,7 @@ import {
 	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
 	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type SignInCheck, type StateSummary,
 } from './model';
+import { staleUserMessage } from '../canvas/staleRefresh';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
 
@@ -48,6 +49,8 @@ export interface SidePanelHost {
 	projectWorkspaceId(): string | undefined;
 	readonly onDidChangeProject: Event<void>;
 	openNodeSource(graph: SidePanelGraph, nodeId: string): Promise<unknown>;
+	/** Reloads the open architecture after the files moved. Does not replace canvas undo. */
+	reloadArchitecture?(workspaceId: string, architectureId: string): Promise<void>;
 	/** The cloud service icon for a Terraform resource type, when its catalogue has loaded. */
 	resourceIcon?(resourceType: string): Uri | undefined;
 	readonly onDidChangeResourceIcons?: Event<void>;
@@ -178,10 +181,11 @@ class SidePanelData implements Disposable {
 			if (stateResult.ok) {
 				this.state = parseStateSummary(stateResult.value);
 				this.stateError = this.state ? undefined : l10n.t('The state summary was not readable.');
+			} else if (stateResult.error.code === 'STALE_SOURCE') {
+				await this.host.reloadArchitecture?.(graph.workspaceId, graph.architectureId);
+				this.stateError = l10n.t(staleUserMessage(true));
 			} else {
-				this.stateError = stateResult.error.code === 'STALE_SOURCE'
-					? l10n.t('The files changed. Refresh to read the state again.')
-					: l10n.t('The state summary is not available ({0}).', stateResult.error.code);
+				this.stateError = l10n.t('The state summary is not available ({0}).', stateResult.error.code);
 			}
 		}
 		if (this.workspaceId() === workspaceId) {

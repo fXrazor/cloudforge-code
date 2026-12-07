@@ -71,3 +71,18 @@ test('gallery HTML is nonce-locked and renders names as text only', () => {
 	assert.doesNotMatch(html, /innerHTML/);
 	assert.doesNotMatch(html, /unsafe-inline|unsafe-eval/);
 });
+
+test('gallery HTML exposes a per-card delete control that posts a delete message', () => {
+	const html = buildGalleryHtml({ nonce: 'n0nce', cspSource: 'vscode-resource:' });
+	assert.match(html, /card-delete/);
+	assert.match(html, /type: 'delete', architectureId/);
+});
+
+test('gallery HTML shows error and warning counts on the card and wraps long names', () => {
+	const html = buildGalleryHtml({ nonce: 'n0nce', cspSource: 'vscode-resource:' });
+	assert.match(html, /card\.errors/);
+	assert.match(html, /card\.warnings/);
+	assert.match(html, /-webkit-line-clamp: 2/);
+	assert.match(html, /overflow-wrap: anywhere/);
+	assert.match(html, /@media \(hover: none\)/);
+});

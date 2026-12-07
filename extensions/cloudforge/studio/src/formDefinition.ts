@@ -9,6 +9,7 @@ import { bindingKey, bindingTarget, fieldDefinition, fieldTargetPath, resourceRe
 import { inheritedReference } from './resourceHierarchy.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, type LiveSchemaMap } from './liveSchema.ts';
 import { dynamicBlockConfigured, extraFieldValue } from './additionalTerraform.ts';
+import { formatIssue, oneOfIssues } from './providerRules.ts';
 import { literalIssue } from '../../src/canvas/literalSchema.ts';
 
 export interface BlockDefinition {
@@ -33,6 +34,14 @@ export function blockDefinitions(attributes: AttrDef[]): BlockDefinition[] {
 	}));
 }
 
+/** How many of a block the provider requires (min_items, or 1 for a required block). */
+export const requiredBlockCount = (definition: BlockDefinition): number => definition.min ?? (definition.required ? 1 : 0);
+
+/** The blocks a new resource starts with: every required block (and the required blocks inside it), with schema defaults. */
+export function requiredBlockInstances(definitions: readonly BlockDefinition[], newId: () => string = () => crypto.randomUUID()): ResourceBlock[] {
+	return definitions.flatMap(definition => Array.from({ length: Math.min(requiredBlockCount(definition), 8) }, () => ({ id: newId(), type: definition.type, values: { ...definition.fields }, blocks: requiredBlockInstances(definition.children, newId) })));
+}
+
 /** Merge live version-matched Rust FormSchema, curated metadata, and imported primitive descriptors. */
 export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap): AttrDef[] {
 	const typeName = resourceDefinition(resource).type;
@@ -40,7 +49,8 @@ export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap):
 	const live = liveSchemas?.[typeName];
 	const base = live ? liveSchemaAttributes(live, curated) : curated;
 	const fields = new Map(base.map(field => [field.name, field]));
-	for (const field of live || getDef(typeName)?.schemaVersion ? [] : resource.catalogue?.fields ?? []) {
+	// Provider catalogue fields fill the gaps; a required one is kept even beside a curated definition (Form Build Terraform).
+	for (const field of live ? [] : getDef(typeName)?.schemaVersion ? (resource.catalogue?.fields ?? []).filter(item => item.required) : resource.catalogue?.fields ?? []) {
 		if (!fields.has(field.name)) { fields.set(field.name, { ...field, description: field.description ?? '' }); }
 	}
 	return [...fields.values()];
@@ -53,6 +63,8 @@ export function fieldIssue(value: string, attribute?: AttrDef): string | undefin
 	if (attribute?.type === 'number' && !Number.isFinite(Number(value))) { return 'Enter a finite number'; }
 	if (attribute?.type === 'bool' && !['true', 'false'].includes(value)) { return 'Choose true or false'; }
 	if (attribute?.options?.length && !attribute.options.includes(value)) { return 'Choose a listed value'; }
+	if (attribute?.format) { const issue = formatIssue(value, attribute); if (issue) { return issue; } }
+	if (attribute?.itemOptions?.length && attribute.type === 'list') { try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) { const wrong = parsed.find(item => typeof item === 'string' && !attribute.itemOptions!.includes(item)); if (wrong !== undefined) { return 'Each item must be one of ' + attribute.itemOptions.join(', '); } } } catch { /* the list check below reports it */ } }
 	if (attribute?.type === 'json') { try { return literalIssue(JSON.parse(value), attribute.literalShape); } catch { return 'Enter a JSON value'; } }
 	if (attribute?.type === 'list' || attribute?.type === 'map') {
 		try { const parsed: unknown = JSON.parse(value); if (attribute.type === 'list' ? !Array.isArray(parsed) : !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return 'Enter a JSON ' + (attribute.type === 'list' ? 'array' : 'object'); } const issue = literalIssue(parsed, attribute.literalShape); if (issue) { return issue; } }
@@ -94,6 +106,9 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 		}
 	};
 	visit(resource.blocks, additionalBlocks(resource, liveSchemas), '');
+	// Pick-one groups the provider enforces in code (networks and subnets get a friendlier message from networkAddressing).
+	const typeName = resourceDefinition(resource).type;
+	issues.push(...oneOfIssues(resource, typeName, typeName === 'azurerm_virtual_network' || typeName === 'azurerm_subnet'));
 	return issues;
 }
 

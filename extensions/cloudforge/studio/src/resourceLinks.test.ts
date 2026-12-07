@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { ensureTypes, loadProviderIndex, setCatalogReader } from './cloudlab-core/catalog/index.ts';
-import { associationCandidates, associationExists, associationOptions, associationTargets, buildAssociation, incomingLinks, stemKeys } from './resourceLinks.ts';
+import { associationCandidates, associationConflictReason, associationExists, associationOptions, associationTargets, buildAssociation, incomingLinks, stemKeys } from './resourceLinks.ts';
 import { bindingKey } from './fieldBindings.ts';
 import { terraformCode } from './terraformProjection.ts';
 import type { Architecture, Resource } from './model.ts';
@@ -60,4 +60,27 @@ test('policies link to what they govern: assignments for Azure definitions, atta
 	assert.equal(attachment?.self.refAttr, 'arn');
 	assert.deepEqual(attachment?.other && [attachment.other.field, attachment.other.refAttr, ...attachment.other.refTypes], ['role', 'name', 'aws_iam_role']);
 	assert.ok((await options('azurerm_virtual_network', 'azurerm')).some(option => option.type === 'azurerm_virtual_network_peering' && option.other?.refTypes.includes('azurerm_virtual_network')));
+});
+
+test('associationConflictReason blocks duplicate 1-to-1 subnet NSG associations and reserved firewall subnets', async () => {
+	setCatalogReader(async file => json('../assets/provider-forms/' + file));
+	const nsgOption = (await options('azurerm_network_security_group', 'azurerm')).find(item => item.type === 'azurerm_subnet_network_security_group_association')!;
+	const subnetOption = (await options('azurerm_subnet', 'azurerm')).find(item => item.type === 'azurerm_subnet_network_security_group_association')!;
+	const nsg1 = make('nsg1', 'azurerm_network_security_group');
+	const nsg2 = make('nsg2', 'azurerm_network_security_group');
+	const subnet = make('snet', 'azurerm_subnet', { kind: 'subnet', name: 'app-subnet' });
+	const fwSubnet = make('snet-fw', 'azurerm_subnet', { kind: 'subnet', name: 'AzureFirewallSubnet' });
+	const entry = { type: nsgOption.type, label: nsgOption.label, service: 'Network', category: 'Security', icon: '', fields: [] };
+	const initial: Architecture = { name: 'a', resources: [nsg1, nsg2, subnet, fwSubnet], items: [], connections: [] };
+
+	// AzureFirewallSubnet cannot be associated with an NSG.
+	assert.match(associationConflictReason(initial, nsg1, nsgOption, fwSubnet) ?? '', /AzureFirewallSubnet/);
+	assert.match(associationConflictReason(initial, fwSubnet, subnetOption, nsg1) ?? '', /AzureFirewallSubnet/);
+	assert.equal(associationConflictReason(initial, nsg1, nsgOption, subnet), undefined);
+
+	// After associating nsg1 -> subnet, associating nsg2 -> subnet is blocked from both sides.
+	const assoc = buildAssociation(initial, nsg1, nsgOption, subnet, entry, 'assoc1');
+	const linked: Architecture = { ...initial, resources: [...initial.resources, assoc] };
+	assert.match(associationConflictReason(linked, nsg2, nsgOption, subnet) ?? '', /already has/i);
+	assert.match(associationConflictReason(linked, subnet, subnetOption, nsg2) ?? '', /already has/i);
 });

@@ -138,6 +138,48 @@ export function associationExists(architecture: Architecture, resource: Resource
 	});
 }
 
+/** Association types where Azure allows only one association per target slot. */
+const SINGLE_SLOT_ASSOCIATIONS: Readonly<Record<string, { field: string; label: string }>> = {
+	azurerm_subnet_network_security_group_association: { field: 'subnet_id', label: 'an NSG association' },
+	azurerm_network_interface_security_group_association: { field: 'network_interface_id', label: 'an NSG association' },
+	azurerm_subnet_route_table_association: { field: 'subnet_id', label: 'a route table association' },
+};
+
+const NSG_FORBIDDEN_SUBNETS = new Set(['AzureFirewallSubnet', 'AzureFirewallManagementSubnet', 'RouteServerSubnet']);
+
+/**
+ * Returns a plain-English conflict reason when creating `option` between `resource` and `target`
+ * would violate cloud provider association rules (e.g., 1-to-1 subnet NSG limit or reserved firewall subnet).
+ */
+export function associationConflictReason(
+	architecture: Architecture,
+	resource: Resource,
+	option: AssociationOption,
+	target?: Resource,
+): string | undefined {
+	if (option.type === 'azurerm_subnet_network_security_group_association') {
+		const subnet = option.self.field === 'subnet_id' ? resource : option.other?.field === 'subnet_id' ? target : undefined;
+		if (subnet && NSG_FORBIDDEN_SUBNETS.has(subnet.name.trim())) {
+			return 'Azure does not allow associating an NSG with ' + subnet.name + '.';
+		}
+	}
+	const singleSlot = SINGLE_SLOT_ASSOCIATIONS[option.type];
+	if (singleSlot) {
+		const slotResource = option.self.field === singleSlot.field ? resource : option.other?.field === singleSlot.field ? target : undefined;
+		if (slotResource) {
+			const existing = architecture.resources.find(item => {
+				if (resourceDefinition(item).type !== option.type) { return false; }
+				return Object.entries(item.resourceRefs ?? {}).some(([key, binding]) => key.endsWith('"' + singleSlot.field + '"]') && binding.refs.some(entry => entry.resourceId === slotResource.id))
+					|| inheritedReferences(architecture, item).some(reference => reference.source.id === slotResource.id && reference.path.join('.') === singleSlot.field);
+			});
+			if (existing) {
+				return slotResource.name + ' already has ' + singleSlot.label + ' (' + existing.name + ').';
+			}
+		}
+	}
+	return undefined;
+}
+
 /**
  * The association resource joining `resource` (and `target`) for `option`. It goes inside the end
  * the provider places it in (a subnet association sits in its subnet), which then supplies that

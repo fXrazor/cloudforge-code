@@ -5,7 +5,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleArchitecture } from './fixture.ts';
-import type { Architecture, Resource } from './model.ts';
+import { resourceDefinition } from './fixture.ts';
+import type { Architecture, Resource, ResourceKind } from './model.ts';
+import type { HostGraphSnapshot } from './webviewBridge.ts';
+import { projectGraphSnapshotToArchitecture, buildHostViewState } from './serviceAdapter.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { isResourceContainer, visualAncestors } from './resourceHierarchy.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, PLACEMENT_GAP, templateLayoutAddresses } from './templateLayout.ts';
@@ -133,4 +136,98 @@ test('addresses that are not on the canvas yet are reported, and bad layouts are
 	const cleaned = parseTemplateLayout({ schemaVersion: '1.0.0', resources: { 'bad address!': { position: { x: 1, y: 2 } }, 'aws_vpc.main': { position: { x: 'a' }, containerSize: { width: -1, height: 5 } } } })!;
 	assert.deepEqual(Object.keys(cleaned.resources), ['aws_vpc.main']);
 	assert.deepEqual(cleaned.resources['aws_vpc.main'], {});
+});
+
+test('a template-created subnet stays inside its VNet after a canvas refresh', () => {
+	// Apply a template that nests the subnet in the VNet, then refresh the canvas from a fresh
+	// graph snapshot (the live-refresh path). The subnet must keep its VNet container.
+	const sample = sampleArchitecture();
+	const layout = buildTemplateLayout(sample, new Set([VNET, SUBNET, VM, NIC]));
+	const added = freshlyLoaded({ ...sample, resources: sample.resources.filter(r => ['network', 'subnet', 'vm', 'nic'].includes(r.id)) });
+	let n = 0;
+	const applied = applyTemplateLayout({ name: 'T', items: [], connections: [], resources: added.resources }, layout, { placement: 'asIs', newId: () => 'tpl-' + n++ }).architecture;
+	const subnetBefore = byAddress(applied, SUBNET);
+	const vnetBefore = byAddress(applied, VNET);
+	assert.equal(subnetBefore.visualParentId, vnetBefore.id, 'the template nested the subnet in the VNet');
+
+	// A refresh rebuilds resources from the graph; the previous architecture carries the template layout.
+	const nodes = applied.resources.map(resource => ({ id: resource.id, kind: 'resource' as const, resourceType: resourceDefinition(resource).type, name: resource.name, label: resource.name, hasSource: true }));
+	const snapshot: HostGraphSnapshot = { workspaceId: 'ws-tpl', architectureId: 'arch-tpl', architectureName: 'T', sourceRevision: 'd'.repeat(64), status: 'complete', nodes, edges: [], diagnostics: [] };
+	const refreshed = projectGraphSnapshotToArchitecture(snapshot, { previousArchitecture: applied }).architecture;
+	const subnetAfter = refreshed.resources.find(resource => resource.id === subnetBefore.id)!;
+	const vnetAfter = refreshed.resources.find(resource => resource.id === vnetBefore.id)!;
+	assert.equal(subnetAfter.visualParentId, vnetAfter.id, 'the subnet stays in its VNet across the refresh');
+	assert.equal(visualAncestors(refreshed, subnetAfter)[0]?.id, vnetAfter.id);
+});
+
+test('a template that nests a new subnet in an already-present VNet keeps the container', () => {
+	const sample = sampleArchitecture();
+	const vnet = byAddress(sample, VNET);
+	// The VNet is already on the canvas; the template adds only the subnet into it. A template
+	// authored to extend an existing network names the VNet address as the subnet's parent even
+	// though the VNet is not part of the placement set.
+	const existing: Architecture = {
+		name: 'T', items: [], connections: [],
+		resources: [{ ...vnet, id: 'vnet-live', visualParentId: null, containerSize: { width: 640, height: 570 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } }],
+	};
+	const added = freshlyLoaded({ ...sample, resources: sample.resources.filter(r => r.id === 'subnet') });
+	const layout = parseTemplateLayout({
+		schemaVersion: '1.0.0',
+		resources: { [SUBNET]: { position: { x: 40, y: 40 }, visualParent: VNET } },
+	})!;
+	assert.equal(layout.resources[SUBNET].visualParent, VNET);
+	let n = 0;
+	const result = applyTemplateLayout({ ...existing, resources: [...existing.resources, ...added.resources] }, layout, { placement: 'asIs', newId: () => 'sub-' + n++ }).architecture;
+	const subnet = byAddress(result, SUBNET);
+	assert.equal(subnet.visualParentId, 'vnet-live', 'the subnet nests in the pre-existing VNet');
+});
+
+test('a template-created subnet stays inside its VNet after close and reopen', () => {
+	// Apply a template nesting the subnet in the VNet, persist the view state, then reopen from a
+	// fresh graph with renumbered ids (no in-memory previous architecture). The subnet must keep
+	// its VNet container by following the saved addresses.
+	const sample = sampleArchitecture();
+	const layout = buildTemplateLayout(sample, new Set([VNET, SUBNET, VM, NIC]));
+	const added = freshlyLoaded({ ...sample, resources: sample.resources.filter(r => ['network', 'subnet', 'vm', 'nic'].includes(r.id)) });
+	let n = 0;
+	const applied = applyTemplateLayout({ name: 'T', items: [], connections: [], resources: added.resources }, layout, { placement: 'asIs', newId: () => 'tpl-' + n++ }).architecture;
+	const subnetBefore = byAddress(applied, SUBNET);
+	const vnetBefore = byAddress(applied, VNET);
+	assert.equal(subnetBefore.visualParentId, vnetBefore.id);
+
+	const viewState = buildHostViewState({ architecture: applied, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	// Reopen: the service renumbers every node id; only the saved addresses carry identity across.
+	const nodes = applied.resources.map((resource, i) => ({ id: 're-' + i, kind: 'resource' as const, resourceType: resourceDefinition(resource).type, name: resource.name, label: resource.name, hasSource: true }));
+	const snapshot: HostGraphSnapshot = { workspaceId: 'ws-tpl', architectureId: 'arch-tpl', architectureName: 'T', sourceRevision: 'e'.repeat(64), status: 'complete', nodes, edges: [], diagnostics: [] };
+	const reopened = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+	const subnetAfter = reopened.resources.find(resource => resourceIdentity(resource) === SUBNET)!;
+	const vnetAfter = reopened.resources.find(resource => resourceIdentity(resource) === VNET)!;
+	assert.equal(subnetAfter.visualParentId, vnetAfter.id, 'the subnet stays in its VNet across close/reopen');
+	assert.equal(visualAncestors(reopened, subnetAfter)[0]?.id, vnetAfter.id);
+});
+
+test('the existing-container nesting fix is provider-generic (AWS subnet→VPC, GCP subnetwork→network)', () => {
+	const res = (id: string, kind: ResourceKind, type: string, name: string, provider: Resource['provider']): Resource => ({
+		id, kind, provider, name, terraformName: name, region: 'r', settings: {}, blocks: [],
+		catalogue: { type, label: name, service: type, category: 'Network', icon: 'catalog-icons/other.svg', fields: [] },
+		positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } },
+	});
+	const cases: { parentType: string; parentName: string; childType: string; childName: string; provider: Resource['provider'] }[] = [
+		{ provider: 'aws', parentType: 'aws_vpc', parentName: 'main', childType: 'aws_subnet', childName: 'app' },
+		{ provider: 'gcp', parentType: 'google_compute_network', parentName: 'main', childType: 'google_compute_subnetwork', childName: 'app' },
+	];
+	for (const test of cases) {
+		const parentAddress = `${test.parentType}.${test.parentName}`;
+		const childAddress = `${test.childType}.${test.childName}`;
+		const existing: Architecture = {
+			name: 'T', items: [], connections: [],
+			resources: [{ ...res('parent-live', 'network', test.parentType, test.parentName, test.provider), id: 'parent-live', visualParentId: null, containerSize: { width: 640, height: 570 } }],
+		};
+		const child = freshlyLoaded({ name: 'c', items: [], connections: [], resources: [res('child-new', 'subnet', test.childType, test.childName, test.provider)] });
+		const layout = parseTemplateLayout({ schemaVersion: '1.0.0', resources: { [childAddress]: { position: { x: 40, y: 40 }, visualParent: parentAddress } } })!;
+		let n = 0;
+		const result = applyTemplateLayout({ ...existing, resources: [...existing.resources, ...child.resources] }, layout, { placement: 'asIs', newId: () => `${test.provider}-` + n++ }).architecture;
+		const placed = result.resources.find(resource => resourceIdentity(resource) === childAddress)!;
+		assert.equal(placed.visualParentId, 'parent-live', `${childAddress} nests in the pre-existing ${parentAddress}`);
+	}
 });

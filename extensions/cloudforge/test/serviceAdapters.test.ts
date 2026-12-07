@@ -22,6 +22,7 @@ import {
 	parseSchemaPreview,
 	parseEngineInitOfflineReport,
 	parseEnginePlanReport,
+	planNeedsInit,
 	parseEngineValidateReport,
 	parseExportAuditReport,
 	parseMirrorPackages,
@@ -266,7 +267,7 @@ test('Stage 5 guarded save parsers and Webview protocol validation enforce stric
 
 	assert.match(draftSaveErrorMessage('SCOPE_DENIED').message, /Reopen the architecture/);
 	assert.doesNotMatch(draftSaveErrorMessage('SCOPE_DENIED').message, /imported repositor/i);
-	assert.match(draftSaveErrorMessage('STALE_SOURCE').message, /Refresh/i);
+	assert.match(draftSaveErrorMessage('STALE_SOURCE').message, /Try that again/);
 });
 
 test('Stage 6 cloud regions and dependency report adapters parse sanitized payloads and reject invalid fields', () => {
@@ -617,6 +618,9 @@ test('Stage 9B guarded local engine plan adapters sanitize planned/failed respon
 	assert.ok(failed);
 	assert.equal(failed.status, 'failed');
 	assert.equal(failed.diagnostics.length, 1);
+	assert.equal(planNeedsInit(failed.diagnostics), false);
+	assert.equal(planNeedsInit([{ summary: 'Inconsistent dependency lock file', detail: 'provider registry.opentofu.org/hashicorp/azurerm: required by this configuration but no version is selected\n\nTo make the initial dependency selections that will initialize the dependency lock file, run:\n tofu init' }]), true);
+	assert.equal(planNeedsInit([{ summary: 'Variables not allowed' }]), false);
 	assert.equal(parseEnginePlanReport({ status: 'unknown' }), undefined);
 	assert.ok(!formatEnginePlanReportText(failed, 'Hub').includes('Cloud:'));
 	assert.ok(formatEnginePlanReportText(failed, 'Hub').includes('credential-free'));
