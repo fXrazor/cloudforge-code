@@ -830,6 +830,8 @@
 		if (!modalHasProgress()) { closeModal(); return; }
 		S.confirmClose = true;
 		refreshModal('m-keep-editing');
+		// A step with no room for the discard question (an error or a wait) closes straight away.
+		if (!$('#modal-root .m-confirm-close')) { closeModal(); }
 	}
 	function confirmCloseBarHtml() {
 		if (!S.confirmClose) { return ''; }
