@@ -98,6 +98,7 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 				const diagnostics = this.controller.architectureDiagnostics(element.architecture.architectureId);
 				const marker = describeArchitectureMarker(diagnostics, isActive, element.readable, element.architecture.displayName);
 				const item = new TreeItem(element.architecture.displayName, TreeItemCollapsibleState.None);
+				item.id = element.architecture.architectureId;
 				item.iconPath = marker.color
 					? new ThemeIcon(marker.icon, new ThemeColor(marker.color))
 					: new ThemeIcon(marker.icon);
