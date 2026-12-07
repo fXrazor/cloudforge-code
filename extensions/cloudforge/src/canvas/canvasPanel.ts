@@ -1285,7 +1285,7 @@ function viewStateNameKey(graph: CanvasGraphSnapshot): string {
 /** Routes desktop canvas commands without moving a draft into a different architecture's tab. */
 export class CloudForgeCanvasTabs implements Disposable {
 	private readonly layouts = new PendingCanvasLayouts();
-	private readonly tabs = new Map<string, { scope: ArchitectureScope; panel: CloudForgeCanvasPanel }>();
+	private readonly tabs = new Map<string, { scope: ArchitectureScope; name: string; panel: CloudForgeCanvasPanel }>();
 	private readonly start: CloudForgeCanvasPanel;
 
 	constructor(private readonly context: ExtensionContext, private readonly host: CanvasPanelHost, private readonly scope: {
@@ -1302,16 +1302,34 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	private forGraph(graph: CanvasGraphSnapshot | undefined): CloudForgeCanvasPanel {
 		if (!graph) { return this.start; }
-		const key = this.key(graph);
-		const existing = this.tabs.get(key);
+		const existing = this.entryFor(graph);
 		if (existing) { return existing.panel; }
-		const entry = { scope: { workspaceId: graph.workspaceId, architectureId: graph.architectureId }, panel: new CloudForgeCanvasPanel(this.context, this.host, this.layouts, {
+		const key = this.key(graph);
+		const entry = { scope: { workspaceId: graph.workspaceId, architectureId: graph.architectureId }, name: graph.architectureName, panel: new CloudForgeCanvasPanel(this.context, this.host, this.layouts, {
 			isCurrent: scope => this.scope.isCurrent(scope),
 			activate: graph => this.scope.activate(graph),
 			close: () => { this.tabs.delete(this.key(entry.scope)); entry.panel.dispose(); },
 		}) };
 		this.tabs.set(key, entry);
 		return entry.panel;
+	}
+
+	/**
+	 * The tab showing this architecture. A reconnect gives the project's architectures new ids, so a
+	 * tab still on old ids is matched by name and rebound instead of opening a second, blank-layout tab.
+	 */
+	private entryFor(graph: CanvasGraphSnapshot): { scope: ArchitectureScope; name: string; panel: CloudForgeCanvasPanel } | undefined {
+		const exact = this.tabs.get(this.key(graph));
+		if (exact) {
+			exact.name = graph.architectureName;
+			return exact;
+		}
+		const stale = [...this.tabs.values()].filter(entry => entry.scope.workspaceId !== graph.workspaceId && entry.name === graph.architectureName);
+		if (stale.length !== 1) {
+			return undefined;
+		}
+		this.rebind(stale[0].scope, { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
+		return stale[0];
 	}
 
 	private active(): CloudForgeCanvasPanel {
@@ -1329,7 +1347,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	updateIfOpen(graph: CanvasGraphSnapshot): void {
-		this.tabs.get(this.key(graph))?.panel.updateIfOpen(graph);
+		this.entryFor(graph)?.panel.updateIfOpen(graph);
 	}
 
 	get isOpen(): boolean {
