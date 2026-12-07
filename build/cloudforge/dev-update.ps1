@@ -17,7 +17,8 @@
 #   - Service: builds the backend with its commit stamped in and stages exe + manifest through
 #     serviceArtifact.ts, using the protocol version the installed app already speaks. It refuses
 #     while CloudForge is running (the exe is in use). The installer's service is kept the same way.
-#   - Writes dev-update.json next to each part with the source commit and time; -Status reads it.
+#   - Writes <part>.dev-update.json beside each part with the source commit and time; -Status reads it.
+#     It stays outside the part's folder, which must hold only what the installer ships.
 #
 # It never touches the desktop core or user data. A change to the desktop core (src/vs) or to the
 # service protocol version still needs the installer. Replaces sync-extension.ps1 and sync-service.ps1.
@@ -60,11 +61,11 @@ function Get-Commit($path) {
 }
 
 function Write-Stamp($folder, $commit) {
-	@{ commit = $commit; updated = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'dev-update.json') -Encoding utf8
+	@{ commit = $commit; updated = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content -LiteralPath "$folder.dev-update.json" -Encoding utf8
 }
 
 function Read-Stamp($folder) {
-	$file = Join-Path $folder 'dev-update.json'
+	$file = "$folder.dev-update.json"
 	if (Test-Path -LiteralPath $file) { $stamp = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json; return "dev update $($stamp.commit) at $($stamp.updated)" }
 	return 'as installed'
 }
@@ -113,6 +114,7 @@ if ($Restore) {
 		if (Test-Path -LiteralPath "$folder.installer") {
 			Remove-Item -LiteralPath $folder -Recurse -Force
 			Rename-Item -LiteralPath "$folder.installer" -NewName (Split-Path $folder -Leaf)
+			Remove-Item -LiteralPath "$folder.dev-update.json", (Join-Path $folder 'dev-update.json') -ErrorAction SilentlyContinue
 			Write-Step "Restored $(Split-Path $folder -Leaf) from the installer's copy."
 		}
 	}
@@ -143,8 +145,8 @@ if (-not $ServiceOnly) {
 		}
 		Get-ChildItem -LiteralPath (Join-Path $source 'media') -Exclude 'studio' -ErrorAction SilentlyContinue |
 			Copy-Item -Destination (Join-Path $staging 'media') -Recurse -Force
-		Write-Stamp $staging (Get-Commit $repo)
 		Swap-Folder $extension $staging
+		Write-Stamp $extension (Get-Commit $repo)
 	} catch {
 		if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
 		throw
@@ -176,15 +178,29 @@ if ($Service -or $ServiceOnly) {
 		ForEach-Object { Join-Path $ServiceRepo $_ } | Where-Object { Test-Path -LiteralPath $_ } |
 		Get-Item | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 	if (-not $exe) { throw "Built service exe not found under $ServiceRepo." }
-	if (-not (Test-Path -LiteralPath "$serviceFolder.installer")) {
-		Copy-Item -LiteralPath $serviceFolder -Destination "$serviceFolder.installer" -Recurse
-	}
 	$sha = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-	Push-Location $repo
+	# serviceArtifact.ts only creates a new cloudforge-service folder, so stage it beside the app
+	# (with the app's product.json, which it checks) and swap it in like the extension.
+	$stageApp = "$app.service-stage"
+	$staging = "$serviceFolder.next"
+	foreach ($folder in $stageApp, $staging) {
+		if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+	}
+	New-Item -ItemType Directory -Path $stageApp | Out-Null
 	try {
-		& node 'build/cloudforge/serviceArtifact.ts' --artifact $exe.FullName --sha256 $sha --service-commit $serviceCommit --protocol $manifest.protocolVersion --desktop-commit $desktopCommit --app-directory $app
-		if ($LASTEXITCODE -ne 0) { throw "Service staging failed (exit $LASTEXITCODE)." }
-	} finally { Pop-Location }
-	Write-Stamp $serviceFolder (Get-Commit $ServiceRepo)
+		Copy-Item -LiteralPath (Join-Path $app 'product.json') -Destination $stageApp
+		Push-Location $repo
+		try {
+			& node 'build/cloudforge/serviceArtifact.ts' --artifact $exe.FullName --sha256 $sha --service-commit $serviceCommit --protocol $manifest.protocolVersion --desktop-commit $desktopCommit --app-directory $stageApp
+			if ($LASTEXITCODE -ne 0) { throw "Service staging failed (exit $LASTEXITCODE)." }
+		} finally { Pop-Location }
+		Move-Item -LiteralPath (Join-Path $stageApp 'cloudforge-service') -Destination $staging
+		Swap-Folder $serviceFolder $staging
+		Write-Stamp $serviceFolder (Get-Commit $ServiceRepo)
+	} finally {
+		foreach ($folder in $stageApp, $staging) {
+			if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+		}
+	}
 	Write-Step 'Service updated. Start CloudForge.'
 }
