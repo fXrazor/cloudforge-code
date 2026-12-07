@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Opening a diagram does not download the provider catalogues (7 December 2026)
+
+The bundled icon map already has every type's icon. Opening an architecture was still fetching the Azure, AWS, and Google catalogue files, and each node marked as a fallback fetched them again. That parse is what made the canvas wait. A diagram now draws from the map. A catalogue file loads when the palette opens, when a resource is added from it, or when the icon picker opens. A type the map does not know keeps the neutral icon until one of those loads records it. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `serviceAdapter.test.ts` passed (37 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
 ## Forge History follows the open architecture (7 December 2026)
 
 One architecture, one Timeline. Click a step to undo that step. Other steps stay. Ctrl+Z undoes unsaved canvas edits (the webview shell no longer swallows it). After a saved-step restore, Ctrl+Z starts from the restored files. If files change while you are working, the canvas updates itself, keeps those edits, and asks you to try the action again. Unsaved text in a Terraform editor shows on the canvas and is not treated as the saved file. A save, check, plan, or file move that was in flight when the files changed still gets an answer, and the canvas reloads instead of spinning. The same sentence is used for save, checks, plan, init, and deploy. Renaming the architecture keeps its Timeline steps. Not clicked through in the installed app.
