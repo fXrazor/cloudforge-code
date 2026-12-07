@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -806,6 +806,28 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				subscriptionId = value.subscriptionId.trim().toLowerCase();
 			}
 			return { workspaceId: value.workspaceId, location, ...(subscriptionId ? { subscriptionId } : {}) };
+		}
+		case 'listAwsInstanceTypes':
+		case 'listAwsEksVersions': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'region', 'profile']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
+			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
+				return undefined;
+			}
+			let profile: string | undefined;
+			if (value.profile !== undefined) {
+				if (typeof value.profile !== 'string') {
+					return undefined;
+				}
+				const trimmed = value.profile.trim();
+				if (trimmed.length < 1 || trimmed.length > 64 || trimmed.startsWith('-') || !/^[A-Za-z0-9_.-]+$/.test(trimmed)) {
+					return undefined;
+				}
+				profile = trimmed;
+			}
+			return { workspaceId: value.workspaceId, region, ...(profile ? { profile } : {}) };
 		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':

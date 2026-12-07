@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V2: AWS Live Offerings (`listAwsInstanceTypes` & `listAwsEksVersions`) — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v2-aws-live-offerings` (based on `origin/main` `b6d06fa646e`), paired with `CloudForge-Backend` PR #32 merged on `origin/main` at `e71eee3447971859a569efae9a0877ba9c9372b4` (protocol v1 additive `listAwsInstanceTypes` & `listAwsEksVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAwsInstanceTypes'` and `'listAwsEksVersions'` with fail-closed validation (`workspaceId`, `region` `4..=32` lowercase alphanumeric + hyphen without `--`, optional non-flag `profile` `1..=64` `[A-Za-z0-9_.-]`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAwsInstanceTypes` / `awsInstanceTypes` and `requestAwsEksVersions` / `awsEksVersions` messages, strict parsers (capped at 1,000 instance types / 100 EKS versions), and session-only in-memory caches (`cachedAwsInstanceTypes`, `cachedAwsEksVersions`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/awsOfferings.ts`, `awsOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `package.json`):**
+    - Added explicit user-initiated **Load live instance types / Refresh** searchable picker on `aws_instance.instance_type` and `aws_launch_template.instance_type` showing AZ count, honest *"session-only · does not guarantee deployment capacity"* notice, and manual entry fallback.
+    - Added explicit user-initiated **Load live EKS versions / Refresh** picker on `aws_eks_cluster.version` showing `Default` / `Extended` tags, non-blocking Extended Support / Unsupported warnings, and manual entry fallback.
+- **Checks run here (fresh across BOTH repos):**
+  - Backend (`e71eee3`): `rustfmt --check` on changed files clean, `cargo test --locked credentials::tests::` **20/20**, `stage11_state_connections` **7/7**, protocol fixtures consistent.
+  - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (including 5/5 in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **465/465** passed (including 3/3 in `src/awsOfferings.test.ts`).
+- **Next:** **CF-SDK-001 V3 (GCP Live Offerings: `listGcpMachineTypes` & `listGcpGkeVersions`)**, or build a fresh release service + installer in `Z:\CFStage` (asking user for destination/overwrite first).
+
 ## Project board shows health, provider and last edit (7 December 2026)
 
 The gallery cards and the Projects tree already knew pieces of an architecture (errors on the tree, providers and last edit on the cards) and neither surface showed all of them. Both now use the same summary the service already returns, plus the diagnostics the open canvas already tracks.

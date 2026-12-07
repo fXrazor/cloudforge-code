@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload } from '../src/canvas/serviceAdapters.ts';
+import { parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload } from '../src/canvas/serviceAdapters.ts';
 
 test('requestAzureVmSizes validates location strictly and rejects shell/batch metacharacters', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureVmSizes', location: 'UKSouth' }), {
@@ -102,4 +102,35 @@ test('requestAzureDiskSkus/requestAzureVmImages and their adapters parse disk SK
 	assert.ok(images);
 	assert.equal(images.images.length, 1);
 	assert.equal(images.images[0].alias, 'Ubuntu2204');
+});
+
+test('requestAwsInstanceTypes and requestAwsEksVersions validate region strictly and parse payloads', () => {
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAwsInstanceTypes', region: 'US-East-1' }), { type: 'requestAwsInstanceTypes', region: 'us-east-1' });
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAwsEksVersions', region: 'eu-west-2', refresh: true }), { type: 'requestAwsEksVersions', region: 'eu-west-2', refresh: true });
+	assert.equal(parseWebviewMessage({ type: 'requestAwsInstanceTypes', region: 'us-east-1; whoami' }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'requestAwsEksVersions', region: 'eastus' }), undefined);
+
+	const ec2 = parseAwsInstanceTypesPayload({
+		status: 'ok',
+		region: 'us-east-1',
+		refreshedAt: '2026-12-07T11:35:00Z',
+		truncated: false,
+		instanceTypes: [{ name: 't3.micro', family: 't3', zones: ['us-east-1a', 'us-east-1b'] }, { bad: true }],
+	}, 'us-east-1');
+	assert.ok(ec2);
+	assert.equal(ec2.instanceTypes.length, 1);
+	assert.equal(ec2.instanceTypes[0].name, 't3.micro');
+	assert.deepEqual(ec2.instanceTypes[0].zones, ['us-east-1a', 'us-east-1b']);
+
+	const eks = parseAwsEksVersionsPayload({
+		status: 'ok',
+		region: 'us-east-1',
+		refreshedAt: '2026-12-07T11:35:00Z',
+		truncated: false,
+		versions: [{ version: '1.32', status: 'STANDARD_SUPPORT', isDefault: true, defaultPlatformVersion: 'eks.1' }],
+	}, 'us-east-1');
+	assert.ok(eks);
+	assert.equal(eks.versions.length, 1);
+	assert.equal(eks.versions[0].version, '1.32');
+	assert.equal(eks.versions[0].isDefault, true);
 });

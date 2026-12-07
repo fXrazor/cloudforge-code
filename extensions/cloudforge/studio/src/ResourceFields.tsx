@@ -30,8 +30,9 @@ export type AddChildResourceOptions = {
 };
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
-import type { HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
+import type { HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
 import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, filterAzureVmSkus, formatSkuSpecs, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
+import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
 import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
@@ -80,6 +81,16 @@ export interface AzureVmImageOfferingsProps {
 	readonly onLoad: (location: string, refresh?: boolean) => void;
 }
 
+export interface AwsInstanceTypeOfferingsProps {
+	readonly byRegion: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAwsInstanceTypesPayload | null }>>;
+	readonly onLoad: (region: string, refresh?: boolean) => void;
+}
+
+export interface AwsEksOfferingsProps {
+	readonly byRegion: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAwsEksVersionsPayload | null }>>;
+	readonly onLoad: (region: string, refresh?: boolean) => void;
+}
+
 function isComputedField(schema: HostFormSchema | undefined, path: string, resource: Resource): boolean {
 	if (!schema) {
 		let fields = getDef(resourceDefinition(resource).type)?.attributes, attribute;
@@ -112,7 +123,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const [skuQuery, setSkuQuery] = useState('');
 	const [hideRestrictedSkus, setHideRestrictedSkus] = useState(false);
 	const typeName = resourceDefinition(resource).type;
@@ -241,6 +252,78 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
           <button type="button" className={'live-sku-item' + (sku.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(sku.name)}>
            <span className="live-sku-name">{sku.name}{sku.restricted && <em className="live-sku-badge">Restricted</em>}</span>
            <span className="live-sku-specs">{[sku.tier ?? '', sku.zones.length ? 'Zones ' + sku.zones.join(',') : ''].filter(Boolean).join(' · ')}</span>
+          </button>
+         </li>
+        ))}
+       </ul>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if (path === 'instance_type' && isAwsEc2InstanceTypeResource(typeName) && awsInstanceTypeOfferings) {
+   const awsRegion = normalizeAwsRegion(resource.region);
+   const ec2State = awsRegion ? awsInstanceTypeOfferings.byRegion[awsRegion] : undefined;
+   const ec2Payload = ec2State?.data ?? undefined;
+   if (awsRegion) {
+    const filteredTypes = ec2Payload?.status === 'ok' ? filterAwsInstanceTypes(ec2Payload.instanceTypes, skuQuery, 50) : [];
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!ec2State?.loading} onClick={() => awsInstanceTypeOfferings.onLoad(awsRegion, !!ec2Payload)}>
+        {ec2State?.loading ? 'Loading instance types…' : ec2Payload ? 'Refresh instance types (' + awsRegion + ')' : 'Load live instance types (' + awsRegion + ')'}
+       </button>
+      </div>
+      {ec2Payload && <p className="field-help">{awsInstanceTypesStatusNotice(ec2Payload)}</p>}
+      {ec2Payload?.status === 'ok' && ec2Payload.instanceTypes.length > 0 && (
+       <>
+        <div className="live-sku-controls">
+         <input type="search" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} placeholder="Filter instance types (e.g. t3, m6i, c7g)…" aria-label="Filter live AWS EC2 instance types" />
+        </div>
+        <ul className="live-sku-list" aria-label={'AWS EC2 instance types in ' + awsRegion}>
+         {filteredTypes.map(item => (
+          <li key={item.name}>
+           <button type="button" className={'live-sku-item' + (item.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(item.name)}>
+            <span className="live-sku-name">{item.name}</span>
+            <span className="live-sku-specs">{item.zones.length ? item.zones.length + ' AZ' + (item.zones.length === 1 ? '' : 's') : awsRegion}</span>
+           </button>
+          </li>
+         ))}
+        </ul>
+       </>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if (path === 'version' && typeName === 'aws_eks_cluster' && awsEksOfferings) {
+   const awsRegion = normalizeAwsRegion(resource.region);
+   const eksState = awsRegion ? awsEksOfferings.byRegion[awsRegion] : undefined;
+   const eksPayload = eksState?.data ?? undefined;
+   const supportWarning = awsEksVersionSupportWarning(eksPayload, display);
+   if (awsRegion) {
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!eksState?.loading} onClick={() => awsEksOfferings.onLoad(awsRegion, !!eksPayload)}>
+        {eksState?.loading ? 'Loading EKS versions…' : eksPayload ? 'Refresh EKS versions (' + awsRegion + ')' : 'Load live EKS versions (' + awsRegion + ')'}
+       </button>
+      </div>
+      {supportWarning && <p className="live-sku-warning" role="status">{supportWarning}</p>}
+      {eksPayload && <p className="field-help">{awsEksVersionsStatusNotice(eksPayload)}</p>}
+      {eksPayload?.status === 'ok' && eksPayload.versions.length > 0 && (
+       <ul className="live-sku-list" aria-label={'AWS EKS Kubernetes versions in ' + awsRegion}>
+        {eksPayload.versions.map(v => (
+         <li key={v.version}>
+          <button type="button" className={'live-sku-item' + (v.version === display.trim() ? ' is-selected' : '')} onClick={() => update(v.version)}>
+           <span className="live-sku-name">
+            {v.version}
+            {v.isDefault && <em className="live-sku-badge">Default</em>}
+            {v.status === 'EXTENDED_SUPPORT' && <em className="live-sku-badge">Extended</em>}
+           </span>
+           <span className="live-sku-specs">{[v.status?.replaceAll('_', ' ') ?? '', v.defaultPlatformVersion ?? ''].filter(Boolean).join(' · ')}</span>
           </button>
          </li>
         ))}

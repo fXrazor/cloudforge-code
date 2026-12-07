@@ -14,6 +14,10 @@ import type {
 	CanvasAzureDiskSkuInfo,
 	CanvasAzureDiskSkusPayload,
 	CanvasAzureVmImageInfo,
+	CanvasAwsEksVersionInfo,
+	CanvasAwsEksVersionsPayload,
+	CanvasAwsInstanceTypeInfo,
+	CanvasAwsInstanceTypesPayload,
 	CanvasAzureVmImagesPayload,
 	CanvasAzureVmSizesPayload,
 	CanvasAzureVmSizesStatus,
@@ -1314,6 +1318,76 @@ export function parseAzureVmImagesPayload(value: unknown, fallbackLocation: stri
 		refreshedAt,
 		images,
 		truncated: value.truncated === true || value.images.length > 100,
+	};
+}
+
+export function parseAwsInstanceTypesPayload(value: unknown, fallbackRegion: string): CanvasAwsInstanceTypesPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.instanceTypes)
+	) {
+		return undefined;
+	}
+	const region = isNonEmptyString(value.region, 32) ? value.region.trim().toLowerCase() : fallbackRegion;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const instanceTypes: CanvasAwsInstanceTypeInfo[] = [];
+	for (const entry of value.instanceTypes) {
+		if (instanceTypes.length >= 1000) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.name, 64)) {
+			continue;
+		}
+		const zones = Array.isArray(entry.zones)
+			? entry.zones.filter((z): z is string => isNonEmptyString(z, 40)).map(z => z.trim())
+			: [];
+		instanceTypes.push({
+			name: entry.name.trim(),
+			...(isNonEmptyString(entry.family, 32) ? { family: entry.family.trim() } : {}),
+			zones,
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		region,
+		refreshedAt,
+		instanceTypes,
+		truncated: value.truncated === true || value.instanceTypes.length > 1000,
+	};
+}
+
+export function parseAwsEksVersionsPayload(value: unknown, fallbackRegion: string): CanvasAwsEksVersionsPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.versions)
+	) {
+		return undefined;
+	}
+	const region = isNonEmptyString(value.region, 32) ? value.region.trim().toLowerCase() : fallbackRegion;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const versions: CanvasAwsEksVersionInfo[] = [];
+	for (const entry of value.versions) {
+		if (versions.length >= 100) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.version, 32)) {
+			continue;
+		}
+		versions.push({
+			version: entry.version.trim(),
+			...(isNonEmptyString(entry.status, 40) ? { status: entry.status.trim() } : {}),
+			isDefault: entry.isDefault === true,
+			...(isNonEmptyString(entry.defaultPlatformVersion, 40) ? { defaultPlatformVersion: entry.defaultPlatformVersion.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		region,
+		refreshedAt,
+		versions,
+		truncated: value.truncated === true || value.versions.length > 100,
 	};
 }
 

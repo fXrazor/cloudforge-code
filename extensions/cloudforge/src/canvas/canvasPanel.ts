@@ -18,6 +18,8 @@ import {
 	type CanvasStartContext,
 	type CanvasAzureAksVersionsPayload,
 	type CanvasAzureDiskSkusPayload,
+	type CanvasAwsEksVersionsPayload,
+	type CanvasAwsInstanceTypesPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
@@ -119,6 +121,8 @@ export interface CanvasPanelHost {
 	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onLoadAzureDiskSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureDiskSkusPayload>;
 	onLoadAzureVmImages?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmImagesPayload>;
+	onLoadAwsInstanceTypes?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsInstanceTypesPayload>;
+	onLoadAwsEksVersions?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsEksVersionsPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasDependencyReport | undefined>;
 	onReadModule?(
 		workspaceId: string,
@@ -1007,6 +1011,50 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const payload = await this.host.onLoadAzureVmImages(graph.workspaceId, message.location, message.refresh);
 				if (this.isSameGraph(graph)) {
 					this.post({ type: 'azureVmImages', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsInstanceTypes': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsInstanceTypes) {
+					this.post({
+						type: 'awsInstanceTypes',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live AWS EC2 instance type discovery is not available in this window.'),
+							region: message.region,
+							refreshedAt: new Date().toISOString(),
+							instanceTypes: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsInstanceTypes(graph.workspaceId, message.region, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsInstanceTypes', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsEksVersions': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsEksVersions) {
+					this.post({
+						type: 'awsEksVersions',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live AWS EKS version discovery is not available in this window.'),
+							region: message.region,
+							refreshedAt: new Date().toISOString(),
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsEksVersions(graph.workspaceId, message.region, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsEksVersions', data: payload });
 				}
 				return;
 			}

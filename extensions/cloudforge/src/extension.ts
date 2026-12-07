@@ -78,7 +78,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -91,6 +91,8 @@ import {
 	parseCatalogueSnapshots,
 	parseAzureAksVersionsPayload,
 	parseAzureDiskSkusPayload,
+	parseAwsEksVersionsPayload,
+	parseAwsInstanceTypesPayload,
 	parseAzureVmImagesPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
@@ -1179,6 +1181,8 @@ export function activate(context: ExtensionContext): void {
 	/** Session-only in-memory caches for Azure disk SKUs & popular VM images. Never persisted or sent to AI. */
 	const cachedAzureDiskSkus = new Map<string, CanvasAzureDiskSkusPayload>();
 	const cachedAzureVmImages = new Map<string, CanvasAzureVmImagesPayload>();
+	const cachedAwsInstanceTypes = new Map<string, CanvasAwsInstanceTypesPayload>();
+	const cachedAwsEksVersions = new Map<string, CanvasAwsEksVersionsPayload>();
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
 		const normalized = location.trim().toLowerCase();
@@ -1223,6 +1227,52 @@ export function activate(context: ExtensionContext): void {
 			};
 		}
 		if (parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsInstanceTypes(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsInstanceTypesPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsInstanceTypes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsInstanceTypes', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsInstanceTypesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS EC2 instance types for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				instanceTypes: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsEksVersions(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsEksVersionsPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsEksVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsEksVersions', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsEksVersionsPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS EKS versions for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
 		return parsed;
 	}
 
@@ -2024,6 +2074,8 @@ export function activate(context: ExtensionContext): void {
 		onLoadAzureAksVersions: loadAzureAksVersions,
 		onLoadAzureDiskSkus: loadAzureDiskSkus,
 		onLoadAzureVmImages: loadAzureVmImages,
+		onLoadAwsInstanceTypes: loadAwsInstanceTypes,
+		onLoadAwsEksVersions: loadAwsEksVersions,
 		onInspectDependencies: inspectArchitectureDependencies,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadiness,
