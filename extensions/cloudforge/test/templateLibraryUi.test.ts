@@ -371,6 +371,7 @@ test('webview messages are validated before the extension acts on them', () => {
 	assert.deepEqual(parseLibraryMessage({ type: 'ready' }), { type: 'ready' });
 	assert.deepEqual(parseLibraryMessage({ type: 'openFolder' }), { type: 'openFolder' });
 	assert.deepEqual(parseLibraryMessage({ type: 'download', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'download', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
+	assert.deepEqual(parseLibraryMessage({ type: 'downloadOnline', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'downloadOnline', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
 	assert.deepEqual(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: '../etc', version: '1.0.0' }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: 'latest' }), undefined);
@@ -464,4 +465,8 @@ test('template wizard guards accidental backdrop click, close button, and Escape
 	assert.match(js, /if \(d\.closeModal !== undefined\)\s*\{\s*requestCloseModal\(\);/);
 	assert.match(js, /data-keep-modal/);
 	assert.match(js, /data-discard-modal/);
+	const closestMatch = js.match(/e\.target\.closest\('([^']+)'\)/);
+	assert.ok(closestMatch, 'delegated click handler must use e.target.closest(...)');
+	assert.match(closestMatch[1], /\[data-keep-modal\]/, 'Keep editing button must be in delegated click selector');
+	assert.match(closestMatch[1], /\[data-discard-modal\]/, 'Discard & close button must be in delegated click selector');
 });

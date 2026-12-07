@@ -8,7 +8,7 @@ import { createHistory, historyReducer } from './model.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, liveSchemaOutputs, type HostFormSchema } from './liveSchema.ts';
 import { additionalBlocks, editableFields } from './formDefinition.ts';
 import { architectureDiagnostics, isStaleDiagnostic } from './diagnostics.ts';
-import { sourceChanges, buildDraftSavePayload, changedFilePayloads, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
+import { sourceChanges, buildDraftSavePayload, changedFilePayloads, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
 import { projectResourceFiles, terraformCode, terraformCode as codeFor } from './terraformProjection.ts';
 import { describeMerge } from './draftSaveMerge.ts';
 import { buildResourceDraft, parseSchemaPreview } from './resourceDraft.ts';
@@ -436,6 +436,25 @@ test('save all sends only the files the canvas changed, including a file emptied
 	const added = both.find(payload => payload.fileName === 'network.tf')!;
 	assert.equal(added.baseContents, '');
 	assert.match(added.contents, /azurerm_virtual_network/);
+});
+
+test('a save preview that changes no file already matches disk', () => {
+	assert.equal(savePreviewMatchesDisk(null), false);
+	assert.equal(savePreviewMatchesDisk({ files: [] }), false);
+	assert.equal(savePreviewMatchesDisk({ files: [{ changed: false }, { changed: false }] }), true);
+	assert.equal(savePreviewMatchesDisk({ files: [{ changed: false }, { changed: true }] }), false);
+});
+
+test('an empty save adopts a replaced canvas that still generates the same Terraform', () => {
+	const checked = schemaSample();
+	const replaced = { ...checked, resources: checked.resources.map(resource => ({ ...resource })) };
+	assert.notEqual(replaced, checked);
+	assert.equal(changedFilePayloads(replaced, null, checked).length, 0);
+	assert.equal(baselineAfterEmptySavePreview(replaced, checked, null), replaced);
+	assert.equal(baselineAfterEmptySavePreview(checked, checked, null), checked);
+	const edited = { ...checked, resources: checked.resources.map(resource => resource.id === 'network' ? { ...resource, name: resource.name + '-x' } : resource) };
+	assert.equal(baselineAfterEmptySavePreview(edited, checked, null), null);
+	assert.equal(baselineAfterEmptySavePreview(replaced, null, null), null);
 });
 
 test('the canvas takes literal values from the files and keeps its own for expressions and secrets', () => {

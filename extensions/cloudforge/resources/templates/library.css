@@ -146,6 +146,12 @@ textarea.input { width: 100%; height: auto; min-height: 64px; padding: 6px 8px; 
 .shelf-head .shelf-action { margin-left: auto; align-self: center; }
 .shelf-head .n { font-variant-numeric: tabular-nums; }
 .shelf .hint { color: var(--muted); margin: 0; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 6px; }
+.offers { display: flex; flex-direction: column; gap: 8px; }
+.offer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--raised); }
+.offer h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--fg-strong); }
+.offer .sum { margin: 0; color: var(--muted); }
+.offer .note { margin: 4px 0 0; }
+.offer button { flex: none; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 14px; }
 .grid.featured { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
 @container view (min-width: 1500px) {

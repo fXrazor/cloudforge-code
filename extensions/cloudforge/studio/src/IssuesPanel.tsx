@@ -24,6 +24,8 @@ export interface IssuesHostContext {
 	readonly offlineMirrorReadiness?: HostOfflineMirrorReadiness | null;
 	readonly engineInitReport?: HostEngineInitOfflineReport | null;
 	readonly availableEngine?: 'openTofu' | 'terraform';
+	/** Every engine detectEngines reported as available, including the one this plan uses. */
+	readonly installedEngines?: readonly ('openTofu' | 'terraform')[];
 	readonly validating?: boolean;
 	readonly planning?: boolean;
 	readonly initializingOffline?: boolean;

@@ -1,5 +1,147 @@
 # CloudForge Code OSS handoff
 
+## Provider icons load before the diagram is shown (7 December 2026)
+
+The canvas is a webview. A resource from Terraform only knows its type, so the diagram used to appear first and then swap in each icon after that cloud’s catalogue file arrived. Opening the canvas now reads the Azure, AWS, and Google catalogues and the icon files they name while the bottom status still says it is connecting. The diagram is drawn once those icons are ready. The status says “Loading provider icons…” if the architecture arrives first. A file that does not load is skipped. After eight seconds the diagram is shown anyway. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (6 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Organise checks the files itself, and the library closes onto the canvas (7 December 2026)
+
+Opening Organise while the canvas still looked dirty stopped at “Save first”, even when a template add had already written those files. Organise now runs the same save check. When the check would write nothing, the baseline catches up and the move buttons enable. A real unsaved edit still has to be saved. After a template is added to the open architecture, or a new architecture is created from one, the Template Library closes. The canvas is what is left on screen, and the same notice is shown in the editor. A second catalogue Refresh now waits for the library list to reload, not only for the download. Not clicked through. Not in the installed app.
+
+## An empty save still unlocks Organise after the canvas object is replaced (7 December 2026)
+
+Adding a template writes the Terraform, then a layout pass or a catalogue-icon refresh replaces the canvas object while Save is asking whether those files would change. The preview comes back with nothing to write. Save stays disabled, and Organise still says to save first, because the baseline was only caught up when the canvas object was the exact one that was checked. The baseline is now caught up when the canvas on screen still generates the same Terraform as that check. An edit made while the preview is in flight keeps the old baseline. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `serviceAdapter.test.ts` passed (36 pass, 0 fail).
+
+## One catalogue download, and removal returns the package to Available (7 December 2026)
+
+The library page ignored a second click on the same package. The Templates view did not, and the two screens did not share a download, so both could fetch the same package. The store now keeps one in-flight download per template and version. A click after that download finishes, including after a failure, starts again. Removing a downloaded package reloaded the library list and left the Available index as it was, so the package did not come back until the view was opened again. Removal now reads that index again. A forced library reload also waits for a read already in flight, then reads again, so it does not keep the list from before the download or the removal. Not clicked through. Not in the installed app.
+
+## Catalogue calls reach the service (7 December 2026)
+
+The library and the Templates view already called `refreshTemplateCatalogue`, `listOnlineTemplatePackages`, `downloadOnlineTemplatePackage`, and `removeOnlineTemplatePackage`. The desktop command and the Electron-main broker dropped those names, so Refresh, the Available shelf, a one-package download, and online removal stopped before the service. The command now forwards them. The broker accepts only an empty refresh, a page of `offset` and `limit` (limit 1–200), or a template id plus version. A client URL or path is refused. Refresh waits 15 minutes: the service fetches the index, then up to 200 packages one at a time, and skips a package it has already verified. One download waits 90 seconds. List and remove stay on the 30 second default. The same command was also dropping live Azure, AWS, and GCP offering calls and the unsaved-buffer projection (`projectEphemeralSnapshot`). Those now pass the existing workspace check. Not clicked through. Not in the installed app.
+
+## Templates view reads the catalogue index once (7 December 2026)
+
+Opening the Templates view asked for the catalogue index on every tree refresh, then asked again with force after the catalogue check. Each read announces a change, so the view refreshed itself in a loop. A failed library read did the same, because a missing page was treated as "not loaded yet". The view now loads the library and the index once. It reads the index again only when a catalogue refresh wrote packages. While that read is in flight the Available section says it is checking, not that nothing is waiting. The library page uses the same refresh rule. Not clicked through in the installed app.
+
+Check: `node --experimental-strip-types --test` on `templateLibraryModel.test.ts` passed (12 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0.
+
+## Main is restored onto the product history (7 December 2026)
+
+GitHub `main` had been moved onto a side history (`7e51517`) and no longer contained the 55 commits after `645188a`, including the catalogue shelf, the no-op save fix, live Azure/AWS/GCP offerings, and the start-canvas draft. This merge puts that history back and keeps the six commits from the side history: graph traversal indexing, the performance baseline, and the editable-forms expansion. The graph-performance handoff text lives with [the baseline](docs/cloudforge/graph-performance-baseline.md). Not an installer build.
+
+## Templates sidebar can download a catalogue package (7 December 2026)
+
+The library page lists packages that are not on this PC. The Templates view did not. It now has an **Available to download** section, filled from the same verified index, capped at 48 rows. Choosing a row, or the inline Download action, calls `downloadOnlineTemplatePackage`. After that the package moves to Downloaded. Refresh reloads the index. Not clicked through in the installed app.
+
+Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0.
+
+## Template Library lists packages that are not downloaded yet (7 December 2026)
+
+The service could already list the verified online catalogue (`listOnlineTemplatePackages`) and download one package (`downloadOnlineTemplatePackage`). The Template Library never called either of them, so Available packages had no shelf and no Download button. Refresh still only refreshed the whole catalogue. The library now reads that index when it opens and after Refresh, shows up to 48 not-downloaded packages, and downloads the one the user chooses. A package already on this PC stays in Downloaded. A missing catalogue does not blank the library. Search matches the shelf by name. Provider and level chips do not, because the index has no provider. Not clicked through in the installed app.
+
+Checks: `node --experimental-strip-types --test` on `templateLibraryModel.test.ts` (12 pass) and `templateLibraryUi.test.ts` (20 pass). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. `node --check` on `resources/templates/library.js` exited 0. Not clicked through in the app.
+
+## Start Canvas Persistence Across Restart & All-8-RPC Multi-Cloud Release Smoke — 7 December 2026
+
+- **Desktop (`fXrazor/cloudforge-code:main`, branch `fXrazor/persist-start-canvas-draft`):**
+  - Added `extensions/cloudforge/studio/src/startCanvasDraft.ts` + `startCanvasDraft.test.ts` and wired `App.tsx` so an unsaved drawing started from the start screen (no architecture open) is debounced to `localStorage` (`cloudforge.startCanvasDraft.v1`, max 2 MiB, schema-validated), automatically restored on reopening/restarting the app with a status notice, and cleared once saved into a project (`incoming.clear`) or emptied.
+  - Studio `check`, `build:webview`, and **471/471 tests passed** (0 failed).
+- **Backend (`fXrazor/cloudforge-backend:main`, `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`):**
+  - Fixed Clippy warnings (`recovery.rs`, `workspace.rs`, `workspace/project.rs`) and kept read-only `open_workspace` from mutating architecture folders on disk (`align_folders: false` on `open_workspace`, `true` on `open_project`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: clean; `cargo test --locked -- --test-threads=1`: **338/338 passed** (1 ignored).
+- **Staged release service & all-8-RPC live smoke (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):**
+  - Commit: `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, Protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`.
+  - Live framed JSON-RPC smoke across all 8 `CF-SDK-001` RPCs: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing` — `gcloud` not installed on this host); `stderr` 0 bytes; clean exit `0`.
+- **Next:** Build a fresh paired Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first). The online-template shelf (`Q08`/`Q09`) is the section above.
+
+## A no-op canvas save no longer blocks Organise (7 December 2026)
+
+Adding a template writes its `.tf` file, then the canvas can still look dirty: Save lists those files and the guarded merge reports every one unchanged (disk revision and preview revision match, “0 of N files will change”). Organise treated that as unsaved work and refused to run. When a save-all preview changes nothing and the canvas is still the one that was checked, Studio adopts that canvas as the saved baseline and says nothing will be written. Organise can then split files. A real edit that arrives while the preview is in flight is not adopted. Terraform still loads every `.tf` file in the architecture folder as one configuration; moving a block between files in that folder does not change what it applies when the address stays the same. Not in the installed app. The installer was not rebuilt.
+
+Checks: `node --experimental-strip-types --test src/serviceAdapter.test.ts` passed (35 pass, 0 fail). Studio `tsc -p extensions/cloudforge/studio/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
+## Adding a template reselects the open architecture (7 December 2026)
+
+The Template Library can show the open project while the service has a different architecture selected, or still has the ids from before a reconnect. Adding the template then failed with "This canvas lost its link to the open project". The add now uses the same one-time recovery a canvas save uses: select the architecture again and retry the write. Not in the installed app. The installer was not rebuilt.
+
+Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` after this edit.
+
+## CF-SDK-001 V3: GCP Live Offerings (`listGcpMachineTypes` & `listGcpGkeVersions`) — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v3-gcp-live-offerings` (based on `origin/main` `3a9f5f33d63`), paired with `CloudForge-Backend` PR #33 merged on `origin/main` at `4bfa672ce421687ea3678426b14c39e4c6875587` (protocol v1 additive `listGcpMachineTypes` & `listGcpGkeVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listGcpMachineTypes'` and `'listGcpGkeVersions'` with fail-closed validation (`workspaceId`, `location` `4..=40` lowercase alphanumeric + hyphen without `--`, optional `projectId` `6..=30` lowercase letter-start alphanumeric + hyphen without `--`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestGcpMachineTypes` / `gcpMachineTypes` and `requestGcpGkeVersions` / `gcpGkeVersions` messages, strict parsers (capped at 1,000 machine types / 100 GKE versions), and session-only in-memory caches (`cachedGcpMachineTypes`, `cachedGcpGkeVersions`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/gcpOfferings.ts`, `gcpOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `package.json`):**
+    - Added explicit user-initiated **Load live machine types / Refresh** searchable picker on `google_compute_instance.machine_type` and `google_compute_instance_template.machine_type` showing vCPU / RAM / Shared specs, honest *"session-only · does not guarantee deployment capacity"* notice, and manual entry fallback.
+    - Added explicit user-initiated **Load live GKE versions / Refresh** picker on `google_container_cluster.min_master_version` showing `Default` and release channel (`RAPID` / `REGULAR` / `STABLE`) tags, non-blocking `RAPID` channel warning, and manual entry fallback.
+- **Checks run here (fresh across BOTH repos):**
+  - Backend (`4bfa672`): `rustfmt --check` on changed files clean, `cargo test --locked credentials::tests::` **22/22**, `stage11_state_connections` **8/8**, protocol fixtures consistent.
+  - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (6/6 in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **468/468** passed (3/3 in `src/gcpOfferings.test.ts`).
+- **Next:** All 3 major clouds (Azure V1 + AWS V2 + GCP V3) now have live SDK offerings wired end-to-end. Ready to stage a fresh paired release service + Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first).
+
+## Plan initializes an incomplete lock, and Deploy names both engines (7 December 2026)
+
+The Deploy panel named only OpenTofu. OpenTofu remains the engine when the configuration requires `registry.opentofu.org`. The help text now names every installed engine and says which one this plan uses. The preview button still names the engine that will run.
+
+A plan that fails because a required provider has no selected version now runs offline init once from the local mirror and plans again. Init may write `.terraform.lock.hcl` only when the file is absent or a required provider has no selected version. A complete lock is not rewritten. A hash mismatch does not take this path. Protocol stays 1. The running app needs the matching service. The installer was not rebuilt.
+
+Checks: `node --experimental-strip-types --test` on `serviceAdapters.test.ts` and `deployCopy.test.ts` passed (18 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. Studio `tsc -p extensions/cloudforge/studio/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
+## CF-SDK-001 V2: AWS Live Offerings (`listAwsInstanceTypes` & `listAwsEksVersions`) — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v2-aws-live-offerings` (based on `origin/main` `b6d06fa646e`), paired with `CloudForge-Backend` PR #32 merged on `origin/main` at `e71eee3447971859a569efae9a0877ba9c9372b4` (protocol v1 additive `listAwsInstanceTypes` & `listAwsEksVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAwsInstanceTypes'` and `'listAwsEksVersions'` with fail-closed validation (`workspaceId`, `region` `4..=32` lowercase alphanumeric + hyphen without `--`, optional non-flag `profile` `1..=64` `[A-Za-z0-9_.-]`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAwsInstanceTypes` / `awsInstanceTypes` and `requestAwsEksVersions` / `awsEksVersions` messages, strict parsers (capped at 1,000 instance types / 100 EKS versions), and session-only in-memory caches (`cachedAwsInstanceTypes`, `cachedAwsEksVersions`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/awsOfferings.ts`, `awsOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `package.json`):**
+    - Added explicit user-initiated **Load live instance types / Refresh** searchable picker on `aws_instance.instance_type` and `aws_launch_template.instance_type` showing AZ count, honest *"session-only · does not guarantee deployment capacity"* notice, and manual entry fallback.
+    - Added explicit user-initiated **Load live EKS versions / Refresh** picker on `aws_eks_cluster.version` showing `Default` / `Extended` tags, non-blocking Extended Support / Unsupported warnings, and manual entry fallback.
+- **Checks run here (fresh across BOTH repos):**
+  - Backend (`e71eee3`): `rustfmt --check` on changed files clean, `cargo test --locked credentials::tests::` **20/20**, `stage11_state_connections` **7/7**, protocol fixtures consistent.
+  - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (including 5/5 in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **465/465** passed (including 3/3 in `src/awsOfferings.test.ts`).
+- **Next:** **CF-SDK-001 V3 (GCP Live Offerings: `listGcpMachineTypes` & `listGcpGkeVersions`)**, or build a fresh release service + installer in `Z:\CFStage` (asking user for destination/overwrite first).
+
+## Project board shows health, provider and last edit (7 December 2026)
+
+The gallery cards and the Projects tree already knew pieces of an architecture (errors on the tree, providers and last edit on the cards) and neither surface showed all of them. Both now use the same summary the service already returns, plus the diagnostics the open canvas already tracks.
+
+- The tree row description is active / errors / warnings, then up to two providers, then `edited …`. The tooltip lists every provider.
+- Gallery cards show the same error and warning counts on the existing status line, including while details are still loading. Search matches "error" and "warning".
+- Card titles wrap onto two lines instead of one clipped line. Meta text wraps. The grid shrinks to the panel. The delete control stays visible when the device has no hover.
+- Summaries load with the project, so the tree has them even when the gallery is closed. A failed summary still shows the cards as unavailable.
+
+Checks: `node --experimental-strip-types --test` on `architectureStatus.test.ts` and `projectGallery.test.ts` passed (10 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
+## Open PR Sweep, Windows x64 Installer Build & `Z:\CFStage` Staging Rule — 7 December 2026
+
+- **Paired revisions (0 open PRs across both repos):**
+  - Desktop (`fXrazor/cloudforge-code:main`): `1adef2ad68205711a4908757428949f53493e585`
+    - PR #61 (`938fa3199bb`): New Project `+`, reconnect-safe rename/save, and template target routing (`291/291` extension + `462/462` Studio tests).
+    - PR #43 (`ac91c124af9`, PR closed): Unsaved-changes restore guard + Studio History tab (`HistoryPanel.tsx`; commit `7d6aaf1e` was already on `main`).
+    - PR #21 (`1adef2ad682`, PR closed): Superseded on `main` except for the resizable Technical Graph details card (`TechnicalGraph.tsx`, `technical-graph.css`), which was landed and verified (`462/462` Studio tests).
+  - Backend (`fXrazor/cloudforge-backend:main`): `76fbf9be77275a42369bedb7e06a33670f9bace5`
+    - PR #31 (`76fbf9be`): Fixed missing `select_architecture` in `reopening_the_same_project_keeps_workspace_and_architecture_ids`, verified `328/328` Windows Rust tests (1 ignored), and merged.
+- **Packaged Windows x64 installer & live-smoked payload:**
+  - Installer: `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` (`337,793,551` bytes, SHA-256 `54a3154b8eb07c26134e4e1dbbdb31adeb19f810636130f19ea4c6c4d1cce803`, unsigned local build).
+  - Bundled `cloudforge-service.exe`: commit `76fbf9be77275a42369bedb7e06a33670f9bace5`, protocol `1`, `x64`, `10,407,936` bytes, SHA-256 `af5d6f6116b075ceba795db88eef83158b2d3d7694c574a5dfc2f1db703c0d44`.
+  - Verification on packaged payload (`VSCode-win32-x64\resources\app`): `serviceArtifact.ts --verify` passed (all flags pinned); framed JSON-RPC live smoke against the packaged service passed in 12 s (pre-init/pre-workspace/wrong-workspace/metacharacter fail-closed checks OK; live Azure ARM returned `listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`; `stderr` 0 bytes; exit code 0).
+- **Important staging rule (`AGENTS.md` updated in both repos):** This one-off installer was left at `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` per user direction. **All future builds, upgrades, service release builds, and installers MUST be staged in `Z:\CFStage`**, and agents must **always ask the user** before copying/publishing an installer whether to place it at a specific path/name or overwrite `Z:\CFStage\CloudForgeSetup-x64.exe`.
+- **Next:** Manual Workbench click-through of the installed app, or start `CF-SDK-001` V2 (AWS Live Offerings).
+
+## Architecture rename prompt matches the Explorer folder (7 December 2026)
+
+The rename dialog used to say the folder and Terraform files are not moved. The service now moves a local `architectures/<name>/` folder with the display name (backend `6d772fa`, protocol 1). The dialog and the folder-matching comment say that. Files inside the folder stay put. A linked repository folder is not moved. The project folder itself is not renamed. Comment and prompt only; not clicked through in the app. The installed CloudForge still runs the earlier debug service until the next release build.
+
 ## New Project "+" in the Project views (7 December 2026)
 
 Dale's ask: a + to create a new project wherever there is a project tab.
@@ -19,9 +161,28 @@ Save after a fresh template could still fail with SCOPE_DENIED: the service had 
 
 Organise files said "Save first" after a save because it used the canvas-changed flag, which also counts moved or resized shapes. It now checks only for Terraform the files don't have yet (`changedFilePayloads`, the same check as the tab's dirty dot). Studio tsc clean.
 
-Backend root cause (not changed yet): `openProject` mints a random workspace id and numbers architectures by sorted name (`enumerate_architectures`), and the extension calls `openProject` on every architecture marker change. Fix proposal: when `openProject` reopens the same project root, keep the workspace id and each architecture's id by its folder identity. Done in fXrazor/cloudforge-backend#34 (branch claude/stable-project-ids): reopening the same project keeps its workspace, architecture and repository IDs and the selection. The desktop changes here still cope with the old service.
+Backend root cause (fixed in `cloudforge-backend` PR #31 `76fbf9be`): `openProject` now keeps the workspace id and each architecture's id by folder identity when reopening the same project root.
 
-The Studio Templates link on an unsaved drawing opens the library in create mode (`onRunHostAction` now gets `fromArchitecture`). Tests: extension 291 pass, Studio 462 pass, host and Studio tsc clean.
+The Studio Templates link on an unsaved drawing opens the library in create mode (`onRunHostAction` now gets `fromArchitecture`). The template add selects its architecture before writing.
+
+## CF-SDK-001 V1.4: Live Release Service Binary Staging & Framed JSON-RPC Smoke — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-4-release-smoke` (docs-only, based on `origin/main` `788e875e3ed7f1782703d3bf57f3b5856545e1e5`), paired with `CloudForge-Backend` `origin/main` `14900fd52ca462c436a79d999d2563f98f59f88e` (PR #28 dispatch gate fix + PR #29 server-side regional SKU filtering via `az rest`, protocol `cloudforge-service-v1` version `1`).
+- **Staged & verified release binary:**
+  - Service commit: `14900fd52ca462c436a79d999d2563f98f59f88e`
+  - Protocol version: `1`, Architecture: `x64`, Size: `10323968` bytes
+  - SHA-256: `875b3efbb26f14d139ece005b6c28809d7332d8c5704bc1be411177e5567c049`
+  - `node build/cloudforge/serviceArtifact.ts` staging + `--verify` (all flags pinned to Desktop `788e875e3ed7f1782703d3bf57f3b5856545e1e5`): passed (exit 0).
+- **Live framed JSON-RPC stdio smoke against staged `cloudforge-service.exe` (13 s total, signed-in `az` CLI):**
+  - `initialize` (`protocolVersion=1`, `serviceCommit=14900fd52ca462c436a79d999d2563f98f59f88e`) and `openWorkspace`: OK
+  - Pre-`initialize` (`-32003`), pre-`openWorkspace` (`-32003`), wrong `workspaceId` (`-32004`), and invalid parameter rejection (`-32602`, 16 checks across all 4 RPCs): OK
+  - `listAzureVmSizes` (`eastus`): `status=ok`, `skus=1000`
+  - `listAzureAksVersions` (`eastus`): `status=ok`, `versions=37`
+  - `listAzureDiskSkus` (`eastus`): `status=ok`, `skus=7`
+  - `listAzureVmImages` (`eastus`): `status=ok`, `images=18`
+  - Service `stderr`: empty (0 bytes); clean shutdown `exitCode=0`.
+- **Paired Backend checks (`14900fd`):** `cargo test --locked` **315/315** (1 ignored), Clippy `-D warnings`, `rustfmt --check` clean.
+- **Next:** Package Windows proof installer with `14900fd52ca462c436a79d999d2563f98f59f88e` / `875b3efbb26f14d139ece005b6c28809d7332d8c5704bc1be411177e5567c049`, or begin the next `CF-SDK-001` cloud provider slice (AWS / GCP live offerings once gated).
 
 ## Draw first, save into a project in one step (7 December 2026)
 

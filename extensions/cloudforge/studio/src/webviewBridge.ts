@@ -240,6 +240,69 @@ export interface HostAzureVmImagesPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostAwsInstanceTypeInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly zones: readonly string[];
+}
+
+export interface HostAwsInstanceTypesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly instanceTypes: readonly HostAwsInstanceTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsEksVersionInfo {
+	readonly version: string;
+	readonly status?: string;
+	readonly isDefault: boolean;
+	readonly defaultPlatformVersion?: string;
+}
+
+export interface HostAwsEksVersionsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly HostAwsEksVersionInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpMachineTypeInfo {
+	readonly name: string;
+	readonly guestCpus?: number;
+	readonly memoryMb?: number;
+	readonly isSharedCpu: boolean;
+	readonly description?: string;
+}
+
+export interface HostGcpMachineTypesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly machineTypes: readonly HostGcpMachineTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpGkeVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly channel?: string;
+}
+
+export interface HostGcpGkeVersionsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly HostGcpGkeVersionInfo[];
+	readonly truncated: boolean;
+}
+
 export interface HostProviderDependency {
 	readonly display: string;
 	readonly status: 'locked' | 'unlocked' | 'lockOutsideConstraints' | 'noMatchingRelease' | 'conflict';
@@ -522,6 +585,15 @@ export interface HostEngineInitOfflineReport {
 	readonly summary: string;
 }
 
+/** One saved copy of a .tf file from the recovery history. */
+export interface RecoveryHistoryItem {
+	readonly snapshotId: string;
+	readonly createdAt: number;
+	readonly fileName: string;
+	readonly bytes: number;
+	readonly sha256: string;
+}
+
 export type HostInboundMessage =
 	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
@@ -538,12 +610,17 @@ export type HostInboundMessage =
 	| { readonly type: 'resourceValues'; readonly sourceRevision: string; readonly values: unknown }
 	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
+	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly message?: string }
 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
 	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
 	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
+	| { readonly type: 'awsInstanceTypes'; readonly data: HostAwsInstanceTypesPayload }
+	| { readonly type: 'awsEksVersions'; readonly data: HostAwsEksVersionsPayload }
+	| { readonly type: 'gcpMachineTypes'; readonly data: HostGcpMachineTypesPayload }
+	| { readonly type: 'gcpGkeVersions'; readonly data: HostGcpGkeVersionsPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -582,6 +659,8 @@ export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | '
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
+	| { readonly type: 'requestRecoveryHistory' }
+	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
@@ -606,6 +685,10 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsInstanceTypes'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }

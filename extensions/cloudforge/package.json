@@ -742,6 +742,12 @@
 				"icon": "$(export)"
 			},
 			{
+				"command": "cloudforge.templates.fetchOnline",
+				"title": "%command.templates.fetchOnline%",
+				"category": "CloudForge",
+				"icon": "$(cloud-download)"
+			},
+			{
 				"command": "cloudforge.openLearningStudio",
 				"title": "%command.openLearningStudio%",
 				"category": "%displayName%",
@@ -1590,6 +1596,11 @@
 					"command": "cloudforge.templates.remove",
 					"when": "view == cloudforge.templates && viewItem == cloudforge.template.local",
 					"group": "9_remove@1"
+				},
+				{
+					"command": "cloudforge.templates.fetchOnline",
+					"when": "view == cloudforge.templates && viewItem == cloudforge.template.available",
+					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.upgradeProvider",
