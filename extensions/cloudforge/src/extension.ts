@@ -2887,7 +2887,7 @@ export function activate(context: ExtensionContext): void {
 					return;
 			}
 		},
-		async onRunHostAction(action) {
+		async onRunHostAction(action, fromArchitecture) {
 			switch (action) {
 				case 'formatArchitecture':
 					await commands.executeCommand('cloudforge.formatArchitecture');
@@ -2899,7 +2899,8 @@ export function activate(context: ExtensionContext): void {
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
 				case 'openTemplateLibrary':
-					await commands.executeCommand('cloudforge.openTemplateLibrary', 'architecture');
+					// From an architecture's tab the library adds there; from an unsaved drawing it creates one.
+					await commands.executeCommand('cloudforge.openTemplateLibrary', fromArchitecture ? 'architecture' : 'new');
 					return;
 				case 'saveAsTemplate':
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');
