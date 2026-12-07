@@ -426,7 +426,7 @@
 		const key = keyOf(t);
 		const tags = t.categories.map(x => '<span class="tag">' + esc(cap(x)) + '</span>').join('') + trustPill(t);
 		return '<article class="card" data-open="' + esc(key) + '" aria-label="' + esc(cardLabel(t)) + '"' + (S.project ? ' draggable="true" data-template-drag="' + esc(key) + '"' : '') + '>' +
-			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button><button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div></div>' +
+			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button><button type="button" class="btn primary" data-use="' + esc(key) + '" title="' + esc(useHint()) + '"' + (canUse(t) ? '' : ' disabled') + '>' + esc(useLabel()) + '</button></div></div>' +
 			'<div class="card-body">' +
 			'<div class="card-head">' + providerBadge(t, 26) + '<h3><button type="button" class="card-title" data-open="' + esc(key) + '">' + esc(t.name) + '</button></h3></div>' +
 			'<p class="sum">' + esc(t.summary) + '</p>' +
@@ -584,6 +584,22 @@
 	}
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	function canCreate() { return !!S.project && !S.creatingKey; }
+	/** With an architecture open, "use" adds the template into it; otherwise it creates a new architecture. */
+	function addsToOpen() { return !!(S.project && S.project.activeName); }
+	function useLabel() { return addsToOpen() ? 'Add to ' + S.project.activeName : 'Use template'; }
+	function useHint() {
+		return addsToOpen()
+			? 'Add this template to ' + S.project.activeName + ', the architecture you have open. You review the changes before anything is written.'
+			: S.project ? 'Create a new architecture in this project from this template.' : 'Open or create a CloudForge project first.';
+	}
+	const ADD_HINT = name => 'Add this template to ' + name + ', the architecture you have open. You review the changes before anything is written.';
+	const NEW_HINT = 'Create a separate new architecture in this project from this template.';
+	function canUse(t) { return addsToOpen() ? !addBlocker(t, S.details[keyOf(t)]) : canCreate(t); }
+	function useTemplate(key) {
+		const t = byKey(key);
+		if (!t) { return; }
+		if (addsToOpen()) { openAdd(key); } else { openWizard(key); }
+	}
 	function versionKey(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
 	function newerThan(a, b) { const x = versionKey(a), y = versionKey(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }
 	function latestPerId(list) {
@@ -758,8 +774,12 @@
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
 			'<p>' + esc(t.summary) + '</p>' +
-			'<div class="det-actions"><button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
-			'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>' +
+			'<div class="det-actions">' + (addWhy
+				? '<button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
+					'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '" title="' + esc(addWhy) + '" disabled>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>'
+				// An architecture is open: the template goes into it; a new architecture is the other choice.
+				: '<button type="button" class="btn primary" data-add="' + esc(S.key) + '" title="' + esc(ADD_HINT(S.project.activeName)) + '">Add to ' + esc(S.project.activeName) + '</button>' +
+					'<button type="button" class="btn secondary" data-wizard="' + esc(S.key) + '" title="' + esc(NEW_HINT) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>New architecture</button>') +
 			'<button type="button" class="btn ghost" data-menu aria-haspopup="menu" aria-expanded="' + S.menu + '" title="More actions" aria-label="More actions">⋯</button>' +
 			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + '<button role="menuitem" type="button" data-export="' + esc(S.key) + '">Export package…</button>' + '<button role="menuitem" type="button" data-download="' + esc(S.key) + '">Download…</button>' + (t.source === 'local' ? (S.project && S.project.activeName ? '<button role="menuitem" type="button" data-newversion="' + esc(S.key) + '">Save ' + esc(S.project.activeName) + ' as a new version…</button>' : '') + '<button role="menuitem" type="button" data-editdetails="' + esc(S.key) + '">Edit details…</button><button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : t.source === 'remote' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from Downloaded…</button>' : '') + '</div>' : '') +
 			(blocker ? '<span class="why" id="why-create">' + st('info', blocker) + '</span>' : '') +
@@ -828,7 +848,7 @@
 		const d = S.details[keyOf(t)];
 		return '<div class="m-head"><div class="top"><h2 id="m-title">' + esc(t.name) + '</h2>' + trustPill(t) + '<button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>' +
 			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p></div>' +
-			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button><button type="button" class="btn primary" data-wizard="' + esc(keyOf(t)) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div>';
+			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button><button type="button" class="btn primary" data-use="' + esc(keyOf(t)) + '" title="' + esc(useHint()) + '"' + (canUse(t) ? '' : ' disabled') + '>' + esc(useLabel()) + '</button></div>';
 	}
 	const NAME_BAD = /[<>:"/\\|?*\u0000-\u001f]/;
 	const RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
@@ -1193,7 +1213,7 @@
 	/* ---------- Events ---------- */
 	let dragMoved = false;
 	document.addEventListener('click', e => {
-		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download]');
+		const el = e.target.closest('[data-open],[data-go],[data-chip],[data-level],[data-layout],[data-clear],[data-drawer],[data-dtab],[data-tf],[data-menu],[data-wizard],[data-use],[data-add],[data-addapply],[data-addreview],[data-addback],[data-close-modal],[data-scrim],[data-wstep],[data-wcreate],[data-quick],[data-zoom],[data-node],[data-refresh],[data-import],[data-copy],[data-remove],[data-openfile],[data-saveas],[data-export],[data-newversion],[data-editdetails],[data-openversion],[data-openfolder],[data-download]');
 		if (!el) { if (S.menu) { S.menu = false; render(); } return; }
 		const d = el.dataset;
 		if (d.node !== undefined) {
@@ -1216,6 +1236,7 @@
 		if (d.discardModal !== undefined) { closeModal(); return; }
 		if (d.quick) { e.stopPropagation(); openQuick(d.quick); return; }
 		if (d.wizard) { e.stopPropagation(); if (!el.disabled) { openWizard(d.wizard); } return; }
+		if (d.use) { e.stopPropagation(); if (!el.disabled) { if (modalOpen()) { closeModal(); } useTemplate(d.use); } return; }
 		if (d.add && d.addapply === undefined) { e.stopPropagation(); if (!el.disabled) { openAdd(d.add); } return; }
 		if (d.addreview !== undefined && S.add && !el.disabled) { reviewAdd(); return; }
 		if (d.addback !== undefined && S.add && !el.disabled) {
