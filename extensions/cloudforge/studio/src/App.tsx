@@ -346,7 +346,9 @@ export function Studio() {
 		}
 		pendingTemplateLayouts.current = keep;
 		if (next !== history.present) {
-			dispatch({ type: 'applyContent', architecture: next });
+			// Placing a template's resources is part of adding it, not a step of its own: fold it into
+			// every history state so Undo never pulls the resources back out of their containers.
+			dispatch({ type: 'rebase', architecture: next });
 			setMessage(notes.join(' '));
 			requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
 		}

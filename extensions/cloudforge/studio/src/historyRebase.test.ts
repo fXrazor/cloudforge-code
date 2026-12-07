@@ -217,3 +217,15 @@ test('architecture names follow the Windows folder rules the service enforces', 
 	for (const ok of ['Hub network', 'prod-eu.v2', 'ProjectTest2']) { assert.equal(architectureNameProblem(ok), undefined, ok); }
 	for (const bad of ['', '   ', 'a/b', 'a:b', 'name.', 'CON', 'com1.txt', 'x'.repeat(256)]) { assert.ok(architectureNameProblem(bad), bad); }
 });
+
+test('a placement folded in with rebase survives undo of the earlier user edit', () => {
+	let h = createHistory(projectGraphSnapshotToArchitecture(snapshot([rg, vnet], 'a')).architecture);
+	// A user edit gives undo something to step back to.
+	h = historyReducer(h, { type: 'update', id: h.present.resources[0].id, patch: { label: 'Renamed' } });
+	const vnetId = h.present.resources[1].id;
+	const placed = { ...h.present, resources: h.present.resources.map(item => item.id === vnetId ? { ...item, positions: { ...item.positions, visual: { x: 900, y: 700 } } } : item) };
+	h = historyReducer(h, { type: 'rebase', architecture: placed });
+	assert.deepEqual(h.present.resources[1].positions.visual, { x: 900, y: 700 });
+	const undone = historyReducer(h, { type: 'undo' });
+	assert.deepEqual(undone.present.resources[1].positions.visual, { x: 900, y: 700 }, 'undo keeps the placement');
+});
