@@ -88,6 +88,13 @@ interface PendingClone {
 interface PendingNewProject {
 	readonly workspaceFile: string;
 	readonly createdAt: number;
+	/** A canvas drawn before the project existed: it becomes the project's first architecture. */
+	readonly draft?: CanvasDraft;
+}
+
+interface CanvasDraft {
+	readonly files: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout: TemplateLayoutSeed;
 }
 
 /**
@@ -802,9 +809,9 @@ export class ProjectController implements Disposable {
 	}
 
 	/** Creates a project in a folder the user picks (the broker opens the picker) and opens it. */
-	async createProject(explicitNewWindow?: boolean): Promise<boolean> {
+	async createProject(explicitNewWindow?: boolean, draft?: CanvasDraft): Promise<boolean> {
 		const name = await window.showInputBox({
-			title: l10n.t('Create a CloudForge project'),
+			title: draft ? l10n.t('Save Your Drawing in a New CloudForge Project') : l10n.t('Create a CloudForge project'),
 			prompt: l10n.t('Project name. You will choose the folder to create it in next.'),
 			validateInput: value => isValidArchitectureName(value.trim()) ? undefined : l10n.t('Use a valid Windows folder name.')
 		});
@@ -825,7 +832,7 @@ export class ProjectController implements Disposable {
 		if (forceNewWindow === undefined) {
 			return false;
 		}
-		const pending: PendingNewProject = { workspaceFile: created.workspaceFile, createdAt: Date.now() };
+		const pending: PendingNewProject = { workspaceFile: created.workspaceFile, createdAt: Date.now(), ...(draft ? { draft } : {}) };
 		await this.context.globalState.update(PENDING_NEW_PROJECT_KEY, pending);
 		await commands.executeCommand('vscode.openFolder', Uri.parse(created.workspaceFile), { forceNewWindow });
 		return true;
@@ -861,7 +868,10 @@ export class ProjectController implements Disposable {
 		}
 		const name = isValidArchitectureName(project.displayName) ? project.displayName : 'main';
 		this.hasAutoOpenedArchitecture = true;
-		await this.createArchitectureInService(project.workspaceId, name);
+		const draft = pending.draft;
+		await this.createArchitectureInService(project.workspaceId, name, draft?.files, undefined, draft ? architectureId => {
+			this.graph.seedTemplateLayout?.(architectureId, draft.layout);
+		} : undefined);
 		return true;
 	}
 
@@ -907,15 +917,8 @@ export class ProjectController implements Disposable {
 	async createArchitectureFromCanvas(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed): Promise<boolean> {
 		const project = this.project;
 		if (!project || !this.projectFolder()) {
-			const create = l10n.t('New Project');
-			const open = l10n.t('Open Project');
-			const choice = await window.showInformationMessage(l10n.t('Saving writes Terraform files into a CloudForge project. Create or open one, then save again. Open it in a new window to keep this canvas.'), create, open);
-			if (choice === create) {
-				await this.createProject(true);
-			} else if (choice === open) {
-				await this.openProjectInNewWindow();
-			}
-			return false;
+			// Draw first, save later: the save creates the project and the drawing becomes its first architecture.
+			return this.createProject(false, { files, layout });
 		}
 		const name = await this.promptArchitectureName(project);
 		if (name === undefined) {

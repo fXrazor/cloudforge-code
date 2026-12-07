@@ -134,6 +134,8 @@ export function Studio() {
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
 	const [startContext, setStartContext] = useState<HostStartContext | null>(null);
+	// 'Start drawing' hides the start screen; the canvas becomes an architecture when it is saved.
+	const [drawing, setDrawing] = useState(false);
 	/** The architecture last loaded from the service; the draft is modified when the present differs from it. */
 	const [hostBaseline, setHostBaseline] = useState<Architecture | null>(null);
 	const hostBaselineRef = useRef<Architecture | null>(null);
@@ -490,7 +492,12 @@ export function Studio() {
 				case 'empty':
 					setMessage(incoming.start ? '' : incoming.message);
 					if (incoming.start) {
-						// Nothing is open: clear the last architecture and offer to start one.
+						// Nothing is open: clear the last architecture and offer to start one. A drawing not yet
+						// saved stays: the host re-sends this when the project changes under the start screen.
+						const keepDrawing = !incoming.clear && !hostGraphRef.current && architectureRef.current.resources.length > 0;
+						if (!keepDrawing) {
+							setDrawing(false);
+						}
 						hostArchitectureIdRef.current = null;
 						hostGraphRef.current = null;
 						hostBaselineRef.current = null;
@@ -505,8 +512,10 @@ export function Studio() {
 						setPendingConflicts([]);
 						setConflictDialogOpen(false);
 						setHasSourceById({});
-						setSelectedIds([]);
-						dispatch({ type: 'replace', architecture: blankArchitecture() });
+						if (!keepDrawing) {
+							setSelectedIds([]);
+							dispatch({ type: 'replace', architecture: blankArchitecture() });
+						}
 						setStartContext(incoming.start);
 					}
 					break;
@@ -1804,7 +1813,7 @@ export function Studio() {
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}
-						{startContext && <StartScreen context={startContext} onAction={(action, architectureId) => hostBridge.post({ type: 'startAction', action, ...(architectureId ? { architectureId } : {}) })} />}
+						{startContext && !drawing && <StartScreen context={startContext} onAction={(action, architectureId) => hostBridge.post({ type: 'startAction', action, ...(architectureId ? { architectureId } : {}) })} onDraw={() => setDrawing(true)} />}
 					</div>
 				</div>
 				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen}>
