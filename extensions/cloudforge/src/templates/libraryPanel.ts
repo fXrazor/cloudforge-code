@@ -13,7 +13,7 @@ import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, ty
 import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPlan';
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
-import { availableOnlinePackages, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
+import { availableOnlinePackages, catalogueIndexNeedsReload, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
 import { scanWithTrivy } from './trivyRunner.ts';
@@ -233,7 +233,11 @@ export class TemplateLibraryPanel implements Disposable {
 				// The daily check runs in the background; the list updates if it brings anything new.
 				// The shelf reads the verified index already on disk, without waiting for that check.
 				void this.host.store.loadOnline();
-				void this.host.store.refreshOnline().then(() => this.host.store.loadOnline(true));
+				void this.host.store.refreshOnline().then(report => {
+					if (catalogueIndexNeedsReload(report)) {
+						void this.host.store.loadOnline(true);
+					}
+				});
 				return;
 			}
 			case 'refresh': {

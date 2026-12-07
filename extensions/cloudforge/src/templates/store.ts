@@ -148,6 +148,11 @@ export class TemplateStore {
 		return this.onlinePageError;
 	}
 
+	/** True while the cached catalogue index is being read. */
+	get isOnlineLoading(): boolean {
+		return this.onlineLoading !== undefined;
+	}
+
 	/**
 	 * Q08: load the online catalogue's indexed entries (downloaded vs notDownloaded). Reads the
 	 * verified cached index only — no network. `force` reads it again. The not-downloaded entries

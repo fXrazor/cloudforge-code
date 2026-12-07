@@ -9,7 +9,7 @@
 
 import { DataTransferItem, EventEmitter, l10n, MarkdownString, ThemeIcon, TreeItem, TreeItemCollapsibleState, type DataTransfer, type Event, type TreeDataProvider, type TreeDragAndDropController } from 'vscode';
 import { TEMPLATE_TREE_MIME } from './libraryProtocol';
-import { availableOnlinePackages, type OnlineTemplatePackage, type TemplateSourceInfo, type TemplateSummary } from './model';
+import { availableOnlinePackages, catalogueIndexNeedsReload, type OnlineTemplatePackage, type TemplateSourceInfo, type TemplateSummary } from './model';
 import { sectionTemplates, templateDescription, type TemplateSection } from './sections';
 import type { TemplateStore } from './store';
 
@@ -27,9 +27,24 @@ export class TemplatesViewProvider implements TreeDataProvider<TemplatesNode>, T
 	readonly dropMimeTypes = [];
 	private readonly changeEmitter = new EventEmitter<TemplatesNode | undefined>();
 	readonly onDidChangeTreeData: Event<TemplatesNode | undefined> = this.changeEmitter.event;
+	private onlineKicked = false;
 
 	constructor(private readonly store: TemplateStore) {
 		store.onDidChange(() => this.changeEmitter.fire(undefined));
+	}
+
+	/** Read the catalogue index once. Reload it only after a refresh that wrote packages. */
+	private kickOnline(): void {
+		if (this.onlineKicked) {
+			return;
+		}
+		this.onlineKicked = true;
+		void this.store.loadOnline();
+		void this.store.refreshOnline().then(report => {
+			if (catalogueIndexNeedsReload(report)) {
+				void this.store.loadOnline(true);
+			}
+		});
 	}
 
 	handleDrag(source: readonly TemplatesNode[], transfer: DataTransfer): void {
@@ -41,9 +56,11 @@ export class TemplatesViewProvider implements TreeDataProvider<TemplatesNode>, T
 
 	async getChildren(node?: TemplatesNode): Promise<TemplatesNode[]> {
 		if (!node) {
-			await this.store.load();
-			void this.store.loadOnline();
-			void this.store.refreshOnline().then(() => this.store.loadOnline(true));
+			// A failed read leaves no page and fires a change. Calling load again here would retry forever.
+			if (!this.store.current && !this.store.error) {
+				await this.store.load();
+			}
+			this.kickOnline();
 			if (!this.store.current) {
 				return [{ kind: 'message', text: this.store.error ?? l10n.t('The template library is not available.') }];
 			}
@@ -61,7 +78,7 @@ export class TemplatesViewProvider implements TreeDataProvider<TemplatesNode>, T
 			if (!shelf.packages.length) {
 				const text = this.store.onlinePackagesError
 					? this.store.onlinePackagesError
-					: this.store.isRefreshing
+					: this.store.isRefreshing || this.store.isOnlineLoading
 						? l10n.t('Checking the online catalogue…')
 						: l10n.t('Nothing waiting to download');
 				return [{ kind: 'message', text }];

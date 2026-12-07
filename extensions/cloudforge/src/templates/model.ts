@@ -137,6 +137,11 @@ export function availableOnlinePackages(page: OnlineTemplatePackagePage | undefi
 	return { packages: pending.slice(0, ONLINE_SHELF_LIMIT), total: pending.length };
 }
 
+/** A catalogue refresh wrote packages, so the not-downloaded index must be read again. */
+export function catalogueIndexNeedsReload(report: CatalogueRefreshReport | undefined): boolean {
+	return !!report && (report.state === 'updated' || report.downloaded > 0);
+}
+
 /** `downloadOnlineTemplatePackage`: a single-package network download outcome. */
 export type OnlineTemplateDownloadResult =
 	| { readonly downloaded: true; readonly outcome: 'downloaded' | 'unchanged'; readonly templateId: string; readonly version: string }

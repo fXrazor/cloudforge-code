@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	availableOnlinePackages, createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport,
+	availableOnlinePackages, catalogueIndexNeedsReload, createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport,
 	parseTemplateList, parseTemplateSummary, templateErrorMessage, type ServiceCall
 } from '../src/templates/model.ts';
 
@@ -170,6 +170,11 @@ test('Q08: parseOnlineTemplatePackagePage keeps entries and skips malformed ones
 	assert.equal(shelf.total, 1);
 	assert.equal(shelf.packages[0].version, '2.0.0');
 	assert.equal(availableOnlinePackages(undefined).total, 0);
+	const report = { state: 'unchanged' as const, message: '', templateCount: 1, downloaded: 0, failed: [] };
+	assert.equal(catalogueIndexNeedsReload(undefined), false);
+	assert.equal(catalogueIndexNeedsReload(report), false);
+	assert.equal(catalogueIndexNeedsReload({ ...report, state: 'updated' }), true);
+	assert.equal(catalogueIndexNeedsReload({ ...report, downloaded: 1 }), true);
 });
 
 test('Q09: parseOnlineTemplateDownload separates success from failure', () => {
