@@ -362,6 +362,15 @@ test('semantic edits and resource positions share one history across both render
 	assert.equal(initial.present.resources[0].name, 'vnet-production');
 });
 
+test('a template placement folded in with rebase survives undo of the edit before it', () => {
+	const initial = createHistory(sampleArchitecture());
+	const renamed = historyReducer(initial, { type: 'update', id: 'network', patch: { name: 'renamed-network' } });
+	const placed = { ...renamed.present, resources: renamed.present.resources.map(resource => resource.id === 'network' ? { ...resource, positions: { visual: { x: 640, y: 320 }, technical: { x: 640, y: 320 } } } : resource) };
+	const undone = historyReducer(historyReducer(renamed, { type: 'rebase', architecture: placed, base: renamed.present }), { type: 'undo' });
+	const network = undone.present.resources.find(resource => resource.id === 'network')!;
+	assert.deepEqual([network.name, network.positions.visual], ['vnet-production', { x: 640, y: 320 }]);
+});
+
 test('deleting a resource removes its connections and undo restores them together', () => {
 	const initial = createHistory(sampleArchitecture());
 	const deleted = historyReducer(initial, { type: 'delete', id: 'subnet' });

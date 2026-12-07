@@ -176,7 +176,8 @@ export interface CanvasPanelHost {
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
-	onRunHostAction?(action: CanvasHostAction): Promise<void>;
+	/** `fromArchitecture` is true when the tab shows a saved architecture, not an unsaved drawing. */
+	onRunHostAction?(action: CanvasHostAction, fromArchitecture: boolean): Promise<void>;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
 	/** Creates an architecture from a canvas drawn before any architecture was open. */
@@ -1212,7 +1213,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 			case 'runHostAction': {
-				await this.host.onRunHostAction?.(message.action);
+				await this.host.onRunHostAction?.(message.action, !!this.graph);
 				return;
 			}
 			case 'templateLayout': {

@@ -1,5 +1,22 @@
 # CloudForge Code OSS handoff
 
+## Canvas draws at once with the right icons (7 December 2026)
+
+The canvas no longer waits for anything before drawing. Nodes rebuilt from Terraform only know their type, so their icon came from the 4.6 MB provider catalogues, which each new canvas tab had to read (and, for a while, decode every icon file) behind "Loading provider icons…". A small generated map of each catalogue icon and the types that use it ([catalogueIconSeed.ts](extensions/cloudforge/studio/src/catalogueIconSeed.ts), ~175 KB) is now part of the Studio bundle and registered when catalogue.ts loads, so every node has its icon on the first paint. The full catalogues still load only for the palette. Regenerate the map with `node scripts/build-catalogue-icon-seed.ts` after the catalogue snapshots change; `catalogue.test.ts` fails if it is stale. The wait, its timeout, `preloadProviderCatalogues` and the icon warm-up are removed.
+
+## Canvas no longer waits on every provider icon (7 December 2026)
+
+Opening a canvas decoded every icon file the Azure, AWS and Google catalogues name before drawing, so each new canvas tab sat on "Loading provider icons…" for up to eight seconds. It now waits only for the three local catalogue files (enough for nodes to get their catalogue icons on the first paint, which was the point of `1c230e4`) and gives up after two seconds; the icon files warm in the background (`2325df6`). The "Loading provider icons…" status line is gone.
+
+## Undo no longer pulls an added template out of its containers (7 December 2026)
+
+After adding a template, its saved layout was laid over the graph as an ordinary canvas edit, so it became an Undo step. Organise Files is a file operation and is not on the canvas Undo stack, so pressing Undo after it undid the placement instead: resources jumped back to where the graph put them, some outside the resource group. Template and bundle placement now go in with `rebase` against the present ([App.tsx](extensions/cloudforge/studio/src/App.tsx)), which folds the placement into every Undo step instead of adding one. Test: `a template placement folded in with rebase survives undo of the edit before it` in model.test.ts. Studio tests: 478/479; the one failure (provider documentation paths, 1 s timing) fails the same without this change.
+
+## Template add reads the real architecture folder (7 December 2026)
+
+- The template Add dialog said "CloudForge could not read <name>" after a rename: the extension built `architectures/<display name>` while the folder still had its old name. The service now moves the folder with the name (backend main `6d772fa`, also on open for an older rename). When the folder still cannot follow (the name is taken, or a file is open) the service reports `folderName` (backend `62cf459`, branch `claude/architecture-folder-name-1796656707`). `architectureFolderName()` in [model.ts](extensions/cloudforge/src/project/model.ts) is used wherever the extension builds that path: template add, the templates' architecture folder, reveal in Explorer, lint, and the active folder.
+- Template Add error step: Close shows the "Discard your entries and close?" bar again (`data-close-modal`) instead of closing straight away. Its Keep editing and Discard buttons work since main's `735cf21`.
+- Checks: extension TS, extension tests, backend `cargo test --locked` and clippy pass.
 ## The canvas draws each node's icon on the first paint (7 December 2026)
 
 The diagram no longer waits for the catalogues or for icon files to decode. A generated map (`extensions/cloudforge/studio/src/catalogueIconSeed.ts`) is registered when the catalogue module loads, so a node already has its icon path. The full Azure, AWS, and Google catalogues still load only for the palette. After those snapshots change, regenerate with `node scripts/build-catalogue-icon-seed.ts` from `extensions/cloudforge/studio`. The catalogue test fails if the map is stale. Not clicked through. Not in the installed app.
@@ -189,6 +206,8 @@ Save after a fresh template could still fail with SCOPE_DENIED: the service had 
 Organise files said "Save first" after a save because it used the canvas-changed flag, which also counts moved or resized shapes. It now checks only for Terraform the files don't have yet (`changedFilePayloads`, the same check as the tab's dirty dot). Studio tsc clean.
 
 Backend root cause (fixed in `cloudforge-backend` PR #31 `76fbf9be`): `openProject` now keeps the workspace id and each architecture's id by folder identity when reopening the same project root.
+
+The Studio Templates link on an unsaved drawing opens the library in create mode (`onRunHostAction` now gets `fromArchitecture`). The template add selects its architecture before writing.
 
 ## CF-SDK-001 V1.4: Live Release Service Binary Staging & Framed JSON-RPC Smoke — 7 December 2026
 

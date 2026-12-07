@@ -27,6 +27,7 @@ import {
 	buildArchitectureSwitchItems,
 	cloneUrlPrefix,
 	describeImportCopies,
+	architectureFolderName,
 	isPathComponent,
 	parseImportCopies,
 	parseCreatedProject,
@@ -481,10 +482,10 @@ export class ProjectController implements Disposable {
 	async revealArchitectureFolder(architectureId: string): Promise<void> {
 		const folder = this.projectFolder();
 		const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
-		if (!folder || !architecture || architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+		if (!folder || !architecture || architecture.source !== 'local' || !isPathComponent(architectureFolderName(architecture))) {
 			return;
 		}
-		const target = Uri.joinPath(folder, ARCHITECTURES_FOLDER, architecture.displayName);
+		const target = Uri.joinPath(folder, ARCHITECTURES_FOLDER, architectureFolderName(architecture));
 		if (await exists(target)) {
 			await commands.executeCommand('revealInExplorer', target);
 		}

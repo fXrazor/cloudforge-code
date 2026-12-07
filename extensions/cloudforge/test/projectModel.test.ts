@@ -17,6 +17,7 @@ import {
 	parseProjectResult,
 	repositoryFolderName,
 	architectureMarkerName,
+	architectureFolderName,
 	carryArchitectureId,
 	linkedArchitectureId,
 	localArchitectureFolder,
@@ -238,6 +239,19 @@ test('carryArchitectureId follows an architecture to its new id by name after a 
 		carryArchitectureId(before, after, 'unknown'),
 		carryArchitectureId(before, [...after, { architectureId: 'w2-architecture-3', displayName: 'Spoke' }], 'w1-architecture-2'),
 	], ['w2-architecture-2', 'w2-architecture-1', undefined, undefined, undefined]);
+});
+
+test('architectureFolderName uses the folder the service reports after a rename', () => {
+	const project = parseProjectResult({
+		workspaceId: 'w1', kind: 'project', displayName: 'Demo', hasWorkspaceFile: true, repositories: [], unimportedFolders: [],
+		architectures: [
+			{ architectureId: 'a1', displayName: 'Hub-1', source: 'local', folderName: 'Hub' },
+			{ architectureId: 'a2', displayName: 'Spoke', source: 'local', folderName: 'Spoke' },
+			{ architectureId: 'a3', displayName: 'Old', source: 'local' },
+			{ architectureId: 'a4', displayName: 'Bad', source: 'local', folderName: '..' },
+		],
+	})!;
+	assert.deepEqual(project.architectures.map(architectureFolderName), ['Hub', 'Spoke', 'Old', 'Bad']);
 });
 
 test('selectDefaultArchitecture prefers remembered available architecture and skips unavailable repos', () => {

@@ -862,6 +862,8 @@
 		if (!modalHasProgress()) { closeModal(); return; }
 		S.confirmClose = true;
 		refreshModal('m-keep-editing');
+		// A step with no room for the discard question (an error or a wait) closes straight away.
+		if (!$('#modal-root .m-confirm-close')) { closeModal(); }
 	}
 	function confirmCloseBarHtml() {
 		if (!S.confirmClose) { return ''; }
@@ -1051,10 +1053,10 @@
 				'<button type="button" class="btn primary" data-addreview' + (!d || d.pending || d.error ? ' disabled' : '') + '>Review</button></div>';
 		}
 		if (A.pending && !A.plan) {
-			return head + '<div class="m-body"><p>Reading the open architecture…</p></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button></div>';
+			return head + '<div class="m-body"><p>Reading the open architecture…</p></div><div class="m-foot">' + confirmCloseBarHtml() + '<span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Cancel</button></div>';
 		}
 		if (A.error) {
-			return head + '<div class="m-body"><div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.error) + '</p></div></div><div class="m-foot"><span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Close</button>' +
+			return head + '<div class="m-body"><div class="banner err" role="alert"><span class="ic">' + ICON.err + '</span><p>' + esc(A.error) + '</p></div></div><div class="m-foot">' + confirmCloseBarHtml() + '<span class="sp"></span><button type="button" class="btn secondary" data-close-modal>Close</button>' +
 				'<button type="button" class="btn primary" data-addback>Back to values</button></div>';
 		}
 		const plan = A.plan || {};
