@@ -19,7 +19,9 @@ Save after a fresh template could still fail with SCOPE_DENIED: the service had 
 
 Organise files said "Save first" after a save because it used the canvas-changed flag, which also counts moved or resized shapes. It now checks only for Terraform the files don't have yet (`changedFilePayloads`, the same check as the tab's dirty dot). Studio tsc clean.
 
-Backend root cause (not changed yet): `openProject` mints a random workspace id and numbers architectures by sorted name (`enumerate_architectures`), and the extension calls `openProject` on every architecture marker change. Fix proposal: when `openProject` reopens the same project root, keep the workspace id and each architecture's id by its folder identity. Scratch clone at Z:\CFStage\svc-stableids (branch claude/stable-project-ids, no edits yet).
+Backend root cause (not changed yet): `openProject` mints a random workspace id and numbers architectures by sorted name (`enumerate_architectures`), and the extension calls `openProject` on every architecture marker change. Fix proposal: when `openProject` reopens the same project root, keep the workspace id and each architecture's id by its folder identity. Done in fXrazor/cloudforge-backend#34 (branch claude/stable-project-ids): reopening the same project keeps its workspace, architecture and repository IDs and the selection. The desktop changes here still cope with the old service.
+
+The Studio Templates link on an unsaved drawing opens the library in create mode (`onRunHostAction` now gets `fromArchitecture`). Tests: extension 291 pass, Studio 462 pass, host and Studio tsc clean.
 
 ## Draw first, save into a project in one step (7 December 2026)
 
