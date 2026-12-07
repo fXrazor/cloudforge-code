@@ -34,7 +34,7 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel, type CodeSyncMode } from './CodePanel.tsx';
 import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
-import { loadCatalogue, preloadProviderCatalogues, readyForArchitectureIcons, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
+import { loadCatalogue, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
@@ -140,8 +140,6 @@ export function Studio() {
  const [detailsWidth, setDetailsWidth] = useState(440);
 	const [pendingField,setPendingField]=useState<Diagnostic>();
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
-	const [iconsReady, setIconsReady] = useState(false);
-	useEffect(() => { void preloadProviderCatalogues(); }, []);
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
 	const [startContext, setStartContext] = useState<HostStartContext | null>(null);
 	// 'Start drawing' hides the start screen; the canvas becomes an architecture when it is saved.
@@ -279,18 +277,6 @@ export function Studio() {
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
-	useEffect(() => {
-		if (!architecture.resources.length || iconsReady) { return undefined; }
-		let live = true;
-		// The icons on this architecture block the diagram. The rest of the palette does not.
-		// A stuck file must not leave the canvas blank.
-		const giveUp = setTimeout(() => { if (live) { setIconsReady(true); } }, 8000);
-		void readyForArchitectureIcons(architecture.resources).finally(() => {
-			if (live) { setIconsReady(true); }
-			clearTimeout(giveUp);
-		});
-		return () => { live = false; clearTimeout(giveUp); };
-	}, [architecture, iconsReady]);
 	useEffect(() => {
 		if (hostSnapshot || !startContext || !drawing) { return; }
 		const timer = setTimeout(() => {
@@ -1860,7 +1846,7 @@ export function Studio() {
 		setMessage('Exported sample architecture JSON');
 	}
 
-	const statusText = !iconsReady && architecture.resources.length > 0 ? 'Loading provider icons…' : message;
+	const statusText = message;
 	return (
 		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen ? ' library-closed' : '') + (!inspectorOpen ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
@@ -1909,7 +1895,7 @@ export function Studio() {
 								<div><button type="button" className="primary-button" onClick={openOrganise}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
 							</aside>
 						)}
-						{(iconsReady || architecture.resources.length === 0) && (mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
+						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
 							selectedId={selectedId} onSelect={setSelectedId} onOpenDetails={openDetails} onEdit={graphEdit}
 							sourceRevision={hostSnapshot?.sourceRevision} draftModified={canvasDirty} ephemeralSnapshotKey={liveProjection.ephemeralSnapshotKey} liveBufferState={liveBufferState}
 							onInit={instance => setFlow(instance as never)} viewports={viewport}
@@ -1924,7 +1910,7 @@ export function Studio() {
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
-       }} />)}
+       }} />}
 						{startContext && !drawing && <StartScreen context={startContext} onAction={(action, architectureId) => hostBridge.post({ type: 'startAction', action, ...(architectureId ? { architectureId } : {}) })} onDraw={() => setDrawing(true)} />}
 					</div>
 				</div>

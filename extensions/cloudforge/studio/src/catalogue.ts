@@ -1,5 +1,6 @@
 import type { Architecture, CatalogueEntry, Provider } from './model.ts';
 import { coreIcon, registerCatalogueIcons } from './coreIcons.ts';
+import { catalogueIconSeed } from './catalogueIconSeed.ts';
 
 export interface CatalogueSnapshot { provider: Provider; version: string; source: string; entries: CatalogueEntry[]; }
 const snapshots = new Map<Provider, Promise<CatalogueSnapshot>>();
@@ -22,6 +23,11 @@ export function catalogueIconFor(type: string): string | undefined { return icon
 export function subscribeCatalogueIcons(listener: () => void) { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }
 export function catalogueIconsVersion() { return iconVersion; }
 
+// Every node knows its catalogue icon on the first paint. The full catalogues load only for the palette.
+const seededIcons = Object.entries(catalogueIconSeed).flatMap(([icon, types]) => types.split(' ').map(type => ({ type, icon })));
+registerCatalogueIcons(seededIcons);
+recordCatalogueIcons(seededIcons.map(entry => ({ type: entry.type, icon: coreIcon(entry.type, entry.icon) })));
+
 /** Provider snapshots load independently, without bundling thousands of definitions into startup JS. */
 export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {
  let snapshot = snapshots.get(provider);
@@ -37,96 +43,6 @@ export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {
   snapshots.set(provider, snapshot);
  }
  return snapshot;
-}
-
-/** Icon paths named by loaded catalogues. Traversal and absolute paths are dropped. */
-export function iconPathsFromCatalogues(snapshots: readonly { entries: readonly { icon?: string }[] }[]): string[] {
- const paths = new Set<string>();
- for (const snapshot of snapshots) {
-  for (const entry of snapshot.entries) {
-   const icon = entry.icon;
-   if (typeof icon !== 'string' || !icon || icon.includes('..') || icon.startsWith('/') || icon.startsWith('\\') || icon.includes('\\')) { continue; }
-   paths.add(icon);
-  }
- }
- return [...paths];
-}
-
-const iconJobs = new Map<string, Promise<void>>();
-
-function warmOne(path: string, load: (src: string) => Promise<void>): Promise<void> {
- let job = iconJobs.get(path);
- if (!job) {
-  job = load(path).then(() => undefined, () => undefined);
-  iconJobs.set(path, job);
- }
- return job;
-}
-
-/**
- * Decode icon files. A short list starts at once. A long list stays at `concurrency` so the
- * palette does not open hundreds of files before the icons on screen. A path already loading
- * is shared. One missing file does not stop the rest.
- */
-export async function warmIconPaths(paths: readonly string[], load: (src: string) => Promise<void>, concurrency = 24): Promise<void> {
- if (paths.length <= concurrency) {
-  await Promise.all(paths.map(path => warmOne(path, load)));
-  return;
- }
- let next = 0;
- const run = async () => {
-  for (;;) {
-   const current = next;
-   next += 1;
-   if (current >= paths.length) { return; }
-   await warmOne(paths[current], load);
-  }
- };
- await Promise.all(Array.from({ length: concurrency }, () => run()));
-}
-
-/** Icons the open architecture will paint, after the catalogue has replaced placeholders. */
-export function architectureIconPaths(resources: readonly { catalogue?: { type: string; icon: string }; iconOverride?: { icon: string } }[]): string[] {
- const entries: { icon?: string }[] = [];
- for (const resource of resources) {
-  const override = resource.iconOverride?.icon;
-  entries.push({ icon: override || (resource.catalogue ? coreIcon(resource.catalogue.type, resource.catalogue.icon) : undefined) });
- }
- return iconPathsFromCatalogues([{ entries }]);
-}
-
-function preloadIconFile(src: string): Promise<void> {
- if (typeof Image === 'undefined') { return Promise.resolve(); }
- return new Promise(resolve => {
-  const image = new Image();
-  image.onload = () => resolve();
-  image.onerror = () => resolve();
-  image.src = src;
- });
-}
-
-let cataloguesPreloaded: Promise<void> | undefined;
-
-/**
- * Read the Azure, AWS, and Google catalogues. The icon files they name then load in the
- * background. Callers that need the icons on one architecture use `readyForArchitectureIcons`.
- */
-export function preloadProviderCatalogues(): Promise<void> {
- if (!cataloguesPreloaded) {
-  cataloguesPreloaded = (async () => {
-   const loaded = await Promise.all((['azure', 'aws', 'gcp'] as const).map(provider => loadCatalogue(provider).catch(() => undefined)));
-   const paths = iconPathsFromCatalogues(loaded.filter((snapshot): snapshot is CatalogueSnapshot => snapshot !== undefined)).map(path => './assets/' + path);
-   void warmIconPaths(paths, preloadIconFile);
-  })();
- }
- return cataloguesPreloaded;
-}
-
-/** Catalogues are in memory, and the icons this architecture paints have been requested. */
-export async function readyForArchitectureIcons(resources: readonly { catalogue?: { type: string; icon: string }; iconOverride?: { icon: string } }[]): Promise<void> {
- await preloadProviderCatalogues();
- const paths = architectureIconPaths(resources).map(path => './assets/' + path);
- await warmIconPaths(paths, preloadIconFile);
 }
 
 /** Replace stale saved icons with the current type icon once the catalogue has loaded. Returns the same object when nothing changes. */

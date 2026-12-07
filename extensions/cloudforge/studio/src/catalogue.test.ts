@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { architectureIconPaths, groupServices, iconPathsFromCatalogues, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes, warmIconPaths } from './catalogue.ts';
-import { registerCatalogueIcons } from './coreIcons.ts';
+import { catalogueIconFor, groupServices, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
+import { catalogueIconSeedSource } from '../scripts/build-catalogue-icon-seed.ts';
 import type { CatalogueEntry } from './model.ts';
 import type { Provider, Resource } from './model.ts';
 import { editableFields, additionalBlocks } from './formDefinition.ts';
@@ -67,27 +67,7 @@ test('imported schema types the bundled catalogue lacks join the palette with a 
 	assert.equal(extra[0].iconMatch, 'generic');
 });
 
-test('catalogue preload keeps each icon path once and drops paths that leave the asset folder', async () => {
-	const paths = iconPathsFromCatalogues([
-		{ entries: [{ icon: 'catalog-icons/azure/a.svg' }, { icon: 'catalog-icons/azure/a.svg' }] },
-		{ entries: [{ icon: 'catalog-icons/aws/b.svg' }, { icon: '../secret.svg' }, { icon: '/etc/passwd' }, { icon: '' }] },
-	]);
-	assert.deepEqual(paths, ['catalog-icons/azure/a.svg', 'catalog-icons/aws/b.svg']);
-	const seen: string[] = [];
-	await warmIconPaths(paths, async path => { seen.push(path); });
-	assert.deepEqual(seen, paths);
-});
-
-test('the open architecture waits on its own icons, and a second request shares the load', async () => {
-	registerCatalogueIcons([{ type: 'azurerm_virtual_network', icon: 'catalog-icons/azure/vnet.svg' }]);
-	const paths = architectureIconPaths([
-		{ catalogue: { type: 'azurerm_virtual_network', icon: 'azure-resource-groups.svg' } },
-		{ catalogue: { type: 'azurerm_virtual_network', icon: 'azure-resource-groups.svg' } },
-		{ iconOverride: { icon: '../nope.svg' } },
-	]);
-	assert.deepEqual(paths, ['catalog-icons/azure/vnet.svg']);
-	let loads = 0;
-	const load = (path: string) => { loads += 1; return Promise.resolve(path).then(() => undefined); };
-	await Promise.all([warmIconPaths(['icons/shared.svg'], load), warmIconPaths(['icons/shared.svg'], load)]);
-	assert.equal(loads, 1);
+test('the icon seed matches the catalogues, so every node has its icon before any catalogue loads', () => {
+	assert.equal(readFileSync(new URL('./catalogueIconSeed.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n'), catalogueIconSeedSource(), 'Run node scripts/build-catalogue-icon-seed.ts');
+	assert.deepEqual([catalogueIconFor('azurerm_key_vault'), catalogueIconFor('aws_vpc')], ['catalog-icons/azure/azure-key-vaults.svg', 'catalog-icons/aws/aws-virtual-private-cloud.svg']);
 });
