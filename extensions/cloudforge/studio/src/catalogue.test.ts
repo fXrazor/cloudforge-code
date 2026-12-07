@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { catalogueIconFor, groupServices, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
+import { catalogueIconFor, catalogueReady, groupServices, loadCatalogue, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
 import { catalogueIconSeedSource } from '../scripts/build-catalogue-icon-seed.ts';
 import type { CatalogueEntry } from './model.ts';
 import type { Provider, Resource } from './model.ts';
@@ -70,4 +70,17 @@ test('imported schema types the bundled catalogue lacks join the palette with a 
 test('the icon seed matches the catalogues, so every node has its icon before any catalogue loads', () => {
 	assert.equal(readFileSync(new URL('./catalogueIconSeed.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n'), catalogueIconSeedSource(), 'Run node scripts/build-catalogue-icon-seed.ts');
 	assert.deepEqual([catalogueIconFor('azurerm_key_vault'), catalogueIconFor('aws_vpc')], ['catalog-icons/azure/azure-key-vaults.svg', 'catalog-icons/aws/aws-virtual-private-cloud.svg']);
+});
+
+test('a catalogue that has finished loading is available on the same turn', async () => {
+	const previous = globalThis.fetch;
+	globalThis.fetch = (async () => new Response(JSON.stringify({ provider: 'azure', version: '9', source: 'test', entries: [] }), { status: 200 })) as typeof fetch;
+	try {
+		assert.equal(catalogueReady('azure'), undefined);
+		const loaded = await loadCatalogue('azure');
+		assert.equal(catalogueReady('azure'), loaded);
+		assert.equal(loaded.version, '9');
+	} finally {
+		globalThis.fetch = previous;
+	}
 });

@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Local lists are read after the first paint (7 December 2026)
+
+The resource palette, the icon library, and History were blank until their file or the service answered, and the palette said it was loading even when that file was already in memory. The canvas still draws first. The three provider catalogues and the icon index are then read while the machine is idle, one catalogue at a time. Opening a list that has already been read shows it on that paint. History is asked for when the architecture opens, so the History tab is usually filled before it is clicked. A plan, a check, or a live cloud list still waits, because that work is not on this machine. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (7 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
 ## Opening a diagram does not download the provider catalogues (7 December 2026)
 
 The bundled icon map already has every type's icon. Opening an architecture was still fetching the Azure, AWS, and Google catalogue files, and each node marked as a fallback fetched them again. That parse is what made the canvas wait. A diagram now draws from the map. A catalogue file loads when the palette opens, when a resource is added from it, or when the icon picker opens. A type the map does not know keeps the neutral icon until one of those loads records it. Not clicked through. Not in the installed app.

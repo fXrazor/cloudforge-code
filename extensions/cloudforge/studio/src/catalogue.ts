@@ -4,6 +4,7 @@ import { catalogueIconSeed } from './catalogueIconSeed.ts';
 
 export interface CatalogueSnapshot { provider: Provider; version: string; source: string; entries: CatalogueEntry[]; }
 const snapshots = new Map<Provider, Promise<CatalogueSnapshot>>();
+const resolved = new Map<Provider, CatalogueSnapshot>();
 
 /** Palette icon of every resource type in the provider catalogues loaded so far. */
 const iconByType = new Map<string, string>();
@@ -38,11 +39,38 @@ export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {
    registerCatalogueIcons(value.entries);
    const loaded = { ...value, entries: value.entries.map(entry => ({ ...entry, icon: coreIcon(entry.type, entry.icon), providerVersion: value.version, providerSource: value.source })) };
    recordCatalogueIcons(loaded.entries);
+   resolved.set(provider, loaded);
    return loaded;
   }).catch(error => { snapshots.delete(provider); throw error; });
   snapshots.set(provider, snapshot);
  }
  return snapshot;
+}
+
+/** The catalogue last read for this provider, if that read has already finished. */
+export function catalogueReady(provider: Provider): CatalogueSnapshot | undefined {
+ return resolved.get(provider);
+}
+
+const warmProviders: readonly Provider[] = ['azure', 'aws', 'gcp'];
+let cataloguesWarming = false;
+
+/** Read the local catalogues after the first paint. Nothing on screen waits for them. */
+export function warmProviderCatalogues(): void {
+ if (cataloguesWarming) { return; }
+ cataloguesWarming = true;
+ const pending = warmProviders.filter(provider => !resolved.has(provider));
+ const run = () => {
+  const provider = pending.shift();
+  if (!provider) { return; }
+  void loadCatalogue(provider).catch(() => undefined).finally(() => scheduleIdle(run));
+ };
+ scheduleIdle(run);
+}
+
+function scheduleIdle(run: () => void) {
+ if (typeof requestIdleCallback === 'function') { requestIdleCallback(() => run()); return; }
+ setTimeout(run, 0);
 }
 
 /** Replace stale saved icons with the current type icon once the catalogue has loaded. Returns the same object when nothing changes. */

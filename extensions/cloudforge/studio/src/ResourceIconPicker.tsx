@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type Dispatch } from 'react';
 import { Search } from 'lucide-react';
 import { ContextPopover } from './ContextPopover.tsx';
 import type { Action, CatalogueEntry, Provider, Resource } from './model.ts';
-import { loadCatalogue } from './catalogue.ts';
+import { catalogueReady, loadCatalogue } from './catalogue.ts';
 import { providerNames } from './fixture.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { ProviderMark } from './ProviderMark.tsx';
@@ -23,14 +23,22 @@ export function ResourceIconPicker({ resource, dispatch }: { resource: Resource;
 function IconCatalogue({ resource, dispatch }: { resource: Resource; dispatch: Dispatch<Action> }) {
 	const [source, setSource] = useState<IconSource>(isLibraryIconPath(resource.iconOverride?.icon) ? 'library' : resource.iconOverride?.provider ?? resource.provider);
 	const provider: Provider = source === 'library' ? resource.provider : source;
-	const [entries, setEntries] = useState<CatalogueEntry[]>();
+	const [entries, setEntries] = useState<CatalogueEntry[] | undefined>(source === 'library' ? undefined : catalogueReady(provider)?.entries);
+	const [shownSource, setShownSource] = useState(source);
 	const [error, setError] = useState(''); const [query, setQuery] = useState(''); const [limit, setLimit] = useState(72);
+	if (source !== shownSource) {
+		setShownSource(source);
+		setEntries(source === 'library' ? undefined : catalogueReady(provider)?.entries);
+		setError('');
+	}
 	useEffect(() => {
-		if (source === 'library') { return; }
-		let active = true; setEntries(undefined); setError('');
+		if (source === 'library') { return undefined; }
+		const ready = catalogueReady(provider);
+		if (ready) { setEntries(ready.entries); return undefined; }
+		let active = true; setError('');
 		loadCatalogue(provider).then(snapshot => { if (active) { setEntries(snapshot.entries); } }, error => { if (active) { setError(String(error.message)); } });
 		return () => { active = false; };
-	}, [source]);
+	}, [source, provider]);
 	const icons = useMemo(() => {
 		const matches = (entries ?? []).filter(entry => (entry.label + ' ' + entry.service + ' ' + entry.type).toLowerCase().includes(query.trim().toLowerCase()));
 		return [...new Map(matches.map(entry => [entry.icon, entry])).values()];
