@@ -323,8 +323,9 @@ export class ProjectController implements Disposable {
 	}
 
 	/**
-	 * Renames an architecture's display name in the project (Rust `renameArchitecture`). The folder
-	 * and Terraform files stay put; the Projects view, status, canvas title and Studio all update.
+	 * Renames an architecture in the project (Rust `renameArchitecture`). A local architecture's
+	 * folder under `architectures/` moves with the name, so the Explorer matches CloudForge.
+	 * Files inside the folder stay put. A linked repository folder is not moved.
 	 * Without `name` it asks with an input box. Without `architectureId` it renames the active one.
 	 */
 	async renameArchitecture(architectureId?: string, name?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
@@ -350,7 +351,7 @@ export class ProjectController implements Disposable {
 		if (next === undefined) {
 			next = await window.showInputBox({
 				title: l10n.t('Rename Architecture'),
-				prompt: l10n.t('The new name shows everywhere in this project. Its folder and Terraform files are not moved.'),
+				prompt: l10n.t('The new name shows everywhere in this project, including its folder in the Explorer. Files inside the folder stay where they are.'),
 				value: architecture.displayName,
 				valueSelection: [0, architecture.displayName.length],
 				validateInput: validate,

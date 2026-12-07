@@ -166,9 +166,9 @@ export interface ArchitectureFolderMarker {
 
 /**
  * Picks the `architectures/` child whose marker name is the architecture's display name.
- * Rename changes the marker and leaves the folder in place, so the display name is not a path.
- * The folder from `readArchitecture` wins when its marker matches. Several matches and no
- * preferred folder return undefined rather than guessing.
+ * Rename moves the folder onto that name. This still finds a folder an older rename left
+ * behind, until the service moves it. The folder from `readArchitecture` wins when its
+ * marker matches. Several matches and no preferred folder return undefined rather than guessing.
  */
 export function matchingArchitectureFolder(
 	displayName: string,

@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Architecture rename prompt matches the Explorer folder (7 December 2026)
+
+The rename dialog used to say the folder and Terraform files are not moved. The service now moves a local `architectures/<name>/` folder with the display name (backend `6d772fa`, protocol 1). The dialog and the folder-matching comment say that. Files inside the folder stay put. A linked repository folder is not moved. The project folder itself is not renamed. Comment and prompt only; not clicked through in the app. The installed CloudForge still runs the earlier debug service until the next release build.
+
 ## New Project "+" in the Project views (7 December 2026)
 
 Dale's ask: a + to create a new project wherever there is a project tab.
