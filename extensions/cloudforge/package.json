@@ -344,7 +344,7 @@
 				"command": "cloudforge.createProject",
 				"title": "%command.createProject%",
 				"category": "%displayName%",
-				"icon": "$(new-folder)"
+				"icon": "$(add)"
 			},
 			{
 				"command": "cloudforge.openProjectInNewWindow",
@@ -1149,6 +1149,11 @@
 				}
 			],
 			"view/title": [
+				{
+					"command": "cloudforge.createProject",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/",
+					"group": "navigation@0"
+				},
 				{
 					"command": "cloudforge.switchArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",

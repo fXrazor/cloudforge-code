@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## New Project "+" in the Project views (7 December 2026)
+
+Dale's ask: a + to create a new project wherever there is a project tab.
+
+- `cloudforge.createProject` now has the `$(add)` icon and sits first in the title bar of both Project views (Explorer and the CloudForge panel), with or without a project open.
+- The no-project welcome now leads with New Project and Open Project buttons (`cloudforge.openWorkspace`, folder picker), then the clone links.
+
+Only `package.json` and `package.nls.json` changed; JSON checked. Not clicked through in the app.
+
 ## Draw first, save into a project in one step (7 December 2026)
 
 Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.
