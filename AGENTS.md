@@ -38,7 +38,8 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 
 Always use `Z:\CFStage` for desktop packaging, release service builds, upgrade staging, and installer outputs — **never** build or leave packaged desktop payloads (`VSCode-win32-x64`) or installers (`CloudForgeSetup-x64*.exe`) inside Orca worktrees on `E:`.
 
-- **Desktop packaging worktrees & payloads:** stage clean packaging checkouts under `Z:\CFStage\code-<shortsha>` (so `package-win32-x64.ps1` emits its sibling `Z:\CFStage\VSCode-win32-x64`) and copy the resulting installer to `Z:\CFStage\CloudForgeSetup-x64-<shortsha>.exe` (with build logs alongside in `Z:\CFStage\`).
+- **Desktop packaging worktrees & payloads:** stage clean packaging checkouts under `Z:\CFStage\code-<shortsha>` (so `package-win32-x64.ps1` emits its sibling `Z:\CFStage\VSCode-win32-x64`) and keep build logs in `Z:\CFStage\`.
+- **Installer destination prompt:** before copying or publishing a built installer, **always ask the user** where they want the installer placed (e.g., a new versioned file like `Z:\CFStage\CloudForgeSetup-x64-<shortsha>.exe`, another folder, or overwriting the latest `Z:\CFStage\CloudForgeSetup-x64.exe`).
 - **Service release builds:** build/stage release `cloudforge-service.exe` under `Z:\CFStage\svc-<shortsha>` / `Z:\CFStage\service-<shortsha>`.
 - **Dev upgrades & smoke:** use `Z:\CFStage` for staged upgrade/smoke artifacts and record the exact `Z:\CFStage` installer path, desktop commit, service commit, and SHA-256 checksums in `HANDOFF.md`.
 
