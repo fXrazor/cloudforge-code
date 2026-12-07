@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Project board shows health, provider and last edit (7 December 2026)
+
+The gallery cards and the Projects tree already knew pieces of an architecture (errors on the tree, providers and last edit on the cards) and neither surface showed all of them. Both now use the same summary the service already returns, plus the diagnostics the open canvas already tracks.
+
+- The tree row description is active / errors / warnings, then up to two providers, then `edited …`. The tooltip lists every provider.
+- Gallery cards show the same error and warning counts on the existing status line, including while details are still loading. Search matches "error" and "warning".
+- Card titles wrap onto two lines instead of one clipped line. Meta text wraps. The grid shrinks to the panel. The delete control stays visible when the device has no hover.
+- Summaries load with the project, so the tree has them even when the gallery is closed. A failed summary still shows the cards as unavailable.
+
+Checks: `node --experimental-strip-types --test` on `architectureStatus.test.ts` and `projectGallery.test.ts` passed (10 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
 ## Open PR Sweep, Windows x64 Installer Build & `Z:\CFStage` Staging Rule — 7 December 2026
 
 - **Paired revisions (0 open PRs across both repos):**

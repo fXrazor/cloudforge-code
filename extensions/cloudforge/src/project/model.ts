@@ -670,3 +670,27 @@ export function describeArchitectureMarker(
 		tooltip: active ? `${displayName} (active architecture)` : displayName,
 	};
 }
+
+/**
+ * One tree-row description: the marker (active, errors, warnings), up to two providers, then last edit.
+ * Further providers are counted so a long list does not push the row off the panel.
+ */
+export function architectureBoardDescription(
+	markerDescription: string | undefined,
+	providers: readonly string[],
+	edited: string | undefined,
+): string | undefined {
+	const parts: string[] = [];
+	if (markerDescription) {
+		parts.push(markerDescription);
+	}
+	if (providers.length > 0) {
+		const shown = providers.slice(0, 2);
+		const extra = providers.length - shown.length;
+		parts.push(extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', '));
+	}
+	if (edited) {
+		parts.push(`edited ${edited}`);
+	}
+	return parts.length > 0 ? parts.join(' · ') : undefined;
+}
