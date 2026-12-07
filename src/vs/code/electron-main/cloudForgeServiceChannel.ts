@@ -52,6 +52,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
+	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot'
 ]);
 
@@ -72,6 +73,13 @@ const extractMirrorSchemaTimeoutMs = 245 * 1000;
 const importMirrorPackageTimeoutMs = 65 * 1000;
 /** `downloadProviderPackage` lets the engine download for up to 600 s; the broker waits 610 s. */
 const downloadProviderPackageTimeoutMs = 610 * 1000;
+/** One catalogue package is one HTTPS GET (the service allows 30 s) plus verify and the online lock. */
+const downloadOnlineTemplatePackageTimeoutMs = 90 * 1000;
+/**
+ * Refresh fetches the index, then up to 200 packages one at a time, skipping any already verified.
+ * The broker waits 15 minutes. A page of requests that each hit the 30 s HTTP limit can still outlive this.
+ */
+const refreshTemplateCatalogueTimeoutMs = 15 * 60 * 1000;
 const maxPathLength = 32767;
 const maxNameLength = 255;
 const maxRemoteBytes = 2048;
@@ -1383,6 +1391,25 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			}
 			return result;
 		}
+		case 'listOnlineTemplatePackages': {
+			if (!hasOnlyKeys(value, ['offset', 'limit'])) {
+				return undefined;
+			}
+			if (value.offset !== undefined && (!Number.isInteger(value.offset) || (value.offset as number) < 0 || (value.offset as number) > 100_000)) {
+				return undefined;
+			}
+			if (value.limit !== undefined && (!Number.isInteger(value.limit) || (value.limit as number) < 1 || (value.limit as number) > 200)) {
+				return undefined;
+			}
+			const onlinePage: Record<string, unknown> = {};
+			if (value.offset !== undefined) {
+				onlinePage.offset = value.offset;
+			}
+			if (value.limit !== undefined) {
+				onlinePage.limit = value.limit;
+			}
+			return onlinePage;
+		}
 		case 'getTemplateDetails': {
 			if (!hasOnlyKeys(value, ['templateId', 'version']) || !isTemplateId(value.templateId) || (value.version !== undefined && !isTemplateVersion(value.version))) {
 				return undefined;
@@ -1403,7 +1430,9 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			};
 		}
 		case 'removeCachedTemplate':
-		case 'exportTemplatePackage': {
+		case 'exportTemplatePackage':
+		case 'removeOnlineTemplatePackage':
+		case 'downloadOnlineTemplatePackage': {
 			if (!hasOnlyKeys(value, ['templateId', 'version']) || !isTemplateId(value.templateId) || !isTemplateVersion(value.version)) {
 				return undefined;
 			}
@@ -1559,6 +1588,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listMirrorPackages':
 		case 'verifyMirrorIntegrity':
 		case 'listTemplateSources':
+		case 'refreshTemplateCatalogue':
 			return hasOnlyKeys(value, []) ? {} : undefined;
 		case 'listCloudRegions': {
 			if (!hasOnlyKeys(value, ['provider', 'scope', 'configuredRegions'])) {
@@ -2161,7 +2191,11 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 								? importMirrorPackageTimeoutMs
 								: method === 'downloadProviderPackage'
 									? downloadProviderPackageTimeoutMs
-									: undefined;
+									: method === 'refreshTemplateCatalogue'
+										? refreshTemplateCatalogueTimeoutMs
+										: method === 'downloadOnlineTemplatePackage'
+											? downloadOnlineTemplatePackageTimeoutMs
+											: undefined;
 			let value = await service.call(method, request.params, timeoutMs);
 			if (method === 'createProject') {
 				value = completeCreateProject(value, request.params.parentPath);

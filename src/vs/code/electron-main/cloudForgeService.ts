@@ -69,6 +69,7 @@ export type CloudForgeServiceMethod =
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal'
 	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant'
 	| 'listTemplates' | 'getTemplateDetails' | 'checkTemplateCompatibility' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage'
+	| 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot';
 
 export class CloudForgeServiceError extends Error {

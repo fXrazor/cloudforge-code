@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Catalogue calls reach the service (7 December 2026)
+
+The library and the Templates view already called `refreshTemplateCatalogue`, `listOnlineTemplatePackages`, `downloadOnlineTemplatePackage`, and `removeOnlineTemplatePackage`. The desktop command and the Electron-main broker dropped those names, so Refresh, the Available shelf, a one-package download, and online removal stopped before the service. The command now forwards them. The broker accepts only an empty refresh, a page of `offset` and `limit` (limit 1–200), or a template id plus version. A client URL or path is refused. Refresh waits 15 minutes: the service fetches the index, then up to 200 packages one at a time, and skips a package it has already verified. One download waits 90 seconds. List and remove stay on the 30 second default. The same command was also dropping live Azure, AWS, and GCP offering calls and the unsaved-buffer projection (`projectEphemeralSnapshot`). Those now pass the existing workspace check. Not clicked through. Not in the installed app.
+
 ## Templates view reads the catalogue index once (7 December 2026)
 
 Opening the Templates view asked for the catalogue index on every tree refresh, then asked again with force after the catalogue check. Each read announces a change, so the view refreshed itself in a loop. A failed library read did the same, because a missing page was treated as "not loaded yet". The view now loads the library and the index once. It reads the index again only when a catalogue refresh wrote packages. While that read is in flight the Available section says it is checking, not that nothing is waiting. The library page uses the same refresh rule. Not clicked through in the installed app.
