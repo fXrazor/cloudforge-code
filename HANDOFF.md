@@ -15,6 +15,8 @@ Also: templates go into the open architecture. After a reconnect the controller 
 
 The library's main buttons now depend on where it was opened. From an architecture's canvas (Studio Templates link, runHostAction `openTemplateLibrary` passes `'architecture'`): "Add to <architecture>" leads, "New architecture" is secondary. From the activity sidebar, Add Architecture or anywhere else: "Use template"/"Create architecture" leads and makes a new architecture in its own canvas tab, with "Add to …" as the secondary choice on the details page. Hover help on all of them.
 
+Save after a fresh template could still fail with SCOPE_DENIED: the service had reconnected (new ids) but the project view had not reloaded yet, so `recoverWritableTarget` matched the stale id. It now reloads the project first when it still holds the stale workspace, then follows the architecture by name and retries. Host tsc clean; not clicked through.
+
 ## Draw first, save into a project in one step (7 December 2026)
 
 Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.

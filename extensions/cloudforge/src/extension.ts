@@ -706,7 +706,14 @@ export function activate(context: ExtensionContext): void {
 	async function recoverWritableTarget(stale: WritableTarget): Promise<WritableTarget | undefined> {
 		const before = provider.getGraph();
 		if (before?.workspaceId !== stale.workspaceId || before.architectureId !== stale.architectureId) { return undefined; }
-		const project = projectControllerRef.current?.current;
+		const controller = projectControllerRef.current;
+		let project = controller?.current;
+		if (controller && (!project || project.workspaceId === stale.workspaceId)) {
+			// The service reconnected before the project view heard about it: reload to learn the new ids.
+			await controller.refresh();
+			project = controller.current;
+			if (provider.getGraph() !== before) { return undefined; }
+		}
 		if (!project) {
 			return undefined;
 		}
