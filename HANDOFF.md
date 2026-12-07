@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Undo no longer pulls an added template out of its containers (7 December 2026)
+
+After adding a template, its saved layout was laid over the graph as an ordinary canvas edit, so it became an Undo step. Organise Files is a file operation and is not on the canvas Undo stack, so pressing Undo after it undid the placement instead: resources jumped back to where the graph put them, some outside the resource group. Template and bundle placement now go in with `rebase` against the present ([App.tsx](extensions/cloudforge/studio/src/App.tsx)), which folds the placement into every Undo step instead of adding one. Test: `a template placement folded in with rebase survives undo of the edit before it` in model.test.ts. Studio tests: 478/479; the one failure (provider documentation paths, 1 s timing) fails the same without this change.
+
 ## Template add reads the real architecture folder (7 December 2026)
 
 - The template Add dialog said "CloudForge could not read <name>" after a rename: the extension built `architectures/<display name>` while the folder still had its old name. The service now moves the folder with the name (backend main `6d772fa`, also on open for an older rename). When the folder still cannot follow (the name is taken, or a file is open) the service reports `folderName` (backend `62cf459`, branch `claude/architecture-folder-name-1796656707`). `architectureFolderName()` in [model.ts](extensions/cloudforge/src/project/model.ts) is used wherever the extension builds that path: template add, the templates' architecture folder, reveal in Explorer, lint, and the active folder.

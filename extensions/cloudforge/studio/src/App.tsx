@@ -309,7 +309,8 @@ export function Studio() {
 		}
 		pendingBundleLayout.current = null;
 		const result = applyBundleLayout(history.present, bundled);
-		dispatch({ type: 'applyContent', architecture: result.architecture });
+		// Placement belongs to the import itself, so it is folded into every Undo step instead of becoming one.
+		dispatch({ type: 'rebase', architecture: result.architecture, base: history.present });
 		setMessage('Restored the bundle layout: ' + result.matched + ' resources placed, ' + result.drawings + ' drawings, ' + result.connectors + ' connectors' + (result.unmatched ? '; ' + result.unmatched + ' could not be matched to the Terraform' : '') + '.');
 		requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
 	}, [history.present, pendingLayoutTick, flow]);
@@ -346,7 +347,8 @@ export function Studio() {
 		}
 		pendingTemplateLayouts.current = keep;
 		if (next !== history.present) {
-			dispatch({ type: 'applyContent', architecture: next });
+			// Placement belongs to the template add, so Undo never pulls the template back out of its containers.
+			dispatch({ type: 'rebase', architecture: next, base: history.present });
 			setMessage(notes.join(' '));
 			requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
 		}
