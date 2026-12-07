@@ -2110,7 +2110,7 @@ export function activate(context: ExtensionContext): void {
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
 				case 'openTemplateLibrary':
-					await commands.executeCommand('cloudforge.openTemplateLibrary');
+					await commands.executeCommand('cloudforge.openTemplateLibrary', 'architecture');
 					return;
 				case 'saveAsTemplate':
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');

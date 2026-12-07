@@ -177,7 +177,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true }));
 
 	context.subscriptions.push(
-		commands.registerCommand('cloudforge.openTemplateLibrary', () => panel.show()),
+		commands.registerCommand('cloudforge.openTemplateLibrary', (target?: unknown) => panel.show(undefined, target === 'architecture' ? 'architecture' : 'new')),
 		commands.registerCommand('cloudforge.templates.openFolder', () => env.openExternal(context.globalStorageUri)),
 		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
 			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),

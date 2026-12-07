@@ -13,6 +13,8 @@ Also: renaming an architecture from the Studio title box failed with "Open a Clo
 
 Also: templates go into the open architecture. After a reconnect the controller forgot the active architecture (its old id was not in the reloaded project), so "Add to …" was disabled and "Use template" made a new architecture. `setProject` now carries the active id across by name (`carryArchitectureId` in model.ts, tested). In the library page, "Use template" on cards and Quick look becomes "Add to <architecture>" when one is open; the details page leads with "Add to <architecture>" and keeps "New architecture" as the secondary choice. Tests: projectModel + templateLibraryUi 35 pass; host tsc clean; not clicked through.
 
+The library's main buttons now depend on where it was opened. From an architecture's canvas (Studio Templates link, runHostAction `openTemplateLibrary` passes `'architecture'`): "Add to <architecture>" leads, "New architecture" is secondary. From the activity sidebar, Add Architecture or anywhere else: "Use template"/"Create architecture" leads and makes a new architecture in its own canvas tab, with "Add to …" as the secondary choice on the details page. Hover help on all of them.
+
 ## Draw first, save into a project in one step (7 December 2026)
 
 Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.

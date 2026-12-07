@@ -87,6 +87,7 @@ export class TemplateLibraryPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
 	private pendingFocus: LibraryFocus | undefined;
+	private addHere = false;
 	private previewRun = 0;
 	private creating = false;
 	private adding = false;
@@ -103,9 +104,15 @@ export class TemplateLibraryPanel implements Disposable {
 		}));
 	}
 
-	show(focus?: LibraryFocus): void {
+	/**
+	 * Opens the library. `architecture` (from an architecture's canvas) makes its main buttons add the
+	 * template to the open architecture; `new` (the sidebar and everywhere else) makes them create one.
+	 */
+	show(focus?: LibraryFocus, target: 'architecture' | 'new' = 'new'): void {
+		this.addHere = target === 'architecture';
 		if (this.panel) {
 			this.panel.reveal();
+			this.postProject();
 			if (focus) {
 				this.focus(focus);
 			}
@@ -165,6 +172,7 @@ export class TemplateLibraryPanel implements Disposable {
 			name: project.name,
 			architectures: project.architectures.map(item => item.displayName),
 			...(active ? { activeName: active.displayName } : {}),
+			...(active && this.addHere ? { addHere: true } : {}),
 		};
 	}
 
