@@ -464,4 +464,8 @@ test('template wizard guards accidental backdrop click, close button, and Escape
 	assert.match(js, /if \(d\.closeModal !== undefined\)\s*\{\s*requestCloseModal\(\);/);
 	assert.match(js, /data-keep-modal/);
 	assert.match(js, /data-discard-modal/);
+	const closestMatch = js.match(/e\.target\.closest\('([^']+)'\)/);
+	assert.ok(closestMatch, 'delegated click handler must use e.target.closest(...)');
+	assert.match(closestMatch[1], /\[data-keep-modal\]/, 'Keep editing button must be in delegated click selector');
+	assert.match(closestMatch[1], /\[data-discard-modal\]/, 'Discard & close button must be in delegated click selector');
 });
