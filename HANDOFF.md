@@ -1,10 +1,46 @@
 # CloudForge Code OSS handoff
 
+## Local lists are read after the first paint (7 December 2026)
+
+The resource palette, the icon library, and History were blank until their file or the service answered, and the palette said it was loading even when that file was already in memory. The canvas still draws first. The three provider catalogues and the icon index are then read while the machine is idle, one catalogue at a time. Opening a list that has already been read shows it on that paint. History is asked for when the architecture opens, so the History tab is usually filled before it is clicked. A plan, a check, or a live cloud list still waits, because that work is not on this machine. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (7 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Opening a diagram does not download the provider catalogues (7 December 2026)
+
+The bundled icon map already has every type's icon. Opening an architecture was still fetching the Azure, AWS, and Google catalogue files, and each node marked as a fallback fetched them again. That parse is what made the canvas wait. A diagram now draws from the map. A catalogue file loads when the palette opens, when a resource is added from it, or when the icon picker opens. A type the map does not know keeps the neutral icon until one of those loads records it. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `serviceAdapter.test.ts` passed (37 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Live canvas sync: Phase 0 is on main, Phase 1 is next — 7 December 2026
+
+Design: "CloudForge: canvas-first live Terraform sync" in Claude Docs (its "Phased plan" section is the source of truth). Before you start, fetch and check `origin/main`, open PRs and recent branch commits in **both** repos, because several agents work here in parallel.
+
+- **Done (Phase 0, recovery):** Backend `main` (PR #22, `dce4779`) snapshots a `.tf` file before every guarded replace into `<service_data_dir>/recovery/<SHA-256 of folder path>/` and fails closed. It also exposes `listRecoverySnapshots`, `previewRestoreSnapshot` and `applyRestoreSnapshot` (protocol Stage 16, fixtures in `docs/protocol/fixtures/stage16`). Retention is 200 per folder and IDs are stable (Gate C, approved 5 December). Desktop `main` has the broker allowlist, "CloudForge: Restore File from History…", the Studio History tab, and a guard that refuses a restore while Studio or editor buffers are unsaved (`c926cdf`, `ffcbbd9`, `ac91c12`).
+- **Verified on Windows (7 December):** Backend `main` `e8e4fcf` release build + desktop `main` `69bf032`, end to end through `CloudForgeServiceProcess`, `validateCloudForgeServiceParams` and the extension parsers. 15/15 checks passed: list, stale and unknown refusals, byte-exact CRLF restore with comments, one-shot token, backup before restore, and undo. Service suite: 327 passed, 0 failed. The rerun script is at `C:\Users\dalep\AppData\Local\Temp\claude\s\222617746416\scratchpad\e2e-restore.mjs` (args: code root, app root, project folder; set `LOCALAPPDATA` to a scratch folder).
+- **Still open in Phase 0 (make these edits first):**
+  1. Gate check "an outside edit survives a conflict": `tests/draft_save.rs` already covers `STALE_SOURCE`. Extend it, or add a test, so that an outside edit to `main.tf` between preview and apply leaves the outside text on disk, and no recovery snapshot is taken for the refused write.
+  2. Gate check "a failed save stays recoverable": add a service integration test where the recovery folder cannot be written. Assert the save is refused and the `.tf` file is unchanged. The unit test covers this in `recovery.rs` but no RPC-level test does.
+  3. Dale still has to say who signs off the Phase 0 gate (him or a tester on a clean Windows install). Ask; don't assume.
+- **Next (Phase 1, one writer):** add Rust `applyEdits { baseRevision, txId, label, ops[] }` and `previewEdits` using `hcl-edit`. The ops are `setAttribute`, `removeAttribute`, `addBlock`, `removeBlock`, `renameBlock`, `moveBlock`, `setNestedBlock`, `addListItem` and `removeListItem`, each with an `expect` hash precondition. Route every write through the existing guarded path, so the recovery snapshot still runs. Gate: a round-trip corpus passes byte for byte, plus an inverse-op test. The Studio TypeScript generator stops writing files only after that gate passes. This needs a protocol stage, so draft it for review the way Stage 16 was (`docs/superpowers/specs/`).
+- **Not started:** Phase 2 (Restricted/Auto live modes, conflict cards) and Phase 3 (Terraform address as the shared id). Keep Auto opt-in until Phase 2's gate passes.
+
 ## Forge History follows the open architecture (7 December 2026)
 
 One architecture, one Timeline. Click a step to undo that step. Other steps stay. Ctrl+Z undoes unsaved canvas edits (the webview shell no longer swallows it). After a saved-step restore, Ctrl+Z starts from the restored files. If files change while you are working, the canvas updates itself, keeps those edits, and asks you to try the action again. Unsaved text in a Terraform editor shows on the canvas and is not treated as the saved file. A save, check, plan, or file move that was in flight when the files changed still gets an answer, and the canvas reloads instead of spinning. The same sentence is used for save, checks, plan, init, and deploy. Renaming the architecture keeps its Timeline steps. A stale state summary, dependency check, or export check reloads the canvas once for that revision and does not keep asking. Not clicked through in the installed app.
 
 Check: `node --experimental-strip-types --test extensions/cloudforge/test/forgeHistory.test.ts`.
+
+## Restore from history: what is left (7 December 2026)
+
+- **Shipped on main.** Backend: Stage 16 `listRecoverySnapshots`, `previewRestoreSnapshot`, `applyRestoreSnapshot`, and backups before every guarded save (PR #22, merge `dce4779`). Desktop: the "CloudForge: Restore File from History…" command, the unsaved-edits guard and the Studio History tab (`c926cdf`, `ffcbbd9`, `ac91c12`). Protocol: `docs/protocol/cloudforge-service-v1.md` (Stage 16); fixtures in `docs/protocol/fixtures/stage16`.
+- **Checked.** End to end on a release build of backend main, 15 of 15 (list, stale and unknown refusals, byte-exact CRLF restore, one-shot token, backup before restore, undo). Extension parser tests 5 of 5. Studio tests pass.
+- **Still to do:**
+  1. **History panel has no styling.** Classes are `history-panel`, `history-panel-*` and `inspector-history-tab` in `extensions/cloudforge/studio/src/HistoryPanel.tsx`. Match the Issues and Deploy panels.
+  2. **Not yet clicked through in the app:** the file picker, the confirm dialog, the History tab Restore button, and the refusal warning when the canvas has unsaved edits. Test on a throwaway project.
+  3. **The guard refuses for the whole canvas, not per file.** Dale chose "warn and refuse". Dropping unsaved canvas edits on restore is not built.
+  4. **Live two-way sync is not built:** canvas edits writing `.tf` directly, and editor changes showing on the canvas. Design: "CloudForge: canvas-first live Terraform sync" in Claude Docs. Restore is its safety net.
+- **Rule for agents:** fetch `main` and check the PR state before you merge, resolve conflicts or push. Other agents land work on `main` in parallel.
 
 ## The canvas draws each node's icon on the first paint (7 December 2026)
 

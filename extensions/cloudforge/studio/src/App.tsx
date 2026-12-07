@@ -35,7 +35,8 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel, type CodeSyncMode } from './CodePanel.tsx';
 import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
-import { loadCatalogue, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
+import { loadCatalogue, registerServiceTypes, warmProviderCatalogues, withCatalogueIcons } from './catalogue.ts';
+import { warmIconLibrary } from './iconLibrary.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
@@ -142,6 +143,13 @@ export function Studio() {
 	const [pendingField,setPendingField]=useState<Diagnostic>();
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
+	const historyAsked = useRef('');
+	useEffect(() => {
+		const id = hostSnapshot?.architectureId;
+		if (!hostBridge.isHosted || !id || historyAsked.current === id) { return; }
+		historyAsked.current = id;
+		hostBridge.post({ type: 'requestRecoveryHistory' });
+	}, [hostBridge, hostSnapshot]);
 	const [startContext, setStartContext] = useState<HostStartContext | null>(null);
 	// 'Start drawing' hides the start screen; the canvas becomes an architecture when it is saved.
 	const [drawing, setDrawing] = useState(false);
@@ -356,11 +364,10 @@ export function Studio() {
 		const hydrated = hydrateResourceValues(base, graph, values.resources, values.variables);
 		if (hydrated !== base) { dispatch({ type: 'rebase', architecture: hydrated, base }); setHostBaseline(hydrated); hostBaselineRef.current = hydrated; }
 	}, [providerMetadataRevision]);
-	// Resources rebuilt from the Terraform graph only know their type. Load each provider's catalogue and give them
-	// their catalogue icon instead of the shared placeholder; like provider metadata, this never adds an Undo step.
+	// A generated map already knows each type's icon. Writing that path onto the canvas is presentation
+	// only and never adds an Undo step. The catalogues and the icon library are read after this paint.
+	useEffect(() => { warmProviderCatalogues(); warmIconLibrary(); }, []);
 	const catalogueIconRevision = useSyncExternalStore(subscribeCatalogueIcons, catalogueIconsSnapshot);
-	const resourceProviders = [...new Set(architecture.resources.filter(resource => resource.catalogue).map(resource => resource.provider))].sort().join(',');
-	useEffect(() => { for (const provider of resourceProviders.split(',').filter(Boolean)) { void loadCatalogue(provider as Provider).catch(() => undefined); } }, [resourceProviders]);
 	useEffect(() => {
 		const fixed = withCatalogueIcons(history.present);
 		if (fixed === history.present) { return; }
