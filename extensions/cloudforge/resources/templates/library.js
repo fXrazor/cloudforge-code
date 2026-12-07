@@ -585,7 +585,7 @@
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	function canCreate() { return !!S.project && !S.creatingKey; }
 	/** With an architecture open, "use" adds the template into it; otherwise it creates a new architecture. */
-	function addsToOpen() { return !!(S.project && S.project.activeName); }
+	function addsToOpen() { return !!(S.project && S.project.activeName && S.project.addsToOpen); }
 	function useLabel() { return addsToOpen() ? 'Add to ' + S.project.activeName : 'Use template'; }
 	function useHint() {
 		return addsToOpen()
@@ -774,9 +774,9 @@
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
 			'<p>' + esc(t.summary) + '</p>' +
-			'<div class="det-actions">' + (addWhy
+			'<div class="det-actions">' + (addWhy || !addsToOpen()
 				? '<button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
-					'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '" title="' + esc(addWhy) + '" disabled>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>'
+					'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '" title="' + esc(addWhy || ADD_HINT(S.project.activeName)) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>'
 				// An architecture is open: the template goes into it; a new architecture is the other choice.
 				: '<button type="button" class="btn primary" data-add="' + esc(S.key) + '" title="' + esc(ADD_HINT(S.project.activeName)) + '">Add to ' + esc(S.project.activeName) + '</button>' +
 					'<button type="button" class="btn secondary" data-wizard="' + esc(S.key) + '" title="' + esc(NEW_HINT) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>New architecture</button>') +

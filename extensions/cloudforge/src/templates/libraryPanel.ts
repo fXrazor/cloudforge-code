@@ -103,7 +103,17 @@ export class TemplateLibraryPanel implements Disposable {
 		}));
 	}
 
-	show(focus?: LibraryFocus): void {
+	/**
+	 * Where "Use template" puts a template: into the open architecture when the library was opened
+	 * from its canvas, or into a new architecture when opened from the sidebar or anywhere else.
+	 */
+	private target: 'architecture' | 'new' = 'new';
+
+	show(focus?: LibraryFocus, target: 'architecture' | 'new' = 'new'): void {
+		if (this.target !== target) {
+			this.target = target;
+			this.postProject();
+		}
 		if (this.panel) {
 			this.panel.reveal();
 			if (focus) {
@@ -165,6 +175,7 @@ export class TemplateLibraryPanel implements Disposable {
 			name: project.name,
 			architectures: project.architectures.map(item => item.displayName),
 			...(active ? { activeName: active.displayName } : {}),
+			addsToOpen: this.target === 'architecture' && active !== undefined,
 		};
 	}
 
