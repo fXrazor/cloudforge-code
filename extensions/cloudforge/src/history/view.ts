@@ -29,6 +29,7 @@ import type { RecoverySnapshot } from '../project/architectureWorkflows';
 import { fileBelongsToArchitecture, historyFileName } from './timeline';
 import {
 	buildHistorySteps,
+	historyPanelRows,
 	parseHistoryOperations,
 	planJump,
 	planUndoOne,
@@ -36,6 +37,7 @@ import {
 	snapshotsSince,
 	stepsForFile,
 	type HistoryOperation,
+	type HistoryPanelRow,
 	type HistoryStep,
 	type RevertPlan
 } from './steps';
@@ -54,6 +56,8 @@ export interface ForgeHistory {
 	recordSave(input: { readonly architectureName: string; readonly startedAt: number; readonly fileNames: readonly string[] }): Promise<void>;
 	/** Keep saved steps when the architecture folder is renamed. */
 	renameArchitecture(from: string, to: string): Promise<void>;
+	/** Timeline steps for the open architecture, for the inspector History tab. */
+	rowsFor(workspaceId: string, architectureId: string, snapshots: readonly RecoverySnapshot[]): readonly HistoryPanelRow[];
 }
 
 export function activateForgeHistory(context: ExtensionContext, options: {
@@ -143,6 +147,14 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 			}
 			await state.update(OPERATIONS_KEY, next);
 			publish();
+		},
+		rowsFor(workspaceId, architectureId, snapshots) {
+			const scope = options.getScope();
+			const name = scope && scope.workspaceId === workspaceId && scope.architectureId === architectureId
+				? scope.architectureName
+				: '';
+			const recorded = name ? operations() : [];
+			return historyPanelRows(buildHistorySteps(snapshots, recorded, name));
 		},
 	};
 

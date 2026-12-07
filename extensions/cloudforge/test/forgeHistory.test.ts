@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileBelongsToArchitecture, historyFileName, historyItemsForFile } from '../src/history/timeline.ts';
-import { buildHistorySteps, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
+import { buildHistorySteps, historyPanelRows, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
 import type { RecoverySnapshot } from '../src/project/architectureWorkflows.ts';
 
 const main = (id: string, fileName: string): RecoverySnapshot => ({
@@ -95,4 +95,16 @@ test('renaming an architecture keeps its history steps', () => {
 	assert.equal(renameHistoryOperations(renamed, 'renamed', 'renamed'), renamed);
 	const steps = buildHistorySteps([], renamed, 'renamed');
 	assert.deepEqual(steps.map(step => step.label), ['Added a template']);
+});
+
+test('the inspector shows the same steps without file copies', () => {
+	const steps = buildHistorySteps(
+		[main('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'app.tf')],
+		[{ id: 'op-1', architectureName: 'NEXT2-PROJECT', at: 1_800_000_000_000, label: 'Added a template', createdFiles: ['network.tf'], snapshotIds: [] }],
+		'NEXT2-PROJECT',
+	);
+	const rows = historyPanelRows(steps);
+	assert.deepEqual(rows.map(row => row.label), ['Added a template', 'Saved app.tf']);
+	assert.deepEqual(rows.map(row => row.detail), ['+1', '1 file']);
+	assert.equal(Object.hasOwn(rows[0] ?? {}, 'snapshotIds'), false);
 });

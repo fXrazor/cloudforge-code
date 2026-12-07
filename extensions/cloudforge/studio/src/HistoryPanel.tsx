@@ -3,45 +3,43 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { History, RotateCcw } from 'lucide-react';
-import type { RecoveryHistoryItem } from './webviewBridge.ts';
+import { historyRows, type HistoryPanelState } from './historyPanelRows.ts';
 
-export interface HistoryPanelState {
-	readonly ok: boolean;
-	readonly snapshots: readonly RecoveryHistoryItem[];
-	readonly message?: string;
-}
+export type { HistoryPanelState };
 
 /**
- * Saved copies of the architecture's .tf files, newest first. A restore asks the host to confirm
- * and preview it; the current file is saved to history first, so a restore can be undone.
+ * The open architecture's saved steps, newest first. Undo asks the host to confirm
+ * and reverts only that step. Ctrl+Z stays on unsaved canvas edits.
  */
-export function HistoryPanel({ state, onRefresh, onRestore }: {
+export function HistoryPanel({ state, onRefresh, onUndo }: {
 	readonly state: HistoryPanelState | null;
 	readonly onRefresh: () => void;
-	readonly onRestore: (snapshotId: string) => void;
+	readonly onUndo: (stepId: string) => void;
 }) {
+	const rows = state?.ok ? historyRows(state) : [];
 	return (
 		<section className="issues-panel history-panel" aria-label="History">
 			<header className="history-panel-header">
-				<h2><History size={14} aria-hidden="true" /> Saved copies</h2>
+				<h2><History size={14} aria-hidden="true" /> History</h2>
 				<button type="button" className="quiet-button" onClick={onRefresh}>Refresh</button>
 			</header>
-			{!state && <p className="history-panel-note">Loading saved copies…</p>}
-			{state && !state.ok && <p className="history-panel-note is-error">{state.message ?? 'Recovery history is unavailable.'}</p>}
-			{state?.ok && state.snapshots.length === 0 && (
-				<p className="history-panel-note">No saved copies yet. CloudForge keeps a copy of a file each time the canvas saves over it.</p>
+			<p className="history-panel-note">Click a step to undo that change. Your other steps stay.</p>
+			{!state && <p className="history-panel-note">Loading history…</p>}
+			{state && !state.ok && <p className="history-panel-note is-error">{state.message ?? 'History is unavailable.'}</p>}
+			{state?.ok && rows.length === 0 && (
+				<p className="history-panel-note">No saved steps yet. A canvas save or a template add shows up here.</p>
 			)}
-			{state?.ok && state.snapshots.length > 0 && (
+			{rows.length > 0 && (
 				<ol className="history-panel-list">
-					{state.snapshots.map(snapshot => (
-						<li key={snapshot.snapshotId} className="history-panel-item">
+					{rows.map(step => (
+						<li key={step.id} className="history-panel-item">
 							<div className="history-panel-meta">
-								<span className="history-panel-file">{snapshot.fileName}</span>
-								<span className="history-panel-time">{new Date(snapshot.createdAt).toLocaleString()}</span>
-								<span className="history-panel-size">{snapshot.bytes} bytes</span>
+								<span className="history-panel-file">{step.label}</span>
+								<span className="history-panel-size">{step.detail}</span>
+								<span className="history-panel-time">{new Date(step.at).toLocaleString()}</span>
 							</div>
-							<button type="button" className="history-panel-restore" aria-label={`Restore ${snapshot.fileName} from ${new Date(snapshot.createdAt).toLocaleString()}`} onClick={() => onRestore(snapshot.snapshotId)}>
-								<RotateCcw size={12}/><span>Restore</span>
+							<button type="button" className="history-panel-restore" aria-label={`Undo ${step.label}`} onClick={() => onUndo(step.id)}>
+								<RotateCcw size={12}/><span>Undo</span>
 							</button>
 						</li>
 					))}

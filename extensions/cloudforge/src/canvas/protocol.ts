@@ -803,8 +803,16 @@ export interface CanvasRecoverySnapshot {
 	readonly sha256: string;
 }
 
+/** One Timeline step shown in the inspector. No file contents. */
+export interface CanvasHistoryStep {
+	readonly id: string;
+	readonly at: number;
+	readonly label: string;
+	readonly detail: string;
+}
+
 export type ExtensionToWebviewMessage =
-	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly message?: string }
+	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly message?: string }
 	| {
 		readonly type: 'graph';
 		readonly graph: CanvasGraphSnapshot;
@@ -1047,6 +1055,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
+	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	/** Save with no architecture open: create one from the drawn files and keep the canvas layout. */
@@ -1501,6 +1510,11 @@ export function isOpaqueRecoveryId(value: unknown): value is string {
 	return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 }
 
+/** A Timeline step id: a snapshot id, or an operation id such as `op-` or `trash-`. */
+export function isHistoryStepId(value: unknown): value is string {
+	return typeof value === 'string' && value.length > 0 && value.length <= 80 && /^[A-Za-z0-9_-]+$/.test(value);
+}
+
 export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') {
 		return undefined;
@@ -1512,6 +1526,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'requestRecoveryHistory' };
 		case 'restoreRecoverySnapshot':
 			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
+		case 'revertHistoryStep':
+			return isHistoryStepId(value.stepId) ? { type: 'revertHistoryStep', stepId: value.stepId } : undefined;
 		case 'refresh':
 			return { type: 'refresh' };
 		case 'toggleFocusMode':

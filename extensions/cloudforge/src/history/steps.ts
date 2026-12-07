@@ -21,6 +21,14 @@ export interface HistoryOperation {
 	readonly snapshotIds: readonly string[];
 }
 
+/** One row in the inspector History tab. No file contents and no snapshot ids. */
+export interface HistoryPanelRow {
+	readonly id: string;
+	readonly at: number;
+	readonly label: string;
+	readonly detail: string;
+}
+
 export interface HistoryStep {
 	readonly id: string;
 	readonly at: number;
@@ -98,6 +106,11 @@ export function buildHistorySteps(snapshots: readonly RecoverySnapshot[], operat
 		};
 	});
 	return [...edits, ...grouped].sort((left, right) => right.at - left.at || (left.kind === 'operation' ? -1 : 1));
+}
+
+/** The inspector shows the same steps as the Timeline, without the file copies. */
+export function historyPanelRows(steps: readonly HistoryStep[]): readonly HistoryPanelRow[] {
+	return steps.map(step => ({ id: step.id, at: step.at, label: step.label, detail: step.detail }));
 }
 
 export function stepsForFile(steps: readonly HistoryStep[], snapshots: readonly RecoverySnapshot[], fileName: string): readonly HistoryStep[] {

@@ -2163,7 +2163,10 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false as const, message: errorMessage(listResult.error.code) };
 			}
 			const snapshots = parseRecoverySnapshots(listResult.value);
-			return snapshots ? { ok: true as const, snapshots } : { ok: false as const, message: l10n.t('CloudForge received an unexpected recovery history.') };
+			if (!snapshots) {
+				return { ok: false as const, message: l10n.t('CloudForge received an unexpected recovery history.') };
+			}
+			return { ok: true as const, snapshots, steps: forgeHistory?.rowsFor(workspaceId, architectureId, snapshots) ?? [] };
 		},
 		async onRestoreRecoverySnapshot(snapshotId) {
 			await commands.executeCommand('cloudforge.restoreFromHistory', snapshotId);

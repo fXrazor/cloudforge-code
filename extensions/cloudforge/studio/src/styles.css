@@ -1028,7 +1028,8 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .history-panel-note.is-error { color: var(--danger); }
 .history-panel-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 8px; }
 .history-panel-item { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
-.history-panel-meta { display: grid; gap: 3px; min-width: 0; }
+.history-panel-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; min-width: 0; }
+.history-panel-time { grid-column: 1 / -1; }
 .history-panel-file { font-family: var(--font-code, ui-monospace, monospace); font-size: 12px; overflow-wrap: anywhere; }
 .history-panel-time, .history-panel-size { font-size: 11px; color: var(--muted); }
 .history-panel-restore { justify-self: start; }

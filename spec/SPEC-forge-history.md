@@ -33,7 +33,7 @@ One architecture, one Timeline. The top row is where you are now.
 
 A step is one saved file, or one larger save such as a template or several files. The detail reads `+4` or `~3`. File copies come from Stage 16. Files a revert removes are kept under the extension's storage so that revert can be undone. A restore never runs Terraform.
 
-The list is the built-in Timeline. Pin Workspace Timeline shows the open architecture. A file Timeline shows that file only when it is inside `architectures/<open architecture>/`.
+The list is the built-in Timeline, and the inspector History tab shows those same steps. Pin Workspace Timeline shows the open architecture. A file Timeline shows that file only when it is inside `architectures/<open architecture>/`.
 
 ## Commands
 

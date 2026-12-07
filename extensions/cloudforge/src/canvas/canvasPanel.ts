@@ -13,6 +13,7 @@ import {
 	sanitizeViewState,
 	type CanvasCatalogueSnapshot,
 	type CanvasCatalogueTypes,
+	type CanvasHistoryStep,
 	type CanvasRecoverySnapshot,
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
@@ -116,7 +117,7 @@ export interface CanvasPanelHost {
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
 	/** Lists saved copies of the architecture's .tf files, newest first. */
-	onListRecoveryHistory?(workspaceId: string, architectureId: string): Promise<{ readonly ok: true; readonly snapshots: readonly CanvasRecoverySnapshot[] } | { readonly ok: false; readonly message: string }>;
+	onListRecoveryHistory?(workspaceId: string, architectureId: string): Promise<{ readonly ok: true; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps: readonly CanvasHistoryStep[] } | { readonly ok: false; readonly message: string }>;
 	/** Runs the same guarded restore as the command palette for one saved copy. */
 	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
@@ -1346,7 +1347,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
 				if (this.panel && this.ready && this.graph === graph) {
-					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots } : { type: 'recoveryHistory', ok: false, snapshots: [], message: result.message });
+					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots, steps: result.steps } : { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: result.message });
+				}
+				return;
+			}
+			case 'revertHistoryStep': {
+				const graph = this.graph;
+				if (!graph) {
+					return;
+				}
+				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId);
+				if (!this.panel || !this.ready || !this.graph || !this.host.onListRecoveryHistory) {
+					return;
+				}
+				const listed = await this.host.onListRecoveryHistory(this.graph.workspaceId, this.graph.architectureId);
+				if (this.panel && this.ready && this.graph) {
+					this.post(listed.ok ? { type: 'recoveryHistory', ok: true, snapshots: listed.snapshots, steps: listed.steps } : { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: listed.message });
 				}
 				return;
 			}
@@ -1359,7 +1375,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				// Re-list after the restore so the History tab shows the new undo copy.
 				const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
 				if (this.panel && this.ready && this.graph === graph) {
-					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots } : { type: 'recoveryHistory', ok: false, snapshots: [], message: result.message });
+					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots, steps: result.steps } : { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: result.message });
 				}
 				return;
 			}
