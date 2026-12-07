@@ -1160,6 +1160,11 @@
 					"group": "navigation@0"
 				},
 				{
+					"command": "cloudforge.createProject",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/",
+					"group": "navigation@0"
+				},
+				{
 					"command": "cloudforge.addArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && cloudforge.projectOpen",
 					"group": "navigation@1"

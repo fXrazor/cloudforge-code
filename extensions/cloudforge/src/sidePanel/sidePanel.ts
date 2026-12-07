@@ -805,6 +805,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 					}
 					break;
 				case 'validate': void commands.executeCommand('cloudforge.validateArchitecture'); break;
+				case 'createProject': void commands.executeCommand('cloudforge.createProject'); break;
+				case 'openProject': void commands.executeCommand('cloudforge.openProjectInNewWindow'); break;
+				case 'startDrawing': void commands.executeCommand('cloudforge.openCanvas'); break;
 				case 'refresh': void data.refresh(); break;
 				case 'linkConnection': void linkConnection(message.provider); break;
 				case 'storeKey': void storeKey(message.provider); break;

@@ -427,6 +427,9 @@ export type StatusPageMessage =
 	| { readonly type: 'openArchitecture'; readonly architectureId: string }
 	| { readonly type: 'validate' }
 	| { readonly type: 'refresh' }
+	| { readonly type: 'createProject' }
+	| { readonly type: 'openProject' }
+	| { readonly type: 'startDrawing' }
 	| { readonly type: 'linkConnection'; readonly provider: CloudProvider }
 	| { readonly type: 'storeKey'; readonly provider: CloudProvider }
 	| { readonly type: 'checkSignIn'; readonly provider: CloudProvider }
@@ -446,6 +449,9 @@ export function parseStatusPageMessage(value: unknown): StatusPageMessage | unde
 		case 'openCanvas':
 		case 'validate':
 		case 'refresh':
+		case 'createProject':
+		case 'openProject':
+		case 'startDrawing':
 			return { type: message.type };
 		case 'openCloudAccounts':
 			return message.provider === 'azure' || message.provider === 'aws' || message.provider === 'google' ? { type: 'openCloudAccounts', provider: message.provider } : { type: 'openCloudAccounts' };
@@ -501,7 +507,9 @@ export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource
 				<dt>Resources</dt><dd>${input.resourceCount}</dd>
 				<dt>Graph diagnostics</dt><dd>${input.errorCount} errors · ${input.warningCount} warnings</dd>
 			</dl>`, '<div class="actions"><button data-message="openCanvas">Open canvas</button><button data-message="validate">Run checks</button></div>')
-		: card('Active architecture', '<p class="muted">Open an architecture to see its status.</p>');
+		: input.architectures
+			? card('Active architecture', '<p class="muted">Open an architecture to see its status.</p>')
+			: card('Start', '<p class="muted">No CloudForge project is open. Draw first and save later, or set up a project now.</p>', '<div class="actions"><button data-message="startDrawing">Start drawing</button><button data-message="createProject">+ New project</button><button data-message="openProject">Open project</button></div>');
 
 	let state = '';
 	if (input.stateError) {

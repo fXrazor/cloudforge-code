@@ -214,3 +214,15 @@ test('each cloud provider has an activity-bar icon that opens its account', () =
 		assert.equal(contribution.contributes.views[id]?.[0]?.id, viewId);
 	}
 });
+
+test('with no project open the status page offers New project, Open project and Start drawing', () => {
+	const html = buildStatusHtml({
+		projectName: '', resourceCount: 0, errorCount: 0, warningCount: 0, declaredAddresses: [], providersInUse: [],
+	} as Parameters<typeof buildStatusHtml>[0], 'nonce123', 'vscode-resource:');
+	assert.match(html, /data-message="createProject"/);
+	assert.match(html, /data-message="openProject"/);
+	assert.match(html, /data-message="startDrawing"/);
+	for (const type of ['createProject', 'openProject', 'startDrawing'] as const) {
+		assert.deepEqual(parseStatusPageMessage({ type }), { type });
+	}
+});
