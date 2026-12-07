@@ -414,15 +414,17 @@ export class TemplateLibraryPanel implements Disposable {
 					placement: 'beside',
 				});
 			}
-			await this.post(applied.ok
-				? { type: 'added', key, message: l10n.t('{0} Nothing was run.', built.plan.summary) }
-				: { type: 'addFailed', key, message: applied.message });
-			if (applied.ok) {
-				// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
-				const folder = this.host.activeArchitectureFolder?.();
-				if (folder) {
-					void this.scanAfterAdd(folder, built.templateName);
-				}
+			if (!applied.ok) {
+				await this.post({ type: 'addFailed', key, message: applied.message });
+				return;
+			}
+			// The canvas is already showing the architecture. Close this page so it is what is on screen.
+			this.panel?.dispose();
+			void window.showInformationMessage(l10n.t('{0} Nothing was run.', built.plan.summary));
+			// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
+			const folder = this.host.activeArchitectureFolder?.();
+			if (folder) {
+				void this.scanAfterAdd(folder, built.templateName);
 			}
 		} catch {
 			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
@@ -576,7 +578,8 @@ export class TemplateLibraryPanel implements Disposable {
 			await fail(l10n.t('CloudForge could not create {0}. Nothing was written.', name));
 			return;
 		}
-		await this.post({ type: 'created', key: templateKey(templateId, version), message: l10n.t('Created {0} from {1}.', name, details.summary.name) });
+		// Creating already opened the canvas and told the user. Close this page so the canvas is in front.
+		this.panel?.dispose();
 	}
 
 	dispose(): void {

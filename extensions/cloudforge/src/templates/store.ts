@@ -65,7 +65,7 @@ export class TemplateStore {
 		if (!force && Date.now() - this.statusReadAt < STATUS_INTERVAL_MS) {
 			return Promise.resolve(undefined);
 		}
-		this.refreshing = (async () => {
+		const run = (async () => {
 			const status = await this.client.onlineStatus();
 			this.statusReadAt = Date.now();
 			if (status.ok) {
@@ -88,7 +88,10 @@ export class TemplateStore {
 				this.downloading = false;
 			}
 		})();
-		return this.refreshing.then(async report => {
+		// Callers that join an in-flight refresh must wait for the library reload too. Storing only
+		// the download lets the second caller return before the list has the new packages.
+		let settled: Promise<CatalogueRefreshReport | undefined>;
+		settled = run.then(async report => {
 			if (report && (report.state === 'updated' || report.downloaded > 0)) {
 				await this.load(true);
 			} else {
@@ -96,8 +99,12 @@ export class TemplateStore {
 			}
 			return report;
 		}).finally(() => {
-			this.refreshing = undefined;
+			if (this.refreshing === settled) {
+				this.refreshing = undefined;
+			}
 		});
+		this.refreshing = settled;
+		return settled;
 	}
 
 	get current(): TemplateListPage | undefined {
