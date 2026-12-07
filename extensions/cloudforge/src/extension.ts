@@ -78,7 +78,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -93,6 +93,8 @@ import {
 	parseAzureDiskSkusPayload,
 	parseAwsEksVersionsPayload,
 	parseAwsInstanceTypesPayload,
+	parseGcpGkeVersionsPayload,
+	parseGcpMachineTypesPayload,
 	parseAzureVmImagesPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
@@ -1184,6 +1186,8 @@ export function activate(context: ExtensionContext): void {
 	const cachedAzureVmImages = new Map<string, CanvasAzureVmImagesPayload>();
 	const cachedAwsInstanceTypes = new Map<string, CanvasAwsInstanceTypesPayload>();
 	const cachedAwsEksVersions = new Map<string, CanvasAwsEksVersionsPayload>();
+	const cachedGcpMachineTypes = new Map<string, CanvasGcpMachineTypesPayload>();
+	const cachedGcpGkeVersions = new Map<string, CanvasGcpGkeVersionsPayload>();
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
 		const normalized = location.trim().toLowerCase();
@@ -1274,6 +1278,52 @@ export function activate(context: ExtensionContext): void {
 			};
 		}
 		if (parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpMachineTypes(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpMachineTypesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpMachineTypes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpMachineTypes', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpMachineTypesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP machine types for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				machineTypes: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpGkeVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpGkeVersionsPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpGkeVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpGkeVersions', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpGkeVersionsPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP GKE versions for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
 		return parsed;
 	}
 
@@ -2093,6 +2143,8 @@ export function activate(context: ExtensionContext): void {
 		onLoadAzureVmImages: loadAzureVmImages,
 		onLoadAwsInstanceTypes: loadAwsInstanceTypes,
 		onLoadAwsEksVersions: loadAwsEksVersions,
+		onLoadGcpMachineTypes: loadGcpMachineTypes,
+		onLoadGcpGkeVersions: loadGcpGkeVersions,
 		onInspectDependencies: inspectArchitectureDependencies,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadiness,

@@ -20,6 +20,8 @@ import {
 	type CanvasAzureDiskSkusPayload,
 	type CanvasAwsEksVersionsPayload,
 	type CanvasAwsInstanceTypesPayload,
+	type CanvasGcpGkeVersionsPayload,
+	type CanvasGcpMachineTypesPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
@@ -123,6 +125,8 @@ export interface CanvasPanelHost {
 	onLoadAzureVmImages?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmImagesPayload>;
 	onLoadAwsInstanceTypes?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsInstanceTypesPayload>;
 	onLoadAwsEksVersions?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsEksVersionsPayload>;
+	onLoadGcpMachineTypes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpMachineTypesPayload>;
+	onLoadGcpGkeVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpGkeVersionsPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasDependencyReport | undefined>;
 	onReadModule?(
 		workspaceId: string,
@@ -1055,6 +1059,50 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const payload = await this.host.onLoadAwsEksVersions(graph.workspaceId, message.region, message.refresh);
 				if (this.isSameGraph(graph)) {
 					this.post({ type: 'awsEksVersions', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpMachineTypes': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpMachineTypes) {
+					this.post({
+						type: 'gcpMachineTypes',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live GCP machine type discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							machineTypes: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpMachineTypes(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpMachineTypes', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpGkeVersions': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpGkeVersions) {
+					this.post({
+						type: 'gcpGkeVersions',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live GCP GKE version discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpGkeVersions(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpGkeVersions', data: payload });
 				}
 				return;
 			}

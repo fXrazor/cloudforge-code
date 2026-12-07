@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V3: GCP Live Offerings (`listGcpMachineTypes` & `listGcpGkeVersions`) — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v3-gcp-live-offerings` (based on `origin/main` `3a9f5f33d63`), paired with `CloudForge-Backend` PR #33 merged on `origin/main` at `4bfa672ce421687ea3678426b14c39e4c6875587` (protocol v1 additive `listGcpMachineTypes` & `listGcpGkeVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listGcpMachineTypes'` and `'listGcpGkeVersions'` with fail-closed validation (`workspaceId`, `location` `4..=40` lowercase alphanumeric + hyphen without `--`, optional `projectId` `6..=30` lowercase letter-start alphanumeric + hyphen without `--`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestGcpMachineTypes` / `gcpMachineTypes` and `requestGcpGkeVersions` / `gcpGkeVersions` messages, strict parsers (capped at 1,000 machine types / 100 GKE versions), and session-only in-memory caches (`cachedGcpMachineTypes`, `cachedGcpGkeVersions`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/gcpOfferings.ts`, `gcpOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `package.json`):**
+    - Added explicit user-initiated **Load live machine types / Refresh** searchable picker on `google_compute_instance.machine_type` and `google_compute_instance_template.machine_type` showing vCPU / RAM / Shared specs, honest *"session-only · does not guarantee deployment capacity"* notice, and manual entry fallback.
+    - Added explicit user-initiated **Load live GKE versions / Refresh** picker on `google_container_cluster.min_master_version` showing `Default` and release channel (`RAPID` / `REGULAR` / `STABLE`) tags, non-blocking `RAPID` channel warning, and manual entry fallback.
+- **Checks run here (fresh across BOTH repos):**
+  - Backend (`4bfa672`): `rustfmt --check` on changed files clean, `cargo test --locked credentials::tests::` **22/22**, `stage11_state_connections` **8/8**, protocol fixtures consistent.
+  - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (6/6 in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **468/468** passed (3/3 in `src/gcpOfferings.test.ts`).
+- **Next:** All 3 major clouds (Azure V1 + AWS V2 + GCP V3) now have live SDK offerings wired end-to-end. Ready to stage a fresh paired release service + Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first).
+
 ## Plan initializes an incomplete lock, and Deploy names both engines (7 December 2026)
 
 The Deploy panel named only OpenTofu. OpenTofu remains the engine when the configuration requires `registry.opentofu.org`. The help text now names every installed engine and says which one this plan uses. The preview button still names the engine that will run.

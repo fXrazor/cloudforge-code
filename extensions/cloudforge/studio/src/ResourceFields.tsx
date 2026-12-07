@@ -30,9 +30,10 @@ export type AddChildResourceOptions = {
 };
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
-import type { HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
+import type { HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostModuleInspection } from './webviewBridge.ts';
 import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, filterAzureVmSkus, formatSkuSpecs, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
+import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
 import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
@@ -91,6 +92,16 @@ export interface AwsEksOfferingsProps {
 	readonly onLoad: (region: string, refresh?: boolean) => void;
 }
 
+export interface GcpMachineTypeOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostGcpMachineTypesPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
+}
+
+export interface GcpGkeOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostGcpGkeVersionsPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
+}
+
 function isComputedField(schema: HostFormSchema | undefined, path: string, resource: Resource): boolean {
 	if (!schema) {
 		let fields = getDef(resourceDefinition(resource).type)?.attributes, attribute;
@@ -123,7 +134,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const [skuQuery, setSkuQuery] = useState('');
 	const [hideRestrictedSkus, setHideRestrictedSkus] = useState(false);
 	const typeName = resourceDefinition(resource).type;
@@ -324,6 +335,77 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
             {v.status === 'EXTENDED_SUPPORT' && <em className="live-sku-badge">Extended</em>}
            </span>
            <span className="live-sku-specs">{[v.status?.replaceAll('_', ' ') ?? '', v.defaultPlatformVersion ?? ''].filter(Boolean).join(' · ')}</span>
+          </button>
+         </li>
+        ))}
+       </ul>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if (path === 'machine_type' && isGcpComputeInstanceResource(typeName) && gcpMachineTypeOfferings) {
+   const gcpLoc = normalizeGcpLocation(resource.settings.zone || resource.region);
+   const mtState = gcpLoc ? gcpMachineTypeOfferings.byLocation[gcpLoc] : undefined;
+   const mtPayload = mtState?.data ?? undefined;
+   if (gcpLoc) {
+    const filteredTypes = mtPayload?.status === 'ok' ? filterGcpMachineTypes(mtPayload.machineTypes, skuQuery, 50) : [];
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!mtState?.loading} onClick={() => gcpMachineTypeOfferings.onLoad(gcpLoc, !!mtPayload)}>
+        {mtState?.loading ? 'Loading machine types…' : mtPayload ? 'Refresh machine types (' + gcpLoc + ')' : 'Load live machine types (' + gcpLoc + ')'}
+       </button>
+      </div>
+      {mtPayload && <p className="field-help">{gcpMachineTypesStatusNotice(mtPayload)}</p>}
+      {mtPayload?.status === 'ok' && mtPayload.machineTypes.length > 0 && (
+       <>
+        <div className="live-sku-controls">
+         <input type="search" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} placeholder="Filter machine types (e.g. e2, n2, c3)…" aria-label="Filter live GCP machine types" />
+        </div>
+        <ul className="live-sku-list" aria-label={'GCP machine types in ' + gcpLoc}>
+         {filteredTypes.map(item => (
+          <li key={item.name}>
+           <button type="button" className={'live-sku-item' + (item.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(item.name)}>
+            <span className="live-sku-name">{item.name}</span>
+            <span className="live-sku-specs">{formatGcpMachineSpecs(item)}</span>
+           </button>
+          </li>
+         ))}
+        </ul>
+       </>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if (path === 'min_master_version' && typeName === 'google_container_cluster' && gcpGkeOfferings) {
+   const gcpLoc = normalizeGcpLocation(resource.settings.location || resource.region);
+   const gkeState = gcpLoc ? gcpGkeOfferings.byLocation[gcpLoc] : undefined;
+   const gkePayload = gkeState?.data ?? undefined;
+   const rapidWarning = gcpGkeRapidWarning(gkePayload, display);
+   if (gcpLoc) {
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!gkeState?.loading} onClick={() => gcpGkeOfferings.onLoad(gcpLoc, !!gkePayload)}>
+        {gkeState?.loading ? 'Loading GKE versions…' : gkePayload ? 'Refresh GKE versions (' + gcpLoc + ')' : 'Load live GKE versions (' + gcpLoc + ')'}
+       </button>
+      </div>
+      {rapidWarning && <p className="live-sku-warning" role="status">{rapidWarning}</p>}
+      {gkePayload && <p className="field-help">{gcpGkeVersionsStatusNotice(gkePayload)}</p>}
+      {gkePayload?.status === 'ok' && gkePayload.versions.length > 0 && (
+       <ul className="live-sku-list" aria-label={'GCP GKE versions in ' + gcpLoc}>
+        {gkePayload.versions.map(v => (
+         <li key={v.version}>
+          <button type="button" className={'live-sku-item' + (v.version === display.trim() ? ' is-selected' : '')} onClick={() => update(v.version)}>
+           <span className="live-sku-name">
+            {v.version}
+            {v.isDefault && <em className="live-sku-badge">Default</em>}
+            {v.channel && <em className="live-sku-badge">{v.channel}</em>}
+           </span>
           </button>
          </li>
         ))}

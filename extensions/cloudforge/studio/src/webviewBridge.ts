@@ -271,6 +271,38 @@ export interface HostAwsEksVersionsPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostGcpMachineTypeInfo {
+	readonly name: string;
+	readonly guestCpus?: number;
+	readonly memoryMb?: number;
+	readonly isSharedCpu: boolean;
+	readonly description?: string;
+}
+
+export interface HostGcpMachineTypesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly machineTypes: readonly HostGcpMachineTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpGkeVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly channel?: string;
+}
+
+export interface HostGcpGkeVersionsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly HostGcpGkeVersionInfo[];
+	readonly truncated: boolean;
+}
+
 export interface HostProviderDependency {
 	readonly display: string;
 	readonly status: 'locked' | 'unlocked' | 'lockOutsideConstraints' | 'noMatchingRelease' | 'conflict';
@@ -587,6 +619,8 @@ export type HostInboundMessage =
 	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
 	| { readonly type: 'awsInstanceTypes'; readonly data: HostAwsInstanceTypesPayload }
 	| { readonly type: 'awsEksVersions'; readonly data: HostAwsEksVersionsPayload }
+	| { readonly type: 'gcpMachineTypes'; readonly data: HostGcpMachineTypesPayload }
+	| { readonly type: 'gcpGkeVersions'; readonly data: HostGcpGkeVersionsPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -653,6 +687,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsInstanceTypes'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }

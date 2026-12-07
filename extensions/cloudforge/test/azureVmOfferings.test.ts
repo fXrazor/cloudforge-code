@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload } from '../src/canvas/serviceAdapters.ts';
+import { parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload, parseGcpGkeVersionsPayload, parseGcpMachineTypesPayload } from '../src/canvas/serviceAdapters.ts';
 
 test('requestAzureVmSizes validates location strictly and rejects shell/batch metacharacters', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureVmSizes', location: 'UKSouth' }), {
@@ -133,4 +133,35 @@ test('requestAwsInstanceTypes and requestAwsEksVersions validate region strictly
 	assert.equal(eks.versions.length, 1);
 	assert.equal(eks.versions[0].version, '1.32');
 	assert.equal(eks.versions[0].isDefault, true);
+});
+
+test('requestGcpMachineTypes and requestGcpGkeVersions validate location strictly and parse payloads', () => {
+	assert.deepEqual(parseWebviewMessage({ type: 'requestGcpMachineTypes', location: 'US-Central1-A' }), { type: 'requestGcpMachineTypes', location: 'us-central1-a' });
+	assert.deepEqual(parseWebviewMessage({ type: 'requestGcpGkeVersions', location: 'europe-west2', refresh: true }), { type: 'requestGcpGkeVersions', location: 'europe-west2', refresh: true });
+	assert.equal(parseWebviewMessage({ type: 'requestGcpMachineTypes', location: 'us-central1; whoami' }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'requestGcpGkeVersions', location: 'uscentral1' }), undefined);
+
+	const mt = parseGcpMachineTypesPayload({
+		status: 'ok',
+		location: 'us-central1-a',
+		refreshedAt: '2026-12-07T11:45:00Z',
+		truncated: false,
+		machineTypes: [{ name: 'n2-standard-4', guestCpus: 4, memoryMb: 16384, isSharedCpu: false }, { bad: true }],
+	}, 'us-central1-a');
+	assert.ok(mt);
+	assert.equal(mt.machineTypes.length, 1);
+	assert.equal(mt.machineTypes[0].name, 'n2-standard-4');
+	assert.equal(mt.machineTypes[0].guestCpus, 4);
+
+	const gke = parseGcpGkeVersionsPayload({
+		status: 'ok',
+		location: 'us-central1',
+		refreshedAt: '2026-12-07T11:45:00Z',
+		truncated: false,
+		versions: [{ version: '1.31.4-gke.100', isDefault: true, channel: 'REGULAR' }],
+	}, 'us-central1');
+	assert.ok(gke);
+	assert.equal(gke.versions.length, 1);
+	assert.equal(gke.versions[0].version, '1.31.4-gke.100');
+	assert.equal(gke.versions[0].channel, 'REGULAR');
 });

@@ -299,6 +299,38 @@ export interface CanvasAwsEksVersionsPayload {
 	readonly truncated: boolean;
 }
 
+export interface CanvasGcpMachineTypeInfo {
+	readonly name: string;
+	readonly guestCpus?: number;
+	readonly memoryMb?: number;
+	readonly isSharedCpu: boolean;
+	readonly description?: string;
+}
+
+export interface CanvasGcpMachineTypesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly machineTypes: readonly CanvasGcpMachineTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpGkeVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly channel?: string;
+}
+
+export interface CanvasGcpGkeVersionsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly CanvasGcpGkeVersionInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -897,6 +929,14 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasAwsEksVersionsPayload;
 	}
 	| {
+		readonly type: 'gcpMachineTypes';
+		readonly data: CanvasGcpMachineTypesPayload;
+	}
+	| {
+		readonly type: 'gcpGkeVersions';
+		readonly data: CanvasGcpGkeVersionsPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -1028,6 +1068,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsInstanceTypes'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1661,6 +1703,15 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
 			return { type: value.type, region, ...(refresh !== undefined ? { refresh } : {}) };
+		}
+		case 'requestGcpMachineTypes':
+		case 'requestGcpGkeVersions': {
+			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
+			if (location.length < 4 || location.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(location) || !location.includes('-') || location.includes('--')) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestSchemaDiff': {
 			const parseKey = (raw: unknown) => {

@@ -18,6 +18,10 @@ import type {
 	CanvasAwsEksVersionsPayload,
 	CanvasAwsInstanceTypeInfo,
 	CanvasAwsInstanceTypesPayload,
+	CanvasGcpGkeVersionInfo,
+	CanvasGcpGkeVersionsPayload,
+	CanvasGcpMachineTypeInfo,
+	CanvasGcpMachineTypesPayload,
 	CanvasAzureVmImagesPayload,
 	CanvasAzureVmSizesPayload,
 	CanvasAzureVmSizesStatus,
@@ -1385,6 +1389,74 @@ export function parseAwsEksVersionsPayload(value: unknown, fallbackRegion: strin
 		status: value.status as CanvasAzureVmSizesStatus,
 		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
 		region,
+		refreshedAt,
+		versions,
+		truncated: value.truncated === true || value.versions.length > 100,
+	};
+}
+
+export function parseGcpMachineTypesPayload(value: unknown, fallbackLocation: string): CanvasGcpMachineTypesPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.machineTypes)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const machineTypes: CanvasGcpMachineTypeInfo[] = [];
+	for (const entry of value.machineTypes) {
+		if (machineTypes.length >= 1000) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.name, 64)) {
+			continue;
+		}
+		machineTypes.push({
+			name: entry.name.trim(),
+			...(typeof entry.guestCpus === 'number' && Number.isFinite(entry.guestCpus) && entry.guestCpus >= 0 ? { guestCpus: Math.floor(entry.guestCpus) } : {}),
+			...(typeof entry.memoryMb === 'number' && Number.isFinite(entry.memoryMb) && entry.memoryMb >= 0 ? { memoryMb: Math.floor(entry.memoryMb) } : {}),
+			isSharedCpu: entry.isSharedCpu === true,
+			...(isNonEmptyString(entry.description, 120) ? { description: entry.description.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
+		refreshedAt,
+		machineTypes,
+		truncated: value.truncated === true || value.machineTypes.length > 1000,
+	};
+}
+
+export function parseGcpGkeVersionsPayload(value: unknown, fallbackLocation: string): CanvasGcpGkeVersionsPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.versions)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const versions: CanvasGcpGkeVersionInfo[] = [];
+	for (const entry of value.versions) {
+		if (versions.length >= 100) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.version, 48)) {
+			continue;
+		}
+		versions.push({
+			version: entry.version.trim(),
+			isDefault: entry.isDefault === true,
+			...(isNonEmptyString(entry.channel, 24) ? { channel: entry.channel.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
 		refreshedAt,
 		versions,
 		truncated: value.truncated === true || value.versions.length > 100,
