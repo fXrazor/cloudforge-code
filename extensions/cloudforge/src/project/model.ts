@@ -23,6 +23,13 @@ export interface ProjectArchitecture {
 	readonly displayName: string;
 	readonly source: 'local' | 'repository';
 	readonly repositoryId?: string;
+	/** A local architecture's folder under `architectures/`, when it differs from its display name. */
+	readonly folderName?: string;
+}
+
+/** The folder under `architectures/` that holds a local architecture's files. */
+export function architectureFolderName(architecture: ProjectArchitecture): string {
+	return architecture.folderName ?? architecture.displayName;
 }
 
 export interface ProjectResult {
@@ -228,7 +235,9 @@ export function parseProjectResult(value: unknown): ProjectResult | undefined {
 			return undefined;
 		}
 		if (item.source === 'local' && item.repositoryId === undefined) {
-			architectures.push({ architectureId: item.architectureId, displayName: item.displayName, source: 'local' });
+			// Renaming changes the display name; an older service may leave the folder as it was.
+			const folderName = isPathComponent(item.folderName) && item.folderName !== item.displayName ? item.folderName : undefined;
+			architectures.push({ architectureId: item.architectureId, displayName: item.displayName, source: 'local', ...(folderName ? { folderName } : {}) });
 		} else if (item.source === 'repository' && repositories.some(repository => repository.repositoryId === item.repositoryId)) {
 			architectures.push({ architectureId: item.architectureId, displayName: item.displayName, source: 'repository', repositoryId: item.repositoryId as string });
 		} else {

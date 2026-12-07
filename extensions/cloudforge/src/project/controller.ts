@@ -27,6 +27,7 @@ import {
 	buildArchitectureSwitchItems,
 	cloneUrlPrefix,
 	describeImportCopies,
+	architectureFolderName,
 	isPathComponent,
 	parseImportCopies,
 	parseCreatedProject,
@@ -350,7 +351,7 @@ export class ProjectController implements Disposable {
 		if (next === undefined) {
 			next = await window.showInputBox({
 				title: l10n.t('Rename Architecture'),
-				prompt: l10n.t('The new name shows everywhere in this project. Its folder and Terraform files are not moved.'),
+				prompt: l10n.t('The new name shows everywhere in this project. Its folder in architectures is renamed to match.'),
 				value: architecture.displayName,
 				valueSelection: [0, architecture.displayName.length],
 				validateInput: validate,
@@ -464,10 +465,10 @@ export class ProjectController implements Disposable {
 	async revealArchitectureFolder(architectureId: string): Promise<void> {
 		const folder = this.projectFolder();
 		const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
-		if (!folder || !architecture || architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+		if (!folder || !architecture || architecture.source !== 'local' || !isPathComponent(architectureFolderName(architecture))) {
 			return;
 		}
-		const target = Uri.joinPath(folder, ARCHITECTURES_FOLDER, architecture.displayName);
+		const target = Uri.joinPath(folder, ARCHITECTURES_FOLDER, architectureFolderName(architecture));
 		if (await exists(target)) {
 			await commands.executeCommand('revealInExplorer', target);
 		}

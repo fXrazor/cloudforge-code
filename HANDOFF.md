@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Rename moves the folder; template add after a rename (7 December 2026)
+
+- Rename changed only the display name, so the Explorer kept `architectures/<old name>/` and every path that built `architectures/<display name>` (template add: "CloudForge could not read <name>", reveal in Explorer, lint, the architecture folder for templates) missed. The service (backend PR 34, `6c0d033`) now renames the folder with the name and reports `folderName` when a folder kept an older name. `architectureFolderName()` in [model.ts](extensions/cloudforge/src/project/model.ts) is used in all five places. The rename prompt says the folder is renamed.
+- Template Add error step: Close shows the "Discard your entries and close?" bar again (`data-close-modal`) instead of closing straight away.
+- Checks: extension TS, 292/292 extension tests (new `architectureFolderName` test), backend `cargo test --locked` all passing.
+
 ## New Project "+" in the Project views (7 December 2026)
 
 Dale's ask: a + to create a new project wherever there is a project tab.

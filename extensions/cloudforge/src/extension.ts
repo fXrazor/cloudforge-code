@@ -32,7 +32,7 @@ import {
 	type TreeView
 } from 'vscode';
 import { activateProjects } from './project/index';
-import { buildStartScreenContext, isPathComponent } from './project/model';
+import { architectureFolderName, buildStartScreenContext, isPathComponent } from './project/model';
 import { isArchitectureSourceName } from './templates/importPlan';
 import { ResourceIconIndex } from './resourceIcons';
 import { activateTemplates } from './templates/index';
@@ -953,10 +953,10 @@ export function activate(context: ExtensionContext): void {
 		const project = projectControllerRef.current?.current;
 		if (project && project.workspaceId === graph.workspaceId) {
 			const architecture = project.architectures.find(item => item.architectureId === graph.architectureId);
-			if (!architecture || architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+			if (!architecture || architecture.source !== 'local' || !isPathComponent(architectureFolderName(architecture))) {
 				return undefined;
 			}
-			return Uri.joinPath(folder, 'architectures', architecture.displayName).fsPath;
+			return Uri.joinPath(folder, 'architectures', architectureFolderName(architecture)).fsPath;
 		}
 		return folder.fsPath;
 	}
@@ -4204,7 +4204,7 @@ export function activate(context: ExtensionContext): void {
 		if (!project || !architecture || !folder) {
 			return { ok: false as const, message: l10n.t('Open an architecture before adding a template to it.') };
 		}
-		if (architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+		if (architecture.source !== 'local' || !isPathComponent(architectureFolderName(architecture))) {
 			return { ok: false as const, message: l10n.t('Templates can be added only to a local architecture. Repository architectures stay read-only.') };
 		}
 		let graph = provider.getGraph();
@@ -4217,7 +4217,7 @@ export function activate(context: ExtensionContext): void {
 		}
 		let entries: [string, FileType][];
 		try {
-			entries = await workspace.fs.readDirectory(Uri.joinPath(folder, 'architectures', architecture.displayName));
+			entries = await workspace.fs.readDirectory(Uri.joinPath(folder, 'architectures', architectureFolderName(architecture)));
 		} catch {
 			return { ok: false as const, message: l10n.t('CloudForge could not read {0}.', architecture.displayName) };
 		}
@@ -4232,7 +4232,7 @@ export function activate(context: ExtensionContext): void {
 		for (const name of names) {
 			let bytes: Uint8Array;
 			try {
-				bytes = await workspace.fs.readFile(Uri.joinPath(folder, 'architectures', architecture.displayName, name));
+				bytes = await workspace.fs.readFile(Uri.joinPath(folder, 'architectures', architectureFolderName(architecture), name));
 			} catch {
 				return { ok: false as const, message: l10n.t('CloudForge could not read {0}.', name) };
 			}
@@ -4317,10 +4317,10 @@ export function activate(context: ExtensionContext): void {
 			const project = templatesController.current;
 			const architecture = project?.architectures.find(item => item.architectureId === templatesController.activeArchitectureId);
 			const folder = templatesController.projectFolder();
-			if (!architecture || !folder || architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+			if (!architecture || !folder || architecture.source !== 'local' || !isPathComponent(architectureFolderName(architecture))) {
 				return undefined;
 			}
-			return Uri.joinPath(folder, 'architectures', architecture.displayName).fsPath;
+			return Uri.joinPath(folder, 'architectures', architectureFolderName(architecture)).fsPath;
 		},
 	});
 	activateSidePanel(context, {
@@ -4379,11 +4379,11 @@ export function activate(context: ExtensionContext): void {
 		if (project && projectFolder && targetArchId) {
 			const architecture = project.architectures.find(item => item.architectureId === targetArchId);
 			if (architecture) {
-				if (architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+				if (architecture.source !== 'local' || !isPathComponent(architectureFolderName(architecture))) {
 					return { error: l10n.t('Local architecture linting currently supports local project architectures and opened Terraform folders.') };
 				}
 				return {
-					folderUri: Uri.joinPath(projectFolder, 'architectures', architecture.displayName),
+					folderUri: Uri.joinPath(projectFolder, 'architectures', architectureFolderName(architecture)),
 					displayName: architecture.displayName,
 					architectureId: architecture.architectureId,
 				};
