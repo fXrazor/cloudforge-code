@@ -23,7 +23,7 @@ export function catalogueIconFor(type: string): string | undefined { return icon
 export function subscribeCatalogueIcons(listener: () => void) { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }
 export function catalogueIconsVersion() { return iconVersion; }
 
-// Every node knows its catalogue icon on the first paint; the full catalogues load only for the palette.
+// Every node knows its catalogue icon on the first paint. The full catalogues load only for the palette.
 const seededIcons = Object.entries(catalogueIconSeed).flatMap(([icon, types]) => types.split(' ').map(type => ({ type, icon })));
 registerCatalogueIcons(seededIcons);
 recordCatalogueIcons(seededIcons.map(entry => ({ type: entry.type, icon: coreIcon(entry.type, entry.icon) })));
