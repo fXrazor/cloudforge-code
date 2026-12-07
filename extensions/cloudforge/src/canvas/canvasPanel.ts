@@ -172,7 +172,7 @@ type ArchitectureScope = Pick<CanvasGraphSnapshot, 'workspaceId' | 'architecture
 
 interface CanvasTabLifecycle {
 	isCurrent(scope: ArchitectureScope): boolean;
-	activate(scope: ArchitectureScope): Promise<boolean>;
+	activate(graph: CanvasGraphSnapshot): Promise<boolean>;
 	close(): void;
 }
 
@@ -571,7 +571,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!this.panel?.active) {
 			return false;
 		}
-		return this.activation ??= tab.activate(graph).then(() => tab.isCurrent(graph), () => false).then(ready => {
+		// After a reconnect the tab is rebound to the architecture's new ids, so check the graph it now holds.
+		return this.activation ??= tab.activate(graph).then(() => tab.isCurrent(this.graph ?? graph), () => false).then(ready => {
 			if (!ready) {
 				this.setNotice({ kind: 'unavailable', message: l10n.t('Open this architecture from the current project to reconnect its tab.') });
 			}
@@ -1290,7 +1291,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	constructor(private readonly context: ExtensionContext, private readonly host: CanvasPanelHost, private readonly scope: {
 		current(): ArchitectureScope | undefined;
 		isCurrent(scope: ArchitectureScope): boolean;
-		activate(scope: ArchitectureScope): Promise<boolean>;
+		activate(graph: CanvasGraphSnapshot): Promise<boolean>;
 	}) {
 		this.start = new CloudForgeCanvasPanel(context, host, this.layouts);
 	}
@@ -1306,7 +1307,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 		if (existing) { return existing.panel; }
 		const entry = { scope: { workspaceId: graph.workspaceId, architectureId: graph.architectureId }, panel: new CloudForgeCanvasPanel(this.context, this.host, this.layouts, {
 			isCurrent: scope => this.scope.isCurrent(scope),
-			activate: scope => this.scope.activate(scope),
+			activate: graph => this.scope.activate(graph),
 			close: () => { this.tabs.delete(this.key(entry.scope)); entry.panel.dispose(); },
 		}) };
 		this.tabs.set(key, entry);

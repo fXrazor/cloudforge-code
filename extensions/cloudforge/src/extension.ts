@@ -2010,11 +2010,23 @@ export function activate(context: ExtensionContext): void {
 			const graph = provider.getGraph();
 			return graph?.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId;
 		},
-		activate: scope => {
+		activate: async graph => {
 			const controller = projectControllerRef.current;
-			return controller?.current?.workspaceId === scope.workspaceId
-				? controller.openArchitecture(scope.architectureId, false)
-				: Promise.resolve(false);
+			const project = controller?.current;
+			if (!controller || !project) {
+				return false;
+			}
+			if (project.workspaceId === graph.workspaceId) {
+				return controller.openArchitecture(graph.architectureId, false);
+			}
+			// The project reconnected and its architectures have new ids: follow this tab's
+			// architecture by name instead of asking the user to reopen it from the project.
+			const matches = project.architectures.filter(item => item.displayName === graph.architectureName);
+			if (matches.length !== 1) {
+				return false;
+			}
+			canvasRef.current?.rebind(graph, { workspaceId: project.workspaceId, architectureId: matches[0].architectureId });
+			return controller.openArchitecture(matches[0].architectureId, false);
 		},
 	});
 	canvasRef.current = canvas;
