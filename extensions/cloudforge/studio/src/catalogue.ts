@@ -79,15 +79,17 @@ function preloadIconFile(src: string): Promise<void> {
 let cataloguesPreloaded: Promise<void> | undefined;
 
 /**
- * Read Azure, AWS, and Google catalogues, then the icon files they name, while the canvas is
- * still on its connecting status. Later palette and node loads reuse the same promises.
+ * Read Azure, AWS, and Google catalogues while the canvas is still on its connecting status, then
+ * warm the icon files they name in the background. Later palette and node loads reuse the same promises.
  */
 export function preloadProviderCatalogues(): Promise<void> {
  if (!cataloguesPreloaded) {
   cataloguesPreloaded = (async () => {
    const loaded = await Promise.all((['azure', 'aws', 'gcp'] as const).map(provider => loadCatalogue(provider).catch(() => undefined)));
    const paths = iconPathsFromCatalogues(loaded.filter((snapshot): snapshot is CatalogueSnapshot => snapshot !== undefined));
-   await warmIconPaths(paths, path => preloadIconFile('./assets/' + path));
+   // The diagram only needs the catalogues to pick the right icon. Warming every icon file (thousands
+   // across three providers) is left to the background so a new tab is not held on a loading message.
+   void warmIconPaths(paths, path => preloadIconFile('./assets/' + path), 4);
   })();
  }
  return cataloguesPreloaded;

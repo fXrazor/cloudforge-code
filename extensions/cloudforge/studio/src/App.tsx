@@ -144,7 +144,7 @@ export function Studio() {
 	useEffect(() => {
 		let live = true;
 		// The diagram waits for this, but a stuck file must not leave the canvas blank.
-		const giveUp = setTimeout(() => { if (live) { setCataloguesReady(true); } }, 8000);
+		const giveUp = setTimeout(() => { if (live) { setCataloguesReady(true); } }, 2000);
 		void preloadProviderCatalogues().finally(() => {
 			if (live) { setCataloguesReady(true); }
 			clearTimeout(giveUp);
