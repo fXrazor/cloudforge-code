@@ -17,6 +17,10 @@ The library's main buttons now depend on where it was opened. From an architectu
 
 Save after a fresh template could still fail with SCOPE_DENIED: the service had reconnected (new ids) but the project view had not reloaded yet, so `recoverWritableTarget` matched the stale id. It now reloads the project first when it still holds the stale workspace, then follows the architecture by name and retries. Host tsc clean; not clicked through.
 
+Organise files said "Save first" after a save because it used the canvas-changed flag, which also counts moved or resized shapes. It now checks only for Terraform the files don't have yet (`changedFilePayloads`, the same check as the tab's dirty dot). Studio tsc clean.
+
+Backend root cause (not changed yet): `openProject` mints a random workspace id and numbers architectures by sorted name (`enumerate_architectures`), and the extension calls `openProject` on every architecture marker change. Fix proposal: when `openProject` reopens the same project root, keep the workspace id and each architecture's id by its folder identity. Scratch clone at Z:\CFStage\svc-stableids (branch claude/stable-project-ids, no edits yet).
+
 ## Draw first, save into a project in one step (7 December 2026)
 
 Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.
