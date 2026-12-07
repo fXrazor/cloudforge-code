@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	availableOnlinePackages, createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport,
+	availableOnlinePackages, catalogueIndexNeedsReload, createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport, shareInFlight,
 	parseTemplateList, parseTemplateSummary, templateErrorMessage, type ServiceCall
 } from '../src/templates/model.ts';
 
@@ -170,6 +170,47 @@ test('Q08: parseOnlineTemplatePackagePage keeps entries and skips malformed ones
 	assert.equal(shelf.total, 1);
 	assert.equal(shelf.packages[0].version, '2.0.0');
 	assert.equal(availableOnlinePackages(undefined).total, 0);
+	const report = { state: 'unchanged' as const, message: '', templateCount: 1, downloaded: 0, failed: [] };
+	assert.equal(catalogueIndexNeedsReload(undefined), false);
+	assert.equal(catalogueIndexNeedsReload(report), false);
+	assert.equal(catalogueIndexNeedsReload({ ...report, state: 'updated' }), true);
+	assert.equal(catalogueIndexNeedsReload({ ...report, downloaded: 1 }), true);
+});
+
+test('one catalogue download is shared until it settles', async () => {
+	const flights = new Map<string, Promise<string>>();
+	let started = 0;
+	let release: (value: string) => void = () => undefined;
+	const first = shareInFlight(flights, 'example.team.net@1.0.0', () => {
+		started += 1;
+		return new Promise(resolve => { release = resolve; });
+	});
+	const second = shareInFlight(flights, 'example.team.net@1.0.0', () => {
+		started += 1;
+		return Promise.resolve('other');
+	});
+	const other = shareInFlight(flights, 'example.team.net@2.0.0', () => {
+		started += 1;
+		return Promise.resolve('two');
+	});
+	assert.equal(first, second);
+	assert.equal(started, 2);
+	release('one');
+	assert.equal(await first, 'one');
+	assert.equal(await second, 'one');
+	assert.equal(await other, 'two');
+	const again = shareInFlight(flights, 'example.team.net@1.0.0', () => {
+		started += 1;
+		return Promise.resolve('retry');
+	});
+	assert.equal(await again, 'retry');
+	assert.equal(started, 3);
+
+	const failing = new Map<string, Promise<string>>();
+	const rejected = shareInFlight(failing, 'bad', () => Promise.reject(new Error('offline')));
+	await assert.rejects(rejected, /offline/);
+	const retried = shareInFlight(failing, 'bad', () => Promise.resolve('back'));
+	assert.equal(await retried, 'back');
 });
 
 test('Q09: parseOnlineTemplateDownload separates success from failure', () => {

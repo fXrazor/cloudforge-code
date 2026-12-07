@@ -13,7 +13,7 @@ import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, ty
 import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPlan';
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
-import { availableOnlinePackages, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
+import { availableOnlinePackages, catalogueIndexNeedsReload, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
 import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
 import { scanWithTrivy } from './trivyRunner.ts';
@@ -233,7 +233,11 @@ export class TemplateLibraryPanel implements Disposable {
 				// The daily check runs in the background; the list updates if it brings anything new.
 				// The shelf reads the verified index already on disk, without waiting for that check.
 				void this.host.store.loadOnline();
-				void this.host.store.refreshOnline().then(() => this.host.store.loadOnline(true));
+				void this.host.store.refreshOnline().then(report => {
+					if (catalogueIndexNeedsReload(report)) {
+						void this.host.store.loadOnline(true);
+					}
+				});
 				return;
 			}
 			case 'refresh': {
@@ -410,15 +414,17 @@ export class TemplateLibraryPanel implements Disposable {
 					placement: 'beside',
 				});
 			}
-			await this.post(applied.ok
-				? { type: 'added', key, message: l10n.t('{0} Nothing was run.', built.plan.summary) }
-				: { type: 'addFailed', key, message: applied.message });
-			if (applied.ok) {
-				// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
-				const folder = this.host.activeArchitectureFolder?.();
-				if (folder) {
-					void this.scanAfterAdd(folder, built.templateName);
-				}
+			if (!applied.ok) {
+				await this.post({ type: 'addFailed', key, message: applied.message });
+				return;
+			}
+			// The canvas is already showing the architecture. Close this page so it is what is on screen.
+			this.panel?.dispose();
+			void window.showInformationMessage(l10n.t('{0} Nothing was run.', built.plan.summary));
+			// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
+			const folder = this.host.activeArchitectureFolder?.();
+			if (folder) {
+				void this.scanAfterAdd(folder, built.templateName);
 			}
 		} catch {
 			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
@@ -572,7 +578,8 @@ export class TemplateLibraryPanel implements Disposable {
 			await fail(l10n.t('CloudForge could not create {0}. Nothing was written.', name));
 			return;
 		}
-		await this.post({ type: 'created', key: templateKey(templateId, version), message: l10n.t('Created {0} from {1}.', name, details.summary.name) });
+		// Creating already opened the canvas and told the user. Close this page so the canvas is in front.
+		this.panel?.dispose();
 	}
 
 	dispose(): void {

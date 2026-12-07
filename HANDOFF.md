@@ -6,6 +6,73 @@ One architecture, one Timeline. Click a step to undo that step. Other steps stay
 
 Check: `node --experimental-strip-types --test extensions/cloudforge/test/forgeHistory.test.ts`.
 
+## The canvas draws each node's icon on the first paint (7 December 2026)
+
+The diagram no longer waits for the catalogues or for icon files to decode. A generated map (`extensions/cloudforge/studio/src/catalogueIconSeed.ts`) is registered when the catalogue module loads, so a node already has its icon path. The full Azure, AWS, and Google catalogues still load only for the palette. After those snapshots change, regenerate with `node scripts/build-catalogue-icon-seed.ts` from `extensions/cloudforge/studio`. The catalogue test fails if the map is stale. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (6 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Staged Windows x64 Installer in `Z:\CFStage` (`1c230e4` + `e8e4fcf`) — 7 December 2026
+
+- **Installer (overwrote latest per user confirmation):** `Z:\CFStage\CloudForgeSetup-x64.exe`
+  - **Size:** `337,850,226` bytes (~322.2 MiB)
+  - **Installer SHA-256:** `12041c69ff6308f45a6b8b0dc77a31b67bddefaddd121faec299d9eec47f2bab` (unsigned local build)
+  - **Packaging worktree & payload:** `Z:\CFStage\code-1c230e4` → `Z:\CFStage\VSCode-win32-x64` (logs: `Z:\CFStage\code-1c230e4-install.log`, `Z:\CFStage\code-1c230e4-package.log`)
+- **Paired revisions:**
+  - **Desktop (`fXrazor/cloudforge-code:main`):** `1c230e4b22d95255091e0fe68159251e2a662117` (includes CF-SDK-001 V1 Azure + V2 AWS + V3 GCP, start-canvas persistence, online templates browse/download, icon preloading, Organise/History/Project board updates)
+  - **Bundled `cloudforge-service.exe` (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):** Backend `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`
+- **Fresh verification on packaged payload (`Z:\CFStage\VSCode-win32-x64\resources\app`):**
+  - `node build/cloudforge/serviceArtifact.ts --verify` (all flags pinned): passed (exit 0).
+  - Framed JSON-RPC live smoke across all 8 `CF-SDK-001` RPCs against packaged `cloudforge-service.exe`: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing`); `stderr` 0 bytes; clean exit `0`.
+  - Post-copy SHA-256 of `Z:\CFStage\CloudForgeSetup-x64.exe` verified byte-identical.
+- **Next:** Manual installed Workbench click-through of `Z:\CFStage\CloudForgeSetup-x64.exe`, then Stage 13 app-scoped deployment coordinator if approved.
+
+## The diagram waits only for the icons it shows (7 December 2026)
+
+The first pass held the diagram until every Azure, AWS, and Google icon file had decoded. A view with a few resources waited on the whole palette. The catalogues still load during the connecting status, and the palette keeps loading after that. The diagram is drawn once the icons on that architecture are ready. A missing file is skipped. After eight seconds the diagram is shown anyway. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (7 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Provider icons load before the diagram is shown (7 December 2026)
+
+The canvas is a webview. A resource from Terraform only knows its type, so the diagram used to appear first and then swap in each icon after that cloud’s catalogue file arrived. Opening the canvas now reads the Azure, AWS, and Google catalogues and the icon files they name while the bottom status still says it is connecting. The diagram is drawn once those icons are ready. The status says “Loading provider icons…” if the architecture arrives first. A file that does not load is skipped. After eight seconds the diagram is shown anyway. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (6 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
+## Organise checks the files itself, and the library closes onto the canvas (7 December 2026)
+
+Opening Organise while the canvas still looked dirty stopped at “Save first”, even when a template add had already written those files. Organise now runs the same save check. When the check would write nothing, the baseline catches up and the move buttons enable. A real unsaved edit still has to be saved. After a template is added to the open architecture, or a new architecture is created from one, the Template Library closes. The canvas is what is left on screen, and the same notice is shown in the editor. A second catalogue Refresh now waits for the library list to reload, not only for the download. Not clicked through. Not in the installed app.
+
+## An empty save still unlocks Organise after the canvas object is replaced (7 December 2026)
+
+Adding a template writes the Terraform, then a layout pass or a catalogue-icon refresh replaces the canvas object while Save is asking whether those files would change. The preview comes back with nothing to write. Save stays disabled, and Organise still says to save first, because the baseline was only caught up when the canvas object was the exact one that was checked. The baseline is now caught up when the canvas on screen still generates the same Terraform as that check. An edit made while the preview is in flight keeps the old baseline. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `serviceAdapter.test.ts` passed (36 pass, 0 fail).
+
+## One catalogue download, and removal returns the package to Available (7 December 2026)
+
+The library page ignored a second click on the same package. The Templates view did not, and the two screens did not share a download, so both could fetch the same package. The store now keeps one in-flight download per template and version. A click after that download finishes, including after a failure, starts again. Removing a downloaded package reloaded the library list and left the Available index as it was, so the package did not come back until the view was opened again. Removal now reads that index again. A forced library reload also waits for a read already in flight, then reads again, so it does not keep the list from before the download or the removal. Not clicked through. Not in the installed app.
+
+## Catalogue calls reach the service (7 December 2026)
+
+The library and the Templates view already called `refreshTemplateCatalogue`, `listOnlineTemplatePackages`, `downloadOnlineTemplatePackage`, and `removeOnlineTemplatePackage`. The desktop command and the Electron-main broker dropped those names, so Refresh, the Available shelf, a one-package download, and online removal stopped before the service. The command now forwards them. The broker accepts only an empty refresh, a page of `offset` and `limit` (limit 1–200), or a template id plus version. A client URL or path is refused. Refresh waits 15 minutes: the service fetches the index, then up to 200 packages one at a time, and skips a package it has already verified. One download waits 90 seconds. List and remove stay on the 30 second default. The same command was also dropping live Azure, AWS, and GCP offering calls and the unsaved-buffer projection (`projectEphemeralSnapshot`). Those now pass the existing workspace check. Not clicked through. Not in the installed app.
+
+## Templates view reads the catalogue index once (7 December 2026)
+
+Opening the Templates view asked for the catalogue index on every tree refresh, then asked again with force after the catalogue check. Each read announces a change, so the view refreshed itself in a loop. A failed library read did the same, because a missing page was treated as "not loaded yet". The view now loads the library and the index once. It reads the index again only when a catalogue refresh wrote packages. While that read is in flight the Available section says it is checking, not that nothing is waiting. The library page uses the same refresh rule. Not clicked through in the installed app.
+
+Check: `node --experimental-strip-types --test` on `templateLibraryModel.test.ts` passed (12 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0.
+
+## Main is restored onto the product history (7 December 2026)
+
+GitHub `main` had been moved onto a side history (`7e51517`) and no longer contained the 55 commits after `645188a`, including the catalogue shelf, the no-op save fix, live Azure/AWS/GCP offerings, and the start-canvas draft. This merge puts that history back and keeps the six commits from the side history: graph traversal indexing, the performance baseline, and the editable-forms expansion. The graph-performance handoff text lives with [the baseline](docs/cloudforge/graph-performance-baseline.md). Not an installer build.
+
+## Templates sidebar can download a catalogue package (7 December 2026)
+
+The library page lists packages that are not on this PC. The Templates view did not. It now has an **Available to download** section, filled from the same verified index, capped at 48 rows. Choosing a row, or the inline Download action, calls `downloadOnlineTemplatePackage`. After that the package moves to Downloaded. Refresh reloads the index. Not clicked through in the installed app.
+
+Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0.
+
 ## Template Library lists packages that are not downloaded yet (7 December 2026)
 
 The service could already list the verified online catalogue (`listOnlineTemplatePackages`) and download one package (`downloadOnlineTemplatePackage`). The Template Library never called either of them, so Available packages had no shelf and no Download button. Refresh still only refreshed the whole catalogue. The library now reads that index when it opens and after Refresh, shows up to 48 not-downloaded packages, and downloads the one the user chooses. A package already on this PC stays in Downloaded. A missing catalogue does not blank the library. Search matches the shelf by name. Provider and level chips do not, because the index has no provider. Not clicked through in the installed app.

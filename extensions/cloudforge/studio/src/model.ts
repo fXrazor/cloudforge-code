@@ -60,6 +60,8 @@ export interface Resource {
 	/** Terraform meta-arguments: count, for_each, depends_on and lifecycle. */
 	meta?: ResourceMeta;
 	positions: Record<DesignMode, Position>;
+	/** True if this resource originates from a live Terraform source (hosted graph). */
+	hasSource?: boolean;
 }
 
 /**

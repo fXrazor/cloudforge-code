@@ -10,7 +10,7 @@
 import { EventEmitter, type Event } from 'vscode';
 import { parameterFields, type ParameterField } from './parameters';
 import { buildTemplateDiagram, templateVariables, type CatalogueLookup, type DiagramProvider, type TemplateDiagram } from './preview';
-import { shouldRefreshCatalogue, type CatalogueAutoRefresh, type CatalogueRefreshReport, type OnlineCatalogueStatus, type OnlineTemplateDownloadResult, type OnlineTemplatePackagePage, type TemplateClient, type TemplateDetails, type TemplateListPage, type TemplateResult, type TemplateSummary } from './model';
+import { shareInFlight, shouldRefreshCatalogue, type CatalogueAutoRefresh, type CatalogueRefreshReport, type OnlineCatalogueStatus, type OnlineTemplateDownloadResult, type OnlineTemplatePackagePage, type TemplateClient, type TemplateDetails, type TemplateListPage, type TemplateResult, type TemplateSummary } from './model';
 
 export interface TemplateView {
 	readonly details: TemplateDetails;
@@ -36,6 +36,7 @@ export class TemplateStore {
 	private onlinePage: OnlineTemplatePackagePage | undefined;
 	private onlinePageError: string | undefined;
 	private onlineLoading: Promise<void> | undefined;
+	private readonly onlineDownloads = new Map<string, Promise<TemplateResult<OnlineTemplateDownloadResult>>>();
 
 	constructor(
 		private readonly client: TemplateClient,
@@ -64,7 +65,7 @@ export class TemplateStore {
 		if (!force && Date.now() - this.statusReadAt < STATUS_INTERVAL_MS) {
 			return Promise.resolve(undefined);
 		}
-		this.refreshing = (async () => {
+		const run = (async () => {
 			const status = await this.client.onlineStatus();
 			this.statusReadAt = Date.now();
 			if (status.ok) {
@@ -87,7 +88,10 @@ export class TemplateStore {
 				this.downloading = false;
 			}
 		})();
-		return this.refreshing.then(async report => {
+		// Callers that join an in-flight refresh must wait for the library reload too. Storing only
+		// the download lets the second caller return before the list has the new packages.
+		let settled: Promise<CatalogueRefreshReport | undefined>;
+		settled = run.then(async report => {
 			if (report && (report.state === 'updated' || report.downloaded > 0)) {
 				await this.load(true);
 			} else {
@@ -95,8 +99,12 @@ export class TemplateStore {
 			}
 			return report;
 		}).finally(() => {
-			this.refreshing = undefined;
+			if (this.refreshing === settled) {
+				this.refreshing = undefined;
+			}
 		});
+		this.refreshing = settled;
+		return settled;
 	}
 
 	get current(): TemplateListPage | undefined {
@@ -109,13 +117,16 @@ export class TemplateStore {
 
 	/** Loads the list once; `force` reads it again (Refresh, after an import or removal). */
 	async load(force = false): Promise<void> {
-		if (this.loading) {
-			return this.loading;
+		while (this.loading) {
+			await this.loading;
+			if (!force) {
+				return;
+			}
 		}
 		if (this.page && !force) {
 			return;
 		}
-		this.loading = (async () => {
+		const run = (async () => {
 			const result = await this.client.list({ limit: LIST_LIMIT });
 			if (result.ok) {
 				this.page = result.value;
@@ -127,10 +138,13 @@ export class TemplateStore {
 				this.views.clear();
 			}
 		})();
+		this.loading = run;
 		try {
-			await this.loading;
+			await run;
 		} finally {
-			this.loading = undefined;
+			if (this.loading === run) {
+				this.loading = undefined;
+			}
 		}
 		this.changeEmitter.fire();
 	}
@@ -146,6 +160,11 @@ export class TemplateStore {
 
 	get onlinePackagesError(): string | undefined {
 		return this.onlinePageError;
+	}
+
+	/** True while the cached catalogue index is being read. */
+	get isOnlineLoading(): boolean {
+		return this.onlineLoading !== undefined;
 	}
 
 	/**
@@ -189,14 +208,16 @@ export class TemplateStore {
 	 * list so a freshly downloaded template appears in Downloaded. Resolves the download outcome.
 	 */
 	async downloadOnline(templateId: string, version: string): Promise<TemplateResult<OnlineTemplateDownloadResult>> {
-		const result = await this.client.downloadOnline(templateId, version);
-		if (result.ok && result.value.downloaded) {
-			await this.load(true);
-			await this.loadOnline(true);
-		} else {
-			this.changeEmitter.fire();
-		}
-		return result;
+		return shareInFlight(this.onlineDownloads, `${templateId}@${version}`, async () => {
+			const result = await this.client.downloadOnline(templateId, version);
+			if (result.ok && result.value.downloaded) {
+				await this.load(true);
+				await this.loadOnline(true);
+			} else {
+				this.changeEmitter.fire();
+			}
+			return result;
+		});
 	}
 
 	/** Details plus the derived preview and wizard fields, cached per id and version. */

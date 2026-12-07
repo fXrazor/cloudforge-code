@@ -362,22 +362,149 @@ export function lensEdges(snapshot: TechnicalGraphSnapshot, lens: GraphLens, sho
 	return edges.filter(edge => relevant.has(edge.source) || relevant.has(edge.target));
 }
 
+export interface GraphAdjacencyIndex {
+	readonly incoming: ReadonlyMap<string, readonly GraphEdge[]>;
+	readonly outgoing: ReadonlyMap<string, readonly GraphEdge[]>;
+}
+
+/** Build a reusable adjacency index for traversals over the same graph edge set. */
+export function indexGraphEdges(edges: readonly GraphEdge[]): GraphAdjacencyIndex {
+	const incoming = new Map<string, GraphEdge[]>();
+	const outgoing = new Map<string, GraphEdge[]>();
+	for (const edge of edges) {
+		const outgoingEdges = outgoing.get(edge.source);
+		if (outgoingEdges) { outgoingEdges.push(edge); } else { outgoing.set(edge.source, [edge]); }
+		const incomingEdges = incoming.get(edge.target);
+		if (incomingEdges) { incomingEdges.push(edge); } else { incoming.set(edge.target, [edge]); }
+	}
+	return { incoming, outgoing };
+}
+
 /** Upstream prerequisites and downstream configured dependents of one node (cycle-safe). */
-export function traceNode(edges: readonly GraphEdge[], id: string): { upstream: Set<string>; downstream: Set<string>; edges: Set<string> } {
+export function traceNodeFromIndex(index: GraphAdjacencyIndex, id: string): { upstream: Set<string>; downstream: Set<string>; edges: Set<string> } {
 	const walk = (forward: boolean) => {
 		const seen = new Set<string>(); const used = new Set<string>(); const pending = [id];
 		while (pending.length) {
 			const current = pending.pop()!;
-			for (const edge of edges) {
-				const from = forward ? edge.source : edge.target; const to = forward ? edge.target : edge.source;
-				if (from === current && to !== id) { used.add(edge.id); if (!seen.has(to)) { seen.add(to); pending.push(to); } }
-				else if (from === current) { used.add(edge.id); }
+			for (const edge of (forward ? index.outgoing.get(current) : index.incoming.get(current)) ?? []) {
+				const to = forward ? edge.target : edge.source;
+				if (to !== id) { used.add(edge.id); if (!seen.has(to)) { seen.add(to); pending.push(to); } }
+				else { used.add(edge.id); }
 			}
 		}
 		return { seen, used };
 	};
 	const down = walk(true); const up = walk(false);
 	return { upstream: up.seen, downstream: down.seen, edges: new Set([...up.used, ...down.used]) };
+}
+
+/** Compatibility entry point for callers that do not reuse an index across traversals. */
+export function traceNode(edges: readonly GraphEdge[], id: string): ReturnType<typeof traceNodeFromIndex> {
+	return traceNodeFromIndex(indexGraphEdges(edges), id);
+}
+
+/** Count configured downstream resources for a set of nodes using one shared edge index. */
+export function downstreamCounts(edges: readonly GraphEdge[], ids: readonly string[]): Record<string, number> {
+	if (!ids.length) { return {}; }
+	const index = indexGraphEdges(edges);
+	const vertices = new Set(ids);
+	for (const [source, outgoing] of index.outgoing) {
+		vertices.add(source);
+		for (const edge of outgoing) { vertices.add(edge.target); }
+	}
+
+	const vertexIds = [...vertices];
+	const componentById = new Map<string, number>();
+	const finishOrder: string[] = [];
+	const visited = new Set<string>();
+	for (const start of vertexIds) {
+		if (visited.has(start)) { continue; }
+		visited.add(start);
+		const stack = [{ id: start, next: 0 }];
+		while (stack.length) {
+			const frame = stack[stack.length - 1]!;
+			const outgoing = index.outgoing.get(frame.id) ?? [];
+			if (frame.next < outgoing.length) {
+				const target = outgoing[frame.next++]!.target;
+				if (!visited.has(target)) { visited.add(target); stack.push({ id: target, next: 0 }); }
+			} else {
+				finishOrder.push(frame.id);
+				stack.pop();
+			}
+		}
+	}
+
+	const components: string[][] = [];
+	for (let i = finishOrder.length - 1; i >= 0; i--) {
+		const start = finishOrder[i]!;
+		if (componentById.has(start)) { continue; }
+		const componentId = components.length;
+		const members: string[] = [];
+		const pending = [start];
+		componentById.set(start, componentId);
+		while (pending.length) {
+			const current = pending.pop()!;
+			members.push(current);
+			for (const edge of index.incoming.get(current) ?? []) {
+				if (!componentById.has(edge.source)) {
+					componentById.set(edge.source, componentId);
+					pending.push(edge.source);
+				}
+			}
+		}
+		components.push(members);
+	}
+
+	const componentEdges = components.map(() => new Set<number>());
+	for (const edge of edges) {
+		const source = componentById.get(edge.source)!;
+		const target = componentById.get(edge.target)!;
+		if (source !== target) { componentEdges[source]!.add(target); }
+	}
+	const indegree = Array<number>(components.length).fill(0);
+	for (const targets of componentEdges) { for (const target of targets) { indegree[target]++; } }
+	const ready = indegree.flatMap((degree, componentId) => degree === 0 ? [componentId] : []);
+	const topologicalOrder: number[] = [];
+	while (ready.length) {
+		const source = ready.pop()!;
+		topologicalOrder.push(source);
+		for (const target of componentEdges[source]!) {
+			if (--indegree[target] === 0) { ready.push(target); }
+		}
+	}
+	if (topologicalOrder.length !== components.length) {
+		throw new Error('Condensed graph must be acyclic');
+	}
+
+	const vertexIndex = new Map(vertexIds.map((id, i) => [id, i]));
+	const wordCount = Math.ceil(vertexIds.length / 32);
+	const reachable = components.map(() => new Uint32Array(wordCount));
+	for (const [id, componentId] of componentById) {
+		const index = vertexIndex.get(id)!;
+		reachable[componentId]![index >>> 5] |= 1 << (index & 31);
+	}
+	for (let i = topologicalOrder.length - 1; i >= 0; i--) {
+		const sourceReachable = reachable[topologicalOrder[i]!]!;
+		for (const target of componentEdges[topologicalOrder[i]!]!) {
+			const targetReachable = reachable[target]!;
+			for (let word = 0; word < wordCount; word++) {
+				sourceReachable[word] |= targetReachable[word]!;
+			}
+		}
+	}
+
+	const counts = new Map<number, number>();
+	for (let componentId = 0; componentId < components.length; componentId++) {
+		let count = 0;
+		for (const word of reachable[componentId]!) {
+			let value = word;
+			value -= (value >>> 1) & 0x55555555;
+			value = (value & 0x33333333) + ((value >>> 2) & 0x33333333);
+			count += (((value + (value >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+		}
+		counts.set(componentId, count - 1);
+	}
+	return Object.fromEntries(ids.map(id => [id, counts.get(componentById.get(id)!)!]));
 }
 
 export const layerLabels: Record<InfrastructureLayer, string> = { scope: 'Scope', identity: 'Identity', network: 'Networking', security: 'Security', compute: 'Compute', application: 'Application & services', data: 'Data & storage', monitoring: 'Monitoring', unknown: 'Other' };
@@ -448,13 +575,15 @@ export function graphOverlays(snapshot: TechnicalGraphSnapshot, diagnostics: rea
 			: { action: actionRank[change.actionKind] > actionRank[current.action] ? change.actionKind : current.action, instances: current.instances + 1, changed: [...new Set([...current.changed, ...change.changedAttributePaths])], sensitive: current.sensitive || change.hasSensitiveAttributes };
 	}
 	// Configured consumers of a planned replace/destroy may be recreated, lose a reference or fail.
-	const ordering = snapshot.edges.filter(edge => edge.ordering && !edge.membership);
-	for (const [id, overlay] of Object.entries(byNode)) {
-		if (overlay.plan?.action !== 'replace' && overlay.plan?.action !== 'delete') { continue; }
-		for (const downstream of traceNode(ordering, id).downstream) {
-			const target = entry(downstream);
-			if (target.plan?.action === 'replace' || target.plan?.action === 'delete') { continue; }
-			(target.affectedBy ??= []).push(id);
+	const destructivePlans = Object.entries(byNode).filter(([, overlay]) => overlay.plan?.action === 'replace' || overlay.plan?.action === 'delete');
+	if (destructivePlans.length) {
+		const orderingIndex = indexGraphEdges(snapshot.edges.filter(edge => edge.ordering && !edge.membership));
+		for (const [id] of destructivePlans) {
+			for (const downstream of traceNodeFromIndex(orderingIndex, id).downstream) {
+				const target = entry(downstream);
+				if (target.plan?.action === 'replace' || target.plan?.action === 'delete') { continue; }
+				(target.affectedBy ??= []).push(id);
+			}
 		}
 	}
 	return { byNode, unmatchedPlan };

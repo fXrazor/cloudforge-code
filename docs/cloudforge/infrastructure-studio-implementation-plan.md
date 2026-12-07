@@ -1,6 +1,6 @@
 # CloudForge Infrastructure Studio implementation plan
 
-Planning proposal, 17 November 2026. Prepared from the supplied master specification, two reference screenshots, and the user's clarification to think of this part as “n8n for cloud infrastructure.” All phases describe future work. Priority, sequencing, initial provider scope and acceptance targets are recommendations for review.
+Planning proposal, 17 November 2026; updated with a source-based coverage review on 1 December 2026. The original phase descriptions are a delivery map, not a current-status ledger; see “Current provider coverage and open gaps” for the latest evidence. Priority, sequencing and acceptance targets remain proposals unless explicitly approved.
 
 ## Product direction
 
@@ -8,7 +8,7 @@ Infrastructure design has two modes. **Visual Design** retains the original Brai
 
 Build the technical resource editing and execution experience around n8n's canvas-to-node workflow. An engineer opens an architecture, selects a resource, inspects what it depends on, edits supported configuration, validates the proposed change, and follows its results back onto the canvas. Validation, generation, execution and deployment are workflows accessible from the shared architecture. They can open the Runner, timeline or plan review as needed.
 
-The first useful delivery is a navigable architecture canvas with a focused resource workspace. Provider-backed forms, safe editing, generation and deployment then extend that workspace in stages. Begin authoring support with one provider and a small network resource set. Azure networking is the proposed starting point because it matches the examples. Keep the domain interfaces provider-neutral and add resource types according to verified schema coverage.
+The first useful delivery is a navigable architecture canvas with a focused resource workspace. Provider-backed forms, safe editing, generation and deployment then extend that workspace in stages. The original recommendation to begin with Azure networking has been superseded by the current schema-backed resource catalogues for AzureRM, AWS and Google. Keep the domain interfaces provider-neutral, bind forms to verified provider versions, and distinguish catalog presence from tested provider behavior.
 
 The attached master specification supplies requirements to assess and sequence. Its imperative wording describes the desired product, while the user's current instruction requests an implementation plan. The screenshots supply interaction references. The n8n example supports a detailed visual assessment. The small node-editor image shows an overview of a dense graph with a property inspector, with limited legible detail.
 
@@ -28,6 +28,12 @@ Source review used desktop `main` at `70c72e1b523c3948e3f092ec174e09ab4cda2432` 
 | Existing Runner View proposal | Reuse its state, cancellation and progress-batch direction. Align its entry points with the focused resource workspace. |
 
 Source entry points are the [desktop handoff](../../HANDOFF.md), [built-in extension](../../extensions/cloudforge/src/extension.ts), [project controller](../../extensions/cloudforge/src/project/controller.ts), [main-process broker](../../src/vs/code/electron-main/cloudForgeServiceChannel.ts), [Runner proposal](runner-view-design.md), [canonical service protocol](Z:/CloudForge/docs/protocol/cloudforge-service-v1.md), [Rust form schema](Z:/CloudForge/src-tauri/src/catalogue/form.rs), [draft renderer](Z:/CloudForge/src-tauri/src/catalogue/draft.rs), and [Terraform parser](Z:/CloudForge/src-tauri/src/terraform_graph.rs).
+
+### Current provider coverage and open gaps — 1 December 2026
+
+The current Studio source contains generated, schema-backed forms for **4,271 resource types** from captured versions: AzureRM 5.14.0 (1,109), AWS 6.73.0 (1,766), and Google 8.10.0 (1,396). The captures also contain **1,561 data sources** (398/689/474), but data-source schemas are not yet a first-class Studio palette/form flow. The provider resource documentation audit covers 4,078 pages and records 131 documentation types absent from the selected GA captures, 137 aggregate Google IAM pages, and six AWS schema resources with no audited docs entry. These require reconciliation; they are not automatically missing provider implementations.
+
+The detailed inventory, exact provenance, source-level evidence and prioritized documentation-only follow-up are in [Provider form coverage and gap review](../../extensions/cloudforge/studio/research/provider-form-coverage.md). In short: CloudForge does not implement cloud-provider CRUD; Terraform/OpenTofu providers do. The main gaps are first-class data-source authoring, provider-configuration forms (the setting-by-setting docs parity audit is complete, but UI parity is not), full provider-semantic validation, lossless editing of opaque Terraform, and installed AWS/Google validation evidence. Terraform files and Backend dependency tools already handle provider requirements and locks, but the Studio canvas model does not retain those values; its missing-file scaffolder uses broad default constraints whose verification metadata does not match all captured schema releases. The 4,271 resource forms are broad generated form coverage for the pinned snapshots, not proof of complete feature parity or later releases.
 
 ## Lessons from other applications
 
@@ -178,7 +184,7 @@ Each phase is an independently reviewable slice. Effort is relative, with M for 
 - Complete the Terraform detection integration, reconcile duplicate detection helpers and run the installed Stage 2 acceptance journey. Record the exact desktop and Rust revisions that pass.
 - Inventory reusable catalogue/domain logic, provider snapshots, current architecture formats and supported HCL coverage. Verify which modules can be linked into the standalone service without Tauri dependencies.
 - Decide the architecture-document format, imported node identity strategy, metadata storage location and capability negotiation. Keep existing file formats readable and provide explicit unsupported-version errors.
-- Define the representative direct root, multi-repository project, partial graph, nested module, sensitive-field and source-change fixtures. Select the first provider/resource set and name its ownership.
+- Define the representative direct root, multi-repository project, partial graph, nested module, sensitive-field and source-change fixtures. Use the captured AzureRM/AWS/Google versions to choose a cross-provider first-wave test matrix, including resources, data sources and provider configuration, then name its ownership. Include source constraints, lock entries and selected schema versions as distinct evidence, and reconcile the Studio catalogue's `verifiedAgainst` metadata with the captured versions.
 
 **Exit evidence** — One recorded working project/import baseline, an ownership table, approved data-authority decisions, and contract fixtures for Phase 1. Deliver implementation estimates against that baseline.
 
@@ -198,14 +204,18 @@ Each phase is an independently reviewable slice. Effort is relative, with M for 
 
 **Dependencies** — Phase 1 and the catalogue compatibility assessment.
 
+- The low-code authoring work follows the approved [capability map](../../spec/capability-map.md). Its first module, the [typed configuration value model](../../spec/SPEC-typed-value-model.md), has an approved spec and a separate implementation plan in `tasks/plan.md`. Complete and review each dependent module spec before planning or implementing that module.
+- The approved [editable configuration snippet library design](../../spec/DESIGN-editable-configuration-snippets.md) extends `expression-recipes`: a searchable offline catalog applies typed recipes to supported fields/blocks and advanced HCL to the selected resource's revision-checked editor draft. It previews changes, requires explicit handling for collisions, and keeps inserted content editable in the existing form or editor. There is no online catalog or personal snippet saving in V1.
+- Keep the first low-code release focused on resource values, nested blocks and expressions. First-class data-source and provider-settings forms are deferred to `schema-input-expansion`; provider-version/lock alignment remains a separate follow-up, not part of the typed-value-model module.
 - Rust owner adapts provider snapshot lookup, coverage classification, form schema and draft rendering into scoped service capabilities. Review diagnostics and output fields for the desktop trust boundary.
 - Desktop owner builds Parameters forms from the returned schema, with required fields, nested blocks, field-level help, reference chips, type checks and expression-aware read-only fallbacks.
 - Define explicit draft identity and base revision. Render draft HCL in the Preview tab and provide a native HCL editor route for advanced work. Keep draft previews labelled until saved.
-- Handle schema absent, provider release mismatch, unavailable option lists, sensitive values and stale previews. Select a small supported resource set and document unsupported cases.
+- Handle schema absent, provider release mismatch, unavailable option lists, sensitive values and stale previews. Keep the generated resource catalogue version-bound; do not narrow it to the original Azure-only starter recommendation or treat form availability as provider validation.
+- Keep a per-provider coverage ledger for documentation/schema mismatches, unsupported field semantics, exact locks and validation evidence. Do not synthesize resources from docs-only or beta names absent from the pinned provider schema.
 - Bundle a small, versioned set of resource help and examples for offline use. Link to official provider documentation for deeper reference and show when local guidance or schema information is out of date.
-- Add a typed reference picker. Resolve references where safe and represent unknown apply-time values without inventing output data.
+- Represent variable and resource references in the typed model; deliver their guided picker and unknown-value explanations through the separately specified expression/configuration-view modules. Resolve references only where safe and never invent apply-time values.
 
-**Exit evidence** — Covered resources produce the expected HCL and diagnostics from the existing renderer. Unsupported content survives inspection and mode changes. Draft editing leaves project source unchanged until the guarded save capability in Phase 4 is used.
+**Exit evidence** — Covered resource forms produce expected HCL and diagnostics. Resource values and nested blocks survive edit, preview, source reconciliation and bundle import/export without losing unsupported HCL or identity. Source revisions and draft previews are explicit, and project source remains unchanged until the guarded save capability in Phase 4 is used. Data-source/provider-settings forms and provider-version/lock alignment have their own acceptance evidence and do not gate this first low-code module.
 
 ### Phase 3 — Resource and architecture validation Runner · L
 
@@ -275,7 +285,7 @@ Each phase is an independently reviewable slice. Effort is relative, with M for 
 
 #### Approved app-scoped deployment slice
 
-The approved V1 deployment slice is tracked with the Backend design and task plan in `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service`. It addresses long-running deployments across multiple open windows without adding a machine service or requiring user-managed infrastructure.
+The approved V1 deployment slice is tracked with the Backend design and task plan in `Z:\CloudForge-Backend\tasks\plan.md`. The implementation worktrees were removed after their documentation commits reached `main`; create fresh isolated worktrees from the current repository revisions when implementation resumes. The design addresses long-running deployments across multiple open windows without adding a machine service or requiring user-managed infrastructure.
 
 - Electron main owns one app-scoped Rust coordinator; existing workspace sidecars remain per-window. Supervised Terraform/OpenTofu workers exist only while work is active.
 - The Stage 13 protocol and fixtures are reviewed and locked. Runs are shared across windows; duplicate active runs for the same architecture/target are prevented. Batches use explicit dependencies, and each eligible child gets its own plan and approval only after its prerequisites complete.
@@ -283,7 +293,22 @@ The approved V1 deployment slice is tracked with the Backend design and task pla
 - Keep Plan review and Deployment as separate views. Plan review uses a compact action summary, complete paginated operation list, filters and safe details; do not draw a second resource topology. Deployment uses stage status, resource operations and activity; do not duplicate the full architecture canvas or invent progress/ETA.
 - Preserve exact-plan approval, backend locking, local-state identity checks, supervised cancellation and interrupted-run recovery. Never automatically retry apply or imply rollback.
 
-The Backend plan is split into 13 bounded tasks. The canonical contract/fixture gate has passed. A read-only review found that the current broker creates and stops one sidecar per window, resolves requests from the caller's window scope, and serializes service calls; the extension's existing validation lifecycle is also per-window. Code integration must add a separate broker-owned app-scoped coordinator route and shared deployment client, while keeping existing workspace operations and validation behavior intact. No implementation or tests were done during the documentation-only review; runtime work resumes only on a new user request. The task plan and handoffs record exact worktrees, revisions, checks and next actions.
+The Backend plan is split into 13 bounded tasks. The canonical contract/fixture gate has passed. A read-only review found that the current broker creates and stops one sidecar per window, resolves requests from the caller's window scope, and serializes service calls; the extension's existing validation lifecycle is also per-window. Code integration must add a separate broker-owned app-scoped coordinator route and shared deployment client, while keeping existing workspace operations and validation behavior intact. Baseline tests and typechecks are recorded in the handoffs; no Stage 13 runtime implementation, package build, installed-app smoke, or live deployment has been verified.
+
+#### Current feature boundary and review additions
+
+The product already has an offline draft plan, an imported `terraform show -json` preview, offline policy checks, a small static Azure cost reference table, and the Stage 9B service preview. Stage 9B uses `-lock=false -refresh=false`, discards its temporary plan file, and is not an apply path. The current UI `PlanApprovalRecord` is client-side preview state built from a non-cryptographic fingerprint, not coordinator approval.
+
+`parseEnginePlanReport` carries the Stage 9B `truncated` flag into the Plan output. In contrast, `parseTerraformPlanJson` in `extensions/cloudforge/src/canvas/planReview.ts` reads only the first 1,000 resource changes and does not mark the result incomplete. Before that importer is used for deployment review, expose truncation/unsupported coverage and prevent approval of an incomplete operation list. The Stage 13 Deployment Center must use the service's cursor-paged operations and service-issued plan digest.
+
+The Code review also identified plan details to complete in the Backend task plan before implementation:
+
+- Detect and serialize same-state operations across different architecture IDs inside one app; Terraform backend locking remains authoritative across processes and external tools.
+- Set total run-history and private-artifact retention limits, define safe behavior under disk pressure, and preserve active or unreconciled runs.
+- Define the freshness window and pre-apply state revalidation for a retained plan, then expose post-run observed-state/reconciliation evidence without equating a successful process exit with verified infrastructure.
+- Keep current offline policy/cost output labelled as estimates with coverage and provenance. Do not use the static rules or rates as an authoritative apply gate. Provider-backed policy/cost work is a later Phase 8 slice, not part of the approved Stage 13 V1 deployment scope.
+
+Destroy is outside the approved V1 deployment scope. These review additions refine the plans only; they do not authorize deployment implementation or live cloud operations.
 
 - Rust owner manages supported engine/provider identities, backend/workspace context, credential references, process lifecycle and redacted structured events. Distinguish local static validation, tool validation, planning and apply.
 - Deliver full-root Plan first. The selected-resource view filters its results and shows related changes, replacements, deletions and unknown values.
@@ -297,6 +322,12 @@ The Backend plan is split into 13 bounded tasks. The canonical contract/fixture 
 ### Phase 9 — Advisors, reusable workflows and additional generators · XL, split into independent slices
 
 **Dependencies** — The relevant configuration, run, history and managed-execution capabilities.
+
+#### Deferred follow-on: visual CI/CD workflows
+
+Brainboard-related workflow composition, execution, plugin, history, and self-hosted-runner notes are documented in the supplied `Z:\CLOUDLAB FORGE 3.0\docs`. Their currentness and behavior have not been independently verified. The [visual CI/CD workflow research brief](ci-cd-workflow-research-plan.md) records those observations, the provisional capability map, the unresolved questions, and the research/spec approval gates.
+
+Treat visual pipeline orchestration as a separate later initiative, not an expansion of the approved Stage 13 V1. Preserve the current split between validation and deployment runners, compose only through approved service capabilities, and keep the visual workflow scoped to stages/tasks while the architecture canvas remains the resource topology. Do not add a persistent runner service, external trigger, generic plugin system, or user-managed infrastructure without a separately approved specification.
 
 - Add contextual Explain Resource and recommendation actions with data-scope disclosure, evidence links and provider/schema provenance. Display proposed changes as drafts. User acceptance enters the existing validation and guarded-write flow.
 - Add named Architecture, Security, Cost and Compliance agent runs only when their tasks and outputs can be tracked. Expose measurable progress and record unavailable ETA explicitly.

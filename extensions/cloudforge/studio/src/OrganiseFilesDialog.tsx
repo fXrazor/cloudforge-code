@@ -15,6 +15,8 @@ export interface OrganiseFilesDialogProps {
 	readonly initialFile?: string;
 	/** Unsaved canvas edits: the files must match the canvas before blocks move. */
 	readonly dirty: boolean;
+	/** A save check is in flight. An empty result clears `dirty` when the files already match. */
+	readonly checking?: boolean;
 	readonly busy: boolean;
 	readonly preview: HostSaveAllPreview | null;
 	readonly error: HostDraftSaveError | null;
@@ -31,7 +33,7 @@ const order = ['network', 'compute', 'data', 'application', 'security', 'identit
  * blocks. Rust moves each block's own text (comments included); addresses do not change, so
  * Terraform state is unaffected.
  */
-export function OrganiseFilesDialog({ open, blocks, initialFile, dirty, busy, preview, error, onPreview, onDiscardPreview, onApply, onClose }: OrganiseFilesDialogProps) {
+export function OrganiseFilesDialog({ open, blocks, initialFile, dirty, checking = false, busy, preview, error, onPreview, onDiscardPreview, onApply, onClose }: OrganiseFilesDialogProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const files = useMemo(() => {
 		const counts = new Map<string, number>();
@@ -89,7 +91,7 @@ export function OrganiseFilesDialog({ open, blocks, initialFile, dirty, busy, pr
 				{dirty && (
 					<div className="draft-save-alert" role="status">
 						<TriangleAlert size={15} />
-						<div><strong>Save first</strong><span>The canvas has unsaved changes. Save or undo them so the files match the canvas, then organise.</span></div>
+						<div><strong>{checking ? 'Checking the files' : 'Save first'}</strong><span>{checking ? 'CloudForge is checking whether these files already match the canvas.' : 'The canvas has unsaved changes. Save or undo them so the files match the canvas, then organise.'}</span></div>
 					</div>
 				)}
 				{error && (

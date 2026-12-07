@@ -389,6 +389,27 @@ suite('CloudForgeServiceChannel', () => {
 		await broker.stop();
 	});
 
+	test('forwards catalogue calls and gives refresh and one download a longer limit', async () => {
+		const { broker, call, callsByWindow } = createBroker([contosoWindow]);
+		const coordinate = { templateId: 'example.team.net', version: '1.0.0' };
+		const refreshed = await call(1, 'refreshTemplateCatalogue', {});
+		const listed = await call(1, 'listOnlineTemplatePackages', { limit: 200 });
+		const downloaded = await call(1, 'downloadOnlineTemplatePackage', coordinate);
+		const removed = await call(1, 'removeOnlineTemplatePackage', coordinate);
+		const rejected = await call(1, 'downloadOnlineTemplatePackage', { ...coordinate, url: 'https://evil' });
+		assert.deepStrictEqual([refreshed, listed, downloaded, removed].map(result => result.ok), [true, true, true, true]);
+		assert.deepStrictEqual(rejected.ok ? 'ok' : rejected.error.code, 'INVALID_PARAMS');
+		assert.deepStrictEqual(callsByWindow(), {
+			1: [
+				{ method: 'refreshTemplateCatalogue', params: {}, timeoutMs: 15 * 60 * 1000 },
+				{ method: 'listOnlineTemplatePackages', params: { limit: 200 } },
+				{ method: 'downloadOnlineTemplatePackage', params: coordinate, timeoutMs: 90 * 1000 },
+				{ method: 'removeOnlineTemplatePackage', params: coordinate },
+			]
+		});
+		await broker.stop();
+	});
+
 	test('keeps the deployment confirmation token in Electron main and asks natively before deploying', async () => {
 		const architectureId = `${workspaceId}-architecture-1`;
 		const deploymentId = 'a'.repeat(32);
@@ -857,6 +878,21 @@ suite('CloudForgeServiceChannel', () => {
 
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listTemplateSources', {}), {});
 		assert.strictEqual(validateCloudForgeServiceParams('listTemplateSources', { url: 'https://evil' }), undefined);
+
+		assert.deepStrictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', { url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', {}), {});
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { offset: 0, limit: 200 }), { offset: 0, limit: 200 });
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { limit: 0 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { limit: 201 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { query: 'hub' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0' }), { templateId: 'example.team.net', version: '1.0.0' });
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: '..', version: '1.0.0' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0', url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('removeOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0' }), { templateId: 'example.team.net', version: '1.0.0' });
+		assert.strictEqual(validateCloudForgeServiceParams('removeOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0', path: 'C:/x' }), undefined);
 
 		assert.deepStrictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', {}), {});
 		assert.deepStrictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', { replace: true, acceptHighRisk: false }), { replace: true, acceptHighRisk: false });

@@ -1,5 +1,6 @@
 import type { Architecture, CatalogueEntry, Provider } from './model.ts';
 import { coreIcon, registerCatalogueIcons } from './coreIcons.ts';
+import { catalogueIconSeed } from './catalogueIconSeed.ts';
 
 export interface CatalogueSnapshot { provider: Provider; version: string; source: string; entries: CatalogueEntry[]; }
 const snapshots = new Map<Provider, Promise<CatalogueSnapshot>>();
@@ -21,6 +22,11 @@ export function recordCatalogueIcons(entries: readonly Pick<CatalogueEntry, 'typ
 export function catalogueIconFor(type: string): string | undefined { return iconByType.get(type); }
 export function subscribeCatalogueIcons(listener: () => void) { iconListeners.add(listener); return () => { iconListeners.delete(listener); }; }
 export function catalogueIconsVersion() { return iconVersion; }
+
+// Every node knows its catalogue icon on the first paint. The full catalogues load only for the palette.
+const seededIcons = Object.entries(catalogueIconSeed).flatMap(([icon, types]) => types.split(' ').map(type => ({ type, icon })));
+registerCatalogueIcons(seededIcons);
+recordCatalogueIcons(seededIcons.map(entry => ({ type: entry.type, icon: coreIcon(entry.type, entry.icon) })));
 
 /** Provider snapshots load independently, without bundling thousands of definitions into startup JS. */
 export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {

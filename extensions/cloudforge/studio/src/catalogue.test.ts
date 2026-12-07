@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { groupServices, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
+import { catalogueIconFor, groupServices, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
+import { catalogueIconSeedSource } from '../scripts/build-catalogue-icon-seed.ts';
 import type { CatalogueEntry } from './model.ts';
 import type { Provider, Resource } from './model.ts';
 import { editableFields, additionalBlocks } from './formDefinition.ts';
@@ -64,4 +65,9 @@ test('imported schema types the bundled catalogue lacks join the palette with a 
 	const extra = serviceOnlyEntries('azure', bundled);
 	assert.deepEqual(extra.map(entry => [entry.type, entry.label, entry.service]), [['azurerm_new_thing', 'New Thing', 'Imported schema 5.15.0']]);
 	assert.equal(extra[0].iconMatch, 'generic');
+});
+
+test('the icon seed matches the catalogues, so every node has its icon before any catalogue loads', () => {
+	assert.equal(readFileSync(new URL('./catalogueIconSeed.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n'), catalogueIconSeedSource(), 'Run node scripts/build-catalogue-icon-seed.ts');
+	assert.deepEqual([catalogueIconFor('azurerm_key_vault'), catalogueIconFor('aws_vpc')], ['catalog-icons/azure/azure-key-vaults.svg', 'catalog-icons/aws/aws-virtual-private-cloud.svg']);
 });

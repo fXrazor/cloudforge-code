@@ -137,6 +137,31 @@ export function availableOnlinePackages(page: OnlineTemplatePackagePage | undefi
 	return { packages: pending.slice(0, ONLINE_SHELF_LIMIT), total: pending.length };
 }
 
+/** A catalogue refresh wrote packages, so the not-downloaded index must be read again. */
+export function catalogueIndexNeedsReload(report: CatalogueRefreshReport | undefined): boolean {
+	return !!report && (report.state === 'updated' || report.downloaded > 0);
+}
+
+/**
+ * One in-flight promise per key. Callers that arrive while it is running share that promise.
+ * A call that starts after it settles, including after a failure, runs again.
+ */
+export function shareInFlight<T>(flights: Map<string, Promise<T>>, key: string, start: () => Promise<T>): Promise<T> {
+	const current = flights.get(key);
+	if (current) {
+		return current;
+	}
+	const run = start();
+	flights.set(key, run);
+	// The cleanup chain must not surface the caller's failure a second time.
+	void run.finally(() => {
+		if (flights.get(key) === run) {
+			flights.delete(key);
+		}
+	}).catch(() => undefined);
+	return run;
+}
+
 /** `downloadOnlineTemplatePackage`: a single-package network download outcome. */
 export type OnlineTemplateDownloadResult =
 	| { readonly downloaded: true; readonly outcome: 'downloaded' | 'unchanged'; readonly templateId: string; readonly version: string }
