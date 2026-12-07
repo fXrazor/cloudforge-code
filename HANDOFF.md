@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Templates sidebar can download a catalogue package (7 December 2026)
+
+The library page lists packages that are not on this PC. The Templates view did not. It now has an **Available to download** section, filled from the same verified index, capped at 48 rows. Choosing a row, or the inline Download action, calls `downloadOnlineTemplatePackage`. After that the package moves to Downloaded. Refresh reloads the index. Not clicked through in the installed app.
+
+Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0.
+
 ## Template Library lists packages that are not downloaded yet (7 December 2026)
 
 The service could already list the verified online catalogue (`listOnlineTemplatePackages`) and download one package (`downloadOnlineTemplatePackage`). The Template Library never called either of them, so Available packages had no shelf and no Download button. Refresh still only refreshed the whole catalogue. The library now reads that index when it opens and after Refresh, shows up to 48 not-downloaded packages, and downloads the one the user chooses. A package already on this PC stays in Downloaded. A missing catalogue does not blank the library. Search matches the shelf by name. Provider and level chips do not, because the index has no provider. Not clicked through in the installed app.

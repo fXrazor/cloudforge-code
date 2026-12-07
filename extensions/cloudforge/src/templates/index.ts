@@ -59,6 +59,10 @@ function templateArgs(first: unknown, second: unknown): { templateId: string; ve
 		const template = (first as Extract<TemplatesNode, { kind: 'template' }>).template;
 		return { templateId: template.id, version: template.version };
 	}
+	if (typeof first === 'object' && first !== null && (first as TemplatesNode).kind === 'available') {
+		const pack = (first as Extract<TemplatesNode, { kind: 'available' }>).pack;
+		return { templateId: pack.templateId, version: pack.version };
+	}
 	if (isTemplateId(first)) {
 		return { templateId: first, ...(isTemplateVersion(second) ? { version: second } : {}) };
 	}
@@ -184,6 +188,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		commands.registerCommand('cloudforge.templates.refresh', async () => {
 			await store.load(true);
 			reportRefresh(await store.refreshOnline(true), autoRefresh());
+			await store.loadOnline(true);
 		}),
 		commands.registerCommand('cloudforge.templates.importFile', () => importTemplate(client, store, panel)),
 		commands.registerCommand('cloudforge.templates.openTemplate', (first: unknown, second: unknown) => {
@@ -227,6 +232,23 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 			if (template) {
 				await downloadTemplatePackage(myLibrary, template);
 			}
+		}),
+		commands.registerCommand('cloudforge.templates.fetchOnline', async (first: unknown, second: unknown) => {
+			const args = templateArgs(first, second);
+			if (!args?.version) {
+				return;
+			}
+			const result = await store.downloadOnline(args.templateId, args.version);
+			if (!result.ok) {
+				void window.showErrorMessage(result.message);
+				return;
+			}
+			if (!result.value.downloaded) {
+				void window.showWarningMessage(result.value.message);
+				return;
+			}
+			const name = store.find(args.templateId, args.version)?.name ?? args.templateId;
+			void window.showInformationMessage(l10n.t('Downloaded {0}. It is in Downloaded.', name));
 		}),
 		commands.registerCommand('cloudforge.templates.remove', async (first: unknown, second: unknown) => {
 			const args = templateArgs(first, second);
