@@ -26,6 +26,7 @@ interface EditorInstance extends Disposable {
   getModel: () => (Disposable & { findMatches: (text: string, editable: boolean, regex: boolean, matchCase: boolean, separators: string | null, captures: boolean, limit?: number) => { range: EditorRange }[]; getLineCount: () => number; getLineMaxColumn: (lineNumber: number) => number }) | null
   setSelection: (range: EditorRange) => void
   revealRangeInCenter: (range: EditorRange) => void
+  setScrollLeft?: (left: number) => void
   focus: () => void
   addAction: (action: { id: string; label: string; keybindings: number[]; precondition: string; run: () => void }) => Disposable
   getAction: (id: string) => { run: () => Promise<void> } | null
@@ -123,7 +124,8 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     editor?.focus()
     const matches = reveal.query ? editor?.getModel()?.findMatches(reveal.query, false, false, true, null, false, 2) : undefined
     const match = matches?.length === 1 ? matches[0] : undefined
-    if (match) { editor?.setSelection(match.range); editor?.revealRangeInCenter(match.range) }
+    // Lines wrap in the side panel, so keep the start of each line in view after revealing a value.
+    if (match) { editor?.setSelection(match.range); editor?.revealRangeInCenter(match.range); editor?.setScrollLeft?.(0) }
   }, [reveal?.id, state, generation])
 
   useEffect(() => {
@@ -142,7 +144,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
         new Promise((resolve) => setTimeout(resolve, 1500)),
       ])
       if (cancelled || !element.current) return
-      editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
+      editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, wordWrap: "on", wrappingIndent: "indent", lineNumbersMinChars: 3, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
       instance.current = editor
       subscription = editor.onDidChangeModelContent(() => { if (!syncing.current) latest.current.onChange(editor!.getValue()) })
       const remeasure = () => { if (!cancelled) { monaco.editor.remeasureFonts?.(); editor?.layout() } }

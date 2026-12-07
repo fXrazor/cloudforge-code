@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { listedRegion } from './regionMatch.ts';
 import { Code2, Trash2 } from 'lucide-react';
 import { useState, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
@@ -300,7 +301,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				return <details className="form-section" open>
 					<summary>Essential Parameters</summary>
 					<div className="form-section-body">
-						{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
+						{regionAttribute(resource)&&<SchemaField name="Region" value={listedRegion(resource.region, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
 						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
 						{pool.length > 0 && <details className="nested-block" open>
@@ -700,12 +701,14 @@ function TerraformIdentifierField({ resource, architecture, dispatch, sourceBack
 	const issue = draft === undefined || draft === current ? undefined
 		: !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(draft) ? 'Start with a letter or underscore; use letters, numbers, _ and - only.'
 		: architecture?.resources.some(item => item.id !== resource.id && resourceDefinition(item).type === type && terraformIdentifier(item) === draft) ? 'Another ' + type + ' already uses this identifier.' : undefined;
-	const commit = () => { if (draft !== undefined && draft !== current && !issue) { dispatch({ type: 'update', id: resource.id, patch: { terraformName: draft } }); } setDraft(undefined); };
+	const commit = () => { if (!sourceBacked && draft !== undefined && draft !== current && !issue) { dispatch({ type: 'update', id: resource.id, patch: { terraformName: draft } }); } setDraft(undefined); };
+	// Renaming a saved block needs a moved block to keep the deployed resource. Until that is a full,
+	// reviewed feature the canvas does not write one: the identifier of a saved resource is fixed here.
 	const help = sourceBacked
-		? 'Terraform\'s key for this block: resource "' + type + '" "' + current + '". Renaming it here also writes a moved block when you save, so Terraform keeps the existing resource instead of deleting and recreating it.'
+		? 'Terraform\'s key for this block: resource "' + type + '" "' + current + '". It is fixed once the resource is saved, so other resources and deployed state keep pointing at it. Changing the Name above does not change it.'
 		: 'The name in resource "' + type + '" "' + current + '". Other resources reference it as ' + type + '.' + current + '. It follows the Name until the resource is saved, unless you set it here.';
 	return <div className="terraform-identifier-field">
-		<label>Terraform identifier<input aria-describedby={resource.id + '-tfid-help'} aria-invalid={!!issue} value={value} spellCheck={false}
+		<label>Terraform identifier<input aria-describedby={resource.id + '-tfid-help'} aria-invalid={!!issue} value={value} spellCheck={false} readOnly={sourceBacked}
 			onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { commit(); } if (event.key === 'Escape') { setDraft(undefined); } }} /></label>
 		<p id={resource.id + '-tfid-help'} className={issue ? 'schema-field-error' : 'field-help'}>{issue ?? help}{sourceBacked && onOpenSource && !issue && <> <button type="button" className="quiet-button" onClick={onOpenSource}>Open code</button></>}</p>
 	</div>;

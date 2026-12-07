@@ -59,7 +59,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -352,7 +352,7 @@ export function Studio() {
 					setLiveSchemas({});
 					setSchemaPreviews({});
 					requestedSchemasRef.current.clear();
-					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId;
+					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId || continuesArchitecture(hostGraphRef.current, incoming.graph);
 					hostArchitectureIdRef.current = incoming.graph.architectureId;
 					// Project from what the files said last time, not from the canvas: unsaved canvas edits
 					// are then rebased onto the refresh instead of being folded into the new baseline.
@@ -1287,6 +1287,12 @@ export function Studio() {
 			return;
 		}
 		if (autoCodeSaveRef.current.phase !== 'idle') { setMessage('Wait for the automatic code save to finish.'); return; }
+		if (!hostSnapshot) {
+			// Nothing is open yet: the host creates an architecture from this canvas and opens it.
+			if (!architecture.resources.length) { setMessage('Add a resource before saving.'); return; }
+			hostBridge.post({ type: 'saveAsNewArchitecture', files: newArchitectureFiles(architecture), layout: buildTemplateLayout(architecture) });
+			return;
+		}
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
 		if (payloads.length > 1 || projectFileAdditions.length) {
 			setSaveAllOpen(true);
@@ -1298,7 +1304,7 @@ export function Studio() {
 
 	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
 	keyboardSaveRef.current = () => {
-		if (!changedFilePayloads(architecture, hostSnapshot, hostBaseline).length && !projectFileAdditions.length) {
+		if (hostSnapshot && !changedFilePayloads(architecture, hostSnapshot, hostBaseline).length && !projectFileAdditions.length) {
 			setMessage('Nothing to save: the Terraform files already match the canvas.');
 			return;
 		}

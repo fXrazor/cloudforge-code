@@ -2119,6 +2119,16 @@ export function activate(context: ExtensionContext): void {
 		async onSaveSelectionAsTemplate(addresses) {
 			await commands.executeCommand('cloudforge.templates.saveSelection', [...addresses]);
 		},
+		async onSaveAsNewArchitecture(files, layout) {
+			const created = await projectControllerRef.current?.createArchitectureFromCanvas(
+				files.map(file => ({ fileName: file.fileName, contents: file.contents })),
+				{ templateName: l10n.t('Canvas'), layout, remaps: {}, placement: 'asIs' },
+			);
+			if (created) {
+				// The drawing now lives in its own architecture tab; the start canvas goes back to blank.
+				canvas.refreshStartScreen();
+			}
+		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
 		onCanvasReady(readyGraph) {
@@ -2133,11 +2143,23 @@ export function activate(context: ExtensionContext): void {
 			const graph = provider.getGraph();
 			return graph?.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId;
 		},
-		activate: scope => {
+		activate: async graph => {
 			const controller = projectControllerRef.current;
-			return controller?.current?.workspaceId === scope.workspaceId
-				? controller.openArchitecture(scope.architectureId, false)
-				: Promise.resolve(false);
+			const project = controller?.current;
+			if (!controller || !project) {
+				return false;
+			}
+			if (project.workspaceId === graph.workspaceId) {
+				return controller.openArchitecture(graph.architectureId, false);
+			}
+			// The project reconnected and its architectures have new ids: follow this tab's
+			// architecture by name instead of asking the user to reopen it from the project.
+			const matches = project.architectures.filter(item => item.displayName === graph.architectureName);
+			if (matches.length !== 1) {
+				return false;
+			}
+			canvasRef.current?.rebind(graph, { workspaceId: project.workspaceId, architectureId: matches[0].architectureId });
+			return controller.openArchitecture(matches[0].architectureId, false);
 		},
 	});
 	canvasRef.current = canvas;
@@ -4251,7 +4273,8 @@ export function activate(context: ExtensionContext): void {
 		if (refreshed) {
 			updateStatusBar(refreshed);
 			syncProblems(refreshed);
-			canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			// Take the user to the architecture the template went into, opening its tab if needed.
+			canvas.show(toCanvasSnapshot(refreshed, currentArchitectureName), false);
 		}
 		return { ok: true as const };
 	};

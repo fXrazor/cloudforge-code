@@ -1,5 +1,49 @@
 # CloudForge Code OSS handoff
 
+## Smoother project start, template redirect, one dev-update script (7 December 2026)
+
+Dale's report: in a new project, Save on a drawn canvas failed ("Guarded draft save is not available") and sent him to the Projects view; adding a template to an architecture left him on the library; updating the installed app for a test needed the installer.
+
+- Save with no architecture open now creates one from the canvas: Studio sends `saveAsNewArchitecture` (every file from `newArchitectureFiles` plus `buildTemplateLayout`), the host asks for a name (default: the project's), creates `architectures/<name>/` through the service with those files, seeds the layout as-is, opens its tab and puts the start canvas back to blank. With no project open it offers New Project / Open Project (in a new window, so the drawing stays). `controller.ts` `createArchitectureFromCanvas`, `promptArchitectureName` (shared with Create Architecture), `protocol.ts`, `canvasPanel.ts`, `extension.ts`, `App.tsx` `openSave` and Ctrl+S.
+- A canvas tab left on old ids after a reconnect no longer says "Open this architecture from the current project to reconnect its tab": when it becomes active it finds its architecture in the reconnected project by name, rebinds to the new ids and opens it (`activate` in extension.ts; `ensureActiveScope` re-checks the rebound graph).
+- Opening an architecture from the Projects view after a reconnect reuses its open tab instead of opening a second copy with a re-arranged layout: `CloudForgeCanvasTabs.entryFor` matches a tab on old ids by architecture name and rebinds it (used by `show` and `updateIfOpen`).
+- Adding a template to the open architecture now brings that architecture's canvas tab forward (`canvas.show` instead of `updateIfOpen` in `applyNewArchitectureFiles`).
+- `build/cloudforge/dev-update.ps1` replaces `sync-extension.ps1` and `sync-service.ps1`. It finds the install from its uninstall entry, builds the extension and Studio into a staging folder and swaps it in by renames, so a failed build or a file in use changes nothing. It keeps the installer's copy as `cloudforge.installer` (`-Restore` puts it back), stamps `dev-update.json` (`-Status`), and with `-Service` builds and stages the backend using the protocol version the installed app already has. It refuses the service update while CloudForge runs. Desktop core (`src/vs`) or protocol changes still need the installer.
+
+Tests: Studio tsc clean, `npm test` 457 pass; host extension `tsc -p extensions/cloudforge --noEmit` clean. `dev-update.ps1` parses, `-Status` works against the installed app, and the folder swap was checked in a temp folder (normal, repeated, and with a file in use). I did not run a real build-and-swap into the installed app.
+
+## Template layout kept after save (6 December 2026, late)
+
+Dale's report: after importing the Azure zone-redundant web app template, saving moved resources out of their boxes on the canvas.
+
+Cause: creating an architecture from a template writes its marker file, the project watcher reconnects, and the service mints a new workspace id on every `openProject`, so every architecture id changes. The save recovers the tab (`recoverWritableTarget` → `canvas.rebind`), but the refreshed graph then reaches Studio under a new id. Studio treated it as a different architecture and auto-arranged it, and the host found no saved layout under the new id.
+
+Fix (desktop only, no service change):
+- `canvasPanel.ts`: the canvas view state is also stored under `name:<architecture name>` and read from there when the id is new. The cap is raised to 64 entries because each architecture now uses two.
+- `serviceAdapter.ts` `continuesArchitecture` and `App.tsx`: a graph with a new workspace id and the same architecture name is treated as the same canvas (layout, edits and baseline kept).
+- Test: "a reconnect that gives the same architecture new ids keeps the canvas" in serviceAdapter.test.ts.
+
+Tests: Studio `npx tsc --noEmit -p .` clean; `npm test` 456 pass, 0 fail. The host change (canvasPanel.ts) was not type-checked here. Run `pnpm run gulp compile-extensions` before the next installer.
+
+Open: the cleaner fix is in the service, which could reuse the workspace id when it reopens the same folder. No installer was built for this.
+
+## Non-subnet fixes on main (Dale's go, 6 December 2026, evening)
+
+Built on main 8c5db0e6 (PR #48). Dale asked for the non-subnet parts of PR 42 only; the address planner and Azure reserved-subnet checks stay out because main already has them (networkAddressing.ts, providerFormRules.ts, diagnostics.ts).
+
+Merged in this branch:
+- Region matching: a stored region code (`uksouth`, `francecentral`) maps onto the listed label (`UK South`, `France Central`). Fixes the false "Choose a listed value" on a valid region. `src/regionMatch.ts` (+ test), used in diagnostics.ts, ResourceFields.tsx and resourceValues.ts.
+- Saved resources keep their Terraform identifier: the identifier is read-only once saved and the canvas writes no `moved` blocks. Renaming a label in the code view still produces one; that needs a backend change.
+- Subnets stay in their VNet after reopen: `appearance()` in serviceAdapter.ts saves the effective visual parent (`visualParentId ?? parentId`). Test: "a subnet nested by its Terraform parent stays in its VNet after reopen".
+- Responsive code view: header wraps and stacks below 420px (`container: inspector`), Monaco wraps lines and resets horizontal scroll after reveal, `.inspector` overflow-wrap is break-word.
+
+Not merged (in PR 42's history, dropped on purpose): addressPlanner.ts + its component, reservedSubnets.ts + its test, and the planner CSS. Use main's planner and reserved-subnet code.
+
+Tests: `npx tsc --noEmit -p .` clean; `npm test` 453 pass, 0 fail (in the cloud container).
+
+Open:
+- Windows check and a new installer build (needs Dale's go).
+- Dale's region error on his installed build should be gone with this; confirm on the new build.
 ## CF-SDK-001 V1.3: Azure Live Managed Disk SKUs & Popular VM Images (`listAzureDiskSkus` & `listAzureVmImages`) — 6 December 2026
 
 - **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-3-azure-disks-images` (based on `origin/main` `509964b2d30`), paired with `CloudForge-Backend` PR #27 merged on `origin/main` at `f98ff55117150cc9a5e5af76624b6d0ef706473f` (protocol v1 additive `listAzureDiskSkus` & `listAzureVmImages`, zero new Cargo dependencies).
@@ -173,6 +217,15 @@ Spec [SPEC-project-board-delete.md](spec/SPEC-project-board-delete.md) (approved
   - `git diff --check`: clean.
 - **Not run:** Live Windows Code OSS Workbench click-through.
 - **Next:** Merge PR into `main`; remaining Network Addressing slices in `NETWORK-ADDRESSING-PLAN.md` are Slice 1 (visual address-planner bar on the network form), Slice 5 remainder (secondary ranges / per-AZ layout), Slice 6 (convert inline subnets), Slice 7 (delegations/service endpoints), and Slice 8 (IPv6).
+
+## 2026-12-06 afternoon (Claude, thread 3g35jq): reopen nesting and side-panel layout
+
+- Subnets fell out of their VNet after reopening when the box came from the Terraform parent (parentId) and not a visual override: the view state only saved visualParentId. `appearance()` in serviceAdapter.ts now saves the effective parent. Test: "a subnet nested by its Terraform parent stays in its VNet after reopen without reference edges".
+- Code view header (CodePanel.tsx + cloudlab-layout.css) wraps instead of squashing; the caption is one line with an ellipsis and a title. The inspector is a size container (`container: inspector`) and stacks the header under 420px.
+- Monaco (CodeEditor.tsx) wraps lines (`wordWrap: on`) and resets horizontal scroll after revealing a value, so the start of each line is never cut off.
+- `.inspector` overflow-wrap is now break-word, not anywhere (anywhere let flex text shrink to one letter per line).
+- Dale (6 Dec 15:20): no moved blocks from the canvas until rename is a full feature. The Terraform identifier of a saved resource is now read-only under Advanced (ResourceFields.tsx); the Name field never changed it. A label edited by hand in the code view still goes through the service's rename path.
+- Open: the resource group "choose region" error Dale saw is not reproduced; need the Issues text.
 
 ## 2026-12-06 later (Claude, thread 3g35jq): forms fixed against the provider check
 

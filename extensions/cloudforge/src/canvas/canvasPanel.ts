@@ -48,7 +48,7 @@ import type { ValidationRun } from './validationRunner';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 
 const VIEW_STATE_KEY = 'cloudforge.canvasViewStates';
-const MAX_STORED_ARCHITECTURES = 32;
+const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and its name
 
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
@@ -166,6 +166,8 @@ export interface CanvasPanelHost {
 	onRunHostAction?(action: CanvasHostAction): Promise<void>;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
+	/** Creates an architecture from a canvas drawn before any architecture was open. */
+	onSaveAsNewArchitecture?(files: readonly SaveAllFile[], layout: Record<string, unknown>): Promise<void>;
 	/** Renames the open architecture in its project; resolves with an error message on failure. */
 	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	onToggleFocusMode?(active?: boolean): Promise<boolean>;
@@ -178,7 +180,7 @@ type ArchitectureScope = Pick<CanvasGraphSnapshot, 'workspaceId' | 'architecture
 
 interface CanvasTabLifecycle {
 	isCurrent(scope: ArchitectureScope): boolean;
-	activate(scope: ArchitectureScope): Promise<boolean>;
+	activate(graph: CanvasGraphSnapshot): Promise<boolean>;
 	close(): void;
 }
 
@@ -577,7 +579,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!this.panel?.active) {
 			return false;
 		}
-		return this.activation ??= tab.activate(graph).then(() => tab.isCurrent(graph), () => false).then(ready => {
+		// After a reconnect the tab is rebound to the architecture's new ids, so check the graph it now holds.
+		return this.activation ??= tab.activate(graph).then(() => tab.isCurrent(this.graph ?? graph), () => false).then(ready => {
 			if (!ready) {
 				this.setNotice({ kind: 'unavailable', message: l10n.t('Open this architecture from the current project to reconnect its tab.') });
 			}
@@ -678,7 +681,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'viewState':
 				if (this.graph) {
-					await this.saveViewState(this.graph.architectureId, message.state);
+					await this.saveViewState(this.graph, message.state);
 				}
 				return;
 			case 'refresh':
@@ -1123,6 +1126,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'saveSelectionAsTemplate':
 				await this.host.onSaveSelectionAsTemplate?.(message.addresses);
 				return;
+			case 'saveAsNewArchitecture':
+				if (!this.graph) {
+					await this.host.onSaveAsNewArchitecture?.(message.files, message.layout);
+				}
+				return;
 			case 'openJsonGraph': {
 				await this.openJsonGraph(message.title, message.content, message.nodeId && message.attribute ? { nodeId: message.nodeId, attribute: message.attribute } : undefined);
 				return;
@@ -1209,7 +1217,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			});
 			return;
 		}
-		const saved = this.loadViewState(this.graph.architectureId);
+		const saved = this.loadViewState(this.graph);
 		const validSelection = saved.selectedId && this.graph.nodes.some(node => node.id === saved.selectedId)
 			? saved.selectedId
 			: null;
@@ -1314,15 +1322,21 @@ export class CloudForgeCanvasPanel implements Disposable {
 		void this.panel?.webview.postMessage(message);
 	}
 
-	private loadViewState(architectureId: string): CanvasViewState {
+	/**
+	 * The service mints new architecture ids each time it reconnects to a project, so the layout is
+	 * also stored under the architecture's name and found there when its id is new.
+	 */
+	private loadViewState(graph: CanvasGraphSnapshot): CanvasViewState {
 		const map = this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {});
-		return sanitizeViewState(map[architectureId]);
+		return sanitizeViewState(map[graph.architectureId] ?? map[viewStateNameKey(graph)]);
 	}
 
-	private async saveViewState(architectureId: string, state: CanvasViewState): Promise<void> {
+	private async saveViewState(graph: CanvasGraphSnapshot, state: CanvasViewState): Promise<void> {
 		const current = { ...this.context.workspaceState.get<Record<string, CanvasViewState>>(VIEW_STATE_KEY, {}) };
-		delete current[architectureId];
-		current[architectureId] = state;
+		for (const key of [graph.architectureId, viewStateNameKey(graph)]) {
+			delete current[key];
+			current[key] = state;
+		}
 		const keys = Object.keys(current);
 		while (keys.length > MAX_STORED_ARCHITECTURES) {
 			const oldest = keys.shift();
@@ -1360,16 +1374,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 }
 
+function viewStateNameKey(graph: CanvasGraphSnapshot): string {
+	return `name:${graph.architectureName}`;
+}
+
 /** Routes desktop canvas commands without moving a draft into a different architecture's tab. */
 export class CloudForgeCanvasTabs implements Disposable {
 	private readonly layouts = new PendingCanvasLayouts();
-	private readonly tabs = new Map<string, { scope: ArchitectureScope; panel: CloudForgeCanvasPanel }>();
+	private readonly tabs = new Map<string, { scope: ArchitectureScope; name: string; panel: CloudForgeCanvasPanel }>();
 	private readonly start: CloudForgeCanvasPanel;
 
 	constructor(private readonly context: ExtensionContext, private readonly host: CanvasPanelHost, private readonly scope: {
 		current(): ArchitectureScope | undefined;
 		isCurrent(scope: ArchitectureScope): boolean;
-		activate(scope: ArchitectureScope): Promise<boolean>;
+		activate(graph: CanvasGraphSnapshot): Promise<boolean>;
 	}) {
 		this.start = new CloudForgeCanvasPanel(context, host, this.layouts);
 	}
@@ -1380,16 +1398,34 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	private forGraph(graph: CanvasGraphSnapshot | undefined): CloudForgeCanvasPanel {
 		if (!graph) { return this.start; }
-		const key = this.key(graph);
-		const existing = this.tabs.get(key);
+		const existing = this.entryFor(graph);
 		if (existing) { return existing.panel; }
-		const entry = { scope: { workspaceId: graph.workspaceId, architectureId: graph.architectureId }, panel: new CloudForgeCanvasPanel(this.context, this.host, this.layouts, {
+		const key = this.key(graph);
+		const entry = { scope: { workspaceId: graph.workspaceId, architectureId: graph.architectureId }, name: graph.architectureName, panel: new CloudForgeCanvasPanel(this.context, this.host, this.layouts, {
 			isCurrent: scope => this.scope.isCurrent(scope),
-			activate: scope => this.scope.activate(scope),
+			activate: graph => this.scope.activate(graph),
 			close: () => { this.tabs.delete(this.key(entry.scope)); entry.panel.dispose(); },
 		}) };
 		this.tabs.set(key, entry);
 		return entry.panel;
+	}
+
+	/**
+	 * The tab showing this architecture. A reconnect gives the project's architectures new ids, so a
+	 * tab still on old ids is matched by name and rebound instead of opening a second, blank-layout tab.
+	 */
+	private entryFor(graph: CanvasGraphSnapshot): { scope: ArchitectureScope; name: string; panel: CloudForgeCanvasPanel } | undefined {
+		const exact = this.tabs.get(this.key(graph));
+		if (exact) {
+			exact.name = graph.architectureName;
+			return exact;
+		}
+		const stale = [...this.tabs.values()].filter(entry => entry.scope.workspaceId !== graph.workspaceId && entry.name === graph.architectureName);
+		if (stale.length !== 1) {
+			return undefined;
+		}
+		this.rebind(stale[0].scope, { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
+		return stale[0];
 	}
 
 	private active(): CloudForgeCanvasPanel {
@@ -1407,7 +1443,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	updateIfOpen(graph: CanvasGraphSnapshot): void {
-		this.tabs.get(this.key(graph))?.panel.updateIfOpen(graph);
+		this.entryFor(graph)?.panel.updateIfOpen(graph);
 	}
 
 	get isOpen(): boolean {

@@ -950,6 +950,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
+	/** Save with no architecture open: create one from the drawn files and keep the canvas layout. */
+	| { readonly type: 'saveAsNewArchitecture'; readonly files: readonly SaveAllFile[]; readonly layout: Record<string, unknown> }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: Readonly<Record<string, unknown>> }
@@ -1532,6 +1534,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return undefined;
 			}
 			return { type: 'requestSaveAllPreview', files };
+		}
+		case 'saveAsNewArchitecture': {
+			const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
+			return parsed?.type === 'requestSaveAllPreview' && isRecord(value.layout) && JSON.stringify(value.layout).length <= MAX_TEMPLATE_LAYOUT_BYTES
+				? { type: 'saveAsNewArchitecture', files: parsed.files, layout: value.layout }
+				: undefined;
 		}
 		case 'applySaveAll':
 			return isOpaqueId(value.previewToken) ? { type: 'applySaveAll', previewToken: value.previewToken } : undefined;
