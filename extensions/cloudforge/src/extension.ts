@@ -2058,10 +2058,17 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, message: l10n.t('Could not write the exported file.') };
 			}
 		},
-		async onRenameArchitecture(_workspaceId, architectureId, name) {
+		async onRenameArchitecture(workspaceId, architectureId, name) {
 			const controller = projectControllerRef.current;
 			if (!controller) {
 				return { ok: false, message: l10n.t('Open a CloudForge project to rename its architectures.') };
+			}
+			if (!controller.current) {
+				await controller.refresh();
+			}
+			if (!controller.current?.architectures.some(item => item.architectureId === architectureId)) {
+				// The project reconnected under new ids since this canvas opened: follow the canvas's architecture by name.
+				architectureId = (await recoverWritableTarget({ workspaceId, architectureId }))?.architectureId ?? architectureId;
 			}
 			return controller.renameArchitecture(architectureId, name);
 		},

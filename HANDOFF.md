@@ -9,6 +9,8 @@ Dale's ask: a + to create a new project wherever there is a project tab.
 
 Only `package.json` and `package.nls.json` changed; JSON checked. Not clicked through in the app.
 
+Also: renaming an architecture from the Studio title box failed with "Open a CloudForge project architecture before renaming it." the first time in a new project. The project had reloaded under new service ids while the canvas still held the old ones. `onRenameArchitecture` (extension.ts) now reuses `recoverWritableTarget` to follow the canvas's architecture by name before renaming (and reloads the project first if none is loaded). Host `tsc --noEmit` clean; not clicked through.
+
 ## Draw first, save into a project in one step (7 December 2026)
 
 Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.
