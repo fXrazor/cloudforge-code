@@ -34,6 +34,14 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 - Follow the upstream validation guidance below. Run the smallest checks appropriate to the change; documentation work does not require rebuilding Code OSS. Distinguish newly verified results from results inherited from another handoff.
 - Update `HANDOFF.md` with the branch/worktree, source revision, files changed, checks, remaining gaps, and exact next action. Product releases also record the Rust commit, protocol version, extension inventory, and installer checksum.
 
+## Build, upgrade, and installer staging (`Z:\CFStage`)
+
+Always use `Z:\CFStage` for desktop packaging, release service builds, upgrade staging, and installer outputs — **never** build or leave packaged desktop payloads (`VSCode-win32-x64`) or installers (`CloudForgeSetup-x64*.exe`) inside Orca worktrees on `E:`.
+
+- **Desktop packaging worktrees & payloads:** stage clean packaging checkouts under `Z:\CFStage\code-<shortsha>` (so `package-win32-x64.ps1` emits its sibling `Z:\CFStage\VSCode-win32-x64`) and copy the resulting installer to `Z:\CFStage\CloudForgeSetup-x64-<shortsha>.exe` (with build logs alongside in `Z:\CFStage\`).
+- **Service release builds:** build/stage release `cloudforge-service.exe` under `Z:\CFStage\svc-<shortsha>` / `Z:\CFStage\service-<shortsha>`.
+- **Dev upgrades & smoke:** use `Z:\CFStage` for staged upgrade/smoke artifacts and record the exact `Z:\CFStage` installer path, desktop commit, service commit, and SHA-256 checksums in `HANDOFF.md`.
+
 
 ## Icons and logos
 

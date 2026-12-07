@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Open PR Sweep, Windows x64 Installer Build & `Z:\CFStage` Staging Rule — 7 December 2026
+
+- **Paired revisions (0 open PRs across both repos):**
+  - Desktop (`fXrazor/cloudforge-code:main`): `1adef2ad68205711a4908757428949f53493e585`
+    - PR #61 (`938fa3199bb`): New Project `+`, reconnect-safe rename/save, and template target routing (`291/291` extension + `462/462` Studio tests).
+    - PR #43 (`ac91c124af9`, PR closed): Unsaved-changes restore guard + Studio History tab (`HistoryPanel.tsx`; commit `7d6aaf1e` was already on `main`).
+    - PR #21 (`1adef2ad682`, PR closed): Superseded on `main` except for the resizable Technical Graph details card (`TechnicalGraph.tsx`, `technical-graph.css`), which was landed and verified (`462/462` Studio tests).
+  - Backend (`fXrazor/cloudforge-backend:main`): `76fbf9be77275a42369bedb7e06a33670f9bace5`
+    - PR #31 (`76fbf9be`): Fixed missing `select_architecture` in `reopening_the_same_project_keeps_workspace_and_architecture_ids`, verified `328/328` Windows Rust tests (1 ignored), and merged.
+- **Packaged Windows x64 installer & live-smoked payload:**
+  - Installer: `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` (`337,793,551` bytes, SHA-256 `54a3154b8eb07c26134e4e1dbbdb31adeb19f810636130f19ea4c6c4d1cce803`, unsigned local build).
+  - Bundled `cloudforge-service.exe`: commit `76fbf9be77275a42369bedb7e06a33670f9bace5`, protocol `1`, `x64`, `10,407,936` bytes, SHA-256 `af5d6f6116b075ceba795db88eef83158b2d3d7694c574a5dfc2f1db703c0d44`.
+  - Verification on packaged payload (`VSCode-win32-x64\resources\app`): `serviceArtifact.ts --verify` passed (all flags pinned); framed JSON-RPC live smoke against the packaged service passed in 12 s (pre-init/pre-workspace/wrong-workspace/metacharacter fail-closed checks OK; live Azure ARM returned `listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`; `stderr` 0 bytes; exit code 0).
+- **Important staging rule (`AGENTS.md` updated in both repos):** This one-off installer was left at `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` per user direction. **All future builds, upgrades, service release builds, and installers MUST be staged in `Z:\CFStage`**, and agents must **always ask the user** before copying/publishing an installer whether to place it at a specific path/name or overwrite `Z:\CFStage\CloudForgeSetup-x64.exe`.
+- **Next:** Manual Workbench click-through of the installed app, or start `CF-SDK-001` V2 (AWS Live Offerings).
+
 ## Architecture rename prompt matches the Explorer folder (7 December 2026)
 
 The rename dialog used to say the folder and Terraform files are not moved. The service now moves a local `architectures/<name>/` folder with the display name (backend `6d772fa`, protocol 1). The dialog and the folder-matching comment say that. Files inside the folder stay put. A linked repository folder is not moved. The project folder itself is not renamed. Comment and prompt only; not clicked through in the app. The installed CloudForge still runs the earlier debug service until the next release build.
