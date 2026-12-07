@@ -488,6 +488,23 @@ export function findingSummary(finding: Finding): string {
 }
 
 /**
+ * The service gives a project new architecture ids each time it reconnects. Finds `id` from the
+ * previous load in the new one: by id, or else by its name when exactly one architecture has it.
+ */
+export function carryArchitectureId(
+	previous: readonly { readonly architectureId: string; readonly displayName: string }[],
+	next: readonly { readonly architectureId: string; readonly displayName: string }[],
+	id: string | undefined,
+): string | undefined {
+	if (!id || next.some(item => item.architectureId === id)) {
+		return id;
+	}
+	const name = previous.find(item => item.architectureId === id)?.displayName;
+	const matches = next.filter(item => item.displayName === name);
+	return matches.length === 1 ? matches[0].architectureId : undefined;
+}
+
+/**
  * The architecture "Add to current" writes into. The canvas the user is looking at wins when it
  * belongs to this project. Otherwise the architecture the project last opened is used.
  */

@@ -36,6 +36,7 @@ import {
 	pickProjectWorkspaceEntry,
 	resolveProjectWindowOpenAction,
 	sanitizeRemoteUrl,
+	carryArchitectureId,
 	linkedArchitectureId,
 	selectDefaultArchitecture,
 	suggestArchitectureName,
@@ -1395,14 +1396,17 @@ export class ProjectController implements Disposable {
 	}
 
 	private setProject(project: ProjectResult | undefined): void {
+		const previous = this.project?.architectures ?? [];
 		this.project = project;
 		if (!project) {
 			this.activeArchitectureIdValue = undefined;
 		} else {
 			const open = this.graph.currentArchitecture?.();
 			const openId = open && open.workspaceId === project.workspaceId ? open.architectureId : undefined;
-			// A project refresh used to forget the open architecture. Keep the canvas the user is on.
-			this.activeArchitectureIdValue = linkedArchitectureId(project.architectures, this.activeArchitectureIdValue, openId);
+			// A project refresh used to forget the open architecture. Keep the canvas the user is on,
+			// following it by name when the reload gave the architectures new ids.
+			const remembered = carryArchitectureId(previous, project.architectures, this.activeArchitectureIdValue);
+			this.activeArchitectureIdValue = linkedArchitectureId(project.architectures, remembered, openId);
 		}
 		void commands.executeCommand('setContext', 'cloudforge.projectOpen', !!project);
 		this.changeEmitter.fire();

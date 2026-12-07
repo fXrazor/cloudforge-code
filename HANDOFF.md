@@ -11,6 +11,8 @@ Only `package.json` and `package.nls.json` changed; JSON checked. Not clicked th
 
 Also: renaming an architecture from the Studio title box failed with "Open a CloudForge project architecture before renaming it." the first time in a new project. The project had reloaded under new service ids while the canvas still held the old ones. `onRenameArchitecture` (extension.ts) now reuses `recoverWritableTarget` to follow the canvas's architecture by name before renaming (and reloads the project first if none is loaded). Host `tsc --noEmit` clean; not clicked through.
 
+Also: templates go into the open architecture. After a reconnect the controller forgot the active architecture (its old id was not in the reloaded project), so "Add to …" was disabled and "Use template" made a new architecture. `setProject` now carries the active id across by name (`carryArchitectureId` in model.ts, tested). In the library page, "Use template" on cards and Quick look becomes "Add to <architecture>" when one is open; the details page leads with "Add to <architecture>" and keeps "New architecture" as the secondary choice. Tests: projectModel + templateLibraryUi 35 pass; host tsc clean; not clicked through.
+
 ## Draw first, save into a project in one step (7 December 2026)
 
 Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.

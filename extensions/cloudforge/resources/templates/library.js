@@ -426,7 +426,7 @@
 		const key = keyOf(t);
 		const tags = t.categories.map(x => '<span class="tag">' + esc(cap(x)) + '</span>').join('') + trustPill(t);
 		return '<article class="card" data-open="' + esc(key) + '" aria-label="' + esc(cardLabel(t)) + '"' + (S.project ? ' draggable="true" data-template-drag="' + esc(key) + '"' : '') + '>' +
-			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button><button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div></div>' +
+			'<div class="preview" data-pv="' + esc(key) + '">' + previewHtml(t) + '<div class="pv-actions"><button type="button" class="btn secondary" data-quick="' + esc(key) + '">Quick look</button>' + useButtonHtml(t) + '</div></div>' +
 			'<div class="card-body">' +
 			'<div class="card-head">' + providerBadge(t, 26) + '<h3><button type="button" class="card-title" data-open="' + esc(key) + '">' + esc(t.name) + '</button></h3></div>' +
 			'<p class="sum">' + esc(t.summary) + '</p>' +
@@ -583,6 +583,14 @@
 			'<p class="note">Removing a version removes only its stored package. Save a new version from the ⋯ menu.</p></div>';
 	}
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
+	// With an architecture open, using a template adds it there. "New architecture" on the details page still makes a new one.
+	function useButtonHtml(t) {
+		const key = keyOf(t);
+		if (S.project && S.project.activeName) {
+			return '<button type="button" class="btn primary" data-add="' + esc(key) + '"' + (addBlocker(t, S.details[key]) ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>';
+		}
+		return '<button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button>';
+	}
 	function canCreate() { return !!S.project && !S.creatingKey; }
 	function versionKey(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
 	function newerThan(a, b) { const x = versionKey(a), y = versionKey(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }
@@ -754,12 +762,15 @@
 		const blocker = createBlocker(t, d);
 		const addWhy = addBlocker(t, d);
 		const c = compatSummary(t);
+		const active = !!(S.project && S.project.activeName);
+		const createButton = (kind, label) => '<button type="button" class="btn ' + kind + '" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>' + label + '</button>';
 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
 			'<p>' + esc(t.summary) + '</p>' +
-			'<div class="det-actions"><button type="button" class="btn primary" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>Create architecture</button>' +
-			'<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>' +
+			'<div class="det-actions">' + (active
+				? '<button type="button" class="btn primary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>' + createButton('secondary', 'New architecture')
+				: createButton('primary', 'Create architecture')) +
 			'<button type="button" class="btn ghost" data-menu aria-haspopup="menu" aria-expanded="' + S.menu + '" title="More actions" aria-label="More actions">⋯</button>' +
 			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + '<button role="menuitem" type="button" data-export="' + esc(S.key) + '">Export package…</button>' + '<button role="menuitem" type="button" data-download="' + esc(S.key) + '">Download…</button>' + (t.source === 'local' ? (S.project && S.project.activeName ? '<button role="menuitem" type="button" data-newversion="' + esc(S.key) + '">Save ' + esc(S.project.activeName) + ' as a new version…</button>' : '') + '<button role="menuitem" type="button" data-editdetails="' + esc(S.key) + '">Edit details…</button><button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : t.source === 'remote' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from Downloaded…</button>' : '') + '</div>' : '') +
 			(blocker ? '<span class="why" id="why-create">' + st('info', blocker) + '</span>' : '') +
@@ -828,7 +839,7 @@
 		const d = S.details[keyOf(t)];
 		return '<div class="m-head"><div class="top"><h2 id="m-title">' + esc(t.name) + '</h2>' + trustPill(t) + '<button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>' +
 			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p></div>' +
-			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button><button type="button" class="btn primary" data-wizard="' + esc(keyOf(t)) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button></div>';
+			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button>' + useButtonHtml(t) + '</div>';
 	}
 	const NAME_BAD = /[<>:"/\\|?*\u0000-\u001f]/;
 	const RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
