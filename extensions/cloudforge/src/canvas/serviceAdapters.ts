@@ -8,6 +8,7 @@
 // responses into sanitized Architecture Canvas view models. Zero runtime `vscode` or DOM imports.
 
 import type { LiteralMember, LiteralShape } from './literalSchema.ts';
+import { staleUserMessage } from './staleRefresh.ts';
 import type {
 	CanvasAzureAksVersionInfo,
 	CanvasAzureAksVersionsPayload,
@@ -1099,7 +1100,7 @@ export function draftSaveErrorMessage(code: string): DraftSaveError {
 		case 'STALE_SOURCE':
 			return {
 				code,
-				message: 'The Terraform files changed on disk since this graph was loaded. Refresh the graph before previewing and saving.',
+				message: staleUserMessage(true),
 			};
 		case 'UNSUPPORTED_FORMAT':
 			return {

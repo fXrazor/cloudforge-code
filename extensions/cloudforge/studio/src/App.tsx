@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { canvasUndoFromKey } from './canvasUndoKey.ts';
 import { normaliseInkStyle } from './ink.ts';
 import { endpointElementId, remapEndpoint } from './connectionEndpoints.ts';
 import { VariablePanel } from './VariablePanel.tsx';
@@ -482,7 +483,17 @@ export function Studio() {
 						setPendingConflicts([]);
 						setConflictDialogOpen(false);
 					}
-					dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}), preserveConflicts: true } : { type: 'replace', architecture: projected.architecture });
+					// A history checkpoint is a saved project state. Undo must start from it.
+					// Any other refresh, including a file changed outside the canvas, rebases
+					// so unsaved canvas edits and the undo stack stay intact.
+					if (incoming.historyCheckpoint) {
+						pendingConflictsRef.current = [];
+						setPendingConflicts([]);
+						setConflictDialogOpen(false);
+						dispatch({ type: 'replace', architecture: projected.architecture });
+					} else {
+						dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}), preserveConflicts: true } : { type: 'replace', architecture: projected.architecture });
+					}
 					setHostBaseline(projected.architecture);
 					hostBaselineRef.current = projected.architecture;
 					if (sameArch && (idMap.size > 0 || Object.keys(projected.idRemap).length > 0)) {
@@ -507,7 +518,11 @@ export function Studio() {
 						setSelectedIds(current => current.map(id => projected.idRemap[id] ?? id));
 					}
 					setWorkspaceResourceId(current => projected.idRemap[current] ?? current);
-					setMessage('Loaded ' + incoming.graph.architectureName + ' · rev ' + incoming.graph.sourceRevision.slice(0, 8));
+					if (incoming.notice?.message) {
+						setMessage(incoming.notice.message);
+					} else if (!saved) {
+						setMessage('Loaded ' + incoming.graph.architectureName + ' · rev ' + incoming.graph.sourceRevision.slice(0, 8));
+					}
 					break;
 				}
 				case 'selectNode':
@@ -540,6 +555,14 @@ export function Studio() {
 					setHostNotice(incoming.notice);
 					if (incoming.notice?.message) {
 						setMessage(incoming.notice.message);
+					}
+					// A file change ended the check or save that was waiting on the old revision.
+					if (incoming.notice?.kind === 'stale') {
+						setValidating(false);
+						setPlanning(false);
+						setInitializingOffline(false);
+						setSaving(false);
+						setOrganiseBusy(false);
 					}
 					break;
 				case 'empty':
@@ -638,12 +661,11 @@ export function Studio() {
 						break;
 					}
 					const liveGraph = projection.graph;
-					const saved = savedFilesRef.current;
-					savedFilesRef.current = null;
-					const priorBaseline = hostBaselineRef.current
-						? (saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current)
-						: null;
-					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, saved?.state, hostBaselineRef.current]);
+					// The disk baseline stays what the files last said. The unsaved editor
+					// overlay is rebased onto the canvas only, so a later save still sees
+					// those edits and does not treat the buffer as already written.
+					const priorBaseline = hostBaselineRef.current;
+					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, priorBaseline]);
 					const rekey = createRekeyer(idMap);
 					const previousBaseline = rekey(priorBaseline);
 					const projected = projectGraphSnapshotToArchitecture(liveGraph, {
@@ -661,10 +683,7 @@ export function Studio() {
 							last?.architectureId === liveGraph.architectureId && !last.values.truncated && !parsedValues.truncated ? last.values : undefined,
 							parsedValues.outputs,
 						);
-						lastFileValuesRef.current = { architectureId: liveGraph.architectureId, values: parsedValues };
 						setScaffoldInventory(parseScaffoldInventory((projection.resourceValues as { scaffold?: unknown } | null)?.scaffold));
-						sourceValuesRef.current = parsedValues;
-						setSourceValues(parsedValues.resources);
 						setSourceMeta({ variables: parsedValues.variables, outputs: parsedValues.outputs, variableFiles: parsedValues.variableFiles });
 					}
 					if (priorBaseline) {
@@ -688,11 +707,7 @@ export function Studio() {
 						...(idMap.size ? { rekey: idMap } : {}),
 						preserveConflicts: true,
 					});
-					setHostSnapshot(liveGraph);
-					hostGraphRef.current = liveGraph;
 					setHasSourceById(projected.hasSourceById);
-					setHostBaseline(nextBaseline);
-					hostBaselineRef.current = nextBaseline;
 					if (idMap.size > 0 || Object.keys(projected.idRemap).length > 0) {
 						const id = (value: string) => idMap.get(value) ?? value;
 						const graphIdMap = new Map([...idMap]);
@@ -1680,17 +1695,27 @@ export function Studio() {
 
 	useEffect(() => {
 		function handleKey(event: KeyboardEvent) {
-			if (event.defaultPrevented) { return; }
-			const target = event.target;
-			if (target instanceof HTMLElement && target.closest('main.canvas[data-read-only="true"]')) { return; }
-			if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) { return; }
-			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
-				event.preventDefault();
-				dispatch({ type: event.shiftKey ? 'redo' : 'undo' });
-			}
+			const target = event.target instanceof HTMLElement ? event.target : undefined;
+			const action = canvasUndoFromKey({
+				defaultPrevented: event.defaultPrevented,
+				ctrlKey: event.ctrlKey,
+				metaKey: event.metaKey,
+				altKey: event.altKey,
+				shiftKey: event.shiftKey,
+				key: event.key,
+				inField: !!target && (target.matches('input, textarea, select') || target.isContentEditable),
+				readOnlyCanvas: !!target?.closest('main.canvas[data-read-only="true"]'),
+			});
+			if (!action) { return; }
+			// Capture phase, before the webview shell. The shell preventDefaults Ctrl+Z on
+			// the way back up and the workbench then runs execCommand('undo'), which edits
+			// text and never reaches this stack.
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			dispatch({ type: action });
 		}
-		window.addEventListener('keydown', handleKey);
-		return () => window.removeEventListener('keydown', handleKey);
+		window.addEventListener('keydown', handleKey, true);
+		return () => window.removeEventListener('keydown', handleKey, true);
 	}, []);
 
 

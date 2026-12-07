@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
+import { staleRefreshOutcome, staleUserMessage } from './staleRefresh';
 import {
 	defaultCanvasViewState,
 	parseWebviewMessage,
@@ -133,7 +134,7 @@ export interface CanvasPanelHost {
 		architectureId: string,
 		sourceRevision: string,
 		modulePath: readonly string[]
-	): Promise<{ readonly ok: true; readonly inspection: CanvasModuleInspection } | { readonly ok: false; readonly message: string }>;
+	): Promise<{ readonly ok: true; readonly inspection: CanvasModuleInspection } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onAuditExportReadiness?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasExportAuditReport | undefined>;
 	onDiffCatalogueSnapshots?(
 		fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string },
@@ -141,20 +142,20 @@ export interface CanvasPanelHost {
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string
-	): Promise<{ readonly ok: true; readonly report: CanvasSchemaDiffReport } | { readonly ok: false; readonly message: string }>;
+	): Promise<{ readonly ok: true; readonly report: CanvasSchemaDiffReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onDetectEngines?(): Promise<readonly CanvasDetectedEngine[]>;
 	onRunEngineValidate?(
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
-	): Promise<{ readonly ok: true; readonly report: CanvasEngineValidateReport } | { readonly ok: false; readonly message: string }>;
+	): Promise<{ readonly ok: true; readonly report: CanvasEngineValidateReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onRunEnginePlan?(
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
-	): Promise<{ readonly ok: true; readonly report: CanvasEnginePlanReport } | { readonly ok: false; readonly message: string }>;
+	): Promise<{ readonly ok: true; readonly report: CanvasEnginePlanReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onCheckOfflineMirrorReadiness?(
 		workspaceId: string,
 		architectureId: string,
@@ -165,7 +166,7 @@ export interface CanvasPanelHost {
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
-	): Promise<{ readonly ok: true; readonly report: CanvasEngineInitOfflineReport } | { readonly ok: false; readonly message: string }>;
+	): Promise<{ readonly ok: true; readonly report: CanvasEngineInitOfflineReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onExportArtifact?(
 		format: ExportFormat,
 		suggestedFileName: string,
@@ -332,10 +333,21 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}).catch(() => { });
 	}
 
+	/** Set for the next graph post, then cleared so a later file refresh rebases again. */
+	private historyCheckpoint = false;
+
 	/** Updates the open canvas without forcing it open if the user closed the tab. */
-	updateIfOpen(graph: CanvasGraphSnapshot | undefined): void {
+	updateIfOpen(graph: CanvasGraphSnapshot | undefined, options?: { readonly historyCheckpoint?: boolean }): void {
+		const sameRevision = !!graph
+			&& this.graph?.workspaceId === graph.workspaceId
+			&& this.graph.architectureId === graph.architectureId
+			&& this.graph.sourceRevision === graph.sourceRevision;
 		this.graph = graph;
-		this.notice = null;
+		// A second refresh of the same files keeps the notice. A new revision replaces it.
+		if (!sameRevision) {
+			this.notice = null;
+		}
+		this.historyCheckpoint = options?.historyCheckpoint === true;
 		if (!this.panel) {
 			return;
 		}
@@ -601,6 +613,25 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}).finally(() => { this.activation = undefined; });
 	}
 
+	/**
+	 * The files moved. Reload this architecture without a history checkpoint,
+	 * so Studio rebases and unsaved canvas edits stay. The notice is set after
+	 * the reload because updateIfOpen clears the previous notice.
+	 */
+	private async refreshAfterStaleSource(graph: CanvasGraphSnapshot): Promise<string | undefined> {
+		await this.host.onRefresh(graph.workspaceId, graph.architectureId);
+		if (!this.panel || !this.ready) {
+			return undefined;
+		}
+		const outcome = staleRefreshOutcome(graph, this.graph);
+		if (outcome === 'left') {
+			return undefined;
+		}
+		const message = l10n.t(staleUserMessage(outcome === 'refreshed'));
+		this.setNotice({ kind: 'stale', message });
+		return message;
+	}
+
 	private isSameGraph(graph: CanvasGraphSnapshot): boolean {
 		return this.panel !== undefined
 			&& this.ready
@@ -721,18 +752,15 @@ export class CloudForgeCanvasPanel implements Disposable {
 					return;
 				}
 				const outcome = await this.host.onRequestValidation(graph, message.scope, message.nodeId, run => {
-					if (this.isSameGraph(graph)) {
+					if (this.isSameArchitecture(graph)) {
 						this.post({ type: 'validationRunUpdate', run });
 					}
 				});
-				if (!this.isSameGraph(graph)) {
+				if (!this.isSameArchitecture(graph)) {
 					return;
 				}
 				if (outcome.errorCode === 'STALE_SOURCE') {
-					this.setNotice({
-						kind: 'stale',
-						message: l10n.t('The Terraform source changed on disk. Refresh the graph before running validation.'),
-					});
+					await this.refreshAfterStaleSource(graph);
 				} else if (outcome.errorCode === 'WORKSPACE_UNAVAILABLE' || outcome.errorCode === 'SCOPE_DENIED') {
 					this.setNotice({
 						kind: 'unavailable',
@@ -765,14 +793,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 					message.renames,
 					message.baseContents
 				);
-				if (!this.isSameGraph(graph)) {
+				if (!this.isSameArchitecture(graph)) {
 					return;
 				}
 				if (!result.ok && result.error.code === 'STALE_SOURCE') {
-					this.setNotice({
-						kind: 'stale',
-						message: l10n.t('The Terraform source changed on disk. Refresh the graph before previewing or saving.'),
-					});
+					const notice = await this.refreshAfterStaleSource(graph);
+					this.post({ type: 'draftSavePreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
+					return;
 				}
 				this.post({ type: 'draftSavePreview', result });
 				return;
@@ -799,10 +826,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				if (!result.ok) {
 					if (result.error.code === 'STALE_SOURCE') {
-						this.setNotice({
-							kind: 'stale',
-							message: l10n.t('The Terraform source changed on disk. Refresh the graph before applying changes.'),
-						});
+						const notice = await this.refreshAfterStaleSource(graph);
+						this.post({ type: 'draftSaveApplied', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
+						return;
 					}
 					this.post({ type: 'draftSaveApplied', result });
 					return;
@@ -830,14 +856,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 					return;
 				}
 				const result = await this.host.onPreviewSaveAll(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.files);
-				if (!this.isSameGraph(graph)) {
+				if (!this.isSameArchitecture(graph)) {
 					return;
 				}
 				if (!result.ok && result.error.code === 'STALE_SOURCE') {
-					this.setNotice({
-						kind: 'stale',
-						message: l10n.t('The Terraform source changed on disk. Refresh the graph before previewing or saving.'),
-					});
+					const notice = await this.refreshAfterStaleSource(graph);
+					this.post({ type: 'saveAllPreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
+					return;
 				}
 				this.post({ type: 'saveAllPreview', result });
 				return;
@@ -852,7 +877,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 					return;
 				}
 				const result = await this.host.onPreviewBlockMoves(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.moves);
-				if (!this.isSameGraph(graph)) {
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!result.ok && result.error.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					this.post({ type: 'blockMovePreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
 					return;
 				}
 				this.post({ type: 'blockMovePreview', result });
@@ -873,10 +903,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				if (!result.ok) {
 					if (result.error.code === 'STALE_SOURCE') {
-						this.setNotice({
-							kind: 'stale',
-							message: l10n.t('The Terraform source changed on disk. Refresh the graph before applying changes.'),
-						});
+						const notice = await this.refreshAfterStaleSource(graph);
+						this.post({ type: 'saveAllApplied', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
+						return;
 					}
 					this.post({ type: 'saveAllApplied', result });
 					return;
@@ -921,12 +950,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 					return;
 				}
 				const outcome = await this.host.onReadModule(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.modulePath);
-				if (this.isSameGraph(graph)) {
-					if (outcome.ok) {
-						this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: outcome.inspection });
-					} else {
-						this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: null, error: outcome.message });
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!outcome.ok && outcome.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					if (notice) {
+						this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: null, error: notice });
 					}
+					return;
+				}
+				if (outcome.ok) {
+					this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: outcome.inspection });
+				} else {
+					this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: null, error: outcome.message });
 				}
 				return;
 			}
@@ -1119,12 +1156,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 					graph.architectureId,
 					graph.sourceRevision
 				);
-				if (this.isSameGraph(graph)) {
-					if (outcome.ok) {
-						this.post({ type: 'schemaDiffReport', report: outcome.report });
-					} else {
-						this.post({ type: 'schemaDiffReport', report: null, error: outcome.message });
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!outcome.ok && outcome.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					if (notice) {
+						this.post({ type: 'schemaDiffReport', report: null, error: notice });
 					}
+					return;
+				}
+				if (outcome.ok) {
+					this.post({ type: 'schemaDiffReport', report: outcome.report });
+				} else {
+					this.post({ type: 'schemaDiffReport', report: null, error: outcome.message });
 				}
 				return;
 			}
@@ -1140,12 +1185,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 					graph.sourceRevision,
 					message.engine
 				);
-				if (this.isSameGraph(graph)) {
-					if (outcome.ok) {
-						this.post({ type: 'engineValidateReport', report: outcome.report });
-					} else {
-						this.post({ type: 'engineValidateReport', report: null, error: outcome.message });
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!outcome.ok && outcome.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					if (notice) {
+						this.post({ type: 'engineValidateReport', report: null, error: notice });
 					}
+					return;
+				}
+				if (outcome.ok) {
+					this.post({ type: 'engineValidateReport', report: outcome.report });
+				} else {
+					this.post({ type: 'engineValidateReport', report: null, error: outcome.message });
 				}
 				return;
 			}
@@ -1161,12 +1214,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 					graph.sourceRevision,
 					message.engine
 				);
-				if (this.isSameGraph(graph)) {
-					if (outcome.ok) {
-						this.post({ type: 'enginePlanReport', report: outcome.report });
-					} else {
-						this.post({ type: 'enginePlanReport', report: null, error: outcome.message });
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!outcome.ok && outcome.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					if (notice) {
+						this.post({ type: 'enginePlanReport', report: null, error: notice });
 					}
+					return;
+				}
+				if (outcome.ok) {
+					this.post({ type: 'enginePlanReport', report: outcome.report });
+				} else {
+					this.post({ type: 'enginePlanReport', report: null, error: outcome.message });
 				}
 				return;
 			}
@@ -1182,12 +1243,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 					graph.sourceRevision,
 					message.engine
 				);
-				if (this.isSameGraph(graph)) {
-					if (outcome.ok) {
-						this.post({ type: 'engineInitOfflineReport', report: outcome.report });
-					} else {
-						this.post({ type: 'engineInitOfflineReport', report: null, error: outcome.message });
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!outcome.ok && outcome.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					if (notice) {
+						this.post({ type: 'engineInitOfflineReport', report: null, error: notice });
 					}
+					return;
+				}
+				if (outcome.ok) {
+					this.post({ type: 'engineInitOfflineReport', report: outcome.report });
+				} else {
+					this.post({ type: 'engineInitOfflineReport', report: null, error: outcome.message });
 				}
 				return;
 			}
@@ -1293,10 +1362,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				const errorCode = await this.host.onOpenSourceLocation(graph.workspaceId, graph.architectureId, message.sourceRevision, message.fileName, message.line, message.column);
 				if (errorCode === 'STALE_SOURCE') {
-					this.setNotice({
-						kind: 'stale',
-						message: l10n.t('This check ran on an earlier version of the Terraform source. Run checks again before opening its location.'),
-					});
+					await this.refreshAfterStaleSource(graph);
 				} else if (errorCode === 'WORKSPACE_UNAVAILABLE' || errorCode === 'SCOPE_DENIED') {
 					this.setNotice({
 						kind: 'unavailable',
@@ -1318,9 +1384,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				const errorCode = await this.host.onOpenSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.nodeId);
 				if (errorCode === 'STALE_SOURCE') {
+					await this.refreshAfterStaleSource(graph);
+				} else if (errorCode === 'DIRTY_EDITOR_BUFFER') {
 					this.setNotice({
 						kind: 'stale',
-						message: l10n.t('The Terraform source changed or has unsaved edits. Save and refresh the graph before opening source.'),
+						message: l10n.t('This file has unsaved editor changes. Save them, then open the source again.'),
 					});
 				} else if (errorCode === 'WORKSPACE_UNAVAILABLE' || errorCode === 'SCOPE_DENIED') {
 					this.setNotice({
@@ -1357,7 +1425,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			graph: this.graph,
 			viewState,
 			notice: this.notice,
+			...(this.historyCheckpoint ? { historyCheckpoint: true } : {}),
 		});
+		this.historyCheckpoint = false;
 		this.flushBundleLayout(this.graph.architectureId);
 		this.flushTemplateLayouts(this.graph.architectureId);
 		if (this.tab && !this.tab.isCurrent(this.graph)) {
@@ -1568,8 +1638,8 @@ export class CloudForgeCanvasTabs implements Disposable {
 		this.forGraph(graph).show(graph, preserveFocus);
 	}
 
-	updateIfOpen(graph: CanvasGraphSnapshot): void {
-		this.entryFor(graph)?.panel.updateIfOpen(graph);
+	updateIfOpen(graph: CanvasGraphSnapshot, options?: { readonly historyCheckpoint?: boolean }): void {
+		this.entryFor(graph)?.panel.updateIfOpen(graph, options);
 	}
 
 	get isOpen(): boolean {

@@ -486,7 +486,7 @@ CommandsRegistry.registerCommand('_cloudforge.openSource', async (accessor, work
 
 	const resource = URI.joinPath(root, ...graph.sourceRoot, source.file);
 	if (textFileService.isDirty(resource)) {
-		return failure('STALE_SOURCE', 'The source has unsaved changes. Save it and refresh the graph before navigating.');
+		return failure('DIRTY_EDITOR_BUFFER', 'The source has unsaved changes. Save it before navigating.');
 	}
 	await editorService.openEditor({
 		resource,

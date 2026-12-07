@@ -824,6 +824,17 @@
 				"title": "%command.restoreFromHistory%",
 				"category": "%displayName%",
 				"icon": "$(history)"
+			},
+			{
+				"command": "cloudforge.history.jumpToStep",
+				"title": "%command.history.jumpToStep%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.history.revertStep",
+				"title": "%command.history.revertStep%",
+				"category": "%displayName%",
+				"icon": "$(discard)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -1021,6 +1032,14 @@
 			"commandPalette": [
 				{
 					"command": "cloudforge.openArchitecture",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.history.jumpToStep",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.history.revertStep",
 					"when": "false"
 				},
 				{
@@ -1595,6 +1614,25 @@
 					"command": "cloudforge.upgradeProvider",
 					"when": "view == cloudforge.providers && viewItem =~ /^providerProject.*\\.registry/",
 					"group": "1_more@2"
+				}
+			],
+			"timeline/title": [
+				{
+					"command": "cloudforge.restoreFromHistory",
+					"group": "navigation@50",
+					"when": "timelineForWorkspace && cloudforge.projectOpen"
+				}
+			],
+			"timeline/item/context": [
+				{
+					"command": "cloudforge.history.revertStep",
+					"group": "inline",
+					"when": "timelineItem =~ /^cloudforge:history(Operation)?$/"
+				},
+				{
+					"command": "cloudforge.history.revertStep",
+					"group": "1_actions",
+					"when": "timelineItem =~ /^cloudforge:history(Operation)?$/"
 				}
 			],
 			"editor/context": [

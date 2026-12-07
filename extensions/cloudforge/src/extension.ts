@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { selectLockedSnapshot } from './canvas/lockedCatalogue';
+import { staleUserMessage } from './canvas/staleRefresh';
 import {
 	commands,
 	ConfigurationTarget,
@@ -80,6 +81,8 @@ import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/lay
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
 import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
+import { isSafeHistoryFile } from './history/steps';
+import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
 import { activateLearning } from './learning/learningPanel';
@@ -488,7 +491,7 @@ function parseGraph(value: unknown, workspaceId: string, architectureId: string)
 
 function errorMessage(code: string): string {
 	switch (code) {
-		case 'STALE_SOURCE': return l10n.t('The workspace source changed. Reopen it to refresh the graph.');
+		case 'STALE_SOURCE': return l10n.t(staleUserMessage(false));
 		case 'UNSUPPORTED_FORMAT': return l10n.t('This workspace format is not supported.');
 		case 'WORKSPACE_UNAVAILABLE': return l10n.t('The selected workspace is not available.');
 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
@@ -694,6 +697,7 @@ export function activate(context: ExtensionContext): void {
 	statusBar.command = 'cloudforge.openCanvas';
 	statusBar.name = l10n.t('CloudForge Architecture');
 	let currentArchitectureName = l10n.t('Architecture');
+	let forgeHistory: ForgeHistory | undefined;
 	const projectControllerRef: { current?: ReturnType<typeof activateProjects> } = {};
 	const terraformProvidersRef: { current?: ReturnType<typeof registerTerraformEditorProviders> } = {};
 	const canvasRef: { current?: CloudForgeCanvasTabs } = {};
@@ -947,6 +951,9 @@ export function activate(context: ExtensionContext): void {
 				diagnostics: [],
 				reason: outcome.reason ?? 'SERVICE_ERROR',
 			});
+			// The service missed this projection (crash, restart, or a refused read).
+			// Re-read the files and rebase the canvas. Undo is left alone.
+			scheduleTfRefreshRef.current?.();
 		});
 	}
 
@@ -1063,7 +1070,9 @@ export function activate(context: ExtensionContext): void {
 			const result = await commands.executeCommand<unknown>('_cloudforge.openSource', workspaceId, architectureId, sourceRevision, nodeId);
 			if (isRecord(result) && result.ok === false) {
 				const code = isRecord(result.error) && typeof result.error.code === 'string' ? result.error.code : 'SERVICE_ERROR';
-				showServiceError({ code });
+				if (code !== 'STALE_SOURCE' && code !== 'DIRTY_EDITOR_BUFFER') {
+					showServiceError({ code });
+				}
 				return code;
 			}
 			return undefined;
@@ -1364,11 +1373,11 @@ export function activate(context: ExtensionContext): void {
 			const msg = result.error.code === 'SCOPE_DENIED'
 				? l10n.t('This module source escapes the granted workspace folder.')
 				: result.error.code === 'STALE_SOURCE'
-					? l10n.t('The Terraform source changed on disk. Refresh the graph before inspecting modules.')
+					? l10n.t(staleUserMessage(true))
 					: result.error.code === 'WORKSPACE_UNAVAILABLE'
 						? l10n.t('The child module folder is unavailable or contains no Terraform source.')
 						: l10n.t('The requested module could not be inspected.');
-			return { ok: false as const, message: msg };
+			return { ok: false as const, message: msg, code: result.error.code };
 		}
 		const inspection = parseModuleInspection(result.value, currentArchitectureName);
 		if (!inspection) {
@@ -1404,7 +1413,10 @@ export function activate(context: ExtensionContext): void {
 			expectedSourceRevision: sourceRevision,
 		});
 		if (!result.ok) {
-			return { ok: false as const, message: l10n.t('Could not diff the selected provider schema snapshots.') };
+			const message = result.error.code === 'STALE_SOURCE'
+				? l10n.t(staleUserMessage(true))
+				: l10n.t('Could not diff the selected provider schema snapshots.');
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseSchemaDiffReport(result.value);
 		if (!report) {
@@ -1435,13 +1447,13 @@ export function activate(context: ExtensionContext): void {
 		});
 		if (!result.ok) {
 			const message = result.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed on disk. Refresh the graph before running CLI validation.')
+				? l10n.t(staleUserMessage(true))
 				: result.error.code === 'WORKSPACE_UNAVAILABLE'
 					? l10n.t('No compatible local OpenTofu or Terraform CLI engine was found or validation returned unusable output.')
 					: result.error.code === 'LIMIT_EXCEEDED'
 						? l10n.t('CLI validation exceeded its time or output limit.')
 						: l10n.t('Local CLI validation could not complete.');
-			return { ok: false as const, message };
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseEngineValidateReport(result.value);
 		if (!report) {
@@ -1476,13 +1488,13 @@ export function activate(context: ExtensionContext): void {
 				};
 			}
 			const message = result.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed on disk. Refresh the graph before running a local plan.')
+				? l10n.t(staleUserMessage(true))
 				: result.error.code === 'WORKSPACE_UNAVAILABLE'
 					? l10n.t('No compatible local OpenTofu or Terraform CLI engine was found or plan capture returned unusable output.')
 					: result.error.code === 'LIMIT_EXCEEDED'
 						? l10n.t('Local plan capture exceeded its time or output limit.')
 						: l10n.t('Local CLI plan capture could not complete.');
-			return { ok: false as const, message };
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseEnginePlanReport(result.value);
 		if (!report) {
@@ -1557,7 +1569,7 @@ export function activate(context: ExtensionContext): void {
 		});
 		if (!result.ok) {
 			const message = result.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed on disk. Refresh the graph before running offline init.')
+				? l10n.t(staleUserMessage(true))
 				: result.error.code === 'SCOPE_DENIED'
 					? l10n.t('Offline init runs only on project architectures, not on linked repositories, so it never changes a repository\'s lock file or provider cache.')
 					: result.error.code === 'SCHEMA_UNAVAILABLE'
@@ -1567,7 +1579,7 @@ export function activate(context: ExtensionContext): void {
 							: result.error.code === 'LIMIT_EXCEEDED'
 								? l10n.t('Offline init exceeded its time or output limit.')
 								: l10n.t('Offline mirror initialization could not complete.');
-			return { ok: false as const, message };
+			return { ok: false as const, message, code: result.error.code };
 		}
 		const report = parseEngineInitOfflineReport(result.value);
 		if (!report) {
@@ -1599,6 +1611,10 @@ export function activate(context: ExtensionContext): void {
 			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision, undefined, cloud)
 		);
 		if (!outcome.ok) {
+			if (outcome.code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
 			if ('cloudProviders' in outcome && outcome.cloudProviders?.length) {
 				const check = l10n.t('Check Sign-In');
 				const withoutCloud = l10n.t('Plan Without Cloud');
@@ -1850,6 +1866,25 @@ export function activate(context: ExtensionContext): void {
 		return focusModeActive;
 	}
 
+	/** Reloads the open architecture and rebases the canvas. A history restore does not use this. */
+	async function reloadOpenArchitecture(workspaceId: string, architectureId: string): Promise<ArchitectureGraph | undefined> {
+		await cancelServiceValidation();
+		const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
+		if (refreshed) {
+			updateStatusBar(refreshed);
+			syncProblems(refreshed);
+			canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+		}
+		return refreshed;
+	}
+
+	/** A command hit a stale revision. Reload, then say whether the canvas caught up. */
+	async function warnAfterStaleReload(before: { readonly workspaceId: string; readonly architectureId: string; readonly sourceRevision: string }): Promise<void> {
+		const refreshed = await reloadOpenArchitecture(before.workspaceId, before.architectureId);
+		const landed = !!refreshed && refreshed.workspaceId === before.workspaceId && refreshed.sourceRevision !== before.sourceRevision;
+		void window.showWarningMessage(l10n.t(staleUserMessage(landed)));
+	}
+
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
@@ -1857,13 +1892,7 @@ export function activate(context: ExtensionContext): void {
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
 		async onRefresh(workspaceId, architectureId) {
-			await cancelServiceValidation();
-			const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
-			if (refreshed) {
-				updateStatusBar(refreshed);
-				syncProblems(refreshed);
-				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
-			}
+			await reloadOpenArchitecture(workspaceId, architectureId);
 		},
 		async onRequestValidation(graph, scope, nodeId, onUpdate) {
 			await cancelServiceValidation();
@@ -2073,6 +2102,7 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, error: dirtyError };
 			}
 			saveAllPreviewTargets.delete(previewToken);
+			const historyStartedAt = Date.now();
 			// The merged text of every file stays in the service; only the token goes back.
 			const call = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('applyFocusedSaveBatch', { ...target, expectedSourceRevision, previewToken }));
 			const result = call.result;
@@ -2082,6 +2112,13 @@ export function activate(context: ExtensionContext): void {
 			const applied = parseSaveAllApply(result.value);
 			if (!applied) {
 				return { ok: false, error: draftSaveErrorMessage('SERVICE_ERROR') };
+			}
+			if (applied.files.length > 1) {
+				await forgeHistory?.recordSave({
+					architectureName: currentArchitectureName,
+					startedAt: historyStartedAt,
+					fileNames: applied.files.map(file => file.fileName),
+				});
 			}
 			const refreshed = await showGraph(provider, treeView, call.target.workspaceId, call.target.architectureId);
 			if (refreshed) {
@@ -2647,13 +2684,16 @@ export function activate(context: ExtensionContext): void {
 		);
 		if (!prepared.ok) {
 			const code = prepared.error.code;
+			if (code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
 			void window.showErrorMessage(
-				code === 'STALE_SOURCE' ? l10n.t('The Terraform files changed. Refresh the architecture and try again.')
-					: code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
-						: code === 'INVALID_STATE' ? l10n.t('CloudForge could not prepare the deployment. Check that the linked cloud account is signed in, no other deployment is running, and the architecture has no remote backend block (local state only for now).')
-							: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or the plan output was unusable. Initialise providers first.')
-								: code === 'LIMIT_EXCEEDED' ? l10n.t('The deployment plan exceeded its time or output limit.')
-									: l10n.t('CloudForge could not prepare the deployment.')
+				code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
+					: code === 'INVALID_STATE' ? l10n.t('CloudForge could not prepare the deployment. Check that the linked cloud account is signed in, no other deployment is running, and the architecture has no remote backend block (local state only for now).')
+						: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or the plan output was unusable. Initialise providers first.')
+							: code === 'LIMIT_EXCEEDED' ? l10n.t('The deployment plan exceeded its time or output limit.')
+								: l10n.t('CloudForge could not prepare the deployment.')
 			);
 			return;
 		}
@@ -2691,9 +2731,11 @@ export function activate(context: ExtensionContext): void {
 				void window.showInformationMessage(l10n.t('Cancelled. Nothing was changed.'));
 				return;
 			}
-			void window.showErrorMessage(code === 'STALE_SOURCE'
-				? l10n.t('The Terraform files changed after the plan was reviewed. Review the plan again.')
-				: l10n.t('The reviewed plan is no longer valid (expired, replaced, or the signed-in account changed). Review the plan again.'));
+			if (code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
+			void window.showErrorMessage(l10n.t('The reviewed plan is no longer valid (expired, replaced, or the signed-in account changed). Review the plan again.'));
 			return;
 		}
 		const final = await window.withProgress(
@@ -3220,6 +3262,10 @@ export function activate(context: ExtensionContext): void {
 			() => runArchitectureEngineInitOffline(graph.workspaceId, graph.architectureId, graph.sourceRevision)
 		);
 		if (!outcome.ok) {
+			if (outcome.code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(graph);
+				return;
+			}
 			void window.showWarningMessage(outcome.message);
 			return;
 		}
@@ -3419,6 +3465,10 @@ export function activate(context: ExtensionContext): void {
 			() => runArchitectureEngineInitOffline(current.workspaceId, current.architectureId, current.sourceRevision, undefined, creatingLock)
 		);
 		if (!init.ok) {
+			if (init.code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(current);
+				return;
+			}
 			void window.showWarningMessage(init.message, showProviders).then(reveal);
 			return;
 		}
@@ -4062,16 +4112,122 @@ export function activate(context: ExtensionContext): void {
 				return;
 			}
 			const applied = parseRestoreSnapshotApply(applyResult.value);
-			// The canvas re-reads the files, so an open canvas shows the restored code.
+			// The canvas re-reads the files. Undo starts from this restored graph so a later undo cannot put the old file back over it.
 			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
 			if (refreshed) {
 				updateStatusBar(refreshed);
 				syncProblems(refreshed);
-				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
 			}
 			void window.showInformationMessage(l10n.t('Restored {0}.', applied?.fileName ?? preview.fileName));
 		}),
 	);
+	forgeHistory = activateForgeHistory(context, {
+		getScope: () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return undefined;
+			}
+			return { workspaceId: graph.workspaceId, architectureId: graph.architectureId, architectureName: currentArchitectureName };
+		},
+		onDidChangeScope: listener => provider.onDidChangeGraph(listener),
+		listSnapshots: async (workspaceId, architectureId) => {
+			const listed = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
+			return listed.ok ? parseRecoverySnapshots(listed.value) : undefined;
+		},
+		blockReason: () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return l10n.t('Open an architecture before reverting history.');
+			}
+			if (canvas.hasUnsavedChangesFor(graph)) {
+				return l10n.t('Save or discard Studio changes before reverting history.');
+			}
+			if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+				return l10n.t('Save or discard unsaved Terraform editor changes before reverting history.');
+			}
+			return undefined;
+		},
+		restoreSnapshot: async snapshotId => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return { ok: false, message: l10n.t('Open an architecture before restoring history.') };
+			}
+			const previewResult = await callService<unknown>('previewRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: graph.sourceRevision,
+				snapshotId,
+			});
+			if (!previewResult.ok) {
+				return { ok: false, message: errorMessage(previewResult.error.code) };
+			}
+			const preview = parseRestoreSnapshotPreview(previewResult.value);
+			if (!preview || preview.snapshotId !== snapshotId) {
+				return { ok: false, message: l10n.t('CloudForge received an unexpected restore preview.') };
+			}
+			const applyResult = await callService<unknown>('applyRestoreSnapshot', {
+				workspaceId: graph.workspaceId,
+				architectureId: graph.architectureId,
+				expectedSourceRevision: preview.sourceRevision,
+				snapshotId: preview.snapshotId,
+				previewToken: preview.previewToken,
+			});
+			if (!applyResult.ok) {
+				return { ok: false, message: errorMessage(applyResult.error.code) };
+			}
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
+			}
+			return { ok: true };
+		},
+		deleteCreatedFile: async fileName => {
+			const folder = projectControllerRef.current?.projectFolder();
+			if (!folder || !isPathComponent(currentArchitectureName) || !isSafeHistoryFile(fileName)) {
+				return { ok: false, message: l10n.t('CloudForge will not remove {0}.', fileName) };
+			}
+			const uri = Uri.joinPath(folder, 'architectures', currentArchitectureName, fileName);
+			let bytes: Uint8Array;
+			try {
+				bytes = await workspace.fs.readFile(uri);
+			} catch {
+				return { ok: true, bytes: new Uint8Array() };
+			}
+			try {
+				await workspace.fs.delete(uri);
+			} catch {
+				return { ok: false, message: l10n.t('CloudForge could not remove {0}.', fileName) };
+			}
+			return { ok: true, bytes };
+		},
+		writeFileBack: async (fileName, bytes) => {
+			const folder = projectControllerRef.current?.projectFolder();
+			if (!folder || !isPathComponent(currentArchitectureName) || !isSafeHistoryFile(fileName)) {
+				return { ok: false, message: l10n.t('CloudForge will not write {0}.', fileName) };
+			}
+			try {
+				await workspace.fs.writeFile(Uri.joinPath(folder, 'architectures', currentArchitectureName, fileName), bytes);
+			} catch {
+				return { ok: false, message: l10n.t('CloudForge could not write {0}.', fileName) };
+			}
+			return { ok: true };
+		},
+		onChanged: async () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return;
+			}
+			const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
+			}
+		},
+	});
 	context.subscriptions.push(commands.registerCommand('cloudforge.extractMirrorSchema', async (rawKey?: unknown) => {
 		const preselectedKey: MirrorPackageKey | undefined = rawKey === undefined ? undefined : parseMirrorPackageKeyStrict(rawKey);
 		if (rawKey !== undefined && !preselectedKey) {
@@ -4432,9 +4588,16 @@ export function activate(context: ExtensionContext): void {
 		if (!applied.result.ok) {
 			return { ok: false as const, message: draftSaveErrorMessage(applied.result.error.code).message };
 		}
-		if (!parseSaveAllApply(applied.result.value)) {
+		const appliedSave = parseSaveAllApply(applied.result.value);
+		if (!appliedSave) {
 			return { ok: false as const, message: l10n.t('CloudForge could not confirm the save. Refresh the architecture before trying again.') };
 		}
+		await forgeHistory?.recordOperation({
+			architectureName: currentArchitectureName,
+			label: l10n.t('Added a template'),
+			createdFiles: appliedSave.files.filter(file => file.created).map(file => file.fileName),
+			snapshotIds: [],
+		});
 		templatesController.rememberOpenArchitecture(applied.target.architectureId);
 		const refreshed = await showGraph(provider, treeView, applied.target.workspaceId, applied.target.architectureId);
 		if (refreshed) {
@@ -4457,7 +4620,18 @@ export function activate(context: ExtensionContext): void {
 			} : undefined;
 		},
 		onDidChangeProject: projectChanged.event,
-		createArchitecture: (name, files, layout) => templatesController.createArchitectureFromTemplateFiles(name, files, layout),
+		createArchitecture: async (name, files, layout) => {
+			const created = await templatesController.createArchitectureFromTemplateFiles(name, files, layout);
+			if (created) {
+				await forgeHistory?.recordOperation({
+					architectureName: name,
+					label: l10n.t('Created {0} from a template', name),
+					createdFiles: files.map(file => file.fileName),
+					snapshotIds: [],
+				});
+			}
+			return created;
+		},
 		readActiveArchitecture,
 		applyNewArchitectureFiles,
 		isValidArchitectureName,
@@ -4485,6 +4659,7 @@ export function activate(context: ExtensionContext): void {
 		projectWorkspaceId: () => projectControllerRef.current?.current?.workspaceId,
 		onDidChangeProject: projectChanged.event,
 		openNodeSource: (graph, nodeId) => openNodeSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, nodeId),
+		reloadArchitecture: (workspaceId, architectureId) => reloadOpenArchitecture(workspaceId, architectureId).then(() => undefined),
 	});
 
 	// Stage 12B: Learning Studio, 12 baked-in skills, 6 multi-cloud starter blueprints,
@@ -4494,17 +4669,9 @@ export function activate(context: ExtensionContext): void {
 		getGraph: () => provider.getGraph(),
 		onDidChangeGraph: provider.onDidChangeTreeData,
 		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined,
-		async reloadActiveArchitecture() {
+		reloadActiveArchitecture() {
 			const current = provider.getGraph();
-			if (!current) {
-				return;
-			}
-			const refreshed = await showGraph(provider, treeView, current.workspaceId, current.architectureId);
-			if (refreshed) {
-				updateStatusBar(refreshed);
-				syncProblems(refreshed);
-				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
-			}
+			return current ? reloadOpenArchitecture(current.workspaceId, current.architectureId).then(() => undefined) : Promise.resolve();
 		}
 	});
 

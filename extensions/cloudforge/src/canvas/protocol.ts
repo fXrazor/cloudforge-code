@@ -810,6 +810,12 @@ export type ExtensionToWebviewMessage =
 		readonly graph: CanvasGraphSnapshot;
 		readonly viewState: CanvasViewState;
 		readonly notice: CanvasNotice | null;
+		/**
+		 * A history restore just wrote the files. The canvas adopts this graph as the new
+		 * undo baseline. An ordinary refresh leaves this unset and rebases, so canvas undo
+		 * keeps unsaved edits when something else changes the files.
+		 */
+		readonly historyCheckpoint?: boolean;
 	}
 	| {
 		readonly type: 'selectNode';

@@ -267,7 +267,7 @@ test('Stage 5 guarded save parsers and Webview protocol validation enforce stric
 
 	assert.match(draftSaveErrorMessage('SCOPE_DENIED').message, /Reopen the architecture/);
 	assert.doesNotMatch(draftSaveErrorMessage('SCOPE_DENIED').message, /imported repositor/i);
-	assert.match(draftSaveErrorMessage('STALE_SOURCE').message, /Refresh/i);
+	assert.match(draftSaveErrorMessage('STALE_SOURCE').message, /Try that again/);
 });
 
 test('Stage 6 cloud regions and dependency report adapters parse sanitized payloads and reject invalid fields', () => {
