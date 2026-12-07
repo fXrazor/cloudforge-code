@@ -751,6 +751,8 @@ export type ExtensionToWebviewMessage =
 		readonly message: string;
 		/** What the start screen offers when no architecture is open. */
 		readonly start?: CanvasStartContext;
+		/** The drawing on the start canvas was saved as an architecture: start from blank again. */
+		readonly clear?: boolean;
 	}
 	| {
 		readonly type: 'runValidation';

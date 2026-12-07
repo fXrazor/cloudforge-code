@@ -95,6 +95,11 @@ interface PendingNewProject {
 	readonly createdAt: number;
 }
 
+interface CanvasDraft {
+	readonly files: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout: TemplateLayoutSeed;
+}
+
 /**
  * The window's CloudForge project (D2), plus the import (D4), clone (D5), and create flows. One
  * instance per window; the service holds the actual grant and the bridge tracks its IDs.
@@ -843,9 +848,10 @@ export class ProjectController implements Disposable {
 		return target;
 	}
 
-	async createProject(explicitNewWindow?: boolean, draft?: { readonly files: readonly { readonly fileName: string; readonly contents: string }[]; readonly layout: TemplateLayoutSeed }): Promise<boolean> {
+	/** Creates a project in a folder the user picks (the broker opens the picker) and opens it. */
+	async createProject(explicitNewWindow?: boolean, draft?: CanvasDraft): Promise<boolean> {
 		const name = await window.showInputBox({
-			title: l10n.t('Create a CloudForge project'),
+			title: draft ? l10n.t('Save Your Drawing in a New CloudForge Project') : l10n.t('Create a CloudForge project'),
 			prompt: l10n.t('Project name. You will choose the folder to create it in next.'),
 			validateInput: value => isValidArchitectureName(value.trim()) ? undefined : l10n.t('Use a valid Windows folder name.')
 		});

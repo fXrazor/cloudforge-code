@@ -2126,7 +2126,7 @@ export function activate(context: ExtensionContext): void {
 			);
 			if (created) {
 				// The drawing now lives in its own architecture tab; the start canvas goes back to blank.
-				canvas.refreshStartScreen();
+				canvas.refreshStartScreen(true);
 			}
 		},
 		onToggleFocusMode: setCanvasFocusMode,
