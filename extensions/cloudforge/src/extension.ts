@@ -2058,12 +2058,12 @@ export function activate(context: ExtensionContext): void {
 				return { ok: false, message: l10n.t('Could not write the exported file.') };
 			}
 		},
-		async onRenameArchitecture(_workspaceId, architectureId, name) {
+		async onRenameArchitecture(_workspaceId, architectureId, name, currentName) {
 			const controller = projectControllerRef.current;
 			if (!controller) {
 				return { ok: false, message: l10n.t('Open a CloudForge project to rename its architectures.') };
 			}
-			return controller.renameArchitecture(architectureId, name);
+			return controller.renameArchitecture(architectureId, name, currentName);
 		},
 		startContext() {
 			const controller = projectControllerRef.current;

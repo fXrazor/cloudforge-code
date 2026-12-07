@@ -169,7 +169,7 @@ export interface CanvasPanelHost {
 	/** Creates an architecture from a canvas drawn before any architecture was open. */
 	onSaveAsNewArchitecture?(files: readonly SaveAllFile[], layout: Record<string, unknown>): Promise<void>;
 	/** Renames the open architecture in its project; resolves with an error message on failure. */
-	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
+	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string, currentName?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	onToggleFocusMode?(active?: boolean): Promise<boolean>;
 	isFocusModeActive?(): boolean;
 	/** Called when the Studio webview finishes initializing for the active graph. */
@@ -1141,7 +1141,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'architectureRenamed', ok: false, name: message.name, message: 'Open a project architecture to rename it.' });
 					return;
 				}
-				const result = await this.host.onRenameArchitecture(graph.workspaceId, graph.architectureId, message.name);
+				const result = await this.host.onRenameArchitecture(graph.workspaceId, graph.architectureId, message.name, graph.architectureName);
 				this.post(result.ok ? { type: 'architectureRenamed', ok: true, name: message.name } : { type: 'architectureRenamed', ok: false, name: message.name, message: result.message });
 				return;
 			}

@@ -326,10 +326,14 @@ export class ProjectController implements Disposable {
 	 * and Terraform files stay put; the Projects view, status, canvas title and Studio all update.
 	 * Without `name` it asks with an input box. Without `architectureId` it renames the active one.
 	 */
-	async renameArchitecture(architectureId?: string, name?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
+	async renameArchitecture(architectureId?: string, name?: string, currentName?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
 		const project = this.project;
 		const id = architectureId ?? this.activeArchitectureIdValue;
-		const architecture = project?.architectures.find(item => item.architectureId === id);
+		// A reconnect (e.g. right after a new project creates its first architecture) gives every
+		// architecture a new id; a canvas tab still on the old id is matched by its name instead.
+		const byName = currentName ? project?.architectures.filter(item => item.displayName.toLowerCase() === currentName.toLowerCase()) : undefined;
+		const architecture = project?.architectures.find(item => item.architectureId === id)
+			?? (byName?.length === 1 ? byName[0] : undefined);
 		if (!project || !architecture) {
 			const message = l10n.t('Open a CloudForge project architecture before renaming it.');
 			if (name === undefined) {
