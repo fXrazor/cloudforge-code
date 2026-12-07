@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Adding a template reselects the open architecture (7 December 2026)
+
+The Template Library can show the open project while the service has a different architecture selected, or still has the ids from before a reconnect. Adding the template then failed with "This canvas lost its link to the open project". The add now uses the same one-time recovery a canvas save uses: select the architecture again and retry the write. Not in the installed app. The installer was not rebuilt.
+
+Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` after this edit.
+
 ## CF-SDK-001 V3: GCP Live Offerings (`listGcpMachineTypes` & `listGcpGkeVersions`) — 7 December 2026
 
 - **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v3-gcp-live-offerings` (based on `origin/main` `3a9f5f33d63`), paired with `CloudForge-Backend` PR #33 merged on `origin/main` at `4bfa672ce421687ea3678426b14c39e4c6875587` (protocol v1 additive `listGcpMachineTypes` & `listGcpGkeVersions`, zero new Cargo dependencies).

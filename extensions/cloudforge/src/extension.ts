@@ -4406,32 +4406,37 @@ export function activate(context: ExtensionContext): void {
 		if (!files.length || files.length > 16 || files.some(file => !isArchitectureSourceName(file.fileName))) {
 			return { ok: false as const, message: l10n.t('CloudForge could not add this template. Review the plan again.') };
 		}
-		const previewed = await callService<unknown>('previewFocusedSaveBatch', {
-			workspaceId: graph.workspaceId,
-			architectureId: graph.architectureId,
+		// The project view can stay open while the service has a different architecture selected,
+		// or has minted new ids after a reconnect. The same recovery a canvas save uses selects
+		// this architecture and retries once.
+		const requested = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		const previewed = await callWritable(requested, target => callService<unknown>('previewFocusedSaveBatch', {
+			workspaceId: target.workspaceId,
+			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
 			files: files.map(file => ({ fileName: file.fileName, contents: file.contents })),
-		});
-		if (!previewed.ok) {
-			return { ok: false as const, message: draftSaveErrorMessage(previewed.error.code).message };
+		}));
+		if (!previewed.result.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
 		}
-		const preview = parseSaveAllPreview(previewed.value);
+		const preview = parseSaveAllPreview(previewed.result.value);
 		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
 			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
 		}
-		const applied = await callService<unknown>('applyFocusedSaveBatch', {
-			workspaceId: graph.workspaceId,
-			architectureId: graph.architectureId,
+		const applied = await callWritable(previewed.target, target => callService<unknown>('applyFocusedSaveBatch', {
+			workspaceId: target.workspaceId,
+			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
 			previewToken: preview.previewToken,
-		});
-		if (!applied.ok) {
-			return { ok: false as const, message: draftSaveErrorMessage(applied.error.code).message };
+		}));
+		if (!applied.result.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(applied.result.error.code).message };
 		}
-		if (!parseSaveAllApply(applied.value)) {
+		if (!parseSaveAllApply(applied.result.value)) {
 			return { ok: false as const, message: l10n.t('CloudForge could not confirm the save. Refresh the architecture before trying again.') };
 		}
-		const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+		templatesController.rememberOpenArchitecture(applied.target.architectureId);
+		const refreshed = await showGraph(provider, treeView, applied.target.workspaceId, applied.target.architectureId);
 		if (refreshed) {
 			updateStatusBar(refreshed);
 			syncProblems(refreshed);
