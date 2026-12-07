@@ -4259,22 +4259,24 @@ export function activate(context: ExtensionContext): void {
 		if (!files.length || files.length > 16 || files.some(file => !isArchitectureSourceName(file.fileName))) {
 			return { ok: false as const, message: l10n.t('CloudForge could not add this template. Review the plan again.') };
 		}
-		const previewed = await callService<unknown>('previewFocusedSaveBatch', {
-			workspaceId: graph.workspaceId,
-			architectureId: graph.architectureId,
+		// The service writes only into the architecture it has selected, and the Template Library tab
+		// does not select one the way a canvas tab does. Select it, then recover once if the scope moved.
+		await callService<unknown>('selectArchitecture', { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
+		const previewed = await callWritable({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, target => callService<unknown>('previewFocusedSaveBatch', {
+			...target,
 			expectedSourceRevision: sourceRevision,
 			files: files.map(file => ({ fileName: file.fileName, contents: file.contents })),
-		});
-		if (!previewed.ok) {
-			return { ok: false as const, message: draftSaveErrorMessage(previewed.error.code).message };
+		}));
+		if (!previewed.result.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
 		}
-		const preview = parseSaveAllPreview(previewed.value);
+		const preview = parseSaveAllPreview(previewed.result.value);
 		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
 			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
 		}
+		const target = previewed.target;
 		const applied = await callService<unknown>('applyFocusedSaveBatch', {
-			workspaceId: graph.workspaceId,
-			architectureId: graph.architectureId,
+			...target,
 			expectedSourceRevision: sourceRevision,
 			previewToken: preview.previewToken,
 		});
@@ -4284,7 +4286,7 @@ export function activate(context: ExtensionContext): void {
 		if (!parseSaveAllApply(applied.value)) {
 			return { ok: false as const, message: l10n.t('CloudForge could not confirm the save. Refresh the architecture before trying again.') };
 		}
-		const refreshed = await showGraph(provider, treeView, graph.workspaceId, graph.architectureId);
+		const refreshed = await showGraph(provider, treeView, target.workspaceId, target.architectureId);
 		if (refreshed) {
 			updateStatusBar(refreshed);
 			syncProblems(refreshed);
