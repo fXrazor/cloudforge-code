@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Main is restored onto the product history (7 December 2026)
+
+GitHub `main` had been moved onto a side history (`7e51517`) and no longer contained the 55 commits after `645188a`, including the catalogue shelf, the no-op save fix, live Azure/AWS/GCP offerings, and the start-canvas draft. This merge puts that history back and keeps the six commits from the side history: graph traversal indexing, the performance baseline, and the editable-forms expansion. The graph-performance handoff text lives with [the baseline](docs/cloudforge/graph-performance-baseline.md). Not an installer build.
+
 ## Templates sidebar can download a catalogue package (7 December 2026)
 
 The library page lists packages that are not on this PC. The Templates view did not. It now has an **Available to download** section, filled from the same verified index, capped at 48 rows. Choosing a row, or the inline Download action, calls `downloadOnlineTemplatePackage`. After that the package moves to Downloaded. Refresh reloads the index. Not clicked through in the installed app.
