@@ -1127,6 +1127,11 @@ export function changedFilePayloads(
 	return payloads.slice(0, 16);
 }
 
+/** The guarded merge would write nothing: every checked file already matches disk. */
+export function savePreviewMatchesDisk(preview: { readonly files: readonly { readonly changed: boolean }[] } | null | undefined): boolean {
+	return !!preview && preview.files.length > 0 && preview.files.every(file => !file.changed);
+}
+
 /**
  * Serialize Studio's presentation state (mode, theme, selection, inspector, viewports, and
  * node positions) into the canonical `CanvasViewState` contract persisted by `CloudForgeCanvasPanel`.

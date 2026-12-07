@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## A no-op canvas save no longer blocks Organise (7 December 2026)
+
+Adding a template writes its `.tf` file, then the canvas can still look dirty: Save lists those files and the guarded merge reports every one unchanged (disk revision and preview revision match, “0 of N files will change”). Organise treated that as unsaved work and refused to run. When a save-all preview changes nothing and the canvas is still the one that was checked, Studio adopts that canvas as the saved baseline and says nothing will be written. Organise can then split files. A real edit that arrives while the preview is in flight is not adopted. Terraform still loads every `.tf` file in the architecture folder as one configuration; moving a block between files in that folder does not change what it applies when the address stays the same. Not in the installed app. The installer was not rebuilt.
+
+Checks: `node --experimental-strip-types --test src/serviceAdapter.test.ts` passed (35 pass, 0 fail). Studio `tsc -p extensions/cloudforge/studio/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
 ## Adding a template reselects the open architecture (7 December 2026)
 
 The Template Library can show the open project while the service has a different architecture selected, or still has the ids from before a reconnect. Adding the template then failed with "This canvas lost its link to the open project". The add now uses the same one-time recovery a canvas save uses: select the architecture again and retry the write. Not in the installed app. The installer was not rebuilt.

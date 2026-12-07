@@ -60,7 +60,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, savePreviewMatchesDisk, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -268,6 +268,8 @@ export function Studio() {
 	const autoCodeSaveRef = useRef<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>());
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
+	/** The canvas a save-all preview was built from, so a no-op result can clear that canvas only. */
+	const saveAllCheckedRef = useRef<Architecture | null>(null);
 	const hostArchitectureIdRef = useRef<string | null>(null);
 	useEffect(()=>{if(!message){return;}const timer=setTimeout(()=>setMessage(''),5000);return()=>clearTimeout(timer);},[message]);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
@@ -842,8 +844,18 @@ export function Studio() {
 				case 'saveAllPreview':
 					setSaving(false);
 					if (incoming.result.ok) {
-						setSaveAllPreview(incoming.result.preview);
+						const preview = incoming.result.preview;
+						setSaveAllPreview(preview);
 						setSaveAllError(null);
+						// The canvas can differ from the copy it loaded while the merge still
+						// writes nothing, which is what a template add leaves behind. Catch the
+						// baseline up so Organise is not stuck behind a save that cannot run.
+						if (savePreviewMatchesDisk(preview) && saveAllCheckedRef.current === architectureRef.current) {
+							const present = architectureRef.current;
+							setHostBaseline(present);
+							hostBaselineRef.current = present;
+							setMessage('Nothing to save: the Terraform files already match the canvas.');
+						}
 					} else {
 						setSaveAllPreview(null);
 						setSaveAllError(incoming.result.error);
@@ -1223,6 +1235,7 @@ export function Studio() {
 	const projectFileAdditions = useMemo(() => hostSnapshot ? missingProjectFiles(architecture, scaffoldInventory) : [], [architecture, scaffoldInventory, hostSnapshot]);
 
 	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles) => {
+		saveAllCheckedRef.current = architecture;
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
 		setSaveAllFiles(payloads.map(payload => payload.fileName));
 		setSaveAllPreview(null);
