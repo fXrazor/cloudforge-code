@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { groupServices, iconPathsFromCatalogues, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes, warmIconPaths } from './catalogue.ts';
+import { architectureIconPaths, groupServices, iconPathsFromCatalogues, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes, warmIconPaths } from './catalogue.ts';
+import { registerCatalogueIcons } from './coreIcons.ts';
 import type { CatalogueEntry } from './model.ts';
 import type { Provider, Resource } from './model.ts';
 import { editableFields, additionalBlocks } from './formDefinition.ts';
@@ -75,4 +76,18 @@ test('catalogue preload keeps each icon path once and drops paths that leave the
 	const seen: string[] = [];
 	await warmIconPaths(paths, async path => { seen.push(path); });
 	assert.deepEqual(seen, paths);
+});
+
+test('the open architecture waits on its own icons, and a second request shares the load', async () => {
+	registerCatalogueIcons([{ type: 'azurerm_virtual_network', icon: 'catalog-icons/azure/vnet.svg' }]);
+	const paths = architectureIconPaths([
+		{ catalogue: { type: 'azurerm_virtual_network', icon: 'azure-resource-groups.svg' } },
+		{ catalogue: { type: 'azurerm_virtual_network', icon: 'azure-resource-groups.svg' } },
+		{ iconOverride: { icon: '../nope.svg' } },
+	]);
+	assert.deepEqual(paths, ['catalog-icons/azure/vnet.svg']);
+	let loads = 0;
+	const load = (path: string) => { loads += 1; return Promise.resolve(path).then(() => undefined); };
+	await Promise.all([warmIconPaths(['icons/shared.svg'], load), warmIconPaths(['icons/shared.svg'], load)]);
+	assert.equal(loads, 1);
 });
