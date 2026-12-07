@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileBelongsToArchitecture, historyFileName, historyItemsForFile } from '../src/history/timeline.ts';
-import { buildHistorySteps, planJump, planUndoOne, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
+import { buildHistorySteps, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
 import type { RecoverySnapshot } from '../src/project/architectureWorkflows.ts';
 
 const main = (id: string, fileName: string): RecoverySnapshot => ({
@@ -77,4 +77,22 @@ test('a multi-file save claims only the snapshots from that save', () => {
 	const back = planJump(steps, [older, left, right], older.snapshotId);
 	assert.deepEqual(back?.restores, [left.snapshotId, right.snapshotId]);
 	assert.deepEqual(back?.deletes, []);
+});
+
+test('renaming an architecture keeps its history steps', () => {
+	const operation: HistoryOperation = {
+		id: 'op-1',
+		architectureName: 'NEXT2-PROJECT',
+		at: 5_000,
+		label: 'Added a template',
+		createdFiles: ['app.tf'],
+		snapshotIds: [],
+	};
+	const other: HistoryOperation = { ...operation, id: 'op-2', architectureName: 'other' };
+	const renamed = renameHistoryOperations([operation, other], 'NEXT2-PROJECT', 'renamed');
+	assert.equal(renamed[0]?.architectureName, 'renamed');
+	assert.equal(renamed[1], other);
+	assert.equal(renameHistoryOperations(renamed, 'renamed', 'renamed'), renamed);
+	const steps = buildHistorySteps([], renamed, 'renamed');
+	assert.deepEqual(steps.map(step => step.label), ['Added a template']);
 });

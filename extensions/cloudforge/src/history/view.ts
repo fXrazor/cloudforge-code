@@ -32,6 +32,7 @@ import {
 	parseHistoryOperations,
 	planJump,
 	planUndoOne,
+	renameHistoryOperations,
 	snapshotsSince,
 	stepsForFile,
 	type HistoryOperation,
@@ -51,6 +52,8 @@ export interface ForgeHistory {
 	recordOperation(input: { readonly architectureName: string; readonly label: string; readonly createdFiles: readonly string[]; readonly snapshotIds: readonly string[] }): Promise<void>;
 	/** Group a multi-file save into one step when the service snapshotted more than one file. */
 	recordSave(input: { readonly architectureName: string; readonly startedAt: number; readonly fileNames: readonly string[] }): Promise<void>;
+	/** Keep saved steps when the architecture folder is renamed. */
+	renameArchitecture(from: string, to: string): Promise<void>;
 }
 
 export function activateForgeHistory(context: ExtensionContext, options: {
@@ -131,6 +134,15 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 				createdFiles: [],
 				snapshotIds,
 			});
+		},
+		async renameArchitecture(from, to) {
+			const current = operations();
+			const next = renameHistoryOperations(current, from, to);
+			if (next === current) {
+				return;
+			}
+			await state.update(OPERATIONS_KEY, next);
+			publish();
 		},
 	};
 

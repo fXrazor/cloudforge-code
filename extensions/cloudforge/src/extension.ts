@@ -4466,7 +4466,9 @@ export function activate(context: ExtensionContext): void {
 			if (!graph || graph.architectureId !== architectureId) {
 				return;
 			}
+			const previousName = currentArchitectureName;
 			currentArchitectureName = name;
+			void forgeHistory?.renameArchitecture(previousName, name);
 			updateStatusBar(graph);
 			// Re-send the same graph with the new title; Studio keeps its unsaved canvas edits.
 			canvas.updateIfOpen(toCanvasSnapshot(graph, name));

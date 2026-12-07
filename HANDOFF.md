@@ -2,7 +2,7 @@
 
 ## Forge History follows the open architecture (7 December 2026)
 
-One architecture, one Timeline. Click a step to undo that step. Other steps stay. Ctrl+Z undoes unsaved canvas edits (the webview shell no longer swallows it). After a saved-step restore, Ctrl+Z starts from the restored files. If files change while you are working, the canvas updates itself, keeps those edits, and asks you to try the action again. Unsaved text in a Terraform editor shows on the canvas and is not treated as the saved file. A save, check, plan, or file move that was in flight when the files changed still gets an answer, and the canvas reloads instead of spinning. The same sentence is used for save, checks, plan, init, and deploy. Not clicked through in the installed app.
+One architecture, one Timeline. Click a step to undo that step. Other steps stay. Ctrl+Z undoes unsaved canvas edits (the webview shell no longer swallows it). After a saved-step restore, Ctrl+Z starts from the restored files. If files change while you are working, the canvas updates itself, keeps those edits, and asks you to try the action again. Unsaved text in a Terraform editor shows on the canvas and is not treated as the saved file. A save, check, plan, or file move that was in flight when the files changed still gets an answer, and the canvas reloads instead of spinning. The same sentence is used for save, checks, plan, init, and deploy. Renaming the architecture keeps its Timeline steps. Not clicked through in the installed app.
 
 Check: `node --experimental-strip-types --test extensions/cloudforge/test/forgeHistory.test.ts`.
 
