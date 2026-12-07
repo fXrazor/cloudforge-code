@@ -1006,8 +1006,14 @@ function withOutputRenames(changes: SourceChanges, architecture: Architecture, b
 	return renames.length ? { ...changes, renames: [...changes.renames, ...renames] } : changes;
 }
 
-function baselineContents(baseline: Architecture, fileName: string): string {
-	return projectSourceFiles(baseline).includes(fileName) ? terraformCode(baseline, undefined, fileName) : terraformCode(baseline);
+function baselineContents(baseline: Architecture, fileName: string, knownProjectFiles: ReadonlySet<string>): string {
+	if (projectSourceFiles(baseline).includes(fileName)) {
+		return terraformCode(baseline, undefined, fileName);
+	}
+	if (knownProjectFiles.has(fileName) || projectSourceFiles(baseline).length > 1) {
+		return '';
+	}
+	return terraformCode(baseline);
 }
 
 export function buildDraftSavePayload(
@@ -1021,16 +1027,24 @@ export function buildDraftSavePayload(
 		? fileName
 		: defaultTargetTfFile(architecture, selectedResourceId);
 	const files = projectSourceFiles(architecture);
+	const knownProjectFiles = new Set<string>([
+		...(baseline ? projectSourceFiles(baseline) : []),
+		...(snapshot?.nodes.map(node => node.sourceFile).filter((name): name is string => typeof name === 'string' && name.length > 0) ?? []),
+	]);
+	// TF-02: if `safeName` previously held declarations on disk/baseline and was emptied by a move
+	// or delete (or if the architecture already spans multiple `.tf` files), emit empty contents for
+	// `safeName` instead of dumping the whole architecture into it. Keep the whole-architecture
+	// fallback only when exporting a single-file draft into an explicitly chosen brand-new filename.
 	const contents = files.includes(safeName)
 		? terraformCode(architecture, undefined, safeName)
-		: terraformCode(architecture);
+		: (knownProjectFiles.has(safeName) || files.length > 1 ? '' : terraformCode(architecture));
 	return {
 		fileName: safeName,
 		contents,
 		...withOutputRenames(sourceChanges(architecture, snapshot, safeName), architecture, baseline, safeName),
 		// What the canvas generated for this file when it loaded it: the service then applies only
 		// what changed since, so canvas defaults never overwrite values in the file.
-		...(baseline && baseline !== architecture ? { baseContents: baselineContents(baseline, safeName) } : {}),
+		...(baseline && baseline !== architecture ? { baseContents: baselineContents(baseline, safeName, knownProjectFiles) } : {}),
 	};
 }
 
@@ -1104,6 +1118,16 @@ export function newArchitectureFiles(architecture: Architecture): { fileName: st
 		.map(fileName => ({ fileName, contents: terraformCode(architecture, undefined, fileName) }));
 }
 
+export const SAVE_ALL_BATCH_LIMIT = 16;
+
+export interface SaveAllBatchEntry {
+	readonly fileName: string;
+	readonly contents: string;
+	readonly removeAddresses?: readonly string[];
+	readonly renames?: readonly { readonly from: string; readonly to: string }[];
+	readonly baseContents?: string;
+}
+
 export function changedFilePayloads(
 	architecture: Architecture,
 	snapshot?: HostGraphSnapshot | null,
@@ -1125,7 +1149,43 @@ export function changedFilePayloads(
 		}
 		payloads.push({ fileName, contents, ...changes, baseContents });
 	}
-	return payloads.slice(0, 16);
+	return payloads;
+}
+
+/**
+ * TF-03: Partition all changed canvas payloads plus optional missing project-file additions into
+ * the 16-file guarded RPC batch (`batchFiles`) and any overflow (`deferredFileNames`) so no file
+ * is ever silently omitted before confirmation or after apply.
+ */
+export function planSaveAllBatch(
+	payloads: readonly DraftSavePayload[],
+	additions: readonly { readonly fileName: string; readonly contents: string }[],
+	limit: number = SAVE_ALL_BATCH_LIMIT,
+): {
+	readonly allFiles: readonly SaveAllBatchEntry[];
+	readonly batchFiles: readonly SaveAllBatchEntry[];
+	readonly deferredFileNames: readonly string[];
+} {
+	const files: SaveAllBatchEntry[] = payloads.map(payload => ({
+		fileName: payload.fileName,
+		contents: payload.contents,
+		...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
+		...(payload.renames.length ? { renames: payload.renames } : {}),
+		...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
+	}));
+	for (const addition of additions) {
+		const index = files.findIndex(file => file.fileName.toLowerCase() === addition.fileName.toLowerCase());
+		if (index >= 0) {
+			files[index] = { ...files[index], contents: files[index].contents.trimEnd() + '\n\n' + addition.contents };
+		} else {
+			files.push({ fileName: addition.fileName, contents: addition.contents });
+		}
+	}
+	return {
+		allFiles: files,
+		batchFiles: files.slice(0, limit),
+		deferredFileNames: files.slice(limit).map(file => file.fileName),
+	};
 }
 
 /** The guarded merge would write nothing: every checked file already matches disk. */

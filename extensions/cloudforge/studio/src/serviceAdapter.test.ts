@@ -8,7 +8,7 @@ import { createHistory, historyReducer } from './model.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, liveSchemaOutputs, type HostFormSchema } from './liveSchema.ts';
 import { additionalBlocks, editableFields } from './formDefinition.ts';
 import { architectureDiagnostics, isStaleDiagnostic } from './diagnostics.ts';
-import { sourceChanges, buildDraftSavePayload, changedFilePayloads, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
+import { sourceChanges, buildDraftSavePayload, changedFilePayloads, planSaveAllBatch, SAVE_ALL_BATCH_LIMIT, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
 import { projectResourceFiles, terraformCode, terraformCode as codeFor } from './terraformProjection.ts';
 import { describeMerge } from './draftSaveMerge.ts';
 import { buildResourceDraft, parseSchemaPreview } from './resourceDraft.ts';
@@ -296,6 +296,23 @@ test('buildHostViewState serializes positions, mode, theme, selection, and viewp
 	assert.equal(typeof state.nodePositions.visual?.['rg-1']?.x, 'number');
 });
 
+test('host view state reopens a mixed drawing/resource frame after the graph renumbers its resource', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws', architectureId: 'arch', architectureName: 'Workload',
+		status: 'complete', sourceRevision: '1'.repeat(64), edges: [], diagnostics: [],
+		nodes: [{ id: 'old', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'main', label: 'main', hasSource: true }],
+	};
+	const { architecture } = projectGraphSnapshotToArchitecture(snapshot);
+	const geometry = { positions: { visual: { x: 10, y: 20 }, technical: { x: 0, y: 0 } }, width: 100, height: 80 };
+	architecture.items = [
+		{ ...geometry, id: 'frame', kind: 'frame', text: 'Workload', members: ['old', 'note'] },
+		{ ...geometry, id: 'note', kind: 'note', text: 'Review', members: [] },
+	];
+	const viewState = buildHostViewState({ architecture, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false, viewports: {} });
+	const reopened = projectGraphSnapshotToArchitecture({ ...snapshot, nodes: [{ ...snapshot.nodes[0], id: 'new' }] }, { viewState });
+	assert.deepEqual(reopened.architecture.items.find(item => item.id === 'frame')?.members, ['new', 'note']);
+});
+
 test('resolveProviderRegions merges live Rust Stage 6 cloudRegions with fallback defaults', () => {
 	const azurePayload: HostCloudRegionsPayload = {
 		provider: 'azure',
@@ -420,6 +437,48 @@ test('save payloads carry the load-time canvas text so the service applies only 
 	assert.equal(buildDraftSavePayload(baseline, 'main.tf', 'network', null, baseline).baseContents, undefined);
 });
 
+test('TF-02: single-file save of an emptied project file never dumps unrelated files, while an explicit new file exports the single-file configuration', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-tf02',
+		architectureId: 'arch-tf02',
+		architectureName: 'Split',
+		sourceRevision: 'a'.repeat(64),
+		status: 'complete',
+		nodes: [
+			{ id: 'rg-1', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'rg_hub', label: 'rg_hub', hasSource: true, sourceFile: 'a.tf' },
+			{ id: 'vnet-1', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'vnet_hub', label: 'vnet_hub', hasSource: true, sourceFile: 'b.tf' },
+		],
+		edges: [],
+		diagnostics: [],
+	};
+	const baseline = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	// Move the last declaration out of a.tf into b.tf while b.tf contains vnet_hub.
+	const moved = {
+		...baseline,
+		resources: baseline.resources.map(r => r.id === 'rg-1' ? { ...r, sourceFile: 'b.tf' } : r),
+	};
+	const emptiedPayload = buildDraftSavePayload(moved, 'a.tf', undefined, snapshot, baseline);
+	assert.equal(emptiedPayload.fileName, 'a.tf');
+	assert.equal(emptiedPayload.contents, '', 'emptied a.tf must not dump b.tf resources');
+	assert.doesNotMatch(emptiedPayload.contents, /azurerm_virtual_network/);
+	assert.match(emptiedPayload.baseContents ?? '', /azurerm_resource_group/);
+
+	// Deleting the last declaration from a.tf also produces empty contents + removeAddresses for a.tf only.
+	const deleted = {
+		...baseline,
+		resources: baseline.resources.filter(r => r.id !== 'rg-1'),
+	};
+	const deletedPayload = buildDraftSavePayload(deleted, 'a.tf', undefined, snapshot, baseline);
+	assert.equal(deletedPayload.contents, '');
+	assert.deepEqual(deletedPayload.removeAddresses, ['azurerm_resource_group.rg_hub']);
+
+	// An explicitly chosen brand-new filename on a single-file architecture remains usable for creating a new file.
+	const singleFile = schemaSample();
+	const newFilePayload = buildDraftSavePayload(singleFile, 'brand-new.tf', undefined, null, null);
+	assert.equal(newFilePayload.fileName, 'brand-new.tf');
+	assert.match(newFilePayload.contents, /azurerm_virtual_network/);
+});
+
 test('save all sends only the files the canvas changed, including a file emptied by a move', () => {
 	const baseline = schemaSample();
 	const files = projectResourceFiles(baseline);
@@ -436,6 +495,35 @@ test('save all sends only the files the canvas changed, including a file emptied
 	const added = both.find(payload => payload.fileName === 'network.tf')!;
 	assert.equal(added.baseContents, '');
 	assert.match(added.contents, /azurerm_virtual_network/);
+});
+
+test('TF-03: changedFilePayloads returns all >16 changed files and planSaveAllBatch identifies deferred files beyond the 16-file batch limit', () => {
+	const baseline = schemaSample();
+	const template = baseline.resources[0];
+	const addedResources = Array.from({ length: 18 }, (_, index) => ({
+		...template,
+		id: `extra-${index + 1}`,
+		name: `extra-${index + 1}`,
+		terraformName: `extra_${index + 1}`,
+		sourceFile: `file${String(index + 1).padStart(2, '0')}.tf`,
+	}));
+	const manyFiles = { ...baseline, resources: [...baseline.resources, ...addedResources] };
+	const payloads = changedFilePayloads(manyFiles, null, baseline);
+	assert.equal(payloads.length, 18, 'changedFilePayloads must not silently truncate past 16 files');
+
+	const batch = planSaveAllBatch(payloads, []);
+	assert.equal(batch.batchFiles.length, SAVE_ALL_BATCH_LIMIT);
+	assert.deepEqual(batch.deferredFileNames, ['file17.tf', 'file18.tf']);
+
+	// 16 changed files plus 2 missing project files (1 merging into an existing file, 1 creating versions.tf -> 17 total)
+	const sixteenPayloads = payloads.slice(0, 16);
+	const withProjectFiles = planSaveAllBatch(sixteenPayloads, [
+		{ fileName: 'FILE01.TF', contents: '# merged into file01.tf\n' },
+		{ fileName: 'versions.tf', contents: 'terraform {}\n' },
+	]);
+	assert.equal(withProjectFiles.batchFiles.length, 16);
+	assert.match(withProjectFiles.batchFiles[0].contents, /# merged into file01\.tf/);
+	assert.deepEqual(withProjectFiles.deferredFileNames, ['versions.tf']);
 });
 
 test('a save preview that changes no file already matches disk', () => {

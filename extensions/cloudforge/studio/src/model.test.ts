@@ -1046,3 +1046,57 @@ test('addConnectedItem preserves non-default dragged sourcePort with matching op
 	assert.equal(undone.present.items.length, 1);
 	assert.equal(undone.present.connections.length, 0);
 });
+
+test('moving a frame respects a locked descendant of a member container', () => {
+	const architecture = sampleArchitecture();
+	const drawItem = (id: string, x: number): BoardItem => ({ id, kind: 'note', text: id, width: 120, height: 80, positions: { visual: { x, y: 0 }, technical: { x, y: 0 } }, members: [] });
+	const before = {
+		...architecture,
+		resources: architecture.resources.map(resource => resource.id === 'vm' ? { ...resource, canvasLocked: true } : resource),
+		items: [{ ...drawItem('frame', 0), kind: 'frame' as const, members: ['network', 'note'] }, drawItem('note', 20)],
+	};
+	const moved = applyCanvasCommand(before, { kind: 'move', mode: 'visual', positions: { frame: { x: 100, y: 100 } } });
+	assert.equal(moved.items.find(item => item.id === 'note')!.positions.visual.x, 120);
+	assert.deepEqual(moved.resources, before.resources);
+});
+
+test('duplicate redirects explicit Terraform dependencies only when their targets were copied', () => {
+	const architecture = sampleArchitecture();
+	const vm = architecture.resources.find(resource => resource.id === 'vm')!;
+	vm.meta = { dependsOn: ['nic', 'network'] };
+	const fragment = selectionFragment(architecture, ['vm', 'nic']);
+	const copied = applyCanvasCommand(architecture, { kind: 'duplicate', fragment, idMap: { vm: 'vm-copy', nic: 'nic-copy' }, offset: 20 });
+	assert.deepEqual(copied.resources.find(resource => resource.id === 'vm-copy')?.meta?.dependsOn, ['nic-copy', 'network']);
+	assert.deepEqual(vm.meta.dependsOn, ['nic', 'network']);
+	const vmCopyHcl = terraformCode(copied, 'vm-copy');
+	assert.match(vmCopyHcl, /azurerm_network_interface\.nic-application_copy/);
+	assert.match(vmCopyHcl, /azurerm_virtual_network\.vnet-production/);
+});
+
+test('duplicating preserves the form association of additional Terraform inside nested blocks', () => {
+	const architecture = sampleArchitecture();
+	const vm = architecture.resources.find(resource => resource.id === 'vm')!;
+	vm.blocks = [{ id: 'outer', type: 'outer', values: {}, blocks: [{ id: 'inner', type: 'inner', values: {}, blocks: [] }] }];
+	vm.terraformExtras = {
+		attrs: {},
+		blocks: [{
+			type: 'outer',
+			labels: [],
+			resourceBlockId: 'outer',
+			body: {
+				attrs: {},
+				blocks: [{ type: 'inner', labels: [], resourceBlockId: 'inner', body: { attrs: { setting: 'preserved' }, blocks: [] } }],
+			},
+		}],
+	};
+	const fragment = selectionFragment(architecture, ['vm']);
+	const result = applyCanvasCommand(architecture, { kind: 'duplicate', fragment, idMap: { vm: 'copy' }, offset: 20 });
+	const copy = result.resources.find(resource => resource.id === 'copy')!;
+	const outer = copy.terraformExtras!.blocks[0];
+	assert.equal(outer.resourceBlockId, copy.blocks[0].id);
+	assert.equal(outer.body.blocks[0].resourceBlockId, copy.blocks[0].blocks[0].id);
+	assert.deepEqual(outer.body.blocks[0].body.attrs, { setting: 'preserved' });
+	assert.equal(vm.terraformExtras.blocks[0].resourceBlockId, 'outer');
+	assert.match(terraformCode(result, 'copy'), /setting\s*=\s*"preserved"/);
+	assert.match(terraformCode(result, 'vm'), /setting\s*=\s*"preserved"/);
+});

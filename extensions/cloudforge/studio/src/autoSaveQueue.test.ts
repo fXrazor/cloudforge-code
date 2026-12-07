@@ -14,8 +14,11 @@ import {
 	noteAutoSaveApplied,
 	noteAutoSavePreviewReady,
 	noteAutoSaveRevisionObserved,
+	noteAutoSaveScopeChanged,
 	noteAutoSaveSuperseded,
 	pauseAutoSave,
+	shouldBlockAutoSaveApply,
+	suspendAutoSavePreview,
 	type AutoSaveRequestBase,
 } from './autoSaveQueue.ts';
 
@@ -23,7 +26,7 @@ interface Req extends AutoSaveRequestBase {
 	readonly tag: string;
 }
 
-const req = (fileName: string, tag = fileName): Req => ({ fileName, tag });
+const req = (fileName: string, tag = fileName, scopeKey = 'ws-1|arch-1'): Req => ({ fileName, tag, scopeKey });
 const contents = (request: Req) => `contents:${request.tag}`;
 
 test('a fresh queue is idle and empty', () => {
@@ -111,7 +114,7 @@ test('Q03: an applied save waits for its acknowledged revision before draining',
 	assert.equal(state.phase, 'refresh');
 	assert.equal(state.awaitingRevision, 'rev-A');
 	assert.deepEqual(state.pending.map(r => r.fileName), ['B.tf']);
-	// A wrong/early revision does not advance.
+	// A wrong/early revision matching the pre-apply revision does not advance.
 	assert.equal(noteAutoSaveRevisionObserved(state, 'rev-old'), state);
 	// The acknowledged revision returns to idle, B still queued.
 	const idle = noteAutoSaveRevisionObserved(state, 'rev-A');
@@ -125,8 +128,8 @@ test('Q03: out-of-order apply responses still advance only from the awaited revi
 	state = enqueueAutoSave(state, req('A.tf'));
 	state = beginAutoSave(state, contents);
 	state = noteAutoSavePreviewReady(state);
-	state = noteAutoSaveApplied(state, 'rev-2');
-	// A stale revision arriving after the newer one is ignored.
+	state = noteAutoSaveApplied(state, 'rev-2', 'rev-1');
+	// The pre-apply stale revision arriving again is ignored.
 	assert.equal(noteAutoSaveRevisionObserved(state, 'rev-1'), state);
 	assert.equal(noteAutoSaveRevisionObserved(state, 'rev-2')?.phase, 'idle');
 });
@@ -145,4 +148,60 @@ test('pauseAutoSave drops the in-flight write and queued drafts', () => {
 	assert.equal(paused.phase, 'idle');
 	assert.equal(paused.active, null);
 	assert.deepEqual(paused.pending, []);
+});
+
+test('Restricted invalidates an outstanding preview even if Auto resumes before the reply', () => {
+	const first = req('main.tf');
+	const next = req('other.tf');
+	const preview = beginAutoSave(enqueueAutoSave(createAutoSaveQueueState<Req>(), first), contents);
+	const pending = suspendAutoSavePreview(enqueueAutoSave(preview, next));
+	assert.equal(pending.active, null);
+	assert.equal(canBeginAutoSave(pending), false);
+	assert.deepEqual(pending.pending, [first, next]);
+	const newer = req('main.tf', 'updated');
+	const resumed = beginAutoSave(noteAutoSaveSuperseded(enqueueAutoSave(pending, newer)), contents);
+	assert.equal(resumed.active?.contents, contents(newer));
+	assert.deepEqual(resumed.pending, [next]);
+	const applying = noteAutoSavePreviewReady(preview);
+	assert.equal(suspendAutoSavePreview(applying), applying);
+});
+
+test('TF-01: switching workspace or architecture clears queued and in-flight auto saves for the prior scope', () => {
+	let state = createAutoSaveQueueState<Req>();
+	state = enqueueAutoSave(state, req('main.tf', 'A1', 'ws-A|arch-1'));
+	state = enqueueAutoSave(state, req('network.tf', 'A2', 'ws-A|arch-1'));
+	state = beginAutoSave(state, contents);
+	// Same scope keeps active and pending intact.
+	assert.equal(noteAutoSaveScopeChanged(state, 'ws-A|arch-1'), state);
+	// Switching to project B or another architecture clears A's preview and queued files so B receives zero A writes.
+	const switched = noteAutoSaveScopeChanged(state, 'ws-B|arch-1');
+	assert.equal(switched.phase, 'idle');
+	assert.equal(switched.active, null);
+	assert.deepEqual(switched.pending, []);
+});
+
+test('TF-04: recovers from refresh when the host skips past the awaited revision while still ignoring the pre-apply revision', () => {
+	let state = createAutoSaveQueueState<Req>();
+	state = enqueueAutoSave(state, req('A.tf', 'A1'));
+	state = enqueueAutoSave(state, req('B.tf', 'B1'));
+	state = beginAutoSave(state, contents);
+	state = noteAutoSavePreviewReady(state);
+	// Apply occurred against pre-apply revision rev-A and returned rev-B.
+	state = noteAutoSaveApplied(state, 'rev-B', 'rev-A');
+	// Pre-apply revision rev-A does not unblock the queue.
+	assert.equal(noteAutoSaveRevisionObserved(state, 'rev-A'), state);
+	// Watcher skipped rev-B and delivered external revision rev-C: queue recovers to idle while retaining queued B.tf.
+	const recovered = noteAutoSaveRevisionObserved(state, 'rev-C');
+	assert.equal(recovered.phase, 'idle');
+	assert.equal(recovered.awaitingRevision, undefined);
+	assert.deepEqual(recovered.pending.map(r => r.fileName), ['B.tf']);
+});
+
+test('TF-05: blocks automatic apply when source conflicts exist or the target file buffer is dirty or invalid', () => {
+	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: true, dirtyFiles: [], invalidFiles: [] }), 'conflicts');
+	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: false, dirtyFiles: ['main.tf'], invalidFiles: [] }), 'dirty-buffer');
+	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: false, dirtyFiles: ['MAIN.TF'], invalidFiles: [] }), 'dirty-buffer');
+	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: false, dirtyFiles: [], invalidFiles: ['main.tf'] }), 'invalid-buffer');
+	// An unrelated dirty file does not block saving main.tf.
+	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: false, dirtyFiles: ['other.tf'], invalidFiles: [] }), null);
 });

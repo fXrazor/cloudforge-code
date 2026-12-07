@@ -84,3 +84,10 @@ test('optional presentation fields round-trip when well-typed', () => {
 	assert.equal(restored[0].bold, true);
 	assert.equal(restored[0].rotation, 15);
 });
+
+test('reopening preserves drawing members and remaps resources in the same frame', () => {
+	const state = serializeDrawingItems([{ ...frame, members: [note.id, 'res-a', note.id, 'missing', frame.id] }, note]);
+	state.annotations.push({ id: 'missing', kind: 'note' });
+	const restored = restoreDrawingItems(state, id => id === 'res-a' ? 'new-resource' : undefined, new Set(['new-resource']));
+	assert.deepEqual(restored[0].members, [note.id, 'new-resource']);
+});

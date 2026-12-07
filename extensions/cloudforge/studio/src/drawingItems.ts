@@ -40,7 +40,7 @@ export function serializeDrawingItems(items: readonly BoardItem[] | undefined): 
  * follows a saved member id to its current resource id; an unresolvable member is dropped, and a
  * member that resolves outside `validMembers` is dropped too.
  */
-function parseItem(value: unknown, resolveMember: (id: string) => string | undefined, validMembers: ReadonlySet<string>): BoardItem | undefined {
+function parseItem(value: unknown): BoardItem | undefined {
 	if (!isRecord(value) || typeof value.id !== 'string' || !value.id || !ITEM_KINDS.includes(value.kind as typeof ITEM_KINDS[number]) || typeof value.text !== 'string') {
 		return undefined;
 	}
@@ -50,14 +50,6 @@ function parseItem(value: unknown, resolveMember: (id: string) => string | undef
 	if (!Number.isFinite(value.width) || !Number.isFinite(value.height) || !Array.isArray(value.members)) {
 		return undefined;
 	}
-	const members: string[] = [];
-	for (const raw of value.members) {
-		if (typeof raw !== 'string') { continue; }
-		const resolved = resolveMember(raw) ?? raw;
-		if (validMembers.has(resolved) && !members.includes(resolved)) {
-			members.push(resolved);
-		}
-	}
 	const positions = value.positions as Record<DesignMode, Position>;
 	const item: Record<string, unknown> = {
 		id: value.id,
@@ -66,7 +58,7 @@ function parseItem(value: unknown, resolveMember: (id: string) => string | undef
 		positions: { visual: { ...positions.visual }, technical: { ...positions.technical } },
 		width: value.width as number,
 		height: value.height as number,
-		members,
+		members: value.members.filter((id): id is string => typeof id === 'string'),
 	};
 	// Carry through the optional presentation fields when present and well-typed.
 	for (const key of ['shape', 'icon', 'scope', 'path', 'strokeColor', 'strokeStyle', 'fill', 'fontFamily', 'textAlign', 'verticalAlign', 'textColor'] as const) {
@@ -87,7 +79,7 @@ function parseItem(value: unknown, resolveMember: (id: string) => string | undef
 /**
  * Restore drawing items from a persisted host view state. `resolveMember` maps a saved member id to
  * its current resource id (via the saved addresses); members that cannot be resolved to a current
- * resource are dropped. Malformed items are skipped. Frames come first, then annotations.
+ * resource or restored drawing item are dropped. Malformed items are skipped. Frames come first, then annotations.
  */
 export function restoreDrawingItems(
 	viewState: { readonly frames?: readonly unknown[]; readonly annotations?: readonly unknown[] } | undefined,
@@ -100,11 +92,23 @@ export function restoreDrawingItems(
 	const out: BoardItem[] = [];
 	const seen = new Set<string>();
 	for (const raw of [...(viewState.frames ?? []), ...(viewState.annotations ?? [])]) {
-		const item = parseItem(raw, resolveMember, validMembers);
-		if (item && !seen.has(item.id)) {
+		const item = parseItem(raw);
+		if (item && !seen.has(item.id) && !validMembers.has(item.id)) {
 			seen.add(item.id);
 			out.push(item);
 		}
+	}
+	for (const item of out) {
+		const members = new Set<string>();
+		for (const saved of item.members) {
+			if (seen.has(saved)) {
+				if (saved !== item.id) { members.add(saved); }
+			} else {
+				const current = resolveMember(saved) ?? saved;
+				if (validMembers.has(current)) { members.add(current); }
+			}
+		}
+		item.members = [...members];
 	}
 	return out;
 }

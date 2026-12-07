@@ -1,5 +1,24 @@
 # CloudForge Code OSS handoff
 
+## Older Studio Canvas, Copy, Frame & Terraform Save Backlog Sweep (`#40`, `TF-01`–`TF-07` / Plane `CF-055`–`CF-061`) — 7 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (rebased onto `origin/main` `e24d10f28dc`). Desktop Studio only; zero Rust backend or canonical protocol changes.
+- **Tasks & defects resolved:**
+  - **GitHub Issue #40 (Canvas container sync & Azure RG nesting rejection):** `visualResourcePlacement` (`resourceHierarchy.ts`) now rejects direct or transitive visual nesting of `azurerm_resource_group` inside another `azurerm_resource_group` and resolves imported visual ancestors when deriving compatible Terraform `parentId` inheritance; `commitDrag` (`DesignCanvas.tsx`) preserves `placement.target` on rejected drops so the invalid red container outline renders consistently.
+  - **Canvas Find initial navigation & storage/identity labels:** `DesignCanvas.tsx` starts `findIndex` at `-1` so the first `Enter` focuses match `1/N` (instead of skipping to `2/N`); `fieldLabel.ts` preserves `OIDC`, `IOPS`, and `GB`.
+  - **Locked-descendant frame drag & mixed frame reopen membership:** `applyCanvasCommand` (`canvasOperations.ts`) checks `pinnedContainers` when moving a frame so locked container descendants are respected; `restoreDrawingItems` (`drawingItems.ts`) resolves drawing members in a second pass after all drawing IDs are known so mixed resource + drawing frames survive reopen when graph node IDs renumber.
+  - **`TF-06` / `CF-060` & `TF-07` / `CF-061` (Canvas duplicate remapping):** `applyCanvasCommand` (`canvasOperations.ts`) remaps `meta.dependsOn` entries only when their targets were copied in the selection and recursively retargets `terraformExtras` `resourceBlockId` associations across cloned nested blocks.
+  - **`TF-01` / `CF-055`, `TF-04` / `CF-058`, `TF-05` / `CF-059` & Restricted preview suspension (`autoSaveQueue.ts`, `App.tsx`):** Bound queued/active Auto-save requests to `workspaceId|architectureId` (`noteAutoSaveScopeChanged`), recovered from `refresh` when a watcher skips past the awaited revision while still ignoring the pre-apply revision, added `suspendAutoSavePreview` on switching to `Restricted`, and rechecked source conflicts and target-file dirty/invalid editor buffers (`shouldBlockAutoSaveApply`) immediately before `applyDraftSave`.
+  - **`TF-02` / `CF-056` (Single-file emptied payload safety):** `buildDraftSavePayload` (`serviceAdapter.ts`) emits empty contents `''` when saving a project file whose last declaration was moved or deleted on a multi-file architecture (instead of dumping the entire architecture), while keeping whole-draft export for an explicitly chosen brand-new filename on a single-file draft.
+  - **`TF-03` / `CF-057` (Save All >16-file accounting):** Removed silent `.slice(0, 16)` truncation from `changedFilePayloads`, added `planSaveAllBatch` (`serviceAdapter.ts`), and surfaced deferred files (`> 16`) in `SaveAllDialog.tsx` and the post-save status message.
+  - **Main-branch test alignment (`providerForms.test.ts`):** Updated the uncurated hosted-placeholder probe from `azurerm_linux_virtual_machine_scale_set` (now curated in A2) to `azurerm_orchestrated_virtual_machine_scale_set` while keeping all `vmssType` curated assertions.
+- **Checks run fresh here:**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **490 / 490 passed, 0 failed**.
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **296 / 296 passed, 0 failed**.
+  - `git diff --check`: clean (exit 0).
+- **Remaining / next:** Verify GitHub Issue #40 and multi-file Save All / Auto-save transitions interactively in the packaged desktop app before closing `#40` (`TF-08` / `CF-062` live form-autosave remains separate).
+
 ## CF-SDK-001 Environment Safety: Production Account Warning Badges & Terminal Confirmation Guard — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-environment-safety` (based on `origin/main` `6d9ecd69dd4b`). No installer build run.

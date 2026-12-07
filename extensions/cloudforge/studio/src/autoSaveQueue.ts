@@ -15,9 +15,10 @@
 
 export type AutoSavePhase = 'idle' | 'preview' | 'apply' | 'refresh';
 
-/** A queued Auto-save request. `fileName` is the per-file coalescing key. */
+/** A queued Auto-save request. `fileName` is the per-file coalescing key; `scopeKey` binds it to one workspace/architecture. */
 export interface AutoSaveRequestBase {
 	readonly fileName: string;
+	readonly scopeKey?: string;
 }
 
 export interface AutoSaveActive<T extends AutoSaveRequestBase> {
@@ -33,6 +34,8 @@ export interface AutoSaveQueueState<T extends AutoSaveRequestBase> {
 	readonly active: AutoSaveActive<T> | null;
 	/** Disk source revision an applied save is waiting to be observed at. */
 	readonly awaitingRevision?: string;
+	/** Disk source revision known when the applied save completed, so a skipped refresh still advances. */
+	readonly preApplyRevision?: string;
 }
 
 export function createAutoSaveQueueState<T extends AutoSaveRequestBase>(): AutoSaveQueueState<T> {
@@ -69,7 +72,7 @@ export function beginAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQueu
 		return state;
 	}
 	const [request, ...pending] = state.pending;
-	return { phase: 'preview', pending, active: { request, contents: contentsFor(request) }, awaitingRevision: undefined };
+	return { phase: 'preview', pending, active: { request, contents: contentsFor(request) }, awaitingRevision: undefined, preApplyRevision: undefined };
 }
 
 /**
@@ -83,6 +86,15 @@ export function isAutoSaveSuperseded<T extends AutoSaveRequestBase>(state: AutoS
 	return state.pending.some(candidate => candidate.fileName === state.active!.request.fileName);
 }
 
+/** Keep the preview slot until its reply arrives, but require a fresh preview after Auto resumes. */
+export function suspendAutoSavePreview<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
+	if (state.phase !== 'preview' || !state.active) {
+		return state;
+	}
+	const pending = isAutoSaveSuperseded(state) ? state.pending : [state.active.request, ...state.pending];
+	return { ...state, pending, active: null };
+}
+
 /** Advance an accepted preview to its guarded apply step. */
 export function noteAutoSavePreviewReady<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
 	return state.phase === 'preview' ? { ...state, phase: 'apply' } : state;
@@ -90,32 +102,81 @@ export function noteAutoSavePreviewReady<T extends AutoSaveRequestBase>(state: A
 
 /** Discard a superseded in-flight preview and return to idle (the newer request re-begins). */
 export function noteAutoSaveSuperseded<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
-	return { ...state, phase: 'idle', active: null, awaitingRevision: undefined };
+	return { ...state, phase: 'idle', active: null, awaitingRevision: undefined, preApplyRevision: undefined };
 }
 
 /**
- * A guarded apply succeeded. Move to `refresh` and wait for `newSourceRevision` to be
- * observed before draining the next queued file (Q03). Pending requests are preserved.
+ * A guarded apply succeeded. Move to `refresh` and wait for `newSourceRevision` (or a newer
+ * post-apply revision if a watcher skipped it) before draining the next queued file (Q03 / TF-04).
  */
-export function noteAutoSaveApplied<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, newSourceRevision: string): AutoSaveQueueState<T> {
-	return { ...state, phase: 'refresh', active: null, awaitingRevision: newSourceRevision };
+export function noteAutoSaveApplied<T extends AutoSaveRequestBase>(
+	state: AutoSaveQueueState<T>,
+	newSourceRevision: string,
+	preApplyRevision?: string,
+): AutoSaveQueueState<T> {
+	return { ...state, phase: 'refresh', active: null, awaitingRevision: newSourceRevision, preApplyRevision };
 }
 
 /**
- * Observe a disk source revision. Returns to idle only when the awaited revision is seen
- * (Q03); any other revision leaves the queue waiting. Pending requests are preserved.
+ * Observe a disk source revision. Advances when the awaited revision arrives (Q03) or when
+ * the host delivers a different post-apply revision after skipping the awaited one (TF-04),
+ * while ignoring the pre-apply revision.
  */
 export function noteAutoSaveRevisionObserved<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, revision: string | undefined): AutoSaveQueueState<T> {
-	if (state.phase !== 'refresh' || !state.awaitingRevision) {
+	if (state.phase !== 'refresh' || !state.awaitingRevision || !revision) {
 		return state;
 	}
-	if (revision !== state.awaitingRevision) {
+	if (revision === state.awaitingRevision || (state.preApplyRevision !== undefined && revision !== state.preApplyRevision)) {
+		return { ...state, phase: 'idle', active: null, awaitingRevision: undefined, preApplyRevision: undefined };
+	}
+	return state;
+}
+
+/**
+ * TF-01: Clear queued and in-flight requests bound to another workspace or architecture when
+ * the active scope changes, so a newly opened architecture never receives another project's writes.
+ */
+export function noteAutoSaveScopeChanged<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, scopeKey: string | undefined): AutoSaveQueueState<T> {
+	const matches = (request: T) => !request.scopeKey || request.scopeKey === scopeKey;
+	const activeMatches = !state.active || matches(state.active.request);
+	const allPendingMatch = state.pending.every(matches);
+	if (activeMatches && allPendingMatch && (scopeKey !== undefined || state.phase === 'idle')) {
 		return state;
 	}
-	return { ...state, phase: 'idle', active: null, awaitingRevision: undefined };
+	const pending = scopeKey ? state.pending.filter(matches) : [];
+	if (!scopeKey || !activeMatches) {
+		return { phase: 'idle', pending, active: null, awaitingRevision: undefined, preApplyRevision: undefined };
+	}
+	return { ...state, pending };
+}
+
+export type AutoSaveApplyBlockReason = 'conflicts' | 'dirty-buffer' | 'invalid-buffer';
+
+/**
+ * TF-05: Immediately before dispatching `applyDraftSave` from an accepted Auto preview, recheck
+ * whether source conflicts exist or the target file has unsaved/invalid editor buffer changes.
+ * Unrelated dirty files do not block saving `fileName`.
+ */
+export function shouldBlockAutoSaveApply(params: {
+	readonly fileName: string;
+	readonly hasConflicts: boolean;
+	readonly dirtyFiles: readonly string[];
+	readonly invalidFiles: readonly string[];
+}): AutoSaveApplyBlockReason | null {
+	if (params.hasConflicts) {
+		return 'conflicts';
+	}
+	const target = params.fileName.toLowerCase();
+	if (params.invalidFiles.some(file => file.toLowerCase() === target)) {
+		return 'invalid-buffer';
+	}
+	if (params.dirtyFiles.some(file => file.toLowerCase() === target)) {
+		return 'dirty-buffer';
+	}
+	return null;
 }
 
 /** Pause Auto-save on error: drop the in-flight write and any queued drafts. */
-export function pauseAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
+export function pauseAutoSave<T extends AutoSaveRequestBase>(_state: AutoSaveQueueState<T>): AutoSaveQueueState<T> {
 	return createAutoSaveQueueState<T>();
 }

@@ -165,7 +165,7 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			// A moved frame owns the delta for its children, even if a child was also selected.
 			for (const frame of architecture.items.filter(item => item.kind === 'frame' && destinations.has(item.id))) {
 				const next = destinations.get(frame.id)!; const before = frame.positions[command.mode];
-				for (const id of frame.members) { const child = byId.get(id); if (child && !child.canvasLocked) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
+				for (const id of frame.members) { const child = byId.get(id); if (child && !child.canvasLocked && !pinnedContainers.has(id)) { destinations.set(id, { x: child.positions[command.mode].x + next.x - before.x, y: child.positions[command.mode].y + next.y - before.y }); } }
 			}
 			for (const container of architecture.resources.filter(item=>destinations.has(item.id)&&isResourceContainer(item)).sort((a,b)=>visualAncestors(architecture,a).length-visualAncestors(architecture,b).length)) {
 				const next = destinations.get(container.id)!; const before = container.positions[command.mode];
@@ -300,8 +300,22 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 				const base = (resource.terraformName ?? resource.name).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[0-9-])/, '_');
 				let terraformName = base + '_copy'; index = 1; while (terraformNames.has(terraformName)) { terraformName = base + '_copy_' + ++index; } terraformNames.add(terraformName);
 				const cloneBlocks = (blocks: ResourceBlock[]): ResourceBlock[] => blocks.map(block => ({ ...block, id: idMap[resource.id] + ':' + block.id, blocks: cloneBlocks(block.blocks) }));
+				if (resource.terraformExtras) {
+					// Extra Terraform is already deep-cloned with the resource. Retarget its
+					// block links just as we retarget block-scoped form bindings below.
+					const bodies = [resource.terraformExtras];
+					for (const body of bodies) {
+						for (const block of body.blocks) {
+							if (block.resourceBlockId) { block.resourceBlockId = idMap[resource.id] + ':' + block.resourceBlockId; }
+							bodies.push(block.body);
+						}
+					}
+				}
 				const fieldBindings = resource.fieldBindings && Object.fromEntries(Object.entries(resource.fieldBindings).map(([key, binding]) => { const target = bindingTarget(key); return [target?.kind === 'block' ? bindingKey({...target,blockId:idMap[resource.id] + ':' + target.blockId}) : key,binding]; }));
 				const resourceRefs = resource.resourceRefs && Object.fromEntries(Object.entries(resource.resourceRefs).map(([key, binding]) => { const target = bindingTarget(key); return [target?.kind === 'block' ? bindingKey({...target,blockId:idMap[resource.id] + ':' + target.blockId}) : key,{ refs: binding.refs.map(entry => ({ resourceId: idMap[entry.resourceId] ?? entry.resourceId, attribute: entry.attribute })), ...(binding.items ? { items: binding.items.map(entry => entry.kind === 'ref' ? { ...entry, resourceId: idMap[entry.resourceId] ?? entry.resourceId } : { ...entry }) } : {}) }]; }));
+				if (resource.meta?.dependsOn) {
+					resource.meta.dependsOn = resource.meta.dependsOn.map(id => idMap[id] ?? id);
+				}
 				return { ...resource, id: idMap[resource.id], parentId:resource.parentId?(idMap[resource.parentId]??(architecture.resources.some(item=>item.id===resource.parentId)?resource.parentId:undefined)):undefined, visualParentId:resource.visualParentId?(idMap[resource.visualParentId]??(architecture.resources.some(item=>item.id===resource.visualParentId)?resource.visualParentId:undefined)):resource.visualParentId, name, terraformName, fieldBindings, resourceRefs, blocks: cloneBlocks(resource.blocks), canvasLocked: false, positions: offset(resource.positions) };
 			});
 			const items = structuredClone(fragment.items).map(item => ({ ...item, id: idMap[item.id], canvasLocked: false, positions: offset(item.positions), members: item.members.map(id => idMap[id]).filter(Boolean) }));

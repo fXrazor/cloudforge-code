@@ -173,7 +173,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const repeatStep = useRef<{ ids: string[]; dx: number; dy: number } | null>(null);
 	const [findOpen, setFindOpen] = useState(false);
 	const [findQuery, setFindQuery] = useState('');
-	const [findIndex, setFindIndex] = useState(0);
+	const [findIndex, setFindIndex] = useState(-1);
 	const findInput = useRef<HTMLInputElement>(null);
 	const [editRequest, setEditRequest] = useState({ id: '', token: 0 });
 	const selectedConnection = architecture.connections.find(connection => connection.id === selectedConnectionId);
@@ -246,7 +246,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	}, [flow, onSelectionChange]);
 	const stepFind = useCallback((delta: number) => {
 		if (!findMatches.length) { return; }
-		const next = (findIndex + delta + findMatches.length) % findMatches.length;
+		const current = findIndex >= findMatches.length ? -1 : findIndex;
+		const next = current < 0 ? (delta < 0 ? findMatches.length - 1 : 0) : (current + delta + findMatches.length) % findMatches.length;
 		setFindIndex(next);
 		focusMatch(findMatches[next]);
 	}, [findMatches, findIndex, focusMatch]);
@@ -501,7 +502,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}
 		}
 		const placement=moved.length===1&&event?placementAt(moved[0],event):undefined;
-		if(placement&&!placement.ok){setNodes(displayNodes);setDropFeedback({ok:false,reason:placement.reason});return;}
+		if(placement&&!placement.ok){setNodes(displayNodes);setDropFeedback(placement);return;}
 		if(placement){dispatch({type:'placeResource',id:moved[0].id,parentId:placement.parentId,visualParentId:placement.visualParentId,mode,positions});}
 		else{dispatch({ type: 'canvas', command: { kind: 'move', mode, positions } });}
 	}
@@ -752,12 +753,12 @@ export const DesignCanvas = memo(function DesignCanvas({
 			{findOpen && <div className="canvas-find-bar nodrag nopan" role="search" aria-label="Find on canvas">
 				<Search size={14} aria-hidden="true" />
 				<input ref={findInput} aria-label="Find on canvas" placeholder="Find resource, note, shape or frame…" value={findQuery}
-					onChange={event => { const next = event.target.value; setFindQuery(next); setFindIndex(0); }}
+					onChange={event => { const next = event.target.value; setFindQuery(next); setFindIndex(-1); }}
 					onKeyDown={event => {
 						if (event.key === 'Escape') { event.preventDefault(); setFindOpen(false); bounds.current?.focus(); }
 						else if (event.key === 'Enter') { event.preventDefault(); if (findMatches.length) { stepFind(event.shiftKey ? -1 : 1); } }
 					}} />
-				<span className="canvas-find-count" aria-live="polite">{findQuery.trim() ? (findMatches.length ? `${(findIndex % findMatches.length) + 1}/${findMatches.length}` : '0/0') : ''}</span>
+				<span className="canvas-find-count" aria-live="polite">{findQuery.trim() ? (findMatches.length ? `${findIndex >= 0 && findIndex < findMatches.length ? findIndex + 1 : 0}/${findMatches.length}` : '0/0') : ''}</span>
 				<button type="button" aria-label="Previous match" disabled={!findMatches.length} onClick={() => stepFind(-1)}><ChevronUp size={14} /></button>
 				<button type="button" aria-label="Next match" disabled={!findMatches.length} onClick={() => stepFind(1)}><ChevronDown size={14} /></button>
 				<button type="button" aria-label="Close find" onClick={() => { setFindOpen(false); bounds.current?.focus(); }}><X size={14} /></button>

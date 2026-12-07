@@ -125,7 +125,17 @@ export function visualResourcePlacement(architecture: Architecture, child: Resou
 	const parent = architecture.resources.find(item => item.id === parentId);
 	if (!parent || !isResourceContainer(parent) || child.provider !== parent.provider) { return { ok: false, reason: 'Choose a container from the same cloud provider.' }; }
 	if (parent.id === child.id || [...visualAncestors(architecture, parent), ...resourceAncestors(architecture, parent)].some(item => item.id === child.id)) { return { ok: false, reason: 'A container cannot be placed inside itself or its descendants.' }; }
-	const semantic = resourcePlacement(architecture, child, parentId);
+	if (resourceDefinition(child).type === 'azurerm_resource_group' && (resourceDefinition(parent).type === 'azurerm_resource_group' || visualAncestors(architecture, parent).some(item => resourceDefinition(item).type === 'azurerm_resource_group') || resourceAncestors(architecture, parent).some(item => resourceDefinition(item).type === 'azurerm_resource_group'))) {
+		return { ok: false, reason: 'Azure resource groups cannot be nested. Move this resource group onto the canvas.' };
+	}
+	let semantic = resourcePlacement(architecture, child, parentId);
+	// Imported templates can have a visual ancestor without a configured Terraform parent.
+	if (!semantic.ok) {
+		for (const ancestor of visualAncestors(architecture, parent)) {
+			semantic = resourcePlacement(architecture, child, ancestor.id);
+			if (semantic.ok) { break; }
+		}
+	}
 	const inheritedParent = semantic.ok ? semantic.parentId : child.parentId;
 	return { ok: true, parentId: inheritedParent, reason: 'Place visually inside ' + (parent.label || parent.name) + (inheritedParent !== parentId ? ' · Terraform inheritance ' + (inheritedParent ? 'from ' + (architecture.resources.find(item => item.id === inheritedParent)?.name ?? inheritedParent) : 'unchanged') : '') };
 }

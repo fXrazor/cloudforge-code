@@ -15,6 +15,8 @@ export interface SaveAllDialogProps {
 	readonly open: boolean;
 	/** The files the canvas changed, in the order they were sent (project files are listed separately). */
 	readonly fileNames: readonly string[];
+	/** Files exceeding the 16-file guarded batch limit that remain pending for a follow-up Save batch. */
+	readonly deferredFileNames?: readonly string[];
 	readonly busy: boolean;
 	readonly preview: HostSaveAllPreview | null;
 	readonly error: HostDraftSaveError | null;
@@ -38,7 +40,7 @@ const blockLabel = (key: string) => key === 'terraform' ? 'terraform block' : ke
  * on disk (focused, three-way) and holds the results under one preview token; Apply writes them
  * all, or none if the source changed meanwhile.
  */
-export function SaveAllDialog({ open, fileNames, busy, preview, error, review, onRefreshPreview, onReviewConflicts, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
+export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, preview, error, review, onRefreshPreview, onReviewConflicts, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
 
@@ -129,6 +131,15 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, review, o
 						onRefreshPreview={onRefreshPreview}
 						onReviewConflicts={onReviewConflicts}
 					/>
+				)}
+				{deferredFileNames.length > 0 && (
+					<div className="draft-save-alert" role="status">
+						<TriangleAlert size={15} />
+						<div>
+							<strong>{deferredFileNames.length} additional {deferredFileNames.length === 1 ? 'file remains' : 'files remain'} for the next Save batch</strong>
+							<span>CloudForge previews up to 16 files per guarded batch. Pending after this save: {deferredFileNames.join(', ')}.</span>
+						</div>
+					</div>
 				)}
 				{error && (
 					<div className="draft-save-alert is-error" role="alert">
