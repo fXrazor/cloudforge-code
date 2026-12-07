@@ -78,7 +78,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isValidTfFileName, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -91,6 +91,10 @@ import {
 	parseCatalogueSnapshots,
 	parseAzureAksVersionsPayload,
 	parseAzureDiskSkusPayload,
+	parseAwsEksVersionsPayload,
+	parseAwsInstanceTypesPayload,
+	parseGcpGkeVersionsPayload,
+	parseGcpMachineTypesPayload,
 	parseAzureVmImagesPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
@@ -100,6 +104,7 @@ import {
 	parseDraftSavePreview,
 	parseEngineInitOfflineReport,
 	parseEnginePlanReport,
+	planNeedsInit,
 	parseSaveAllApply,
 	parseSaveAllPreview,
 	parseEngineValidateReport,
@@ -1179,6 +1184,10 @@ export function activate(context: ExtensionContext): void {
 	/** Session-only in-memory caches for Azure disk SKUs & popular VM images. Never persisted or sent to AI. */
 	const cachedAzureDiskSkus = new Map<string, CanvasAzureDiskSkusPayload>();
 	const cachedAzureVmImages = new Map<string, CanvasAzureVmImagesPayload>();
+	const cachedAwsInstanceTypes = new Map<string, CanvasAwsInstanceTypesPayload>();
+	const cachedAwsEksVersions = new Map<string, CanvasAwsEksVersionsPayload>();
+	const cachedGcpMachineTypes = new Map<string, CanvasGcpMachineTypesPayload>();
+	const cachedGcpGkeVersions = new Map<string, CanvasGcpGkeVersionsPayload>();
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
 		const normalized = location.trim().toLowerCase();
@@ -1223,6 +1232,98 @@ export function activate(context: ExtensionContext): void {
 			};
 		}
 		if (parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsInstanceTypes(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsInstanceTypesPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsInstanceTypes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsInstanceTypes', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsInstanceTypesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS EC2 instance types for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				instanceTypes: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsEksVersions(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsEksVersionsPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsEksVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsEksVersions', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsEksVersionsPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS EKS versions for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpMachineTypes(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpMachineTypesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpMachineTypes.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpMachineTypes', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpMachineTypesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP machine types for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				machineTypes: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpGkeVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpGkeVersionsPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpGkeVersions.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpGkeVersions', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpGkeVersionsPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP GKE versions for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
 		return parsed;
 	}
 
@@ -1355,7 +1456,8 @@ export function activate(context: ExtensionContext): void {
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform',
-		cloud: 'linked' | 'off' = 'linked'
+		cloud: 'linked' | 'off' = 'linked',
+		retryInit = true
 	) {
 		const cloudProviders = cloud === 'linked' ? await linkedPlanProviders(workspaceId) : [];
 		const result = await callService<unknown>('runEnginePlan', {
@@ -1385,6 +1487,21 @@ export function activate(context: ExtensionContext): void {
 		const report = parseEnginePlanReport(result.value);
 		if (!report) {
 			return { ok: false as const, message: l10n.t('The CloudForge service returned an invalid local plan report.') };
+		}
+		// The engine told the user to run init because a required provider has no selected version.
+		// Do that once from the local mirror, then plan again. A second failure is shown as-is.
+		if (retryInit && report.status === 'failed' && planNeedsInit(report.diagnostics)) {
+			const init = await runArchitectureEngineInitOffline(workspaceId, architectureId, sourceRevision, engine, true);
+			if (init.ok && init.report.status === 'initialized') {
+				const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
+				if (refreshed) {
+					updateStatusBar(refreshed);
+					syncProblems(refreshed);
+					canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+					void providersView.refresh();
+					return runArchitectureEnginePlan(refreshed.workspaceId, refreshed.architectureId, refreshed.sourceRevision, engine, cloud, false);
+				}
+			}
 		}
 		syncProblems(provider.getGraph(), report);
 		return { ok: true as const, report };
@@ -1991,6 +2108,17 @@ export function activate(context: ExtensionContext): void {
 			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
 			return result.ok ? result.value : undefined;
 		},
+		async onListRecoveryHistory(workspaceId, architectureId) {
+			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
+			if (!listResult.ok) {
+				return { ok: false as const, message: errorMessage(listResult.error.code) };
+			}
+			const snapshots = parseRecoverySnapshots(listResult.value);
+			return snapshots ? { ok: true as const, snapshots } : { ok: false as const, message: l10n.t('CloudForge received an unexpected recovery history.') };
+		},
+		async onRestoreRecoverySnapshot(snapshotId) {
+			await commands.executeCommand('cloudforge.restoreFromHistory', snapshotId);
+		},
 		async onRenderResourceDraft(resourceId, draft) {
 			const typeName = typeof draft.typeName === 'string' ? draft.typeName : '';
 			const graph = provider.getGraph();
@@ -2013,6 +2141,10 @@ export function activate(context: ExtensionContext): void {
 		onLoadAzureAksVersions: loadAzureAksVersions,
 		onLoadAzureDiskSkus: loadAzureDiskSkus,
 		onLoadAzureVmImages: loadAzureVmImages,
+		onLoadAwsInstanceTypes: loadAwsInstanceTypes,
+		onLoadAwsEksVersions: loadAwsEksVersions,
+		onLoadGcpMachineTypes: loadGcpMachineTypes,
+		onLoadGcpGkeVersions: loadGcpGkeVersions,
 		onInspectDependencies: inspectArchitectureDependencies,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadiness,
@@ -3838,10 +3970,21 @@ export function activate(context: ExtensionContext): void {
 				l10n.t('Recovered interrupted provider upgrade and restored {0} file(s): {1}.', recovery.restoredFiles.length, recovery.restoredFiles.join(', '))
 			);
 		}),
-		commands.registerCommand('cloudforge.restoreFromHistory', async () => {
+		commands.registerCommand('cloudforge.restoreFromHistory', async (rawSnapshotId?: unknown) => {
+			// The History tab passes the chosen copy's ID; the command palette opens a picker instead.
+			const requestedId = isOpaqueRecoveryId(rawSnapshotId) ? rawSnapshotId : undefined;
 			const graph = provider.getGraph();
 			if (!graph) {
 				void window.showInformationMessage(l10n.t('Open an architecture before restoring a file from history.'));
+				return;
+			}
+			// A restore writes disk files, so unsaved Studio edits or open editor buffers must not be left behind.
+			if (canvas.hasUnsavedChangesFor(graph)) {
+				void window.showWarningMessage(l10n.t('Save the Studio changes to Terraform or discard them before restoring a file from history.'));
+				return;
+			}
+			if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+				void window.showWarningMessage(l10n.t('Save or discard unsaved Terraform editor changes before restoring a file from history.'));
 				return;
 			}
 			const listResult = await callService<unknown>('listRecoverySnapshots', {
@@ -3861,7 +4004,12 @@ export function activate(context: ExtensionContext): void {
 				void window.showInformationMessage(l10n.t('No saved history for {0} yet. CloudForge keeps a copy of a file each time the canvas saves over it.', currentArchitectureName));
 				return;
 			}
-			const picked = await window.showQuickPick(
+			const requested = requestedId === undefined ? undefined : snapshots.find(snapshot => snapshot.snapshotId === requestedId);
+			if (requestedId !== undefined && !requested) {
+				void window.showInformationMessage(l10n.t('That saved copy is no longer available. Refresh the History list and try again.'));
+				return;
+			}
+			const picked = requested ? { description: new Date(requested.createdAt).toLocaleString(), snapshot: requested } : await window.showQuickPick(
 				snapshots.map(snapshot => ({
 					label: snapshot.fileName,
 					description: new Date(snapshot.createdAt).toLocaleString(),
@@ -4259,11 +4407,16 @@ export function activate(context: ExtensionContext): void {
 		if (!files.length || files.length > 16 || files.some(file => !isArchitectureSourceName(file.fileName))) {
 			return { ok: false as const, message: l10n.t('CloudForge could not add this template. Review the plan again.') };
 		}
-		// The service writes only into the architecture it has selected, and the Template Library tab
-		// does not select one the way a canvas tab does. Select it, then recover once if the scope moved.
+		// The Template Library tab does not select an architecture the way a canvas tab does, and
+		// the service writes only into the selected one. Select it first; callWritable still recovers once.
 		await callService<unknown>('selectArchitecture', { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
-		const previewed = await callWritable({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, target => callService<unknown>('previewFocusedSaveBatch', {
-			...target,
+		// The project view can stay open while the service has a different architecture selected,
+		// or has minted new ids after a reconnect. The same recovery a canvas save uses selects
+		// this architecture and retries once.
+		const requested = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		const previewed = await callWritable(requested, target => callService<unknown>('previewFocusedSaveBatch', {
+			workspaceId: target.workspaceId,
+			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
 			files: files.map(file => ({ fileName: file.fileName, contents: file.contents })),
 		}));
@@ -4274,19 +4427,20 @@ export function activate(context: ExtensionContext): void {
 		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
 			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
 		}
-		const target = previewed.target;
-		const applied = await callService<unknown>('applyFocusedSaveBatch', {
-			...target,
+		const applied = await callWritable(previewed.target, target => callService<unknown>('applyFocusedSaveBatch', {
+			workspaceId: target.workspaceId,
+			architectureId: target.architectureId,
 			expectedSourceRevision: sourceRevision,
 			previewToken: preview.previewToken,
-		});
-		if (!applied.ok) {
-			return { ok: false as const, message: draftSaveErrorMessage(applied.error.code).message };
+		}));
+		if (!applied.result.ok) {
+			return { ok: false as const, message: draftSaveErrorMessage(applied.result.error.code).message };
 		}
-		if (!parseSaveAllApply(applied.value)) {
+		if (!parseSaveAllApply(applied.result.value)) {
 			return { ok: false as const, message: l10n.t('CloudForge could not confirm the save. Refresh the architecture before trying again.') };
 		}
-		const refreshed = await showGraph(provider, treeView, target.workspaceId, target.architectureId);
+		templatesController.rememberOpenArchitecture(applied.target.architectureId);
+		const refreshed = await showGraph(provider, treeView, applied.target.workspaceId, applied.target.architectureId);
 		if (refreshed) {
 			updateStatusBar(refreshed);
 			syncProblems(refreshed);

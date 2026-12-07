@@ -50,6 +50,7 @@ import { SecretFindings } from './secretFindings';
 import { callProjectService, projectErrorMessage, showProjectError } from './service';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
 import { pendingDraftMatches, type PendingCanvasDraft } from './pendingCanvasDraft';
+import { parseArchitectureSummaries, type ArchitectureSummary } from './gallery';
 
 const PROJECT_MARKER = 'cloudforge.project.json';
 const REPOSITORIES_FOLDER = 'repos';
@@ -119,6 +120,9 @@ export class ProjectController implements Disposable {
 	private readonly changeEmitter = new EventEmitter<void>();
 	readonly onDidChange: Event<void> = this.changeEmitter.event;
 	private readonly diagnosticsSubscription: Disposable | undefined;
+	private summaries: Map<string, ArchitectureSummary> | undefined;
+	private summaryWorkspaceId: string | undefined;
+	private summaryTicket = 0;
 	readonly secrets: SecretFindings;
 
 	constructor(private readonly context: ExtensionContext, private readonly graph: GraphHost) {
@@ -129,6 +133,18 @@ export class ProjectController implements Disposable {
 	architectureDiagnostics(architectureId: string): ArchitectureDiagnosticCounts | undefined {
 		const workspaceId = this.project?.workspaceId;
 		return workspaceId ? this.graph.getArchitectureDiagnostics?.(workspaceId, architectureId) : undefined;
+	}
+
+	/** Read-only `summarizeArchitectures` rows for the open project, once that call has settled. */
+	architectureSummaries(): ReadonlyMap<string, ArchitectureSummary> | undefined {
+		if (!this.project || this.summaryWorkspaceId !== this.project.workspaceId) {
+			return undefined;
+		}
+		return this.summaries;
+	}
+
+	architectureSummary(architectureId: string): ArchitectureSummary | undefined {
+		return this.architectureSummaries()?.get(architectureId);
 	}
 
 	get current(): ProjectResult | undefined {
@@ -324,8 +340,9 @@ export class ProjectController implements Disposable {
 	}
 
 	/**
-	 * Renames an architecture's display name in the project (Rust `renameArchitecture`). The folder
-	 * and Terraform files stay put; the Projects view, status, canvas title and Studio all update.
+	 * Renames an architecture in the project (Rust `renameArchitecture`). A local architecture's
+	 * folder under `architectures/` moves with the name, so the Explorer matches CloudForge.
+	 * Files inside the folder stay put. A linked repository folder is not moved.
 	 * Without `name` it asks with an input box. Without `architectureId` it renames the active one.
 	 */
 	async renameArchitecture(architectureId?: string, name?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
@@ -351,7 +368,7 @@ export class ProjectController implements Disposable {
 		if (next === undefined) {
 			next = await window.showInputBox({
 				title: l10n.t('Rename Architecture'),
-				prompt: l10n.t('The new name shows everywhere in this project. Its folder in architectures is renamed to match.'),
+				prompt: l10n.t('The new name shows everywhere in this project, including its folder in the Explorer. Files inside the folder stay where they are.'),
 				value: architecture.displayName,
 				valueSelection: [0, architecture.displayName.length],
 				validateInput: validate,
@@ -1398,10 +1415,18 @@ export class ProjectController implements Disposable {
 
 	private setProject(project: ProjectResult | undefined): void {
 		const previous = this.project?.architectures ?? [];
+		const previousWorkspaceId = this.project?.workspaceId;
 		this.project = project;
 		if (!project) {
 			this.activeArchitectureIdValue = undefined;
+			this.summaries = undefined;
+			this.summaryWorkspaceId = undefined;
+			this.summaryTicket++;
 		} else {
+			if (project.workspaceId !== previousWorkspaceId) {
+				this.summaries = undefined;
+				this.summaryWorkspaceId = undefined;
+			}
 			const open = this.graph.currentArchitecture?.();
 			const openId = open && open.workspaceId === project.workspaceId ? open.architectureId : undefined;
 			// A project refresh used to forget the open architecture. Keep the canvas the user is on,
@@ -1411,6 +1436,23 @@ export class ProjectController implements Disposable {
 		}
 		void commands.executeCommand('setContext', 'cloudforge.projectOpen', !!project);
 		this.changeEmitter.fire();
+		if (project) {
+			this.scheduleSummaries(project.workspaceId);
+		}
+	}
+
+	/** Loads provider, counts and last-edit for every architecture. A later project wins. */
+	private scheduleSummaries(workspaceId: string): void {
+		const ticket = ++this.summaryTicket;
+		void callProjectService('summarizeArchitectures', { workspaceId }).then(result => {
+			if (ticket !== this.summaryTicket || this.project?.workspaceId !== workspaceId) {
+				return;
+			}
+			const parsed = result.ok ? parseArchitectureSummaries(result.value, workspaceId) : undefined;
+			this.summaries = parsed ?? new Map();
+			this.summaryWorkspaceId = workspaceId;
+			this.changeEmitter.fire();
+		});
 	}
 
 	dispose(): void {

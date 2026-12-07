@@ -22,6 +22,7 @@ import {
 	parseSchemaPreview,
 	parseEngineInitOfflineReport,
 	parseEnginePlanReport,
+	planNeedsInit,
 	parseEngineValidateReport,
 	parseExportAuditReport,
 	parseMirrorPackages,
@@ -617,6 +618,9 @@ test('Stage 9B guarded local engine plan adapters sanitize planned/failed respon
 	assert.ok(failed);
 	assert.equal(failed.status, 'failed');
 	assert.equal(failed.diagnostics.length, 1);
+	assert.equal(planNeedsInit(failed.diagnostics), false);
+	assert.equal(planNeedsInit([{ summary: 'Inconsistent dependency lock file', detail: 'provider registry.opentofu.org/hashicorp/azurerm: required by this configuration but no version is selected\n\nTo make the initial dependency selections that will initialize the dependency lock file, run:\n tofu init' }]), true);
+	assert.equal(planNeedsInit([{ summary: 'Variables not allowed' }]), false);
 	assert.equal(parseEnginePlanReport({ status: 'unknown' }), undefined);
 	assert.ok(!formatEnginePlanReportText(failed, 'Hub').includes('Cloud:'));
 	assert.ok(formatEnginePlanReportText(failed, 'Hub').includes('credential-free'));

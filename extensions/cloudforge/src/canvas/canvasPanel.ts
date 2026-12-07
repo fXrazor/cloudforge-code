@@ -12,11 +12,16 @@ import {
 	sanitizeViewState,
 	type CanvasCatalogueSnapshot,
 	type CanvasCatalogueTypes,
+	type CanvasRecoverySnapshot,
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
 	type CanvasStartContext,
 	type CanvasAzureAksVersionsPayload,
 	type CanvasAzureDiskSkusPayload,
+	type CanvasAwsEksVersionsPayload,
+	type CanvasAwsInstanceTypesPayload,
+	type CanvasGcpGkeVersionsPayload,
+	type CanvasGcpMachineTypesPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
@@ -109,11 +114,19 @@ export interface CanvasPanelHost {
 	onReadResourceValues?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<unknown>;
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
+	/** Lists saved copies of the architecture's .tf files, newest first. */
+	onListRecoveryHistory?(workspaceId: string, architectureId: string): Promise<{ readonly ok: true; readonly snapshots: readonly CanvasRecoverySnapshot[] } | { readonly ok: false; readonly message: string }>;
+	/** Runs the same guarded restore as the command palette for one saved copy. */
+	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
 	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onLoadAzureDiskSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureDiskSkusPayload>;
 	onLoadAzureVmImages?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmImagesPayload>;
+	onLoadAwsInstanceTypes?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsInstanceTypesPayload>;
+	onLoadAwsEksVersions?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsEksVersionsPayload>;
+	onLoadGcpMachineTypes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpMachineTypesPayload>;
+	onLoadGcpGkeVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpGkeVersionsPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasDependencyReport | undefined>;
 	onReadModule?(
 		workspaceId: string,
@@ -1006,6 +1019,94 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'requestAwsInstanceTypes': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsInstanceTypes) {
+					this.post({
+						type: 'awsInstanceTypes',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live AWS EC2 instance type discovery is not available in this window.'),
+							region: message.region,
+							refreshedAt: new Date().toISOString(),
+							instanceTypes: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsInstanceTypes(graph.workspaceId, message.region, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsInstanceTypes', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsEksVersions': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsEksVersions) {
+					this.post({
+						type: 'awsEksVersions',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live AWS EKS version discovery is not available in this window.'),
+							region: message.region,
+							refreshedAt: new Date().toISOString(),
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsEksVersions(graph.workspaceId, message.region, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsEksVersions', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpMachineTypes': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpMachineTypes) {
+					this.post({
+						type: 'gcpMachineTypes',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live GCP machine type discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							machineTypes: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpMachineTypes(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpMachineTypes', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpGkeVersions': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpGkeVersions) {
+					this.post({
+						type: 'gcpGkeVersions',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live GCP GKE version discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpGkeVersions(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpGkeVersions', data: payload });
+				}
+				return;
+			}
 			case 'requestSchemaDiff': {
 				const graph = this.graph;
 				if (!graph || !this.host.onDiffCatalogueSnapshots) {
@@ -1153,6 +1254,30 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const preview = this.host.onRenderResourceDraft ? await this.host.onRenderResourceDraft(message.resourceId, message.draft) : null;
 				if (this.panel && this.ready && this.graph === graph && this.draftRequests.get(message.resourceId) === request) {
 					this.post({ type: 'resourceDraftRendered', resourceId: message.resourceId, preview });
+				}
+				return;
+			}
+			case 'requestRecoveryHistory': {
+				const graph = this.graph;
+				if (!graph || !this.host.onListRecoveryHistory) {
+					return;
+				}
+				const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
+				if (this.panel && this.ready && this.graph === graph) {
+					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots } : { type: 'recoveryHistory', ok: false, snapshots: [], message: result.message });
+				}
+				return;
+			}
+			case 'restoreRecoverySnapshot': {
+				const graph = this.graph;
+				if (!graph || !this.host.onRestoreRecoverySnapshot || !this.host.onListRecoveryHistory) {
+					return;
+				}
+				await this.host.onRestoreRecoverySnapshot(message.snapshotId);
+				// Re-list after the restore so the History tab shows the new undo copy.
+				const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
+				if (this.panel && this.ready && this.graph === graph) {
+					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots } : { type: 'recoveryHistory', ok: false, snapshots: [], message: result.message });
 				}
 				return;
 			}

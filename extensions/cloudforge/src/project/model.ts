@@ -173,9 +173,9 @@ export interface ArchitectureFolderMarker {
 
 /**
  * Picks the `architectures/` child whose marker name is the architecture's display name.
- * Rename changes the marker and leaves the folder in place, so the display name is not a path.
- * The folder from `readArchitecture` wins when its marker matches. Several matches and no
- * preferred folder return undefined rather than guessing.
+ * Rename moves the folder onto that name. This still finds a folder an older rename left
+ * behind, until the service moves it. The folder from `readArchitecture` wins when its
+ * marker matches. Several matches and no preferred folder return undefined rather than guessing.
  */
 export function matchingArchitectureFolder(
 	displayName: string,
@@ -678,4 +678,28 @@ export function describeArchitectureMarker(
 		description,
 		tooltip: active ? `${displayName} (active architecture)` : displayName,
 	};
+}
+
+/**
+ * One tree-row description: the marker (active, errors, warnings), up to two providers, then last edit.
+ * Further providers are counted so a long list does not push the row off the panel.
+ */
+export function architectureBoardDescription(
+	markerDescription: string | undefined,
+	providers: readonly string[],
+	edited: string | undefined,
+): string | undefined {
+	const parts: string[] = [];
+	if (markerDescription) {
+		parts.push(markerDescription);
+	}
+	if (providers.length > 0) {
+		const shown = providers.slice(0, 2);
+		const extra = providers.length - shown.length;
+		parts.push(extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', '));
+	}
+	if (edited) {
+		parts.push(`edited ${edited}`);
+	}
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

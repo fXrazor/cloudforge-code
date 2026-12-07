@@ -181,7 +181,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 					...(attr.options ? { options: [...attr.options] } : {}),
 					...(attr.sensitive ? { sensitive: true } : {}),
 				})),
-		}
+			}
 		: undefined;
 
 	const defaultSettings = isModule
@@ -219,6 +219,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.visualParentId !== undefined ? { visualParentId: preserved.visualParentId } : {}),
 		...(preserved?.canvasLocked ? { canvasLocked: true } : {}),
 		positions,
+		hasSource: node.hasSource,
 	};
 }
 
@@ -1125,6 +1126,37 @@ export function changedFilePayloads(
 		payloads.push({ fileName, contents, ...changes, baseContents });
 	}
 	return payloads.slice(0, 16);
+}
+
+/** The guarded merge would write nothing: every checked file already matches disk. */
+export function savePreviewMatchesDisk(preview: { readonly files: readonly { readonly changed: boolean }[] } | null | undefined): boolean {
+	return !!preview && preview.files.length > 0 && preview.files.every(file => !file.changed);
+}
+
+/**
+ * A save-all preview that writes nothing can still leave Organise blocked. Catalogue icons
+ * and a template layout replace the canvas object after the preview starts, so the object
+ * that was checked is no longer the one on screen. Adopt the present canvas when it still
+ * generates the same Terraform as that check. An edit during the preview keeps the old baseline.
+ */
+export function baselineAfterEmptySavePreview(
+	present: Architecture,
+	checked: Architecture | null | undefined,
+	snapshot?: HostGraphSnapshot | null,
+): Architecture | null {
+	if (!checked) {
+		return null;
+	}
+	if (present === checked) {
+		return present;
+	}
+	if (changedFilePayloads(present, snapshot, checked).length !== 0) {
+		return null;
+	}
+	if (changedFilePayloads(checked, snapshot, present).length !== 0) {
+		return null;
+	}
+	return present;
 }
 
 /**

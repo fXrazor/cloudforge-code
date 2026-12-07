@@ -14,6 +14,14 @@ import type {
 	CanvasAzureDiskSkuInfo,
 	CanvasAzureDiskSkusPayload,
 	CanvasAzureVmImageInfo,
+	CanvasAwsEksVersionInfo,
+	CanvasAwsEksVersionsPayload,
+	CanvasAwsInstanceTypeInfo,
+	CanvasAwsInstanceTypesPayload,
+	CanvasGcpGkeVersionInfo,
+	CanvasGcpGkeVersionsPayload,
+	CanvasGcpMachineTypeInfo,
+	CanvasGcpMachineTypesPayload,
 	CanvasAzureVmImagesPayload,
 	CanvasAzureVmSizesPayload,
 	CanvasAzureVmSizesStatus,
@@ -1317,6 +1325,144 @@ export function parseAzureVmImagesPayload(value: unknown, fallbackLocation: stri
 	};
 }
 
+export function parseAwsInstanceTypesPayload(value: unknown, fallbackRegion: string): CanvasAwsInstanceTypesPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.instanceTypes)
+	) {
+		return undefined;
+	}
+	const region = isNonEmptyString(value.region, 32) ? value.region.trim().toLowerCase() : fallbackRegion;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const instanceTypes: CanvasAwsInstanceTypeInfo[] = [];
+	for (const entry of value.instanceTypes) {
+		if (instanceTypes.length >= 1000) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.name, 64)) {
+			continue;
+		}
+		const zones = Array.isArray(entry.zones)
+			? entry.zones.filter((z): z is string => isNonEmptyString(z, 40)).map(z => z.trim())
+			: [];
+		instanceTypes.push({
+			name: entry.name.trim(),
+			...(isNonEmptyString(entry.family, 32) ? { family: entry.family.trim() } : {}),
+			zones,
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		region,
+		refreshedAt,
+		instanceTypes,
+		truncated: value.truncated === true || value.instanceTypes.length > 1000,
+	};
+}
+
+export function parseAwsEksVersionsPayload(value: unknown, fallbackRegion: string): CanvasAwsEksVersionsPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.versions)
+	) {
+		return undefined;
+	}
+	const region = isNonEmptyString(value.region, 32) ? value.region.trim().toLowerCase() : fallbackRegion;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const versions: CanvasAwsEksVersionInfo[] = [];
+	for (const entry of value.versions) {
+		if (versions.length >= 100) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.version, 32)) {
+			continue;
+		}
+		versions.push({
+			version: entry.version.trim(),
+			...(isNonEmptyString(entry.status, 40) ? { status: entry.status.trim() } : {}),
+			isDefault: entry.isDefault === true,
+			...(isNonEmptyString(entry.defaultPlatformVersion, 40) ? { defaultPlatformVersion: entry.defaultPlatformVersion.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		region,
+		refreshedAt,
+		versions,
+		truncated: value.truncated === true || value.versions.length > 100,
+	};
+}
+
+export function parseGcpMachineTypesPayload(value: unknown, fallbackLocation: string): CanvasGcpMachineTypesPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.machineTypes)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const machineTypes: CanvasGcpMachineTypeInfo[] = [];
+	for (const entry of value.machineTypes) {
+		if (machineTypes.length >= 1000) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.name, 64)) {
+			continue;
+		}
+		machineTypes.push({
+			name: entry.name.trim(),
+			...(typeof entry.guestCpus === 'number' && Number.isFinite(entry.guestCpus) && entry.guestCpus >= 0 ? { guestCpus: Math.floor(entry.guestCpus) } : {}),
+			...(typeof entry.memoryMb === 'number' && Number.isFinite(entry.memoryMb) && entry.memoryMb >= 0 ? { memoryMb: Math.floor(entry.memoryMb) } : {}),
+			isSharedCpu: entry.isSharedCpu === true,
+			...(isNonEmptyString(entry.description, 120) ? { description: entry.description.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
+		refreshedAt,
+		machineTypes,
+		truncated: value.truncated === true || value.machineTypes.length > 1000,
+	};
+}
+
+export function parseGcpGkeVersionsPayload(value: unknown, fallbackLocation: string): CanvasGcpGkeVersionsPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.versions)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const versions: CanvasGcpGkeVersionInfo[] = [];
+	for (const entry of value.versions) {
+		if (versions.length >= 100) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.version, 48)) {
+			continue;
+		}
+		versions.push({
+			version: entry.version.trim(),
+			isDefault: entry.isDefault === true,
+			...(isNonEmptyString(entry.channel, 24) ? { channel: entry.channel.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
+		refreshedAt,
+		versions,
+		truncated: value.truncated === true || value.versions.length > 100,
+	};
+}
+
 export function parseDependencyReport(value: unknown): CanvasDependencyReport | undefined {
 	if (!isRecord(value)) {
 		return undefined;
@@ -1951,6 +2097,16 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 		diagnostics,
 		truncated: value.truncated || value.resourceChanges.length > MAX_PLAN_RESOURCE_CHANGES || value.outputChanges.length > MAX_PLAN_OUTPUT_CHANGES,
 	};
+}
+
+/**
+ * The plan stopped because the lock file has no selected version for a required provider.
+ * A hash mismatch or an ordinary error does not match: those must not rewrite the lock.
+ */
+export function planNeedsInit(diagnostics: readonly { readonly summary: string; readonly detail?: string }[]): boolean {
+	const text = diagnostics.map(item => `${item.summary}\n${item.detail ?? ''}`).join('\n').toLowerCase();
+	const asksForInit = text.includes('tofu init') || text.includes('terraform init');
+	return text.includes('no version is selected') || (asksForInit && text.includes('inconsistent dependency lock file'));
 }
 
 /** Formats a zero-secret structural plan report for the CloudForge Plan output channel. */

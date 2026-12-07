@@ -70,6 +70,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, review, o
 
 	const changed = preview?.files.filter(file => file.changed) ?? [];
 	const canvasFileCount = fileNames.length;
+	const nothingOnDisk = !!preview && changed.length === 0;
 	const findings = preview?.files.reduce((count, file) => count + file.findings.length, 0) ?? 0;
 
 	return (
@@ -98,7 +99,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, review, o
 			<header className="draft-save-header">
 				<div>
 					<h2 id="save-all-title">Save canvas changes</h2>
-					<p>{canvasFileCount ? `${canvasFileCount} Terraform file${canvasFileCount === 1 ? '' : 's'} changed on the canvas. ` : ''}Each file is merged into the file on disk; comments and fields the canvas does not show are kept.</p>
+					<p>{nothingOnDisk ? 'These files already match the canvas. Nothing will be written.' : <>{canvasFileCount ? `${canvasFileCount} Terraform file${canvasFileCount === 1 ? '' : 's'} changed on the canvas. ` : ''}Each file is merged into the file on disk; comments and fields the canvas does not show are kept.</>}</p>
 				</div>
 				<button type="button" className="quiet-button" aria-label="Close save preview" onClick={onClose}>
 					<X size={16} />

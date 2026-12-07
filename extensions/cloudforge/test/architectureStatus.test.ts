@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { describeArchitectureMarker } from '../src/project/model.ts';
+import { architectureBoardDescription, describeArchitectureMarker } from '../src/project/model.ts';
 
 test('architecture with errors shows a red error dot even when active and separates errors from warnings', () => {
 	const activeWithErrors = describeArchitectureMarker({ errors: 2, warnings: 3 }, true, true, 'Hub');
@@ -45,4 +45,13 @@ test('clean or unread architecture keeps standard hierarchy icon and active purp
 	const unavailable = describeArchitectureMarker({ errors: 3, warnings: 1 }, false, false, 'MissingRepo');
 	assert.equal(unavailable.icon, 'type-hierarchy');
 	assert.equal(unavailable.description, 'unavailable');
+});
+
+test('board row description adds providers and last edit without growing without bound', () => {
+	assert.equal(architectureBoardDescription(undefined, [], undefined), undefined);
+	assert.equal(
+		architectureBoardDescription('active · 2 errors', ['Azure', 'AWS', 'Google Cloud'], '5 min ago'),
+		'active · 2 errors · Azure, AWS +1 · edited 5 min ago',
+	);
+	assert.equal(architectureBoardDescription(undefined, ['Azure'], undefined), 'Azure');
 });

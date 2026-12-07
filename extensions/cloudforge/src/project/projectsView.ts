@@ -6,7 +6,8 @@
 import { commands, EventEmitter, l10n, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, workspace, type CancellationToken, type DataTransfer, type Event, type TreeDataProvider, type TreeDragAndDropController } from 'vscode';
 import { parseTemplateDrop, TEMPLATE_TREE_MIME } from '../templates/libraryProtocol';
 import type { ProjectController } from './controller';
-import { describeArchitectureMarker, type ProjectArchitecture, type ProjectRepository } from './model';
+import { providerLabel, relativeTime } from './gallery';
+import { architectureBoardDescription, describeArchitectureMarker, type ProjectArchitecture, type ProjectRepository } from './model';
 
 type ProjectNode =
 	| { readonly type: 'repository'; readonly repository: ProjectRepository }
@@ -98,6 +99,7 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 				const diagnostics = this.controller.architectureDiagnostics(element.architecture.architectureId);
 				const marker = describeArchitectureMarker(diagnostics, isActive, element.readable, element.architecture.displayName);
 				const item = new TreeItem(element.architecture.displayName, TreeItemCollapsibleState.None);
+				item.id = element.architecture.architectureId;
 				item.iconPath = marker.color
 					? new ThemeIcon(marker.icon, new ThemeColor(marker.color))
 					: new ThemeIcon(marker.icon);
@@ -107,10 +109,21 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 				if (element.readable) {
 					item.command = { command: 'cloudforge.openArchitectureCanvas', title: l10n.t('Open Architecture Canvas'), arguments: [element.architecture.architectureId] };
 				}
-				if (marker.description) {
-					item.description = marker.description;
+				const summary = this.controller.architectureSummary(element.architecture.architectureId);
+				const providers = (summary?.providers ?? []).map(providerLabel);
+				const edited = relativeTime(summary?.lastModified, Date.now());
+				const description = architectureBoardDescription(marker.description, providers, edited);
+				if (description) {
+					item.description = description;
 				}
-				item.tooltip = marker.tooltip;
+				const tip = [marker.tooltip];
+				if (providers.length > 0) {
+					tip.push(providers.join(', '));
+				}
+				if (edited) {
+					tip.push(l10n.t('Last edited {0}', edited));
+				}
+				item.tooltip = tip.join('\n');
 				return item;
 			}
 			case 'folders': {
