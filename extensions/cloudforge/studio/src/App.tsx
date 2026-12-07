@@ -61,7 +61,7 @@ import { buildOutputsProvenance, buildVariableProvenance } from './variableProve
 import { OutputsPanel } from './OutputsPanel.tsx';
 import { createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, savePreviewMatchesDisk, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
@@ -867,13 +867,17 @@ export function Studio() {
 						setSaveAllPreview(preview);
 						setSaveAllError(null);
 						// The canvas can differ from the copy it loaded while the merge still
-						// writes nothing, which is what a template add leaves behind. Catch the
-						// baseline up so Organise is not stuck behind a save that cannot run.
-						if (savePreviewMatchesDisk(preview) && saveAllCheckedRef.current === architectureRef.current) {
-							const present = architectureRef.current;
-							setHostBaseline(present);
-							hostBaselineRef.current = present;
-							setMessage('Nothing to save: the Terraform files already match the canvas.');
+						// writes nothing, which is what a template add leaves behind. A layout
+						// or catalogue-icon refresh can replace that object before this reply
+						// arrives. Catch the baseline up when the Terraform is still the same,
+						// so Organise is not stuck behind a save that cannot run.
+						if (savePreviewMatchesDisk(preview)) {
+							const adopted = baselineAfterEmptySavePreview(architectureRef.current, saveAllCheckedRef.current, hostGraphRef.current);
+							if (adopted) {
+								setHostBaseline(adopted);
+								hostBaselineRef.current = adopted;
+								setMessage('Nothing to save: the Terraform files already match the canvas.');
+							}
 						}
 					} else {
 						setSaveAllPreview(null);

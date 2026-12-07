@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## An empty save still unlocks Organise after the canvas object is replaced (7 December 2026)
+
+Adding a template writes the Terraform, then a layout pass or a catalogue-icon refresh replaces the canvas object while Save is asking whether those files would change. The preview comes back with nothing to write. Save stays disabled, and Organise still says to save first, because the baseline was only caught up when the canvas object was the exact one that was checked. The baseline is now caught up when the canvas on screen still generates the same Terraform as that check. An edit made while the preview is in flight keeps the old baseline. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `serviceAdapter.test.ts` passed (36 pass, 0 fail).
+
 ## One catalogue download, and removal returns the package to Available (7 December 2026)
 
 The library page ignored a second click on the same package. The Templates view did not, and the two screens did not share a download, so both could fetch the same package. The store now keeps one in-flight download per template and version. A click after that download finishes, including after a failure, starts again. Removing a downloaded package reloaded the library list and left the Available index as it was, so the package did not come back until the view was opened again. Removal now reads that index again. A forced library reload also waits for a read already in flight, then reads again, so it does not keep the list from before the download or the removal. Not clicked through. Not in the installed app.

@@ -1134,6 +1134,32 @@ export function savePreviewMatchesDisk(preview: { readonly files: readonly { rea
 }
 
 /**
+ * A save-all preview that writes nothing can still leave Organise blocked. Catalogue icons
+ * and a template layout replace the canvas object after the preview starts, so the object
+ * that was checked is no longer the one on screen. Adopt the present canvas when it still
+ * generates the same Terraform as that check. An edit during the preview keeps the old baseline.
+ */
+export function baselineAfterEmptySavePreview(
+	present: Architecture,
+	checked: Architecture | null | undefined,
+	snapshot?: HostGraphSnapshot | null,
+): Architecture | null {
+	if (!checked) {
+		return null;
+	}
+	if (present === checked) {
+		return present;
+	}
+	if (changedFilePayloads(present, snapshot, checked).length !== 0) {
+		return null;
+	}
+	if (changedFilePayloads(checked, snapshot, present).length !== 0) {
+		return null;
+	}
+	return present;
+}
+
+/**
  * Serialize Studio's presentation state (mode, theme, selection, inspector, viewports, and
  * node positions) into the canonical `CanvasViewState` contract persisted by `CloudForgeCanvasPanel`.
  */
