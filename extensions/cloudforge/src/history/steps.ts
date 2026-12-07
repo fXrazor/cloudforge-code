@@ -149,6 +149,22 @@ export function planUndoOne(steps: readonly HistoryStep[], snapshots: readonly R
 	return planFor([target], snapshots);
 }
 
+/** A rename moves the architecture folder. Steps stay with it under the new name. */
+export function renameHistoryOperations(operations: readonly HistoryOperation[], from: string, to: string): readonly HistoryOperation[] {
+	if (!from || !to || from === to) {
+		return operations;
+	}
+	let changed = false;
+	const next = operations.map(operation => {
+		if (operation.architectureName !== from) {
+			return operation;
+		}
+		changed = true;
+		return { ...operation, architectureName: to };
+	});
+	return changed ? next : operations;
+}
+
 export function parseHistoryOperations(value: unknown): readonly HistoryOperation[] {
 	if (!Array.isArray(value)) {
 		return [];

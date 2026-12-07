@@ -14,7 +14,7 @@ import { describeMerge } from './draftSaveMerge.ts';
 import { buildResourceDraft, parseSchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues } from './resourceValues.ts';
 import { resourceDefinition, sampleArchitecture as schemaSample } from './fixture.ts';
-import { recordCatalogueIcons } from './catalogue.ts';
+import { catalogueIconFor, recordCatalogueIcons } from './catalogue.ts';
 import type { Architecture } from './model.ts';
 import { explicitResourceReferences, inheritedDependencies, isResourceContainer, visualAncestors } from './resourceHierarchy.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
@@ -687,6 +687,27 @@ test('terraformCode does not throw when a generic resource has a spaced setting 
 	assert.doesNotThrow(() => terraformCode(corrupted));
 	const hcl = terraformCode(corrupted);
 	assert.match(hcl, /resource "azurerm_virtual_machine" "vm_1"/);
+});
+
+test('a type in the bundled icon map is projected with that icon and does not stay on the neutral fallback', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-seed', architectureId: 'arch-seed', architectureName: 'Seed', sourceRevision: '8'.repeat(64), status: 'complete', edges: [], diagnostics: [],
+		nodes: [
+			{ id: 'vault', kind: 'resource', resourceType: 'azurerm_key_vault', name: 'vault', label: 'vault', hasSource: true },
+			{ id: 'key', kind: 'resource', resourceType: 'aws_kms_key', name: 'key', label: 'key', hasSource: true },
+		],
+	};
+	const resources = projectGraphSnapshotToArchitecture(snapshot).architecture.resources;
+	const vault = resources.find(resource => resource.id === 'vault')!;
+	const key = resources.find(resource => resource.id === 'key')!;
+	assert.equal(catalogueIconFor('azurerm_key_vault'), 'catalog-icons/azure/azure-key-vaults.svg');
+	assert.equal(catalogueIconFor('aws_kms_key'), 'catalog-icons/aws/aws-key-management-service.svg');
+	assert.equal(vault.catalogue?.icon, catalogueIconFor('azurerm_key_vault'));
+	assert.equal(key.catalogue?.icon, catalogueIconFor('aws_kms_key'));
+	assert.notEqual(vault.catalogue?.iconMatch, 'fallback');
+	assert.notEqual(key.catalogue?.iconMatch, 'fallback');
+	assert.equal(resourceDefinition(vault).icon, vault.catalogue?.icon);
+	assert.equal(resourceDefinition(key).icon, key.catalogue?.icon);
 });
 
 test('uncatalogued resources keep their Library icon through reload, and placeholders pick up the catalogue icon', async () => {
