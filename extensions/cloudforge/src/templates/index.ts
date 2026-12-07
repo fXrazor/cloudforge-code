@@ -281,6 +281,9 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 				return;
 			}
 			await store.load(true);
+			if (downloaded) {
+				await store.loadOnline(true);
+			}
 			void window.showInformationMessage(downloaded
 				? l10n.t('Removed {0} {1} from Downloaded.', template.name, template.version)
 				: l10n.t('Removed {0} {1} from My Library.', template.name, template.version));
