@@ -28,6 +28,12 @@ function extractArchitectureId(arg: unknown): string | undefined {
 	if (typeof arg === 'string') {
 		return arg;
 	}
+	// Context menu passes the TreeItem; TreeItem has an optional `id` property we set to the architecture ID.
+	const treeItemId = (arg as { id?: unknown } | undefined)?.id;
+	if (typeof treeItemId === 'string') {
+		return treeItemId;
+	}
+	// Gallery and some commands pass ArchitectureNodeArg.
 	const nested = (arg as ArchitectureNodeArg | undefined)?.architecture?.architectureId;
 	return typeof nested === 'string' ? nested : undefined;
 }
