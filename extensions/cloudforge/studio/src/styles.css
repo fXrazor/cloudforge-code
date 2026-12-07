@@ -1020,6 +1020,18 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .shell-diagnostics .has-warnings { color: var(--warning); }
 .issues-panel { padding: 16px 12px; }
 .issues-panel h2 { font-size: 14px; margin: 0 0 8px; }
+.history-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.history-panel-header h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.history-panel-header .quiet-button,
+.history-panel-restore { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 3px 9px; font-size: 11px; }
+.history-panel-note { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.history-panel-note.is-error { color: var(--danger); }
+.history-panel-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 8px; }
+.history-panel-item { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.history-panel-meta { display: grid; gap: 3px; min-width: 0; }
+.history-panel-file { font-family: var(--font-code, ui-monospace, monospace); font-size: 12px; overflow-wrap: anywhere; }
+.history-panel-time, .history-panel-size { font-size: 11px; color: var(--muted); }
+.history-panel-restore { justify-self: start; }
 .issues-panel h3 { display: flex; gap: 8px; font-size: 12px; margin: 22px 0 10px; }
 .issues-panel h3 span { font-weight: 400; color: var(--muted); }
 .issue-card { display: flex; gap: 8px; align-items: flex-start; width: 100%; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 10px; margin: 6px 0; text-align: left; }

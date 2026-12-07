@@ -21,11 +21,10 @@ export function HistoryPanel({ state, onRefresh, onRestore }: {
 	readonly onRestore: (snapshotId: string) => void;
 }) {
 	return (
-		<section className="history-panel" aria-label="History">
+		<section className="issues-panel history-panel" aria-label="History">
 			<header className="history-panel-header">
-				<History size={14}/>
-				<strong>History</strong>
-				<button type="button" className="history-panel-refresh" onClick={onRefresh}>Refresh</button>
+				<h2><History size={14} aria-hidden="true" /> Saved copies</h2>
+				<button type="button" className="quiet-button" onClick={onRefresh}>Refresh</button>
 			</header>
 			{!state && <p className="history-panel-note">Loading saved copies…</p>}
 			{state && !state.ok && <p className="history-panel-note is-error">{state.message ?? 'Recovery history is unavailable.'}</p>}

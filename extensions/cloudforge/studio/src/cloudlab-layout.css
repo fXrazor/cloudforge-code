@@ -253,7 +253,7 @@
 .resource-editor-appearance { margin: 0 12px 8px; font-size: 11px; }
 .resource-editor-appearance > summary { cursor: pointer; padding: 5px 0; }
 .studio .form-action-row button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
-.inspector-switchbar, .inspector-categories { display: flex; align-items: center; gap: 3px; padding: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.inspector-switchbar, .inspector-categories { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; padding: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .inspector-switchbar button, .inspector-categories button { display: inline-flex; align-items: center; gap: 5px; padding: 5px; border: 0; border-radius: 4px; color: var(--muted); background: transparent; cursor: pointer; font-size: 12px; }
 .inspector-switchbar button[aria-pressed=true], .inspector-categories button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .inspector-switchbar button:disabled { opacity: .5; cursor: default; }
