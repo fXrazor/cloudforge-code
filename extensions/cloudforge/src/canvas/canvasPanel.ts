@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
-import { staleRefreshOutcome, staleUserMessage } from './staleRefresh';
+import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
 import {
 	defaultCanvasViewState,
 	parseWebviewMessage,
@@ -128,14 +128,14 @@ export interface CanvasPanelHost {
 	onLoadAwsEksVersions?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsEksVersionsPayload>;
 	onLoadGcpMachineTypes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpMachineTypesPayload>;
 	onLoadGcpGkeVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpGkeVersionsPayload>;
-	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasDependencyReport | undefined>;
+	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<{ readonly ok: true; readonly report: CanvasDependencyReport } | { readonly ok: false; readonly code: string }>;
 	onReadModule?(
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string,
 		modulePath: readonly string[]
 	): Promise<{ readonly ok: true; readonly inspection: CanvasModuleInspection } | { readonly ok: false; readonly message: string; readonly code?: string }>;
-	onAuditExportReadiness?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<CanvasExportAuditReport | undefined>;
+	onAuditExportReadiness?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<{ readonly ok: true; readonly report: CanvasExportAuditReport } | { readonly ok: false; readonly code: string }>;
 	onDiffCatalogueSnapshots?(
 		fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string },
 		toKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string },
@@ -335,6 +335,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 
 	/** Set for the next graph post, then cleared so a later file refresh rebases again. */
 	private historyCheckpoint = false;
+	/** Architecture revision already reloaded after a stale background read. */
+	private staleReloadKey: string | undefined;
+
+	/** A background read saw a moved file. Reload once for that revision and keep the previous report. */
+	private async reloadStaleBackground(graph: CanvasGraphSnapshot, code: string): Promise<boolean> {
+		if (code !== 'STALE_SOURCE') {
+			return false;
+		}
+		if (shouldReloadStale(this.staleReloadKey, graph.workspaceId, graph.architectureId, graph.sourceRevision)) {
+			this.staleReloadKey = staleReloadKey(graph.workspaceId, graph.architectureId, graph.sourceRevision);
+			await this.refreshAfterStaleSource(graph);
+		}
+		return true;
+	}
 
 	/** Updates the open canvas without forcing it open if the user closed the tab. */
 	updateIfOpen(graph: CanvasGraphSnapshot | undefined, options?: { readonly historyCheckpoint?: boolean }): void {
@@ -1443,18 +1457,26 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 		if (this.host.onInspectDependencies) {
 			const snapshot = this.graph;
-			void this.host.onInspectDependencies(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(report => {
-				if (this.isSameGraph(snapshot)) {
-					this.post({ type: 'dependencyReport', report: report ?? null });
+			void this.host.onInspectDependencies(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(async outcome => {
+				if (!this.isSameArchitecture(snapshot)) {
+					return;
 				}
+				if (!outcome.ok && await this.reloadStaleBackground(snapshot, outcome.code)) {
+					return;
+				}
+				this.post({ type: 'dependencyReport', report: outcome.ok ? outcome.report : null });
 			}).catch(() => { });
 		}
 		if (this.host.onAuditExportReadiness) {
 			const snapshot = this.graph;
-			void this.host.onAuditExportReadiness(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(report => {
-				if (this.isSameGraph(snapshot)) {
-					this.post({ type: 'exportAuditReport', report: report ?? null });
+			void this.host.onAuditExportReadiness(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(async outcome => {
+				if (!this.isSameArchitecture(snapshot)) {
+					return;
 				}
+				if (!outcome.ok && await this.reloadStaleBackground(snapshot, outcome.code)) {
+					return;
+				}
+				this.post({ type: 'exportAuditReport', report: outcome.ok ? outcome.report : null });
 			}).catch(() => { });
 		}
 		if (this.host.onCheckOfflineMirrorReadiness) {

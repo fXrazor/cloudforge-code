@@ -19,7 +19,7 @@ import {
 	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
 	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type SignInCheck, type StateSummary,
 } from './model';
-import { staleUserMessage } from '../canvas/staleRefresh';
+import { shouldReloadStale, staleReloadKey, staleUserMessage } from '../canvas/staleRefresh';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
 
@@ -85,6 +85,8 @@ class SidePanelData implements Disposable {
 	private loading: Promise<void> | undefined;
 	private again = false;
 	private loadedWorkspaceId: string | undefined;
+	/** Revision already reloaded after a stale state summary. */
+	private staleReloadKey: string | undefined;
 
 	constructor(private readonly host: SidePanelHost) { }
 
@@ -182,8 +184,12 @@ class SidePanelData implements Disposable {
 				this.state = parseStateSummary(stateResult.value);
 				this.stateError = this.state ? undefined : l10n.t('The state summary was not readable.');
 			} else if (stateResult.error.code === 'STALE_SOURCE') {
-				await this.host.reloadArchitecture?.(graph.workspaceId, graph.architectureId);
-				this.stateError = l10n.t(staleUserMessage(true));
+				const reload = shouldReloadStale(this.staleReloadKey, graph.workspaceId, graph.architectureId, graph.sourceRevision);
+				if (reload) {
+					this.staleReloadKey = staleReloadKey(graph.workspaceId, graph.architectureId, graph.sourceRevision);
+					await this.host.reloadArchitecture?.(graph.workspaceId, graph.architectureId);
+				}
+				this.stateError = l10n.t(staleUserMessage(reload));
 			} else {
 				this.stateError = l10n.t('The state summary is not available ({0}).', stateResult.error.code);
 			}

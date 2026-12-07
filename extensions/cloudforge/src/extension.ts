@@ -1351,15 +1351,21 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	async function inspectArchitectureDependencies(workspaceId: string, architectureId: string, sourceRevision: string) {
+		const outcome = await inspectArchitectureDependenciesOutcome(workspaceId, architectureId, sourceRevision);
+		return outcome.ok ? outcome.report : undefined;
+	}
+
+	async function inspectArchitectureDependenciesOutcome(workspaceId: string, architectureId: string, sourceRevision: string) {
 		const result = await callService<unknown>('inspectDependencies', {
 			workspaceId,
 			architectureId,
 			expectedSourceRevision: sourceRevision,
 		});
 		if (!result.ok) {
-			return undefined;
+			return { ok: false as const, code: result.error.code };
 		}
-		return parseDependencyReport(result.value);
+		const report = parseDependencyReport(result.value);
+		return report ? { ok: true as const, report } : { ok: false as const, code: 'SERVICE_ERROR' };
 	}
 
 	async function readArchitectureModule(workspaceId: string, architectureId: string, sourceRevision: string, modulePath: readonly string[]) {
@@ -1387,15 +1393,21 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	async function auditArchitectureExportReadiness(workspaceId: string, architectureId: string, sourceRevision: string) {
+		const outcome = await auditArchitectureExportReadinessOutcome(workspaceId, architectureId, sourceRevision);
+		return outcome.ok ? outcome.report : undefined;
+	}
+
+	async function auditArchitectureExportReadinessOutcome(workspaceId: string, architectureId: string, sourceRevision: string) {
 		const result = await callService<unknown>('auditExportReadiness', {
 			workspaceId,
 			architectureId,
 			expectedSourceRevision: sourceRevision,
 		});
 		if (!result.ok) {
-			return undefined;
+			return { ok: false as const, code: result.error.code };
 		}
-		return parseExportAuditReport(result.value);
+		const report = parseExportAuditReport(result.value);
+		return report ? { ok: true as const, report } : { ok: false as const, code: 'SERVICE_ERROR' };
 	}
 
 	async function diffArchitectureCatalogueSnapshots(
@@ -2182,9 +2194,9 @@ export function activate(context: ExtensionContext): void {
 		onLoadAwsEksVersions: loadAwsEksVersions,
 		onLoadGcpMachineTypes: loadGcpMachineTypes,
 		onLoadGcpGkeVersions: loadGcpGkeVersions,
-		onInspectDependencies: inspectArchitectureDependencies,
+		onInspectDependencies: inspectArchitectureDependenciesOutcome,
 		onReadModule: readArchitectureModule,
-		onAuditExportReadiness: auditArchitectureExportReadiness,
+		onAuditExportReadiness: auditArchitectureExportReadinessOutcome,
 		onDiffCatalogueSnapshots: diffArchitectureCatalogueSnapshots,
 		onDetectEngines: detectLocalEngines,
 		onRunEngineValidate: runArchitectureEngineValidate,
