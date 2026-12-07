@@ -39,55 +39,16 @@ export function loadCatalogue(provider: Provider): Promise<CatalogueSnapshot> {
  return snapshot;
 }
 
-/** Icon paths named by loaded catalogues. Traversal and absolute paths are dropped. */
-export function iconPathsFromCatalogues(snapshots: readonly { entries: readonly { icon?: string }[] }[]): string[] {
- const paths = new Set<string>();
- for (const snapshot of snapshots) {
-  for (const entry of snapshot.entries) {
-   const icon = entry.icon;
-   if (typeof icon !== 'string' || !icon || icon.includes('..') || icon.startsWith('/') || icon.startsWith('\\') || icon.includes('\\')) { continue; }
-   paths.add(icon);
-  }
- }
- return [...paths];
-}
-
-/** Decode icon files a few at a time. One missing file does not stop the rest. */
-export async function warmIconPaths(paths: readonly string[], load: (src: string) => Promise<void>, concurrency = 24): Promise<void> {
- let next = 0;
- const run = async () => {
-  for (;;) {
-   const current = next;
-   next += 1;
-   if (current >= paths.length) { return; }
-   try { await load(paths[current]); } catch { /* a missing file must not block the canvas */ }
-  }
- };
- await Promise.all(Array.from({ length: Math.min(concurrency, paths.length) }, () => run()));
-}
-
-function preloadIconFile(src: string): Promise<void> {
- if (typeof Image === 'undefined') { return Promise.resolve(); }
- return new Promise(resolve => {
-  const image = new Image();
-  image.onload = () => resolve();
-  image.onerror = () => resolve();
-  image.src = src;
- });
-}
-
 let cataloguesPreloaded: Promise<void> | undefined;
 
 /**
- * Read Azure, AWS, and Google catalogues, then the icon files they name, while the canvas is
- * still on its connecting status. Later palette and node loads reuse the same promises.
+ * Read the Azure, AWS, and Google catalogues (local files) before the diagram is drawn, so nodes
+ * get their catalogue icons on the first paint. Icon files load as nodes render, like any image.
  */
 export function preloadProviderCatalogues(): Promise<void> {
  if (!cataloguesPreloaded) {
   cataloguesPreloaded = (async () => {
-   const loaded = await Promise.all((['azure', 'aws', 'gcp'] as const).map(provider => loadCatalogue(provider).catch(() => undefined)));
-   const paths = iconPathsFromCatalogues(loaded.filter((snapshot): snapshot is CatalogueSnapshot => snapshot !== undefined));
-   await warmIconPaths(paths, path => preloadIconFile('./assets/' + path));
+   await Promise.all((['azure', 'aws', 'gcp'] as const).map(provider => loadCatalogue(provider).catch(() => undefined)));
   })();
  }
  return cataloguesPreloaded;

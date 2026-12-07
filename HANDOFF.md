@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Canvas no longer waits on every provider icon (7 December 2026)
+
+Opening a canvas decoded every icon file the Azure, AWS and Google catalogues name before drawing, so each new canvas tab sat on "Loading provider icons…" for up to eight seconds. It now waits only for the three local catalogue files (enough for nodes to get their catalogue icons on the first paint, which was the point of `1c230e4`), gives up after two seconds, and shows no loading status. Icon files load as nodes render. `iconPathsFromCatalogues`/`warmIconPaths` and their test are removed.
+
 ## Undo no longer pulls an added template out of its containers (7 December 2026)
 
 After adding a template, its saved layout was laid over the graph as an ordinary canvas edit, so it became an Undo step. Organise Files is a file operation and is not on the canvas Undo stack, so pressing Undo after it undid the placement instead: resources jumped back to where the graph put them, some outside the resource group. Template and bundle placement now go in with `rebase` against the present ([App.tsx](extensions/cloudforge/studio/src/App.tsx)), which folds the placement into every Undo step instead of adding one. Test: `a template placement folded in with rebase survives undo of the edit before it` in model.test.ts. Studio tests: 478/479; the one failure (provider documentation paths, 1 s timing) fails the same without this change.
