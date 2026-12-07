@@ -1,5 +1,24 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V1.4: Live Release Service Binary Staging & Framed JSON-RPC Smoke — 7 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-4-release-smoke` (docs-only, based on `origin/main` `788e875e3ed7f1782703d3bf57f3b5856545e1e5`), paired with `CloudForge-Backend` `origin/main` `14900fd52ca462c436a79d999d2563f98f59f88e` (PR #28 dispatch gate fix + PR #29 server-side regional SKU filtering via `az rest`, protocol `cloudforge-service-v1` version `1`).
+- **Staged & verified release binary:**
+  - Service commit: `14900fd52ca462c436a79d999d2563f98f59f88e`
+  - Protocol version: `1`, Architecture: `x64`, Size: `10323968` bytes
+  - SHA-256: `875b3efbb26f14d139ece005b6c28809d7332d8c5704bc1be411177e5567c049`
+  - `node build/cloudforge/serviceArtifact.ts` staging + `--verify` (all flags pinned to Desktop `788e875e3ed7f1782703d3bf57f3b5856545e1e5`): passed (exit 0).
+- **Live framed JSON-RPC stdio smoke against staged `cloudforge-service.exe` (13 s total, signed-in `az` CLI):**
+  - `initialize` (`protocolVersion=1`, `serviceCommit=14900fd52ca462c436a79d999d2563f98f59f88e`) and `openWorkspace`: OK
+  - Pre-`initialize` (`-32003`), pre-`openWorkspace` (`-32003`), wrong `workspaceId` (`-32004`), and invalid parameter rejection (`-32602`, 16 checks across all 4 RPCs): OK
+  - `listAzureVmSizes` (`eastus`): `status=ok`, `skus=1000`
+  - `listAzureAksVersions` (`eastus`): `status=ok`, `versions=37`
+  - `listAzureDiskSkus` (`eastus`): `status=ok`, `skus=7`
+  - `listAzureVmImages` (`eastus`): `status=ok`, `images=18`
+  - Service `stderr`: empty (0 bytes); clean shutdown `exitCode=0`.
+- **Paired Backend checks (`14900fd`):** `cargo test --locked` **315/315** (1 ignored), Clippy `-D warnings`, `rustfmt --check` clean.
+- **Next:** Package Windows proof installer with `14900fd52ca462c436a79d999d2563f98f59f88e` / `875b3efbb26f14d139ece005b6c28809d7332d8c5704bc1be411177e5567c049`, or begin the next `CF-SDK-001` cloud provider slice (AWS / GCP live offerings once gated).
+
 ## Draw first, save into a project in one step (7 December 2026)
 
 Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.
