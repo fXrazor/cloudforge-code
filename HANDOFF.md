@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Canvas draws at once with the right icons (7 December 2026)
+
+The canvas no longer waits for anything before drawing. Nodes rebuilt from Terraform only know their type, so their icon came from the 4.6 MB provider catalogues, which each new canvas tab had to read (and, for a while, decode every icon file) behind "Loading provider icons…". A small generated map of each catalogue icon and the types that use it ([catalogueIconSeed.ts](extensions/cloudforge/studio/src/catalogueIconSeed.ts), ~175 KB) is now part of the Studio bundle and registered when catalogue.ts loads, so every node has its icon on the first paint. The full catalogues still load only for the palette. Regenerate the map with `node scripts/build-catalogue-icon-seed.ts` after the catalogue snapshots change; `catalogue.test.ts` fails if it is stale. The wait, its timeout, `preloadProviderCatalogues` and the icon warm-up are removed.
+
 ## Canvas no longer waits on every provider icon (7 December 2026)
 
 Opening a canvas decoded every icon file the Azure, AWS and Google catalogues name before drawing, so each new canvas tab sat on "Loading provider icons…" for up to eight seconds. It now waits only for the three local catalogue files (enough for nodes to get their catalogue icons on the first paint, which was the point of `1c230e4`) and gives up after two seconds; the icon files warm in the background (`2325df6`). The "Loading provider icons…" status line is gone.
