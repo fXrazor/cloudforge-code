@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Draw first, save later (7 December 2026)
+
+Dale asked for a simpler way to start: build an architecture freely, then save it.
+
+- The start screen has a **Start drawing** button, both with and without a project. It hides the start screen so you can draw on a blank canvas.
+- If the host refreshes the start screen while you draw (for example, the project changes), the drawing is kept. The canvas only resets to blank when the drawing has been saved as an architecture (the `empty` message's new `clear` flag) or when you leave an architecture.
+- **Save with no project open:** CloudForge asks for a project name and folder, creates the project and opens it in this window. The drawing (files and layout) is carried across the window reload in the pending-new-project note, and becomes the project's first architecture, with its layout kept (`createProject(explicitNewWindow, draft)`, `startNewProject`).
+- **Save with a project but no architecture:** this is unchanged from PR #56. It asks for a name and creates the architecture from the drawing.
+
+Tests: Studio tsc is clean and `npm test` passes 462/462. `tsc -p extensions/cloudforge --noEmit` on the extension host is clean. Not checked in the running app.
+
 ## Smoother project start, template redirect, one dev-update script (7 December 2026)
 
 Dale's report: in a new project, Save on a drawn canvas failed ("Guarded draft save is not available") and sent him to the Projects view; adding a template to an architecture left him on the library; updating the installed app for a test needed the installer.

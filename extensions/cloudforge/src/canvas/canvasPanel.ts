@@ -333,9 +333,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	/** Re-posts the start screen after the project or its architectures change while nothing is open. */
-	refreshStartScreen(): void {
+	refreshStartScreen(clear = false): void {
 		if (this.panel && this.ready && !this.graph) {
-			this.postCurrentState();
+			this.postCurrentState(clear);
 		}
 	}
 
@@ -1208,12 +1208,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
-	private postCurrentState(): void {
+	private postCurrentState(clear = false): void {
 		if (!this.graph) {
 			this.post({
 				type: 'empty',
 				message: l10n.t('Select an architecture in CloudForge Project or run CloudForge: Open Workspace to inspect its infrastructure graph.'),
 				start: this.host.startContext?.() ?? { projectOpen: false, architectures: [], moreArchitectures: 0 },
+				...(clear ? { clear } : {}),
 			});
 			return;
 		}
@@ -1484,7 +1485,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
 	cancelValidation(): void { this.active().cancelValidation(); }
 	refreshCatalogueTypes(): void { this.active().refreshCatalogueTypes(); }
-	refreshStartScreen(): void { this.start.refreshStartScreen(); }
+	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
