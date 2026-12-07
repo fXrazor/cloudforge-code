@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Provider icons load before the diagram is shown (7 December 2026)
+
+The canvas is a webview. A resource from Terraform only knows its type, so the diagram used to appear first and then swap in each icon after that cloud’s catalogue file arrived. Opening the canvas now reads the Azure, AWS, and Google catalogues and the icon files they name while the bottom status still says it is connecting. The diagram is drawn once those icons are ready. The status says “Loading provider icons…” if the architecture arrives first. A file that does not load is skipped. After eight seconds the diagram is shown anyway. Not clicked through. Not in the installed app.
+
+Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (6 pass, 0 fail). Studio `tsc --noEmit` exited 0.
+
 ## Organise checks the files itself, and the library closes onto the canvas (7 December 2026)
 
 Opening Organise while the canvas still looked dirty stopped at “Save first”, even when a template add had already written those files. Organise now runs the same save check. When the check would write nothing, the baseline catches up and the move buttons enable. A real unsaved edit still has to be saved. After a template is added to the open architecture, or a new architecture is created from one, the Template Library closes. The canvas is what is left on screen, and the same notice is shown in the editor. A second catalogue Refresh now waits for the library list to reload, not only for the download. Not clicked through. Not in the installed app.

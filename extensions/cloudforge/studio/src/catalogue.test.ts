@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { groupServices, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
+import { groupServices, iconPathsFromCatalogues, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes, warmIconPaths } from './catalogue.ts';
 import type { CatalogueEntry } from './model.ts';
 import type { Provider, Resource } from './model.ts';
 import { editableFields, additionalBlocks } from './formDefinition.ts';
@@ -64,4 +64,15 @@ test('imported schema types the bundled catalogue lacks join the palette with a 
 	const extra = serviceOnlyEntries('azure', bundled);
 	assert.deepEqual(extra.map(entry => [entry.type, entry.label, entry.service]), [['azurerm_new_thing', 'New Thing', 'Imported schema 5.15.0']]);
 	assert.equal(extra[0].iconMatch, 'generic');
+});
+
+test('catalogue preload keeps each icon path once and drops paths that leave the asset folder', async () => {
+	const paths = iconPathsFromCatalogues([
+		{ entries: [{ icon: 'catalog-icons/azure/a.svg' }, { icon: 'catalog-icons/azure/a.svg' }] },
+		{ entries: [{ icon: 'catalog-icons/aws/b.svg' }, { icon: '../secret.svg' }, { icon: '/etc/passwd' }, { icon: '' }] },
+	]);
+	assert.deepEqual(paths, ['catalog-icons/azure/a.svg', 'catalog-icons/aws/b.svg']);
+	const seen: string[] = [];
+	await warmIconPaths(paths, async path => { seen.push(path); });
+	assert.deepEqual(seen, paths);
 });
