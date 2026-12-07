@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2 } from 'lucide-react';
+import { deployIntro, engineLabel } from './deployCopy.ts';
 import type { IssuesHostContext } from './IssuesPanel.tsx';
 
 /**
@@ -15,15 +16,13 @@ export function DeployPanel({ host }: { host?: IssuesHostContext }) {
 		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
 	}
 	const hostBusy = !!(host.validating || host.planning || host.initializingOffline);
-	const engineName = host.availableEngine === 'openTofu' ? 'OpenTofu' : 'Terraform';
+	const engineName = host.availableEngine ? engineLabel(host.availableEngine) : undefined;
 	return <section className="issues-panel deploy-panel"><h2>Deploy</h2>
-		<p className="field-help">{host.availableEngine
-			? 'Deploys the saved Terraform with ' + engineName + ' to your linked cloud account. You review the plan and confirm in a dialog that names the account first. Saving never deploys.'
-			: 'Install OpenTofu or Terraform to deploy.'}</p>
+		<p className="field-help">{deployIntro(host.availableEngine, host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []))}</p>
 		{host.availableEngine && <div className="issues-host-actions deploy-primary-actions">
 			{host.onDeploy && <button type="button" className="primary-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Plan with the linked account, review, then confirm to deploy' : 'Open an architecture in CloudForge Project to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
 			{host.onDestroy && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Plan a destroy of everything in this architecture's state, review, then confirm" onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
-			{host.availableEngine && host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (host.availableEngine === 'openTofu' ? 'OpenTofu' : 'Terraform') + ' preview plan'}</span></button>}
+			{host.availableEngine && host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
 		</div>}
 		{host?.isHosted && host.enginePlanReport && (
 			<details className="workspace-readiness-card" open>

@@ -2027,6 +2027,16 @@ export function parseEnginePlanReport(value: unknown): CanvasEnginePlanReport | 
 	};
 }
 
+/**
+ * The plan stopped because the lock file has no selected version for a required provider.
+ * A hash mismatch or an ordinary error does not match: those must not rewrite the lock.
+ */
+export function planNeedsInit(diagnostics: readonly { readonly summary: string; readonly detail?: string }[]): boolean {
+	const text = diagnostics.map(item => `${item.summary}\n${item.detail ?? ''}`).join('\n').toLowerCase();
+	const asksForInit = text.includes('tofu init') || text.includes('terraform init');
+	return text.includes('no version is selected') || (asksForInit && text.includes('inconsistent dependency lock file'));
+}
+
 /** Formats a zero-secret structural plan report for the CloudForge Plan output channel. */
 export function formatEnginePlanReportText(report: CanvasEnginePlanReport, architectureName: string): string {
 	const engineLabel = report.engine === 'openTofu' ? 'OpenTofu' : 'Terraform';

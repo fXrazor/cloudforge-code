@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Plan initializes an incomplete lock, and Deploy names both engines (7 December 2026)
+
+The Deploy panel named only OpenTofu. OpenTofu remains the engine when the configuration requires `registry.opentofu.org`. The help text now names every installed engine and says which one this plan uses. The preview button still names the engine that will run.
+
+A plan that fails because a required provider has no selected version now runs offline init once from the local mirror and plans again. Init may write `.terraform.lock.hcl` only when the file is absent or a required provider has no selected version. A complete lock is not rewritten. A hash mismatch does not take this path. Protocol stays 1. The running app needs the matching service. The installer was not rebuilt.
+
+Checks: `node --experimental-strip-types --test` on `serviceAdapters.test.ts` and `deployCopy.test.ts` passed (18 pass, 0 fail). Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` exited 0. Studio `tsc -p extensions/cloudforge/studio/tsconfig.json --noEmit` exited 0. Not clicked through in the app.
+
 ## CF-SDK-001 V2: AWS Live Offerings (`listAwsInstanceTypes` & `listAwsEksVersions`) — 7 December 2026
 
 - **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v2-aws-live-offerings` (based on `origin/main` `b6d06fa646e`), paired with `CloudForge-Backend` PR #32 merged on `origin/main` at `e71eee3447971859a569efae9a0877ba9c9372b4` (protocol v1 additive `listAwsInstanceTypes` & `listAwsEksVersions`, zero new Cargo dependencies).

@@ -102,6 +102,7 @@ import {
 	parseDraftSavePreview,
 	parseEngineInitOfflineReport,
 	parseEnginePlanReport,
+	planNeedsInit,
 	parseSaveAllApply,
 	parseSaveAllPreview,
 	parseEngineValidateReport,
@@ -1405,7 +1406,8 @@ export function activate(context: ExtensionContext): void {
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform',
-		cloud: 'linked' | 'off' = 'linked'
+		cloud: 'linked' | 'off' = 'linked',
+		retryInit = true
 	) {
 		const cloudProviders = cloud === 'linked' ? await linkedPlanProviders(workspaceId) : [];
 		const result = await callService<unknown>('runEnginePlan', {
@@ -1435,6 +1437,21 @@ export function activate(context: ExtensionContext): void {
 		const report = parseEnginePlanReport(result.value);
 		if (!report) {
 			return { ok: false as const, message: l10n.t('The CloudForge service returned an invalid local plan report.') };
+		}
+		// The engine told the user to run init because a required provider has no selected version.
+		// Do that once from the local mirror, then plan again. A second failure is shown as-is.
+		if (retryInit && report.status === 'failed' && planNeedsInit(report.diagnostics)) {
+			const init = await runArchitectureEngineInitOffline(workspaceId, architectureId, sourceRevision, engine, true);
+			if (init.ok && init.report.status === 'initialized') {
+				const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
+				if (refreshed) {
+					updateStatusBar(refreshed);
+					syncProblems(refreshed);
+					canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+					void providersView.refresh();
+					return runArchitectureEnginePlan(refreshed.workspaceId, refreshed.architectureId, refreshed.sourceRevision, engine, cloud, false);
+				}
+			}
 		}
 		syncProblems(provider.getGraph(), report);
 		return { ok: true as const, report };
