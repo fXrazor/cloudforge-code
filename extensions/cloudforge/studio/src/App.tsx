@@ -20,6 +20,7 @@ import { largeEstateArchitecture } from './largeEstateFixture.ts';
 import { fitResourceContainers } from './resourceHierarchy.ts';
 import { blankArchitecture, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { StartScreen } from './StartScreen.tsx';
+import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, saveStartCanvasDraft } from './startCanvasDraft.ts';
 import type { CanvasNode } from './ResourceNode.tsx';
 import type { DesignEdgeType } from './DesignEdge.tsx';
 import { ResourceFields } from './ResourceFields.tsx';
@@ -276,6 +277,17 @@ export function Studio() {
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	useEffect(() => {
+		if (hostSnapshot || !startContext || !drawing) { return; }
+		const timer = setTimeout(() => {
+			if (hasStartCanvasContent(architecture)) {
+				saveStartCanvasDraft(architecture);
+			} else {
+				clearStartCanvasDraft();
+			}
+		}, 400);
+		return () => clearTimeout(timer);
+	}, [architecture, drawing, hostSnapshot, startContext]);
 	// A bundle imported through Add Architecture: lay its canvas over the graph once it has loaded.
 	const pendingBundleLayout = useRef<Architecture | null>(null);
 	const [pendingLayoutTick, setPendingLayoutTick] = useState(0);
@@ -535,9 +547,13 @@ export function Studio() {
 					if (incoming.start) {
 						// Nothing is open: clear the last architecture and offer to start one. A drawing not yet
 						// saved stays: the host re-sends this when the project changes under the start screen.
-						const keepDrawing = !incoming.clear && !hostGraphRef.current && architectureRef.current.resources.length > 0;
+						if (incoming.clear) {
+							clearStartCanvasDraft();
+						}
+						const keepDrawing = !incoming.clear && !hostGraphRef.current && hasStartCanvasContent(architectureRef.current);
+						const restoredDraft = !keepDrawing && !incoming.clear ? loadStartCanvasDraft() : null;
 						if (!keepDrawing) {
-							setDrawing(false);
+							setDrawing(!!restoredDraft);
 						}
 						hostArchitectureIdRef.current = null;
 						hostGraphRef.current = null;
@@ -555,7 +571,10 @@ export function Studio() {
 						setHasSourceById({});
 						if (!keepDrawing) {
 							setSelectedIds([]);
-							dispatch({ type: 'replace', architecture: blankArchitecture() });
+							dispatch({ type: 'replace', architecture: restoredDraft ?? blankArchitecture() });
+							if (restoredDraft) {
+								setMessage('Restored your unsaved drawing from the last session.');
+							}
 						}
 						setStartContext(incoming.start);
 					}

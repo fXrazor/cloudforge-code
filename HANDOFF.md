@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Start Canvas Persistence Across Restart & All-8-RPC Multi-Cloud Release Smoke — 7 December 2026
+
+- **Desktop (`fXrazor/cloudforge-code:main`, branch `fXrazor/persist-start-canvas-draft`):**
+  - Added `extensions/cloudforge/studio/src/startCanvasDraft.ts` + `startCanvasDraft.test.ts` and wired `App.tsx` so an unsaved drawing started from the start screen (no architecture open) is debounced to `localStorage` (`cloudforge.startCanvasDraft.v1`, max 2 MiB, schema-validated), automatically restored on reopening/restarting the app with a status notice, and cleared once saved into a project (`incoming.clear`) or emptied.
+  - Studio `check`, `build:webview`, and **471/471 tests passed** (0 failed).
+- **Backend (`fXrazor/cloudforge-backend:main`, `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`):**
+  - Fixed Clippy warnings (`recovery.rs`, `workspace.rs`, `workspace/project.rs`) and kept read-only `open_workspace` from mutating architecture folders on disk (`align_folders: false` on `open_workspace`, `true` on `open_project`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: clean; `cargo test --locked -- --test-threads=1`: **338/338 passed** (1 ignored).
+- **Staged release service & all-8-RPC live smoke (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):**
+  - Commit: `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, Protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`.
+  - Live framed JSON-RPC smoke across all 8 `CF-SDK-001` RPCs: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing` — `gcloud` not installed on this host); `stderr` 0 bytes; clean exit `0`.
+- **Next:** Build a fresh paired Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first), or implement online templates browse/download webview UI (`Q08`/`Q09`).
+
 ## A no-op canvas save no longer blocks Organise (7 December 2026)
 
 Adding a template writes its `.tf` file, then the canvas can still look dirty: Save lists those files and the guarded merge reports every one unchanged (disk revision and preview revision match, “0 of N files will change”). Organise treated that as unsaved work and refused to run. When a save-all preview changes nothing and the canvas is still the one that was checked, Studio adopts that canvas as the saved baseline and says nothing will be written. Organise can then split files. A real edit that arrives while the preview is in flight is not adopted. Terraform still loads every `.tf` file in the architecture folder as one configuration; moving a block between files in that folder does not change what it applies when the address stays the same. Not in the installed app. The installer was not rebuilt.
