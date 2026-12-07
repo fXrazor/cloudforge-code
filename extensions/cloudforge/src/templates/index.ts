@@ -251,7 +251,9 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 			if (choice !== remove) {
 				return;
 			}
-			const result = await client.remove(template.id, template.version);
+			const result = downloaded
+				? await client.removeOnline(template.id, template.version)
+				: await client.remove(template.id, template.version);
 			if (!result.ok) {
 				void window.showErrorMessage(result.message);
 				return;

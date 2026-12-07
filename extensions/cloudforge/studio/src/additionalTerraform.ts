@@ -42,11 +42,20 @@ export function terraformValueText(value: Value): string {
 	return typeof value === 'string' ? quote(value) : JSON.stringify(value);
 }
 
-function writeBlock(block: HclBlock, indent = ''): string {
+function writeBlock(block: HclBlock, indent = '', valueText = (_name: string, value: Value) => terraformValueText(value)): string {
 	const head = [block.type, ...block.labels.map(quote)].join(' ');
-	const lines = Object.entries(block.attrs).map(([name, value]) => indent + '  ' + key(name) + ' = ' + terraformValueText(value));
-	lines.push(...block.blocks.map(child => writeBlock(child, indent + '  ')));
+	const lines = Object.entries(block.attrs).map(([name, value]) => indent + '  ' + key(name) + ' = ' + valueText(name, value));
+	lines.push(...block.blocks.map(child => writeBlock(child, indent + '  ', valueText)));
 	return indent + head + ' {\n' + lines.join('\n') + '\n' + indent + '}';
+}
+
+function omitSensitiveValues(value: Value): Value {
+	if (isRef(value)) { return '[Resource reference]'; }
+	if (Array.isArray(value)) { return value.map(omitSensitiveValues); }
+	if (value !== null && typeof value === 'object' && !isExpr(value)) {
+		return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, isSensitiveProperty(name) ? '[Sensitive value omitted]' : omitSensitiveValues(child)]));
+	}
+	return value;
 }
 
 function mergeBody(block: HclBlock, extras: TerraformExtraBody, resourceBlocks: readonly ResourceBlock[]): HclBlock {
@@ -111,6 +120,32 @@ export function withExtraFieldValue(resource: Resource, target: FieldTarget, exp
 	return visit(body);
 }
 
+/**
+ * The resource's Terraform extras without this field's expression, so the form manages the value
+ * again. Returns null when nothing else is preserved (drop terraformExtras), undefined when the
+ * field was not configured in Terraform.
+ */
+export function withoutExtraFieldValue(resource: Resource, target: FieldTarget): TerraformExtraBody | null | undefined {
+	const body = resource.terraformExtras;
+	if (!body || extraFieldValue(resource, target) === undefined) { return undefined; }
+	let next: TerraformExtraBody;
+	if (target.kind !== 'block') {
+		const name = target.kind === 'name' ? 'name' : target.kind === 'region' ? (getDef(resourceDefinition(resource).type)?.attributes.some(attribute => attribute.name === 'location') ? 'location' : 'region') : resource.catalogue ? target.name : fieldPath(target.name).join('.');
+		const attrs = { ...body.attrs }; delete attrs[name];
+		next = { ...body, attrs };
+	} else {
+		const visit = (current: TerraformExtraBody): TerraformExtraBody => ({
+			...current,
+			blocks: current.blocks.map(block => {
+				if (block.resourceBlockId === target.blockId && block.body.attrs[target.name] !== undefined) { const attrs = { ...block.body.attrs }; delete attrs[target.name]; return { ...block, body: { ...block.body, attrs } }; }
+				return { ...block, body: visit(block.body) };
+			}),
+		});
+		next = visit(body);
+	}
+	return hasTerraformExtras(next) ? next : null;
+}
+
 export function pruneTerraformExtras(resource: Resource, blocks: readonly ResourceBlock[]): TerraformExtraBody | undefined {
 	const ids = new Set<string>();
 	const collect = (items: readonly ResourceBlock[]) => { for (const block of items) { ids.add(block.id); collect(block.blocks); } };
@@ -132,13 +167,21 @@ export function dynamicBlockConfigured(resource: Resource, type: string, parentB
 	return !!at(resource.terraformExtras)?.blocks.some(block => !block.resourceBlockId && block.type === 'dynamic' && block.labels[0] === type);
 }
 
-export function additionalTerraformItems(resource: Resource): { path: string; query: string; description: string }[] {
-	const items: { path: string; query: string; description: string }[] = [];
+export function additionalTerraformItems(resource: Resource): { path: string; query: string; description: string; preview?: string }[] {
+	const items: ReturnType<typeof additionalTerraformItems> = [];
 	const visit = (body: TerraformExtraBody, prefix: string) => {
 		for (const name of Object.keys(body.attrs)) { items.push({ path: prefix + name, query: name, description: 'Terraform expression or configuration outside the current form schema.' }); }
 		for (const block of body.blocks) {
 			if (block.resourceBlockId) { visit(block.body, prefix + block.type + '.'); }
-			else { items.push({ path: prefix + block.type + (block.labels.length ? '.' + block.labels.join('.') : ''), query: [block.type, ...block.labels.map(quote)].join(' '), description: block.type === 'dynamic' ? 'Terraform generates these nested blocks from an expression.' : 'This labelled or schema-unavailable block is preserved in Terraform.' }); }
+			else {
+				const root = mergeBody({ type: block.type, labels: block.labels, attrs: {}, blocks: [], order: [] }, block.body, []);
+				items.push({
+					path: prefix + block.type + (block.labels.length ? '.' + block.labels.join('.') : ''),
+					query: [block.type, ...block.labels.map(quote)].join(' '),
+					description: block.type === 'dynamic' ? 'Terraform generates these nested blocks from an expression.' : 'This labelled or schema-unavailable block is preserved in Terraform.',
+					preview: writeBlock(root, '', (name, value) => terraformValueText(isSensitiveProperty(name) ? '[Sensitive value omitted]' : omitSensitiveValues(value))),
+				});
+			}
 		}
 	};
 	if (resource.terraformExtras) { visit(resource.terraformExtras, ''); }

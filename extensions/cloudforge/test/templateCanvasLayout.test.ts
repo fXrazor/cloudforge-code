@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { filterTemplateLayout, packageAddresses, prepareTemplateFiles, sliceTerraform } from '../src/templates/authoring.ts';
-import { isTerraformAddressText, parseWebviewMessage } from '../src/canvas/protocol.ts';
+import { isTerraformAddressText, parseWebviewMessage, sanitizeResourceAppearance } from '../src/canvas/protocol.ts';
 
 const VERSIONS = `terraform {
   required_providers {
@@ -162,4 +162,15 @@ test('the canvas can answer a layout request and ask to save a selection, within
 	assert.equal(parseWebviewMessage({ type: 'saveSelectionAsTemplate', addresses: Array.from({ length: 2001 }, (_, i) => 'aws_vpc.v' + i) }), undefined);
 	assert.ok(isTerraformAddressText('data.azurerm_client_config.current'));
 	assert.ok(!isTerraformAddressText('azurerm_subnet.app[0]'));
+});
+
+test('canvas view state accepts visual parents and finite container dimensions', () => {
+	assert.deepEqual(sanitizeResourceAppearance({
+		'node-1': { visualParent: null, containerSize: { width: 400, height: 300 } },
+		'node-2': { visualParent: 'azurerm_subnet.app' },
+		'node-3': { visualParent: '../app', containerSize: { width: 400, height: Infinity } },
+	}), {
+		'node-1': { visualParent: null, containerSize: { width: 400, height: 300 } },
+		'node-2': { visualParent: 'azurerm_subnet.app' },
+	});
 });

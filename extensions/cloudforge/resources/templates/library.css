@@ -91,6 +91,7 @@ svg { flex: none; }
 .iconbtn.big { font-size: 16px; width: 28px; height: 26px; }
 .input, select.input, textarea.input { height: 26px; border: 1px solid var(--border-strong); background: var(--input); color: var(--input-fg); border-radius: 4px; padding: 0 8px; min-width: 0; }
 textarea.input { height: auto; min-height: 64px; padding: 6px 8px; resize: vertical; }
+.field .input, .field select.input { height: 32px; }
 .input:focus { outline: 1px solid var(--focus); outline-offset: -1px; border-color: var(--focus); }
 .input[aria-invalid="true"] { border-color: var(--err); }
 .kbd { font-family: var(--font-mono); font-size: 11px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; color: var(--muted); }
@@ -324,6 +325,9 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1p
 .m-foot .sp { flex: 1; }
 .m-foot .note { color: var(--muted); font-size: 12px; display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .field { display: flex; flex-direction: column; gap: 4px; }
+.modal .field { min-width: 0; max-width: 100%; }
+.modal .field .input { max-width: 100%; box-sizing: border-box; }
+.modal .field code { overflow-wrap: anywhere; white-space: pre-wrap; word-break: break-word; }
 .field label, .field .label { font-weight: 600; color: var(--fg-strong); }
 .field label .ty { color: var(--muted); font-weight: 400; }
 .field .help { color: var(--muted); font-size: 12px; }

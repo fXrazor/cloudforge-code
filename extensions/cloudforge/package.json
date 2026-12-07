@@ -195,6 +195,16 @@
 					"default": true,
 					"description": "%config.templates.trivy%"
 				},
+				"cloudforge.lint.tflint": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.lint.tflint%"
+				},
+				"cloudforge.lint.trivy": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.lint.trivy%"
+				},
 				"cloudforge.startup.preload": {
 					"type": "boolean",
 					"default": true,
@@ -293,6 +303,12 @@
 			{
 				"command": "cloudforge.providers.browseOther",
 				"title": "%command.providers.browseOther%",
+				"category": "CloudForge",
+				"icon": "$(add)"
+			},
+			{
+				"command": "cloudforge.providers.browseOtherOpenTofu",
+				"title": "%command.providers.browseOtherOpenTofu%",
 				"category": "CloudForge",
 				"icon": "$(add)"
 			},
@@ -423,6 +439,18 @@
 				"icon": "$(diff)"
 			},
 			{
+				"command": "cloudforge.lintArchitecture",
+				"title": "%command.lintArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(shield)"
+			},
+			{
+				"command": "cloudforge.clearLintFindings",
+				"title": "%command.clearLintFindings%",
+				"category": "%displayName%",
+				"icon": "$(clear-all)"
+			},
+			{
 				"command": "cloudforge.renameArchitecture",
 				"title": "%command.renameArchitecture%",
 				"category": "%displayName%",
@@ -487,6 +515,18 @@
 				"title": "%command.runEnginePlan%",
 				"category": "%displayName%",
 				"icon": "$(diff)"
+			},
+			{
+				"command": "cloudforge.deployArchitecture",
+				"title": "%command.deployArchitecture%",
+				"category": "%displayName%",
+				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "cloudforge.destroyDeployment",
+				"title": "%command.destroyDeployment%",
+				"category": "%displayName%",
+				"icon": "$(trash)"
 			},
 			{
 				"command": "cloudforge.cancelValidation",
@@ -772,6 +812,12 @@
 				"title": "%command.recoverProviderUpgrade%",
 				"category": "%displayName%",
 				"icon": "$(history)"
+			},
+			{
+				"command": "cloudforge.restoreFromHistory",
+				"title": "%command.restoreFromHistory%",
+				"category": "%displayName%",
+				"icon": "$(history)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -863,21 +909,36 @@
 				{
 					"id": "cloudforge.providers",
 					"name": "%view.providers%"
+				},
+				{
+					"id": "cloudforge.providers.installed",
+					"name": "%view.providers.installed%"
+				},
+				{
+					"id": "cloudforge.providers.terraformRegistry",
+					"name": "%view.providers.terraformRegistry%"
+				},
+				{
+					"id": "cloudforge.providers.opentofuRegistry",
+					"name": "%view.providers.opentofuRegistry%"
 				}
 			],
 			"cloudforge": [
 				{
-					"id": "cloudforge.status",
-					"name": "%view.status%",
-					"icon": "$(dashboard)"
+					"id": "cloudforge.panel.projects",
+					"name": "%view.panel.projects%",
+					"initialSize": 2
 				},
 				{
-					"id": "cloudforge.panel.projects",
-					"name": "%view.projects%"
+					"id": "cloudforge.status",
+					"name": "%view.status%",
+					"icon": "$(dashboard)",
+					"initialSize": 2
 				},
 				{
 					"id": "cloudforge.panel.resources",
-					"name": "%view.resources%"
+					"name": "%view.panel.resources%",
+					"initialSize": 3
 				},
 				{
 					"id": "cloudforge.state",
@@ -886,11 +947,13 @@
 				},
 				{
 					"id": "cloudforge.connections",
-					"name": "%view.connections%"
+					"name": "%view.connections%",
+					"visibility": "collapsed"
 				},
 				{
 					"id": "cloudforge.learn",
-					"name": "%view.learn%"
+					"name": "%view.learn%",
+					"visibility": "collapsed"
 				}
 			],
 			"cloudforge-templates": [
@@ -1047,6 +1110,10 @@
 					"when": "false"
 				},
 				{
+					"command": "cloudforge.providers.browseOtherOpenTofu",
+					"when": "false"
+				},
+				{
 					"command": "cloudforge.templates.openTemplate",
 					"when": "false"
 				},
@@ -1147,6 +1214,16 @@
 					"group": "navigation@4"
 				},
 				{
+					"command": "cloudforge.deployArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "9_deploy@1"
+				},
+				{
+					"command": "cloudforge.destroyDeployment",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
+					"group": "9_deploy@2"
+				},
+				{
 					"command": "cloudforge.inspectArchitectureReadiness",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?resources$/",
 					"group": "1_tools@1"
@@ -1227,24 +1304,14 @@
 					"group": "navigation@1"
 				},
 				{
-					"command": "cloudforge.providers.download",
-					"when": "view == cloudforge.providers",
+					"command": "cloudforge.providers.downloadMissing",
+					"when": "view == cloudforge.providers && cloudforge.projectOpen",
 					"group": "navigation@2"
 				},
 				{
 					"command": "cloudforge.providers.refresh",
 					"when": "view == cloudforge.providers",
 					"group": "navigation@3"
-				},
-				{
-					"command": "cloudforge.providers.verify",
-					"when": "view == cloudforge.providers",
-					"group": "2_mirror@1"
-				},
-				{
-					"command": "cloudforge.providers.importSchemaFile",
-					"when": "view == cloudforge.providers",
-					"group": "2_mirror@2"
 				},
 				{
 					"command": "cloudforge.providers.initOffline",
@@ -1262,9 +1329,49 @@
 					"group": "3_engine@3"
 				},
 				{
+					"command": "cloudforge.providers.download",
+					"when": "view == cloudforge.providers.installed",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.providers.refresh",
+					"when": "view == cloudforge.providers.installed",
+					"group": "navigation@2"
+				},
+				{
+					"command": "cloudforge.providers.verify",
+					"when": "view == cloudforge.providers.installed",
+					"group": "2_mirror@1"
+				},
+				{
+					"command": "cloudforge.providers.importSchemaFile",
+					"when": "view == cloudforge.providers.installed",
+					"group": "2_mirror@2"
+				},
+				{
 					"command": "cloudforge.providers.importArchive",
-					"when": "view == cloudforge.providers",
+					"when": "view == cloudforge.providers.installed",
 					"group": "2_mirror@3"
+				},
+				{
+					"command": "cloudforge.providers.browseOther",
+					"when": "view == cloudforge.providers.terraformRegistry",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.providers.refreshVersions",
+					"when": "view == cloudforge.providers.terraformRegistry",
+					"group": "navigation@2"
+				},
+				{
+					"command": "cloudforge.providers.browseOtherOpenTofu",
+					"when": "view == cloudforge.providers.opentofuRegistry",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.providers.refreshVersions",
+					"when": "view == cloudforge.providers.opentofuRegistry",
+					"group": "navigation@2"
 				},
 				{
 					"command": "cloudforge.openTemplateLibrary",
@@ -1307,6 +1414,11 @@
 					"command": "cloudforge.planProjectArchitecture",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem =~ /^cloudforge\\.architecture\\..*\\.readable$/",
 					"group": "1_actions@2"
+				},
+				{
+					"command": "cloudforge.lintArchitecture",
+					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/ && viewItem == cloudforge.architecture.local.readable",
+					"group": "1_actions@3"
 				},
 				{
 					"command": "cloudforge.renameArchitecture",
@@ -1380,72 +1492,52 @@
 				},
 				{
 					"command": "cloudforge.providers.extractSchema",
-					"when": "view == cloudforge.providers && viewItem =~ /\\.extractSchema/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /\\.extractSchema/",
 					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.providers.download",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerProject\\.download/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerProject\\.download/",
 					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.providers.download",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerInstalled/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerInstalled/",
 					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.providers.openRegistry",
-					"when": "view == cloudforge.providers && viewItem =~ /\\.registry/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /\\.registry/",
 					"group": "inline@9"
 				},
 				{
 					"command": "cloudforge.providers.remove",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerVersion\\.removable/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerVersion\\.removable/",
 					"group": "inline@5"
 				},
 				{
-					"command": "cloudforge.getReady",
-					"when": "view == cloudforge.providers && viewItem == providersSectionProject",
-					"group": "inline@0"
-				},
-				{
-					"command": "cloudforge.providers.initOffline",
-					"when": "view == cloudforge.providers && viewItem == providersSectionProject",
-					"group": "inline@2"
-				},
-				{
-					"command": "cloudforge.providers.downloadMissing",
-					"when": "view == cloudforge.providers && viewItem == providersSectionProject",
-					"group": "inline@1"
-				},
-				{
 					"command": "cloudforge.providers.importArchive",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerProject\\.download/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerProject\\.download/",
 					"group": "1_more@1"
 				},
 				{
 					"command": "cloudforge.providers.download",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerBrowseVersion\\.download/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerBrowseVersion\\.download/",
 					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.providers.download",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerBrowse\\./",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerBrowse\\./",
 					"group": "inline@1"
 				},
 				{
 					"command": "cloudforge.providers.refreshVersions",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerBrowse\\./",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerBrowse\\./",
 					"group": "inline@2"
 				},
 				{
-					"command": "cloudforge.providers.browseOther",
-					"when": "view == cloudforge.providers && viewItem == providersSectionBrowse",
-					"group": "inline@1"
-				},
-				{
 					"command": "cloudforge.providers.changeVersion",
-					"when": "view == cloudforge.providers && viewItem =~ /^providerProject.*\\.registry/",
+					"when": "view =~ /^cloudforge\\.providers(\\..*)?$/ && viewItem =~ /^providerProject.*\\.registry/",
 					"group": "inline@3"
 				},
 				{
@@ -1522,7 +1614,7 @@
 				{
 					"id": "cloudforge-providers",
 					"title": "%viewContainer.providers%",
-					"icon": "resources/providers/terraform-mark.svg"
+					"icon": "resources/providers/providers-mark.svg"
 				},
 				{
 					"id": "cloudforge-templates",

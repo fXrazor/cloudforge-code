@@ -175,7 +175,10 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			if (!changed) { return architecture; }
 			const move = <T extends typeof elements[number]>(element: T): T => destinations.has(element.id) ? { ...element, positions: { visual:destinations.get(element.id)!,technical:destinations.get(element.id)! } } : element;
 			const next = { ...architecture, resources: architecture.resources.map(move), items: architecture.items.map(move) };
-			return command.fit===false?next:fitResourceContainers(next);
+			// Q21: a person moved the canvas, so a template-origin layout is downgraded to user-arranged
+			// and a later reopen must never auto-reorder it. An unmarked canvas stays unmarked here.
+			const arranged = (command.fit===false?next:fitResourceContainers(next)) as Architecture;
+			return arranged.layoutOrigin === 'template' ? { ...arranged, layoutOrigin: 'user' } : arranged;
 		}
 		case 'style': {
 			const patch = command.patch;

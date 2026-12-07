@@ -6,7 +6,7 @@
 import { commands, EventEmitter, l10n, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, workspace, type CancellationToken, type DataTransfer, type Event, type TreeDataProvider, type TreeDragAndDropController } from 'vscode';
 import { parseTemplateDrop, TEMPLATE_TREE_MIME } from '../templates/libraryProtocol';
 import type { ProjectController } from './controller';
-import type { ProjectArchitecture, ProjectRepository } from './model';
+import { describeArchitectureMarker, type ProjectArchitecture, type ProjectRepository } from './model';
 
 type ProjectNode =
 	| { readonly type: 'repository'; readonly repository: ProjectRepository }
@@ -95,22 +95,22 @@ export class ProjectsViewProvider implements TreeDataProvider<ProjectNode>, Tree
 			}
 			case 'architecture': {
 				const isActive = element.architecture.architectureId === this.controller.activeArchitectureId;
+				const diagnostics = this.controller.architectureDiagnostics(element.architecture.architectureId);
+				const marker = describeArchitectureMarker(diagnostics, isActive, element.readable, element.architecture.displayName);
 				const item = new TreeItem(element.architecture.displayName, TreeItemCollapsibleState.None);
-				item.iconPath = isActive
-					? new ThemeIcon('type-hierarchy', new ThemeColor('charts.purple'))
-					: new ThemeIcon('type-hierarchy');
+				item.iconPath = marker.color
+					? new ThemeIcon(marker.icon, new ThemeColor(marker.color))
+					: new ThemeIcon(marker.icon);
 				item.contextValue = element.readable
 					? `cloudforge.architecture.${element.architecture.source}.readable`
 					: 'cloudforge.architecture.unavailable';
 				if (element.readable) {
-					item.command = { command: 'cloudforge.openArchitecture', title: l10n.t('Show Architecture'), arguments: [element.architecture.architectureId] };
-					if (isActive) {
-						item.description = l10n.t('active');
-						item.tooltip = l10n.t('{0} (active architecture)', element.architecture.displayName);
-					}
-				} else {
-					item.description = l10n.t('unavailable');
+					item.command = { command: 'cloudforge.openArchitectureCanvas', title: l10n.t('Open Architecture Canvas'), arguments: [element.architecture.architectureId] };
 				}
+				if (marker.description) {
+					item.description = marker.description;
+				}
+				item.tooltip = marker.tooltip;
 				return item;
 			}
 			case 'folders': {

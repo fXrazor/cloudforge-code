@@ -14,10 +14,10 @@ import {
 	type Disposable, type Event, type ExtensionContext, type TreeDataProvider, type WebviewPanel,
 } from 'vscode';
 import {
-	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, credentialProblems, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck, describeState,
+	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, credentialProblems, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck,
 	parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
 	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
-	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type SignInCheck, type StateSummary,
+	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type SignInCheck, type StateSummary,
 } from './model';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
@@ -43,6 +43,7 @@ export interface SidePanelHost {
 	readonly onDidChangeGraph: Event<unknown>;
 	architectureName(): string | undefined;
 	projectName(): string | undefined;
+	projectArchitectures(): readonly { readonly architectureId: string; readonly displayName: string }[];
 	/** Workspace of the open project when no architecture graph is loaded yet. */
 	projectWorkspaceId(): string | undefined;
 	readonly onDidChangeProject: Event<void>;
@@ -83,6 +84,11 @@ class SidePanelData implements Disposable {
 	private loadedWorkspaceId: string | undefined;
 
 	constructor(private readonly host: SidePanelHost) { }
+
+	clearArchitectureState(): void {
+		this.state = undefined;
+		this.stateError = undefined;
+	}
 
 	workspaceId(): string | undefined {
 		return this.host.getGraph()?.workspaceId ?? this.host.projectWorkspaceId();
@@ -167,7 +173,8 @@ class SidePanelData implements Disposable {
 				? this.host.callService<unknown>('listCloudConnections', { workspaceId })
 				: Promise.resolve(undefined),
 		]);
-		if (stateResult) {
+		const current = this.host.getGraph();
+		if (stateResult && graph && current?.workspaceId === graph.workspaceId && current.architectureId === graph.architectureId && current.sourceRevision === graph.sourceRevision) {
 			if (stateResult.ok) {
 				this.state = parseStateSummary(stateResult.value);
 				this.stateError = this.state ? undefined : l10n.t('The state summary was not readable.');
@@ -177,7 +184,9 @@ class SidePanelData implements Disposable {
 					: l10n.t('The state summary is not available ({0}).', stateResult.error.code);
 			}
 		}
-		this.connections = connResult?.ok ? parseCloudConnections(connResult.value) : undefined;
+		if (this.workspaceId() === workspaceId) {
+			this.connections = connResult?.ok ? parseCloudConnections(connResult.value) : undefined;
+		}
 		this.changeEmitter.fire();
 	}
 
@@ -270,6 +279,25 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 	const data = new SidePanelData(host);
 	let statusPanel: WebviewPanel | undefined;
 	let accountsPanel: WebviewPanel | undefined;
+	let diagnosticsWorkspace: string | undefined;
+	const lastDiagnostics = new Map<string, NonNullable<ProjectArchitectureStatus['diagnostics']>>();
+	const projectArchitectures = (): ProjectArchitectureStatus[] => {
+		const workspaceId = host.projectWorkspaceId();
+		if (diagnosticsWorkspace !== workspaceId) {
+			diagnosticsWorkspace = workspaceId;
+			lastDiagnostics.clear();
+		}
+		const graph = host.getGraph();
+		if (graph && graph.workspaceId === workspaceId) {
+			lastDiagnostics.set(graph.architectureId, { errors: countSeverity(graph, 'error'), warnings: countSeverity(graph, 'warning') });
+		}
+		return host.projectArchitectures().map(item => ({
+			architectureId: item.architectureId,
+			name: item.displayName,
+			active: graph?.workspaceId === workspaceId && graph?.architectureId === item.architectureId,
+			diagnostics: lastDiagnostics.get(item.architectureId),
+		}));
+	};
 	// Provider marks (Devicon, MIT; see studio/NOTICES.md). AWS has a white wordmark for dark themes.
 	const logoRoot = Uri.joinPath(context.extensionUri, 'resources', 'cloud');
 	const logoFile = (file: string) => Uri.joinPath(logoRoot, file);
@@ -295,7 +323,26 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		];
 		const project = host.projectName();
 		if (project) {
-			nodes.push(leaf('status.project', l10n.t('Project'), { description: project, icon: 'folder-library' }));
+			const architectures = projectArchitectures();
+			nodes.push(group('status.project', project, () => architectures.map(row => {
+				const errors = row.diagnostics?.errors ?? 0;
+				const warnings = row.diagnostics?.warnings ?? 0;
+				const icon = errors > 0 ? 'circle-filled' : warnings > 0 ? 'warning' : row.active ? 'record' : 'type-hierarchy';
+				const color = errors > 0 ? 'problemsErrorIcon.foreground' : warnings > 0 ? 'problemsWarningIcon.foreground' : row.active ? 'charts.purple' : undefined;
+				const description = row.active
+					? (errors > 0 || warnings > 0
+						? l10n.t('Active · {0} errors · {1} warnings', errors, warnings)
+						: l10n.t('Active'))
+					: row.diagnostics
+						? l10n.t('Last read · {0} errors · {1} warnings', errors, warnings)
+						: l10n.t('Diagnostics pending');
+				return leaf(`status.project.${row.architectureId}`, row.name, {
+					icon,
+					color,
+					description,
+					command: { command: 'cloudforge.openArchitectureCanvas', title: l10n.t('Open Architecture Canvas'), arguments: [row.architectureId] },
+				});
+			}), { description: l10n.t('{0} architectures', architectures.length), icon: 'folder-library' }));
 		}
 		if (!graph) {
 			nodes.push(leaf('status.none', l10n.t('No architecture open'), { icon: 'circle-slash', command: { command: 'cloudforge.openWorkspace', title: l10n.t('Open Workspace') } }));
@@ -304,35 +351,15 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		const errors = countSeverity(graph, 'error');
 		const warnings = countSeverity(graph, 'warning');
 		nodes.push(
-			leaf('status.architecture', l10n.t('Architecture'), { description: `${host.architectureName() ?? ''} · rev ${graph.sourceRevision.slice(0, 8)}`, icon: 'type-hierarchy', command: { command: 'cloudforge.openCanvas', title: l10n.t('Open Canvas') } }),
-			leaf('status.resources', l10n.t('Resources'), { description: String(graph.nodes.length), icon: 'symbol-class' }),
-			leaf('status.checks', l10n.t('Checks'), {
+			leaf('status.architecture', l10n.t('Active architecture'), { description: host.architectureName(), icon: 'type-hierarchy', command: { command: 'cloudforge.openCanvas', title: l10n.t('Open Canvas') } }),
+			leaf('status.resources', l10n.t('Active resources'), { description: String(graph.nodes.filter(node => node.kind === 'resource').length), icon: 'symbol-class' }),
+			leaf('status.checks', l10n.t('Active graph diagnostics'), {
 				description: l10n.t('{0} errors · {1} warnings', errors, warnings),
 				icon: errors ? 'error' : warnings ? 'warning' : 'pass',
 				color: errors ? 'problemsErrorIcon.foreground' : warnings ? 'problemsWarningIcon.foreground' : 'testing.iconPassed',
 				command: { command: 'workbench.actions.view.problems', title: l10n.t('Show Problems') },
 			}),
 		);
-		if (data.state) {
-			nodes.push(leaf('status.state', l10n.t('State'), { description: describeState(data.state), icon: 'database', command: { command: 'cloudforge.state.focus', title: l10n.t('Show Terraform State') } }));
-		} else if (data.stateError) {
-			nodes.push(leaf('status.state', l10n.t('State'), { description: data.stateError, icon: 'database' }));
-		}
-		const used = providersInUse(graph.nodes.map(node => node.resourceType));
-		for (const connection of data.connections ?? []) {
-			if (!used.includes(connection.provider)) {
-				continue;
-			}
-			const check = connection.linked ? data.signInChecks[connection.provider] : undefined;
-			nodes.push(leaf(`status.connection.${connection.provider}`, providerLabel(connection.provider), {
-				description: check ? `${describeConnection(connection)} · ${signInLabel(check.status)}` : describeConnection(connection),
-				iconUri: providerLogo(connection.provider),
-				tooltip: connection.linked
-					? l10n.t('{0} is linked to this project. Plans can run against it after a sign-in check.', providerLabel(connection.provider))
-					: l10n.t('This architecture uses {0}. Link an account so plans can run against it.', providerLabel(connection.provider)),
-				command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [connection.provider] },
-			}));
-		}
 		return nodes;
 	};
 
@@ -439,6 +466,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				tooltip: [
 					l10n.t('Sign-in: {0}{1}', connection.signIn, connection.cliFound ? '' : l10n.t(' (not found in its standard install location)')),
 					connection.linked ? describeConnection(connection) : l10n.t('Not linked to this project'),
+					connection.cliFound ? '' : l10n.t('Install the {0} CLI: {1}', providerLabel(connection.provider), CLI_INSTALL_URLS[connection.provider]),
 					connection.keyStored ? l10n.t('A key is stored in Windows Credential Manager.') : '',
 					check ? `${describeSignInCheck(check)}${check.status === 'ok' ? '' : `\n${check.detail}`}` : connection.linked ? l10n.t('Use Check Cloud Sign-In to compare your CLI sign-in with this link.') : '',
 				].filter(Boolean).join('\n'),
@@ -486,9 +514,10 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		const graph = host.getGraph();
 		statusPanel.webview.html = buildStatusHtml({
 			projectName: host.projectName(),
+			architectures: host.projectWorkspaceId() ? projectArchitectures() : undefined,
 			architectureName: graph ? host.architectureName() : undefined,
 			sourceRevision: graph?.sourceRevision,
-			resourceCount: graph?.nodes.length ?? 0,
+			resourceCount: graph?.nodes.filter(node => node.kind === 'resource').length ?? 0,
 			errorCount: countSeverity(graph, 'error'),
 			warningCount: countSeverity(graph, 'warning'),
 			declaredAddresses: graph?.nodes.map(nodeAddress).filter((address): address is string => !!address) ?? [],
@@ -770,6 +799,11 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			const message = parseStatusPageMessage(raw);
 			switch (message?.type) {
 				case 'openCanvas': void commands.executeCommand('cloudforge.openCanvas'); break;
+				case 'openArchitecture':
+					if (host.projectArchitectures().some(item => item.architectureId === message.architectureId)) {
+						void commands.executeCommand('cloudforge.openArchitectureCanvas', message.architectureId);
+					}
+					break;
 				case 'validate': void commands.executeCommand('cloudforge.validateArchitecture'); break;
 				case 'refresh': void data.refresh(); break;
 				case 'linkConnection': void linkConnection(message.provider); break;
@@ -1130,7 +1164,14 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		window.registerTreeDataProvider('cloudforge.connections', connectionTree),
 		data.onDidChange(renderStatusPanel),
 		data.onDidChange(renderAccounts),
-		host.onDidChangeGraph(scheduleRefresh),
+		host.onDidChangeGraph(() => {
+			projectArchitectures();
+			data.clearArchitectureState();
+			statusTree.redraw();
+			stateTree.redraw();
+			renderStatusPanel();
+			scheduleRefresh();
+		}),
 		host.onDidChangeGraph(() => { if (accountsPanel) { void loadDeclaredAliases().then(renderAccounts); } }),
 		host.onDidChangeGraph(scheduleCredentialCheck),
 		// .tfvars, .gitignore and key files are not part of the graph; a save of one checks again.

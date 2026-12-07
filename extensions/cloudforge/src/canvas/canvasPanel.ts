@@ -24,6 +24,7 @@ import {
 	type CanvasExportAuditReport,
 	type CanvasGraphSnapshot,
 	type CanvasHostAction,
+	type CanvasLiveProjectionPayload,
 	type CanvasModuleInspection,
 	type CanvasNotice,
 	type CanvasOfflineMirrorReadiness,
@@ -161,13 +162,24 @@ export interface CanvasPanelHost {
 	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	onToggleFocusMode?(active?: boolean): Promise<boolean>;
 	isFocusModeActive?(): boolean;
+	/** Called when the Studio webview finishes initializing for the active graph. */
+	onCanvasReady?(graph: CanvasGraphSnapshot): void;
 }
 
-/**
- * Manages the single read-only Architecture Canvas Webview panel per window.
- * Security boundary: receives only sanitized `ArchitectureGraph` snapshots and forwards only
- * validated opaque node IDs to `_cloudforge.openSource` and refresh callbacks.
- */
+type ArchitectureScope = Pick<CanvasGraphSnapshot, 'workspaceId' | 'architectureId'>;
+
+interface CanvasTabLifecycle {
+	isCurrent(scope: ArchitectureScope): boolean;
+	activate(scope: ArchitectureScope): Promise<boolean>;
+	close(): void;
+}
+
+class PendingCanvasLayouts {
+	readonly bundles = new Map<string, unknown>();
+	readonly templates = new Map<string, TemplateLayoutSeed[]>();
+}
+
+/** Owns one architecture canvas and its webview state for the life of the tab. */
 
 const LAYOUT_REQUEST_TIMEOUT_MS = 4000;
 
@@ -175,8 +187,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
 	private dirty = false;
-	private readonly pendingBundleLayouts = new Map<string, unknown>();
-	private readonly pendingTemplateLayouts = new Map<string, TemplateLayoutSeed[]>();
+	private activation: Promise<boolean> | undefined;
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
 	private showSequence = 0;
 	private graph: CanvasGraphSnapshot | undefined;
@@ -194,11 +205,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 
 	constructor(
 		private readonly context: ExtensionContext,
-		private readonly host: CanvasPanelHost
+		private readonly host: CanvasPanelHost,
+		private readonly layouts = new PendingCanvasLayouts(),
+		private readonly tab?: CanvasTabLifecycle,
 	) { }
 
 	get isOpen(): boolean {
 		return this.panel !== undefined;
+	}
+
+	/** Studio edits not yet saved to Terraform. */
+	get hasUnsavedChanges(): boolean {
+		return this.dirty;
+	}
+
+	get isFocused(): boolean {
+		return this.panel?.active === true;
 	}
 
 	private async hasStudioAssets(): Promise<boolean> {
@@ -215,7 +237,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private panelTitle(graph: CanvasGraphSnapshot | undefined): string {
-		const title = graph ? l10n.t('CloudForge: {0}', graph.architectureName) : l10n.t('CloudForge Canvas');
+		const title = graph?.architectureName ?? l10n.t('CloudForge Canvas');
 		// Like an editor tab, a dot marks canvas changes not yet saved to the Terraform files.
 		return this.dirty ? '\u25CF ' + title : title;
 	}
@@ -225,9 +247,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			return;
 		}
 		this.dirty = dirty;
-		void commands.executeCommand('setContext', 'cloudforge.studioDirty', dirty);
 		if (this.panel) {
 			this.panel.title = this.panelTitle(this.graph);
+			if (this.panel.active) {
+				void commands.executeCommand('setContext', 'cloudforge.studioDirty', dirty);
+			}
 		}
 	}
 
@@ -236,7 +260,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	 * caller can fall back to the editor's own save.
 	 */
 	requestSave(): boolean {
-		if (!this.panel || !this.ready) {
+		if (!this.panel?.active || !this.ready) {
 			return false;
 		}
 		this.post({ type: 'requestSave' });
@@ -313,6 +337,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.post({ type: 'selectNode', nodeId });
 	}
 
+	/** Sends a Stage 14 live editor-buffer projection (or fail-closed invalid diagnostic state) to the open canvas. */
+	postLiveProjection(projection: CanvasLiveProjectionPayload): void {
+		if (!this.panel || !this.ready || !this.graph) {
+			return;
+		}
+		if (this.graph.workspaceId !== projection.workspaceId || this.graph.architectureId !== projection.architectureId) {
+			return;
+		}
+		this.post({ type: 'liveProjection', projection });
+	}
+
 	/** Opens or reveals the Architecture Canvas and selects a specific resource node. */
 	revealNode(graph: CanvasGraphSnapshot | undefined, nodeId: string): void {
 		if (!this.panel) {
@@ -382,7 +417,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	 * graph (or straight away when it is already showing), then dropped.
 	 */
 	seedBundleLayout(architectureId: string, architecture: unknown): void {
-		this.pendingBundleLayouts.set(architectureId, architecture);
+		this.layouts.bundles.set(architectureId, architecture);
 		if (this.ready && this.graph?.architectureId === architectureId) {
 			this.flushBundleLayout(architectureId);
 		}
@@ -412,19 +447,19 @@ export class CloudForgeCanvasPanel implements Disposable {
 	 * graph (the one that has the added resources), and the canvas lays it over them once.
 	 */
 	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void {
-		const queue = this.pendingTemplateLayouts.get(architectureId) ?? [];
-		this.pendingTemplateLayouts.set(architectureId, [...queue.slice(-3), seed]);
+		const queue = this.layouts.templates.get(architectureId) ?? [];
+		this.layouts.templates.set(architectureId, [...queue.slice(-3), seed]);
 		if (this.ready && this.graph?.architectureId === architectureId) {
 			this.flushTemplateLayouts(architectureId);
 		}
 	}
 
 	private flushTemplateLayouts(architectureId: string): void {
-		const queue = this.pendingTemplateLayouts.get(architectureId);
+		const queue = this.layouts.templates.get(architectureId);
 		if (!queue?.length) {
 			return;
 		}
-		this.pendingTemplateLayouts.delete(architectureId);
+		this.layouts.templates.delete(architectureId);
 		for (const seed of queue) {
 			this.post({ type: 'applyTemplateLayout', architectureId, templateName: seed.templateName, layout: seed.layout, remaps: { ...seed.remaps }, placement: seed.placement });
 		}
@@ -439,9 +474,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private flushBundleLayout(architectureId: string): void {
-		const layout = this.pendingBundleLayouts.get(architectureId);
+		const layout = this.layouts.bundles.get(architectureId);
 		if (layout !== undefined) {
-			this.pendingBundleLayouts.delete(architectureId);
+			this.layouts.bundles.delete(architectureId);
 			this.post({ type: 'applyBundleLayout', architecture: layout });
 		}
 	}
@@ -487,14 +522,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 		);
 		this.panel = panel;
+		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'brand', 'cloudforge-editor.svg');
 		this.ready = false;
 		panel.webview.html = this.buildHtml(panel.webview, studioAvailable);
 
 		const messageListener = panel.webview.onDidReceiveMessage(raw => {
 			void this.handleMessage(raw);
 		});
+		const visibilityListener = panel.onDidChangeViewState(({ webviewPanel }) => {
+			if (webviewPanel.active) {
+				void commands.executeCommand('setContext', 'cloudforge.studioDirty', this.dirty);
+				void this.ensureActiveScope();
+			}
+		});
 		const disposeListener = panel.onDidDispose(() => {
 			messageListener.dispose();
+			visibilityListener.dispose();
 			disposeListener.dispose();
 			if (this.panel === panel) {
 				this.panel = undefined;
@@ -505,13 +548,33 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.pendingSelectNodeId = undefined;
 				this.pendingOpenExport = false;
 				this.pendingOpenTemplates = false;
-				void this.host.onCancelValidation?.();
-				if (this.host.isFocusModeActive?.()) {
-					void this.host.onToggleFocusMode?.(false);
+				if (!this.graph || !this.tab || this.tab.isCurrent(this.graph)) {
+					void this.host.onCancelValidation?.();
+					if (this.host.isFocusModeActive?.()) {
+						void this.host.onToggleFocusMode?.(false);
+					}
 				}
+				this.tab?.close();
 			}
 		});
 		return panel;
+	}
+
+	private ensureActiveScope(): boolean | Promise<boolean> {
+		const graph = this.graph;
+		const tab = this.tab;
+		if (!graph || !tab || tab.isCurrent(graph)) {
+			return true;
+		}
+		if (!this.panel?.active) {
+			return false;
+		}
+		return this.activation ??= tab.activate(graph).then(() => tab.isCurrent(graph), () => false).then(ready => {
+			if (!ready) {
+				this.setNotice({ kind: 'unavailable', message: l10n.t('Open this architecture from the current project to reconnect its tab.') });
+			}
+			return ready;
+		}).finally(() => { this.activation = undefined; });
 	}
 
 	private isSameGraph(graph: CanvasGraphSnapshot): boolean {
@@ -534,10 +597,19 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+			const ready = this.ensureActiveScope();
+			if (ready !== true && !await ready) {
+				return;
+			}
+		}
 		switch (message.type) {
 			case 'ready':
 				this.ready = true;
 				this.postCurrentState();
+				if (this.graph) {
+					this.host.onCanvasReady?.(this.graph);
+				}
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
@@ -1058,6 +1130,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 		});
 		this.flushBundleLayout(this.graph.architectureId);
 		this.flushTemplateLayouts(this.graph.architectureId);
+		if (this.tab && !this.tab.isCurrent(this.graph)) {
+			return;
+		}
 		if (this.host.onReadResourceValues) {
 			const snapshot = this.graph;
 			void this.host.onReadResourceValues(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(values => {
@@ -1186,6 +1261,111 @@ export class CloudForgeCanvasPanel implements Disposable {
 		for (const item of this.disposables) {
 			item.dispose();
 		}
+	}
+}
+
+/** Routes desktop canvas commands without moving a draft into a different architecture's tab. */
+export class CloudForgeCanvasTabs implements Disposable {
+	private readonly layouts = new PendingCanvasLayouts();
+	private readonly tabs = new Map<string, { scope: ArchitectureScope; panel: CloudForgeCanvasPanel }>();
+	private readonly start: CloudForgeCanvasPanel;
+
+	constructor(private readonly context: ExtensionContext, private readonly host: CanvasPanelHost, private readonly scope: {
+		current(): ArchitectureScope | undefined;
+		isCurrent(scope: ArchitectureScope): boolean;
+		activate(scope: ArchitectureScope): Promise<boolean>;
+	}) {
+		this.start = new CloudForgeCanvasPanel(context, host, this.layouts);
+	}
+
+	private key(scope: ArchitectureScope): string {
+		return JSON.stringify([scope.workspaceId, scope.architectureId]);
+	}
+
+	private forGraph(graph: CanvasGraphSnapshot | undefined): CloudForgeCanvasPanel {
+		if (!graph) { return this.start; }
+		const key = this.key(graph);
+		const existing = this.tabs.get(key);
+		if (existing) { return existing.panel; }
+		const entry = { scope: { workspaceId: graph.workspaceId, architectureId: graph.architectureId }, panel: new CloudForgeCanvasPanel(this.context, this.host, this.layouts, {
+			isCurrent: scope => this.scope.isCurrent(scope),
+			activate: scope => this.scope.activate(scope),
+			close: () => { this.tabs.delete(this.key(entry.scope)); entry.panel.dispose(); },
+		}) };
+		this.tabs.set(key, entry);
+		return entry.panel;
+	}
+
+	private active(): CloudForgeCanvasPanel {
+		const scope = this.scope.current();
+		return (scope && this.tabs.get(this.key(scope))?.panel) || this.start;
+	}
+
+	private byArchitecture(architectureId: string): CloudForgeCanvasPanel | undefined {
+		const scope = this.scope.current();
+		return scope && this.tabs.get(this.key({ workspaceId: scope.workspaceId, architectureId }))?.panel;
+	}
+
+	show(graph: CanvasGraphSnapshot | undefined, preserveFocus: boolean): void {
+		this.forGraph(graph).show(graph, preserveFocus);
+	}
+
+	updateIfOpen(graph: CanvasGraphSnapshot): void {
+		this.tabs.get(this.key(graph))?.panel.updateIfOpen(graph);
+	}
+
+	get isOpen(): boolean {
+		return this.tabs.size > 0 || this.start.isOpen;
+	}
+
+	hasUnsavedChangesFor(scope: ArchitectureScope): boolean {
+		return this.tabs.get(this.key(scope))?.panel.hasUnsavedChanges === true;
+	}
+
+	isOpenFor(scope: ArchitectureScope): boolean {
+		return this.tabs.get(this.key(scope))?.panel.isOpen === true;
+	}
+
+	postLiveProjection(projection: CanvasLiveProjectionPayload): void {
+		this.tabs.get(this.key(projection))?.panel.postLiveProjection(projection);
+	}
+
+	/** Keeps the existing draft tab when the guarded save path recovers its project grant. */
+	rebind(from: ArchitectureScope, to: ArchitectureScope): void {
+		const oldKey = this.key(from);
+		const newKey = this.key(to);
+		const entry = this.tabs.get(oldKey);
+		if (!entry || this.tabs.has(newKey)) { return; }
+		this.tabs.delete(oldKey);
+		entry.scope = to;
+		this.tabs.set(newKey, entry);
+	}
+
+	requestSave(): boolean {
+		for (const { panel } of this.tabs.values()) {
+			if (panel.isFocused) { return panel.requestSave(); }
+		}
+		return this.start.requestSave();
+	}
+
+	selectNode(nodeId: string | null): void { this.active().selectNode(nodeId); }
+	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
+	cancelValidation(): void { this.active().cancelValidation(); }
+	refreshCatalogueTypes(): void { this.active().refreshCatalogueTypes(); }
+	refreshStartScreen(): void { this.start.refreshStartScreen(); }
+	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
+	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
+	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
+	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
+	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void { (this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed); }
+	requestTemplateLayout(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined> {
+		return this.byArchitecture(architectureId)?.requestTemplateLayout(architectureId, addresses) ?? Promise.resolve(undefined);
+	}
+
+	dispose(): void {
+		for (const { panel } of [...this.tabs.values()]) { panel.dispose(); }
+		this.tabs.clear();
+		this.start.dispose();
 	}
 }
 

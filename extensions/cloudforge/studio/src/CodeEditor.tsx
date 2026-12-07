@@ -1,6 +1,6 @@
 /* Adapted from user-owned CloudLab Forge 3.0 app/code-editor.tsx. */
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 // Monaco rejects in-flight work with a "Canceled" error when an editor is disposed (closing the
 // focused workspace). It is expected cancellation, not a failure, so keep it out of the console.
@@ -19,9 +19,11 @@ export type RevealCode = { id: number; query?: string }
 interface EditorInstance extends Disposable {
   getValue: () => string
   setValue: (value: string) => void
+  getSelection: () => EditorRange | null
   updateOptions: (options: Record<string, unknown>) => void
+  layout: () => void
   onDidChangeModelContent: (listener: () => void) => Disposable
-  getModel: () => (Disposable & { findMatches: (text: string, editable: boolean, regex: boolean, matchCase: boolean, separators: string | null, captures: boolean, limit?: number) => { range: EditorRange }[] }) | null
+  getModel: () => (Disposable & { findMatches: (text: string, editable: boolean, regex: boolean, matchCase: boolean, separators: string | null, captures: boolean, limit?: number) => { range: EditorRange }[]; getLineCount: () => number; getLineMaxColumn: (lineNumber: number) => number }) | null
   setSelection: (range: EditorRange) => void
   revealRangeInCenter: (range: EditorRange) => void
   focus: () => void
@@ -33,6 +35,7 @@ interface Monaco {
     create: (element: HTMLElement, options: Record<string, unknown>) => EditorInstance
     defineTheme: (name: string, theme: Record<string, unknown>) => void
     setTheme: (name: string) => void
+    remeasureFonts?: () => void
   }
   languages: {
     getLanguages: () => { id: string }[]
@@ -70,6 +73,16 @@ function loadMonaco(): Promise<Monaco> {
     document.head.appendChild(script)
   }).catch((error: unknown) => { monacoPromise = undefined; throw error })
   return monacoPromise
+}
+
+export function warmCodeEditor(): () => void {
+  const load = () => { void loadMonaco().catch(() => undefined) }
+  if (typeof window.requestIdleCallback === "function") {
+    const idle = window.requestIdleCallback(load, { timeout: 2000 })
+    return () => window.cancelIdleCallback(idle)
+  }
+  const timer = window.setTimeout(load, 250)
+  return () => window.clearTimeout(timer)
 }
 
 export function EditorAppearance({ settings, setSettings }: { settings: Settings; setSettings: (settings: Settings) => void }) {
@@ -117,23 +130,48 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     let cancelled = false
     let editor: EditorInstance | undefined
     let subscription: Disposable | undefined
-    void loadMonaco().then((monaco) => {
+    let fontListener: (() => void) | undefined
+    void loadMonaco().then(async (monaco) => {
+      // Let the current HCL paint before synchronous editor construction, even with warm assets.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      // Monaco measures character widths once, at creation. The JetBrains Mono web font loads
+      // lazily (font-display: swap), so measuring before it arrives puts the cursor and selection
+      // off from the text. Load it first (bounded wait), and remeasure if it arrives later.
+      await Promise.race([
+        document.fonts?.load(`14px "JetBrains Mono"`).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ])
       if (cancelled || !element.current) return
       editor = monaco.editor.create(element.current, { value: latest.current.value, language, readOnly: latest.current.readOnly, automaticLayout: true, minimap: { enabled: false }, stickyScroll: { enabled: false }, scrollBeyondLastLine: false, fontFamily: "'JetBrains Mono', Consolas, monospace", tabSize: 2, ariaLabel: label + ". Tab indents; press Ctrl+M to make Tab move focus out of the editor.", padding: { top: 10, bottom: 10 } })
       instance.current = editor
       subscription = editor.onDidChangeModelContent(() => { if (!syncing.current) latest.current.onChange(editor!.getValue()) })
+      const remeasure = () => { if (!cancelled) { monaco.editor.remeasureFonts?.(); editor?.layout() } }
+      void document.fonts?.ready.then(remeasure)
+      document.fonts?.addEventListener?.("loadingdone", remeasure)
+      fontListener = () => document.fonts?.removeEventListener?.("loadingdone", remeasure)
       editor.addAction({ id: "forge.applyCode", label: "Apply code to diagram", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onApply?.() } })
       editor.addAction({ id: "forge.discardCode", label: "Discard code changes", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyR], precondition: "!editorReadonly", run: () => { if (!latest.current.readOnly) latest.current.onDiscard?.() } })
       setState("ready")
       setGeneration((n) => n + 1)
     }).catch(() => { if (!cancelled) setState("error") })
-    return () => { cancelled = true; subscription?.dispose(); const model = editor?.getModel(); editor?.dispose(); model?.dispose(); instance.current = null }
+    return () => { cancelled = true; fontListener?.(); subscription?.dispose(); const model = editor?.getModel(); editor?.dispose(); model?.dispose(); instance.current = null }
   }, [attempt, label, language])
 
-  useEffect(() => {
-    if (instance.current && instance.current.getValue() !== value) {
+  useLayoutEffect(() => {
+    const editor = instance.current
+    if (editor && editor.getValue() !== value) {
+      const selection = editor.getSelection()
       syncing.current = true
-      try { instance.current.setValue(value) } finally { syncing.current = false }
+      try {
+        editor.setValue(value)
+        const model = editor.getModel()
+        if (selection && model) {
+          const clamp = (line: number, column: number) => Math.min(column, model.getLineMaxColumn(Math.max(1, Math.min(line, model.getLineCount()))))
+          const startLineNumber = Math.max(1, Math.min(selection.startLineNumber, model.getLineCount()))
+          const endLineNumber = Math.max(1, Math.min(selection.endLineNumber, model.getLineCount()))
+          editor.setSelection({ startLineNumber, startColumn: clamp(startLineNumber, selection.startColumn), endLineNumber, endColumn: clamp(endLineNumber, selection.endColumn) })
+        }
+      } finally { syncing.current = false }
     }
   }, [value, state, generation])
 
@@ -155,7 +193,7 @@ export function CodeEditor({ value, onChange, settings, label, language = "hcl",
     <div ref={element} className="monaco-host" style={{ visibility: state === "ready" ? "visible" : "hidden" }} />
     {state !== "ready" && <div className="editor-fallback">
       {state === "error" && <div role="status" className="editor-load-error">Using basic editor. <button className="btn small" onClick={() => { setState("loading"); setAttempt(attempt + 1) }}>Retry advanced editor</button></div>}
-      <textarea aria-label={label} spellCheck={false} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} style={{ color: palette.foreground, fontSize: prefs.fontSize, lineHeight: 1.55 }} onKeyDown={(e) => {
+      <textarea aria-label={label} spellCheck={false} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} style={{ color: palette.foreground, fontSize: prefs.fontSize, lineHeight: 1.55, fontFamily: "'JetBrains Mono', Consolas, monospace" }} onKeyDown={(e) => {
         if (readOnly || !(e.ctrlKey || e.metaKey)) return
         if (e.key === "Enter" || e.key.toLowerCase() === "s") { e.preventDefault(); onApply?.() }
         else if (e.shiftKey && e.key.toLowerCase() === "r") { e.preventDefault(); onDiscard?.() }

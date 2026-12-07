@@ -15,7 +15,7 @@ import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
 import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
-import { describeTrivySummary, summariseTrivy } from './trivyScan.ts';
+import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
 import { scanWithTrivy } from './trivyRunner.ts';
 import type { TemplateStore, TemplateView } from './store';
 
@@ -118,6 +118,7 @@ export class TemplateLibraryPanel implements Disposable {
 			retainContextWhenHidden: false,
 			localResourceRoots: roots,
 		});
+		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'templates', 'templates-mark-purple.svg');
 		this.panel = panel;
 		this.ready = false;
 		this.pendingFocus = focus;
@@ -407,7 +408,7 @@ export class TemplateLibraryPanel implements Disposable {
 			return;
 		}
 		const summary = summariseTrivy(result.findings);
-		const lines = result.findings.slice(0, 25).map(finding =>
+		const lines = sortTrivyFindings(result.findings).slice(0, 25).map(finding =>
 			`${finding.severity} ${finding.id} · ${finding.file}${finding.line ? ':' + finding.line : ''} — ${finding.title}`);
 		if (result.truncated) {
 			lines.push(l10n.t('… and more (report truncated).'));

@@ -7,7 +7,19 @@ import { randomBytes } from 'node:crypto';
 import { commands, Uri, ViewColumn, window, l10n, type Disposable, type ExtensionContext, type WebviewPanel } from 'vscode';
 import { formatMirrorBytes } from '../providerMirror/model';
 import { buildLibraryHtml } from '../templates/libraryHtml';
-import { LOCAL_PLATFORM, parseProviderLibraryMessage, projectNextAction, projectStatusLabel, shortProviderName } from './model';
+import {
+	LOCAL_PLATFORM,
+	OPENTOFU_REGISTRY_HOST,
+	PROVIDER_ARTIFACT_TAXONOMY,
+	TERRAFORM_REGISTRY_HOST,
+	classifyVersionConstraintFit,
+	parseProviderLibraryMessage,
+	projectNextAction,
+	projectStatusLabel,
+	providerGuidance,
+	registryDisplayName,
+	shortProviderName,
+} from './model';
 import type { ProvidersNode, ProvidersViewProvider } from './providersView';
 
 export class ProviderLibraryPanel implements Disposable {
@@ -39,7 +51,7 @@ export class ProviderLibraryPanel implements Disposable {
 			scriptUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.js')).toString(),
 			styleUri: webview.asWebviewUri(Uri.joinPath(library, 'library.css')).toString(),
 			extraStyleUri: webview.asWebviewUri(Uri.joinPath(resources, 'library.css')).toString(),
-			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'terraform-mark.svg')).toString(),
+			markUri: webview.asWebviewUri(Uri.joinPath(resources, 'providers-mark.svg')).toString(),
 		});
 		const messages = webview.onDidReceiveMessage(value => {
 			void this.handle(panel, value).catch(() => {
@@ -52,21 +64,49 @@ export class ProviderLibraryPanel implements Disposable {
 		});
 	}
 
+	private groupsByRegistry() {
+		return {
+			[TERRAFORM_REGISTRY_HOST]: this.providers.browseGroupsFor(TERRAFORM_REGISTRY_HOST),
+			[OPENTOFU_REGISTRY_HOST]: this.providers.browseGroupsFor(OPENTOFU_REGISTRY_HOST),
+		};
+	}
+
 	private async sendInventory(): Promise<void> {
 		const current = this.providers.current;
 		const model = current && {
 			...current,
-			project: current.project.map(row => ({ ...row, label: projectStatusLabel(row), next: projectNextAction(row) })),
-			installed: current.installed.map(provider => ({
-				...provider,
-				versions: provider.versions.map(version => ({
-					...version,
-					bytesLabel: version.sizeBytes ? formatMirrorBytes(version.sizeBytes) : '',
-					extractable: !version.hasSchema && version.platforms.includes(LOCAL_PLATFORM),
-				})),
-			})),
+			project: current.project.map(row => {
+				const guidance = row.address ? providerGuidance(row.address) : undefined;
+				return {
+					...row,
+					label: projectStatusLabel(row),
+					next: projectNextAction(row),
+					registryLabel: row.address ? registryDisplayName(row.address) : undefined,
+					purpose: guidance?.purpose,
+					studioSupportNote: guidance?.studioSupportNote,
+				};
+			}),
+			installed: current.installed.map(provider => {
+				const guidance = providerGuidance(provider.address);
+				return {
+					...provider,
+					registryLabel: registryDisplayName(provider.address),
+					purpose: guidance?.purpose,
+					studioSupportNote: guidance?.studioSupportNote,
+					versions: provider.versions.map(version => ({
+						...version,
+						bytesLabel: version.sizeBytes ? formatMirrorBytes(version.sizeBytes) : '',
+						extractable: !version.hasSchema && version.platforms.includes(LOCAL_PLATFORM),
+					})),
+				};
+			}),
 		};
-		await this.panel?.webview.postMessage({ type: 'inventory', model, groups: this.providers.browseGroups });
+		await this.panel?.webview.postMessage({
+			type: 'inventory',
+			model,
+			groupsByRegistry: this.groupsByRegistry(),
+			taxonomy: PROVIDER_ARTIFACT_TAXONOMY,
+		});
 	}
 
 	private async handle(panel: WebviewPanel, value: unknown): Promise<void> {
@@ -87,13 +127,27 @@ export class ProviderLibraryPanel implements Disposable {
 			case 'versions': {
 				this.providers.addBrowseProvider(message.address);
 				const versions = await this.providers.versionsFor(message.address, message.refresh);
-				await panel.webview.postMessage({ type: 'versions', address: message.address, result: versions, groups: this.providers.browseGroups });
+				const projectRow = this.providers.current?.project.find(row => row.address === message.address);
+				const constraint = projectRow?.constraint;
+				const constraintFits = versions
+					? Object.fromEntries(versions.versions.map(ver => [ver, classifyVersionConstraintFit(ver, constraint)]))
+					: undefined;
+				await panel.webview.postMessage({
+					type: 'versions',
+					address: message.address,
+					result: versions && { ...versions, constraint, constraintFits },
+					groupsByRegistry: this.groupsByRegistry(),
+				});
 				return;
 			}
 			case 'browseOther': {
-				const address = await commands.executeCommand<string | undefined>('cloudforge.providers.browseOther');
+				const address = await commands.executeCommand<string | undefined>('cloudforge.providers.browseOther', message.registry);
 				if (address) {
-					await panel.webview.postMessage({ type: 'browseSelection', address, groups: this.providers.browseGroups });
+					await panel.webview.postMessage({
+						type: 'browseSelection',
+						address,
+						groupsByRegistry: this.groupsByRegistry(),
+					});
 				}
 				return;
 			}
@@ -102,7 +156,7 @@ export class ProviderLibraryPanel implements Disposable {
 				return;
 			case 'chooseVersion': {
 				const address = message.address;
-				const node: ProvidersNode = { type: 'browseProvider', provider: { address, label: shortProviderName(address), description: address } };
+				const node: ProvidersNode = { type: 'browseProvider', provider: { address, label: shortProviderName(address), description: shortProviderName(address) } };
 				await commands.executeCommand('cloudforge.providers.download', node);
 				return;
 			}
@@ -111,16 +165,18 @@ export class ProviderLibraryPanel implements Disposable {
 				await commands.executeCommand('cloudforge.providers.download', node);
 				return;
 			}
-			case 'extract':
-			case 'registry': {
+			case 'extract': {
 				const row = this.providers.current?.installed.find(provider => provider.address === message.address)?.versions.find(version => version.version === message.version);
-				if (row && (message.type === 'registry' || (!row.hasSchema && row.platforms.includes(LOCAL_PLATFORM)))) {
+				if (row && !row.hasSchema && row.platforms.includes(LOCAL_PLATFORM)) {
 					const node: ProvidersNode = { type: 'version', row };
-					await commands.executeCommand(message.type === 'extract' ? 'cloudforge.providers.extractSchema' : 'cloudforge.providers.openRegistry', node);
-					if (message.type === 'extract') {
-						await this.providers.refresh();
-					}
+					await commands.executeCommand('cloudforge.providers.extractSchema', node);
+					await this.providers.refresh();
 				}
+				return;
+			}
+			case 'registry': {
+				const node: ProvidersNode = { type: 'browseVersion', address: message.address, version: message.version, latest: false };
+				await commands.executeCommand('cloudforge.providers.openRegistry', node);
 				return;
 			}
 		}

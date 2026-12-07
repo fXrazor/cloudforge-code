@@ -49,7 +49,7 @@ export function ResourceOutputs({ resource, architecture, dispatch, liveSchemas,
 		<details className="form-section resource-outputs" open={outputs.length > 0 || undefined}>
 			<summary>Outputs<span className="schema-type">{outputs.length ? outputs.length + ' output' + (outputs.length === 1 ? '' : 's') : 'Values shown after apply'}</span></summary>
 			<div className="form-section-body">
-				<p className="field-help">Values Terraform prints after apply, and that other configurations read through terraform_remote_state or a calling module. Saved as output blocks in {file}.</p>
+				<p className="field-help">Declared HCL output expressions saved in {file}. These are configuration declarations only — no apply or runtime state read has occurred, and concrete runtime values are unavailable in Studio.</p>
 				{outputs.length > 0 && <ul className="outputs-list" aria-label="Outputs that read this resource">
 					{outputs.map(output => {
 						const mine = findings.filter(finding => finding.outputId === output.id);

@@ -129,6 +129,32 @@
 .tg-why header strong { display: block; font-size: 13.5px; overflow-wrap: anywhere; } .tg-why header code { font-size: 10.5px; color: var(--muted); word-break: break-all; }
 .tg-why dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; } .tg-why dt { color: var(--muted); } .tg-why dd { margin: 0; }
 .tg-why-kind { font-weight: 650; color: var(--tg-cat); }
+.tg-why-edge-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.tg-why-provenance { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; border: 1px solid var(--border); background: var(--input); color: var(--text); }
+.tg-prov-model-authored { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.tg-prov-source-backed { border-color: color-mix(in srgb, #2f8a4e 45%, var(--border)); color: #2f8a4e; background: color-mix(in srgb, #2f8a4e 8%, var(--surface)); }
+.theme-dark .tg-prov-source-backed { color: #84d29f; }
+.tg-prov-mixed { border-color: color-mix(in srgb, #a86c0e 45%, var(--border)); color: #a86c0e; background: color-mix(in srgb, #a86c0e 8%, var(--surface)); }
+.theme-dark .tg-prov-mixed { color: #eac173; }
+.tg-prov-unclassified { border-style: dashed; color: var(--muted); }
+.tg-why-freshness { margin: 0 0 6px; padding: 5px 8px; border-radius: 6px; font-size: 11px; line-height: 1.4; border: 1px solid var(--border); background: var(--input); color: var(--muted); }
+.tg-fresh-draft-modified { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); color: var(--text); }
+.tg-fresh-provisional-buffer { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); color: var(--text); }
+.tg-fresh-stale-buffer { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--text); }
+.tg-why-expr.is-redacted { font-style: italic; color: var(--warning); }
+.tg-why-edges { margin: 8px 0 4px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--accent) 4%, var(--input)); }
+.tg-why-edges > summary { cursor: pointer; padding: 6px 9px; font-size: 11.5px; font-weight: 600; color: var(--text); user-select: none; }
+.tg-why-edges[open] > summary { border-bottom: 1px solid var(--border); color: var(--accent); }
+.tg-why-edges-body { display: grid; gap: 8px; padding: 7px 9px; font-size: 11.5px; }
+.tg-why-edges-body > p { margin: 0; line-height: 1.35; }
+.tg-why-edge-group { display: grid; gap: 4px; }
+.tg-why-edge-group > strong { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.tg-why-edge-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.tg-why-edge-btn { width: 100%; text-align: left; display: grid; gap: 3px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+.tg-why-edge-btn:hover { border-color: var(--accent); }
+.tg-why-edge-btn:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+.tg-why-edge-peer { font-weight: 600; font-size: 11.5px; }
+.tg-why-edge-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 10.5px; color: var(--muted); }
 .tg-why-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; }
 .tg-why-path button { border: 1px solid var(--border); background: var(--input); color: var(--text); border-radius: 5px; padding: 2px 7px; min-height: 0; font-size: 12px; cursor: pointer; }
 .tg-why-facet, .tg-why-hint, .tg-why-boundary { color: var(--muted); margin: 6px 0; line-height: 1.45; }

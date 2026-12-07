@@ -49,6 +49,45 @@ export interface HostGraphSnapshot {
 	readonly diagnostics: readonly HostDiagnosticSummary[];
 }
 
+export interface HostLiveBufferFileState {
+	readonly relativePath: string;
+	readonly kind: 'hcl' | 'tfvars' | 'lockfile';
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly dirty: boolean;
+	readonly parseStatus: 'valid' | 'invalid' | 'metadataOnly' | 'childModuleOnly';
+	readonly projectedInRootGraph: boolean;
+	readonly redacted: boolean;
+}
+
+export interface HostLiveBufferDiagnostic {
+	readonly code: string;
+	readonly severity: string;
+	readonly message: string;
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly file?: string;
+	readonly line?: number;
+}
+
+export interface HostLiveProjectionPayload {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly diskSourceRevision: string;
+	readonly ephemeralSnapshotKey?: string;
+	readonly generation: number;
+	readonly status: 'saved' | 'live' | 'partial' | 'invalid' | 'stale' | 'unavailable';
+	readonly incomplete: boolean;
+	readonly hasDirtyBuffers: boolean;
+	readonly dirtyFiles: readonly string[];
+	readonly omittedFiles: readonly { readonly relativePath: string; readonly reason: string }[];
+	readonly fileStates: readonly HostLiveBufferFileState[];
+	readonly diagnostics: readonly HostLiveBufferDiagnostic[];
+	readonly graph?: HostGraphSnapshot;
+	readonly resourceValues?: unknown;
+	readonly reason?: string;
+}
+
 export interface HostPoint {
 	readonly x: number;
 	readonly y: number;
@@ -79,10 +118,12 @@ export interface HostViewState {
 	readonly sampleContext: unknown;
 	/** Technical Graph presentation and graph-only pins; never merged into nodePositions. */
 	readonly graph?: HostGraphViewState;
-	/** Per-resource icon choices, which Terraform does not record. The host keeps well-formed entries only. */
+	/** Per-resource appearance and visual containment. The host keeps well-formed entries only. */
 	readonly appearance?: Readonly<Record<string, HostResourceAppearance>>;
 	/** Resource id → Terraform address when this state was written, so renumbered ids can be followed. */
 	readonly addresses?: Readonly<Record<string, string>>;
+	/** Q21: how the saved arrangement came to be; only `'template'` may be auto-repaired on reopen. */
+	readonly layoutOrigin?: 'template' | 'user';
 }
 
 export interface HostResourceAppearance {
@@ -90,6 +131,8 @@ export interface HostResourceAppearance {
 	readonly iconSize?: number;
 	readonly iconKind?: string;
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
+	readonly visualParent?: string | null;
+	readonly containerSize?: { readonly width: number; readonly height: number };
 }
 
 export interface HostGraphViewState {
@@ -420,6 +463,7 @@ export type HostInboundMessage =
 	| { readonly type: 'catalogueSnapshots'; readonly snapshots: readonly HostCatalogueSnapshot[] }
 	| { readonly type: 'liveSchema'; readonly typeName: string; readonly schema: HostFormSchema | null }
 	| { readonly type: 'resourceValues'; readonly sourceRevision: string; readonly values: unknown }
+	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
@@ -456,7 +500,7 @@ export interface HostStartContext {
 	readonly moreArchitectures: number;
 }
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }

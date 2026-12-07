@@ -5,7 +5,7 @@
 
 // Template Library: strict parsers for the Rust service's template methods (listTemplates,
 // getTemplateDetails, checkTemplateCompatibility, listTemplateSources, importTemplatePackageFile,
-// removeCachedTemplate) and a small client over `_cloudforge.callService`. Anything that does
+// removeCachedTemplate, removeOnlineTemplatePackage) and a small client over `_cloudforge.callService`. Anything that does
 // not match the documented shape is dropped rather than trusted. Zero vscode imports; tested
 // directly in Node.
 
@@ -74,11 +74,14 @@ const RETRY_MS = 60 * 60 * 1000;
  * `daily` when the copy is missing or a day old (and no attempt failed in the last hour).
  */
 export function shouldRefreshCatalogue(status: OnlineCatalogueStatus | undefined, mode: CatalogueAutoRefresh, force: boolean, now: number): boolean {
-	if (!status || status.state === 'notConfigured' || mode === 'off') {
+	if (mode === 'off' || status?.state === 'notConfigured') {
 		return false;
 	}
 	if (force) {
 		return true;
+	}
+	if (!status) {
+		return false;
 	}
 	if (mode === 'manual') {
 		return false;
@@ -106,6 +109,26 @@ export interface TemplateListPage {
 	readonly facets: Readonly<Partial<Record<TemplateFacetName, Readonly<Record<string, number>>>>>;
 	readonly sources: readonly TemplateSourceInfo[];
 }
+
+/** `listOnlineTemplatePackages`: one newest indexed official entry, with cached availability. */
+export interface OnlineTemplatePackage {
+	readonly templateId: string;
+	readonly version: string;
+	readonly name: string;
+	readonly summary: string;
+	readonly availability: 'downloaded' | 'notDownloaded';
+}
+
+export interface OnlineTemplatePackagePage {
+	readonly packages: readonly OnlineTemplatePackage[];
+	readonly total: number;
+	readonly offset: number;
+}
+
+/** `downloadOnlineTemplatePackage`: a single-package network download outcome. */
+export type OnlineTemplateDownloadResult =
+	| { readonly downloaded: true; readonly outcome: 'downloaded' | 'unchanged'; readonly templateId: string; readonly version: string }
+	| { readonly downloaded: false; readonly code: string; readonly message: string; readonly templateId: string; readonly version: string };
 
 export interface TemplateFile {
 	readonly fileName: string;
@@ -307,6 +330,37 @@ export function parseTemplateList(value: unknown): TemplateListPage | undefined 
 	}
 	const templates = value.templates.map(parseTemplateSummary).filter((t): t is TemplateSummary => t !== undefined);
 	return { templates, total: value.total, offset: value.offset, facets, sources };
+}
+
+/** Parses `listOnlineTemplatePackages`. Malformed entries are skipped; a malformed page is refused. */
+export function parseOnlineTemplatePackagePage(value: unknown): OnlineTemplatePackagePage | undefined {
+	if (!isRecord(value) || !Array.isArray(value.packages) || value.packages.length > 200 || !count(value.total) || !count(value.offset)) {
+		return undefined;
+	}
+	const packages: OnlineTemplatePackage[] = [];
+	for (const item of value.packages) {
+		if (!isRecord(item) || !isTemplateId(item.templateId) || !isTemplateVersion(item.version) || !str(item.name, 200) || !str(item.summary, 1000) || !oneOf(item.availability, ['downloaded', 'notDownloaded'] as const)) {
+			continue;
+		}
+		packages.push({ templateId: item.templateId, version: item.version, name: item.name, summary: item.summary, availability: item.availability });
+	}
+	return { packages, total: value.total, offset: value.offset };
+}
+
+/** Parses `downloadOnlineTemplatePackage`. A success clears the coordinate's removal record. */
+export function parseOnlineTemplateDownload(value: unknown): OnlineTemplateDownloadResult | undefined {
+	if (!isRecord(value) || !isTemplateId(value.templateId) || !isTemplateVersion(value.version)) {
+		return undefined;
+	}
+	if (value.downloaded === true) {
+		return oneOf(value.outcome, ['downloaded', 'unchanged'] as const)
+			? { downloaded: true, outcome: value.outcome, templateId: value.templateId, version: value.version }
+			: undefined;
+	}
+	if (value.downloaded === false && str(value.code, 64) && str(value.message, 1000)) {
+		return { downloaded: false, code: value.code, message: value.message, templateId: value.templateId, version: value.version };
+	}
+	return undefined;
 }
 
 function parseProblems(value: unknown): TemplateProblem[] | undefined {
@@ -653,6 +707,17 @@ export function createTemplateClient(call: ServiceCall) {
 			}
 			return run(call, 'removeCachedTemplate', { templateId, version }, v => (isRecord(v) && v.removed === true ? { removed: true as const } : undefined));
 		},
+		/**
+		 * Remove a downloaded official online package. Unlike removeCachedTemplate this persists a
+		 * durable removal intent, so refreshTemplateCatalogue does not silently redownload the exact
+		 * coordinate. Only the newest indexed official version is eligible (else TEMPLATE_NOT_FOUND).
+		 */
+		removeOnline(templateId: string, version: string): Promise<TemplateResult<{ removed: true }>> {
+			if (!isTemplateId(templateId) || !isTemplateVersion(version)) {
+				return Promise.resolve(fail('INVALID_PARAMS'));
+			}
+			return run(call, 'removeOnlineTemplatePackage', { templateId, version }, v => (isRecord(v) && v.removed === true ? { removed: true as const } : undefined));
+		},
 		/** Builds, checks and stores a My Library package. The service refuses one that holds a secret. */
 		saveLocal(request: SaveLocalTemplateRequest): Promise<TemplateResult<TemplateSaveResult>> {
 			if (!isTemplateId(request.templateId) || !isTemplateVersion(request.version)) {
@@ -679,6 +744,24 @@ export function createTemplateClient(call: ServiceCall) {
 				return Promise.resolve(fail('INVALID_PARAMS'));
 			}
 			return run(call, 'exportTemplatePackage', { templateId, version }, parseTemplateExport);
+		},
+		/**
+		 * Q08: the newest indexed official entries with cached availability (downloaded vs.
+		 * notDownloaded). Does not use the network; INVALID_STATE when the verified index is
+		 * missing or unconfigured.
+		 */
+		listOnline(query: { offset?: number; limit?: number } = {}): Promise<TemplateResult<OnlineTemplatePackagePage>> {
+			const params: Record<string, unknown> = {};
+			if (query.offset !== undefined) { params.offset = query.offset; }
+			if (query.limit !== undefined) { params.limit = query.limit; }
+			return run(call, 'listOnlineTemplatePackages', params, parseOnlineTemplatePackagePage);
+		},
+		/** Q09: download one not-downloaded official package. Uses the network for that entry only. */
+		downloadOnline(templateId: string, version: string): Promise<TemplateResult<OnlineTemplateDownloadResult>> {
+			if (!isTemplateId(templateId) || !isTemplateVersion(version)) {
+				return Promise.resolve(fail('INVALID_PARAMS'));
+			}
+			return run(call, 'downloadOnlineTemplatePackage', { templateId, version }, parseOnlineTemplateDownload);
 		}
 	};
 }

@@ -91,6 +91,17 @@ test('a first open places resources in the subnets they attach to, without overl
 	assert.ok(firewall.positions.visual.y - subnet.positions.visual.y >= LAYOUT.padTop);
 });
 
+test('adding a subnet workload refines its visual parent even when the canvas already has content', () => {
+	const snapshot = hubSpoke();
+	const first = projectGraphSnapshotToArchitecture({ ...snapshot, nodes: snapshot.nodes.slice(0, 1), edges: [] }).architecture;
+	const { architecture } = projectGraphSnapshotToArchitecture(snapshot, { previousArchitecture: first });
+	const firewall = architecture.resources.find(resource => resource.id === 'azurerm_firewall.hub')!;
+	assert.equal(visualParentId(firewall), 'azurerm_subnet.firewall');
+	assert.equal(firewall.parentId, undefined);
+	assert.deepEqual(architecture.resources[0].positions, first.resources[0].positions);
+	assertTidy(architecture);
+});
+
 test('Arrange diagram tidies a messy canvas in one undoable step and keeps locked resources still', () => {
 	const { architecture } = projectGraphSnapshotToArchitecture(hubSpoke());
 	// Scatter everything on top of each other, then arrange.

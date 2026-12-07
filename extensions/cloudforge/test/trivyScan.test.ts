@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { describeTrivySummary, MAX_TRIVY_FINDINGS, parseTrivyReport, summariseTrivy, trivyConfigArgs, type TrivyFinding } from '../src/templates/trivyScan.ts';
+import { describeTrivySummary, MAX_TRIVY_FINDINGS, parseTrivyReport, sortTrivyFindings, summariseTrivy, trivyConfigArgs, type TrivyFinding } from '../src/templates/trivyScan.ts';
 import { scanWithTrivy, type ChildLike, type SpawnLike } from '../src/templates/trivyRunner.ts';
 
 const REPORT = {
@@ -85,6 +85,12 @@ test('the summary counts severities and reads as a short line', () => {
 	assert.deepEqual(summary, { critical: 0, high: 1, medium: 1, low: 0, unknown: 0, total: 2 });
 	assert.equal(describeTrivySummary(summary), '1 high, 1 medium');
 	assert.equal(describeTrivySummary(summariseTrivy([])), 'No issues found');
+});
+
+test('findings sort worst-first, stable within a severity', () => {
+	const mk = (id: string, severity: TrivyFinding['severity']): TrivyFinding => ({ id, title: id, severity, message: '', file: 'main.tf' });
+	const sorted = sortTrivyFindings([mk('low1', 'LOW'), mk('high1', 'HIGH'), mk('crit1', 'CRITICAL'), mk('low2', 'LOW'), mk('med1', 'MEDIUM'), mk('high2', 'HIGH')]);
+	assert.deepEqual(sorted.map(f => f.id), ['crit1', 'high1', 'high2', 'med1', 'low1', 'low2']);
 });
 
 // A fake child process for the runner tests.

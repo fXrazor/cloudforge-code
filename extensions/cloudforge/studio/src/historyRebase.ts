@@ -21,9 +21,18 @@ export interface SnapshotHistory {
 	future: Architecture[];
 }
 
+export interface RebaseOptions {
+	/**
+	 * When true, same-field conflicts (where both Studio and incoming source diverged from `base`
+	 * to different values) retain Studio's draft value on canvas so the user can resolve them
+	 * explicitly without silently losing unsaved edits (Gate A #4).
+	 */
+	readonly preserveConflicts?: boolean;
+}
+
 const MAX_PAST = 100;
 
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
 	if (a === b) {
 		return true;
 	}
@@ -80,9 +89,10 @@ function mergeValue<T>(snapshot: T, base: T, incoming: T): T {
  * Field-level merge of one resource changed by both the refresh and the user: each property the
  * refresh left alone keeps the user's value, and `settings` merge key by key. So a value edited
  * in the `.tf` file reaches the canvas without discarding an unsaved canvas edit to another field
- * of the same resource. Where both changed the same field, the file wins.
+ * of the same resource. When `preserveConflicts` is true, same-field conflicts keep the Studio
+ * value so the user can resolve them explicitly; otherwise the file wins.
  */
-function mergeRecord<T extends object>(snapshot: T, base: T, incoming: T, nested: ReadonlySet<string> = new Set()): T {
+function mergeRecord<T extends object>(snapshot: T, base: T, incoming: T, nested: ReadonlySet<string> = new Set(), preserveConflicts = false): T {
 	const left = snapshot as Record<string, unknown>;
 	const before = base as Record<string, unknown>;
 	const after = incoming as Record<string, unknown>;
@@ -92,7 +102,9 @@ function mergeRecord<T extends object>(snapshot: T, base: T, incoming: T, nested
 		if (same(before[key], after[key])) {
 			value = left[key];
 		} else if (nested.has(key) && isPlainRecord(left[key]) && isPlainRecord(before[key]) && isPlainRecord(after[key])) {
-			value = mergeRecord(left[key] as object, before[key] as object, after[key] as object);
+			value = mergeRecord(left[key] as object, before[key] as object, after[key] as object, new Set(), preserveConflicts);
+		} else if (preserveConflicts && !same(before[key], left[key]) && !same(left[key], after[key])) {
+			value = structuredClone(left[key]);
 		} else {
 			value = structuredClone(after[key]);
 		}
@@ -120,7 +132,7 @@ function resourceIdentityKey(resource: Resource): string {
 		: `resource:${resourceDefinition(resource).type}.${name}`;
 }
 
-function sameResourceType(a: Resource, b: Resource): boolean {
+export function sameResourceType(a: Resource, b: Resource): boolean {
 	return resourceTypeKey(a) === resourceTypeKey(b);
 }
 
@@ -129,7 +141,7 @@ function sameResourceType(a: Resource, b: Resource): boolean {
  * resource shifts `node-5` -> `node-6` in BTreeMap order). Matches resources that keep the same
  * canonical Terraform address (`type.name` / `module.name`) under a new opaque ID.
  */
-function buildIdentityIdRemap(from: readonly Resource[], to: readonly Resource[]): Map<string, string> {
+export function buildIdentityIdRemap(from: readonly Resource[], to: readonly Resource[]): Map<string, string> {
 	const remap = new Map<string, string>();
 	const toByIdentity = new Map<string, Resource[]>();
 	for (const resource of to) {
@@ -161,7 +173,7 @@ function remapEndpointForRebase(endpoint: DesignConnection['source'], idRemap: R
 	return endpoint;
 }
 
-function remapArchitectureIds(architecture: Architecture, idRemap: ReadonlyMap<string, string>): Architecture {
+export function remapArchitectureIds(architecture: Architecture, idRemap: ReadonlyMap<string, string>): Architecture {
 	if (idRemap.size === 0) {
 		return architecture;
 	}
@@ -234,7 +246,8 @@ function hasParentCycle(byId: ReadonlyMap<string, Resource>, startId: string, re
 }
 
 /** Three-way merge of one history snapshot. Exported for tests. */
-export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incoming: Architecture): Architecture {
+export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incoming: Architecture, options?: RebaseOptions): Architecture {
+	const preserveConflicts = options?.preserveConflicts === true;
 	// If Rust shifted opaque node IDs between `base` and `incoming`, align `snapshot` and `base`
 	// to the new IDs before merging so edits follow each resource instead of colliding across types.
 	const idRemap = buildIdentityIdRemap(base.resources, incoming.resources);
@@ -254,7 +267,7 @@ export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incom
 		alignedBase.resources,
 		incoming.resources,
 		(mine, before, after) => sameResourceType(mine, after) && sameResourceType(before, after)
-			? mergeRecord(mine, before, after, RESOURCE_NESTED)
+			? mergeRecord(mine, before, after, RESOURCE_NESTED, preserveConflicts)
 			: structuredClone(after)
 	);
 	const resourceIds = new Set(resources.map(resource => resource.id));
@@ -327,7 +340,7 @@ export function rebaseSnapshot(snapshot: Architecture, base: Architecture, incom
  * before this refresh), the present is rebased too, so unsaved canvas edits survive a refresh
  * and file changes are applied on top of them. Steps that become no-ops are dropped.
  */
-export function rebaseHistory<H extends SnapshotHistory>(history: H, incoming: Architecture, base?: Architecture): H {
+export function rebaseHistory<H extends SnapshotHistory>(history: H, incoming: Architecture, base?: Architecture, options?: RebaseOptions): H {
 	const from = base ?? history.present;
 	if (same(from, incoming)) {
 		if (!base || history.present === base) {
@@ -337,10 +350,10 @@ export function rebaseHistory<H extends SnapshotHistory>(history: H, incoming: A
 		}
 		return history;
 	}
-	const rebasedPresent = base && history.present !== base ? rebaseSnapshot(history.present, from, incoming) : incoming;
+	const rebasedPresent = base && history.present !== base ? rebaseSnapshot(history.present, from, incoming, options) : incoming;
 	const present = same(rebasedPresent, incoming) ? incoming : rebasedPresent;
-	const past = history.past.map(snapshot => rebaseSnapshot(snapshot, from, incoming));
-	const future = history.future.map(snapshot => rebaseSnapshot(snapshot, from, incoming));
+	const past = history.past.map(snapshot => rebaseSnapshot(snapshot, from, incoming, options));
+	const future = history.future.map(snapshot => rebaseSnapshot(snapshot, from, incoming, options));
 
 	// Walk outward from the new present so each kept step differs from its neighbour.
 	const keptPast: Architecture[] = [];

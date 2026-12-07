@@ -9,6 +9,7 @@ import { exportableArchitecture } from './variables.ts';
 import type { ShapeId } from './shapes.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
+import { additionalBlocks, requiredBlockInstances } from './formDefinition.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
 import type { ReactFlowInstance, Viewport } from '@xyflow/react';
 import {
@@ -29,17 +30,20 @@ import { TechnicalGraph } from './TechnicalGraph.tsx';
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { estateArchitecture } from './estateFixture.ts';
 import { hubSpokeArchitecture } from './graphFixtures.ts';
-import { CodePanel } from './CodePanel.tsx';
-import type { RevealCode } from './CodeEditor.tsx';
+import { CodePanel, type CodeSyncMode } from './CodePanel.tsx';
+import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
 import { loadCatalogue, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
-import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2 } from 'lucide-react';
+import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2, LogOut, Rocket } from 'lucide-react';
 import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
+import { nextFreeRange, subnetRangeFieldBinding, subnetSeedSettings } from './networkAddressing.ts';
+import { bindingKey } from './fieldBindings.ts';
+import { DeployPanel } from './DeployPanel.tsx';
 import { visualDescendants, visualResourcePlacement } from './resourceHierarchy.ts';
 import { scopeForCaption } from './frameScope.ts';
 import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
@@ -49,13 +53,23 @@ import { workflowTemplate } from './workflowTemplate.ts';
 import { createHostBridge, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
-import { hydrateResourceValues, parseResourceValues, type FileResourceValues } from './resourceValues.ts';
+import { hydrateResourceValues, parseResourceValues, type FileResourceValues, type FileVariable, type FileVariableSource } from './resourceValues.ts';
+import type { FileOutput } from './outputs.ts';
+import { buildOutputsProvenance, buildVariableProvenance } from './variableProvenance.ts';
+import { OutputsPanel } from './OutputsPanel.tsx';
 import { createRekeyer, resourceIdentity, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
 import { applyTemplateLayout, buildTemplateLayout, parseTemplateLayout, templateLayoutAddresses, type TemplateLayout } from './templateLayout.ts';
 import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
 import { projectSourceFiles } from './terraformProjection.ts';
 import { DraftSaveDialog } from './DraftSaveDialog.tsx';
 import { SaveAllDialog } from './SaveAllDialog.tsx';
+import { SourceConflictDialog } from './SourceConflictDialog.tsx';
+import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
+import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
+import { buildChangeReviewSummary } from './changeReview.ts';
+import { beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveSuperseded, pauseAutoSave, type AutoSaveQueueState } from './autoSaveQueue.ts';
+import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAction } from './nextStepGuidance.ts';
+import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
 import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
@@ -85,6 +99,7 @@ function detectInitialTheme(isHosted: boolean): 'light' | 'dark' {
 
 export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
+	useEffect(warmCodeEditor, []);
 	const [history, dispatch] = useReducer(historyReducer, undefined, () => createHistory(hostBridge.isHosted ? blankArchitecture() : previewSample()));
 	// Graph presentation (lens, layout, pins, expansion) is never part of architecture history.
 	const [graphPresentation, presentGraph] = useReducer(graphPresentationReducer, defaultGraphPresentation);
@@ -111,8 +126,9 @@ export function Studio() {
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [libraryWidth, setLibraryWidth] = useState(346);
 	const [inspectorWidth, setInspectorWidth] = useState(280);
- const [detailTab, setDetailTab] = useState<'form' | 'code' | 'issues'>('form');
- const [inspectorCategory, setInspectorCategory] = useState<'resources' | 'variables'>('resources');
+ const [detailTab, setDetailTab] = useState<'form' | 'code' | 'issues' | 'deploy'>('form');
+ const [issueFilter, setIssueFilter] = useState<IssueSeverityFilter>('all');
+ const [inspectorCategory, setInspectorCategory] = useState<'resources' | 'variables' | 'outputs'>('resources');
  const [detailsWidth, setDetailsWidth] = useState(440);
 	const [pendingField,setPendingField]=useState<Diagnostic>();
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
@@ -131,8 +147,16 @@ export function Studio() {
 	// next read can tell which attributes and variables were deleted in a code editor.
 	const lastFileValuesRef = useRef<{ readonly architectureId: string; readonly values: NonNullable<ReturnType<typeof parseResourceValues>> } | null>(null);
 	const [sourceValues, setSourceValues] = useState<readonly FileResourceValues[] | undefined>(undefined);
+	const [sourceMeta, setSourceMeta] = useState<{ readonly variables?: readonly FileVariable[]; readonly outputs?: readonly FileOutput[]; readonly variableFiles?: readonly FileVariableSource[] }>({});
 	const [hasSourceById, setHasSourceById] = useState<Readonly<Record<string, boolean>>>({});
 	const [hostNotice, setHostNotice] = useState<HostNotice | null>(null);
+	const [liveProjection, setLiveProjection] = useState<LiveProjectionState>(() => initialLiveProjectionState());
+	const liveProjectionRef = useRef<LiveProjectionState>(liveProjection);
+	liveProjectionRef.current = liveProjection;
+	const [pendingConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
+	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
+	pendingConflictsRef.current = pendingConflicts;
+	const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
 	const [liveSchemas, setLiveSchemas] = useState<LiveSchemaMap>({});
 	const [schemaPreviews, setSchemaPreviews] = useState<Record<string, SchemaPreview | null>>({});
 	const requestedSchemasRef = useRef<Set<string>>(new Set());
@@ -174,6 +198,9 @@ export function Studio() {
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
+	const [codeSyncMode, setCodeSyncMode] = useState<CodeSyncMode>(() => localStorage.getItem('cloudforge.studio.codeSyncMode') === 'auto' ? 'auto' : 'restricted');
+	type AutoSaveRequest = { architecture: Architecture; fileName: string; resourceId?: string };
+	const autoCodeSaveRef = useRef<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>());
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
 	const hostArchitectureIdRef = useRef<string | null>(null);
@@ -265,7 +292,7 @@ export function Studio() {
 	const workspaceResource = architecture.resources.find(resource=>resource.id===workspaceResourceId);
 	const openDetails = useCallback((id:string)=>{setSelectedId(id);setWorkspaceResourceId(id);setWorkspaceOpen(true);},[]);
 	const selectedItem = architecture.items.find(item => item.id === selectedId);
- const resourceEditing = inspectorOpen && (inspectorCategory === 'variables' || detailTab === 'code' || (!overview && !!selected));
+ const resourceEditing = inspectorOpen && (inspectorCategory === 'variables' || inspectorCategory === 'outputs' || detailTab === 'code' || (!overview && !!selected));
 	const hostFindings = useMemo(
 		() => hostBridge.isHosted ? projectHostDiagnostics(architecture, hostSnapshot, validationRun, engineReport) : [],
 		[hostBridge.isHosted, architecture, hostSnapshot, validationRun, engineReport]
@@ -291,6 +318,7 @@ export function Studio() {
 					sourceValuesRef.current = undefined;
 					setScaffoldInventory(undefined);
 					setSourceValues(undefined);
+					setSourceMeta({});
 					setModuleInspections({});
 					clearFormAttributes();
 					setLiveSchemas({});
@@ -322,6 +350,9 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
+					const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
+					liveProjectionRef.current = resetLive;
+					setLiveProjection(resetLive);
 					setEnginePlanReport(null);
 					setEngineInitReport(null);
 					setHasSourceById(projected.hasSourceById);
@@ -350,7 +381,25 @@ export function Studio() {
 					if (incoming.viewState?.viewports) {
 						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
-					dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}) } : { type: 'replace', architecture: projected.architecture });
+					if (sameArch && priorBaseline) {
+						const nextConflicts = reconcilePendingConflicts(
+							pendingConflictsRef.current,
+							architectureRef.current,
+							priorBaseline,
+							projected.architecture,
+							incoming.graph.sourceRevision,
+						);
+						pendingConflictsRef.current = nextConflicts;
+						setPendingConflicts(nextConflicts);
+						if (!nextConflicts.length) {
+							setConflictDialogOpen(false);
+						}
+					} else if (!sameArch) {
+						pendingConflictsRef.current = [];
+						setPendingConflicts([]);
+						setConflictDialogOpen(false);
+					}
+					dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}), preserveConflicts: true } : { type: 'replace', architecture: projected.architecture });
 					setHostBaseline(projected.architecture);
 					hostBaselineRef.current = projected.architecture;
 					if (sameArch && (idMap.size > 0 || Object.keys(projected.idRemap).length > 0)) {
@@ -420,6 +469,13 @@ export function Studio() {
 						savedFilesRef.current = null;
 						setHostSnapshot(null);
 						setHostBaseline(null);
+						setHostNotice(null);
+						const emptyLive = initialLiveProjectionState();
+						liveProjectionRef.current = emptyLive;
+						setLiveProjection(emptyLive);
+						pendingConflictsRef.current = [];
+						setPendingConflicts([]);
+						setConflictDialogOpen(false);
 						setHasSourceById({});
 						setSelectedIds([]);
 						dispatch({ type: 'replace', architecture: blankArchitecture() });
@@ -444,8 +500,21 @@ export function Studio() {
 					setScaffoldInventory(parseScaffoldInventory((incoming.values as { scaffold?: unknown } | null)?.scaffold));
 					sourceValuesRef.current = parsed;
 					setSourceValues(parsed.resources);
+					setSourceMeta({ variables: parsed.variables, outputs: parsed.outputs, variableFiles: parsed.variableFiles });
 					if (hydrated !== base) {
-						dispatch({ type: 'rebase', architecture: hydrated, base });
+						const nextConflicts = reconcilePendingConflicts(
+							pendingConflictsRef.current,
+							architectureRef.current,
+							base,
+							hydrated,
+							graph.sourceRevision,
+						);
+						pendingConflictsRef.current = nextConflicts;
+						setPendingConflicts(nextConflicts);
+						if (!nextConflicts.length) {
+							setConflictDialogOpen(false);
+						}
+						dispatch({ type: 'rebase', architecture: hydrated, base, preserveConflicts: true });
 						setHostBaseline(hydrated);
 						hostBaselineRef.current = hydrated;
 					}
@@ -454,6 +523,97 @@ export function Studio() {
 				case 'resourceDraftRendered':
 					setSchemaPreviews(prev => ({ ...prev, [incoming.resourceId]: parseSchemaPreview(incoming.preview) ?? null }));
 					break;
+				case 'liveProjection': {
+					const projection = incoming.projection;
+					if (!hostGraphRef.current || projection.architectureId !== hostGraphRef.current.architectureId) {
+						break;
+					}
+					if (projection.status !== 'saved' && projection.generation < liveProjectionRef.current.generation) {
+						break;
+					}
+					const nextLive = reduceLiveProjectionState(liveProjectionRef.current, { type: 'incoming', payload: projection });
+					liveProjectionRef.current = nextLive;
+					setLiveProjection(nextLive);
+					if (projection.status === 'invalid' || projection.status === 'stale' || projection.status === 'unavailable' || projection.status === 'saved' || !projection.graph) {
+						break;
+					}
+					const liveGraph = projection.graph;
+					const saved = savedFilesRef.current;
+					savedFilesRef.current = null;
+					const priorBaseline = hostBaselineRef.current
+						? (saved ? adoptSavedFiles(hostBaselineRef.current, saved.state, saved.files) : hostBaselineRef.current)
+						: null;
+					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, saved?.state, hostBaselineRef.current]);
+					const rekey = createRekeyer(idMap);
+					const previousBaseline = rekey(priorBaseline);
+					const projected = projectGraphSnapshotToArchitecture(liveGraph, {
+						previousArchitecture: refreshPrevious(previousBaseline, rekey(architectureRef.current)),
+					});
+					const parsedValues = parseResourceValues(projection.resourceValues);
+					let nextBaseline = projected.architecture;
+					if (parsedValues && parsedValues.sourceRevision === liveGraph.sourceRevision) {
+						const last = lastFileValuesRef.current;
+						nextBaseline = hydrateResourceValues(
+							projected.architecture,
+							liveGraph,
+							parsedValues.resources,
+							parsedValues.variables,
+							last?.architectureId === liveGraph.architectureId && !last.values.truncated && !parsedValues.truncated ? last.values : undefined,
+							parsedValues.outputs,
+						);
+						lastFileValuesRef.current = { architectureId: liveGraph.architectureId, values: parsedValues };
+						setScaffoldInventory(parseScaffoldInventory((projection.resourceValues as { scaffold?: unknown } | null)?.scaffold));
+						sourceValuesRef.current = parsedValues;
+						setSourceValues(parsedValues.resources);
+						setSourceMeta({ variables: parsedValues.variables, outputs: parsedValues.outputs, variableFiles: parsedValues.variableFiles });
+					}
+					if (priorBaseline) {
+						const nextConflicts = reconcilePendingConflicts(
+							pendingConflictsRef.current,
+							architectureRef.current,
+							priorBaseline,
+							nextBaseline,
+							liveGraph.sourceRevision,
+						);
+						pendingConflictsRef.current = nextConflicts;
+						setPendingConflicts(nextConflicts);
+						if (!nextConflicts.length) {
+							setConflictDialogOpen(false);
+						}
+					}
+					dispatch({
+						type: 'rebase',
+						architecture: nextBaseline,
+						...(priorBaseline ? { base: priorBaseline } : {}),
+						...(idMap.size ? { rekey: idMap } : {}),
+						preserveConflicts: true,
+					});
+					setHostSnapshot(liveGraph);
+					hostGraphRef.current = liveGraph;
+					setHasSourceById(projected.hasSourceById);
+					setHostBaseline(nextBaseline);
+					hostBaselineRef.current = nextBaseline;
+					if (idMap.size > 0 || Object.keys(projected.idRemap).length > 0) {
+						const id = (value: string) => idMap.get(value) ?? value;
+						const graphIdMap = new Map([...idMap]);
+						presentGraph({ type: 'rekey', map: graphIdMap });
+						const validIds = new Set([
+							...nextBaseline.resources.map(r => r.id),
+							...nextBaseline.items.map(i => i.id),
+						]);
+						setSelectedIds(prev => [...new Set(prev.map(item => projected.idRemap[item] ?? id(item)))].filter(item => validIds.has(item)));
+						setWorkspaceResourceId(prev => {
+							if (!prev) { return prev; }
+							const nextId = projected.idRemap[prev] ?? id(prev);
+							if (!nextBaseline.resources.some(r => r.id === nextId)) {
+								setWorkspaceOpen(false);
+								return '';
+							}
+							return nextId;
+						});
+					}
+					break;
+				}
 				case 'liveSchema':
 					if (incoming.schema) {
 						registerLiveFormSchema(incoming.schema);
@@ -525,6 +685,23 @@ export function Studio() {
 					}
 					break;
 				case 'draftSavePreview':
+					if (autoCodeSaveRef.current.phase === 'preview') {
+						if (!incoming.result.ok) {
+							autoCodeSaveRef.current = pauseAutoSave(autoCodeSaveRef.current);
+							setSaving(false);
+							setMessage('Auto-save paused: ' + incoming.result.error.message);
+							break;
+						}
+						if (!autoCodeSaveRef.current.active || isAutoSaveSuperseded(autoCodeSaveRef.current)) {
+							// A newer edit to this file arrived while the preview was in flight: drop it and re-drain.
+							autoCodeSaveRef.current = noteAutoSaveSuperseded(autoCodeSaveRef.current);
+							startAutoCodeSaveRef.current();
+							break;
+						}
+						autoCodeSaveRef.current = noteAutoSavePreviewReady(autoCodeSaveRef.current);
+						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: autoCodeSaveRef.current.active!.contents, previewToken: incoming.result.preview.previewToken });
+						break;
+					}
 					setSaving(false);
 					if (incoming.result.ok) {
 						setSavePreview(incoming.result.preview);
@@ -535,6 +712,19 @@ export function Studio() {
 					}
 					break;
 				case 'draftSaveApplied':
+					if (autoCodeSaveRef.current.phase === 'apply') {
+						setSaving(false);
+						if (incoming.result.ok && autoCodeSaveRef.current.active) {
+							savedFilesRef.current = { state: autoCodeSaveRef.current.active.request.architecture, files: new Set([incoming.result.applied.fileName]) };
+							// Q03: wait for the acknowledged disk revision before draining the next queued file.
+							autoCodeSaveRef.current = noteAutoSaveApplied(autoCodeSaveRef.current, incoming.result.applied.newSourceRevision);
+							setMessage('Auto-saved ' + incoming.result.applied.fileName);
+						} else {
+							autoCodeSaveRef.current = pauseAutoSave(autoCodeSaveRef.current);
+							setMessage('Auto-save paused: ' + (incoming.result.ok ? 'the editor changed during save.' : incoming.result.error.message));
+						}
+						break;
+					}
 					setSaving(false);
 					if (incoming.result.ok) {
 						setSaveDialogOpen(false);
@@ -730,7 +920,8 @@ export function Studio() {
 		setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
 	}, [setSelectedId]);
 	useEffect(()=>{if(pendingField&&selectedId===pendingField.resourceId&&detailTab==='form'){focusResourceField(document.querySelector('#resource-inspector'),pendingField.path);setPendingField(undefined);}},[pendingField,selectedId,detailTab]);
-	function showIssues(){setInspectorOpen(true);setDetailTab('issues');}
+	function showIssues(filter: IssueSeverityFilter = 'all'){setIssueFilter(filter);setInspectorOpen(true);setDetailTab('issues');}
+	function showDeploy(){setInspectorOpen(true);setDetailTab('deploy');}
 	/**
 	 * Top-bar rename. In CloudForge it renames the architecture in the project (marker only, no
 	 * files move) and the refreshed graph brings the new name to every view; the sample preview
@@ -815,6 +1006,20 @@ export function Studio() {
 		hostBridge.post({ type: 'runHostAction', action: 'exportPortableBundle' });
 	}, [hostBridge]);
 
+	const runHostDeploy = useCallback(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		hostBridge.post({ type: 'runHostAction', action: 'deployArchitecture' });
+	}, [hostBridge]);
+
+	const runHostDestroy = useCallback(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		hostBridge.post({ type: 'runHostAction', action: 'destroyDeployment' });
+	}, [hostBridge]);
+
 	const runHostUpgradeProvider = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
@@ -826,6 +1031,12 @@ export function Studio() {
 		if (!hostBridge.isHosted) {
 			return;
 		}
+		if (pendingConflictsRef.current.length > 0) {
+			setConflictDialogOpen(true);
+			setMessage('Resolve source conflicts before saving to Terraform.');
+			return;
+		}
+		if (autoCodeSaveRef.current.phase !== 'idle') { setMessage('Wait for the automatic code save to finish.'); return; }
 		const targetFile = requestedFileName ?? defaultTargetTfFile(architecture, selectedId || undefined);
 		const payload = buildDraftSavePayload(architecture, targetFile, selectedId || undefined, hostSnapshot, hostBaseline);
 		setSaveFileName(payload.fileName);
@@ -836,6 +1047,37 @@ export function Studio() {
 		setSaving(true);
 		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
 	}, [hostBridge, architecture, selectedId, hostSnapshot, hostBaseline]);
+
+	useEffect(() => { localStorage.setItem('cloudforge.studio.codeSyncMode', codeSyncMode); }, [codeSyncMode]);
+	const startAutoCodeSave = useCallback(() => {
+		const state = autoCodeSaveRef.current;
+		// Q04: only Auto mode drains the queue; Restricted keeps queued drafts untouched.
+		if (!hostBridge.isHosted || saveDialogOpen || saveAllOpen || codeSyncMode !== 'auto' || !canBeginAutoSave(state) || !hostSnapshot) { return; }
+		const head = state.pending[0];
+		const payload = buildDraftSavePayload(head.architecture, head.fileName, head.resourceId, hostSnapshot, hostBaseline);
+		const next = beginAutoSave(state, () => payload.contents);
+		autoCodeSaveRef.current = next;
+		setSaving(true);
+		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
+	}, [hostBridge, hostSnapshot, hostBaseline, saveDialogOpen, saveAllOpen, codeSyncMode]);
+	const startAutoCodeSaveRef = useRef<() => void>(() => undefined);
+	startAutoCodeSaveRef.current = startAutoCodeSave;
+	const autoApplyCode = useCallback((nextArchitecture: Architecture, fileName: string, resourceId?: string) => {
+		// Q02: coalesce per file so a later edit to another file never drops this one.
+		autoCodeSaveRef.current = enqueueAutoSave(autoCodeSaveRef.current, { architecture: nextArchitecture, fileName, ...(resourceId ? { resourceId } : {}) });
+		if (saveDialogOpen || saveAllOpen) { setMessage('The code updated the canvas. Auto saving will resume after the save review closes.'); return; }
+		if (codeSyncMode !== 'auto') { return; }
+		startAutoCodeSave();
+	}, [startAutoCodeSave, saveDialogOpen, saveAllOpen, codeSyncMode]);
+	useEffect(() => { if (!saveDialogOpen && !saveAllOpen) { startAutoCodeSave(); } }, [saveDialogOpen, saveAllOpen, startAutoCodeSave]);
+	useEffect(() => {
+		// Q03: drain the next queued file only once the acknowledged disk revision is observed.
+		const next = noteAutoSaveRevisionObserved(autoCodeSaveRef.current, hostSnapshot?.sourceRevision);
+		if (next !== autoCodeSaveRef.current) {
+			autoCodeSaveRef.current = next;
+			startAutoCodeSave();
+		}
+	}, [hostSnapshot?.sourceRevision, startAutoCodeSave]);
 
 	const selectDraftSaveProjectFile = useCallback((nextFileName: string) => {
 		if (!hostBridge.isHosted) {
@@ -916,6 +1158,13 @@ export function Studio() {
 	const organiseFileBlocks = useMemo(() => hostSnapshot ? organiseBlocks(architecture, hostSnapshot.nodes) : [], [architecture, hostSnapshot]);
 	const organiseAdvice = useMemo(() => splitAdvice(organiseFileBlocks), [organiseFileBlocks]);
 	const canvasDirty = hostBaseline ? history.present !== hostBaseline : false;
+	const liveBanner = hostBridge.isHosted ? formatLiveProjectionBanner(liveProjection) : undefined;
+	const liveBufferState = liveProjection.status === 'live'
+		|| liveProjection.status === 'partial'
+		|| liveProjection.status === 'invalid-stale'
+		|| liveProjection.status === 'stale'
+		? liveProjection.status
+		: undefined;
 	const adviceKey = hostSnapshot ? hostSnapshot.architectureId + ':' + (organiseAdvice?.fileName ?? '') : '';
 	// Dismissed advice returns once the file has grown by another ten blocks.
 	const showOrganiseAdvice = !!organiseAdvice && !organiseOpen && (adviceDismissed[adviceKey] === undefined || organiseAdvice.count >= adviceDismissed[adviceKey] + 10);
@@ -946,11 +1195,58 @@ export function Studio() {
 		hostBridge.post({ type: 'applySaveAll', previewToken: organisePreview.previewToken });
 	}, [hostBridge, organisePreview]);
 
+	const keepStudioConflict = useCallback((conflictId: string) => {
+		setPendingConflicts(current => {
+			const next = current.filter(item => item.id !== conflictId);
+			pendingConflictsRef.current = next;
+			if (!next.length) { setConflictDialogOpen(false); }
+			return next;
+		});
+		setMessage('Kept Studio draft value. Save to write it to Terraform.');
+	}, []);
+
+	const useSourceConflict = useCallback((conflict: SourceFieldConflict) => {
+		dispatch({ type: 'resolveSourceConflicts', conflicts: [conflict] });
+		setPendingConflicts(current => {
+			const next = current.filter(item => item.id !== conflict.id);
+			pendingConflictsRef.current = next;
+			if (!next.length) { setConflictDialogOpen(false); }
+			return next;
+		});
+		setMessage(`Updated ${conflict.resourceLabel} (${conflict.fieldPath}) from Terraform source. Undo reverts this change.`);
+	}, []);
+
+	const keepAllStudioConflicts = useCallback(() => {
+		pendingConflictsRef.current = [];
+		setPendingConflicts([]);
+		setConflictDialogOpen(false);
+		setMessage('Kept all Studio draft values. Save to write them to Terraform.');
+	}, []);
+
+	const useAllSourceConflicts = useCallback(() => {
+		const current = pendingConflictsRef.current;
+		if (!current.length) {
+			setConflictDialogOpen(false);
+			return;
+		}
+		dispatch({ type: 'resolveSourceConflicts', conflicts: current });
+		pendingConflictsRef.current = [];
+		setPendingConflicts([]);
+		setConflictDialogOpen(false);
+		setMessage(`Applied ${current.length} Terraform source value${current.length === 1 ? '' : 's'}. Undo reverts this change.`);
+	}, []);
+
 	/** Topbar Save: one changed file opens the single-file save, several open save-all. */
 	const openSave = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
+		if (pendingConflictsRef.current.length > 0) {
+			setConflictDialogOpen(true);
+			setMessage('Resolve source conflicts before saving to Terraform.');
+			return;
+		}
+		if (autoCodeSaveRef.current.phase !== 'idle') { setMessage('Wait for the automatic code save to finish.'); return; }
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
 		if (payloads.length > 1 || projectFileAdditions.length) {
 			setSaveAllOpen(true);
@@ -991,6 +1287,147 @@ export function Studio() {
 		setSaving(true);
 		hostBridge.post({ type: 'applySaveAll', previewToken: saveAllPreview.previewToken });
 	}, [hostBridge, saveAllPreview]);
+
+	const openConflictReviewFromSave = useCallback(() => {
+		setSaveDialogOpen(false);
+		setSaveAllOpen(false);
+		setConflictDialogOpen(true);
+	}, []);
+
+	const draftChangeReview = useMemo(() => {
+		if (!hostBridge.isHosted || !saveDialogOpen) {
+			return undefined;
+		}
+		return buildChangeReviewSummary({
+			architecture,
+			baseline: hostBaseline,
+			targetFiles: saveFileName ? [saveFileName] : [],
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			previewSourceRevision: savePreview?.sourceRevision,
+			previewFileName: savePreview?.fileName,
+			expectedFileName: saveFileName,
+			hasPreview: !!savePreview,
+			busy: saving,
+			liveProjection,
+			pendingConflicts,
+			diagnostics: findings,
+			validationRun,
+			engineReport,
+			enginePlanReport,
+		});
+	}, [hostBridge.isHosted, saveDialogOpen, architecture, hostBaseline, saveFileName, hostSnapshot?.sourceRevision, savePreview, saving, liveProjection, pendingConflicts, findings, validationRun, engineReport, enginePlanReport]);
+
+	const saveAllChangeReview = useMemo(() => {
+		if (!hostBridge.isHosted || !saveAllOpen) {
+			return undefined;
+		}
+		const targetFiles = saveAllPreview?.files.filter(f => f.changed).map(f => f.fileName) ?? saveAllFiles;
+		return buildChangeReviewSummary({
+			architecture,
+			baseline: hostBaseline,
+			targetFiles,
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			previewSourceRevision: saveAllPreview?.sourceRevision,
+			hasPreview: !!saveAllPreview,
+			busy: saving,
+			liveProjection,
+			pendingConflicts,
+			diagnostics: findings,
+			validationRun,
+			engineReport,
+			enginePlanReport,
+		});
+	}, [hostBridge.isHosted, saveAllOpen, architecture, hostBaseline, saveAllPreview, saveAllFiles, hostSnapshot?.sourceRevision, saving, liveProjection, pendingConflicts, findings, validationRun, engineReport, enginePlanReport]);
+
+	const errorCount = useMemo(() => findings.filter(item => item.severity === 'error').length, [findings]);
+	const warningCount = useMemo(() => findings.filter(item => item.severity === 'warning').length, [findings]);
+
+	const architectureGuidance = useMemo(() => {
+		if (!inspectorOpen || detailTab !== 'issues') {
+			return undefined;
+		}
+		return evaluateArchitectureGuidance({
+			isHosted: hostBridge.isHosted,
+			architecture,
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			canvasDirty,
+			liveProjection,
+			pendingConflicts,
+			diagnostics: findings,
+			validationRun,
+			engineReport,
+			dependencyReport,
+			exportAuditReport,
+		});
+	}, [inspectorOpen, detailTab, hostBridge.isHosted, architecture, hostSnapshot?.sourceRevision, canvasDirty, liveProjection, pendingConflicts, findings, validationRun, engineReport, dependencyReport, exportAuditReport]);
+
+	const resourceGuidance = useMemo(() => {
+		if (!workspaceOpen || !workspaceResource) {
+			return undefined;
+		}
+		return evaluateResourceGuidance({
+			resource: workspaceResource,
+			architecture,
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			liveProjection,
+			pendingConflicts,
+			diagnostics: findings,
+			liveSchemas,
+			hasSource: hostBridge.isHosted && !!hasSourceById[workspaceResource.id],
+		});
+	}, [workspaceOpen, workspaceResource, architecture, hostSnapshot?.sourceRevision, liveProjection, pendingConflicts, findings, liveSchemas, hostBridge.isHosted, hasSourceById]);
+
+	const variableProvenance = useMemo(() => {
+		if (!inspectorOpen && !workspaceOpen) {
+			return undefined;
+		}
+		if (!workspaceOpen && inspectorCategory !== 'variables') {
+			return undefined;
+		}
+		return buildVariableProvenance({
+			architecture,
+			fileVariables: sourceMeta.variables,
+			variableFiles: sourceMeta.variableFiles,
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			liveProjection,
+			engine: dependencyReport?.engine ?? availableEngine,
+		});
+	}, [inspectorOpen, workspaceOpen, inspectorCategory, architecture, sourceMeta.variables, sourceMeta.variableFiles, hostSnapshot?.sourceRevision, liveProjection, dependencyReport?.engine, availableEngine]);
+
+	const outputsProvenance = useMemo(() => {
+		if (!inspectorOpen || inspectorCategory !== 'outputs') {
+			return undefined;
+		}
+		return buildOutputsProvenance({
+			architecture,
+			fileOutputs: sourceMeta.outputs,
+			diskSourceRevision: hostSnapshot?.sourceRevision,
+			liveProjection,
+			enginePlanReport,
+		});
+	}, [inspectorOpen, inspectorCategory, architecture, sourceMeta.outputs, hostSnapshot?.sourceRevision, liveProjection, enginePlanReport]);
+
+	const handleGuidanceAction = useCallback((action: GuidanceAction) => {
+		switch (action.kind) {
+			case 'review-conflicts':
+				setWorkspaceOpen(false);
+				setConflictDialogOpen(true);
+				return;
+			case 'refresh-source':
+				if (hostBridge.isHosted) {
+					hostBridge.post({ type: 'refresh' });
+				}
+				return;
+			case 'reveal-issue':
+				if (action.diagnostic) {
+					revealIssue(action.diagnostic);
+				}
+				return;
+			case 'open-save-review':
+				openSave();
+				return;
+		}
+	}, [hostBridge, openSave]);
 
 	const exportHostArtifact = useCallback((format: 'svg' | 'png', prepared?: string, suffix = '') => {
 		if (!hostBridge.isHosted) {
@@ -1144,15 +1581,19 @@ export function Studio() {
 		setMessage('Added ' + definition.label + ' to the shared draft');
 	}, [resourceCount,architecture]);
 
- const addCatalogueResource = useCallback((entry: CatalogueEntry, provider: Provider, position?: Position, parentId?:string) => {
+ const addCatalogueResource = useCallback((entry: CatalogueEntry, provider: Provider, position?: Position, parentId?:string, initialSettings?: Record<string,string>, initialName?: string, initialResourceRefs?: Resource['resourceRefs'], initialFieldBindings?: Resource['fieldBindings']) => {
   if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add resources.'); return; }
+  // Load the provider-schema form first so the resource starts with its required blocks.
+  void ensureTypes([entry.type]).catch(() => undefined).then(() => {
   const id = crypto.randomUUID();
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
-  const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]));
-  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:providerRegions[provider][0], settings, blocks:[], positions:{visual:placed,technical:placed} };
+  const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]).concat(Object.entries(initialSettings ?? {})));
+  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:initialName?.trim() || (entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4)), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:providerRegions[provider][0], settings, blocks:[], ...(initialResourceRefs ? { resourceRefs: initialResourceRefs } : {}), ...(initialFieldBindings ? { fieldBindings: initialFieldBindings } : {}), positions:{visual:placed,technical:placed} };
+  resource.blocks=requiredBlockInstances(additionalBlocks(resource));
   const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
+  });
  },[flow,architecture]);
 
  /** A library policy becomes its resource (a definition, IAM policy, role or resource policy) with the policy filled in. */
@@ -1257,7 +1698,7 @@ export function Studio() {
 		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen ? ' library-closed' : '') + (!inspectorOpen ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			<VisualTopbar architecture={architecture} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
-     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={findings.filter(item=>item.severity==='error').length} warnings={findings.filter(item=>item.severity==='warning').length} onIssues={showIssues}
+     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount} onIssues={showIssues} onDeployPanel={showDeploy}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
 				onRename={renameArchitecture}
@@ -1268,6 +1709,7 @@ export function Studio() {
 					sourceRevision: hostSnapshot?.sourceRevision,
 					status: hostSnapshot?.status,
 					notice: hostNotice,
+					liveProjection,
 					isDirty: hostBaseline ? history.present !== hostBaseline : history.past.length > 0,
 					missingProjectFiles: projectFileAdditions.length,
 					onOrganiseFiles: organiseFileBlocks.length > 1 ? openOrganise : undefined,
@@ -1302,6 +1744,7 @@ export function Studio() {
 						)}
 						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
 							selectedId={selectedId} onSelect={setSelectedId} onOpenDetails={openDetails} onEdit={graphEdit}
+							sourceRevision={hostSnapshot?.sourceRevision} draftModified={canvasDirty} ephemeralSnapshotKey={liveProjection.ephemeralSnapshotKey} liveBufferState={liveBufferState}
 							onInit={instance => setFlow(instance as never)} viewports={viewport}
 							onExportImage={(svg, format) => { if (hostBridge.isHosted) { exportHostArtifact(format, svg, '-graph'); } else { void downloadSvg(svg, format, sanitizeDraftTfFileName(architecture.name).replace(/\.tf$/, '') + '-graph').catch(() => setMessage('Graph export failed')); } }}
 							diagnostics={findings} hasSource={hasSourceById} onOpenSource={hostBridge.isHosted ? id => hostBridge.post({ type: 'openSource', nodeId: id }) : undefined}
@@ -1323,14 +1766,20 @@ export function Studio() {
      <div className="inspector-switchbar" role="group" aria-label="Resource view">
       <button aria-label="Block view" title="Block view" aria-pressed={detailTab === 'form'} onClick={() => { setDetailTab('form'); if (!selected && inspectorCategory === 'resources') { setOverview(true); } }}><ListTree size={16}/></button>
       <button aria-label="Code view" title="Code view" aria-pressed={detailTab === 'code'} onClick={() => { setDetailTab('code'); if (inspectorCategory === 'resources') { setOverview(false); } }}><Code2 size={16}/></button>
-      <button aria-label="Local configuration issues" title="Local catalogue checks" aria-pressed={detailTab === 'issues'} onClick={showIssues}><AlertCircle size={14}/>Issues{findings.length?' ('+findings.length+')':''}</button>
+      <button className="inspector-issues-tab" aria-label={`Checks and issues: ${errorCount} ${errorCount === 1 ? 'error' : 'errors'}, ${warningCount} ${warningCount === 1 ? 'warning' : 'warnings'}`} title={`${errorCount} errors · ${warningCount} warnings`} aria-pressed={detailTab === 'issues'} onClick={() => showIssues('all')}>
+       <AlertCircle size={14}/><span>Issues</span>
+       {errorCount > 0 && <span className="tab-count-badge is-error" aria-hidden="true">{errorCount}</span>}
+       {warningCount > 0 && <span className="tab-count-badge is-warning" aria-hidden="true">{warningCount}</span>}
+      </button>
+      <button className="inspector-issues-tab inspector-deploy-tab" aria-label="Deploy" title="Deploy: preview plan, deploy or destroy" aria-pressed={detailTab === 'deploy'} onClick={showDeploy}><Rocket size={14}/><span>Deploy</span></button>
       <span className="spacer"/><button aria-label="Close resource inspector" onClick={() => setInspectorOpen(false)}><PanelRightClose size={15}/></button>
      </div>
      <div className="inspector-categories" role="group" aria-label="Architecture elements">
       <button aria-label="Resources" title="Resources" aria-pressed={inspectorCategory === 'resources'} onClick={() => { setInspectorCategory('resources'); setDetailTab('form'); setOverview(true); }}><Boxes size={16}/></button>
       <button ref={variablesButton} aria-label="Variables" title="Variables" aria-pressed={inspectorCategory === 'variables'} onClick={() => { setInspectorCategory('variables'); setDetailTab('form'); }}><Variable size={16}/></button>
+      <button aria-label="Outputs" title="Outputs (metadata only)" aria-pressed={inspectorCategory === 'outputs'} onClick={() => { setInspectorCategory('outputs'); setDetailTab('form'); }}><LogOut size={16}/></button>
      </div>
-     {inspectorCategory === 'resources' && detailTab !== 'issues' && !overview && selected && <>
+     {inspectorCategory === 'resources' && detailTab !== 'issues' && detailTab !== 'deploy' && !overview && selected && <>
 						<div className="inspector-title">
 							<button className="inspector-back" aria-label="Back to architecture overview" onClick={() => { setOverview(true); setDetailTab('form'); }}><ArrowLeft /></button>
 							<img src={'./assets/' + resourceDefinition(selected).icon} alt="" /><div><h2>{selected.label || selected.name}</h2><span>{resourceDefinition(selected).label}</span></div>
@@ -1338,14 +1787,14 @@ export function Studio() {
 						<div className="form-action-row"><span className="form-action-spacer" />{hostBridge.isHosted && hasSourceById[selected.id] && <button aria-label="Open Terraform source" title="Open Terraform source in editor" onClick={() => hostBridge.post({ type: 'openSource', nodeId: selected.id })}><FileCode2 /></button>}<button aria-label="Open focused resource workspace" title="Open focused resource workspace" onClick={() => openDetails(selected.id)}><PanelsTopLeft /></button><button aria-label="Focus selected resource" title="Focus selected resource" onClick={() => { void flow?.fitView({ nodes: [{ id: selected.id }], padding: 0.5, maxZoom: 1.5 }); }}><Scan /></button></div>
      </>}
      <div className={'inspector-content'+(detailTab==='code'&&inspectorCategory==='resources'?' inspector-content-code':'')}>
-     {detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider } : undefined}/> : inspectorCategory === 'variables' ? null : <>
+     {detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy } : undefined}/> : detailTab === 'deploy' ? <DeployPanel host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
 
 					{detailTab === 'code' && !selected ? null : overview ? (
 						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} />
       ) : selected ? (
 						<>
        {detailTab === 'form' && <div>
-							<ResourceFields resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={query=>{setDetailTab('code');setInspectorOpen(true);if(query){setCodeReveal({id:Date.now(),query});}}} onCreateAssociation={createAssociation} onVisualizePolicy={visualizePolicy} providerConfigs={scaffoldInventory?.providerConfigs} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
+							<ResourceFields onAddChildResource={(type, parentId, options) => { const parent = architecture.resources.find(item => item.id === parentId); if (!parent) { return; } void loadCatalogue(parent.provider).then(snapshot => { const entry = snapshot.entries.find(item => item.type === type); if (entry) { const binding = subnetRangeFieldBinding(type, options?.variableId); const chosen = binding ? undefined : (options?.cidr ?? nextFreeRange(architecture, parent)); const seed = { ...(subnetSeedSettings(type, chosen) ?? {}), ...(options?.availabilityZone && type === 'aws_subnet' ? { availability_zone: options.availabilityZone } : {}) }; addCatalogueResource(entry, parent.provider, undefined, parentId, Object.keys(seed).length ? seed : undefined, options?.name, undefined, binding); } else { setMessage('No ' + type + ' in the provider catalogue.'); } }).catch(() => setMessage('Unable to load the provider catalogue.')); }} onConvertInlineSubnets={(parentId, conversions) => { const parent = architecture.resources.find(item => item.id === parentId); if (!parent || !conversions.length) { return; } void loadCatalogue(parent.provider).then(snapshot => { const entry = snapshot.entries.find(item => item.type === 'azurerm_subnet'); if (!entry) { setMessage('No azurerm_subnet in the provider catalogue.'); return; } const convertedIds = new Set(conversions.map(item => item.blockId)); dispatch({ type: 'update', id: parentId, patch: { blocks: parent.blocks.filter(block => !convertedIds.has(block.id)) } }); for (const item of conversions) { const seed = item.addressPrefixes.length ? { address_prefixes: JSON.stringify(item.addressPrefixes) } : undefined; addCatalogueResource(entry, parent.provider, undefined, parentId, seed, item.name); } setMessage('Converted ' + conversions.length + ' inline subnet' + (conversions.length === 1 ? '' : 's') + ' to separate azurerm_subnet resources.'); }).catch(() => setMessage('Unable to load the provider catalogue.')); }} onConvertInlineNsgRules={(nsgId, conversions) => { const nsg = architecture.resources.find(item => item.id === nsgId); if (!nsg || !conversions.length) { return; } void loadCatalogue(nsg.provider).then(snapshot => { const entry = snapshot.entries.find(item => item.type === 'azurerm_network_security_rule'); if (!entry) { setMessage('No azurerm_network_security_rule in the provider catalogue.'); return; } const convertedIds = new Set(conversions.map(item => item.blockId)); dispatch({ type: 'update', id: nsgId, patch: { blocks: nsg.blocks.filter(block => !convertedIds.has(block.id)) } }); for (const item of conversions) { addCatalogueResource(entry, nsg.provider, undefined, nsg.parentId, item.settings, item.name, { [bindingKey({ kind: 'setting', name: 'network_security_group_name' })]: { refs: [{ resourceId: nsgId, attribute: 'name' }] } }); } setMessage('Converted ' + conversions.length + ' inline security rule' + (conversions.length === 1 ? '' : 's') + ' to separate azurerm_network_security_rule resources.'); }).catch(() => setMessage('Unable to load the provider catalogue.')); }} onConvertInlineRoutes={(routeTableId, conversions) => { const rt = architecture.resources.find(item => item.id === routeTableId); if (!rt || !conversions.length) { return; } const targetType = conversions[0].targetType; void loadCatalogue(rt.provider).then(snapshot => { const entry = snapshot.entries.find(item => item.type === targetType); if (!entry) { setMessage('No ' + targetType + ' in the provider catalogue.'); return; } const convertedIds = new Set(conversions.map(item => item.blockId)); dispatch({ type: 'update', id: routeTableId, patch: { blocks: rt.blocks.filter(block => !convertedIds.has(block.id)) } }); const refField = targetType === 'azurerm_route' ? 'route_table_name' : 'route_table_id'; const refAttr = targetType === 'azurerm_route' ? 'name' : 'id'; for (const item of conversions) { addCatalogueResource(entry, rt.provider, undefined, rt.parentId, item.settings, item.name, { [bindingKey({ kind: 'setting', name: refField })]: { refs: [{ resourceId: routeTableId, attribute: refAttr }] } }); } setMessage('Converted ' + conversions.length + ' inline route' + (conversions.length === 1 ? '' : 's') + ' to separate ' + targetType + ' resources.'); }).catch(() => setMessage('Unable to load the provider catalogue.')); }} onConvertInlineAwsSgRules={(sgId, conversions) => { const sg = architecture.resources.find(item => item.id === sgId); if (!sg || !conversions.length) { return; } void loadCatalogue('aws').then(snapshot => { const convertedIds = new Set(conversions.map(item => item.blockId)); dispatch({ type: 'update', id: sgId, patch: { blocks: sg.blocks.filter(block => !convertedIds.has(block.id)) } }); for (const item of conversions) { const entry = snapshot.entries.find(e => e.type === item.targetType); if (entry) { addCatalogueResource(entry, 'aws', undefined, sg.parentId, item.settings, item.name, { [bindingKey({ kind: 'setting', name: 'security_group_id' })]: { refs: [{ resourceId: sgId, attribute: 'id' }] } }); } } setMessage('Converted ' + conversions.length + ' inline AWS security group rule' + (conversions.length === 1 ? '' : 's') + ' to separate rule resources.'); }).catch(() => setMessage('Unable to load the provider catalogue.')); }} resource={selected} dispatch={dispatch} architecture={architecture} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && selected.kind === 'module' ? { loading: !!moduleInspections[selected.name]?.loading, inspection: moduleInspections[selected.name]?.inspection ?? null, error: moduleInspections[selected.name]?.error, onInspect: () => inspectModuleResource(selected.name) } : undefined} hasSource={hostBridge.isHosted && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onRevealResource={openResource} onConfigureTerraform={query=>{setDetailTab('code');setInspectorOpen(true);if(query){setCodeReveal({id:Date.now(),query});}}} onCreateAssociation={createAssociation} onVisualizePolicy={visualizePolicy} providerConfigs={scaffoldInventory?.providerConfigs} onManageVariables={()=>{setInspectorCategory('variables');setDetailTab('form');requestAnimationFrame(()=>variablesButton.current?.focus());}} />
 							<div className="inspector-section"><h3>Connections</h3>
 								<p>{architecture.connections.filter(connection => endpointElementId(connection.target) === selected.id).length} incoming · {architecture.connections.filter(connection => endpointElementId(connection.source) === selected.id).length} outgoing</p>
 								<span className="muted">Design relationships</span>
@@ -1362,16 +1811,30 @@ export function Studio() {
 						</div>
 					) : <div className="empty-inspector"><h2>Select an element</h2><p>Choose a resource, note, text, shape or frame on the canvas.</p></div>}
      </>}
-     <div className="variable-container" hidden={inspectorCategory !== 'variables' || detailTab === 'issues'}><VariablePanel architecture={architecture} dispatch={dispatch} code={detailTab === 'code'}/></div>
-     <CodePanel reveal={codeReveal} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[resourceDefinition(selected).type] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} />
+     <div className="variable-container" hidden={inspectorCategory !== 'variables' || detailTab === 'issues' || detailTab === 'deploy'}><VariablePanel architecture={architecture} dispatch={dispatch} code={detailTab === 'code'} azureRegions={hostCloudRegions.azure} selectedIds={selectedIds} provenance={variableProvenance}/></div>
+     {inspectorCategory === 'outputs' && detailTab !== 'issues' && detailTab !== 'deploy' && outputsProvenance && <OutputsPanel provenance={outputsProvenance} />}
+     <CodePanel reveal={codeReveal} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[resourceDefinition(selected).type] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} syncMode={codeSyncMode} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onSyncModeChange={setCodeSyncMode} />
      </div>
 				</aside>
 			</div>
+			{liveBanner && (
+				<div className={'live-projection-banner' + (liveBanner.tone === 'error' ? ' is-error' : '') + (pendingConflicts.length > 0 ? ' has-conflicts' : '')} role={liveBanner.tone === 'error' ? 'alert' : 'status'}>
+					<span>{liveBanner.text}</span>
+					<button type="button" className="quiet-button" onClick={() => hostBridge.post({ type: 'refresh' })}>Refresh</button>
+				</div>
+			)}
+			{pendingConflicts.length > 0 && (
+				<div className="source-conflict-banner" role="alert">
+					<span>{pendingConflicts.length === 1 ? '1 source conflict to review' : `${pendingConflicts.length} source conflicts to review`}</span>
+					<button type="button" className="primary-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>
+				</div>
+			)}
 			{message&&<div className="studio-action-status" role="status">{message}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
-			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} hostDiagnostics={hostFindings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
+			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
+			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} syncMode={codeSyncMode} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onSyncModeChange={setCodeSyncMode} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={canvasDirty} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
-			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={() => requestSaveAll()} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
-			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
+			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
+			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}
 		</div>
 	);

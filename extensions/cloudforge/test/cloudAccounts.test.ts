@@ -172,3 +172,19 @@ test('credential findings become Problems-panel entries grouped by file, without
 	assert.equal(main[1].severity, 'information');
 	assert.equal(problems.get('terraform.tfstate')![0].line, 0);
 });
+
+test('credential problems are sorted by line within a file', async () => {
+	const { credentialProblems } = await import('../src/sidePanel/model.ts');
+	const problems = credentialProblems({
+		findings: [
+			{ code: 'VARIABLE_NOT_SENSITIVE', severity: 'notice', file: 'main.tf', line: 20, subject: 'b' },
+			{ code: 'PROVIDER_CREDENTIAL', severity: 'high', file: 'main.tf', line: 3, subject: 'a' },
+			{ code: 'SECRET_SHAPE', severity: 'high', file: 'main.tf', line: 11, subject: 'token' },
+		],
+		counts: { high: 2, warning: 0, notice: 1 },
+		checkedFiles: 1,
+		inGit: false,
+		truncated: false,
+	});
+	assert.deepEqual(problems.get('main.tf')!.map(p => p.line), [2, 10, 19]);
+});
