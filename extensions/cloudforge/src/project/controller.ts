@@ -246,6 +246,45 @@ export class ProjectController implements Disposable {
 		void window.showInformationMessage(l10n.t('CloudForge will ask again before reading this project.'));
 	}
 
+	/**
+	 * Deletes one architecture and its stored files as a unit (service `deleteArchitecture`), after a
+	 * confirmation that names exactly what is removed. On success the project reloads, an open canvas
+	 * for it is cleared, and a truthful message is shown; on failure the board is left unchanged.
+	 */
+	async deleteArchitecture(architectureId: string): Promise<void> {
+		const project = this.project;
+		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
+		if (!project || !architecture) {
+			return;
+		}
+		const name = architecture.displayName;
+		const remove = l10n.t('Delete');
+		const choice = await window.showWarningMessage(
+			l10n.t('Delete {0}?', name),
+			{ modal: true, detail: l10n.t('This permanently removes the architecture and all of its Terraform files from this PC. Other architectures are not changed. This cannot be undone.') },
+			remove,
+		);
+		if (choice !== remove) {
+			return;
+		}
+		const result = await callProjectService('deleteArchitecture', { workspaceId: project.workspaceId, architectureId });
+		if (!result.ok) {
+			if (result.code === 'STALE_SOURCE') {
+				await this.refresh();
+			}
+			showProjectError(result.code);
+			return;
+		}
+		// Clear an open canvas for the deleted architecture before the project reloads.
+		const open = this.graph.currentArchitecture?.();
+		if (open && open.workspaceId === project.workspaceId && open.architectureId === architectureId) {
+			this.activeArchitectureIdValue = undefined;
+			await this.graph.show(project.workspaceId, project.architectures.find(item => item.architectureId !== architectureId)?.architectureId ?? '', undefined, false).catch(() => false);
+		}
+		this.accept(result.value);
+		void window.showInformationMessage(l10n.t('Deleted {0}.', name));
+	}
+
 	openArchitecture(architectureId: string, openTab = true): Promise<boolean> {
 		const workspaceId = this.project?.workspaceId;
 		const show = this.architectureOpening.then(async () => {

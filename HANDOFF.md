@@ -44,6 +44,71 @@ Tests: `npx tsc --noEmit -p .` clean; `npm test` 453 pass, 0 fail (in the cloud 
 Open:
 - Windows check and a new installer build (needs Dale's go).
 - Dale's region error on his installed build should be gone with this; confirm on the new build.
+## CF-SDK-001 V1.3: Azure Live Managed Disk SKUs & Popular VM Images (`listAzureDiskSkus` & `listAzureVmImages`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-3-azure-disks-images` (based on `origin/main` `509964b2d30`), paired with `CloudForge-Backend` PR #27 merged on `origin/main` at `f98ff55117150cc9a5e5af76624b6d0ef706473f` (protocol v1 additive `listAzureDiskSkus` & `listAzureVmImages`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureDiskSkus'` and `'listAzureVmImages'` sharing the fail-closed `workspaceId` / `location` (`^[a-z0-9]{2,40}$`) / optional UUID `subscriptionId` validator.
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureDiskSkus` / `azureDiskSkus` and `requestAzureVmImages` / `azureVmImages` messages, strict parsers capped at 100 entries each, and session-only in-memory caches (`cachedAzureDiskSkus`, `cachedAzureVmImages`, never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`):**
+    - Added explicit user-initiated **Load live disk SKUs / Refresh** picker on `azurerm_managed_disk.storage_account_type` (SKU name, tier, zones, `Restricted` badge, non-blocking restriction warning, honest *"session-only · does not guarantee deployment capacity"* notice).
+    - Added collapsible **VM image presets (Optional)** picker on `azurerm_linux_virtual_machine` and `azurerm_windows_virtual_machine` (`applyVmImageToBlocks`) where clicking a live popular image (e.g. `Ubuntu2204`, `Win2022Datacenter`) populates `source_image_reference` (`publisher`, `offer`, `sku`, `version`) in one click.
+- **Checks run here (fresh across BOTH repos — 1,059 / 1,059 passed, 0 failed):**
+  - Backend (`f98ff55`): `cargo test --locked` **314/314** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **287/287** passed (including **4/4** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **458/458** passed (including **5/5** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Build & live-smoke release `cloudforge-service.exe` (`f98ff55`) over framed JSON-RPC stdio against real `az` CLI (V1.4), or begin AWS/GCP live offerings once gated.
+
+## CF-SDK-001 V1.2: Azure Live AKS Kubernetes Versions (`listAzureAksVersions`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-2-azure-aks-versions` (based on `origin/main` `38a1460c104`), paired with `CloudForge-Backend` PR #26 merged on `origin/main` at `6afa5782b1b86466455910d9b5af5c4491275fe4` (protocol v1 additive `listAzureAksVersions`, zero new Cargo dependencies).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureAksVersions'` sharing the fail-closed `workspaceId` / `location` (`^[a-z0-9]{2,40}$`) / optional UUID `subscriptionId` validator.
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureAksVersions` / `azureAksVersions` messages, strict `parseAzureAksVersionsPayload` (200-version cap), and session-only in-memory cache `cachedAzureAksVersions` keyed by `workspaceId|location` (never persisted to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`):** Added explicit user-initiated **Load live AKS versions / Refresh** picker on `azurerm_kubernetes_cluster.kubernetes_version` showing `Default` / `LTS` / `Preview` tags, non-blocking warning when a preview release is selected, honest *"session-only · regional availability may change"* notice, and full manual entry preservation.
+- **Checks run here (fresh across BOTH repos — 1,052 / 1,052 passed, 0 failed):**
+  - Backend (`6afa578`): `cargo test --locked` **310/310** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **285/285** passed (including **3/3** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **457/457** passed (including **4/4** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Rebuild/stage `cloudforge-service.exe` from `6afa578` for live smoke testing against a signed-in `az` session, or continue with the next `CF-SDK-001` V1 slice (Azure Managed Disk SKUs / VM images).
+
+## CF-SDK-001 V1: Azure Live VM Offerings (`listAzureVmSizes`) — 6 December 2026
+
+- **Workspace & paired Backend revision:** Desktop `E:\Orca\CloudForge-Code\swordtail` branch `fXrazor/cf-sdk-v1-azure-vm-offerings` (based on `origin/main` `ac9ba96a750`), paired with `CloudForge-Backend` PR #25 merged on `origin/main` at `06219f18290162b8fe2190df78cacd1a3767c1a6` (protocol v1 additive `listAzureVmSizes`, zero new Cargo dependencies). Specification in [SPEC-cf-sdk-v1-azure-vm-offerings.md](spec/SPEC-cf-sdk-v1-azure-vm-offerings.md).
+- **What changed:**
+  - **Electron-main broker (`src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts`):** Allowlisted `'listAzureVmSizes'` with strict fail-closed validation (`workspaceId` opaque ID, `location` `^[a-z0-9]{2,40}$`, optional UUID `subscriptionId`).
+  - **Extension host (`extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added on-demand `requestAzureVmSizes` / `azureVmSizes` protocol messages, strict `parseAzureVmSizesPayload` (capped at 1,000 SKUs), and a session-only in-memory cache keyed by `workspaceId|location` (never written to disk, never sent to AI).
+  - **Studio webview (`extensions/cloudforge/studio/src/azureVmOfferings.ts`, `azureVmOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceFields.tsx`, `ResourceWorkspace.tsx`, `editor-refinement.css`, `package.json`):** Added explicit user-initiated **Load live SKUs / Refresh** picker on `azurerm_linux_virtual_machine` and `azurerm_windows_virtual_machine` `size` fields (searchable SKU list with vCPUs, memory, zones, and `Restricted` badge; non-blocking restriction warnings; honest *"session-only · does not guarantee deployment capacity"* notice; automatic `zone` dropdown constraint from the selected SKU's available zones; manual free-text entry always preserved).
+- **Checks run here (fresh across BOTH repos — 1,047 / 1,047 passed, 0 failed):**
+  - Backend (`06219f1`): `cargo test --locked` **307/307** (1 ignored), Clippy `-D warnings`, `rustfmt --check`, 52 protocol fixtures clean.
+  - Desktop Electron-main root `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Desktop Extension (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): `tsc`, `esbuild.mts`, and **284/284** passed (including **2/2** in `test/azureVmOfferings.test.ts`).
+  - Desktop Studio: `check`, `build:webview`, and **456/456** passed (including **3/3** in `src/azureVmOfferings.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through against a signed-in `az` session.
+- **Next:** Rebuild/stage `cloudforge-service.exe` from `06219f1` when ready for live click-through, or proceed to the next `CF-SDK-001` V1 slice (e.g. Azure VM images / disk SKUs / AKS Kubernetes versions, or AWS/GCP live offerings once gated).
+
+## Template Wizard Input Height Fix & Unsaved-Progress Close Guard — 6 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/template-wizard-height-and-close-guard`, based on `origin/main` (`645188a7042`). Desktop Extension template library UI only; zero Rust backend or canonical protocol changes.
+- **What changed (`extensions/cloudforge/resources/templates/library.css`, `library.js`, `extensions/cloudforge/test/templateLibraryUi.test.ts`):**
+  - **Uniform 32px wizard input heights (`library.css`):** Added `.m-body > * { flex-shrink: 0; }` and `width: 100%; height: 32px; min-height: 32px; flex-shrink: 0;` on `.field .input, .field select.input` (and `width: 100%; flex-shrink: 0;` on `textarea.input`) so Chromium's vertical flex overflow inside `.m-body` can no longer crush individual parameter inputs to uneven heights.
+  - **Unsaved-progress close guard (`library.js`, `library.css`):** Added `modalHasProgress()`, `requestCloseModal()`, and an inline `.m-confirm-close` confirmation bar (`role="alert"`, **Keep editing** / **Discard & close**) whenever a user accidentally clicks the backdrop (`data-scrim`), clicks Close/Cancel (`data-close-modal`), or presses `Escape` while the Create or Add Template wizard has progress (past Step 1 or any entered value). Clean modals with no progress still close immediately.
+  - **Regression test (`test/templateLibraryUi.test.ts`):** Verifies the CSS flex-shrink/height rules and the JS close-guard wiring.
+- **Checks run here (fresh after final edits):**
+  - `node --check extensions/cloudforge/resources/templates/library.js`: clean (exit 0).
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`) and bundle (`node extensions/cloudforge/esbuild.mts`): clean (exit 0).
+  - Extension unit tests (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): all passed, 0 failed (including **2/2** in `test/templateLibraryUi.test.ts`).
+  - `git diff --check`: clean.
+- **Not run:** Live Windows Code OSS Workbench click-through.
+- **Next:** Ready for next Studio feature or `CF-SDK-001` Gates B–E specification.
+
 ## Multi-AZ Subnet Helper, Azure Delegation Presets, AWS SG Inline Conversion & SQL/RDS/EKS/Firewall Rules — 6 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/studio-multicloud-rules-and-helpers`, based on `origin/main` (`8c5db0e6439`). Desktop Studio only; zero Rust backend or canonical protocol changes.
@@ -112,6 +177,15 @@ Open:
   - `git diff --check`: clean.
 - **Not run:** Live Windows Code OSS Workbench click-through.
 - **Next:** Remaining items in `NETWORK-ADDRESSING-PLAN.md` are per-AZ subnet layout helper (Slice 5 remainder) and IPv6/dual-stack validation (Slice 8).
+
+## Project board: delete architecture (spec-driven, option A) — Claude, 6 December 2026
+
+Spec [SPEC-project-board-delete.md](spec/SPEC-project-board-delete.md) (approved, deletion authority = new Rust method). Plan [project-board-delete-plan.md](docs/cloudforge/tasks/project-board-delete-plan.md). Cross-repo: Backend `deleteArchitecture` + guarded `remove_child` (CloudForge-Backend `c16dc2e`), desktop wiring here.
+
+- **What (desktop):** added `controller.deleteArchitecture` (confirmation naming the architecture → service `deleteArchitecture` → on success reload project + clear an open canvas for it + truthful message; on failure leave board unchanged), registered `cloudforge.deleteArchitecture` command (palette + tree context menu on readable architecture rows, nls title), and added a per-card delete control to the gallery/board webview (posts a `delete` message). Strict parsing preserved; the extension reads no files — the Rust service deletes.
+- **Files:** `src/project/controller.ts`, `src/project/index.ts`, `src/project/galleryPanel.ts`, `src/project/galleryHtml.ts`, `package.json`, `package.nls.json`, `test/projectGallery.test.ts`.
+- **Checks:** extension `tsc` clean, full suite **281/281**, esbuild exit 0, manifests valid JSON. Backend `c16dc2e`: build, 244 tests, clippy, fmt clean. Not run: live Workbench delete (needs a rebuilt service with `deleteArchitecture`).
+- **Remaining (capabilities 2–3):** board-view health surfacing and layout CSS fixes still to do per the plan.
 
 ## Network Addressing Slices 1 & 6: Visual Address Planner & Inline Subnet Conversion — 6 December 2026
 

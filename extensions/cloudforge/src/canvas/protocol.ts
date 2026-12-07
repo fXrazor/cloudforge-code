@@ -195,6 +195,79 @@ export interface CanvasCloudRegionsPayload {
 	readonly regions: readonly CanvasCloudRegion[];
 }
 
+export interface CanvasAzureVmSkuInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly tier?: string;
+	readonly vCpus?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictedZones?: readonly string[];
+	readonly restrictionReason?: string;
+}
+
+export type CanvasAzureVmSizesStatus = 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+
+export interface CanvasAzureVmSizesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzureVmSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureAksVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly isPreview: boolean;
+	readonly isLts: boolean;
+}
+
+export interface CanvasAzureAksVersionsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly CanvasAzureAksVersionInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureDiskSkuInfo {
+	readonly name: string;
+	readonly tier?: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface CanvasAzureDiskSkusPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzureDiskSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureVmImageInfo {
+	readonly alias?: string;
+	readonly publisher: string;
+	readonly offer: string;
+	readonly sku: string;
+	readonly version: string;
+}
+
+export interface CanvasAzureVmImagesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly images: readonly CanvasAzureVmImageInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -757,6 +830,22 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasCloudRegionsPayload;
 	}
 	| {
+		readonly type: 'azureVmSizes';
+		readonly data: CanvasAzureVmSizesPayload;
+	}
+	| {
+		readonly type: 'azureAksVersions';
+		readonly data: CanvasAzureAksVersionsPayload;
+	}
+	| {
+		readonly type: 'azureDiskSkus';
+		readonly data: CanvasAzureDiskSkusPayload;
+	}
+	| {
+		readonly type: 'azureVmImages';
+		readonly data: CanvasAzureVmImagesPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -880,6 +969,10 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1484,6 +1577,17 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				modulePath.push(segment);
 			}
 			return { type: 'requestModule', modulePath };
+		}
+		case 'requestAzureVmSizes':
+		case 'requestAzureAksVersions':
+		case 'requestAzureDiskSkus':
+		case 'requestAzureVmImages': {
+			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
+			if (!/^[a-z0-9]{2,40}$/.test(location)) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestSchemaDiff': {
 			const parseKey = (raw: unknown) => {

@@ -30,7 +30,8 @@ export type AddChildResourceOptions = {
 };
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
-import type { HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
+import type { HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostModuleInspection } from './webviewBridge.ts';
+import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, filterAzureVmSkus, formatSkuSpecs, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
 import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
@@ -57,6 +58,26 @@ export interface ResourceModuleInspectionProps {
 	readonly inspection: HostModuleInspection | null;
 	readonly error?: string;
 	readonly onInspect: () => void;
+}
+
+export interface AzureVmOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmSizesPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
+}
+
+export interface AzureAksOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureAksVersionsPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
+}
+
+export interface AzureDiskOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureDiskSkusPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
+}
+
+export interface AzureVmImageOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmImagesPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
 }
 
 function isComputedField(schema: HostFormSchema | undefined, path: string, resource: Resource): boolean {
@@ -91,7 +112,9 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+	const [skuQuery, setSkuQuery] = useState('');
+	const [hideRestrictedSkus, setHideRestrictedSkus] = useState(false);
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
@@ -100,6 +123,16 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
+	const vmLocation = isAzureVmType(typeName) ? normalizeAzureLocation(resource.region) : '';
+	const vmOfferingState = vmLocation && azureVmOfferings ? azureVmOfferings.byLocation[vmLocation] : undefined;
+	const vmOfferingPayload = vmOfferingState?.data ?? undefined;
+	const selectedVmSize = (resource.settings.size ?? resource.settings.Size ?? '').trim();
+	const selectedVmZone = (resource.settings.zone ?? resource.settings.Zone ?? '').trim();
+	const matchedVmSku = vmOfferingPayload?.status === 'ok' && selectedVmSize
+		? vmOfferingPayload.skus.find(sku => sku.name.toLowerCase() === selectedVmSize.toLowerCase())
+		: undefined;
+	const liveVmZones = availableZonesForSku(matchedVmSku);
+	const vmRestrictionWarning = vmSkuRestrictionWarning(vmOfferingPayload, selectedVmSize, selectedVmZone);
 	function binding(target: FieldTarget) {
 		return fieldState(resource,architecture,target,dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform);
 	}
@@ -107,8 +140,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
  function field(name:string,value:string) {
   const policy=policyKind(typeName,name);
   if (policy) { return <PolicyDocumentField key={name} resource={resource} attribute={name} kind={policy} architecture={architecture} dispatch={dispatch} onConfigureTerraform={onConfigureTerraform} onVisualize={onVisualizePolicy?(title,json,attribute)=>onVisualizePolicy(resource.id,attribute,title,json):undefined}/>; }
-  const definition=fieldDefinition(resource,{kind:'setting',name},liveSchemas);
+  const baseDefinition=fieldDefinition(resource,{kind:'setting',name},liveSchemas);
   const path = fieldTargetPath(resource,{kind:'setting',name}).join('.');
+  const definition = path === 'zone' && liveVmZones.length > 0 && baseDefinition ? { ...baseDefinition, options: liveVmZones } : baseDefinition;
   if (isComputedField(liveSchema, path, resource)) { return <ProviderOutput key={name} name={name} value={value}/>; }
   const unset=()=>{const settings={...resource.settings};delete settings[name];dispatch({type:'update',id:resource.id,patch:{settings}});};
   const update=(value:string)=>{if(!value.trim()&&definition?.type!=='string'){unset();return;}dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[name]:value}}});};
@@ -117,7 +151,106 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   if (!resource.catalogue && definition?.type === 'bool' && ['Enabled','Disabled'].includes(value)) { display = value === 'Enabled' ? 'true' : 'false'; }
   const address = addressHint(architecture, resource, path);
   const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
-  return <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} {...binding({kind:'setting',name})} />;
+  const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} {...binding({kind:'setting',name})} />;
+  if (path === 'size' && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
+   const filteredSkus = vmOfferingPayload?.status === 'ok' ? filterAzureVmSkus(vmOfferingPayload.skus, skuQuery, !hideRestrictedSkus, 50) : [];
+   return <div key={name} className="vm-size-field-wrap">
+    {fieldNode}
+    <div className="live-sku-panel">
+     <div className="live-sku-bar">
+      <button type="button" className="quiet-button" disabled={!!vmOfferingState?.loading} onClick={() => azureVmOfferings.onLoad(vmLocation, !!vmOfferingPayload)}>
+       {vmOfferingState?.loading ? 'Loading live SKUs…' : vmOfferingPayload ? 'Refresh live SKUs (' + vmLocation + ')' : 'Load live SKUs (' + vmLocation + ')'}
+      </button>
+      {vmOfferingPayload?.status === 'ok' && (
+       <label className="live-sku-toggle"><input type="checkbox" checked={hideRestrictedSkus} onChange={event => setHideRestrictedSkus(event.target.checked)} /> Hide restricted</label>
+      )}
+     </div>
+     {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
+     {vmOfferingPayload && <p className="field-help">{vmSizesStatusNotice(vmOfferingPayload)}</p>}
+     {vmOfferingPayload?.status === 'ok' && (
+      <>
+       <input type="search" className="live-sku-search" aria-label="Filter Azure VM SKUs" placeholder="Filter SKUs (e.g. D2s_v5, B2s)" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} />
+       <ul className="live-sku-list" aria-label={'Azure VM SKUs in ' + vmLocation}>
+        {filteredSkus.map(sku => (
+         <li key={sku.name}>
+          <button type="button" className={'live-sku-item' + (sku.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(sku.name)}>
+           <span className="live-sku-name">{sku.name}{sku.restricted && <em className="live-sku-badge">Restricted</em>}</span>
+           <span className="live-sku-specs">{formatSkuSpecs(sku) || (sku.family ?? '')}</span>
+          </button>
+         </li>
+        ))}
+        {filteredSkus.length === 0 && <li className="field-help">No SKUs match "{skuQuery}".</li>}
+       </ul>
+      </>
+     )}
+    </div>
+   </div>;
+  }
+  if (path === 'kubernetes_version' && typeName === 'azurerm_kubernetes_cluster' && azureAksOfferings) {
+   const aksLocation = normalizeAzureLocation(resource.region);
+   const aksState = aksLocation ? azureAksOfferings.byLocation[aksLocation] : undefined;
+   const aksPayload = aksState?.data ?? undefined;
+   const previewWarning = aksVersionPreviewWarning(aksPayload, display);
+   if (aksLocation) {
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!aksState?.loading} onClick={() => azureAksOfferings.onLoad(aksLocation, !!aksPayload)}>
+        {aksState?.loading ? 'Loading AKS versions…' : aksPayload ? 'Refresh AKS versions (' + aksLocation + ')' : 'Load live AKS versions (' + aksLocation + ')'}
+       </button>
+      </div>
+      {previewWarning && <p className="live-sku-warning" role="status">{previewWarning}</p>}
+      {aksPayload && <p className="field-help">{aksVersionsStatusNotice(aksPayload)}</p>}
+      {aksPayload?.status === 'ok' && aksPayload.versions.length > 0 && (
+       <ul className="live-sku-list" aria-label={'Azure AKS versions in ' + aksLocation}>
+        {aksPayload.versions.slice(0, 30).map(item => (
+         <li key={item.version}>
+          <button type="button" className={'live-sku-item' + (item.version === display.trim() ? ' is-selected' : '')} onClick={() => update(item.version)}>
+           <span className="live-sku-name">{item.version}{item.isPreview && <em className="live-sku-badge">Preview</em>}</span>
+           <span className="live-sku-specs">{[item.isDefault ? 'Default' : '', item.isLts ? 'LTS' : ''].filter(Boolean).join(' · ')}</span>
+          </button>
+         </li>
+        ))}
+       </ul>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if (path === 'storage_account_type' && typeName === 'azurerm_managed_disk' && azureDiskOfferings) {
+   const diskLocation = normalizeAzureLocation(resource.region);
+   const diskState = diskLocation ? azureDiskOfferings.byLocation[diskLocation] : undefined;
+   const diskPayload = diskState?.data ?? undefined;
+   const diskWarning = diskSkuRestrictionWarning(diskPayload, display);
+   if (diskLocation) {
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!diskState?.loading} onClick={() => azureDiskOfferings.onLoad(diskLocation, !!diskPayload)}>
+        {diskState?.loading ? 'Loading disk SKUs…' : diskPayload ? 'Refresh disk SKUs (' + diskLocation + ')' : 'Load live disk SKUs (' + diskLocation + ')'}
+       </button>
+      </div>
+      {diskWarning && <p className="live-sku-warning" role="status">{diskWarning}</p>}
+      {diskPayload && <p className="field-help">{diskSkusStatusNotice(diskPayload)}</p>}
+      {diskPayload?.status === 'ok' && diskPayload.skus.length > 0 && (
+       <ul className="live-sku-list" aria-label={'Azure Managed Disk SKUs in ' + diskLocation}>
+        {diskPayload.skus.map(sku => (
+         <li key={sku.name}>
+          <button type="button" className={'live-sku-item' + (sku.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(sku.name)}>
+           <span className="live-sku-name">{sku.name}{sku.restricted && <em className="live-sku-badge">Restricted</em>}</span>
+           <span className="live-sku-specs">{[sku.tier ?? '', sku.zones.length ? 'Zones ' + sku.zones.join(',') : ''].filter(Boolean).join(' · ')}</span>
+          </button>
+         </li>
+        ))}
+       </ul>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  return fieldNode;
  }
 
 	const poolFields = resource.kind === 'cluster' ? ['Node count', 'VM size'] : [];
@@ -242,7 +375,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					</div>
 				</details>
 			)}
-			<NestedBlocks onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
+			<NestedBlocks onAddChildResource={onAddChildResource} onConvertInlineSubnets={onConvertInlineSubnets} onConvertInlineNsgRules={onConvertInlineNsgRules} onConvertInlineRoutes={onConvertInlineRoutes} onConvertInlineAwsSgRules={onConvertInlineAwsSgRules} azureVmImageOfferings={azureVmImageOfferings} blocks={resource.blocks} definitions={additionalBlocks(resource, liveSchemas)} scope="resource" resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform}
 				onChange={blocks => dispatch({ type: 'update', id: resource.id, patch: { blocks } })} />
 			{architecture && resource.kind !== 'module' && <ResourceLinks key={'links-' + resource.id} resource={resource} architecture={architecture} onReveal={onRevealResource} onCreateAssociation={onCreateAssociation} />}
 			{architecture && <ResourceOutputs key={'outputs-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} moduleOutputs={moduleInspection?.inspection?.outputs} />}
@@ -273,12 +406,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	);
 }
 
-function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules }: {
+function NestedBlocks({ blocks, definitions, scope, onChange, resource, architecture, dispatch, onManageVariables, onRevealResource, liveSchemas, onConfigureTerraform, parentBlockId, onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, azureVmImageOfferings }: {
 	onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void;
 	onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void;
 	onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void;
 	onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void;
 	onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void;
+	azureVmImageOfferings?: AzureVmImageOfferingsProps;
 	blocks: ResourceBlock[];
 	definitions: BlockDefinition[];
 	scope: string;
@@ -315,6 +449,10 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const inlineAwsSgRules = !parentBlockId ? inlineAwsSgRulesToConvert(resource) : [];
 	const isAzureSubnet = !parentBlockId && resourceDefinition(resource).type === 'azurerm_subnet';
 	const hasDelegation = isAzureSubnet && blocks.some(block => block.type === 'delegation');
+	const isAzureVm = !parentBlockId && isAzureVmType(resourceDefinition(resource).type);
+	const vmImageLocation = isAzureVm ? normalizeAzureLocation(resource.region) : '';
+	const vmImageState = vmImageLocation && azureVmImageOfferings ? azureVmImageOfferings.byLocation[vmImageLocation] : undefined;
+	const vmImagePayload = vmImageState?.data ?? undefined;
 	const multiAz2 = separate && architecture ? planMultiAzSubnets(architecture, resource, 2, plannerPrefix) : [];
 	const multiAz3 = separate && architecture ? planMultiAzSubnets(architecture, resource, 3, plannerPrefix) : [];
 	const variables = architecture?.variables ?? [];
@@ -326,6 +464,29 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const selectedAttachId = attachSubnetId || separate?.attachable[0]?.id || '';
 	return (
 		<div className="nested-blocks">
+			{isAzureVm && azureVmImageOfferings && vmImageLocation && <details className="form-section separate-child-section">
+				<summary>VM image presets<span className="schema-type">{vmImagePayload?.status === 'ok' ? vmImagePayload.images.length + ' live' : 'Optional'}</span></summary>
+				<div className="form-section-body">
+					<div className="live-sku-bar">
+						<button type="button" className="quiet-button" disabled={!!vmImageState?.loading} onClick={() => azureVmImageOfferings.onLoad(vmImageLocation, !!vmImagePayload)}>
+							{vmImageState?.loading ? 'Loading VM images…' : vmImagePayload ? 'Refresh VM images (' + vmImageLocation + ')' : 'Load live VM images (' + vmImageLocation + ')'}
+						</button>
+					</div>
+					{vmImagePayload && <p className="field-help">{vmImagesStatusNotice(vmImagePayload)}</p>}
+					{vmImagePayload?.status === 'ok' && vmImagePayload.images.length > 0 && (
+						<ul className="live-sku-list" aria-label={'Azure VM images in ' + vmImageLocation}>
+							{vmImagePayload.images.map(image => (
+								<li key={image.publisher + ':' + image.offer + ':' + image.sku}>
+									<button type="button" className="live-sku-item" onClick={() => onChange(applyVmImageToBlocks(blocks, image, crypto.randomUUID()))}>
+										<span className="live-sku-name">{image.alias || image.sku}</span>
+										<span className="live-sku-specs">{image.publisher} · {image.offer}</span>
+									</button>
+								</li>
+							))}
+						</ul>
+					)}
+				</div>
+			</details>}
 			{isAzureSubnet && !hasDelegation && <details className="form-section separate-child-section">
 				<summary>Service delegation<span className="schema-type">Optional</span></summary>
 				<div className="form-section-body">
