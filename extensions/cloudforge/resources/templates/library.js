@@ -584,12 +584,14 @@
 	}
 	const DTABS = [['overview', 'Overview'], ['architecture', 'Architecture'], ['resources', 'Resources'], ['parameters', 'Parameters'], ['terraform', 'Terraform'], ['compatibility', 'Compatibility'], ['security', 'Safety check'], ['docs', 'Docs'], ['source', 'Source & licence'], ['costs', 'Costs']];
 	// With an architecture open, using a template adds it there. "New architecture" on the details page still makes a new one.
+	const CREATE_TIP = 'Create a new architecture from this template';
+	const addTip = () => 'Add this template to ' + S.project.activeName + ', the architecture that is open';
 	function useButtonHtml(t) {
 		const key = keyOf(t);
 		if (S.project && S.project.activeName) {
-			return '<button type="button" class="btn primary" data-add="' + esc(key) + '"' + (addBlocker(t, S.details[key]) ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>';
+			return '<button type="button" class="btn primary" data-add="' + esc(key) + '" title="' + esc(addTip()) + '"' + (addBlocker(t, S.details[key]) ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>';
 		}
-		return '<button type="button" class="btn primary" data-wizard="' + esc(key) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button>';
+		return '<button type="button" class="btn primary" data-wizard="' + esc(key) + '" title="' + esc(CREATE_TIP) + '"' + (canCreate(t) ? '' : ' disabled') + '>Use template</button>';
 	}
 	function canCreate() { return !!S.project && !S.creatingKey; }
 	function versionKey(v) { return String(v).split(/[-+]/)[0].split('.').map(n => Number(n) || 0); }
@@ -763,13 +765,13 @@
 		const addWhy = addBlocker(t, d);
 		const c = compatSummary(t);
 		const active = !!(S.project && S.project.activeName);
-		const createButton = (kind, label) => '<button type="button" class="btn ' + kind + '" data-wizard="' + esc(S.key) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>' + label + '</button>';
+		const createButton = (kind, label) => '<button type="button" class="btn ' + kind + '" data-wizard="' + esc(S.key) + '" title="' + esc(CREATE_TIP) + '"' + (blocker ? ' disabled aria-describedby="why-create"' : S.creatingKey ? ' disabled' : '') + '>' + label + '</button>';
 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
 			'<p>' + esc(t.summary) + '</p>' +
 			'<div class="det-actions">' + (active
-				? '<button type="button" class="btn primary" data-add="' + esc(S.key) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>' + createButton('secondary', 'New architecture')
+				? '<button type="button" class="btn primary" data-add="' + esc(S.key) + '" title="' + esc(addTip()) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>' + createButton('secondary', 'New architecture')
 				: createButton('primary', 'Create architecture')) +
 			'<button type="button" class="btn ghost" data-menu aria-haspopup="menu" aria-expanded="' + S.menu + '" title="More actions" aria-label="More actions">⋯</button>' +
 			(S.menu ? '<div class="menu" role="menu"><button role="menuitem" type="button" data-copy="' + esc(t.id) + '">Copy template id</button>' + '<button role="menuitem" type="button" data-export="' + esc(S.key) + '">Export package…</button>' + '<button role="menuitem" type="button" data-download="' + esc(S.key) + '">Download…</button>' + (t.source === 'local' ? (S.project && S.project.activeName ? '<button role="menuitem" type="button" data-newversion="' + esc(S.key) + '">Save ' + esc(S.project.activeName) + ' as a new version…</button>' : '') + '<button role="menuitem" type="button" data-editdetails="' + esc(S.key) + '">Edit details…</button><button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from My Library…</button>' : t.source === 'remote' ? '<button role="menuitem" type="button" data-remove="' + esc(S.key) + '">Remove from Downloaded…</button>' : '') + '</div>' : '') +
