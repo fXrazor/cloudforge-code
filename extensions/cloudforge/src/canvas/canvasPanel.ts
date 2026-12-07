@@ -158,6 +158,8 @@ export interface CanvasPanelHost {
 	onRunHostAction?(action: CanvasHostAction): Promise<void>;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
+	/** Creates an architecture from a canvas drawn before any architecture was open. */
+	onSaveAsNewArchitecture?(files: readonly SaveAllFile[], layout: Record<string, unknown>): Promise<void>;
 	/** Renames the open architecture in its project; resolves with an error message on failure. */
 	onRenameArchitecture?(workspaceId: string, architectureId: string, name: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	onToggleFocusMode?(active?: boolean): Promise<boolean>;
@@ -1026,6 +1028,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 			case 'saveSelectionAsTemplate':
 				await this.host.onSaveSelectionAsTemplate?.(message.addresses);
+				return;
+			case 'saveAsNewArchitecture':
+				if (!this.graph) {
+					await this.host.onSaveAsNewArchitecture?.(message.files, message.layout);
+				}
 				return;
 			case 'openJsonGraph': {
 				await this.openJsonGraph(message.title, message.content, message.nodeId && message.attribute ? { nodeId: message.nodeId, attribute: message.attribute } : undefined);

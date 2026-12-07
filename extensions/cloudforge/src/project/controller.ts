@@ -852,6 +852,47 @@ export class ProjectController implements Disposable {
 			shouldAdopt = picked.adopt;
 		}
 
+		const name = await this.promptArchitectureName(project);
+		if (name === undefined) {
+			return;
+		}
+		// The Rust service owns the write: it publishes the folder, marker, and starter files
+		// atomically, and when adopting, moves the root files in and removes the originals.
+		await this.createArchitectureInService(project.workspaceId, name, undefined, shouldAdopt && rootFiles.length > 0 ? rootFiles : undefined);
+	}
+
+	/**
+	 * Save on a canvas with no architecture open: creates `architectures/<name>/` from what was drawn,
+	 * keeps its layout and opens it, instead of failing and sending the user to the Projects view.
+	 */
+	async createArchitectureFromCanvas(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed): Promise<boolean> {
+		const project = this.project;
+		if (!project || !this.projectFolder()) {
+			const create = l10n.t('New Project');
+			const open = l10n.t('Open Project');
+			const choice = await window.showInformationMessage(l10n.t('Saving writes Terraform files into a CloudForge project. Create or open one, then save again. Open it in a new window to keep this canvas.'), create, open);
+			if (choice === create) {
+				await this.createProject(true);
+			} else if (choice === open) {
+				await this.openProjectInNewWindow();
+			}
+			return false;
+		}
+		const name = await this.promptArchitectureName(project);
+		if (name === undefined) {
+			return false;
+		}
+		const created = await this.createArchitectureInService(project.workspaceId, name, files, undefined, architectureId => {
+			this.graph.seedTemplateLayout?.(architectureId, layout);
+		});
+		if (!created) {
+			return false;
+		}
+		await this.graph.openCanvas?.(false);
+		return true;
+	}
+
+	private async promptArchitectureName(project: ProjectResult): Promise<string | undefined> {
 		const existingNames = new Set(project.architectures.map(a => a.displayName.toLowerCase()));
 		const defaultName = existingNames.has(project.displayName.toLowerCase()) ? 'main' : project.displayName;
 		const rawName = await window.showInputBox({
@@ -869,13 +910,7 @@ export class ProjectController implements Disposable {
 				return undefined;
 			}
 		});
-		if (rawName === undefined) {
-			return;
-		}
-		const name = rawName.trim();
-		// The Rust service owns the write: it publishes the folder, marker, and starter files
-		// atomically, and when adopting, moves the root files in and removes the originals.
-		await this.createArchitectureInService(project.workspaceId, name, undefined, shouldAdopt && rootFiles.length > 0 ? rootFiles : undefined);
+		return rawName?.trim();
 	}
 
 	/**

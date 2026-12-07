@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Smoother project start, template redirect, one dev-update script (7 December 2026)
+
+Dale's report: in a new project, Save on a drawn canvas failed ("Guarded draft save is not available") and sent him to the Projects view; adding a template to an architecture left him on the library; updating the installed app for a test needed the installer.
+
+- Save with no architecture open now creates one from the canvas: Studio sends `saveAsNewArchitecture` (every file from `newArchitectureFiles` plus `buildTemplateLayout`), the host asks for a name (default: the project's), creates `architectures/<name>/` through the service with those files, seeds the layout as-is, opens its tab and puts the start canvas back to blank. With no project open it offers New Project / Open Project (in a new window, so the drawing stays). `controller.ts` `createArchitectureFromCanvas`, `promptArchitectureName` (shared with Create Architecture), `protocol.ts`, `canvasPanel.ts`, `extension.ts`, `App.tsx` `openSave` and Ctrl+S.
+- Adding a template to the open architecture now brings that architecture's canvas tab forward (`canvas.show` instead of `updateIfOpen` in `applyNewArchitectureFiles`).
+- `build/cloudforge/dev-update.ps1` replaces `sync-extension.ps1` and `sync-service.ps1`. It finds the install from its uninstall entry, builds the extension and Studio into a staging folder and swaps it in by renames, so a failed build or a file in use changes nothing. It keeps the installer's copy as `cloudforge.installer` (`-Restore` puts it back), stamps `dev-update.json` (`-Status`), and with `-Service` builds and stages the backend using the protocol version the installed app already has. It refuses the service update while CloudForge runs. Desktop core (`src/vs`) or protocol changes still need the installer.
+
+Tests: Studio tsc clean, `npm test` 457 pass; host extension `tsc -p extensions/cloudforge --noEmit` clean. `dev-update.ps1` parses, `-Status` works against the installed app, and the folder swap was checked in a temp folder (normal, repeated, and with a file in use). I did not run a real build-and-swap into the installed app.
+
 ## Template layout kept after save (6 December 2026, late)
 
 Dale's report: after importing the Azure zone-redundant web app template, saving moved resources out of their boxes on the canvas.

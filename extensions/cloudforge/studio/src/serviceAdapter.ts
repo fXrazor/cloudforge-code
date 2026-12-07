@@ -1095,6 +1095,14 @@ export type DraftSavePayload = ReturnType<typeof buildDraftSavePayload>;
  * blocks the canvas no longer generates. Without a baseline nothing can be compared and the
  * result is empty; the single-file save handles that case.
  */
+/** Every Terraform file of a canvas drawn before any architecture was open, to create one from it. */
+export function newArchitectureFiles(architecture: Architecture): { fileName: string; contents: string }[] {
+	return projectSourceFiles(architecture)
+		.filter(fileName => /^[A-Za-z0-9._-]+\.tf$/i.test(fileName) && !fileName.startsWith('.'))
+		.slice(0, 16)
+		.map(fileName => ({ fileName, contents: terraformCode(architecture, undefined, fileName) }));
+}
+
 export function changedFilePayloads(
 	architecture: Architecture,
 	snapshot?: HostGraphSnapshot | null,

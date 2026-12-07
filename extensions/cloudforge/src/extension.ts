@@ -1986,6 +1986,16 @@ export function activate(context: ExtensionContext): void {
 		async onSaveSelectionAsTemplate(addresses) {
 			await commands.executeCommand('cloudforge.templates.saveSelection', [...addresses]);
 		},
+		async onSaveAsNewArchitecture(files, layout) {
+			const created = await projectControllerRef.current?.createArchitectureFromCanvas(
+				files.map(file => ({ fileName: file.fileName, contents: file.contents })),
+				{ templateName: l10n.t('Canvas'), layout, remaps: {}, placement: 'asIs' },
+			);
+			if (created) {
+				// The drawing now lives in its own architecture tab; the start canvas goes back to blank.
+				canvas.refreshStartScreen();
+			}
+		},
 		onToggleFocusMode: setCanvasFocusMode,
 		isFocusModeActive: () => focusModeActive,
 		onCanvasReady(readyGraph) {
@@ -4118,7 +4128,8 @@ export function activate(context: ExtensionContext): void {
 		if (refreshed) {
 			updateStatusBar(refreshed);
 			syncProblems(refreshed);
-			canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			// Take the user to the architecture the template went into, opening its tab if needed.
+			canvas.show(toCanvasSnapshot(refreshed, currentArchitectureName), false);
 		}
 		return { ok: true as const };
 	};
