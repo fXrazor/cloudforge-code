@@ -47,6 +47,7 @@ import {
 import { SecretFindings } from './secretFindings';
 import { callProjectService, projectErrorMessage, showProjectError } from './service';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
+import { pendingDraftMatches, type PendingCanvasDraft } from './pendingCanvasDraft';
 
 const PROJECT_MARKER = 'cloudforge.project.json';
 const REPOSITORIES_FOLDER = 'repos';
@@ -58,6 +59,10 @@ const PENDING_CLONE_KEY = 'cloudforge.pendingClone';
 const PENDING_CLONE_LIFETIME_MS = 15 * 60 * 1000;
 /** A project this window just created; the reopened window gives it a first blank architecture. */
 const PENDING_NEW_PROJECT_KEY = 'cloudforge.pendingNewProject';
+/** A canvas drawn before any project existed, carried across the window reload that opens one. */
+const PENDING_CANVAS_DRAFT_KEY = 'cloudforge.pendingCanvasDraft';
+/** Drafts larger than this stay on the canvas; the user saves them into a project opened first. */
+const PENDING_CANVAS_DRAFT_MAX_CHARS = 4 * 1024 * 1024;
 const WORKSPACE_FOLDER_ADD_TIMEOUT_MS = 5000;
 
 /** Shows an architecture's graph in the Stage 1 graph view and Architecture Canvas. */
@@ -88,8 +93,6 @@ interface PendingClone {
 interface PendingNewProject {
 	readonly workspaceFile: string;
 	readonly createdAt: number;
-	/** A canvas drawn before the project existed: it becomes the project's first architecture. */
-	readonly draft?: CanvasDraft;
 }
 
 interface CanvasDraft {
@@ -209,6 +212,8 @@ export class ProjectController implements Disposable {
 			return;
 		}
 		if (await this.startNewProject(project)) {
+			project = this.project ?? project;
+		} else if (await this.savePendingCanvasDraft(project)) {
 			project = this.project ?? project;
 		}
 		if (!this.hasAutoOpenedArchitecture) {
@@ -779,9 +784,47 @@ export class ProjectController implements Disposable {
 
 	/** Opens an existing CloudForge project folder or `.code-workspace` file in a new independent window. */
 	async openProjectInNewWindow(): Promise<boolean> {
+		const target = await this.pickProjectToOpen(l10n.t('Open CloudForge Project in New Window'), l10n.t('Open in New Window'));
+		if (!target) {
+			return false;
+		}
+		await commands.executeCommand('vscode.openFolder', target, { forceNewWindow: true });
+		return true;
+	}
+
+	/**
+	 * Save on a canvas drawn with no project open: one step that creates or opens the project in
+	 * this window and saves the drawing into it as its first (or a new) architecture.
+	 */
+	private async saveCanvasIntoProject(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed): Promise<boolean> {
+		type Choice = 'create' | 'open';
+		const picked = await window.showQuickPick<QuickPickItem & { readonly choice: Choice }>([
+			{ label: `$(new-folder) ${l10n.t('Save in a new project')}`, description: l10n.t('Pick a name and folder; your drawing becomes its first architecture'), choice: 'create' },
+			{ label: `$(folder-opened) ${l10n.t('Save in an existing project')}`, description: l10n.t('Add your drawing to a project as a new architecture'), choice: 'open' },
+		], { title: l10n.t('Save your architecture'), placeHolder: l10n.t('Where should CloudForge save this drawing?') });
+		if (!picked) {
+			return false;
+		}
+		if (picked.choice === 'create') {
+			return this.createProject(false, { files, layout });
+		}
+		const target = await this.pickProjectToOpen(l10n.t('Save in an existing CloudForge project'), l10n.t('Save Here'));
+		if (!target) {
+			return false;
+		}
+		if (!await this.storePendingCanvasDraft(files, layout)) {
+			void window.showWarningMessage(l10n.t('This drawing is too large to carry into another project. Open the project first, then draw or paste it there.'));
+			return false;
+		}
+		await commands.executeCommand('vscode.openFolder', target, { forceNewWindow: false });
+		return true;
+	}
+
+	/** Asks for a project folder or `.code-workspace` file; returns the workspace file when the folder has one. */
+	private async pickProjectToOpen(title: string, openLabel: string): Promise<Uri | undefined> {
 		const picked = await window.showOpenDialog({
-			title: l10n.t('Open CloudForge Project in New Window'),
-			openLabel: l10n.t('Open in New Window'),
+			title,
+			openLabel,
 			canSelectFiles: true,
 			canSelectFolders: true,
 			canSelectMany: false,
@@ -789,23 +832,20 @@ export class ProjectController implements Disposable {
 		});
 		const target = picked?.[0];
 		if (!target || target.scheme !== 'file') {
-			return false;
+			return undefined;
 		}
-		let openTarget = target;
 		try {
 			const stat = await workspace.fs.stat(target);
 			if (stat.type === FileType.Directory) {
-				const entries = await workspace.fs.readDirectory(target);
-				const workspaceFile = pickProjectWorkspaceEntry(entries, FileType.File);
+				const workspaceFile = pickProjectWorkspaceEntry(await workspace.fs.readDirectory(target), FileType.File);
 				if (workspaceFile) {
-					openTarget = Uri.joinPath(target, workspaceFile);
+					return Uri.joinPath(target, workspaceFile);
 				}
 			}
 		} catch {
 			// Fall back to opening the picked URI directly.
 		}
-		await commands.executeCommand('vscode.openFolder', openTarget, { forceNewWindow: true });
-		return true;
+		return target;
 	}
 
 	/** Creates a project in a folder the user picks (the broker opens the picker) and opens it. */
@@ -832,7 +872,10 @@ export class ProjectController implements Disposable {
 		if (forceNewWindow === undefined) {
 			return false;
 		}
-		const pending: PendingNewProject = { workspaceFile: created.workspaceFile, createdAt: Date.now(), ...(draft ? { draft } : {}) };
+		if (draft && !await this.storePendingCanvasDraft(draft.files, draft.layout, created.workspaceFile)) {
+			void window.showWarningMessage(l10n.t('This drawing is too large to carry into the new project. The project opens empty; draw or paste it there.'));
+		}
+		const pending: PendingNewProject = { workspaceFile: created.workspaceFile, createdAt: Date.now() };
 		await this.context.globalState.update(PENDING_NEW_PROJECT_KEY, pending);
 		await commands.executeCommand('vscode.openFolder', Uri.parse(created.workspaceFile), { forceNewWindow });
 		return true;
@@ -868,10 +911,60 @@ export class ProjectController implements Disposable {
 		}
 		const name = isValidArchitectureName(project.displayName) ? project.displayName : 'main';
 		this.hasAutoOpenedArchitecture = true;
-		const draft = pending.draft;
+		const draft = await this.takePendingCanvasDraft();
 		await this.createArchitectureInService(project.workspaceId, name, draft?.files, undefined, draft ? architectureId => {
 			this.graph.seedTemplateLayout?.(architectureId, draft.layout);
 		} : undefined);
+		return true;
+	}
+
+	/** Reads and clears a canvas draft waiting for this project, if there is one. */
+	private async takePendingCanvasDraft(): Promise<PendingCanvasDraft | undefined> {
+		const stored = this.context.globalState.get<unknown>(PENDING_CANVAS_DRAFT_KEY);
+		if (stored === undefined) {
+			return undefined;
+		}
+		const now = Date.now();
+		if (!pendingDraftMatches(stored, workspace.workspaceFile?.fsPath, now, PENDING_CLONE_LIFETIME_MS, uri => Uri.parse(uri).fsPath)) {
+			const createdAt = (stored as { createdAt?: unknown } | null)?.createdAt;
+			// Leave another window's fresh draft alone; drop broken or expired ones.
+			if (typeof createdAt !== 'number' || now - createdAt >= PENDING_CLONE_LIFETIME_MS) {
+				await this.context.globalState.update(PENDING_CANVAS_DRAFT_KEY, undefined);
+			}
+			return undefined;
+		}
+		await this.context.globalState.update(PENDING_CANVAS_DRAFT_KEY, undefined);
+		return stored;
+	}
+
+	/**
+	 * An existing project opened to receive a canvas draft: asks for the architecture name and
+	 * creates it from the draft. A new project takes its draft in `startNewProject` instead.
+	 */
+	private async savePendingCanvasDraft(project: ProjectResult): Promise<boolean> {
+		const draft = await this.takePendingCanvasDraft();
+		if (!draft) {
+			return false;
+		}
+		const name = await this.promptArchitectureName(project);
+		if (name === undefined) {
+			void window.showInformationMessage(l10n.t('Your drawing was not saved into {0}. Draw it again or save it from a template.', project.displayName));
+			return false;
+		}
+		this.hasAutoOpenedArchitecture = true;
+		const created = await this.createArchitectureInService(project.workspaceId, name, draft.files, undefined, architectureId => {
+			this.graph.seedTemplateLayout?.(architectureId, draft.layout);
+		});
+		return created !== undefined;
+	}
+
+	/** Keeps the drawing across the reload that opens a project in this window. */
+	private async storePendingCanvasDraft(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed, workspaceFile?: string): Promise<boolean> {
+		const draft: PendingCanvasDraft = { files, layout, createdAt: Date.now(), ...(workspaceFile ? { workspaceFile } : {}) };
+		if (JSON.stringify(draft).length > PENDING_CANVAS_DRAFT_MAX_CHARS) {
+			return false;
+		}
+		await this.context.globalState.update(PENDING_CANVAS_DRAFT_KEY, draft);
 		return true;
 	}
 
@@ -917,8 +1010,7 @@ export class ProjectController implements Disposable {
 	async createArchitectureFromCanvas(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed): Promise<boolean> {
 		const project = this.project;
 		if (!project || !this.projectFolder()) {
-			// Draw first, save later: the save creates the project and the drawing becomes its first architecture.
-			return this.createProject(false, { files, layout });
+			return this.saveCanvasIntoProject(files, layout);
 		}
 		const name = await this.promptArchitectureName(project);
 		if (name === undefined) {

@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Draw first, save into a project in one step (7 December 2026)
+
+Dale's ask: a more streamlined way to start, so people can build an architecture freely and save it later.
+
+- Save on the start canvas with no project open now asks "Save in a new project" or "Save in an existing project" and opens that project in the same window (no second window). The drawing (files from `newArchitectureFiles` + layout seed) is kept in globalState under `cloudforge.pendingCanvasDraft` across the reload, then:
+  - new project: `startNewProject` creates the first architecture from the draft instead of the empty starter, with the layout seeded as-is;
+  - existing project: `savePendingCanvasDraft` asks for the architecture name and creates it from the draft.
+- The draft is used once, only within 15 minutes, and only by the project it was meant for (`src/project/pendingCanvasDraft.ts`, test `test/pendingCanvasDraft.test.ts`). Drafts over 4 MB are not carried (warning shown).
+- `openProjectInNewWindow` and the new flow share `pickProjectToOpen`.
+
+Tests: extension `tsc --noEmit -p extensions/cloudforge` clean; `node --experimental-strip-types --test test/pendingCanvasDraft.test.ts` 3 pass. Not clicked through in the app.
+
+Open: the start canvas itself is not yet kept across an app restart without Save (next slice).
 ## Draw first, save later (7 December 2026)
 
 Dale asked for a simpler way to start: build an architecture freely, then save it.
