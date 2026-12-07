@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Staged Windows x64 Installer in `Z:\CFStage` (`1c230e4` + `e8e4fcf`) — 7 December 2026
+
+- **Installer (overwrote latest per user confirmation):** `Z:\CFStage\CloudForgeSetup-x64.exe`
+  - **Size:** `337,850,226` bytes (~322.2 MiB)
+  - **Installer SHA-256:** `12041c69ff6308f45a6b8b0dc77a31b67bddefaddd121faec299d9eec47f2bab` (unsigned local build)
+  - **Packaging worktree & payload:** `Z:\CFStage\code-1c230e4` → `Z:\CFStage\VSCode-win32-x64` (logs: `Z:\CFStage\code-1c230e4-install.log`, `Z:\CFStage\code-1c230e4-package.log`)
+- **Paired revisions:**
+  - **Desktop (`fXrazor/cloudforge-code:main`):** `1c230e4b22d95255091e0fe68159251e2a662117` (includes CF-SDK-001 V1 Azure + V2 AWS + V3 GCP, start-canvas persistence, online templates browse/download, icon preloading, Organise/History/Project board updates)
+  - **Bundled `cloudforge-service.exe` (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):** Backend `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`
+- **Fresh verification on packaged payload (`Z:\CFStage\VSCode-win32-x64\resources\app`):**
+  - `node build/cloudforge/serviceArtifact.ts --verify` (all flags pinned): passed (exit 0).
+  - Framed JSON-RPC live smoke across all 8 `CF-SDK-001` RPCs against packaged `cloudforge-service.exe`: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing`); `stderr` 0 bytes; clean exit `0`.
+  - Post-copy SHA-256 of `Z:\CFStage\CloudForgeSetup-x64.exe` verified byte-identical.
+- **Next:** Manual installed Workbench click-through of `Z:\CFStage\CloudForgeSetup-x64.exe`, then Stage 13 app-scoped deployment coordinator if approved.
+
 ## The diagram waits only for the icons it shows (7 December 2026)
 
 The first pass held the diagram until every Azure, AWS, and Google icon file had decoded. A view with a few resources waited on the whole palette. The catalogues still load during the connecting status, and the palette keeps loading after that. The diagram is drawn once the icons on that architecture are ready. A missing file is skipped. After eight seconds the diagram is shown anyway. Not clicked through. Not in the installed app.
