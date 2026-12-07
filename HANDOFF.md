@@ -31,6 +31,17 @@ One architecture, one Timeline. Click a step to undo that step. Other steps stay
 
 Check: `node --experimental-strip-types --test extensions/cloudforge/test/forgeHistory.test.ts`.
 
+## Restore from history: what is left (7 December 2026)
+
+- **Shipped on main.** Backend: Stage 16 `listRecoverySnapshots`, `previewRestoreSnapshot`, `applyRestoreSnapshot`, and backups before every guarded save (PR #22, merge `dce4779`). Desktop: the "CloudForge: Restore File from History…" command, the unsaved-edits guard and the Studio History tab (`c926cdf`, `ffcbbd9`, `ac91c12`). Protocol: `docs/protocol/cloudforge-service-v1.md` (Stage 16); fixtures in `docs/protocol/fixtures/stage16`.
+- **Checked.** End to end on a release build of backend main, 15 of 15 (list, stale and unknown refusals, byte-exact CRLF restore, one-shot token, backup before restore, undo). Extension parser tests 5 of 5. Studio tests pass.
+- **Still to do:**
+  1. **History panel has no styling.** Classes are `history-panel`, `history-panel-*` and `inspector-history-tab` in `extensions/cloudforge/studio/src/HistoryPanel.tsx`. Match the Issues and Deploy panels.
+  2. **Not yet clicked through in the app:** the file picker, the confirm dialog, the History tab Restore button, and the refusal warning when the canvas has unsaved edits. Test on a throwaway project.
+  3. **The guard refuses for the whole canvas, not per file.** Dale chose "warn and refuse". Dropping unsaved canvas edits on restore is not built.
+  4. **Live two-way sync is not built:** canvas edits writing `.tf` directly, and editor changes showing on the canvas. Design: "CloudForge: canvas-first live Terraform sync" in Claude Docs. Restore is its safety net.
+- **Rule for agents:** fetch `main` and check the PR state before you merge, resolve conflicts or push. Other agents land work on `main` in parallel.
+
 ## The canvas draws each node's icon on the first paint (7 December 2026)
 
 The diagram no longer waits for the catalogues or for icon files to decode. A generated map (`extensions/cloudforge/studio/src/catalogueIconSeed.ts`) is registered when the catalogue module loads, so a node already has its icon path. The full Azure, AWS, and Google catalogues still load only for the palette. After those snapshots change, regenerate with `node scripts/build-catalogue-icon-seed.ts` from `extensions/cloudforge/studio`. The catalogue test fails if the map is stale. Not clicked through. Not in the installed app.
