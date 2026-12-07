@@ -8,7 +8,7 @@ import { inkDefaults } from './ink.ts';
 import { DrawingText } from './DrawingText.tsx';
 import { frameScopeIcon } from './frameScope.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
-import { memo, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
 import { LockKeyhole, TriangleAlert, Variable } from 'lucide-react';
 import { Handle, Position, NodeResizer, type Node, type NodeProps } from '@xyflow/react';
@@ -17,7 +17,7 @@ import type { Diagnostic } from './diagnostics.ts';
 import { isResourceContainer } from './resourceHierarchy.ts';
 import type { Dispatch } from 'react';
 import { resourceDefinition } from './fixture.ts';
-import { catalogueIconsVersion, loadCatalogue, subscribeCatalogueIcons } from './catalogue.ts';
+import { catalogueIconsVersion, subscribeCatalogueIcons } from './catalogue.ts';
 import { iconSizeLimits } from './resourceGeometry.ts';
 import type { VariableDefinition } from './variables.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
@@ -37,14 +37,8 @@ export type BoardNodeType = Node<{ item: BoardItem; mode: DesignMode; dispatch: 
 export type CanvasNode = ResourceNodeType | BoardNodeType;
 
 export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeProps<ResourceNodeType>) {
-	// Re-render when a provider catalogue loads, so a projected type swaps its neutral icon for the palette one.
+	// Re-render if a later palette load records an icon the bundled map did not know.
 	useSyncExternalStore(subscribeCatalogueIcons, catalogueIconsVersion);
-	const needsCatalogueIcon = data.resource.catalogue?.iconMatch === 'fallback';
-	useEffect(() => {
-		if (needsCatalogueIcon) {
-			loadCatalogue(data.resource.provider).catch(() => undefined);
-		}
-	}, [needsCatalogueIcon, data.resource.provider]);
 	const metadata = resourceDefinition(data.resource);
 	const graphic = resourceGraphic(data.resource);
 	const technical = data.mode === 'technical';

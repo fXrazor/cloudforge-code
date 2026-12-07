@@ -9,7 +9,7 @@ import { resourceDefinition } from './fixture.ts';
 import { retiredMessage } from './providerRules.ts';
 import { ProviderMark } from './ProviderMark.tsx';
 import type { LiveSchemaMap } from './liveSchema.ts';
-import { loadCatalogue, groupServices, technologySections, serviceOnlyEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
+import { catalogueReady, loadCatalogue, groupServices, technologySections, serviceOnlyEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
 import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, MapPin, Images } from 'lucide-react';
@@ -40,14 +40,22 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   setLocalTab(value);
   onTabChange?.(value);
  };
- const [snapshot,setSnapshot] = useState<CatalogueSnapshot>();
+ const [snapshot,setSnapshot] = useState<CatalogueSnapshot | undefined>(() => catalogueReady(provider));
+ const [shownProvider, setShownProvider] = useState(provider);
  const [failure,setFailure] = useState('');
+ if (provider !== shownProvider) {
+  setShownProvider(provider);
+  setSnapshot(catalogueReady(provider));
+  setFailure('');
+ }
  const [serviceKey,setServiceKey] = useState('');
  const [favourites,setFavourites] = useState<string[]>([]);
  const [recent,setRecent] = useState<string[]>([]);
  const [limit,setLimit] = useState(80);
  useEffect(() => {
-  let active = true; setFailure(''); setSnapshot(undefined); setServiceKey(''); setLimit(80);
+  let active = true; setFailure(''); setServiceKey(''); setLimit(80);
+  const ready = catalogueReady(provider);
+  if (ready) { setSnapshot(ready); return undefined; }
   loadCatalogue(provider).then(value => { if (active) { setSnapshot(value); } }, error => { if (active) { setFailure(error.message); } });
   return () => { active = false; };
  },[provider]);
