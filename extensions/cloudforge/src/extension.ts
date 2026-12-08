@@ -80,6 +80,7 @@ import { explainResource } from './canvas/advisorRecipes';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { CanvasBackupStore } from './canvas/canvasBackup';
 import { registerRevisionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
+import { isSketchId, SketchStore } from './sketches/sketchStore';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
@@ -2309,6 +2310,19 @@ export function activate(context: ExtensionContext): void {
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
 	const heldBackups = new Set<string>();
+	// Quick sketches live in global storage, one file each; the one open when the canvas closed reopens.
+	const sketchStore = new SketchStore(context.globalStorageUri.fsPath);
+	void sketchStore.purgeDeleted().catch(() => undefined);
+	const OPEN_SKETCH_KEY = 'cloudforge.openSketchId';
+	const rememberOpenSketch = (sketchId: string | undefined) => context.globalState.update(OPEN_SKETCH_KEY, sketchId);
+	const sketchFailure = (reason: string) => {
+		switch (reason) {
+			case 'tooLarge': return l10n.t('This sketch is over 8 MB and could not be kept. Export it, or make it a project.');
+			case 'full': return l10n.t('You have 200 sketches. Delete some to keep new ones.');
+			case 'missing': return l10n.t('This sketch was deleted in another window. Draw something to keep it as a new sketch.');
+			default: return l10n.t('CloudForge could not save this sketch on this computer.');
+		}
+	};
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
@@ -2347,6 +2361,74 @@ export function activate(context: ExtensionContext): void {
 			}
 			// Dismissed: the backup stays and is offered again next time the canvas opens.
 			return undefined;
+		},
+		sketches: {
+			async list() {
+				const [sketches, deleted] = await Promise.all([sketchStore.list(), sketchStore.list({ deleted: true })]);
+				return { sketches: sketches.slice(0, 50), deleted: deleted.slice(0, 50) };
+			},
+			async save(sketchId, architecture, options) {
+				let result = await sketchStore.save(sketchId, architecture, options?.name);
+				if (!result.ok && result.reason === 'missing') {
+					// Deleted elsewhere while open here: keep the drawing as a new sketch rather than lose it.
+					result = await sketchStore.save(undefined, architecture, options?.name);
+				}
+				if (!result.ok) {
+					return { ok: false, message: sketchFailure(result.reason) };
+				}
+				// Saved on the way back to the start screen: kept, but not reopened next time.
+				await rememberOpenSketch(options?.close ? undefined : result.sketch.id);
+				return { ok: true, sketch: result.sketch };
+			},
+			async open(sketchId) {
+				const record = await sketchStore.load(sketchId);
+				if (!record) {
+					return undefined;
+				}
+				if (record.deletedAt !== undefined) {
+					await sketchStore.restore(sketchId);
+				}
+				await rememberOpenSketch(sketchId);
+				const { architecture, version: _version, deletedAt: _deletedAt, ...sketch } = record;
+				return { sketch, architecture };
+			},
+			async rename(sketchId, name) {
+				const result = await sketchStore.rename(sketchId, name);
+				return result.ok ? result.sketch : undefined;
+			},
+			async delete(sketchId) {
+				await sketchStore.delete(sketchId);
+				if (context.globalState.get<string>(OPEN_SKETCH_KEY) === sketchId) {
+					await rememberOpenSketch(undefined);
+				}
+			},
+			async restore(sketchId) {
+				await sketchStore.restore(sketchId);
+			},
+			async close() {
+				await rememberOpenSketch(undefined);
+			},
+		},
+		async onCreateProjectFromSetup(setup) {
+			const controller = projectControllerRef.current;
+			if (!controller) {
+				return { ok: false, message: l10n.t('CloudForge projects are not available in this window.') };
+			}
+			const result = await controller.createProjectFromSetup({
+				name: setup.name,
+				location: setup.location,
+				startFrom: setup.startFrom,
+				...(setup.files ? { files: setup.files } : {}),
+				...(setup.startFrom === 'sketch' && setup.layout ? { layout: { templateName: l10n.t('Sketch'), layout: setup.layout, remaps: {}, placement: 'asIs' } } : {}),
+			});
+			if (!result.ok) {
+				return result;
+			}
+			if (setup.startFrom === 'sketch' && setup.sketchId) {
+				await sketchStore.markMoved(setup.sketchId, result.projectName);
+				await rememberOpenSketch(undefined);
+			}
+			return { ok: true };
 		},
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
@@ -2774,7 +2856,8 @@ export function activate(context: ExtensionContext): void {
 		},
 		startContext() {
 			const controller = projectControllerRef.current;
-			return buildStartScreenContext(controller?.current, controller?.activeArchitectureId);
+			const resumeSketchId = context.globalState.get<string>(OPEN_SKETCH_KEY);
+			return { ...buildStartScreenContext(controller?.current, controller?.activeArchitectureId), ...(isSketchId(resumeSketchId) ? { resumeSketchId } : {}) };
 		},
 		async onStartAction(action, architectureId) {
 			// Each button maps to one fixed command; the webview never names a command itself.
@@ -2833,6 +2916,11 @@ export function activate(context: ExtensionContext): void {
 			);
 			if (created) {
 				// The drawing now lives in its own architecture tab; the start canvas goes back to blank.
+				const sketchId = context.globalState.get<string>(OPEN_SKETCH_KEY);
+				if (isSketchId(sketchId)) {
+					await sketchStore.markMoved(sketchId, projectControllerRef.current?.current?.displayName ?? l10n.t('this project'));
+					await rememberOpenSketch(undefined);
+				}
 				canvas.refreshStartScreen(true);
 			}
 		},
@@ -5394,6 +5482,12 @@ export function activate(context: ExtensionContext): void {
 		openTemplates() {
 			// Add Architecture › From a template opens the Template Library (spec Phase 3, task 9).
 			void commands.executeCommand('cloudforge.openTemplateLibrary');
+		},
+		openProjectSetup() {
+			canvas.startWith('newProject');
+		},
+		openNewSketch() {
+			canvas.startWith('newSketch');
 		},
 		seedBundleLayout(architectureId, architecture) {
 			canvas.seedBundleLayout(architectureId, architecture);

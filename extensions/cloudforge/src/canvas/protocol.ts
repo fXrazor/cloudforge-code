@@ -1001,6 +1001,14 @@ export type ExtensionToWebviewMessage =
 		/** The drawing on the start canvas was saved as an architecture: start from blank again. */
 		readonly clear?: boolean;
 	}
+	/** Recent and deleted quick sketches, sent after the start screen and after every sketch change. */
+	| { readonly type: 'sketchList'; readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }
+	| { readonly type: 'sketchSaved'; readonly sketch: CanvasSketchSummary }
+	| { readonly type: 'sketchSaveFailed'; readonly message: string }
+	| { readonly type: 'sketchLoaded'; readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> }
+	/** A command asked the start canvas to open the setup page or a new sketch. */
+	| { readonly type: 'startIntent'; readonly intent: CanvasStartIntent }
+	| { readonly type: 'projectSetupResult'; readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }
 	| {
 		readonly type: 'runValidation';
 		readonly scope: 'architecture' | 'resource';
@@ -1309,6 +1317,15 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
+	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. */
+	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly close?: boolean; readonly architecture: Readonly<Record<string, unknown>> }
+	| { readonly type: 'sketchOpen'; readonly sketchId: string }
+	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
+	| { readonly type: 'sketchDelete'; readonly sketchId: string }
+	| { readonly type: 'sketchRestore'; readonly sketchId: string }
+	/** The sketch was put away (back to the start screen): do not reopen it next time. */
+	| { readonly type: 'sketchClose' }
+	| { readonly type: 'createProjectFromSetup'; readonly setup: CanvasProjectSetup }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
@@ -1325,6 +1342,86 @@ export interface CanvasStartContext {
 	readonly projectName?: string;
 	readonly architectures: readonly { readonly architectureId: string; readonly name: string }[];
 	readonly moreArchitectures: number;
+	/** The sketch that was open when the canvas last closed; the start canvas reopens it. */
+	readonly resumeSketchId?: string;
+}
+
+export type CanvasStartIntent = 'newProject' | 'newSketch';
+
+export interface CanvasSketchSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly createdAt: number;
+	readonly updatedAt: number;
+	readonly resources: number;
+	readonly drawings: number;
+	readonly movedTo?: string;
+	readonly deletedAt?: number;
+}
+
+/** The New project setup page. Files are what the canvas generated (a sketch, or cloud starter files). */
+export interface CanvasProjectSetup {
+	readonly name: string;
+	readonly location: 'documents' | 'choose';
+	readonly startFrom: 'blank' | 'template' | 'sketch' | 'existing';
+	readonly sketchId?: string;
+	readonly files?: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout?: Readonly<Record<string, unknown>>;
+}
+
+const MAX_SKETCH_MESSAGE_CHARS = 8 * 1024 * 1024;
+const SKETCH_ID = /^[a-f0-9]{16}$/;
+const PROJECT_SETUP_STARTS: ReadonlySet<string> = new Set(['blank', 'template', 'sketch', 'existing']);
+
+function parseSketchCanvas(value: unknown): Readonly<Record<string, unknown>> | undefined {
+	if (!isRecord(value) || typeof value.name !== 'string' || !Array.isArray(value.resources) || !Array.isArray(value.items) || !Array.isArray(value.connections)) {
+		return undefined;
+	}
+	return JSON.stringify(value).length <= MAX_SKETCH_MESSAGE_CHARS ? value : undefined;
+}
+
+function parseProjectSetup(value: unknown): CanvasProjectSetup | undefined {
+	if (!isRecord(value) || typeof value.name !== 'string' || !isWindowsFolderName(value.name.trim())) {
+		return undefined;
+	}
+	if ((value.location !== 'documents' && value.location !== 'choose') || typeof value.startFrom !== 'string' || !PROJECT_SETUP_STARTS.has(value.startFrom)) {
+		return undefined;
+	}
+	if (value.sketchId !== undefined && (typeof value.sketchId !== 'string' || !SKETCH_ID.test(value.sketchId))) {
+		return undefined;
+	}
+	let files: CanvasProjectSetup['files'];
+	if (value.files !== undefined) {
+		const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
+		if (parsed?.type !== 'requestSaveAllPreview') {
+			return undefined;
+		}
+		files = parsed.files.map(file => ({ fileName: file.fileName, contents: file.contents }));
+	}
+	let layout: CanvasProjectSetup['layout'];
+	if (value.layout !== undefined) {
+		if (!isRecord(value.layout) || JSON.stringify(value.layout).length > MAX_TEMPLATE_LAYOUT_BYTES) {
+			return undefined;
+		}
+		layout = value.layout;
+	}
+	return {
+		name: value.name.trim(),
+		location: value.location,
+		startFrom: value.startFrom as CanvasProjectSetup['startFrom'],
+		...(value.sketchId ? { sketchId: value.sketchId as string } : {}),
+		...(files ? { files } : {}),
+		...(layout ? { layout } : {}),
+	};
+}
+
+/** One Windows folder name: what the service accepts for a project. */
+function isWindowsFolderName(value: string): boolean {
+	return value.length > 0
+		&& value.length <= 200
+		&& !/[\u0000-\u001f<>:"/\\|?*]/.test(value)
+		&& !/[. ]$/.test(value)
+		&& !/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(value);
 }
 
 const MAX_COLLAPSED_GROUPS = 256;
@@ -2115,6 +2212,36 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return undefined;
 			}
 			return { type: 'runHostAction', action: value.action };
+		case 'sketchSave': {
+			const architecture = parseSketchCanvas(value.architecture);
+			if (!architecture || (value.sketchId !== undefined && (typeof value.sketchId !== 'string' || !SKETCH_ID.test(value.sketchId)))) {
+				return undefined;
+			}
+			if ((value.name !== undefined && (typeof value.name !== 'string' || value.name.length > 200)) || (value.close !== undefined && value.close !== true)) {
+				return undefined;
+			}
+			return {
+				type: 'sketchSave',
+				architecture,
+				...(typeof value.sketchId === 'string' ? { sketchId: value.sketchId } : {}),
+				...(typeof value.name === 'string' && value.name.trim() ? { name: value.name } : {}),
+				...(value.close === true ? { close: true } : {}),
+			};
+		}
+		case 'sketchOpen':
+		case 'sketchDelete':
+		case 'sketchRestore':
+			return typeof value.sketchId === 'string' && SKETCH_ID.test(value.sketchId) ? { type: value.type, sketchId: value.sketchId } : undefined;
+		case 'sketchRename':
+			return typeof value.sketchId === 'string' && SKETCH_ID.test(value.sketchId) && typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 200
+				? { type: 'sketchRename', sketchId: value.sketchId, name: value.name }
+				: undefined;
+		case 'sketchClose':
+			return { type: 'sketchClose' };
+		case 'createProjectFromSetup': {
+			const setup = parseProjectSetup(value.setup);
+			return setup ? { type: 'createProjectFromSetup', setup } : undefined;
+		}
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }
