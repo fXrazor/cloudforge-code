@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -800,7 +800,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listAzureDiskSkus':
 		case 'listAzureVmImages':
 		case 'listAzurePostgresSkus':
-		case 'listAzureStorageSkus': {
+		case 'listAzureStorageSkus':
+		case 'listAzureComputeQuotas': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'location', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -819,7 +820,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		}
 		case 'listAwsInstanceTypes':
 		case 'listAwsEksVersions':
-		case 'listAwsAvailabilityZones': {
+		case 'listAwsAvailabilityZones':
+		case 'listAwsComputeQuotas': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'region', 'profile']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}

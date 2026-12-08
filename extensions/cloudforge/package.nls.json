@@ -73,6 +73,8 @@
 	"view.projects.welcome": "[New Project](command:cloudforge.createProject)\n[Open Project](command:cloudforge.openWorkspace)\nOr clone a repository into a CloudForge project:\n[GitHub](command:cloudforge.cloneRepository?%5B%22github%22%5D)\n[GitLab](command:cloudforge.cloneRepository?%5B%22gitlab%22%5D)\n[Bitbucket](command:cloudforge.cloneRepository?%5B%22bitbucket%22%5D)\n[Any Git URL](command:cloudforge.cloneRepository?%5B%22url%22%5D)",
 	"view.projects.emptyProject": "This project has no architectures yet.\n[Add Architecture](command:cloudforge.addArchitecture)\nStart blank or from a template, bring a folder or repo, clone one, or open a .cloudforge.zip bundle.",
 	"viewContainer.cloudforge": "CloudForge",
+	"viewContainer.cloudOps": "CloudForge Cloud",
+	"view.cloudOps": "Cloud Sign-In & Quotas",
 	"view.status": "Project Status",
 	"view.state": "Terraform State",
 	"view.connections": "Cloud Connections",

@@ -1,5 +1,22 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V6: VS Code Bottom Panel ("CloudForge Cloud" Sign-In Tracker + Live Regional Quotas), Status Bar & Workspace Cache Isolation — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v6-cloud-ops-panel` (based on `origin/main` `48b465035b79`). Paired with Backend `7b00575` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listAzureComputeQuotas'` and `'listAwsComputeQuotas'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **VS Code Bottom Panel (`CloudForge Cloud`) & Status Bar:** Added `viewsContainers.panel` (`cloudforge-cloud-ops`) + `cloudforge.cloudOps` webview view in `extensions/cloudforge/package.json` and `package.nls.json`. Implemented pure CSP-strict panel renderer, quota parsers, message validator, and status bar formatter in `extensions/cloudforge/src/cloudOpsPanel.ts` + `test/cloudOpsPanel.test.ts`.
+  - **Wired in `extensions/cloudforge/src/extension.ts`:**
+    - Tracks live sign-in status for Azure, AWS, and Google Cloud in the bottom panel and compact Status Bar item (`$(cloud) Azure ✓ · AWS !` — clicking focuses `CloudForge Cloud`).
+    - Explicit user-initiated regional Compute quota checks for Azure (`az vm list-usage`, highlights `>= 80%` utilization) and AWS (`aws service-quotas` EC2).
+    - Inline Guarded Terminal & Sign-In buttons (respecting `cloudforge.cloudTerminal.enabled`).
+    - Workspace-switch cache isolation: `projectChanged.event` now clears all 14 session-only live offering caches and refreshes Cloud Ops state.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** Continue refining CloudForge Desktop Cloud Operations & security before cutting any installer build.
+
 ## CF-SDK-001 Security Hardening, Cache Invalidation & Guarded Cloud Terminal — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-security-hardening-and-terminal` (based on `origin/main` `d36accd3e234`). Paired with Backend `c9ef867` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).

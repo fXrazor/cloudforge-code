@@ -945,6 +945,13 @@
 					"name": "%view.resources%"
 				}
 			],
+			"cloudforge-cloud-ops": [
+				{
+					"id": "cloudforge.cloudOps",
+					"name": "%view.cloudOps%",
+					"type": "webview"
+				}
+			],
 			"cloudforge-providers": [
 				{
 					"id": "cloudforge.providers",
@@ -1717,6 +1724,13 @@
 					"id": "cloudforge-account-google",
 					"title": "%viewContainer.account.google%",
 					"icon": "resources/cloud/google.svg"
+				}
+			],
+			"panel": [
+				{
+					"id": "cloudforge-cloud-ops",
+					"title": "%viewContainer.cloudOps%",
+					"icon": "resources/cloudforge-activity.svg"
 				}
 			]
 		}

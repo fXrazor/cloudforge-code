@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { randomBytes } from 'node:crypto';
 import { selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
 import {
@@ -30,7 +31,8 @@ import {
 	type Event,
 	type ExtensionContext,
 	type TreeDataProvider,
-	type TreeView
+	type TreeView,
+	type WebviewView
 } from 'vscode';
 import { activateProjects } from './project/index';
 import { buildStartScreenContext, isPathComponent } from './project/model';
@@ -84,8 +86,9 @@ import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
+import { parseCloudConnections, parseSignInCheck, planCloudProviders, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
+import { buildCloudOpsPanelHtml, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAzureComputeQuotasPayload, parseCloudOpsMessage, type AwsComputeQuotasPayload, type AzureComputeQuotasPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
 import {
 	draftSaveErrorMessage,
@@ -4922,13 +4925,156 @@ export function activate(context: ExtensionContext): void {
 		onDidChangeProject: projectChanged.event,
 		openNodeSource: (graph, nodeId) => openNodeSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, nodeId),
 		reloadArchitecture: (workspaceId, architectureId) => reloadOpenArchitecture(workspaceId, architectureId).then(() => undefined),
-		onCloudConnectionsChanged: changed => clearLiveOfferingsCaches(changed),
+		onCloudConnectionsChanged: changed => {
+			clearLiveOfferingsCaches(changed);
+			void refreshCloudOpsConnections();
+		},
 		openCloudTerminal: (targetProvider, intent) => openGuardedCloudTerminal(targetProvider, intent),
 	});
+
+	// CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas) & Status Bar indicator
+	let cloudOpsView: WebviewView | undefined;
+	let cloudOpsConnections: CloudConnection[] | undefined;
+	const cloudOpsChecks: Partial<Record<CloudProvider, SignInCheck>> = {};
+	const cloudOpsChecking = new Set<CloudProvider>();
+	let cloudOpsAzureQuotas: { loading: boolean; data?: AzureComputeQuotasPayload } | undefined;
+	let cloudOpsAwsQuotas: { loading: boolean; data?: AwsComputeQuotasPayload } | undefined;
+	const cloudStatusBar = window.createStatusBarItem(StatusBarAlignment.Left, 90);
+	cloudStatusBar.command = 'cloudforge.cloudOps.focus';
+
+	const renderCloudOps = () => {
+		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
+		const state = {
+			projectOpen: !!workspaceId,
+			projectName: projectControllerRef.current?.current?.displayName,
+			terminalEnabled: workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true),
+			connections: cloudOpsConnections,
+			signInChecks: cloudOpsChecks,
+			checking: [...cloudOpsChecking],
+			azureQuotas: cloudOpsAzureQuotas,
+			awsQuotas: cloudOpsAwsQuotas,
+			defaultAzureLocation: 'uksouth',
+			defaultAwsRegion: 'us-east-1',
+		};
+		const sb = formatCloudStatusBar(state);
+		cloudStatusBar.text = sb.text;
+		cloudStatusBar.tooltip = sb.tooltip;
+		cloudStatusBar.show();
+		if (cloudOpsView) {
+			cloudOpsView.webview.html = buildCloudOpsPanelHtml(state, randomBytes(16).toString('hex'));
+		}
+	};
+
+	const refreshCloudOpsConnections = async () => {
+		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
+		if (!workspaceId) {
+			cloudOpsConnections = undefined;
+			delete cloudOpsChecks.azure;
+			delete cloudOpsChecks.aws;
+			delete cloudOpsChecks.google;
+			cloudOpsAzureQuotas = undefined;
+			cloudOpsAwsQuotas = undefined;
+			renderCloudOps();
+			return;
+		}
+		const res = await callService<unknown>('listCloudConnections', { workspaceId });
+		if (res.ok) {
+			cloudOpsConnections = parseCloudConnections(res.value);
+		}
+		renderCloudOps();
+	};
+
+	const checkCloudOpsSignIn = async (targetProvider: CloudProvider) => {
+		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
+		if (!workspaceId) { return; }
+		cloudOpsChecking.add(targetProvider);
+		renderCloudOps();
+		try {
+			const res = await callService<unknown>('checkCloudSignIn', { workspaceId, provider: targetProvider });
+			const parsed = res.ok ? parseSignInCheck(res.value) : undefined;
+			if (parsed) {
+				cloudOpsChecks[targetProvider] = parsed;
+				clearLiveOfferingsCaches(targetProvider);
+			}
+		} finally {
+			cloudOpsChecking.delete(targetProvider);
+			renderCloudOps();
+		}
+	};
+
 	context.subscriptions.push(
+		cloudStatusBar,
+		projectChanged.event(() => {
+			clearLiveOfferingsCaches();
+			void refreshCloudOpsConnections();
+		}),
+		workspace.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('cloudforge.cloudTerminal.enabled')) {
+				renderCloudOps();
+			}
+		}),
+		window.registerWebviewViewProvider('cloudforge.cloudOps', {
+			resolveWebviewView(webviewView) {
+				cloudOpsView = webviewView;
+				webviewView.webview.options = { enableScripts: true };
+				webviewView.onDidDispose(() => { cloudOpsView = undefined; });
+				webviewView.webview.onDidReceiveMessage(async raw => {
+					const msg = parseCloudOpsMessage(raw);
+					if (!msg) { return; }
+					const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
+					switch (msg.type) {
+						case 'refreshAll':
+							await refreshCloudOpsConnections();
+							await Promise.all((['azure', 'aws', 'google'] as const).map(p => checkCloudOpsSignIn(p)));
+							return;
+						case 'checkSignIn':
+							await checkCloudOpsSignIn(msg.provider);
+							return;
+						case 'openTerminal':
+							await openGuardedCloudTerminal(msg.provider, 'shell');
+							return;
+						case 'signInTerminal':
+							await openGuardedCloudTerminal(msg.provider, 'signIn');
+							return;
+						case 'openAccounts':
+							await commands.executeCommand('cloudforge.openCloudAccounts', msg.provider);
+							return;
+						case 'checkAzureQuotas': {
+							if (!workspaceId) { return; }
+							cloudOpsAzureQuotas = { loading: true, data: cloudOpsAzureQuotas?.data };
+							renderCloudOps();
+							const res = await callService<unknown>('listAzureComputeQuotas', { workspaceId, location: msg.location });
+							const parsed = res.ok ? parseAzureComputeQuotasPayload(res.value, msg.location) : undefined;
+							cloudOpsAzureQuotas = {
+								loading: false,
+								data: parsed ?? { status: 'failed', detail: l10n.t('Could not query Azure Compute quotas.'), location: msg.location, refreshedAt: new Date().toISOString(), quotas: [], truncated: false },
+							};
+							renderCloudOps();
+							return;
+						}
+						case 'checkAwsQuotas': {
+							if (!workspaceId) { return; }
+							cloudOpsAwsQuotas = { loading: true, data: cloudOpsAwsQuotas?.data };
+							renderCloudOps();
+							const res = await callService<unknown>('listAwsComputeQuotas', { workspaceId, region: msg.region });
+							const parsed = res.ok ? parseAwsComputeQuotasPayload(res.value, msg.region) : undefined;
+							cloudOpsAwsQuotas = {
+								loading: false,
+								data: parsed ?? { status: 'failed', detail: l10n.t('Could not query AWS EC2 service quotas.'), region: msg.region, refreshedAt: new Date().toISOString(), quotas: [], truncated: false },
+							};
+							renderCloudOps();
+							return;
+						}
+					}
+				});
+				void refreshCloudOpsConnections();
+				renderCloudOps();
+			},
+		}),
 		commands.registerCommand('cloudforge.openCloudTerminal', (arg?: CloudProvider) => openGuardedCloudTerminal(arg, 'shell')),
 		commands.registerCommand('cloudforge.signInCloudTerminal', (arg?: CloudProvider) => openGuardedCloudTerminal(arg, 'signIn')),
 	);
+	renderCloudOps();
 
 	// Stage 12B: Learning Studio, 12 baked-in skills, 6 multi-cloud starter blueprints,
 	// guarded proposal review, seamless AI Models & Simple Auth, and VS Code Agent View MCP auto-discovery.
