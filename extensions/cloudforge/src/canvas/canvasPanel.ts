@@ -13,6 +13,7 @@ import {
 	sanitizeViewState,
 	type CanvasCatalogueSnapshot,
 	type CanvasCatalogueTypes,
+	type CanvasHistoryScope,
 	type CanvasHistoryStep,
 	type CanvasRecoverySnapshot,
 	type CanvasSchemaPreview,
@@ -62,6 +63,8 @@ export interface CanvasPanelHost {
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
+	/** Opens a diff of one saved step, or the current file when the row is not a saved step. Writes nothing. */
+	onCompareHistoryFile?(workspaceId: string, architectureId: string, fileName: string, stepId?: string): Promise<void>;
 	onRefresh(workspaceId: string, architectureId: string): Promise<void>;
 	onRequestValidation?(
 		graph: CanvasGraphSnapshot,
@@ -117,7 +120,7 @@ export interface CanvasPanelHost {
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
 	/** Lists saved copies of the architecture's .tf files, newest first. */
-	onListRecoveryHistory?(workspaceId: string, architectureId: string): Promise<{ readonly ok: true; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps: readonly CanvasHistoryStep[] } | { readonly ok: false; readonly message: string }>;
+	onListRecoveryHistory?(workspaceId: string, architectureId: string): Promise<{ readonly ok: true; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope } | { readonly ok: false; readonly message: string }>;
 	/** Runs the same guarded restore as the command palette for one saved copy. */
 	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
@@ -216,6 +219,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
 	private showSequence = 0;
 	private graph: CanvasGraphSnapshot | undefined;
+	private historyRequest = 0;
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
 	private notice: CanvasNotice | null = null;
@@ -377,6 +381,26 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (this.panel && this.ready && !this.graph) {
 			this.postCurrentState(clear);
 		}
+	}
+
+	/** The active editor tab changed. This architecture's graph follows that file when the file is inside it. */
+	reloadHistory(): void {
+		void this.postRecoveryHistory();
+	}
+
+	private async postRecoveryHistory(): Promise<void> {
+		const graph = this.graph;
+		const token = ++this.historyRequest;
+		if (!graph || !this.panel || !this.ready || !this.host.onListRecoveryHistory) {
+			return;
+		}
+		const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
+		if (!this.panel || !this.ready || this.graph !== graph || token !== this.historyRequest) {
+			return;
+		}
+		this.post(result.ok
+			? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots, steps: result.steps, scope: result.scope }
+			: { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: result.message });
 	}
 
 	/** Mirrors a selection from the native `CloudForge Graph` tree into the canvas. */
@@ -1341,14 +1365,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 			case 'requestRecoveryHistory': {
-				const graph = this.graph;
-				if (!graph || !this.host.onListRecoveryHistory) {
-					return;
-				}
-				const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
-				if (this.panel && this.ready && this.graph === graph) {
-					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots, steps: result.steps } : { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: result.message });
-				}
+				await this.postRecoveryHistory();
 				return;
 			}
 			case 'revertHistoryStep': {
@@ -1356,14 +1373,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (!graph) {
 					return;
 				}
-				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId);
-				if (!this.panel || !this.ready || !this.graph || !this.host.onListRecoveryHistory) {
+				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId, graph.architectureId, graph.architectureName);
+				await this.postRecoveryHistory();
+				return;
+			}
+			case 'compareHistoryFile': {
+				const graph = this.graph;
+				if (!graph || !this.host.onCompareHistoryFile) {
 					return;
 				}
-				const listed = await this.host.onListRecoveryHistory(this.graph.workspaceId, this.graph.architectureId);
-				if (this.panel && this.ready && this.graph) {
-					this.post(listed.ok ? { type: 'recoveryHistory', ok: true, snapshots: listed.snapshots, steps: listed.steps } : { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: listed.message });
-				}
+				await this.host.onCompareHistoryFile(graph.workspaceId, graph.architectureId, message.fileName, message.stepId);
 				return;
 			}
 			case 'restoreRecoverySnapshot': {
@@ -1372,11 +1391,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					return;
 				}
 				await this.host.onRestoreRecoverySnapshot(message.snapshotId);
-				// Re-list after the restore so the History tab shows the new undo copy.
-				const result = await this.host.onListRecoveryHistory(graph.workspaceId, graph.architectureId);
-				if (this.panel && this.ready && this.graph === graph) {
-					this.post(result.ok ? { type: 'recoveryHistory', ok: true, snapshots: result.snapshots, steps: result.steps } : { type: 'recoveryHistory', ok: false, snapshots: [], steps: [], message: result.message });
-				}
+				await this.postRecoveryHistory();
 				return;
 			}
 			case 'openSourceLocation': {
@@ -1678,6 +1693,13 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	updateIfOpen(graph: CanvasGraphSnapshot, options?: { readonly historyCheckpoint?: boolean }): void {
 		this.entryFor(graph)?.panel.updateIfOpen(graph, options);
+	}
+
+	/** Each open architecture reloads its own graph. A file tab narrows only the architecture that owns the file. */
+	reloadHistory(): void {
+		for (const { panel } of this.tabs.values()) {
+			panel.reloadHistory();
+		}
 	}
 
 	get isOpen(): boolean {

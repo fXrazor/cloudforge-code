@@ -112,7 +112,7 @@ export interface UpgradeJournalRecoveryResult {
 	readonly sourceRevision: string;
 }
 
-/** One recovery snapshot from `listRecoverySnapshots` (Stage 16). Contents never cross the wire. */
+/** One recovery snapshot from `listRecoverySnapshots` (Stage 16). The list has no file contents. */
 export interface RecoverySnapshot {
 	readonly snapshotId: string;
 	/** Unix time in milliseconds. */
@@ -130,6 +130,8 @@ export interface RestoreSnapshotPreview {
 	readonly addedLines: number;
 	readonly removedLines: number;
 	readonly previewToken: string;
+	/** Saved text of this one file. Absent when an older service returns metadata only. */
+	readonly restoredContents?: string;
 }
 
 export interface RestoreSnapshotApplyResult {
@@ -140,6 +142,8 @@ export interface RestoreSnapshotApplyResult {
 }
 
 const REVISION_RE = /^[0-9a-f]{64}$/;
+/** Same cap as the service draft preview (`MAX_DRAFT_BYTES`). */
+const MAX_RESTORED_CONTENTS = 512 * 1024;
 const SNAPSHOT_ID_RE = /^[0-9a-f]{32}$/;
 const SEMVER_RE = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 const PROPOSAL_ID_RE = /^upgrade-[0-9a-f]{32}$/;
@@ -428,6 +432,25 @@ function isCount(value: unknown): value is number {
 	return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
+function isRecoveryFileName(value: unknown): value is string {
+	if (!isSafeString(value, 255) || value.includes('..') || value.includes('/') || value.includes('\\')) {
+		return false;
+	}
+	const lower = value.toLowerCase();
+	if (lower.includes('.tfstate') || lower.endsWith('.lock.hcl')) {
+		return false;
+	}
+	return lower.endsWith('.tf') || lower.endsWith('.tf.json') || lower.endsWith('.tofu') || lower.endsWith('.tfvars');
+}
+
+/** Live revision on `listRecoverySnapshots`, when the service sends it. */
+export function parseRecoverySourceRevision(value: unknown): string | undefined {
+	if (!isRecord(value) || typeof value.sourceRevision !== 'string' || !REVISION_RE.test(value.sourceRevision)) {
+		return undefined;
+	}
+	return value.sourceRevision;
+}
+
 /** Parses `listRecoverySnapshots`; malformed entries are dropped. Newest first, as the service sends them. */
 export function parseRecoverySnapshots(value: unknown): RecoverySnapshot[] | undefined {
 	if (!isRecord(value) || !Array.isArray(value.snapshots)) {
@@ -440,7 +463,7 @@ export function parseRecoverySnapshots(value: unknown): RecoverySnapshot[] | und
 			!isRecord(item)
 			|| typeof item.snapshotId !== 'string' || !SNAPSHOT_ID_RE.test(item.snapshotId)
 			|| !Number.isSafeInteger(createdAt)
-			|| !isSafeString(item.fileName, 255) || !item.fileName.toLowerCase().endsWith('.tf')
+			|| !isRecoveryFileName(item.fileName)
 			|| !isCount(item.bytes)
 			|| typeof item.sha256 !== 'string' || !REVISION_RE.test(item.sha256)
 		) {
@@ -463,6 +486,9 @@ export function parseRestoreSnapshotPreview(value: unknown): RestoreSnapshotPrev
 	) {
 		return undefined;
 	}
+	if (value.restoredContents !== undefined && !isSafeString(value.restoredContents, MAX_RESTORED_CONTENTS)) {
+		return undefined;
+	}
 	return {
 		sourceRevision: value.sourceRevision,
 		snapshotId: value.snapshotId,
@@ -471,6 +497,7 @@ export function parseRestoreSnapshotPreview(value: unknown): RestoreSnapshotPrev
 		addedLines: value.addedLines,
 		removedLines: value.removedLines,
 		previewToken: value.previewToken,
+		...(typeof value.restoredContents === 'string' ? { restoredContents: value.restoredContents } : {}),
 	};
 }
 

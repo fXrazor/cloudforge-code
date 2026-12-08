@@ -803,16 +803,26 @@ export interface CanvasRecoverySnapshot {
 	readonly sha256: string;
 }
 
-/** One Timeline step shown in the inspector. No file contents. */
+/** One Timeline step shown in the inspector. File names only. No file contents. */
 export interface CanvasHistoryStep {
 	readonly id: string;
 	readonly at: number;
 	readonly label: string;
 	readonly detail: string;
+	readonly added?: readonly string[];
+	readonly changed?: readonly string[];
+}
+
+/** Which graph the inspector is showing. A file graph is one file inside one architecture. */
+export interface CanvasHistoryScope {
+	readonly kind: 'architecture' | 'file';
+	readonly title: string;
+	readonly fileName?: string;
+	readonly restore: string;
 }
 
 export type ExtensionToWebviewMessage =
-	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly message?: string }
+	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope; readonly message?: string }
 	| {
 		readonly type: 'graph';
 		readonly graph: CanvasGraphSnapshot;
@@ -1056,6 +1066,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestRecoveryHistory' }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
+	/** Compare one saved step's file with the file on disk. No step id opens the current file. */
+	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	/** Save with no architecture open: create one from the drawn files and keep the canvas layout. */
@@ -1515,6 +1527,15 @@ export function isHistoryStepId(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && value.length <= 80 && /^[A-Za-z0-9_-]+$/.test(value);
 }
 
+function isHistoryCompareFile(value: unknown): value is string {
+	return typeof value === 'string'
+		&& /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(value)
+		&& !value.includes('..')
+		&& !value.toLowerCase().includes('.tfstate')
+		&& !value.toLowerCase().endsWith('.lock.hcl')
+		&& /\.(tf\.json|tf|tofu|tfvars)$/i.test(value);
+}
+
 export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') {
 		return undefined;
@@ -1528,6 +1549,19 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
 		case 'revertHistoryStep':
 			return isHistoryStepId(value.stepId) ? { type: 'revertHistoryStep', stepId: value.stepId } : undefined;
+		case 'compareHistoryFile': {
+			if (!isHistoryCompareFile(value.fileName)) {
+				return undefined;
+			}
+			if (value.stepId !== undefined && !isHistoryStepId(value.stepId)) {
+				return undefined;
+			}
+			return {
+				type: 'compareHistoryFile',
+				fileName: value.fileName,
+				...(value.stepId === undefined ? {} : { stepId: value.stepId }),
+			};
+		}
 		case 'refresh':
 			return { type: 'refresh' };
 		case 'toggleFocusMode':

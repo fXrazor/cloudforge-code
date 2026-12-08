@@ -2,12 +2,13 @@
  *  Rows for the inspector History tab.
  *--------------------------------------------------------------------------------------------*/
 
-import type { RecoveryHistoryItem, RecoveryHistoryStep } from './webviewBridge.ts';
+import type { RecoveryHistoryItem, RecoveryHistoryScope, RecoveryHistoryStep } from './webviewBridge.ts';
 
 export interface HistoryPanelState {
 	readonly ok: boolean;
 	readonly snapshots: readonly RecoveryHistoryItem[];
 	readonly steps?: readonly RecoveryHistoryStep[];
+	readonly scope?: RecoveryHistoryScope;
 	readonly message?: string;
 }
 
@@ -21,5 +22,7 @@ export function historyRows(state: HistoryPanelState): readonly RecoveryHistoryS
 		at: snapshot.createdAt,
 		label: `Saved ${snapshot.fileName}`,
 		detail: '1 file',
+		added: [],
+		changed: [snapshot.fileName],
 	}));
 }

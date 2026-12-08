@@ -67,6 +67,7 @@ import {
 	parseProviderUpgradeApply,
 	parseProviderUpgradePreview,
 	parseRecoverySnapshots,
+	parseRecoverySourceRevision,
 	parseRestoreSnapshotApply,
 	parseRestoreSnapshotPreview,
 	parseUpgradeJournalRecovery
@@ -82,6 +83,9 @@ import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas
 import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
+import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
+import { HistoryDiffProvider } from './history/historyDiff';
+import { activateRestoreCenter } from './history/restoreCenter';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
@@ -698,6 +702,7 @@ export function activate(context: ExtensionContext): void {
 	statusBar.name = l10n.t('CloudForge Architecture');
 	let currentArchitectureName = l10n.t('Architecture');
 	let forgeHistory: ForgeHistory | undefined;
+	let restoreCenter: { refresh(): void } | undefined;
 	const projectControllerRef: { current?: ReturnType<typeof activateProjects> } = {};
 	const terraformProvidersRef: { current?: ReturnType<typeof registerTerraformEditorProviders> } = {};
 	const canvasRef: { current?: CloudForgeCanvasTabs } = {};
@@ -842,6 +847,27 @@ export function activate(context: ExtensionContext): void {
 	let bufferCaptureGeneration = 0;
 	let latestBufferSnapshot: CoherentBufferSnapshot | undefined;
 	let lastLiveDirty = false;
+	let lastRestoreDirty = '';
+	let lastWorkingSync: { readonly architectureId: string; readonly detail: string; readonly tone: 'work' | 'warning' } | undefined;
+	function refreshRestoreForWorkingCopy(): void {
+		const name = currentArchitectureName || '';
+		const files = workingCopyFiles(name, workspace.textDocuments.map(document => ({
+			path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
+			dirty: document.isDirty,
+		})));
+		const sync = lastWorkingSync?.architectureId === provider.getGraph()?.architectureId ? lastWorkingSync : undefined;
+		const key = `${name}\n${sync?.detail ?? ''}\n${sync?.tone ?? ''}\n${files.join('\n')}`;
+		if (key === lastRestoreDirty) {
+			return;
+		}
+		lastRestoreDirty = key;
+		restoreCenter?.refresh();
+	}
+	function rememberWorkingSync(architectureId: string, status: CanvasLiveProjectionPayload['status'], incomplete: boolean): void {
+		const next = workingCopyStatus(status, incomplete);
+		lastWorkingSync = next ? { architectureId, detail: next.detail, tone: next.tone } : undefined;
+		refreshRestoreForWorkingCopy();
+	}
 	let lastLiveKey = '';
 	const saveAllPreviewTargets = new Map<string, readonly string[] | 'allHcl'>();
 
@@ -886,6 +912,7 @@ export function activate(context: ExtensionContext): void {
 			liveProjectionCoordinator.cancel();
 			if (allowSaveRevertRefresh && lastLiveDirty) {
 				lastLiveDirty = false;
+				rememberWorkingSync(graph.architectureId, 'saved', false);
 				panel.postLiveProjection({
 					workspaceId: graph.workspaceId,
 					architectureId: graph.architectureId,
@@ -916,10 +943,12 @@ export function activate(context: ExtensionContext): void {
 				return;
 			}
 			if (outcome.status === 'current' && outcome.value) {
+				rememberWorkingSync(snapshot.architectureId, outcome.value.status, outcome.value.incomplete);
 				canvasRef.current?.postLiveProjection(outcome.value);
 				return;
 			}
 			if (outcome.status === 'stale') {
+				rememberWorkingSync(snapshot.architectureId, 'stale', snapshot.incomplete);
 				canvasRef.current?.postLiveProjection({
 					workspaceId: snapshot.workspaceId,
 					architectureId: snapshot.architectureId,
@@ -937,6 +966,7 @@ export function activate(context: ExtensionContext): void {
 				scheduleTfRefreshRef.current?.();
 				return;
 			}
+			rememberWorkingSync(snapshot.architectureId, 'unavailable', snapshot.incomplete);
 			canvasRef.current?.postLiveProjection({
 				workspaceId: snapshot.workspaceId,
 				architectureId: snapshot.architectureId,
@@ -1057,8 +1087,10 @@ export function activate(context: ExtensionContext): void {
 			liveProjectionCoordinator.cancel();
 			lastLiveDirty = false;
 			lastLiveKey = '';
+			lastWorkingSync = undefined;
 			latestBufferSnapshot = undefined;
 			statusBar.hide();
+			refreshRestoreForWorkingCopy();
 			return;
 		}
 		updateStatusBarContent(graph);
@@ -1897,12 +1929,16 @@ export function activate(context: ExtensionContext): void {
 		void window.showWarningMessage(l10n.t(staleUserMessage(landed)));
 	}
 
+	let revealHistoryFile = async (_architectureId: string, _fileName: string, _stepId?: string): Promise<void> => undefined;
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
 		},
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
+		onCompareHistoryFile: async (_workspaceId, architectureId, fileName, stepId) => {
+			await revealHistoryFile(architectureId, fileName, stepId);
+		},
 		async onRefresh(workspaceId, architectureId) {
 			await reloadOpenArchitecture(workspaceId, architectureId);
 		},
@@ -2166,7 +2202,18 @@ export function activate(context: ExtensionContext): void {
 			if (!snapshots) {
 				return { ok: false as const, message: l10n.t('CloudForge received an unexpected recovery history.') };
 			}
-			return { ok: true as const, snapshots, steps: forgeHistory?.rowsFor(workspaceId, architectureId, snapshots) ?? [] };
+			const project = projectControllerRef.current?.current;
+			const architectureName = project?.architectures.find(item => item.architectureId === architectureId)?.displayName
+				?? (provider.getGraph()?.architectureId === architectureId ? currentArchitectureName : '');
+			const activeEditor = window.activeTextEditor;
+			const activePath = activeEditor?.document.uri.scheme === 'file' ? activeEditor.document.uri.fsPath : undefined;
+			const scope = historyViewScope(architectureName, activePath);
+			return {
+				ok: true as const,
+				snapshots,
+				steps: forgeHistory?.rowsFor(workspaceId, architectureId, snapshots, scope.fileName, architectureName) ?? [],
+				scope,
+			};
 		},
 		async onRestoreRecoverySnapshot(snapshotId) {
 			await commands.executeCommand('cloudforge.restoreFromHistory', snapshotId);
@@ -2581,6 +2628,7 @@ export function activate(context: ExtensionContext): void {
 			if (active) {
 				updateStatusBarContent(active);
 			}
+			refreshRestoreForWorkingCopy();
 		}, 150);
 	};
 	context.subscriptions.push(
@@ -2611,6 +2659,8 @@ export function activate(context: ExtensionContext): void {
 				}
 			}
 		}),
+		window.onDidChangeActiveTextEditor(() => { canvas.reloadHistory(); restoreCenter?.refresh(); }),
+		provider.onDidChangeGraph(() => { canvas.reloadHistory(); restoreCenter?.refresh(); }),
 		workspace.onDidSaveTextDocument(doc => {
 			if (doc.uri.scheme === 'file' && classifySourceBufferKind(doc.uri.path)) {
 				scheduleBufferStatusRefresh();
@@ -4146,6 +4196,18 @@ export function activate(context: ExtensionContext): void {
 			return { workspaceId: graph.workspaceId, architectureId: graph.architectureId, architectureName: currentArchitectureName };
 		},
 		onDidChangeScope: listener => provider.onDidChangeGraph(listener),
+		findArchitecture: filePath => {
+			const folder = architectureFolderName(filePath);
+			const project = projectControllerRef.current?.current;
+			if (!folder || !project) {
+				return undefined;
+			}
+			const match = project.architectures.find(item => item.displayName.toLowerCase() === folder.toLowerCase());
+			if (!match) {
+				return undefined;
+			}
+			return { workspaceId: project.workspaceId, architectureId: match.architectureId, architectureName: match.displayName };
+		},
 		listSnapshots: async (workspaceId, architectureId) => {
 			const listed = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
 			return listed.ok ? parseRecoverySnapshots(listed.value) : undefined;
@@ -4241,6 +4303,122 @@ export function activate(context: ExtensionContext): void {
 				syncProblems(refreshed);
 				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
 			}
+			restoreCenter?.refresh();
+		},
+	});
+	const historyDiff = new HistoryDiffProvider();
+	context.subscriptions.push(historyDiff);
+	revealHistoryFile = async (architectureId, fileName, stepId) => {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const folder = controller?.projectFolder();
+		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
+		if (!folder || !project || !architecture || architecture.source !== 'local' || !isPathComponent(architecture.displayName) || !isSafeHistoryFile(fileName)) {
+			return;
+		}
+		const uri = Uri.joinPath(folder, 'architectures', architecture.displayName, fileName);
+		const openCurrent = async () => {
+			try {
+				await workspace.fs.stat(uri);
+			} catch {
+				void window.showInformationMessage(l10n.t('{0} is not in {1} now.', fileName, architecture.displayName));
+				return;
+			}
+			await window.showTextDocument(uri, { preview: true });
+		};
+		if (!stepId) {
+			await openCurrent();
+			return;
+		}
+		const listed = await callService<unknown>('listRecoverySnapshots', { workspaceId: project.workspaceId, architectureId });
+		const snapshots = listed.ok ? parseRecoverySnapshots(listed.value) : undefined;
+		if (!listed.ok || !snapshots) {
+			void window.showInformationMessage(l10n.t('CloudForge could not read the saved copy of {0}. Opening the current file.', fileName));
+			await openCurrent();
+			return;
+		}
+		const target = forgeHistory?.compareTarget(architecture.displayName, snapshots, stepId, fileName);
+		if (!target || target.kind === 'missing') {
+			void window.showInformationMessage(l10n.t('That saved copy is no longer available.'));
+			await openCurrent();
+			return;
+		}
+		if (target.kind === 'added') {
+			void window.showInformationMessage(l10n.t('{0} was added in this step, so there is no older copy.', fileName));
+			await openCurrent();
+			return;
+		}
+		if (target.kind !== 'saved') {
+			await openCurrent();
+			return;
+		}
+		const openGraph = provider.getGraph();
+		const revision = (openGraph?.architectureId === architectureId ? openGraph.sourceRevision : undefined) ?? parseRecoverySourceRevision(listed.value);
+		if (!revision) {
+			void window.showInformationMessage(l10n.t('Open {0} to restore this step. This graph stays on that architecture.', architecture.displayName));
+			return;
+		}
+		const previewResult = await callService<unknown>('previewRestoreSnapshot', {
+			workspaceId: project.workspaceId,
+			architectureId,
+			expectedSourceRevision: revision,
+			snapshotId: target.snapshotId,
+		});
+		const preview = previewResult.ok ? parseRestoreSnapshotPreview(previewResult.value) : undefined;
+		if (!preview || preview.snapshotId !== target.snapshotId) {
+			void window.showInformationMessage(l10n.t('CloudForge could not read the saved copy of {0}. Opening the current file.', fileName));
+			await openCurrent();
+			return;
+		}
+		if (preview.restoredContents === undefined) {
+			void window.showInformationMessage(l10n.t('This CloudForge service does not include the saved text for {0}. Opening the current file.', fileName));
+			await openCurrent();
+			return;
+		}
+		let current: Uri | undefined;
+		if (!preview.created) {
+			try {
+				await workspace.fs.stat(uri);
+				current = uri;
+			} catch {
+				current = undefined;
+			}
+		}
+		await historyDiff.openSavedCopy(fileName, preview.restoredContents, current);
+	};
+	restoreCenter = activateRestoreCenter(context, {
+		getProject: () => {
+			const project = projectControllerRef.current?.current;
+			return project ? { workspaceId: project.workspaceId, displayName: project.displayName, architectures: project.architectures } : undefined;
+		},
+		getOpenArchitectureId: () => provider.getGraph()?.architectureId,
+		getActiveFilePath: () => {
+			const editor = window.activeTextEditor;
+			return editor?.document.uri.scheme === 'file' ? editor.document.uri.fsPath : undefined;
+		},
+		getWorkingCopy: architectureName => {
+			const files = workingCopyFiles(architectureName, workspace.textDocuments.map(document => ({
+				path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
+				dirty: document.isDirty,
+			})));
+			if (files.length === 0) {
+				return undefined;
+			}
+			const openId = provider.getGraph()?.architectureId;
+			const sync = lastWorkingSync && lastWorkingSync.architectureId === openId ? lastWorkingSync : undefined;
+			return { files, detail: sync?.detail ?? 'Live unsaved', tone: sync?.tone ?? 'work' };
+		},
+		openHistoryFile: (architectureId, fileName, stepId) => revealHistoryFile(architectureId, fileName, stepId),
+		load: async (workspaceId, architectureId, architectureName) => {
+			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
+			if (!listResult.ok) {
+				return { steps: [], error: errorMessage(listResult.error.code) };
+			}
+			const snapshots = parseRecoverySnapshots(listResult.value);
+			if (!snapshots) {
+				return { steps: [], error: l10n.t('CloudForge received an unexpected recovery history.') };
+			}
+			return { steps: forgeHistory?.rowsFor(workspaceId, architectureId, snapshots, undefined, architectureName) ?? [] };
 		},
 	});
 	context.subscriptions.push(commands.registerCommand('cloudforge.extractMirrorSchema', async (rawKey?: unknown) => {

@@ -26,9 +26,10 @@ import {
 	type WorkspaceTimelineProvider
 } from 'vscode';
 import type { RecoverySnapshot } from '../project/architectureWorkflows';
-import { fileBelongsToArchitecture, historyFileName } from './timeline';
+import { fileBelongsToArchitecture, historyFileName, revertTargetFromTimelineItem } from './timeline';
 import {
 	buildHistorySteps,
+	historyCompareTarget,
 	historyPanelRows,
 	parseHistoryOperations,
 	planJump,
@@ -36,6 +37,7 @@ import {
 	renameHistoryOperations,
 	snapshotsSince,
 	stepsForFile,
+	type HistoryCompareTarget,
 	type HistoryOperation,
 	type HistoryPanelRow,
 	type HistoryStep,
@@ -56,8 +58,10 @@ export interface ForgeHistory {
 	recordSave(input: { readonly architectureName: string; readonly startedAt: number; readonly fileNames: readonly string[] }): Promise<void>;
 	/** Keep saved steps when the architecture folder is renamed. */
 	renameArchitecture(from: string, to: string): Promise<void>;
-	/** Timeline steps for the open architecture, for the inspector History tab. */
-	rowsFor(workspaceId: string, architectureId: string, snapshots: readonly RecoverySnapshot[]): readonly HistoryPanelRow[];
+	/** Timeline steps for one architecture. A file name keeps only the steps that touch that file. */
+	rowsFor(workspaceId: string, architectureId: string, snapshots: readonly RecoverySnapshot[], fileName?: string, architectureName?: string): readonly HistoryPanelRow[];
+	/** Saved copy for one file on one step. No step means open the current file. */
+	compareTarget(architectureName: string, snapshots: readonly RecoverySnapshot[], stepId: string | undefined, fileName: string): HistoryCompareTarget;
 }
 
 export function activateForgeHistory(context: ExtensionContext, options: {
@@ -69,6 +73,8 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 	readonly writeFileBack: (fileName: string, bytes: Uint8Array) => Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
 	readonly blockReason: () => string | undefined;
 	readonly onChanged: () => Promise<void>;
+	/** Architecture that owns a Terraform file, including one that is not the open canvas. */
+	readonly findArchitecture?: (filePath: string) => ForgeHistoryScope | undefined;
 }): ForgeHistory {
 	const filesChanged = new EventEmitter<Uri | undefined>();
 	const workspaceChanged = new EventEmitter<void>();
@@ -148,24 +154,32 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 			await state.update(OPERATIONS_KEY, next);
 			publish();
 		},
-		rowsFor(workspaceId, architectureId, snapshots) {
+		rowsFor(workspaceId, architectureId, snapshots, fileName, architectureName) {
 			const scope = options.getScope();
-			const name = scope && scope.workspaceId === workspaceId && scope.architectureId === architectureId
-				? scope.architectureName
-				: '';
-			const recorded = name ? operations() : [];
-			return historyPanelRows(buildHistorySteps(snapshots, recorded, name));
+			const name = architectureName
+				?? (scope && scope.workspaceId === workspaceId && scope.architectureId === architectureId ? scope.architectureName : '');
+			const steps = buildHistorySteps(snapshots, name ? operations() : [], name);
+			const visible = fileName ? stepsForFile(steps, snapshots, fileName) : steps;
+			return historyPanelRows(visible, snapshots);
+		},
+		compareTarget(architectureName, snapshots, stepId, fileName) {
+			const steps = buildHistorySteps(snapshots, operations(), architectureName);
+			return historyCompareTarget(steps, snapshots, stepId, fileName);
 		},
 	};
 
-	function toItem(step: HistoryStep): TimelineItem {
+	function toItem(step: HistoryStep, architectureId?: string, architectureName?: string): TimelineItem {
 		const item = new TimelineItem(step.label, step.at);
 		item.id = step.id;
 		item.description = step.detail;
-		item.tooltip = l10n.t('Click to undo this change. Your other steps stay.');
+		item.tooltip = l10n.t('Undo only this step. Other steps stay. This writes the saved files back and does not run Terraform.');
 		item.iconPath = new ThemeIcon(step.kind === 'operation' ? 'layers' : 'edit');
 		item.contextValue = step.kind === 'operation' ? 'cloudforge:historyOperation' : 'cloudforge:history';
-		item.command = { command: 'cloudforge.history.jumpToStep', title: l10n.t('Go to this step'), arguments: [step.id] };
+		item.command = {
+			command: 'cloudforge.history.jumpToStep',
+			title: l10n.t('Undo this step'),
+			arguments: [step.id, architectureId, architectureName],
+		};
 		return item;
 	}
 
@@ -178,12 +192,14 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 	const fileProvider: TimelineProvider = {
 		onDidChangeTimeline: filesChanged.event,
 		async provideTimeline(uri): Promise<Timeline | undefined> {
-			const scope = options.getScope();
 			const fileName = historyFileName(uri.fsPath);
-			if (!scope || !fileName || !fileBelongsToArchitecture(uri.fsPath, scope.architectureName)) {
+			const open = options.getScope();
+			const located = options.findArchitecture?.(uri.fsPath)
+				?? (open && fileName && fileBelongsToArchitecture(uri.fsPath, open.architectureName) ? open : undefined);
+			if (!fileName || !located) {
 				return undefined;
 			}
-			const items = (await stepsFor(scope, fileName)).map(toItem);
+			const items = (await stepsFor(located, fileName)).map(step => toItem(step, located.architectureId, located.architectureName));
 			return items.length ? { items } : undefined;
 		},
 	};
@@ -199,10 +215,10 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 			const current = new TimelineItem(l10n.t('Current'), now);
 			current.id = 'current';
 			current.description = scope.architectureName;
-			current.tooltip = l10n.t('You are here.');
+			current.tooltip = l10n.t('You are here. These are the current saved files. There is nothing to undo.');
 			current.iconPath = new ThemeIcon('check');
 			current.contextValue = 'cloudforge:historyCurrent';
-			const items = [current, ...(await stepsFor(scope, undefined)).map(toItem)];
+			const items = [current, ...(await stepsFor(scope, undefined)).map(step => toItem(step, scope.architectureId, scope.architectureName))];
 			return { items };
 		},
 	};
@@ -268,9 +284,13 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 		void window.showInformationMessage(l10n.t('Reverted to {0}.', label));
 	}
 
-	async function jump(targetId: string | undefined, mode: 'jump' | 'one'): Promise<void> {
+	async function jump(targetId: string | undefined, mode: 'jump' | 'one', architectureId?: string, architectureName?: string): Promise<void> {
 		const scope = options.getScope();
 		if (!scope || !targetId || targetId === 'current') {
+			return;
+		}
+		if (architectureId && architectureId !== scope.architectureId) {
+			void window.showInformationMessage(l10n.t('Open {0} to restore this step. This graph stays on that architecture.', architectureName || l10n.t('that architecture')));
 			return;
 		}
 		const snapshots = await snapshotsFor(scope);
@@ -316,10 +336,15 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 		options.onDidChangeScope(() => publish()),
 		workspace.registerTimelineProvider('cloudforge.architectureFiles', 'CloudForge', ['file'], fileProvider),
 		workspace.registerWorkspaceTimelineProvider('cloudforge.architecture', 'CloudForge', workspaceProvider),
-		commands.registerCommand('cloudforge.history.jumpToStep', (targetId?: unknown) => jump(typeof targetId === 'string' ? targetId : undefined, 'one')),
+		commands.registerCommand('cloudforge.history.jumpToStep', (targetId?: unknown, architectureId?: unknown, architectureName?: unknown) => jump(
+			typeof targetId === 'string' ? targetId : undefined,
+			'one',
+			typeof architectureId === 'string' ? architectureId : undefined,
+			typeof architectureName === 'string' ? architectureName : undefined,
+		)),
 		commands.registerCommand('cloudforge.history.revertStep', (item?: unknown) => {
-			const id = item && typeof item === 'object' && 'id' in item && typeof item.id === 'string' ? item.id : undefined;
-			return jump(id, 'one');
+			const target = revertTargetFromTimelineItem(item);
+			return jump(target.id, 'one', target.architectureId, target.architectureName);
 		}),
 	);
 

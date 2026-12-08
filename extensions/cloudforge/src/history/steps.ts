@@ -5,8 +5,7 @@
 
 // Photoshop-style history for one architecture.
 // A small save is one step. A template import or multi-file save is one step.
-// Choosing an earlier step undoes every later step, which is the one-step revert
-// of a large change when that change is the step directly above.
+// Undo reverts only the chosen step. Other steps stay.
 
 import type { RecoverySnapshot } from '../project/architectureWorkflows';
 
@@ -21,12 +20,14 @@ export interface HistoryOperation {
 	readonly snapshotIds: readonly string[];
 }
 
-/** One row in the inspector History tab. No file contents and no snapshot ids. */
+/** One row in the inspector History tab. File names only. No contents and no snapshot ids. */
 export interface HistoryPanelRow {
 	readonly id: string;
 	readonly at: number;
 	readonly label: string;
 	readonly detail: string;
+	readonly added: readonly string[];
+	readonly changed: readonly string[];
 }
 
 export interface HistoryStep {
@@ -108,9 +109,30 @@ export function buildHistorySteps(snapshots: readonly RecoverySnapshot[], operat
 	return [...edits, ...grouped].sort((left, right) => right.at - left.at || (left.kind === 'operation' ? -1 : 1));
 }
 
+/** File names on one step. Added files come from the operation. Changed files come from the snapshot metadata. */
+export function filesOnStep(step: HistoryStep, snapshots: readonly RecoverySnapshot[]): { readonly added: readonly string[]; readonly changed: readonly string[] } {
+	const added = step.createdFiles.filter(isSafeHistoryFile);
+	const addedNames = new Set(added.map(name => name.toLowerCase()));
+	const byId = new Map(snapshots.map(snapshot => [snapshot.snapshotId, snapshot.fileName]));
+	const changed: string[] = [];
+	for (const id of step.snapshotIds) {
+		const name = byId.get(id);
+		if (!name || !isSafeHistoryFile(name) || addedNames.has(name.toLowerCase())) {
+			continue;
+		}
+		if (!changed.some(existing => existing.toLowerCase() === name.toLowerCase())) {
+			changed.push(name);
+		}
+	}
+	return { added, changed };
+}
+
 /** The inspector shows the same steps as the Timeline, without the file copies. */
-export function historyPanelRows(steps: readonly HistoryStep[]): readonly HistoryPanelRow[] {
-	return steps.map(step => ({ id: step.id, at: step.at, label: step.label, detail: step.detail }));
+export function historyPanelRows(steps: readonly HistoryStep[], snapshots: readonly RecoverySnapshot[] = []): readonly HistoryPanelRow[] {
+	return steps.map(step => {
+		const files = filesOnStep(step, snapshots);
+		return { id: step.id, at: step.at, label: step.label, detail: step.detail, added: files.added, changed: files.changed };
+	});
 }
 
 export function stepsForFile(steps: readonly HistoryStep[], snapshots: readonly RecoverySnapshot[], fileName: string): readonly HistoryStep[] {
@@ -151,6 +173,37 @@ export function planJump(steps: readonly HistoryStep[], snapshots: readonly Reco
 		return undefined;
 	}
 	return planFor(steps.filter(step => step.at > target.at), snapshots);
+}
+
+export type HistoryCompareTarget =
+	| { readonly kind: 'current' }
+	| { readonly kind: 'added' }
+	| { readonly kind: 'saved'; readonly snapshotId: string }
+	| { readonly kind: 'missing' };
+
+/**
+ * Which saved copy a file click should show.
+ * No step means the current file. A step that only added the file has no older bytes.
+ * Absent step never falls through to the newest snapshot.
+ */
+export function historyCompareTarget(steps: readonly HistoryStep[], snapshots: readonly RecoverySnapshot[], stepId: string | undefined, fileName: string): HistoryCompareTarget {
+	if (!stepId) {
+		return { kind: 'current' };
+	}
+	const step = steps.find(item => item.id === stepId);
+	if (!step) {
+		return { kind: 'missing' };
+	}
+	const wanted = fileName.toLowerCase();
+	const matches = snapshots.filter(snapshot => step.snapshotIds.includes(snapshot.snapshotId) && snapshot.fileName.toLowerCase() === wanted);
+	if (matches.length > 0) {
+		const oldest = matches.reduce((best, snapshot) => snapshot.createdAt < best.createdAt ? snapshot : best);
+		return { kind: 'saved', snapshotId: oldest.snapshotId };
+	}
+	if (step.createdFiles.some(name => name.toLowerCase() === wanted)) {
+		return { kind: 'added' };
+	}
+	return { kind: 'missing' };
 }
 
 /** Undo only this step. Used from the row menu on a large change. */

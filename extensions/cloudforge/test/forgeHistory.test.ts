@@ -5,8 +5,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileBelongsToArchitecture, historyFileName, historyItemsForFile } from '../src/history/timeline.ts';
-import { buildHistorySteps, historyPanelRows, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
+import { architectureFolderName, fileBelongsToArchitecture, historyFileName, historyItemsForFile, historyViewScope, revertTargetFromTimelineItem, workingCopyFiles, workingCopyStatus } from '../src/history/timeline.ts';
+import { parseWebviewMessage } from '../src/canvas/protocol.ts';
+import { buildHistorySteps, filesOnStep, historyCompareTarget, historyPanelRows, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
 import type { RecoverySnapshot } from '../src/project/architectureWorkflows.ts';
 
 const main = (id: string, fileName: string): RecoverySnapshot => ({
@@ -24,12 +25,41 @@ test('a file belongs to an architecture only inside that architectures folder', 
 	assert.equal(fileBelongsToArchitecture('E:/Projects/NEXT2/architectures/NEXT2-PROJECT/main.tf', 'NEXT2/PROJECT'), false);
 });
 
+test('the active file selects that file graph, and another architecture stays on its own', () => {
+	const file = historyViewScope('web', 'E:/Projects/app/architectures/web/app.tf');
+	assert.equal(file.kind, 'file');
+	assert.equal(file.title, 'app.tf');
+	assert.equal(file.fileName, 'app.tf');
+	const other = historyViewScope('api', 'E:/Projects/app/architectures/web/app.tf');
+	assert.equal(other.kind, 'architecture');
+	assert.equal(other.title, 'api');
+	assert.equal(other.fileName, undefined);
+	assert.equal(historyViewScope('web', 'E:/Projects/app/readme.md').kind, 'architecture');
+	assert.equal(architectureFolderName('E:/Projects/app/architectures/web/app.tf'), 'web');
+});
+
 test('the file timeline keeps one architecture and one file', () => {
 	const snapshots = [main('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'main.tf'), main('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'network.tf')];
 	assert.deepEqual(historyItemsForFile(snapshots, 'main.tf').map(item => item.snapshotId), ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']);
 	assert.equal(historyItemsForFile(snapshots, undefined).length, 2);
 	assert.equal(historyFileName('architectures/NEXT2-PROJECT/main.tf'), 'main.tf');
+	assert.equal(historyFileName('architectures/NEXT2-PROJECT/app.tf.json'), 'app.tf.json');
 	assert.equal(historyFileName('architectures/NEXT2-PROJECT/readme.md'), undefined);
+	assert.deepEqual(revertTargetFromTimelineItem({ id: 'op-1', command: { arguments: ['op-1', 'arch-web', 'web'] } }), { id: 'op-1', architectureId: 'arch-web', architectureName: 'web' });
+	assert.deepEqual(revertTargetFromTimelineItem({ id: 'op-2' }), { id: 'op-2' });
+	assert.deepEqual(workingCopyFiles('web', [
+		{ path: 'E:/Projects/app/architectures/web/app.tf', dirty: true },
+		{ path: 'E:/Projects/app/architectures/web/app.tf', dirty: true },
+		{ path: 'E:/Projects/app/architectures/api/main.tf', dirty: true },
+		{ path: 'E:/Projects/app/architectures/web/readme.md', dirty: true },
+		{ path: 'E:/Projects/app/architectures/web/saved.tf', dirty: false },
+	]), ['app.tf']);
+	assert.equal(workingCopyStatus('saved', false), undefined);
+	assert.deepEqual(workingCopyStatus('live', false), { detail: 'Live unsaved', tone: 'work' });
+	assert.deepEqual(workingCopyStatus('partial', true), { detail: 'Partial live (incomplete)', tone: 'work' });
+	assert.deepEqual(workingCopyStatus('invalid', false), { detail: 'Stale · syntax error', tone: 'warning' });
+	assert.deepEqual(workingCopyStatus('stale', false), { detail: 'Stale · refreshing', tone: 'warning' });
+	assert.deepEqual(workingCopyStatus('unavailable', false), { detail: 'Live sync unavailable', tone: 'warning' });
 });
 
 const snap = (id: string, fileName: string, createdAt: number): RecoverySnapshot => ({
@@ -107,4 +137,33 @@ test('the inspector shows the same steps without file copies', () => {
 	assert.deepEqual(rows.map(row => row.label), ['Added a template', 'Saved app.tf']);
 	assert.deepEqual(rows.map(row => row.detail), ['+1', '1 file']);
 	assert.equal(Object.hasOwn(rows[0] ?? {}, 'snapshotIds'), false);
+	assert.deepEqual(filesOnStep(steps[0], []), { added: ['network.tf'], changed: [] });
+	const saved = steps.find(step => step.label === 'Saved app.tf');
+	assert.ok(saved);
+	assert.deepEqual(filesOnStep(saved, [main('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'app.tf')]), { added: [], changed: ['app.tf'] });
+});
+
+test('a file click uses that step’s snapshot and does not diff the newest copy', () => {
+	const older = main('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'app.tf');
+	const newer = { ...main('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'app.tf'), createdAt: older.createdAt + 5_000 };
+	const steps = buildHistorySteps([older, newer], [], 'NEXT2-PROJECT');
+	assert.deepEqual(historyCompareTarget(steps, [older, newer], undefined, 'app.tf'), { kind: 'current' });
+	assert.deepEqual(historyCompareTarget(steps, [older, newer], older.snapshotId, 'app.tf'), { kind: 'saved', snapshotId: older.snapshotId });
+	assert.deepEqual(historyCompareTarget(steps, [older, newer], 'missing', 'app.tf'), { kind: 'missing' });
+	const added = buildHistorySteps([], [{
+		id: 'op-template',
+		architectureName: 'NEXT2-PROJECT',
+		at: 1_800_000_000_000,
+		label: 'Added a template',
+		createdFiles: ['network.tf'],
+		snapshotIds: [],
+	}], 'NEXT2-PROJECT');
+	assert.deepEqual(historyCompareTarget(added, [newer], 'op-template', 'network.tf'), { kind: 'added' });
+	assert.deepEqual(parseWebviewMessage({ type: 'compareHistoryFile', fileName: 'network.tf', stepId: 'op-template' }), {
+		type: 'compareHistoryFile',
+		fileName: 'network.tf',
+		stepId: 'op-template',
+	});
+	assert.equal(parseWebviewMessage({ type: 'compareHistoryFile', fileName: '../network.tf' }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'compareHistoryFile', fileName: 'terraform.tfstate' }), undefined);
 });

@@ -841,6 +841,12 @@
 				"title": "%command.history.revertStep%",
 				"category": "%displayName%",
 				"icon": "$(discard)"
+			},
+			{
+				"command": "cloudforge.refreshRestore",
+				"title": "%command.refreshRestore%",
+				"category": "%displayName%",
+				"icon": "$(refresh)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -926,6 +932,14 @@
 				{
 					"id": "cloudforge.resources",
 					"name": "%view.resources%"
+				}
+			],
+			"cloudforge-restore": [
+				{
+					"id": "cloudforge.restore",
+					"name": "%view.restore%",
+					"type": "webview",
+					"icon": "resources/history/restore-mark.svg"
 				}
 			],
 			"cloudforge-providers": [
@@ -1174,6 +1188,11 @@
 				}
 			],
 			"view/title": [
+				{
+					"command": "cloudforge.refreshRestore",
+					"when": "view == cloudforge.restore",
+					"group": "navigation@0"
+				},
 				{
 					"command": "cloudforge.createProject",
 					"when": "view =~ /^cloudforge\\.(panel\\.)?projects$/",
@@ -1675,6 +1694,11 @@
 					"id": "cloudforge",
 					"title": "%viewContainer.cloudforge%",
 					"icon": "resources/cloudforge-activity.svg"
+				},
+				{
+					"id": "cloudforge-restore",
+					"title": "%viewContainer.restore%",
+					"icon": "resources/history/restore-mark.svg"
 				},
 				{
 					"id": "cloudforge-providers",

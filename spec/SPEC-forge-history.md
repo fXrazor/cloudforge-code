@@ -33,7 +33,7 @@ One architecture, one Timeline. The top row is where you are now.
 
 A step is one saved file, or one larger save such as a template or several files. The detail reads `+4` or `~3`. File copies come from Stage 16. Files a revert removes are kept under the extension's storage so that revert can be undone. A restore never runs Terraform.
 
-The list is the built-in Timeline, and the inspector History tab shows those same steps. Pin Workspace Timeline shows the open architecture. A file Timeline shows that file only when it is inside `architectures/<open architecture>/`.
+The activity bar Restore view lists every architecture in the project as its own graph, with the open one first. Its activity-bar icon is `resources/history/restore-mark.svg` on the `cloudforge-restore` container. Each architecture is a lane plus a side inspector for the selected step. The canvas History tab stays one column. This stays on the existing view and does not add a service. The list is the built-in Timeline. Each open architecture has its own graph. Clicking a Terraform file inside that architecture narrows the graph to that file. Switching back to another file, or to a file in another architecture, switches the graph. Undo of a step in an architecture that is not open asks you to open that architecture. The inspector History tab draws the selected graph as one line, newest at the top, with the time of each step. Unsaved editor text is one open dot above that line, and only when it is in the file or architecture on screen. Saving the editor removes the open dot and does not add a step. A syntax error or a failed live sync is a warning on that dot, not a new step. Ctrl+Z does not add a dot. Pin Workspace Timeline shows the open architecture. A file Timeline shows that file only when it is inside `architectures/<open architecture>/`.
 
 ## Commands
 
@@ -58,7 +58,7 @@ npx tsc -p extensions/cloudforge/tsconfig.json --noEmit
 ## Out of Scope (Deferred)
 
 - Stage 17 architecture transactions: one id for a template import, directory reorganisation, or generated Terraform batch, restored as one step. Same sidecar, same architecture key. Not in V1 because Stage 16 is one file per snapshot.
-- A change graph, agent lanes, and branches.
+- Agent lanes and branches. The inspector line is one column for the open architecture.
 - Canvas positions that are not in the saved Terraform.
 
 ## Open Questions

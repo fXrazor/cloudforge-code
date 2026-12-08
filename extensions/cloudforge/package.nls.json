@@ -150,7 +150,10 @@
 	"command.exportPortableBundle": "Export Portable Terraform Bundle…",
 	"command.upgradeProvider": "Upgrade Provider Version…",
 	"command.recoverProviderUpgrade": "Check / Recover Interrupted Provider Upgrade",
-	"command.restoreFromHistory": "Restore File from History…",
-	"command.history.jumpToStep": "Go to History Step",
-	"command.history.revertStep": "Revert This Change"
+	"command.restoreFromHistory": "Restore a File from History…",
+	"command.history.jumpToStep": "Undo This History Step",
+	"command.history.revertStep": "Undo This Change",
+	"command.refreshRestore": "Refresh Restore Points",
+	"view.restore": "Restore",
+	"viewContainer.restore": "Restore"
 }

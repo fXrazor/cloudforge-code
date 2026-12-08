@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Restore graph: lane, side inspector, and activity icon (8 December 2026)
+
+The activity bar has a Restore icon at `extensions/cloudforge/resources/history/restore-mark.svg`, on the `cloudforge-restore` container and on the `cloudforge.restore` view. Reload the window to see it. It is not in the installed app until that extension is rebuilt.
+
+Each architecture on that page is a lane plus a side inspector. The newest saved step is selected. The inspector shows the label, the word count, the clock, the file names, and Undo. “You are here” and the dashed working-copy dot have no Undo. Click a file on a saved step to compare the saved copy with the file on disk. That compare does not write. Undo still writes that one step. How Restore works and How History works are collapsed guides on those views. `packages/plus` in `Z:\vscode-gitlens` was not copied. The layout is our own markup in `restoreHtml.ts`.
+
+`previewRestoreSnapshot` returns the saved text of that one file as `restoredContents`. `listRecoverySnapshots` returns `sourceRevision` and still no file contents. An older service that omits the text says so and opens the current file.
+
 ## Local lists are read after the first paint (7 December 2026)
 
 The resource palette, the icon library, and History were blank until their file or the service answered, and the palette said it was loading even when that file was already in memory. The canvas still draws first. The three provider catalogues and the icon index are then read while the machine is idle, one catalogue at a time. Opening a list that has already been read shows it on that paint. History is asked for when the architecture opens, so the History tab is usually filled before it is clicked. A plan, a check, or a live cloud list still waits, because that work is not on this machine. Not clicked through. Not in the installed app.
@@ -27,7 +35,7 @@ Design: "CloudForge: canvas-first live Terraform sync" in Claude Docs (its "Phas
 
 ## Forge History follows the open architecture (7 December 2026)
 
-One architecture, one Timeline. Click a step to undo that step. Other steps stay. Ctrl+Z undoes unsaved canvas edits (the webview shell no longer swallows it). After a saved-step restore, Ctrl+Z starts from the restored files. If files change while you are working, the canvas updates itself, keeps those edits, and asks you to try the action again. Unsaved text in a Terraform editor shows on the canvas and is not treated as the saved file. A save, check, plan, or file move that was in flight when the files changed still gets an answer, and the canvas reloads instead of spinning. The same sentence is used for save, checks, plan, init, and deploy. The inspector History tab lists those same steps, and Undo reverts only the one you click. Renaming the architecture keeps its Timeline steps. A stale state summary, dependency check, or export check reloads the canvas once for that revision and does not keep asking. Not clicked through in the installed app.
+One architecture, one Timeline. Click a step to undo that step. Other steps stay. Ctrl+Z undoes unsaved canvas edits (the webview shell no longer swallows it). After a saved-step restore, Ctrl+Z starts from the restored files. If files change while you are working, the canvas updates itself, keeps those edits, and asks you to try the action again. Unsaved text in a Terraform editor shows on the canvas and is not treated as the saved file. A save, check, plan, or file move that was in flight when the files changed still gets an answer, and the canvas reloads instead of spinning. The same sentence is used for save, checks, plan, init, and deploy. The inspector History tab draws those steps as one line, newest at the top, with the time on each step. The activity bar Restore view lists every architecture as its own graph, open one first. Each open architecture has its own graph. The active Terraform file narrows that graph to the file, and another architecture's file does not. Undo of a step in an architecture that is not open asks you to open it. Unsaved editor text is one open dot above the line. Saving the editor drops that dot and does not add a step. Undo reverts only the step you click. Renaming the architecture keeps its Timeline steps. A stale state summary, dependency check, or export check reloads the canvas once for that revision and does not keep asking. Not clicked through in the installed app.
 
 Check: `node --experimental-strip-types --test extensions/cloudforge/test/forgeHistory.test.ts`.
 
