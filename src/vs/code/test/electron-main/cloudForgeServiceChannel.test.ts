@@ -266,6 +266,8 @@ suite('CloudForgeServiceChannel', () => {
 		assert.ok(validateCloudForgeServiceParams('recoverHistoryRestore', { ...scope, mode: 'rollback' }));
 		assert.strictEqual(validateCloudForgeServiceParams('recoverHistoryRestore', { ...scope, mode: 'apply' }), undefined);
 		assert.ok(validateCloudForgeServiceParams('nameHistoryRevision', { ...scope, revisionId: revision, name: null }));
+		assert.deepStrictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', scope), scope);
+		assert.strictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', { ...scope, repair: true }), undefined);
 	});
 
 	test('accepts summarizeArchitectures with only the workspace id', () => {

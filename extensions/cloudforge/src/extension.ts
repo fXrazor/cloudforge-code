@@ -79,6 +79,7 @@ import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type Works
 import { explainResource } from './canvas/advisorRecipes';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { CanvasBackupStore } from './canvas/canvasBackup';
+import { registerRevisionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
@@ -4657,6 +4658,7 @@ export function activate(context: ExtensionContext): void {
 		}),
 	);
 	forgeHistory = activateForgeHistory(context, {
+		registerTimeline: false,
 		getScope: () => {
 			const graph = provider.getGraph();
 			if (!graph) {
@@ -4998,6 +5000,24 @@ export function activate(context: ExtensionContext): void {
 		const architectureId = restorePanel.currentArchitectureId;
 		return project && architectureId ? { workspaceId: project.workspaceId, architectureId } : undefined;
 	};
+	/** A revision from the graph's context menu (webview context) or a Timeline row (its command arguments). */
+	const revisionTarget = (value: unknown): { readonly ref: ArchitectureRef; readonly revisionId: string } | undefined => {
+		const fromTimeline = timelineRevisionTarget(value);
+		if (fromTimeline) {
+			return fromTimeline;
+		}
+		const revisionId = revisionArgument(value);
+		const ref = panelRef();
+		return revisionId && ref ? { ref, revisionId } : undefined;
+	};
+	const revisionTimeline = registerRevisionTimeline(revisionService, {
+		architectureOf: uri => documentArchitecture({ uri }),
+		openArchitecture: () => {
+			const graph = provider.getGraph();
+			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId } : undefined;
+		},
+	});
+	context.subscriptions.push(revisionTimeline, changeRecorder.onDidRecord(() => revisionTimeline.refresh()), provider.onDidChangeGraph(() => revisionTimeline.refresh()));
 	// After a reload, VS Code reopens the Restore Center tab; the graph is rebuilt from history.
 	context.subscriptions.push(window.registerWebviewPanelSerializer('cloudforge.restoreCenter', {
 		deserializeWebviewPanel: async (panel, state) => {
@@ -5030,24 +5050,38 @@ export function activate(context: ExtensionContext): void {
 			await restorePanel.createSnapshot(architectureId);
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.restoreRevision', async (context?: unknown) => {
-			const revisionId = revisionArgument(context);
-			const ref = panelRef();
-			if (revisionId && ref) {
-				await restorePanel.open(ref.architectureId, revisionId, true);
+			const target = revisionTarget(context);
+			if (target) {
+				await restorePanel.open(target.ref.architectureId, target.revisionId, true);
 			}
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.compareWithCurrent', async (context?: unknown) => {
-			const revisionId = revisionArgument(context);
-			const ref = panelRef();
-			if (revisionId && ref) {
-				await restorePanel.openChanges(ref, revisionId, 'working');
+			const target = revisionTarget(context);
+			if (target) {
+				await restorePanel.openChanges(target.ref, target.revisionId, 'working');
 			}
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.openChanges', async (context?: unknown) => {
-			const revisionId = revisionArgument(context);
-			const ref = panelRef();
-			if (revisionId && ref) {
-				await restorePanel.openChanges(ref, 'parent', revisionId);
+			const target = revisionTarget(context);
+			if (target) {
+				await restorePanel.openChanges(target.ref, 'parent', target.revisionId);
+			}
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.verifyHistory', async () => {
+			const architectureId = restorePanel.currentArchitectureId ?? provider.getGraph()?.architectureId;
+			await restorePanel.open(architectureId);
+			await restorePanel.verify(architectureId);
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.openChangesFor', async (workspaceId?: unknown, architectureId?: unknown, revisionId?: unknown) => {
+			const target = timelineRevisionTarget({ command: { arguments: [workspaceId, architectureId, revisionId] } });
+			if (target) {
+				await restorePanel.openChanges(target.ref, 'parent', target.revisionId);
+			}
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.diffRevisionChange', async (workspaceId?: unknown, architectureId?: unknown, revisionId?: unknown, fileName?: unknown) => {
+			const target = timelineRevisionTarget({ command: { arguments: [workspaceId, architectureId, revisionId, fileName] } });
+			if (target?.fileName) {
+				await restorePanel.openDiff(target.ref, target.revisionId, target.fileName, 'parent');
 			}
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.diffRevisionFile', async (workspaceId?: unknown, architectureId?: unknown, revisionId?: unknown, fileName?: unknown) => {

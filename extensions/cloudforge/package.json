@@ -884,6 +884,11 @@
 				"icon": "$(git-commit)"
 			},
 			{
+				"command": "cloudforge.restoreCenter.verifyHistory",
+				"title": "%command.restoreCenter.verifyHistory%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.restoreCenter.createSnapshot",
 				"title": "%command.restoreCenter.createSnapshot%",
 				"category": "%displayName%",
@@ -1789,6 +1794,21 @@
 				}
 			],
 			"timeline/item/context": [
+				{
+					"command": "cloudforge.restoreCenter.restoreRevision",
+					"group": "1_actions@1",
+					"when": "timelineItem == cloudforge:revision"
+				},
+				{
+					"command": "cloudforge.restoreCenter.openChanges",
+					"group": "1_actions@2",
+					"when": "timelineItem == cloudforge:revision"
+				},
+				{
+					"command": "cloudforge.restoreCenter.compareWithCurrent",
+					"group": "1_actions@3",
+					"when": "timelineItem == cloudforge:revision"
+				},
 				{
 					"command": "cloudforge.history.revertStep",
 					"group": "inline",

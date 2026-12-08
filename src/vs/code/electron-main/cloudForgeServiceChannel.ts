@@ -54,7 +54,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
-	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore'
+	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory'
 ]);
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
@@ -235,6 +235,8 @@ export function validateHistoryParams(method: string, value: Record<string, unkn
 			}
 			return { ...scope, ...(value.limit !== undefined ? { limit: value.limit } : {}), ...(value.beforeSequence !== undefined ? { beforeSequence: value.beforeSequence } : {}) };
 		}
+		case 'verifyArchitectureHistory':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId']) ? scope : undefined;
 		case 'getHistoryRevision':
 		case 'readHistoryCanvas':
 			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId']) && revision('revisionId') ? { ...scope, revisionId: value.revisionId } : undefined;
@@ -1502,6 +1504,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'planHistoryRestore':
 		case 'applyHistoryRestore':
 		case 'recoverHistoryRestore':
+		case 'verifyArchitectureHistory':
 			return validateHistoryParams(method, value);
 		case 'listRecoverySnapshots':
 		case 'recoverUpgradeJournal': {

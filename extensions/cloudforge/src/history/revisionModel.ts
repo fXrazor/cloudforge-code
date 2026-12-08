@@ -653,3 +653,41 @@ export function summarizeWorkingState(working: WorkingState, pendingChanges: rea
 	}
 	return { tone: 'clean', title: 'All changes saved', detail: 'Everything is in history.', files, canRecord: false, canvasUnsaved: false };
 }
+
+/** What a history check found (`verifyArchitectureHistory`). */
+export interface HistoryHealth {
+	readonly revisions: number;
+	readonly objects: number;
+	readonly repaired: number;
+	readonly corruptRecords: number;
+	readonly storageBytes: number;
+	readonly damaged: readonly { readonly revisionId: string; readonly sequence: number; readonly name: string }[];
+}
+
+export function parseHistoryHealth(value: unknown): HistoryHealth | undefined {
+	if (!value || typeof value !== 'object') {
+		return undefined;
+	}
+	const record = value as Record<string, unknown>;
+	const n = (key: string) => typeof record[key] === 'number' && Number.isFinite(record[key]) && (record[key] as number) >= 0 ? record[key] as number : 0;
+	const damaged = Array.isArray(record.damaged) ? record.damaged.flatMap(item => {
+		const entry = item as Record<string, unknown>;
+		return typeof entry?.revisionId === 'string' && /^[0-9a-f]{32}$/.test(entry.revisionId) && typeof entry.sequence === 'number' && typeof entry.name === 'string'
+			? [{ revisionId: entry.revisionId, sequence: entry.sequence, name: entry.name.slice(0, 260) }]
+			: [];
+	}).slice(0, 200) : [];
+	return { revisions: n('revisions'), objects: n('objects'), repaired: n('repaired'), corruptRecords: n('corruptRecords'), storageBytes: n('storageBytes'), damaged };
+}
+
+/** One plain sentence for a history check. */
+export function describeHistoryHealth(health: HistoryHealth): { readonly ok: boolean; readonly text: string } {
+	const size = health.storageBytes >= 1024 * 1024 ? `${(health.storageBytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(health.storageBytes / 1024)} KB`;
+	const repaired = health.repaired ? ` Repaired ${health.repaired} damaged ${health.repaired === 1 ? 'copy' : 'copies'} from the current files.` : '';
+	if (!health.damaged.length && !health.corruptRecords) {
+		return { ok: true, text: `History is healthy: ${health.revisions} revisions, ${health.objects} stored files, ${size}.${repaired}` };
+	}
+	const revisions = [...new Set(health.damaged.map(item => item.sequence))].sort((a, b) => b - a);
+	const lost = revisions.length ? ` ${revisions.length === 1 ? 'Revision' : 'Revisions'} ${revisions.slice(0, 8).map(seq => '#' + seq).join(', ')}${revisions.length > 8 ? '…' : ''} cannot be fully restored (damaged stored copies).` : '';
+	const corrupt = health.corruptRecords ? ` ${health.corruptRecords} damaged history ${health.corruptRecords === 1 ? 'record was' : 'records were'} skipped.` : '';
+	return { ok: false, text: `History check found problems.${lost}${corrupt}${repaired} Other revisions are fine.` };
+}

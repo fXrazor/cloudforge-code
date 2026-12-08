@@ -41,7 +41,7 @@ type CloudForgeServiceMethod =
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
-	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore';
+	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
 type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage' | 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage';
 type CloudForgeProjectMethod = 'createProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
 
@@ -315,7 +315,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
 		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'checkTemplateCompatibility' &&
 		method !== 'listRecoverySnapshots' && method !== 'previewRestoreSnapshot' && method !== 'applyRestoreSnapshot' &&
-		method !== 'getArchitectureHistory' && method !== 'getHistoryRevision' && method !== 'readHistoryFile' && method !== 'readHistoryCanvas' && method !== 'compareHistoryRevisions' && method !== 'recordHistoryRevision' && method !== 'nameHistoryRevision' && method !== 'planHistoryRestore' && method !== 'applyHistoryRestore' && method !== 'recoverHistoryRestore'
+		method !== 'getArchitectureHistory' && method !== 'getHistoryRevision' && method !== 'readHistoryFile' && method !== 'readHistoryCanvas' && method !== 'compareHistoryRevisions' && method !== 'recordHistoryRevision' && method !== 'nameHistoryRevision' && method !== 'planHistoryRestore' && method !== 'applyHistoryRestore' && method !== 'recoverHistoryRestore' && method !== 'verifyArchitectureHistory'
 	) {
 		return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
 	}
@@ -414,6 +414,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'compareHistoryRevisions':
 		case 'recordHistoryRevision':
 		case 'nameHistoryRevision':
+		case 'verifyArchitectureHistory':
 			// Restore Center: reading or recording history may name any architecture of this project.
 			if (!isOpaqueId(params.architectureId) || (!architectureIds.has(params.architectureId) && params.architectureId !== activeArchitectureId)) {
 				return failure('SCOPE_DENIED', 'The requested architecture is not part of this project.');

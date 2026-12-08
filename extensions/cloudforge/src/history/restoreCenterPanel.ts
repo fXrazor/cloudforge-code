@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, env, l10n, Uri, ViewColumn, window, workspace, type ExtensionContext, type WebviewPanel } from 'vscode';
 import { buildRestoreCenterHtml } from './restoreCenterPage.ts';
-import { compareCanvasDocuments, describeOrigin, describePlan, summarizeWorkingState, type ArchitectureHistory, type RestoreScope, type RevisionSummary, type WorkingState } from './revisionModel.ts';
+import { compareCanvasDocuments, describeHistoryHealth, describeOrigin, describePlan, summarizeWorkingState, type ArchitectureHistory, type RestoreScope, type RevisionSummary, type WorkingState } from './revisionModel.ts';
 import type { ArchitectureRef, ChangeRecorder, RevisionService } from './revisionService.ts';
 import type { HistoryDiffProvider } from './historyDiff.ts';
 
@@ -29,7 +29,7 @@ export interface RestoreCenterPanelHost {
 }
 
 type Inbound =
-	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' } | { type: 'saveAll' }
+	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' } | { type: 'saveAll' } | { type: 'more' } | { type: 'verify' }
 	| { type: 'openFile'; fileName: string }
 	| { type: 'changes'; from: string; to: string }
 	| { type: 'architecture'; architectureId: string }
@@ -56,7 +56,7 @@ function parseInbound(value: unknown): Inbound | undefined {
 	const side = (key: string) => message[key] === 'working' || revision(key);
 	const file = (key: string) => typeof message[key] === 'string' && FILE.test(message[key] as string) && !(message[key] as string).includes('..');
 	switch (message.type) {
-		case 'ready': case 'refresh': case 'snapshot': case 'capture': case 'saveAll':
+		case 'ready': case 'refresh': case 'snapshot': case 'capture': case 'saveAll': case 'more': case 'verify':
 			return { type: message.type };
 		case 'openFile':
 			return file('fileName') ? { type: 'openFile', fileName: message.fileName as string } : undefined;
@@ -93,6 +93,9 @@ export class RestoreCenterPanel {
 	private panel: WebviewPanel | undefined;
 	private architectureId: string | undefined;
 	private history: ArchitectureHistory | undefined;
+	/** Extra pages of older revisions the person asked for, for the shown architecture. */
+	private olderPages = 0;
+	private olderArchitectureId: string | undefined;
 	private selectedRevision: string | undefined;
 	/** Revision whose restore plan opens once the page shows it (Studio History "Restore…"). */
 	private pendingRestore: string | undefined;
@@ -173,6 +176,29 @@ export class RestoreCenterPanel {
 		this.panel = panel;
 	}
 
+	/** Checks the shown architecture's history and reports in the page and a notification. */
+	async verify(architectureId?: string): Promise<void> {
+		if (architectureId && architectureId !== this.architectureId) {
+			await this.open(architectureId);
+		}
+		const ref = this.ref();
+		if (!ref) {
+			return;
+		}
+		const result = await window.withProgress({ location: { viewId: 'cloudforge.restore' }, title: l10n.t('Checking history') }, () => this.service.verify(ref));
+		if (!result.ok) {
+			void window.showWarningMessage(result.message);
+			return;
+		}
+		const report = describeHistoryHealth(result.value);
+		this.post({ type: 'health', ok: report.ok, text: report.text, damaged: result.value.damaged.map(item => item.revisionId) });
+		if (report.ok) {
+			void window.showInformationMessage(report.text);
+		} else {
+			void window.showWarningMessage(report.text);
+		}
+	}
+
 	/** Reloads the history of the shown architecture (after a save, restore or architecture change). */
 	async refresh(selectRevisionId?: string): Promise<void> {
 		const panel = this.panel;
@@ -194,7 +220,20 @@ export class RestoreCenterPanel {
 		}
 		const token = ++this.loadToken;
 		const ref = { workspaceId: project.workspaceId, architectureId: this.architectureId };
-		const result = await this.service.history(ref);
+		if (this.olderArchitectureId !== this.architectureId) {
+			this.olderArchitectureId = this.architectureId;
+			this.olderPages = 0;
+		}
+		let result = await this.service.history(ref);
+		for (let page = 0; result.ok && result.value.truncated && page < this.olderPages; page++) {
+			const loaded = result.value;
+			const oldest = loaded.revisions[loaded.revisions.length - 1]?.sequence;
+			const older = await this.service.history(ref, 400, oldest);
+			if (!older.ok) {
+				break;
+			}
+			result = { ok: true, value: { ...loaded, revisions: [...loaded.revisions, ...older.value.revisions], truncated: older.value.truncated } };
+		}
 		if (token !== this.loadToken || !this.panel) {
 			return;
 		}
@@ -249,6 +288,14 @@ export class RestoreCenterPanel {
 		switch (message.type) {
 			case 'ready':
 			case 'refresh':
+				await this.refresh();
+				return;
+			case 'verify':
+				await this.verify();
+				return;
+			case 'more':
+				// Older history loads a page at a time; the graph keeps what it already shows.
+				this.olderPages = Math.min(this.olderPages + 1, 12);
 				await this.refresh();
 				return;
 			case 'architecture':
@@ -367,7 +414,7 @@ export class RestoreCenterPanel {
 	 * be 'working' (the files on disk). Revision sides are read-only revision URIs loaded on demand.
 	 */
 	async openChanges(ref: ArchitectureRef, from: string, to: string): Promise<void> {
-		const target = this.history?.revisions.find(item => item.id === to);
+		const target = to === 'working' ? undefined : await this.revisionOf(ref, to);
 		const base = from === 'parent' ? target?.parentId : from;
 		let changes: readonly { readonly path: string; readonly change: string; readonly from?: string }[];
 		if (from === 'parent') {
@@ -411,6 +458,18 @@ export class RestoreCenterPanel {
 		await this.diffs.openChanges(title, entries);
 	}
 
+	/** A revision of any architecture: from the graph when it shows that one, else read from history (Timeline, Explorer). */
+	private async revisionOf(ref: ArchitectureRef, revisionId: string): Promise<RevisionSummary | undefined> {
+		const shown = this.history && this.history.architectureId === ref.architectureId && this.history.workspaceId === ref.workspaceId
+			? this.history.revisions.find(item => item.id === revisionId)
+			: undefined;
+		if (shown) {
+			return shown;
+		}
+		const result = await this.service.history(ref);
+		return result.ok ? result.value.revisions.find(item => item.id === revisionId) : undefined;
+	}
+
 	private labelOf(revisionId: string): string | undefined {
 		const revision = this.history?.revisions.find(item => item.id === revisionId);
 		return revision ? revision.name ?? revision.label : undefined;
@@ -435,7 +494,7 @@ export class RestoreCenterPanel {
 
 	/** The change a revision made to a file (parent → revision), or the revision vs. the file now. */
 	async openDiff(ref: ArchitectureRef, revisionId: string, fileName: string, against: 'parent' | 'current'): Promise<void> {
-		const revision = this.history?.revisions.find(item => item.id === revisionId);
+		const revision = await this.revisionOf(ref, revisionId);
 		const after = await this.service.readFile(ref, revisionId, fileName);
 		if (against === 'current') {
 			if (!after.ok) {

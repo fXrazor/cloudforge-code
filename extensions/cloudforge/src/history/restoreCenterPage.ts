@@ -35,6 +35,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 		</div>
 		<span class="spacer"></span>
 		<span class="save-state" id="saveState" role="status" aria-live="polite"></span>
+		<button type="button" class="action secondary" id="verify" title="Check every stored copy in this history and repair what can be repaired. Changes no project file.">Check history</button>
 		<button type="button" class="action" id="snapshot" title="Name the current state so you can come back to it">Create snapshot</button>
 		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.45 5.17A6 6 0 1 0 14 8h-1.2a4.8 4.8 0 1 1-.6-2.33L10.5 7.4H14.5V3.4z"/></svg></button>
 	</header>
@@ -46,6 +47,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 				<div class="spacer-rows" id="spacer"></div>
 				<svg class="lanes" id="lanes" aria-hidden="true"></svg>
 				<div class="rows" id="rows"></div>
+				<button type="button" class="more" id="more" hidden>Load older revisions</button>
 			</div>
 			<div class="empty" id="empty" hidden></div>
 		</section>
@@ -147,6 +149,8 @@ button, select, input { font: inherit; color: inherit; }
 .tag.import { --ref-color: var(--vscode-charts-blue); }
 .tag.external { --ref-color: var(--vscode-charts-red); }
 .tag.work { --ref-color: color-mix(in srgb, var(--vscode-foreground) 40%, transparent); color: var(--vscode-descriptionForeground); }
+.more { position: absolute; left: calc(var(--graph-width, 34px) + 6px); margin-top: 6px; background: transparent; border: none; color: var(--vscode-textLink-foreground); cursor: pointer; padding: 2px 4px; font-size: 12px; }
+.more:hover { text-decoration: underline; }
 .empty, .inspect-empty { padding: 24px; color: var(--vscode-descriptionForeground); }
 .splitter { width: 4px; cursor: col-resize; background: var(--vscode-panel-border, transparent); }
 .splitter:hover, .splitter:focus { background: var(--vscode-focusBorder); }
@@ -253,7 +257,11 @@ function applyFilter() {
 	state.rows = visible.map((r, i) => ({ r, i, link: r.restoredFrom !== undefined ? index.get(r.restoredFrom) : undefined }));
 	const width = state.rows.some(row => row.link !== undefined) ? PAD * 2 + LANE * 2 : PAD * 2 + LANE;
 	document.documentElement.style.setProperty('--graph-width', width + 'px');
-	spacer.style.height = (visible.length * ROW) + 'px';
+	const more = $('more');
+	more.disabled = false; more.textContent = 'Load older revisions';
+	more.hidden = !(state.history && state.history.truncated) || !!query;
+	more.style.top = (visible.length * ROW) + 'px';
+	spacer.style.height = (visible.length * ROW + (more.hidden ? 0 : ROW + 12)) + 'px';
 	$('empty').hidden = visible.length > 0;
 	$('empty').textContent = !state.history ? '' : state.history.revisions.length === 0
 		? 'No revisions yet. Save from the canvas or the code editor, or create a snapshot, and they appear here.'
@@ -368,6 +376,7 @@ function render() {
 		if (r.origin === 'ai') tags.push(el('span', { class: 'tag ai', text: 'AI' }));
 		if (r.origin === 'import') tags.push(el('span', { class: 'tag import', text: 'Import' }));
 		if (r.origin === 'external') tags.push(el('span', { class: 'tag external', text: 'Outside edit' }));
+		if (state.health && state.health.damaged.has(r.id)) tags.unshift(el('span', { class: 'tag external', text: 'Damaged', title: 'Some stored copies of this revision are damaged, so it cannot be fully restored.' }));
 		const subsText = r.layoutOnly ? 'layout only' : r.subsystems.map(s => s === 'resource' ? 'resources' : s).join(', ');
 		const who = byline(r);
 		const avatar = el('span', { class: 'avatar', 'aria-hidden': 'true', text: initials(who) });
@@ -511,7 +520,9 @@ for (const chip of document.querySelectorAll('#filters .chip')) {
 }
 $('architecture').addEventListener('change', () => vscode.postMessage({ type: 'architecture', architectureId: $('architecture').value }));
 $('refresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+$('more').addEventListener('click', () => { $('more').disabled = true; $('more').textContent = 'Loading older revisions…'; vscode.postMessage({ type: 'more' }); });
 $('snapshot').addEventListener('click', () => vscode.postMessage({ type: 'snapshot' }));
+$('verify').addEventListener('click', () => { $('verify').disabled = true; vscode.postMessage({ type: 'verify' }); });
 
 // Inspector resize.
 (() => {
@@ -712,13 +723,26 @@ function renderBanner() {
 			el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'recover', mode: 'complete' }), text: 'Finish restore' }));
 		return;
 	}
+	if (state.health) {
+		banner.className = 'banner ' + (state.health.ok ? 'info' : 'warning'); banner.hidden = false;
+		banner.append(el('span', { text: state.health.text }), el('button', { type: 'button', class: 'action secondary', onclick: () => { state.health = undefined; renderBanner(); render(); }, text: 'Dismiss' }));
+		return;
+	}
 	if (h.corruptRecords) { banner.className = 'banner warning'; banner.hidden = false; banner.append(el('span', { text: h.corruptRecords + ' damaged history records were skipped. They cannot be restored.' })); }
 }
 
 window.addEventListener('message', event => {
 	const message = event.data;
+	if (message.type === 'health') {
+		$('verify').disabled = false;
+		state.health = { ok: message.ok, text: message.text, damaged: new Set(message.damaged || []) };
+		renderBanner();
+		render();
+		return;
+	}
 	if (message.type === 'state') {
 		state.architectures = message.architectures;
+		if (state.architectureId !== message.architectureId) state.health = undefined;
 		state.architectureId = message.architectureId;
 		state.history = message.history;
 		state.error = message.error;

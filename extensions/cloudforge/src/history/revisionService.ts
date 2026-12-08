@@ -5,6 +5,8 @@
 
 import {
 	parseArchitectureHistory,
+	parseHistoryHealth,
+	type HistoryHealth,
 	parseRestorePlan,
 	parseRevisionComparison,
 	parseRevisionDetail,
@@ -74,8 +76,8 @@ export class RevisionService {
 		return parsed === undefined ? fail('SERVICE_ERROR', 'CloudForge received an unexpected history reply.') : { ok: true, value: parsed };
 	}
 
-	history(ref: ArchitectureRef, limit = 400): Promise<Result<ArchitectureHistory>> {
-		return this.request('getArchitectureHistory', { ...idsOf(ref), limit }, parseArchitectureHistory);
+	history(ref: ArchitectureRef, limit = 400, beforeSequence?: number): Promise<Result<ArchitectureHistory>> {
+		return this.request('getArchitectureHistory', { ...idsOf(ref), limit, ...(beforeSequence !== undefined ? { beforeSequence } : {}) }, parseArchitectureHistory);
 	}
 
 	revision(ref: ArchitectureRef, revisionId: string): Promise<Result<RevisionDetail>> {
@@ -94,6 +96,11 @@ export class RevisionService {
 			const record = value as { document?: unknown };
 			return typeof record?.document === 'string' ? record.document : record?.document === null ? null : undefined;
 		});
+	}
+
+	/** Checks every stored copy; rewrites damaged ones whose bytes are still in the folder. */
+	verify(ref: ArchitectureRef): Promise<Result<HistoryHealth>> {
+		return this.request('verifyArchitectureHistory', { ...idsOf(ref) }, parseHistoryHealth);
 	}
 
 	compare(ref: ArchitectureRef, from: string, to: string): Promise<Result<RevisionComparison>> {

@@ -163,6 +163,7 @@
 	"command.restoreCenter.createSnapshot": "Create Architecture Snapshot",
 	"command.restoreCenter.restoreRevision": "Restore This Revision…",
 	"command.restoreCenter.compareWithCurrent": "Compare with Current Files",
+	"command.restoreCenter.verifyHistory": "Check Architecture History",
 	"command.restoreCenter.openChanges": "Open Changes",
 	"command.restoreCenter.nameRevision": "Name as Snapshot…",
 	"command.restoreCenter.copyRevisionId": "Copy Revision ID",

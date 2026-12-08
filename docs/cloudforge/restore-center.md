@@ -109,10 +109,10 @@ Restore scopes: full, code only (files, not canvas), individual files, canvas on
 
 ## 10. Limitations and follow-ups
 
-- The Studio History tab shows Stage 17 revisions (Restore… opens the plan). The VS Code Timeline still uses ForgeHistory/Stage 16; moving it is a follow-up.
+- The Studio History tab and the VS Code Timeline show Stage 17 revisions (11.8).
 - AI changes take a checkpoint before the proposal is applied and record one attributed revision; per-step AI history is not shown.
-- No Stage 17 protocol fixtures yet.
-- GitLens source at `z:\gitlens-vscode` was not inspected from the cloud; the graph follows GitLens's public look.
+- Stage 17 protocol fixtures: `docs/protocol/fixtures/stage17` (11.8).
+- GitLens source (Z:\vscode-gitlens) was read on Dale's PC; the graph follows its row, lane and colour rules.
 - Windows `cargo test --locked` and the installed Workbench have not run yet.
 
 ## 11. Save lifecycle and history (8 December 2026, second pass)
@@ -213,3 +213,10 @@ Unsaved canvas edits used to live only in the Studio webview, so a crash or a cl
 - **Held until decided:** after the offer, newer canvas edits never replace the earlier backup. It is removed only when its recovered changes are saved, or after a confirmed Discard. Dismissing the notification keeps it for next time.
 - **Close prompt:** VS Code webview tabs cannot stop a close, so there is no "save before closing" dialog. The backup covers that case instead.
 - **Save in flight:** restore, undo, single-file restore and deploy refuse to run while a canvas save is still running (ported from the `m6m9oi` branch).
+
+### 11.8 Recovery hardening (8 December 2026, evening)
+
+- **One history everywhere.** The VS Code Timeline (file and workspace) now lists Restore Center revisions (`history/revisionTimeline.ts`). Clicking a row opens what that revision changed. The row menu has Restore…, Open Changes and Compare with Current Files. The Stage 16 Timeline providers stay registered only as the Studio's fallback, without a Timeline.
+- **Older history.** The graph loads 400 revisions at a time; *Load older revisions* pages back with `beforeSequence`, up to the retention limit.
+- **History check.** `verifyArchitectureHistory` (toolbar *Check history*, command *CloudForge: Check Architecture History*) hashes every stored file and canvas. A damaged copy whose bytes still exist in the folder is rewritten. Revisions that still cannot be fully restored get a *Damaged* tag, and a banner says which. The check never changes project files.
+- **Fixtures.** `docs/protocol/fixtures/stage17` covers all 11 methods; the checker enforces `touchesCloud: false`, `createsCheckpoint: true`, `.tf`-only writes, limited agent attribution and no secrets or absolute paths.
