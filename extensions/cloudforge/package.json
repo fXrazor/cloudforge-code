@@ -48,6 +48,18 @@
 		"configuration": {
 			"title": "%displayName%",
 			"properties": {
+				"cloudforge.history.maxRevisions": {
+					"type": "integer",
+					"default": 500,
+					"minimum": 20,
+					"maximum": 5000,
+					"markdownDescription": "%config.history.maxRevisions%"
+				},
+				"cloudforge.history.recordLayoutChanges": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.history.recordLayoutChanges%"
+				},
 				"cloudforge.editor.codeLens": {
 					"type": "boolean",
 					"default": true,
@@ -864,6 +876,38 @@
 				"title": "%command.refreshRestore%",
 				"category": "%displayName%",
 				"icon": "$(refresh)"
+			},
+			{
+				"command": "cloudforge.restoreCenter.open",
+				"title": "%command.restoreCenter.open%",
+				"category": "%displayName%",
+				"icon": "$(git-commit)"
+			},
+			{
+				"command": "cloudforge.restoreCenter.createSnapshot",
+				"title": "%command.restoreCenter.createSnapshot%",
+				"category": "%displayName%",
+				"icon": "$(bookmark)"
+			},
+			{
+				"command": "cloudforge.restoreCenter.restoreRevision",
+				"title": "%command.restoreCenter.restoreRevision%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.restoreCenter.compareWithCurrent",
+				"title": "%command.restoreCenter.compareWithCurrent%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.restoreCenter.nameRevision",
+				"title": "%command.restoreCenter.nameRevision%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.restoreCenter.copyRevisionId",
+				"title": "%command.restoreCenter.copyRevisionId%",
+				"category": "%displayName%"
 			}
 		],
 		"languageModelChatProviders": [
@@ -907,6 +951,11 @@
 			}
 		],
 		"keybindings": [
+			{
+				"command": "cloudforge.restoreCenter.open",
+				"key": "ctrl+alt+h",
+				"mac": "cmd+alt+h"
+			},
 			{
 				"command": "cloudforge.renameArchitecture",
 				"key": "f2",
@@ -1211,11 +1260,43 @@
 					"when": "false"
 				}
 			],
+			"webview/context": [
+				{
+					"command": "cloudforge.restoreCenter.restoreRevision",
+					"when": "webviewId == 'cloudforge.restoreCenter' && webviewSection == 'revision'",
+					"group": "1_restore@1"
+				},
+				{
+					"command": "cloudforge.restoreCenter.compareWithCurrent",
+					"when": "webviewId == 'cloudforge.restoreCenter' && webviewSection == 'revision'",
+					"group": "2_compare@1"
+				},
+				{
+					"command": "cloudforge.restoreCenter.nameRevision",
+					"when": "webviewId == 'cloudforge.restoreCenter' && webviewSection == 'revision'",
+					"group": "3_name@1"
+				},
+				{
+					"command": "cloudforge.restoreCenter.copyRevisionId",
+					"when": "webviewId == 'cloudforge.restoreCenter' && webviewSection == 'revision'",
+					"group": "9_copy@1"
+				}
+			],
 			"view/title": [
+				{
+					"command": "cloudforge.restoreCenter.open",
+					"when": "view == cloudforge.restore",
+					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.restoreCenter.createSnapshot",
+					"when": "view == cloudforge.restore",
+					"group": "navigation@1"
+				},
 				{
 					"command": "cloudforge.refreshRestore",
 					"when": "view == cloudforge.restore",
-					"group": "navigation@0"
+					"group": "navigation@2"
 				},
 				{
 					"command": "cloudforge.createProject",

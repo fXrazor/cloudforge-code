@@ -1,0 +1,512 @@
+/*---------------------------------------------------------------------------------------------
+ *  Restore Center revision graph editor (main editor area). The webview only presents; every
+ *  read, plan and restore goes to the service through RevisionService.
+ *--------------------------------------------------------------------------------------------*/
+
+import { randomBytes } from 'node:crypto';
+import { commands, env, l10n, Uri, ViewColumn, window, workspace, type ExtensionContext, type WebviewPanel } from 'vscode';
+import { buildRestoreCenterHtml } from './restoreCenterPage.ts';
+import { compareCanvasDocuments, describeOrigin, describePlan, type ArchitectureHistory, type RestoreScope, type RevisionSummary } from './revisionModel.ts';
+import type { ArchitectureRef, ChangeRecorder, RevisionService } from './revisionService.ts';
+import type { HistoryDiffProvider } from './historyDiff.ts';
+
+export interface RestoreCenterPanelHost {
+	project(): { readonly workspaceId: string; readonly displayName: string; readonly architectures: readonly { readonly architectureId: string; readonly displayName: string }[] } | undefined;
+	openArchitectureId(): string | undefined;
+	/** Folder of an architecture on disk, for "compare with the current file". */
+	architectureFolder(architectureId: string): Uri | undefined;
+	/** Unsaved Studio or editor changes that a restore would overwrite; a sentence, or undefined. */
+	blockReason(architectureId: string): string | undefined;
+	/** Puts a restored canvas document into the canvas view state and redraws. */
+	applyCanvas(ref: ArchitectureRef, document: string): Promise<void>;
+	/** Re-reads the architecture after files changed. */
+	refreshArchitecture(ref: ArchitectureRef): Promise<void>;
+	onHistoryChanged(): void;
+}
+
+type Inbound =
+	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' }
+	| { type: 'architecture'; architectureId: string }
+	| { type: 'select'; revisionId: string }
+	| { type: 'compare'; from: string; to: string }
+	| { type: 'compareCanvas'; revisionId: string }
+	| { type: 'diff'; revisionId: string; fileName: string; against: 'parent' | 'current' }
+	| { type: 'diffPair'; from: string; to: string; fileName: string; fromName: string }
+	| { type: 'plan'; revisionId: string; scope: RestoreScope; files: string[] }
+	| { type: 'apply'; planToken: string }
+	| { type: 'name'; revisionId: string }
+	| { type: 'undoRestore'; revisionId: string }
+	| { type: 'recover'; mode: 'rollback' | 'complete' };
+
+const REVISION = /^[0-9a-f]{32}$/;
+const FILE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,200}\.tf(\.json)?$/i;
+
+function parseInbound(value: unknown): Inbound | undefined {
+	if (typeof value !== 'object' || value === null) {
+		return undefined;
+	}
+	const message = value as Record<string, unknown>;
+	const revision = (key: string) => typeof message[key] === 'string' && REVISION.test(message[key] as string);
+	const side = (key: string) => message[key] === 'working' || revision(key);
+	const file = (key: string) => typeof message[key] === 'string' && FILE.test(message[key] as string) && !(message[key] as string).includes('..');
+	switch (message.type) {
+		case 'ready': case 'refresh': case 'snapshot': case 'capture':
+			return { type: message.type };
+		case 'architecture':
+			return typeof message.architectureId === 'string' ? { type: 'architecture', architectureId: message.architectureId } : undefined;
+		case 'select': case 'compareCanvas': case 'name': case 'undoRestore':
+			return revision('revisionId') ? { type: message.type, revisionId: message.revisionId as string } : undefined;
+		case 'compare':
+			return side('from') && side('to') ? { type: 'compare', from: message.from as string, to: message.to as string } : undefined;
+		case 'diff':
+			return revision('revisionId') && file('fileName') && (message.against === 'parent' || message.against === 'current')
+				? { type: 'diff', revisionId: message.revisionId as string, fileName: message.fileName as string, against: message.against } : undefined;
+		case 'diffPair':
+			return side('from') && side('to') && file('fileName') && file('fromName')
+				? { type: 'diffPair', from: message.from as string, to: message.to as string, fileName: message.fileName as string, fromName: message.fromName as string } : undefined;
+		case 'plan': {
+			const scope = message.scope;
+			const files = Array.isArray(message.files) ? message.files.filter((item): item is string => typeof item === 'string' && FILE.test(item)).slice(0, 256) : [];
+			return revision('revisionId') && (scope === 'full' || scope === 'code' || scope === 'files' || scope === 'canvas')
+				? { type: 'plan', revisionId: message.revisionId as string, scope, files } : undefined;
+		}
+		case 'apply':
+			return typeof message.planToken === 'string' && /^hist-[0-9a-f]{32}$/.test(message.planToken) ? { type: 'apply', planToken: message.planToken } : undefined;
+		case 'recover':
+			return message.mode === 'rollback' || message.mode === 'complete' ? { type: 'recover', mode: message.mode } : undefined;
+		default:
+			return undefined;
+	}
+}
+
+export class RestoreCenterPanel {
+	private panel: WebviewPanel | undefined;
+	private architectureId: string | undefined;
+	private history: ArchitectureHistory | undefined;
+	private selectedRevision: string | undefined;
+	private loadToken = 0;
+	private restoring = false;
+
+	constructor(
+		private readonly context: ExtensionContext,
+		private readonly service: RevisionService,
+		private readonly recorder: ChangeRecorder,
+		private readonly diffs: HistoryDiffProvider,
+		private readonly host: RestoreCenterPanelHost,
+	) { }
+
+	get currentArchitectureId(): string | undefined {
+		return this.architectureId;
+	}
+
+	get selectedRevisionId(): string | undefined {
+		return this.selectedRevision;
+	}
+
+	/** Opens or focuses the graph editor, optionally on an architecture and revision. */
+	async open(architectureId?: string, revisionId?: string): Promise<void> {
+		const project = this.host.project();
+		this.architectureId = architectureId
+			?? this.architectureId
+			?? this.host.openArchitectureId()
+			?? project?.architectures[0]?.architectureId;
+		if (revisionId) {
+			this.selectedRevision = revisionId;
+		}
+		if (this.panel) {
+			this.panel.reveal(this.panel.viewColumn ?? ViewColumn.Active);
+			await this.refresh(revisionId);
+			return;
+		}
+		const panel = window.createWebviewPanel('cloudforge.restoreCenter', l10n.t('Restore Center'), ViewColumn.Active, {
+			enableScripts: true,
+			retainContextWhenHidden: true,
+			localResourceRoots: [Uri.joinPath(this.context.extensionUri, 'resources')],
+		});
+		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'history', 'restore-mark.svg');
+		const nonce = randomBytes(16).toString('base64');
+		panel.webview.html = buildRestoreCenterHtml(nonce, panel.webview.cspSource);
+		panel.webview.onDidReceiveMessage(value => void this.handle(parseInbound(value)));
+		panel.onDidDispose(() => {
+			if (this.panel === panel) {
+				this.panel = undefined;
+			}
+		});
+		this.panel = panel;
+	}
+
+	/** Reloads the history of the shown architecture (after a save, restore or architecture change). */
+	async refresh(selectRevisionId?: string): Promise<void> {
+		const panel = this.panel;
+		if (!panel) {
+			return;
+		}
+		const project = this.host.project();
+		const architectures = (project?.architectures ?? []).map(item => ({
+			architectureId: item.architectureId,
+			name: item.displayName,
+			open: item.architectureId === this.host.openArchitectureId(),
+		}));
+		if (!project || !this.architectureId || !architectures.some(item => item.architectureId === this.architectureId)) {
+			this.architectureId = this.host.openArchitectureId() ?? architectures[0]?.architectureId;
+		}
+		if (!project || !this.architectureId) {
+			void panel.webview.postMessage({ type: 'state', architectures, error: l10n.t('Open a CloudForge project to see its architecture history.') });
+			return;
+		}
+		const token = ++this.loadToken;
+		const ref = { workspaceId: project.workspaceId, architectureId: this.architectureId };
+		const result = await this.service.history(ref);
+		if (token !== this.loadToken || !this.panel) {
+			return;
+		}
+		if (!result.ok) {
+			this.history = undefined;
+			void panel.webview.postMessage({ type: 'state', architectures, architectureId: this.architectureId, error: result.message });
+			return;
+		}
+		this.history = result.value;
+		panel.title = l10n.t('Restore Center · {0}', result.value.architectureName);
+		void panel.webview.postMessage({
+			type: 'state',
+			architectures,
+			architectureId: this.architectureId,
+			history: { ...result.value, revisions: result.value.revisions.map(withOriginText) },
+			...(selectRevisionId ?? this.selectedRevision ? { selectRevisionId: selectRevisionId ?? this.selectedRevision } : {}),
+		});
+	}
+
+	private ref(): ArchitectureRef | undefined {
+		const project = this.host.project();
+		return project && this.architectureId ? { workspaceId: project.workspaceId, architectureId: this.architectureId } : undefined;
+	}
+
+	private post(message: Record<string, unknown>): void {
+		void this.panel?.webview.postMessage(message);
+	}
+
+	private async handle(message: Inbound | undefined): Promise<void> {
+		const ref = this.ref();
+		if (!message) {
+			return;
+		}
+		switch (message.type) {
+			case 'ready':
+			case 'refresh':
+				await this.refresh();
+				return;
+			case 'architecture':
+				if (this.host.project()?.architectures.some(item => item.architectureId === message.architectureId)) {
+					this.architectureId = message.architectureId;
+					this.selectedRevision = undefined;
+					await this.refresh();
+					this.host.onHistoryChanged();
+				}
+				return;
+			case 'select': {
+				if (!ref) {
+					return;
+				}
+				this.selectedRevision = message.revisionId;
+				const detail = await this.service.revision(ref, message.revisionId);
+				if (detail.ok) {
+					this.post({ type: 'detail', revision: withOriginText(detail.value) });
+				}
+				this.host.onHistoryChanged();
+				return;
+			}
+			case 'compare':
+				if (ref) {
+					const comparison = await this.service.compare(ref, message.from, message.to);
+					if (comparison.ok) {
+						this.post({ type: 'comparison', comparison: comparison.value });
+					} else {
+						void window.showWarningMessage(comparison.message);
+					}
+				}
+				return;
+			case 'compareCanvas':
+				if (ref) {
+					const before = await this.service.readCanvas(ref, message.revisionId);
+					if (!before.ok) {
+						void window.showWarningMessage(before.message);
+						return;
+					}
+					const current = this.recorder.currentCanvas(ref);
+					const difference = compareCanvasDocuments(before.value ?? undefined, current);
+					this.post({ type: 'comparison', comparison: { from: message.revisionId, to: 'working', fromLabel: this.labelOf(message.revisionId), fileChanges: [], resourceChanges: [], canvas: { changed: true }, canvasDifference: difference } });
+				}
+				return;
+			case 'diff':
+				if (ref) {
+					await this.openDiff(ref, message.revisionId, message.fileName, message.against);
+				}
+				return;
+			case 'diffPair':
+				if (ref) {
+					await this.openPairDiff(ref, message.from, message.to, message.fromName, message.fileName);
+				}
+				return;
+			case 'plan':
+				if (ref) {
+					await this.plan(ref, message.revisionId, message.scope, message.files);
+				}
+				return;
+			case 'apply':
+				if (ref) {
+					await this.apply(ref, message.planToken);
+				}
+				return;
+			case 'name':
+				if (ref) {
+					await this.nameRevision(ref, message.revisionId);
+				}
+				return;
+			case 'undoRestore':
+				if (ref) {
+					const restore = this.history?.revisions.find(item => item.id === message.revisionId);
+					if (restore?.parentId) {
+						this.selectedRevision = restore.parentId;
+						await this.refresh(restore.parentId);
+						await this.plan(ref, restore.parentId, 'full', []);
+					}
+				}
+				return;
+			case 'snapshot':
+				await this.createSnapshot();
+				return;
+			case 'capture':
+				if (ref) {
+					await this.recorder.recordNow(ref, { origin: 'external', operation: 'external', label: l10n.t('Changes made outside CloudForge'), authoring: 'unknown' });
+					await this.refresh();
+					this.host.onHistoryChanged();
+				}
+				return;
+			case 'recover':
+				if (ref) {
+					await this.recover(ref, message.mode);
+				}
+				return;
+		}
+	}
+
+	private labelOf(revisionId: string): string | undefined {
+		const revision = this.history?.revisions.find(item => item.id === revisionId);
+		return revision ? revision.name ?? revision.label : undefined;
+	}
+
+	private currentFileUri(architectureId: string, fileName: string): Uri | undefined {
+		const folder = this.host.architectureFolder(architectureId);
+		return folder ? Uri.joinPath(folder, fileName) : undefined;
+	}
+
+	private async fileExists(uri: Uri | undefined): Promise<boolean> {
+		if (!uri) {
+			return false;
+		}
+		try {
+			await workspace.fs.stat(uri);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** The change a revision made to a file (parent → revision), or the revision vs. the file now. */
+	async openDiff(ref: ArchitectureRef, revisionId: string, fileName: string, against: 'parent' | 'current'): Promise<void> {
+		const revision = this.history?.revisions.find(item => item.id === revisionId);
+		const after = await this.service.readFile(ref, revisionId, fileName);
+		if (against === 'current') {
+			if (!after.ok) {
+				void window.showWarningMessage(after.message);
+				return;
+			}
+			const current = this.currentFileUri(ref.architectureId, fileName);
+			await this.diffs.openPair(
+				l10n.t('{0} ({1} ↔ Current)', fileName, revision ? `#${revision.sequence}` : l10n.t('Revision')),
+				fileName, after.value,
+				await this.fileExists(current) ? current : undefined,
+			);
+			return;
+		}
+		const renamedFrom = revision?.changes.find(change => change.path === fileName && change.change === 'renamed')?.from;
+		const before = revision?.parentId ? await this.service.readFile(ref, revision.parentId, renamedFrom ?? fileName) : undefined;
+		await this.diffs.openTexts(
+			l10n.t('{0} (#{1})', fileName, revision?.sequence ?? '?'),
+			renamedFrom ?? fileName, before?.ok ? before.value : '',
+			fileName, after.ok ? after.value : '',
+		);
+	}
+
+	private async openPairDiff(ref: ArchitectureRef, from: string, to: string, fromName: string, toName: string): Promise<void> {
+		const read = async (side: string, name: string): Promise<{ text?: string; uri?: Uri }> => {
+			if (side === 'working') {
+				const uri = this.currentFileUri(ref.architectureId, name);
+				return await this.fileExists(uri) ? { uri } : { text: '' };
+			}
+			const result = await this.service.readFile(ref, side, name);
+			return { text: result.ok ? result.value : '' };
+		};
+		const left = await read(from, fromName);
+		const right = await read(to, toName);
+		const label = (side: string) => side === 'working' ? l10n.t('Current') : this.labelOf(side) ?? side.slice(0, 8);
+		if (right.uri) {
+			await this.diffs.openPair(l10n.t('{0} ({1} ↔ {2})', toName, label(from), label(to)), fromName, left.text ?? '', right.uri);
+		} else {
+			await this.diffs.openTexts(l10n.t('{0} ({1} ↔ {2})', toName, label(from), label(to)), fromName, left.text ?? '', toName, right.text ?? '');
+		}
+	}
+
+	private async ensureOpen(ref: ArchitectureRef): Promise<boolean> {
+		if (this.host.openArchitectureId() === ref.architectureId) {
+			return true;
+		}
+		const name = this.host.project()?.architectures.find(item => item.architectureId === ref.architectureId)?.displayName ?? '';
+		const open = l10n.t('Open {0}', name);
+		const choice = await window.showInformationMessage(l10n.t('Restoring writes files, so {0} needs to be the open architecture.', name), open);
+		if (choice !== open) {
+			return false;
+		}
+		await commands.executeCommand('cloudforge.openArchitectureCanvas', ref.architectureId);
+		return this.host.openArchitectureId() === ref.architectureId;
+	}
+
+	async plan(ref: ArchitectureRef, revisionId: string, scope: RestoreScope, files: readonly string[]): Promise<void> {
+		if (!await this.ensureOpen(ref)) {
+			this.post({ type: 'plan', error: true });
+			return;
+		}
+		await this.recorder.flushAll();
+		const result = await this.service.plan(ref, revisionId, scope, files, this.history?.headRevisionId);
+		if (!result.ok) {
+			if (result.code === 'STALE_SOURCE') {
+				await this.refresh(revisionId);
+				const retry = await this.service.plan(ref, revisionId, scope, files, this.history?.headRevisionId);
+				if (retry.ok) {
+					this.post({ type: 'plan', plan: { ...retry.value, sentence: describePlan(retry.value) } });
+					return;
+				}
+			}
+			void window.showWarningMessage(result.message);
+			this.post({ type: 'plan', error: true });
+			return;
+		}
+		this.post({ type: 'plan', plan: { ...result.value, sentence: describePlan(result.value) } });
+	}
+
+	private async apply(ref: ArchitectureRef, planToken: string): Promise<void> {
+		if (this.restoring) {
+			return;
+		}
+		const blocked = this.host.blockReason(ref.architectureId);
+		if (blocked) {
+			void window.showWarningMessage(blocked);
+			this.post({ type: 'busy', busy: false });
+			return;
+		}
+		this.restoring = true;
+		this.recorder.setEnabled(false);
+		try {
+			const result = await this.service.apply(ref, planToken, this.recorder.currentCanvas(ref));
+			if (!result.ok) {
+				void window.showErrorMessage(result.message);
+				await this.refresh();
+				return;
+			}
+			if (result.value.canvasDocument) {
+				this.recorder.rememberCanvas(ref, result.value.canvasDocument);
+				await this.host.applyCanvas(ref, result.value.canvasDocument);
+			}
+			await this.host.refreshArchitecture(ref);
+			await this.refresh(result.value.revision.id);
+			this.host.onHistoryChanged();
+			const undo = l10n.t('Undo restore');
+			void window.showInformationMessage(l10n.t('{0}. The state before it is kept as a checkpoint.', result.value.revision.label), undo).then(async choice => {
+				if (choice === undo) {
+					this.selectedRevision = result.value.checkpointRevisionId;
+					await this.open(ref.architectureId, result.value.checkpointRevisionId);
+					await this.plan(ref, result.value.checkpointRevisionId, 'full', []);
+				}
+			});
+		} finally {
+			this.recorder.setEnabled(true);
+			this.restoring = false;
+		}
+	}
+
+	private async recover(ref: ArchitectureRef, mode: 'rollback' | 'complete'): Promise<void> {
+		if (!await this.ensureOpen(ref)) {
+			return;
+		}
+		this.recorder.setEnabled(false);
+		try {
+			const result = await this.service.recover(ref, mode);
+			if (!result.ok) {
+				void window.showErrorMessage(result.message);
+				return;
+			}
+			await this.host.refreshArchitecture(ref);
+			await this.refresh(result.value.id);
+			this.host.onHistoryChanged();
+			void window.showInformationMessage(result.value.label);
+		} finally {
+			this.recorder.setEnabled(true);
+		}
+	}
+
+	async nameRevision(ref: ArchitectureRef, revisionId: string): Promise<void> {
+		const revision = this.history?.revisions.find(item => item.id === revisionId);
+		const name = await window.showInputBox({
+			title: l10n.t('Name this revision'),
+			prompt: l10n.t('Named snapshots are kept when older history is cleaned up. Leave empty to remove the name.'),
+			value: revision?.name ?? '',
+			validateInput: value => value.length > 80 ? l10n.t('Use 80 characters or fewer.') : undefined,
+		});
+		if (name === undefined) {
+			return;
+		}
+		const result = await this.service.name(ref, revisionId, name.trim() || null);
+		if (!result.ok) {
+			void window.showWarningMessage(result.message);
+			return;
+		}
+		await this.refresh(revisionId);
+		this.host.onHistoryChanged();
+	}
+
+	async createSnapshot(architectureId?: string): Promise<void> {
+		const project = this.host.project();
+		const target = architectureId ?? this.architectureId ?? this.host.openArchitectureId();
+		if (!project || !target) {
+			void window.showInformationMessage(l10n.t('Open a CloudForge architecture to take a snapshot.'));
+			return;
+		}
+		const ref = { workspaceId: project.workspaceId, architectureId: target };
+		const name = await window.showInputBox({
+			title: l10n.t('Create snapshot'),
+			prompt: l10n.t('A named snapshot of the code, files and canvas as they are now. For example: Before networking redesign.'),
+			placeHolder: l10n.t('Working Azure architecture'),
+			validateInput: value => !value.trim() ? l10n.t('Give the snapshot a name.') : value.length > 80 ? l10n.t('Use 80 characters or fewer.') : undefined,
+		});
+		if (!name) {
+			return;
+		}
+		await this.recorder.flushAll();
+		const recorded = await this.recorder.recordNow(ref, { origin: 'user', operation: 'snapshot', kind: 'snapshot', name: name.trim(), label: name.trim() });
+		if (recorded) {
+			void window.showInformationMessage(l10n.t('Snapshot "{0}" saved.', name.trim()));
+			if (this.panel && this.architectureId === target) {
+				await this.refresh(recorded.id);
+			}
+			this.host.onHistoryChanged();
+		}
+	}
+
+	async copyRevisionId(revisionId: string): Promise<void> {
+		await env.clipboard.writeText(revisionId);
+	}
+}
+
+function withOriginText<T extends RevisionSummary>(revision: T): T & { readonly originText: string } {
+	return { ...revision, originText: describeOrigin(revision) };
+}

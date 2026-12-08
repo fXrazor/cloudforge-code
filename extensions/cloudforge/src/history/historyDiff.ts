@@ -18,7 +18,7 @@ import {
 } from 'vscode';
 
 export const CLOUDFORGE_HISTORY_SCHEME = 'cloudforge-history';
-const MAX_CACHED_DIFFS = 8;
+const MAX_CACHED_DIFFS = 16;
 
 export class HistoryDiffProvider implements TextDocumentContentProvider, Disposable {
 	private readonly changeEmitter = new EventEmitter<Uri>();
@@ -47,6 +47,25 @@ export class HistoryDiffProvider implements TextDocumentContentProvider, Disposa
 		const title = current
 			? l10n.t('{0} (Saved copy ↔ Current)', fileName)
 			: l10n.t('{0} (Saved copy ↔ Not on disk)', fileName);
+		await commands.executeCommand('vscode.diff', left, right, title, { preview: true });
+	}
+
+	/** Restore Center: a revision's text on the left, the file on disk (or nothing) on the right. Writes nothing. */
+	async openPair(title: string, leftName: string, leftText: string, current: Uri | undefined): Promise<void> {
+		const id = randomBytes(4).toString('hex');
+		const left = Uri.parse(`${CLOUDFORGE_HISTORY_SCHEME}:/${id}/${encodeURIComponent(leftName)}`);
+		this.remember(left, leftText);
+		const right = current ?? Uri.parse(`${CLOUDFORGE_HISTORY_SCHEME}:/${id}/empty?side=empty`);
+		await commands.executeCommand('vscode.diff', left, right, title, { preview: true });
+	}
+
+	/** Restore Center: two stored texts side by side (read-only, nothing is written). */
+	async openTexts(title: string, leftName: string, leftText: string, rightName: string, rightText: string): Promise<void> {
+		const id = randomBytes(4).toString('hex');
+		const left = Uri.parse(`${CLOUDFORGE_HISTORY_SCHEME}:/${id}/a/${encodeURIComponent(leftName)}`);
+		const right = Uri.parse(`${CLOUDFORGE_HISTORY_SCHEME}:/${id}/b/${encodeURIComponent(rightName)}`);
+		this.remember(left, leftText);
+		this.remember(right, rightText);
 		await commands.executeCommand('vscode.diff', left, right, title, { preview: true });
 	}
 

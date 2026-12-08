@@ -53,7 +53,8 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
-	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot'
+	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
+	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore'
 ]);
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
@@ -199,6 +200,120 @@ function isProviderAlias(value: unknown): value is string {
 
 function isOpaqueId(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+const historyRevisionId = /^[0-9a-f]{32}$/;
+const historyFileName = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,200}\.tf(\.json)?$/i;
+const maxHistoryCanvasBytes = 1536 * 1024;
+
+function optionalText(value: unknown, max: number): boolean {
+	return value === undefined || value === null || (typeof value === 'string' && value.length <= max);
+}
+
+/**
+ * Restore Center (Stage 17). Revision IDs are the service's 32-hex IDs; file names are plain
+ * `.tf` / `.tf.json` names in the architecture folder; a canvas document is bounded JSON text.
+ */
+export function validateHistoryParams(method: string, value: Record<string, unknown>): Record<string, unknown> | undefined {
+	if (!isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
+		return undefined;
+	}
+	const scope = { workspaceId: value.workspaceId, architectureId: value.architectureId };
+	const revision = (key: string) => typeof value[key] === 'string' && historyRevisionId.test(value[key] as string);
+	const canvas = (key: string) => value[key] === undefined || (typeof value[key] === 'string' && Buffer.byteLength(value[key] as string, 'utf8') <= maxHistoryCanvasBytes);
+	const retention = value.maxRevisions === undefined || (typeof value.maxRevisions === 'number' && Number.isInteger(value.maxRevisions) && value.maxRevisions >= 20 && value.maxRevisions <= 5000);
+	switch (method) {
+		case 'getArchitectureHistory': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'limit', 'beforeSequence'])) {
+				return undefined;
+			}
+			if (value.limit !== undefined && (typeof value.limit !== 'number' || !Number.isInteger(value.limit) || value.limit < 1 || value.limit > 1000)) {
+				return undefined;
+			}
+			if (value.beforeSequence !== undefined && (typeof value.beforeSequence !== 'number' || !Number.isInteger(value.beforeSequence) || value.beforeSequence < 0)) {
+				return undefined;
+			}
+			return { ...scope, ...(value.limit !== undefined ? { limit: value.limit } : {}), ...(value.beforeSequence !== undefined ? { beforeSequence: value.beforeSequence } : {}) };
+		}
+		case 'getHistoryRevision':
+		case 'readHistoryCanvas':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId']) && revision('revisionId') ? { ...scope, revisionId: value.revisionId } : undefined;
+		case 'readHistoryFile':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId', 'fileName']) && revision('revisionId') && typeof value.fileName === 'string' && historyFileName.test(value.fileName) && !value.fileName.includes('..')
+				? { ...scope, revisionId: value.revisionId, fileName: value.fileName }
+				: undefined;
+		case 'compareHistoryRevisions': {
+			const side = (key: string) => value[key] === 'working' || revision(key);
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'from', 'to']) && side('from') && side('to') ? { ...scope, from: value.from, to: value.to } : undefined;
+		}
+		case 'recordHistoryRevision': {
+			const keys = ['workspaceId', 'architectureId', 'label', 'description', 'origin', 'operation', 'kind', 'name', 'txId', 'authoring', 'canvas', 'agent', 'subsystems', 'maxRevisions'];
+			if (!hasOnlyKeys(value, keys) || !optionalText(value.label, 160) || !optionalText(value.description, 600) || !optionalText(value.name, 80) || !optionalText(value.txId, 64) || !canvas('canvas') || !retention) {
+				return undefined;
+			}
+			for (const key of ['origin', 'operation', 'kind', 'authoring']) {
+				if (value[key] !== undefined && (typeof value[key] !== 'string' || !/^[a-z-]{1,40}$/.test(value[key] as string))) {
+					return undefined;
+				}
+			}
+			if (value.subsystems !== undefined && (!Array.isArray(value.subsystems) || value.subsystems.length > 4 || value.subsystems.some(item => item !== 'canvas' && item !== 'resource' && item !== 'code' && item !== 'files'))) {
+				return undefined;
+			}
+			let agent: Record<string, unknown> | undefined;
+			if (value.agent !== undefined) {
+				const raw = value.agent;
+				if (!isRecord(raw) || !hasOnlyKeys(raw, ['source', 'task', 'outcome']) || typeof raw.source !== 'string' || raw.source.length === 0 || raw.source.length > 80 || !optionalText(raw.task, 160) || !optionalText(raw.outcome, 40)) {
+					return undefined;
+				}
+				agent = { source: raw.source, ...(typeof raw.task === 'string' ? { task: raw.task } : {}), ...(typeof raw.outcome === 'string' ? { outcome: raw.outcome } : {}) };
+			}
+			const out: Record<string, unknown> = { ...scope };
+			for (const key of keys.slice(2)) {
+				if (key !== 'agent' && value[key] !== undefined && value[key] !== null) {
+					out[key] = value[key];
+				}
+			}
+			if (agent) {
+				out.agent = agent;
+			}
+			return out;
+		}
+		case 'nameHistoryRevision':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId', 'name']) && revision('revisionId') && (value.name === null || (typeof value.name === 'string' && value.name.length <= 80))
+				? { ...scope, revisionId: value.revisionId, name: value.name }
+				: undefined;
+		case 'planHistoryRestore': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'revisionId', 'scope', 'files', 'expectedHeadRevisionId']) || !revision('revisionId')) {
+				return undefined;
+			}
+			if (value.scope !== 'full' && value.scope !== 'code' && value.scope !== 'files' && value.scope !== 'canvas') {
+				return undefined;
+			}
+			if (value.files !== undefined && (!Array.isArray(value.files) || value.files.length > 256 || value.files.some(name => typeof name !== 'string' || !historyFileName.test(name) || name.includes('..')))) {
+				return undefined;
+			}
+			if (value.expectedHeadRevisionId !== undefined && !revision('expectedHeadRevisionId')) {
+				return undefined;
+			}
+			return {
+				...scope,
+				revisionId: value.revisionId,
+				scope: value.scope,
+				...(value.files !== undefined ? { files: value.files } : {}),
+				...(value.expectedHeadRevisionId !== undefined ? { expectedHeadRevisionId: value.expectedHeadRevisionId } : {})
+			};
+		}
+		case 'applyHistoryRestore':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'planToken', 'currentCanvas', 'maxRevisions']) && typeof value.planToken === 'string' && /^hist-[0-9a-f]{32}$/.test(value.planToken) && canvas('currentCanvas') && retention
+				? { ...scope, planToken: value.planToken, ...(value.currentCanvas !== undefined ? { currentCanvas: value.currentCanvas } : {}), ...(value.maxRevisions !== undefined ? { maxRevisions: value.maxRevisions } : {}) }
+				: undefined;
+		case 'recoverHistoryRestore':
+			return hasOnlyKeys(value, ['workspaceId', 'architectureId', 'mode', 'maxRevisions']) && (value.mode === 'rollback' || value.mode === 'complete') && retention
+				? { ...scope, mode: value.mode, ...(value.maxRevisions !== undefined ? { maxRevisions: value.maxRevisions } : {}) }
+				: undefined;
+		default:
+			return undefined;
+	}
 }
 
 /** A display or folder name. The service applies the full Windows naming rules. */
@@ -1377,6 +1492,17 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(method === 'applyRestoreSnapshot' ? { previewToken: value.previewToken } : {})
 			};
 		}
+		case 'getArchitectureHistory':
+		case 'getHistoryRevision':
+		case 'readHistoryFile':
+		case 'readHistoryCanvas':
+		case 'compareHistoryRevisions':
+		case 'recordHistoryRevision':
+		case 'nameHistoryRevision':
+		case 'planHistoryRestore':
+		case 'applyHistoryRestore':
+		case 'recoverHistoryRestore':
+			return validateHistoryParams(method, value);
 		case 'listRecoverySnapshots':
 		case 'recoverUpgradeJournal': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {

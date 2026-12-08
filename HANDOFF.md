@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Restore Center: architecture history, revision graph and restore (Stage 17) — 8 December 2026
+
+Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
+
+- Replaces the old Restore sidebar (`restoreCenter.ts`, `restoreHtml.ts`, `restoreModel.ts`, deleted) with: the **History Explorer** view (`history/historyExplorer.ts`) in the `cloudforge-restore` container, and the **Restore Center** editor (`history/restoreCenterPanel.ts`, `restoreCenterPage.ts`): virtualised revision graph, Revision Inspector, compare, plan → confirm → restore. Ctrl+Alt+H opens it.
+- `history/revisionService.ts`: typed Stage 17 calls and `ChangeRecorder` (one revision per finished operation; writes 0.7 s, layout 4 s). `intentForServiceWrite` labels guarded writes. `history/intents.ts`: AI and template imports note their intent and take a checkpoint first (`learningPanel.ts`, template apply in `extension.ts`).
+- `canvasPanel.ts`: `onViewStateSaved` feeds layout changes to the recorder; `restoreLayout` closes the canvas tab, writes the restored layout into view state and lets the panel reopen it.
+- Bridge: 10 methods added to the renderer allowlist (`cloudForgeService.contribution.ts`), the method union (`cloudForgeService.ts`) and `validateHistoryParams` (`cloudForgeServiceChannel.ts`). Plan/apply/recover only for the active architecture.
+- Settings: `cloudforge.history.maxRevisions` (500), `cloudforge.history.recordLayoutChanges` (true).
+- Kept as is: ForgeHistory (Timeline, Studio History tab) and Stage 16 file backups ("Older file backups" link in the explorer).
+- Checks (Linux container): extension `tsc --noEmit` clean; `node --test extensions/cloudforge/test/*.test.ts` 324 pass, including the new `restoreCenter.test.ts`. The channel test in `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` was added but not run (no node_modules here).
+- Not run: Windows build, the installed Workbench, Playwright. Dale's checklist: project files `restore-center/TEST-CHECKLIST.md`.
+- Next: Dale's Windows test; then move Timeline / Studio History tab onto Stage 17 and add Stage 17 fixtures.
+
+The "Restore graph: lane, side inspector, and activity icon" entry below describes the replaced sidebar; its icon is still used.
+
 ## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 8 December 2026
 
 - **Installer path (overwrote latest per user instruction):** `Z:\CFStage\CloudForgeSetup-x64.exe`

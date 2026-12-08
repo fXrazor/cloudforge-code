@@ -69,6 +69,8 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
+	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
+	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
@@ -783,6 +785,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'viewState':
 				if (this.graph) {
 					await this.saveViewState(this.graph, message.state);
+					this.host.onViewStateSaved?.(this.graph, message.state);
 				}
 				return;
 			case 'refresh':
@@ -1906,6 +1909,38 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	hasUnsavedChangesFor(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.hasUnsavedChanges === true;
+	}
+
+	/** The saved layout of an architecture (id first, then name), for Restore Center records. */
+	viewStateFor(architectureId: string, architectureName: string): Record<string, unknown> | undefined {
+		const map = this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {});
+		const value = map[architectureId] ?? map[`name:${architectureName}`];
+		return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+	}
+
+	/**
+	 * Restore Center: puts a historical layout (positions, frames, notes, drawings, icons) back into
+	 * the saved view state, keeping presentation (theme, zoom, selection). An open tab of that
+	 * architecture is closed so it reopens from the restored layout instead of keeping the old one.
+	 * Returns true when a tab was closed and should be reopened.
+	 */
+	async restoreLayout(scope: ArchitectureScope, architectureName: string, layout: Record<string, unknown>): Promise<boolean> {
+		// Close the tab first, so a last save of its old layout cannot land on top of the restored one.
+		const entry = this.tabs.get(this.key(scope));
+		if (entry) {
+			this.tabs.delete(this.key(scope));
+			entry.panel.dispose();
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
+		const previous = (current[scope.architectureId] ?? current[`name:${architectureName}`] ?? {}) as Record<string, unknown>;
+		const merged = sanitizeViewState({ ...previous, ...layout });
+		for (const key of [scope.architectureId, `name:${architectureName}`]) {
+			delete current[key];
+			current[key] = merged;
+		}
+		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
+		return entry !== undefined;
 	}
 
 	isOpenFor(scope: ArchitectureScope): boolean {

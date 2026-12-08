@@ -87,7 +87,11 @@ import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
 import { HistoryDiffProvider } from './history/historyDiff';
-import { activateRestoreCenter } from './history/restoreCenter';
+import { activateHistoryExplorer } from './history/historyExplorer';
+import { checkpointBeforeChange, noteHistoryIntent, registerHistoryIntentHandlers } from './history/intents';
+import { RestoreCenterPanel } from './history/restoreCenterPanel';
+import { canvasHistoryDocument } from './history/revisionModel';
+import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providersInUse, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
@@ -518,6 +522,9 @@ function errorMessage(code: string): string {
 	}
 }
 
+/** Restore Center: told about every successful service call, so writes become history revisions. */
+let serviceCallListener: ((method: string, params: Record<string, unknown>, value: unknown) => void) | undefined;
+
 async function callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>> {
 	let result: unknown;
 	try {
@@ -529,6 +536,7 @@ async function callService<T>(method: string, params: Record<string, unknown>): 
 		return { ok: false, error: { code: 'SERVICE_ERROR' } };
 	}
 	if (result.ok === true) {
+		serviceCallListener?.(method, params, result.value);
 		return { ok: true, value: result.value as T };
 	}
 	return {
@@ -713,6 +721,38 @@ export function activate(context: ExtensionContext): void {
 	let currentArchitectureName = l10n.t('Architecture');
 	let forgeHistory: ForgeHistory | undefined;
 	let restoreCenter: { refresh(): void } | undefined;
+	// Restore Center (Stage 17): the service keeps architecture history; this records why things changed.
+	const historyConfig = () => workspace.getConfiguration('cloudforge.history');
+	const revisionService = new RevisionService(callService, () => Math.min(5000, Math.max(20, historyConfig().get<number>('maxRevisions', 500))));
+	let historyErrorShown = false;
+	const changeRecorder = new ChangeRecorder(revisionService, {
+		writeDelayMs: 700,
+		layoutDelayMs: 4000,
+		recordLayout: () => historyConfig().get<boolean>('recordLayoutChanges', true),
+		onError: message => {
+			if (!historyErrorShown) {
+				historyErrorShown = true;
+				void window.showWarningMessage(l10n.t('CloudForge saved your change but could not add it to the architecture history: {0}', message));
+			}
+		},
+	});
+	context.subscriptions.push(
+		changeRecorder.onDidRecord(() => restoreCenter?.refresh()),
+		registerHistoryIntentHandlers({
+			note: (ref, intent) => changeRecorder.noteWrite(ref, intent),
+			checkpoint: async (ref, label) => {
+				await changeRecorder.flushAll();
+				await changeRecorder.recordNow(ref, { origin: 'system', operation: 'checkpoint', kind: 'checkpoint', label });
+			},
+		}),
+		{ dispose: () => { serviceCallListener = undefined; void changeRecorder.flushAll(); } },
+	);
+	serviceCallListener = (method, params, value) => {
+		const intent = intentForServiceWrite(method, value);
+		if (intent && typeof params.workspaceId === 'string' && typeof params.architectureId === 'string') {
+			changeRecorder.noteWrite({ workspaceId: params.workspaceId, architectureId: params.architectureId }, intent);
+		}
+	};
 	const projectControllerRef: { current?: ReturnType<typeof activateProjects> } = {};
 	const terraformProvidersRef: { current?: ReturnType<typeof registerTerraformEditorProviders> } = {};
 	const canvasRef: { current?: CloudForgeCanvasTabs } = {};
@@ -2247,6 +2287,10 @@ export function activate(context: ExtensionContext): void {
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
+		},
+		onViewStateSaved(graph, state) {
+			// Moves, resizes and drawings: one layout revision once the person pauses.
+			changeRecorder.noteLayout({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasHistoryDocument(state as unknown as Record<string, unknown>));
 		},
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
@@ -4709,41 +4753,205 @@ export function activate(context: ExtensionContext): void {
 		}
 		await historyDiff.openSavedCopy(fileName, preview.restoredContents, current);
 	};
-	restoreCenter = activateRestoreCenter(context, {
-		getProject: () => {
-			const project = projectControllerRef.current?.current;
-			return project ? { workspaceId: project.workspaceId, displayName: project.displayName, architectures: project.architectures } : undefined;
-		},
-		getOpenArchitectureId: () => provider.getGraph()?.architectureId,
-		getActiveFilePath: () => {
-			const editor = window.activeTextEditor;
-			return editor?.document.uri.scheme === 'file' ? editor.document.uri.fsPath : undefined;
-		},
-		getWorkingCopy: architectureName => {
-			const files = workingCopyFiles(architectureName, workspace.textDocuments.map(document => ({
-				path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
-				dirty: document.isDirty,
-			})));
-			if (files.length === 0) {
-				return undefined;
+	// ----- Restore Center: activity-bar History Explorer + revision graph editor -----
+	const architectureFolder = (architectureId: string): Uri | undefined => {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const projectFolder = controller?.projectFolder();
+		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
+		if (project && projectFolder && architecture) {
+			return architecture.source === 'local' && isPathComponent(architecture.displayName)
+				? Uri.joinPath(projectFolder, 'architectures', architecture.displayName)
+				: undefined;
+		}
+		return provider.getGraph()?.architectureId === architectureId ? workspace.workspaceFolders?.[0]?.uri : undefined;
+	};
+	const historyProject = () => {
+		const project = projectControllerRef.current?.current;
+		return project ? { workspaceId: project.workspaceId, displayName: project.displayName, architectures: project.architectures } : undefined;
+	};
+	const architectureName = (architectureId: string): string => historyProject()?.architectures.find(item => item.architectureId === architectureId)?.displayName ?? currentArchitectureName;
+	// The canvas layout is part of every revision, so remember it before the first record.
+	const rememberLayout = (ref: ArchitectureRef) => {
+		if (!changeRecorder.currentCanvas(ref)) {
+			changeRecorder.rememberCanvas(ref, canvasHistoryDocument(canvas.viewStateFor(ref.architectureId, architectureName(ref.architectureId))));
+		}
+	};
+	const restorePanel = new RestoreCenterPanel(context, revisionService, changeRecorder, historyDiff, {
+		project: historyProject,
+		openArchitectureId: () => provider.getGraph()?.architectureId,
+		architectureFolder,
+		blockReason: architectureId => {
+			const graph = provider.getGraph();
+			if (!graph || graph.architectureId !== architectureId) {
+				return l10n.t('Open this architecture before restoring it.');
 			}
-			const openId = provider.getGraph()?.architectureId;
-			const sync = lastWorkingSync && lastWorkingSync.architectureId === openId ? lastWorkingSync : undefined;
-			return { files, detail: sync?.detail ?? 'Live unsaved', tone: sync?.tone ?? 'work' };
+			if (canvas.hasUnsavedChangesFor(graph)) {
+				return l10n.t('Save or discard Studio changes before restoring. A restore never overwrites unsaved work.');
+			}
+			if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+				return l10n.t('Save or discard unsaved Terraform editor changes before restoring.');
+			}
+			return undefined;
 		},
-		openHistoryFile: (architectureId, fileName, stepId) => revealHistoryFile(architectureId, fileName, stepId),
-		load: async (workspaceId, architectureId, architectureName) => {
-			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
-			if (!listResult.ok) {
-				return { steps: [], error: errorMessage(listResult.error.code) };
+		applyCanvas: async (ref, document) => {
+			let layout: Record<string, unknown>;
+			try {
+				layout = JSON.parse(document) as Record<string, unknown>;
+			} catch {
+				return;
 			}
-			const snapshots = parseRecoverySnapshots(listResult.value);
-			if (!snapshots) {
-				return { steps: [], error: l10n.t('CloudForge received an unexpected recovery history.') };
+			const reopened = await canvas.restoreLayout(ref, architectureName(ref.architectureId), layout);
+			if (reopened) {
+				await commands.executeCommand('cloudforge.openArchitectureCanvas', ref.architectureId);
 			}
-			return { steps: forgeHistory?.rowsFor(workspaceId, architectureId, snapshots, undefined, architectureName) ?? [] };
+		},
+		refreshArchitecture: async ref => {
+			const refreshed = await showGraph(provider, treeView, ref.workspaceId, ref.architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName), { historyCheckpoint: true });
+			}
+			canvas.reloadHistory();
+		},
+		onHistoryChanged: () => explorer.refresh(),
+	});
+	const explorer = activateHistoryExplorer(context, revisionService, {
+		project: historyProject,
+		openArchitectureId: () => provider.getGraph()?.architectureId,
+		graphArchitectureId: () => restorePanel.currentArchitectureId,
+		selectedRevisionId: () => restorePanel.selectedRevisionId,
+		unsavedFiles: architectureId => workingCopyFiles(architectureName(architectureId), workspace.textDocuments.map(document => ({
+			path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
+			dirty: document.isDirty,
+		}))),
+		openGraph: (architectureId, revisionId) => restorePanel.open(architectureId, revisionId),
+		createSnapshot: architectureId => {
+			const project = historyProject();
+			if (project) {
+				rememberLayout({ workspaceId: project.workspaceId, architectureId });
+			}
+			return restorePanel.createSnapshot(architectureId);
+		},
+		recordNow: async architectureId => {
+			const project = historyProject();
+			if (project) {
+				await changeRecorder.recordNow({ workspaceId: project.workspaceId, architectureId }, { origin: 'external', operation: 'external', label: l10n.t('Changes made outside CloudForge'), authoring: 'unknown' });
+			}
 		},
 	});
+	restoreCenter = {
+		refresh: () => {
+			explorer.refresh();
+			void restorePanel.refresh();
+		},
+	};
+	const revisionArgument = (value: unknown): string | undefined => {
+		const record = value as { revisionId?: unknown } | undefined;
+		return typeof record?.revisionId === 'string' && /^[0-9a-f]{32}$/.test(record.revisionId) ? record.revisionId : undefined;
+	};
+	const panelRef = (): ArchitectureRef | undefined => {
+		const project = historyProject();
+		const architectureId = restorePanel.currentArchitectureId;
+		return project && architectureId ? { workspaceId: project.workspaceId, architectureId } : undefined;
+	};
+	const interruptedNoticeShown = new Set<string>();
+	let lastGraphKey = '';
+	context.subscriptions.push(
+		commands.registerCommand('cloudforge.restoreCenter.open', async (architectureId?: unknown) => {
+			await restorePanel.open(typeof architectureId === 'string' ? architectureId : undefined);
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.createSnapshot', async () => {
+			const architectureId = restorePanel.currentArchitectureId ?? provider.getGraph()?.architectureId;
+			const project = historyProject();
+			if (project && architectureId) {
+				rememberLayout({ workspaceId: project.workspaceId, architectureId });
+			}
+			await restorePanel.createSnapshot(architectureId);
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.restoreRevision', async (context?: unknown) => {
+			const revisionId = revisionArgument(context);
+			const ref = panelRef();
+			if (revisionId && ref) {
+				await restorePanel.open(ref.architectureId, revisionId);
+				await restorePanel.plan(ref, revisionId, 'full', []);
+			}
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.compareWithCurrent', async (context?: unknown) => {
+			const revisionId = revisionArgument(context);
+			const ref = panelRef();
+			if (revisionId && ref) {
+				const comparison = await revisionService.compare(ref, revisionId, 'working');
+				if (comparison.ok && comparison.value.fileChanges.length) {
+					const first = comparison.value.fileChanges.find(change => change.change !== 'deleted') ?? comparison.value.fileChanges[0];
+					await restorePanel.openDiff(ref, revisionId, first.from ?? first.path, 'current');
+				} else if (comparison.ok) {
+					void window.showInformationMessage(l10n.t('The Terraform files match this revision.'));
+				} else {
+					void window.showWarningMessage(comparison.message);
+				}
+			}
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.nameRevision', async (context?: unknown) => {
+			const revisionId = revisionArgument(context);
+			const ref = panelRef();
+			if (revisionId && ref) {
+				await restorePanel.nameRevision(ref, revisionId);
+			}
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.copyRevisionId', async (context?: unknown) => {
+			const revisionId = revisionArgument(context);
+			if (revisionId) {
+				await restorePanel.copyRevisionId(revisionId);
+			}
+		}),
+		// A file saved from the code editor is a hand-written change, told apart from canvas output.
+		workspace.onDidSaveTextDocument(document => {
+			const project = historyProject();
+			const folder = document.uri.scheme === 'file' ? architectureFolderName(document.uri.fsPath) : undefined;
+			const fileName = document.uri.path.split('/').pop() ?? '';
+			if (!project || !folder || !/\.tf(\.json)?$/i.test(fileName)) {
+				return;
+			}
+			const architecture = project.architectures.find(item => item.displayName.toLowerCase() === folder.toLowerCase());
+			if (architecture) {
+				changeRecorder.noteWrite({ workspaceId: project.workspaceId, architectureId: architecture.architectureId }, {
+					origin: 'user', operation: 'code-edit', authoring: 'manual', label: l10n.t('Edited {0} in the code editor', fileName),
+				});
+			}
+		}),
+		// Opening or refreshing an architecture records anything changed outside CloudForge (or
+		// starts its history), and warns once about an interrupted restore.
+		provider.onDidChangeGraph(() => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return;
+			}
+			const key = `${graph.workspaceId}\n${graph.architectureId}\n${graph.sourceRevision}`;
+			if (key === lastGraphKey) {
+				return;
+			}
+			lastGraphKey = key;
+			const ref = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+			rememberLayout(ref);
+			changeRecorder.noteWrite(ref, { origin: 'external', operation: 'external', authoring: 'unknown' });
+			const noticeKey = `${graph.workspaceId}\n${graph.architectureId}`;
+			if (!interruptedNoticeShown.has(noticeKey)) {
+				interruptedNoticeShown.add(noticeKey);
+				void revisionService.history(ref, 1).then(result => {
+					if (result.ok && result.value.recovery) {
+						const open = l10n.t('Open Restore Center');
+						void window.showWarningMessage(l10n.t('A restore of {0} was interrupted. Roll it back or finish it before editing.', result.value.architectureName), open).then(choice => {
+							if (choice === open) {
+								void restorePanel.open(graph.architectureId);
+							}
+						});
+					}
+				});
+			}
+		}),
+	);
 	context.subscriptions.push(commands.registerCommand('cloudforge.extractMirrorSchema', async (rawKey?: unknown) => {
 		const preselectedKey: MirrorPackageKey | undefined = rawKey === undefined ? undefined : parseMirrorPackageKeyStrict(rawKey);
 		if (rawKey !== undefined && !preselectedKey) {
@@ -5097,6 +5305,9 @@ export function activate(context: ExtensionContext): void {
 		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
 			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
 		}
+		// Restore Center: checkpoint first, so the whole import can be reversed as one step.
+		await checkpointBeforeChange(previewed.target, l10n.t('Before adding a template'));
+		noteHistoryIntent(previewed.target, { origin: 'import', operation: 'template-import', authoring: 'generated', label: l10n.t('Added a template to {0}', currentArchitectureName), subsystems: ['files'] });
 		const applied = await callWritable(previewed.target, target => callService<unknown>('applyFocusedSaveBatch', {
 			workspaceId: target.workspaceId,
 			architectureId: target.architectureId,
@@ -5141,6 +5352,13 @@ export function activate(context: ExtensionContext): void {
 		createArchitecture: async (name, files, layout) => {
 			const created = await templatesController.createArchitectureFromTemplateFiles(name, files, layout);
 			if (created) {
+				const createdArchitecture = projectControllerRef.current?.current?.architectures.find(item => item.displayName === name);
+				const createdProject = projectControllerRef.current?.current;
+				if (createdArchitecture && createdProject) {
+					await changeRecorder.recordNow({ workspaceId: createdProject.workspaceId, architectureId: createdArchitecture.architectureId }, {
+						origin: 'import', operation: 'architecture-create', authoring: 'generated', label: l10n.t('Created {0} from a template', name), subsystems: ['files'],
+					});
+				}
 				await forgeHistory?.recordOperation({
 					architectureName: name,
 					label: l10n.t('Created {0} from a template', name),
