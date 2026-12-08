@@ -1269,7 +1269,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
-	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
+	/** `auto`: written by Studio Auto mode, so history groups a typing session into one revision. */
+	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
@@ -1866,6 +1867,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				fileName: value.fileName,
 				contents: value.contents,
 				previewToken: value.previewToken,
+				...(value.auto === true ? { auto: true as const } : {}),
 			};
 		case 'requestSaveAllPreview': {
 			if (!Array.isArray(value.files) || value.files.length === 0 || value.files.length > MAX_SAVE_ALL_FILES) {

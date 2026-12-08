@@ -7,7 +7,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, window, type ExtensionContext, type WebviewView, type WebviewViewProvider } from 'vscode';
-import { describeOrigin, recentlyModifiedResources, type ArchitectureHistory, type RevisionSummary } from './revisionModel.ts';
+import { describeOrigin, recentlyModifiedResources, summarizeWorkingState, type ArchitectureHistory, type RevisionSummary, type WorkingState, type WorkingSummary } from './revisionModel.ts';
 import type { RevisionService } from './revisionService.ts';
 
 export interface HistoryExplorerHost {
@@ -16,8 +16,8 @@ export interface HistoryExplorerHost {
 	/** The architecture the graph editor shows, so both stay on the same one. */
 	graphArchitectureId(): string | undefined;
 	selectedRevisionId(): string | undefined;
-	/** Unsaved editor files of an architecture (not yet a revision). */
-	unsavedFiles(architectureId: string): readonly string[];
+	/** Unsaved editors and canvas, and a save on its way into history (workbench state). */
+	workingState(ref: { readonly workspaceId: string; readonly architectureId: string }): WorkingState;
 	openGraph(architectureId: string, revisionId?: string): Promise<void>;
 	createSnapshot(architectureId: string): Promise<void>;
 	recordNow(architectureId: string): Promise<void>;
@@ -43,7 +43,7 @@ export interface ExplorerPage {
 	readonly architectures: readonly { readonly architectureId: string; readonly name: string; readonly open: boolean }[];
 	readonly architectureId?: string;
 	readonly history?: ArchitectureHistory;
-	readonly unsaved: readonly string[];
+	readonly working?: WorkingSummary;
 	readonly selectedRevisionId?: string;
 	readonly error?: string;
 	readonly now: number;
@@ -82,16 +82,14 @@ export function buildExplorerHtml(page: ExplorerPage, nonce: string, cspSource: 
 		if (history.recovery) {
 			body += `<div class="warn" role="alert"><strong>A restore was interrupted.</strong> Open the revision graph to roll it back or finish it.<button type="button" class="link" data-action="graph">Open revision graph</button></div>`;
 		}
-		body += group('Current working revision', head
+		body += group('Current revision', head
 			? `<ul>${revisionItem(head, page)}</ul><p class="note">${escapeHtml(describeOrigin(head))} · ${head.resourceCount} resources · ${head.fileCount} files</p>`
 			: '<p class="note">No revision yet. The first save or snapshot starts the history.</p>');
-		const pending = [
-			...page.unsaved.map(name => `<li class="file"><span class="mark unsaved">●</span>${escapeHtml(name)} <span class="note">unsaved in editor</span></li>`),
-			...history.pendingChanges.map(change => `<li class="file"><span class="mark ${escapeHtml(change.change)}">${change.change[0].toUpperCase()}</span>${escapeHtml(change.path)} <span class="note">not recorded</span></li>`),
-		];
-		body += group('Pending changes', pending.length
-			? `<ul>${pending.join('')}</ul>${history.pendingChanges.length ? '<button type="button" class="link" data-action="record">Record these changes now</button>' : ''}`
-			: '<p class="note">Everything is recorded.</p>', pending.length > 0, pending.length);
+		const working = page.working;
+		if (working) {
+			const files = working.files.map(file => `<li class="file"><span class="mark ${file.state === 'unsaved' ? 'unsaved' : 'saved'}" title="${file.state === 'unsaved' ? 'Unsaved in the editor' : 'Saved'}">${file.state === 'unsaved' ? '●' : '✓'}</span>${escapeHtml(file.path)}</li>`).join('');
+			body += group('Working changes', `<p class="status ${escapeHtml(working.tone)}" role="status"><strong>${escapeHtml(working.title)}</strong> · ${escapeHtml(working.detail)}</p>${files ? `<ul>${files}</ul>` : ''}${working.tone === 'unsaved' ? '<button type="button" class="link" data-action="saveAll">Save all</button>' : ''}${working.canRecord ? '<button type="button" class="link" data-action="record">Add to history now</button>' : ''}`, working.tone !== 'clean', working.files.length || undefined);
+		}
 		const snapshots = revisions.filter(item => item.kind === 'snapshot' || item.name);
 		body += group('Named snapshots', snapshots.length ? `<ul>${snapshots.map(item => revisionItem(item, page)).join('')}</ul>` : '<p class="note">None yet. Create one before a big change.</p>', true, snapshots.length);
 		const checkpoints = revisions.filter(item => item.kind === 'checkpoint').slice(0, 8);
@@ -144,6 +142,10 @@ details input { margin: 2px 12px 4px; width: calc(100% - 24px); }
 .mark { font-weight: 700; font-size: 11px; width: 10px; }
 .mark.added { color: var(--vscode-gitDecoration-addedResourceForeground); }
 .mark.modified, .mark.moved, .mark.unsaved { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.mark.saved { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.status { margin: 2px 12px 4px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.status strong { color: var(--vscode-foreground); font-weight: 600; }
+.status.unsaved strong { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
 .mark.deleted, .mark.removed { color: var(--vscode-gitDecoration-deletedResourceForeground); }
 .mark.renamed { color: var(--vscode-gitDecoration-renamedResourceForeground); }
 .note { color: var(--vscode-descriptionForeground); margin: 4px 12px; font-size: 12px; }
@@ -171,11 +173,14 @@ if (filter) filter.addEventListener('input', () => {
 </script></body></html>`;
 }
 
-export function activateHistoryExplorer(context: ExtensionContext, service: RevisionService, host: HistoryExplorerHost): { refresh(): void; architectureId(): string | undefined } {
+export function activateHistoryExplorer(context: ExtensionContext, service: RevisionService, host: HistoryExplorerHost): { refresh(): void; refreshWorking(): void; architectureId(): string | undefined } {
 	let view: WebviewView | undefined;
 	let architectureId: string | undefined;
 	let request = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	/** Last page drawn, so a save or keystroke redraws the working status without a service call. */
+	let lastPage: ExplorerPage | undefined;
+	let lastRef: { workspaceId: string; architectureId: string } | undefined;
 
 	function current(): string | undefined {
 		const project = host.project();
@@ -196,19 +201,34 @@ export function activateHistoryExplorer(context: ExtensionContext, service: Revi
 		const project = host.project();
 		architectureId = current();
 		const architectures = (project?.architectures ?? []).map(item => ({ architectureId: item.architectureId, name: item.displayName, open: item.architectureId === host.openArchitectureId() }));
-		let page: ExplorerPage = { architectures, unsaved: [], now: Date.now(), ...(architectureId ? { architectureId } : {}) };
+		let page: ExplorerPage = { architectures, now: Date.now(), ...(architectureId ? { architectureId } : {}) };
 		if (!project || !architectureId) {
 			page = { ...page, error: l10n.t('Open a CloudForge project to see its architecture history.') };
 		} else {
 			const result = await service.history({ workspaceId: project.workspaceId, architectureId }, 200);
+			const ref = { workspaceId: project.workspaceId, architectureId };
 			page = result.ok
-				? { ...page, history: result.value, unsaved: host.unsavedFiles(architectureId), ...(host.selectedRevisionId() ? { selectedRevisionId: host.selectedRevisionId() } : {}) }
+				? { ...page, history: result.value, working: summarizeWorkingState(host.workingState(ref), result.value.pendingChanges), ...(host.selectedRevisionId() ? { selectedRevisionId: host.selectedRevisionId() } : {}) }
 				: { ...page, error: result.message };
+			lastRef = ref;
 		}
 		if (!view || token !== request) {
 			return;
 		}
+		lastPage = page;
 		view.webview.html = buildExplorerHtml(page, randomBytes(16).toString('base64'), view.webview.cspSource);
+	}
+
+	function renderWorking(): void {
+		if (!view || !view.visible || !lastPage?.history || !lastRef || lastRef.architectureId !== current()) {
+			return;
+		}
+		const working = summarizeWorkingState(host.workingState(lastRef), lastPage.history.pendingChanges);
+		if (lastPage.working && JSON.stringify(lastPage.working) === JSON.stringify(working)) {
+			return;
+		}
+		lastPage = { ...lastPage, working, now: Date.now() };
+		view.webview.html = buildExplorerHtml(lastPage, randomBytes(16).toString('base64'), view.webview.cspSource);
 	}
 
 	const provider: WebviewViewProvider = {
@@ -243,6 +263,9 @@ export function activateHistoryExplorer(context: ExtensionContext, service: Revi
 							void render();
 						}
 						return;
+					case 'saveAll':
+						await commands.executeCommand('workbench.action.files.saveAll');
+						return;
 					case 'settings':
 						await commands.executeCommand('workbench.action.openSettings', 'cloudforge.history');
 						return;
@@ -268,6 +291,7 @@ export function activateHistoryExplorer(context: ExtensionContext, service: Revi
 			}
 			timer = setTimeout(() => void render(), 250);
 		},
+		refreshWorking: () => renderWorking(),
 		architectureId: () => current(),
 	};
 }

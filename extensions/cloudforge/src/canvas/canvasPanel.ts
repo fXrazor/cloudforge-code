@@ -71,6 +71,12 @@ export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
 	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
 	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
+	/** Studio unsaved-edit state changed (Restore Center shows unsaved work apart from history). */
+	onDirtyChanged?(graph: CanvasGraphSnapshot | undefined, dirty: boolean): void;
+	/** The canvas tab closed; pending history for it is recorded now. */
+	onCanvasClosed?(graph: CanvasGraphSnapshot): void;
+	/** Studio Auto mode is about to write; history groups the session. */
+	onAutoWrite?(graph: CanvasGraphSnapshot): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
@@ -296,6 +302,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			return;
 		}
 		this.dirty = dirty;
+		this.host.onDirtyChanged?.(this.graph, dirty);
 		if (this.panel) {
 			this.panel.title = this.panelTitle(this.graph);
 			if (this.panel.active) {
@@ -634,6 +641,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			visibilityListener.dispose();
 			disposeListener.dispose();
 			if (this.panel === panel) {
+				if (this.graph) {
+					this.host.onCanvasClosed?.(this.graph);
+				}
 				this.panel = undefined;
 				this.ready = false;
 				this.settleLayoutRequests();
@@ -872,6 +882,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Guarded draft save is not available in this window.') } },
 					});
 					return;
+				}
+				if (message.auto) {
+					this.host.onAutoWrite?.(graph);
 				}
 				const result = await this.host.onApplyDraftSave(
 					graph.workspaceId,

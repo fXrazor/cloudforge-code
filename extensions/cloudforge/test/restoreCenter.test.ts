@@ -199,3 +199,58 @@ test('the Studio History tab lists Restore Center revisions without the current 
 	assert.equal(steps[2].label, 'Baseline');
 	assert.deepEqual(studioHistorySteps(history, 'SECURITY.tf').map(step => step.id), [hex(3)]);
 });
+
+test('working state: unsaved, saved-and-recording and saved-behind never contradict each other', async () => {
+	const { summarizeWorkingState } = await import('../src/history/revisionModel.ts');
+	const pending = [{ path: 'network.tf', change: 'modified' as const, addedLines: 1, removedLines: 0 }];
+	const unsaved = summarizeWorkingState({ unsavedFiles: ['network.tf'], canvasUnsaved: true, recording: false }, pending);
+	assert.equal(unsaved.tone, 'unsaved');
+	assert.match(unsaved.detail, /^canvas, network\.tf\./);
+	assert.deepEqual(unsaved.files, [{ path: 'network.tf', state: 'unsaved' }], 'a file is listed once, as unsaved');
+	assert.equal(unsaved.canRecord, false);
+	const recording = summarizeWorkingState({ unsavedFiles: [], canvasUnsaved: false, recording: true }, pending);
+	assert.equal(recording.title, 'All changes saved', 'a saved file never looks unsaved while history catches up');
+	assert.equal(recording.canRecord, false);
+	const behind = summarizeWorkingState({ unsavedFiles: [], canvasUnsaved: false, recording: false }, pending);
+	assert.equal(behind.tone, 'behind');
+	assert.equal(behind.title, 'All changes saved');
+	assert.equal(behind.canRecord, true);
+	assert.equal(summarizeWorkingState({ unsavedFiles: [], canvasUnsaved: false, recording: false }, []).tone, 'clean');
+});
+
+test('auto saves in one session become one revision; a manual save still records quickly', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+	const { service, calls } = fakeService();
+	const recorder = new ChangeRecorder(service, { writeDelayMs: 700, layoutDelayMs: 4000, autoDelayMs: 15_000, autoMaxWaitMs: 60_000, recordLayout: () => true });
+	for (let i = 0; i < 10; i++) {
+		recorder.markAuto(ref);
+		recorder.noteWrite(ref, { origin: 'user', operation: 'code-edit', authoring: 'manual', label: 'Edited main.tf in the code editor' }, 'main.tf');
+		t.mock.timers.tick(2000);
+	}
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, 0, 'still typing');
+	assert.equal(recorder.isPending(ref), true);
+	t.mock.timers.tick(15_000);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, 1);
+	assert.equal(recorder.isPending(ref), false);
+	recorder.noteWrite(ref, { origin: 'user', operation: 'code-edit', authoring: 'manual', label: 'Edited a.tf in the code editor' }, 'a.tf');
+	recorder.noteWrite(ref, { origin: 'user', operation: 'code-edit', authoring: 'manual', label: 'Edited b.tf in the code editor' }, 'b.tf');
+	t.mock.timers.tick(700);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].params.label, 'Edited 2 files in the code editor', 'Save All is one revision');
+});
+
+test('a never-ending auto-save session is still recorded after the maximum wait', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+	const { service, calls } = fakeService();
+	const recorder = new ChangeRecorder(service, { writeDelayMs: 700, layoutDelayMs: 4000, autoDelayMs: 15_000, autoMaxWaitMs: 60_000, recordLayout: () => true });
+	for (let i = 0; i < 40; i++) {
+		recorder.markAuto(ref);
+		recorder.noteWrite(ref, { origin: 'user', operation: 'code-edit' }, 'main.tf');
+		t.mock.timers.tick(2000);
+		await new Promise(resolve => setImmediate(resolve));
+	}
+	assert.ok(calls.length >= 1 && calls.length <= 2, `recorded ${calls.length} times in 80 s of typing`);
+});

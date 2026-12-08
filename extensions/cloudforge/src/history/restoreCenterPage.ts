@@ -34,6 +34,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 			<button type="button" class="chip" data-toggle="layout" aria-pressed="false" title="Hide revisions that only moved things on the canvas">Hide layout-only</button>
 		</div>
 		<span class="spacer"></span>
+		<span class="save-state" id="saveState" role="status" aria-live="polite"></span>
 		<button type="button" class="action" id="snapshot" title="Name the current state so you can come back to it">Create snapshot</button>
 		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh">⟳</button>
 	</header>
@@ -101,6 +102,19 @@ button, select, input { font: inherit; color: inherit; }
 .row .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .muted { color: var(--vscode-descriptionForeground); }
 .row.selected .muted { color: inherit; opacity: .8; }
+.row.working-row .text { font-style: italic; }
+.tag.work { border-style: dashed; }
+.wip { font-size: 10px; border-radius: 3px; padding: 0 5px; line-height: 15px; white-space: nowrap; }
+.wip.unsaved { color: var(--vscode-gitDecoration-modifiedResourceForeground); border: 1px solid currentColor; }
+.wip.saved { color: var(--vscode-gitDecoration-addedResourceForeground); border: 1px solid currentColor; }
+.save-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.save-state .save-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-gitDecoration-addedResourceForeground); }
+.save-state.unsaved { color: var(--vscode-foreground); }
+.save-state.unsaved .save-dot { background: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.save-state.recording .save-dot { background: var(--vscode-charts-blue); animation: pulse 1.2s ease-in-out infinite; }
+.save-state.behind .save-dot { background: var(--vscode-charts-yellow); }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .save-state.recording .save-dot { animation: none; } }
 .row .time { padding: 0 8px; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
 .row.selected .time { color: inherit; }
 .tag { font-size: 10px; border-radius: 3px; padding: 0 5px; line-height: 16px; white-space: nowrap; border: 1px solid currentColor; }
@@ -186,7 +200,7 @@ function el(tag, attrs, children) {
 	for (const child of [].concat(children || [])) { if (child) node.append(child); }
 	return node;
 }
-function persist() { vscode.setState({ ...filter, selected, inspector: document.documentElement.style.getPropertyValue('--inspector') }); }
+function persist() { vscode.setState({ ...filter, selected: selected === 'working' ? undefined : selected, architectureId: state.architectureId, inspector: document.documentElement.style.getPropertyValue('--inspector') }); }
 if (saved.inspector) document.documentElement.style.setProperty('--inspector', saved.inspector);
 
 function when(ms) {
@@ -213,6 +227,10 @@ function applyFilter() {
 			.concat(r.changes.map(c => c.path), r.resources.map(c => c.address)).join('\\n').toLowerCase();
 		return hay.includes(query);
 	});
+	// GitLens-style working row: unsaved or not-yet-recorded saved work sits above the current revision.
+	if (state.history && state.working && state.working.tone !== 'clean' && !query) {
+		visible.unshift({ id: 'working', working: true, label: state.working.tone === 'unsaved' ? 'Unsaved changes' : 'Saved changes', subsystems: [], changes: [], resources: [], kind: 'working', createdMs: 0 });
+	}
 	const index = new Map(visible.map((r, i) => [r.id, i]));
 	state.rows = visible.map((r, i) => ({ r, i, link: r.restoredFrom !== undefined ? index.get(r.restoredFrom) : undefined }));
 	const width = state.rows.some(row => row.link !== undefined) ? PAD * 2 + LANE * 2 : PAD * 2 + LANE;
@@ -246,10 +264,18 @@ function render() {
 	lanes.setAttribute('width', String(PAD * 2 + LANE * 2));
 	lanes.setAttribute('height', String(visible.length * ROW));
 	const x0 = PAD + LANE / 2, x1 = PAD + LANE + LANE / 2;
-	if (visible.length > 1) {
+	const realStart = visible.length && visible[0].working ? 1 : 0;
+	if (realStart === 1 && visible.length > 1 && first <= 1) {
+		const link = document.createElementNS(ns, 'line');
+		link.setAttribute('x1', x0); link.setAttribute('x2', x0);
+		link.setAttribute('y1', ROW / 2 + 7); link.setAttribute('y2', ROW + ROW / 2);
+		link.setAttribute('stroke', 'var(--vscode-descriptionForeground)'); link.setAttribute('stroke-width', '2'); link.setAttribute('stroke-dasharray', '3 3');
+		lanes.append(link);
+	}
+	if (visible.length - realStart > 1) {
 		const line = document.createElementNS(ns, 'line');
 		line.setAttribute('x1', x0); line.setAttribute('x2', x0);
-		line.setAttribute('y1', Math.max(first, 0) * ROW + ROW / 2);
+		line.setAttribute('y1', Math.max(first, realStart) * ROW + ROW / 2);
 		line.setAttribute('y2', Math.min(last, visible.length - 1) * ROW + ROW / 2);
 		line.setAttribute('stroke', 'var(--vscode-charts-green)'); line.setAttribute('stroke-width', '2');
 		lanes.append(line);
@@ -267,6 +293,7 @@ function render() {
 	for (let i = first; i < last; i++) {
 		const { r } = state.rows[i];
 		const y = i * ROW + ROW / 2;
+		if (r.working) { renderWorkingRow(i, y, ns, x0); continue; }
 		const color = nodeColor(r);
 		let shape;
 		if (r.kind === 'snapshot' || r.name) {
@@ -322,6 +349,63 @@ function render() {
 	viewport.setAttribute('aria-activedescendant', selected ? 'rev-' + selected : '');
 }
 
+function renderWorkingRow(i, y, ns, x0) {
+	const w = state.working;
+	const unsaved = w.tone === 'unsaved';
+	const dot = document.createElementNS(ns, 'circle');
+	dot.setAttribute('cx', x0); dot.setAttribute('cy', y); dot.setAttribute('r', 6);
+	dot.setAttribute('fill', 'var(--vscode-editor-background)');
+	dot.setAttribute('stroke', unsaved ? 'var(--vscode-gitDecoration-modifiedResourceForeground)' : 'var(--vscode-descriptionForeground)');
+	dot.setAttribute('stroke-width', '2'); dot.setAttribute('stroke-dasharray', '3 2');
+	lanes.append(dot);
+	const nUnsaved = w.files.filter(f => f.state === 'unsaved').length + (w.canvasUnsaved ? 1 : 0);
+	const nSaved = w.files.filter(f => f.state === 'saved').length;
+	const chips = [];
+	if (nUnsaved) chips.push(el('span', { class: 'wip unsaved', text: '● ' + nUnsaved + ' unsaved', title: 'Not saved yet. Save to keep it; history adds it after saving.' }));
+	if (nSaved) chips.push(el('span', { class: 'wip saved', text: '✓ ' + nSaved + ' saved', title: w.tone === 'recording' ? 'Saved. Being added to history.' : 'Saved. Not in a revision yet.' }));
+	const node = el('div', {
+		class: 'row working-row' + (selected === 'working' ? ' selected' : ''),
+		role: 'option', id: 'rev-working', 'aria-selected': selected === 'working' ? 'true' : 'false',
+		title: w.title + '. ' + w.detail,
+		onclick: () => select('working'),
+	}, [
+		el('span', {}),
+		el('span', { class: 'label' }, [el('span', { class: 'text', text: r_label(w) }), el('span', { class: 'tag work', text: unsaved ? 'Unsaved' : w.tone === 'recording' ? 'Adding to history' : 'Not in history' })]),
+		el('span', { class: 'subs' }, chips),
+		el('span', { class: 'time', text: 'now' }),
+	]);
+	node.style.top = (i * ROW) + 'px';
+	rowsEl.append(node);
+}
+function r_label(w) { return w.tone === 'unsaved' ? 'Working changes' : 'Saved changes'; }
+
+function renderWorkingInspector() {
+	const w = state.working;
+	inspector.append(el('h2', { text: w.title }));
+	inspector.append(el('p', { class: 'desc', text: w.detail }));
+	const unsaved = w.files.filter(f => f.state === 'unsaved');
+	const saved = w.files.filter(f => f.state === 'saved');
+	if (w.canvasUnsaved) inspector.append(el('p', { class: 'status', text: 'The canvas has edits that are not saved to Terraform yet. Use Save in the Studio.' }));
+	if (unsaved.length) inspector.append(section('Unsaved', String(unsaved.length), true, unsaved.map(f => changeRow('modified', f.path, 'unsaved', () => vscode.postMessage({ type: 'openFile', fileName: f.path }), 'Open the editor with the unsaved text'))));
+	if (saved.length) inspector.append(section('Saved, not in a revision yet', String(saved.length), true, saved.map(f => changeRow('modified', f.path, '', () => state.history && state.history.headRevisionId ? vscode.postMessage({ type: 'diff', revisionId: state.history.headRevisionId, fileName: f.path, against: 'current' }) : undefined, 'Compare with the current revision'))));
+	inspector.append(el('p', { class: 'status', text: 'History holds saved work only. Unsaved text stays in the editor (and survives a restart through VS Code hot exit) until you save or discard it; discarding never adds a revision.' }));
+	const actions = el('div', { class: 'actions' }, [
+		w.tone === 'unsaved' ? el('button', { type: 'button', class: 'action', onclick: () => vscode.postMessage({ type: 'saveAll' }), text: 'Save all', title: 'VS Code Save All. History follows the save.' }) : null,
+		w.canRecord ? el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'capture' }), text: 'Add to history now' }) : null,
+	]);
+	inspector.append(actions);
+}
+
+function renderSaveState() {
+	const box = $('saveState');
+	box.replaceChildren();
+	const w = state.working;
+	if (!w || !state.history) return;
+	box.className = 'save-state ' + w.tone;
+	box.title = w.detail;
+	box.append(el('span', { class: 'save-dot', 'aria-hidden': 'true' }), el('span', { text: w.title }));
+}
+
 function select(id, compare) {
 	if (compare && selected && id !== selected) {
 		compareWith = id;
@@ -333,7 +417,7 @@ function select(id, compare) {
 	if (selected === id && detail && detail.id === id) return;
 	selected = id; plan = undefined; detail = undefined;
 	persist(); render(); renderInspector();
-	vscode.postMessage({ type: 'select', revisionId: id });
+	if (id !== 'working') vscode.postMessage({ type: 'select', revisionId: id });
 }
 
 function move(delta) {
@@ -410,6 +494,7 @@ function section(title, countText, open, children) {
 
 function renderInspector() {
 	inspector.replaceChildren();
+	if (selected === 'working' && state.working && visible[0] && visible[0].working) { renderWorkingInspector(); return; }
 	const summary = visible.find(r => r.id === selected) || (state.history && state.history.revisions.find(r => r.id === selected));
 	if (!summary) { inspector.append(el('div', { class: 'inspect-empty', text: 'Select a revision to see what it changed. Shift+click a second revision to compare the two.' })); return; }
 	const r = detail && detail.id === summary.id ? detail : summary;
@@ -572,11 +657,6 @@ function renderBanner() {
 			el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'recover', mode: 'complete' }), text: 'Finish restore' }));
 		return;
 	}
-	if (h.pendingChanges.length) {
-		banner.className = 'banner info'; banner.hidden = false;
-		banner.append(el('span', { text: h.pendingChanges.length + ' unrecorded ' + (h.pendingChanges.length === 1 ? 'change' : 'changes') + ': ' + h.pendingChanges.slice(0, 4).map(c => c.path).join(', ') + (h.pendingChanges.length > 4 ? '…' : '') }),
-			el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'capture' }), text: 'Record now' }));
-	}
 	if (h.corruptRecords) { banner.className = 'banner warning'; banner.hidden = false; banner.append(el('span', { text: h.corruptRecords + ' damaged history records were skipped. They cannot be restored.' })); }
 }
 
@@ -588,13 +668,14 @@ window.addEventListener('message', event => {
 		state.history = message.history;
 		state.error = message.error;
 		state.currentFiles = message.currentFiles;
+		state.working = message.working;
 		const select = $('architecture');
 		select.replaceChildren(...message.architectures.map(a => el('option', { value: a.architectureId, selected: a.architectureId === message.architectureId, text: a.name + (a.open ? ' (open)' : '') })));
 		if (message.selectRevisionId) selected = message.selectRevisionId;
 		if (state.history && selected && !state.history.revisions.some(r => r.id === selected)) selected = undefined;
 		if (state.history && !selected && state.history.revisions.length) selected = state.history.revisions[0].id;
 		busy = false; plan = undefined; state.comparison = undefined;
-		renderBanner(); applyFilter(); renderInspector();
+		renderBanner(); renderSaveState(); applyFilter(); renderInspector();
 		if (selected) vscode.postMessage({ type: 'select', revisionId: selected, quiet: true });
 		const index = visible.findIndex(r => r.id === selected);
 		if (message.selectRevisionId && index >= 0) viewport.scrollTop = Math.max(0, index * ROW - viewport.clientHeight / 2);
@@ -608,6 +689,10 @@ window.addEventListener('message', event => {
 		state.comparison = message.comparison; renderInspector();
 	} else if (message.type === 'busy') {
 		busy = message.busy; renderInspector();
+	} else if (message.type === 'working') {
+		state.working = message.working;
+		renderSaveState(); applyFilter();
+		if (selected === 'working') { if (visible[0] && visible[0].working) renderInspector(); else select(state.history && state.history.headRevisionId || (visible[0] && visible[0].id)); }
 	} else if (message.type === 'focusRevision') {
 		select(message.revisionId);
 	} else if (message.type === 'startRestore') {

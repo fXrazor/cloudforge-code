@@ -583,3 +583,73 @@ export function studioHistorySteps(history: ArchitectureHistory, fileName?: stri
 	}
 	return steps;
 }
+
+/** What is saved, unsaved and in history for one architecture, from the workbench and the recorder. */
+export interface WorkingState {
+	/** Terraform editors of this architecture with unsaved text (VS Code dirty state). */
+	readonly unsavedFiles: readonly string[];
+	/** Studio edits not yet saved to Terraform. */
+	readonly canvasUnsaved: boolean;
+	/** Saved changes waiting a moment to be grouped into one revision. */
+	readonly recording: boolean;
+}
+
+export type WorkingTone = 'unsaved' | 'recording' | 'behind' | 'clean';
+
+export interface WorkingSummary {
+	readonly tone: WorkingTone;
+	/** Short status, such as "Unsaved changes" or "All changes saved". */
+	readonly title: string;
+	readonly detail: string;
+	/** Files on the graph's working row, unsaved first. */
+	readonly files: readonly { readonly path: string; readonly state: 'unsaved' | 'saved' }[];
+	/** Offer "Add to history" (saved changes that no revision holds and none is on the way). */
+	readonly canRecord: boolean;
+	/** The Studio canvas has edits not saved to Terraform. */
+	readonly canvasUnsaved: boolean;
+}
+
+/**
+ * One status, never two conflicting ones:
+ * - Unsaved text is "Unsaved". History never records it; Save (VS Code or Studio) does that.
+ * - Saved changes on their way into a revision are "Saved", with "adding to history" as detail.
+ * - Saved changes no revision holds (a record failed, or the service was away) are still "Saved".
+ * A saved file never shows as unsaved because history has not caught up, and a revision never
+ * implies an unsaved editor was saved.
+ */
+export function summarizeWorkingState(working: WorkingState, pendingChanges: readonly RevisionFileChange[]): WorkingSummary {
+	const unsaved = working.unsavedFiles.map(path => ({ path, state: 'unsaved' as const }));
+	const saved = pendingChanges
+		.filter(change => !working.unsavedFiles.some(name => name.toLowerCase() === change.path.toLowerCase()))
+		.map(change => ({ path: change.path, state: 'saved' as const }));
+	const files = [...unsaved, ...saved];
+	if (unsaved.length || working.canvasUnsaved) {
+		const parts = [
+			...(working.canvasUnsaved ? ['canvas'] : []),
+			...unsaved.slice(0, 3).map(item => item.path),
+		];
+		const more = unsaved.length > 3 ? ` and ${unsaved.length - 3} more` : '';
+		return {
+			tone: 'unsaved',
+			title: 'Unsaved changes',
+			detail: `${parts.join(', ')}${more}. Save to keep them; history adds them after saving.`,
+			files,
+			canRecord: false,
+			canvasUnsaved: working.canvasUnsaved,
+		};
+	}
+	if (working.recording) {
+		return { tone: 'recording', title: 'All changes saved', detail: 'Adding the latest save to history…', files, canRecord: false, canvasUnsaved: false };
+	}
+	if (saved.length) {
+		return {
+			tone: 'behind',
+			title: 'All changes saved',
+			detail: `${saved.length === 1 ? '1 saved file is' : `${saved.length} saved files are`} not in a revision yet.`,
+			files,
+			canRecord: true,
+			canvasUnsaved: false,
+		};
+	}
+	return { tone: 'clean', title: 'All changes saved', detail: 'Everything is in history.', files, canRecord: false, canvasUnsaved: false };
+}

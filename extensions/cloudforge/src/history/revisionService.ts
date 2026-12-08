@@ -165,11 +165,19 @@ interface Pending {
 	readonly ref: ArchitectureRef;
 	intent: RecordIntent;
 	timer: ReturnType<typeof setTimeout> | undefined;
+	/** When the first change of this pending revision was noted; caps how long auto saves wait. */
+	readonly since: number;
+	/** Files saved from the code editor in this revision, for the label. */
+	readonly codeFiles: Set<string>;
 }
 
 export interface RecorderOptions {
 	readonly writeDelayMs: number;
 	readonly layoutDelayMs: number;
+	/** Auto saves (VS Code auto save, Studio Auto mode) wait for this much quiet, so a typing session is one revision. */
+	readonly autoDelayMs?: number;
+	/** An auto-save session is recorded at the latest this long after its first change. */
+	readonly autoMaxWaitMs?: number;
 	readonly recordLayout: () => boolean;
 	readonly onError?: (message: string) => void;
 }
@@ -186,6 +194,8 @@ export class ChangeRecorder {
 	private readonly pending = new Map<string, Pending>();
 	private readonly canvas = new Map<string, string>();
 	private readonly listeners = new Set<(ref: ArchitectureRef, revision: RevisionSummary) => void>();
+	private readonly pendingListeners = new Set<(ref: ArchitectureRef) => void>();
+	private readonly autoUntil = new Map<string, number>();
 	private enabled = true;
 
 	private readonly service: RevisionService;
@@ -199,6 +209,30 @@ export class ChangeRecorder {
 	onDidRecord(listener: (ref: ArchitectureRef, revision: RevisionSummary) => void): { dispose(): void } {
 		this.listeners.add(listener);
 		return { dispose: () => this.listeners.delete(listener) };
+	}
+
+	/** Fires when an architecture gains or loses a revision waiting to be recorded. */
+	onDidChangePending(listener: (ref: ArchitectureRef) => void): { dispose(): void } {
+		this.pendingListeners.add(listener);
+		return { dispose: () => this.pendingListeners.delete(listener) };
+	}
+
+	/** True while saved changes of this architecture wait to become a revision. */
+	isPending(ref: ArchitectureRef): boolean {
+		return this.pending.has(key(ref));
+	}
+
+	/**
+	 * The next writes of this architecture come from auto save. They join one revision that is
+	 * recorded after a quiet period instead of one revision per keystroke pause.
+	 */
+	markAuto(ref: ArchitectureRef, now = Date.now()): void {
+		this.autoUntil.set(key(ref), now + 3000);
+	}
+
+	/** Records a pending revision now (canvas tab closed, architecture switched, window closing). */
+	async flushArchitecture(ref: ArchitectureRef): Promise<void> {
+		await this.flush(key(ref));
 	}
 
 	/** Pauses recording (while a restore runs, which records its own revisions). */
@@ -217,8 +251,10 @@ export class ChangeRecorder {
 		return this.canvas.get(key(ref));
 	}
 
-	noteWrite(ref: ArchitectureRef, intent: RecordIntent): void {
-		this.schedule(ref, intent, this.options.writeDelayMs);
+	noteWrite(ref: ArchitectureRef, intent: RecordIntent, fileName?: string): void {
+		const id = key(ref);
+		const auto = (this.autoUntil.get(id) ?? 0) > Date.now();
+		this.schedule(ref, intent, auto ? this.options.autoDelayMs ?? this.options.writeDelayMs : this.options.writeDelayMs, fileName);
 	}
 
 	noteLayout(ref: ArchitectureRef, document: string | undefined): void {
@@ -232,22 +268,38 @@ export class ChangeRecorder {
 		this.schedule(ref, { origin: 'user', operation: 'layout', authoring: 'unknown' }, this.options.layoutDelayMs);
 	}
 
-	private schedule(ref: ArchitectureRef, intent: RecordIntent, delay: number): void {
+	private schedule(ref: ArchitectureRef, intent: RecordIntent, delay: number, codeFile?: string): void {
 		const id = key(ref);
 		const existing = this.pending.get(id);
 		if (existing) {
 			if (PRIORITY[intent.origin] >= PRIORITY[existing.intent.origin] || existing.intent.operation === 'layout') {
 				existing.intent = { ...existing.intent, ...intent, label: intent.label ?? existing.intent.label };
 			}
+			if (codeFile) {
+				existing.codeFiles.add(codeFile);
+			}
+			if (existing.intent.operation === 'code-edit' && existing.codeFiles.size > 1) {
+				existing.intent = { ...existing.intent, label: `Edited ${existing.codeFiles.size} files in the code editor` };
+			}
 			if (existing.timer) {
 				clearTimeout(existing.timer);
 			}
-			existing.timer = setTimeout(() => void this.flush(id), delay);
+			// A long auto-save session still becomes a revision now and then.
+			const waited = Date.now() - existing.since;
+			const cap = this.options.autoMaxWaitMs ?? Number.POSITIVE_INFINITY;
+			existing.timer = setTimeout(() => void this.flush(id), Math.max(0, Math.min(delay, cap - waited)));
 			return;
 		}
-		const entry: Pending = { ref, intent, timer: undefined };
+		const entry: Pending = { ref, intent, timer: undefined, since: Date.now(), codeFiles: new Set(codeFile ? [codeFile] : []) };
 		entry.timer = setTimeout(() => void this.flush(id), delay);
 		this.pending.set(id, entry);
+		this.firePending(ref);
+	}
+
+	private firePending(ref: ArchitectureRef): void {
+		for (const listener of this.pendingListeners) {
+			listener(ref);
+		}
 	}
 
 	/** Records now (used before a restore and when the window closes). */
@@ -265,9 +317,14 @@ export class ChangeRecorder {
 			clearTimeout(entry.timer);
 		}
 		if (!this.enabled) {
+			this.firePending(entry.ref);
 			return undefined;
 		}
-		return this.recordNow(entry.ref, entry.intent);
+		try {
+			return await this.recordNow(entry.ref, entry.intent);
+		} finally {
+			this.firePending(entry.ref);
+		}
 	}
 
 	async recordNow(ref: ArchitectureRef, intent: RecordIntent): Promise<RevisionSummary | undefined> {

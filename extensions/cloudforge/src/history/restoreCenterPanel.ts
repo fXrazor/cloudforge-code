@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, env, l10n, Uri, ViewColumn, window, workspace, type ExtensionContext, type WebviewPanel } from 'vscode';
 import { buildRestoreCenterHtml } from './restoreCenterPage.ts';
-import { compareCanvasDocuments, describeOrigin, describePlan, type ArchitectureHistory, type RestoreScope, type RevisionSummary } from './revisionModel.ts';
+import { compareCanvasDocuments, describeOrigin, describePlan, summarizeWorkingState, type ArchitectureHistory, type RestoreScope, type RevisionSummary, type WorkingState } from './revisionModel.ts';
 import type { ArchitectureRef, ChangeRecorder, RevisionService } from './revisionService.ts';
 import type { HistoryDiffProvider } from './historyDiff.ts';
 
@@ -22,10 +22,15 @@ export interface RestoreCenterPanelHost {
 	/** Re-reads the architecture after files changed. */
 	refreshArchitecture(ref: ArchitectureRef): Promise<void>;
 	onHistoryChanged(): void;
+	/** Unsaved editors and canvas, and whether a save is on its way into history (workbench state, no service call). */
+	workingState(ref: ArchitectureRef): WorkingState;
+	/** Opens an architecture file in the editor (for an unsaved file on the working row). */
+	openFile(ref: ArchitectureRef, fileName: string): Promise<void>;
 }
 
 type Inbound =
-	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' }
+	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' } | { type: 'saveAll' }
+	| { type: 'openFile'; fileName: string }
 	| { type: 'architecture'; architectureId: string }
 	| { type: 'select'; revisionId: string }
 	| { type: 'compare'; from: string; to: string }
@@ -50,8 +55,10 @@ function parseInbound(value: unknown): Inbound | undefined {
 	const side = (key: string) => message[key] === 'working' || revision(key);
 	const file = (key: string) => typeof message[key] === 'string' && FILE.test(message[key] as string) && !(message[key] as string).includes('..');
 	switch (message.type) {
-		case 'ready': case 'refresh': case 'snapshot': case 'capture':
+		case 'ready': case 'refresh': case 'snapshot': case 'capture': case 'saveAll':
 			return { type: message.type };
+		case 'openFile':
+			return file('fileName') ? { type: 'openFile', fileName: message.fileName as string } : undefined;
 		case 'architecture':
 			return typeof message.architectureId === 'string' ? { type: 'architecture', architectureId: message.architectureId } : undefined;
 		case 'select': case 'compareCanvas': case 'name': case 'undoRestore':
@@ -126,6 +133,31 @@ export class RestoreCenterPanel {
 			retainContextWhenHidden: true,
 			localResourceRoots: [Uri.joinPath(this.context.extensionUri, 'resources')],
 		});
+		this.attach(panel);
+	}
+
+	/**
+	 * After a window reload VS Code hands back the Restore Center tab it had open. The graph is
+	 * rebuilt from the service's durable history; only the architecture and selected revision come
+	 * from the page state (presentation, never history).
+	 */
+	revive(panel: WebviewPanel, state: unknown): void {
+		const saved = (state ?? {}) as { architectureId?: unknown; selected?: unknown };
+		if (typeof saved.architectureId === 'string') {
+			this.architectureId = saved.architectureId;
+		}
+		if (typeof saved.selected === 'string' && /^[0-9a-f]{32}$/.test(saved.selected)) {
+			this.selectedRevision = saved.selected;
+		}
+		if (this.panel && this.panel !== panel) {
+			panel.dispose();
+			return;
+		}
+		panel.webview.options = { enableScripts: true, localResourceRoots: [Uri.joinPath(this.context.extensionUri, 'resources')] };
+		this.attach(panel);
+	}
+
+	private attach(panel: WebviewPanel): void {
 		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'history', 'restore-mark.svg');
 		const nonce = randomBytes(16).toString('base64');
 		panel.webview.html = buildRestoreCenterHtml(nonce, panel.webview.cspSource);
@@ -175,6 +207,7 @@ export class RestoreCenterPanel {
 			architectures,
 			architectureId: this.architectureId,
 			history: { ...result.value, revisions: result.value.revisions.map(withOriginText) },
+			working: summarizeWorkingState(this.host.workingState(ref), result.value.pendingChanges),
 			...(selectRevisionId ?? this.selectedRevision ? { selectRevisionId: selectRevisionId ?? this.selectedRevision } : {}),
 		});
 		const restore = this.pendingRestore;
@@ -182,6 +215,18 @@ export class RestoreCenterPanel {
 		if (restore && result.value.revisions.some(item => item.id === restore)) {
 			void panel.webview.postMessage({ type: 'startRestore', revisionId: restore });
 		}
+	}
+
+	/**
+	 * Unsaved / saved / adding-to-history status changed. Uses the last history read for the
+	 * saved-but-not-in-a-revision files; a recorded revision triggers a full refresh anyway.
+	 */
+	postWorking(architectureId?: string): void {
+		const ref = this.ref();
+		if (!this.panel || !ref || (architectureId && architectureId !== ref.architectureId)) {
+			return;
+		}
+		this.post({ type: 'working', working: summarizeWorkingState(this.host.workingState(ref), this.history?.pendingChanges ?? []) });
 	}
 
 	private ref(): ArchitectureRef | undefined {
@@ -283,9 +328,19 @@ export class RestoreCenterPanel {
 			case 'snapshot':
 				await this.createSnapshot();
 				return;
+			case 'saveAll':
+				// Workbench Save All: the one save system. History follows the saves.
+				await commands.executeCommand('workbench.action.files.saveAll');
+				return;
+			case 'openFile':
+				if (ref) {
+					await this.host.openFile(ref, message.fileName);
+				}
+				return;
 			case 'capture':
 				if (ref) {
-					await this.recorder.recordNow(ref, { origin: 'external', operation: 'external', label: l10n.t('Changes made outside CloudForge'), authoring: 'unknown' });
+					// Saved files that no revision holds yet; the service labels the change from the files.
+					await this.recorder.recordNow(ref, { origin: 'user', operation: 'save', authoring: 'unknown' });
 					await this.refresh();
 					this.host.onHistoryChanged();
 				}

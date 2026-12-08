@@ -24,6 +24,7 @@ import {
 	ThemeIcon,
 	TreeItem,
 	TreeItemCollapsibleState,
+	TextDocumentSaveReason,
 	Uri,
 	ViewColumn,
 	window,
@@ -524,6 +525,14 @@ function errorMessage(code: string): string {
 
 /** Restore Center: told about every successful service call, so writes become history revisions. */
 let serviceCallListener: ((method: string, params: Record<string, unknown>, value: unknown) => void) | undefined;
+/** Records any history still waiting when the window closes (Restore Center). */
+let flushHistoryOnExit: (() => Promise<void>) | undefined;
+
+export async function deactivate(): Promise<void> {
+	// Saved changes waiting to be grouped into a revision are recorded before the window goes.
+	// Unsaved editor or canvas text is never recorded: VS Code hot exit and Studio drafts keep it.
+	await Promise.race([flushHistoryOnExit?.(), new Promise(resolve => setTimeout(resolve, 1500))]);
+}
 
 async function callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>> {
 	let result: unknown;
@@ -728,6 +737,8 @@ export function activate(context: ExtensionContext): void {
 	const changeRecorder = new ChangeRecorder(revisionService, {
 		writeDelayMs: 700,
 		layoutDelayMs: 4000,
+		autoDelayMs: 15_000,
+		autoMaxWaitMs: 120_000,
 		recordLayout: () => historyConfig().get<boolean>('recordLayoutChanges', true),
 		onError: message => {
 			if (!historyErrorShown) {
@@ -747,6 +758,15 @@ export function activate(context: ExtensionContext): void {
 		}),
 		{ dispose: () => { serviceCallListener = undefined; void changeRecorder.flushAll(); } },
 	);
+	flushHistoryOnExit = () => changeRecorder.flushAll();
+	/** Restore Center views listen here for unsaved / recording changes (no service call). */
+	const workingListeners = new Set<(architectureId?: string) => void>();
+	const workingChanged = (architectureId?: string) => {
+		for (const listener of workingListeners) {
+			listener(architectureId);
+		}
+	};
+	context.subscriptions.push(changeRecorder.onDidChangePending(ref => workingChanged(ref.architectureId)));
 	serviceCallListener = (method, params, value) => {
 		const intent = intentForServiceWrite(method, value);
 		if (intent && typeof params.workspaceId === 'string' && typeof params.architectureId === 'string') {
@@ -2287,6 +2307,17 @@ export function activate(context: ExtensionContext): void {
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
+		},
+		onDirtyChanged(graph) {
+			workingChanged(graph?.architectureId);
+		},
+		onCanvasClosed(graph) {
+			// Closing the canvas never deletes history; a layout change still waiting is recorded now.
+			void changeRecorder.flushArchitecture({ workspaceId: graph.workspaceId, architectureId: graph.architectureId });
+			workingChanged(graph.architectureId);
+		},
+		onAutoWrite(graph) {
+			changeRecorder.markAuto({ workspaceId: graph.workspaceId, architectureId: graph.architectureId });
 		},
 		onViewStateSaved(graph, state) {
 			// Moves, resizes and drawings: one layout revision once the person pauses.
@@ -4798,8 +4829,24 @@ export function activate(context: ExtensionContext): void {
 			changeRecorder.rememberCanvas(ref, canvasHistoryDocument(canvas.viewStateFor(ref.architectureId, architectureName(ref.architectureId))));
 		}
 	};
+	const unsavedFilesOf = (architectureId: string) => workingCopyFiles(architectureName(architectureId), workspace.textDocuments.map(document => ({
+		path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
+		dirty: document.isDirty,
+	})));
+	const workingState = (ref: ArchitectureRef) => ({
+		unsavedFiles: unsavedFilesOf(ref.architectureId),
+		canvasUnsaved: canvas.hasUnsavedChangesFor(ref),
+		recording: changeRecorder.isPending(ref),
+	});
 	const restorePanel = new RestoreCenterPanel(context, revisionService, changeRecorder, historyDiff, {
 		project: historyProject,
+		workingState,
+		openFile: async (ref, fileName) => {
+			const folder = architectureFolder(ref.architectureId);
+			if (folder) {
+				await window.showTextDocument(Uri.joinPath(folder, fileName), { preview: false });
+			}
+		},
 		openArchitectureId: () => provider.getGraph()?.architectureId,
 		architectureFolder,
 		blockReason: architectureId => {
@@ -4843,10 +4890,7 @@ export function activate(context: ExtensionContext): void {
 		openArchitectureId: () => provider.getGraph()?.architectureId,
 		graphArchitectureId: () => restorePanel.currentArchitectureId,
 		selectedRevisionId: () => restorePanel.selectedRevisionId,
-		unsavedFiles: architectureId => workingCopyFiles(architectureName(architectureId), workspace.textDocuments.map(document => ({
-			path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
-			dirty: document.isDirty,
-		}))),
+		workingState,
 		openGraph: (architectureId, revisionId) => restorePanel.open(architectureId, revisionId),
 		createSnapshot: architectureId => {
 			const project = historyProject();
@@ -4861,6 +4905,18 @@ export function activate(context: ExtensionContext): void {
 				await changeRecorder.recordNow({ workspaceId: project.workspaceId, architectureId }, { origin: 'external', operation: 'external', label: l10n.t('Changes made outside CloudForge'), authoring: 'unknown' });
 			}
 		},
+	});
+	// Unsaved / saved / adding-to-history status: light, debounced, no service call.
+	let workingTimer: ReturnType<typeof setTimeout> | undefined;
+	workingListeners.add(architectureId => {
+		if (workingTimer) {
+			clearTimeout(workingTimer);
+		}
+		workingTimer = setTimeout(() => {
+			workingTimer = undefined;
+			restorePanel.postWorking(architectureId);
+			explorer.refreshWorking();
+		}, 250);
 	});
 	restoreCenter = {
 		refresh: () => {
@@ -4877,7 +4933,23 @@ export function activate(context: ExtensionContext): void {
 		const architectureId = restorePanel.currentArchitectureId;
 		return project && architectureId ? { workspaceId: project.workspaceId, architectureId } : undefined;
 	};
+	// After a reload, VS Code reopens the Restore Center tab; the graph is rebuilt from history.
+	context.subscriptions.push(window.registerWebviewPanelSerializer('cloudforge.restoreCenter', {
+		deserializeWebviewPanel: async (panel, state) => {
+			restorePanel.revive(panel, state);
+		},
+	}));
 	const interruptedNoticeShown = new Set<string>();
+	function documentArchitecture(document: { readonly uri: Uri }): ArchitectureRef | undefined {
+		const project = historyProject();
+		const folder = document.uri.scheme === 'file' ? architectureFolderName(document.uri.fsPath) : undefined;
+		const fileName = document.uri.path.split('/').pop() ?? '';
+		if (!project || !folder || !/\.tf(\.json)?$/i.test(fileName)) {
+			return undefined;
+		}
+		const architecture = project.architectures.find(item => item.displayName.toLowerCase() === folder.toLowerCase());
+		return architecture ? { workspaceId: project.workspaceId, architectureId: architecture.architectureId } : undefined;
+	}
 	let lastGraphKey = '';
 	context.subscriptions.push(
 		commands.registerCommand('cloudforge.restoreCenter.open', async (architectureId?: unknown, revisionId?: unknown, startRestore?: unknown) => {
@@ -4932,19 +5004,39 @@ export function activate(context: ExtensionContext): void {
 				await restorePanel.copyRevisionId(revisionId);
 			}
 		}),
-		// A file saved from the code editor is a hand-written change, told apart from canvas output.
-		workspace.onDidSaveTextDocument(document => {
-			const project = historyProject();
-			const folder = document.uri.scheme === 'file' ? architectureFolderName(document.uri.fsPath) : undefined;
-			const fileName = document.uri.path.split('/').pop() ?? '';
-			if (!project || !folder || !/\.tf(\.json)?$/i.test(fileName)) {
-				return;
+		// Auto save (after delay, focus or window change) groups a typing session into one revision.
+		workspace.onWillSaveTextDocument(event => {
+			const ref = documentArchitecture(event.document);
+			if (ref && event.reason !== TextDocumentSaveReason.Manual) {
+				changeRecorder.markAuto(ref);
 			}
-			const architecture = project.architectures.find(item => item.displayName.toLowerCase() === folder.toLowerCase());
-			if (architecture) {
-				changeRecorder.noteWrite({ workspaceId: project.workspaceId, architectureId: architecture.architectureId }, {
+		}),
+		// A file saved from the code editor is a hand-written change, told apart from canvas output.
+		// Save, Save As and Save All are VS Code's; history only follows them, it never saves.
+		workspace.onDidSaveTextDocument(document => {
+			const ref = documentArchitecture(document);
+			if (ref) {
+				const fileName = document.uri.path.split('/').pop() ?? '';
+				changeRecorder.noteWrite(ref, {
 					origin: 'user', operation: 'code-edit', authoring: 'manual', label: l10n.t('Edited {0} in the code editor', fileName),
-				});
+				}, fileName);
+			}
+			workingChanged(ref?.architectureId);
+		}),
+		// Unsaved editor text is shown as unsaved, never recorded. Reverting or closing without
+		// saving leaves history untouched.
+		workspace.onDidChangeTextDocument(event => {
+			if (event.contentChanges.length > 0 || !event.document.isDirty) {
+				const ref = documentArchitecture(event.document);
+				if (ref) {
+					workingChanged(ref.architectureId);
+				}
+			}
+		}),
+		workspace.onDidCloseTextDocument(document => {
+			const ref = documentArchitecture(document);
+			if (ref) {
+				workingChanged(ref.architectureId);
 			}
 		}),
 		// Opening or refreshing an architecture records anything changed outside CloudForge (or

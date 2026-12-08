@@ -974,7 +974,7 @@ export function Studio() {
 							break;
 						}
 						autoCodeSaveRef.current = noteAutoSavePreviewReady(autoCodeSaveRef.current);
-						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: autoCodeSaveRef.current.active!.contents, previewToken: incoming.result.preview.previewToken });
+						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: autoCodeSaveRef.current.active!.contents, previewToken: incoming.result.preview.previewToken, auto: true });
 						break;
 					}
 					setSaving(false);

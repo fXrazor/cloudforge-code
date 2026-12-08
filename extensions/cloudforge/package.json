@@ -1844,6 +1844,7 @@
 		"onLanguage:terraform",
 		"workspaceContains:cloudforge.project.json",
 		"workspaceContains:*.tf",
-		"workspaceContains:*.tf.json"
+		"workspaceContains:*.tf.json",
+		"onWebviewPanel:cloudforge.restoreCenter"
 	]
 }
