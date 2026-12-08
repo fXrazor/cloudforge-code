@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -821,7 +821,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listAwsInstanceTypes':
 		case 'listAwsEksVersions':
 		case 'listAwsAvailabilityZones':
-		case 'listAwsComputeQuotas': {
+		case 'listAwsComputeQuotas':
+		case 'listAwsVpcs': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'region', 'profile']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -871,7 +872,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listGcpMachineTypes':
 		case 'listGcpGkeVersions':
 		case 'listGcpSqlTiers':
-		case 'listGcpZones': {
+		case 'listGcpZones':
+		case 'listGcpComputeQuotas': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'location', 'projectId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -904,6 +906,34 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				provider: value.provider,
 				...(value.intent !== undefined ? { intent: value.intent } : {}),
 			};
+		}
+		case 'listAzureResourceGroups': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			let subscriptionId: string | undefined;
+			if (value.subscriptionId !== undefined) {
+				if (typeof value.subscriptionId !== 'string' || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value.subscriptionId.trim())) {
+					return undefined;
+				}
+				subscriptionId = value.subscriptionId.trim().toLowerCase();
+			}
+			return { workspaceId: value.workspaceId, ...(subscriptionId ? { subscriptionId } : {}) };
+		}
+		case 'listGcpNetworks': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'projectId']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			let projectId: string | undefined;
+			if (value.projectId !== undefined) {
+				if (typeof value.projectId !== 'string') { return undefined; }
+				const trimmed = value.projectId.trim().toLowerCase();
+				if (trimmed.length < 6 || trimmed.length > 30 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(trimmed) || trimmed.includes('--')) {
+					return undefined;
+				}
+				projectId = trimmed;
+			}
+			return { workspaceId: value.workspaceId, ...(projectId ? { projectId } : {}) };
 		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':

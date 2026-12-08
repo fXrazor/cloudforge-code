@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V7: GCP Compute Quotas & Read-Only Multi-Cloud Inventory in CloudForge Cloud Bottom Panel — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v7-inventory-gcp-quotas` (based on `origin/main` `d6a52225e9aa`). Paired with Backend `775bdab` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listGcpComputeQuotas'`, `'listAzureResourceGroups'`, `'listAwsVpcs'`, and `'listGcpNetworks'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **CloudForge Cloud Bottom Panel (`extensions/cloudforge/src/cloudOpsPanel.ts`, `test/cloudOpsPanel.test.ts`, `extension.ts`):**
+    - Completed the 3-cloud quota triad with **GCP Compute Quotas** (`us-central1` default, highlights `>= 80%` usage).
+    - Added **Read-Only Live Inventory** actions & tables for **Azure Resource Groups**, **AWS VPCs**, and **GCP VPC Networks** (all explicit user-initiated, session-only, cleared automatically on workspace switch).
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** Ready for user review or further Cloud Operations refinements before cutting any installer build.
+
 ## CF-SDK-001 V6: VS Code Bottom Panel ("CloudForge Cloud" Sign-In Tracker + Live Regional Quotas), Status Bar & Workspace Cache Isolation — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v6-cloud-ops-panel` (based on `origin/main` `48b465035b79`). Paired with Backend `7b00575` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).

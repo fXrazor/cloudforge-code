@@ -41,6 +41,66 @@ export interface AwsComputeQuotasPayload {
 	readonly truncated: boolean;
 }
 
+export interface GcpComputeQuotaInfo {
+	readonly metric: string;
+	readonly usage: number;
+	readonly limit: number;
+}
+
+export interface GcpComputeQuotasPayload {
+	readonly status: 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly quotas: readonly GcpComputeQuotaInfo[];
+	readonly truncated: boolean;
+}
+
+export interface AzureResourceGroupInfo {
+	readonly name: string;
+	readonly location: string;
+	readonly state?: string;
+}
+
+export interface AzureResourceGroupsPayload {
+	readonly status: 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly groups: readonly AzureResourceGroupInfo[];
+	readonly truncated: boolean;
+}
+
+export interface AwsVpcInfo {
+	readonly vpcId: string;
+	readonly cidrBlock?: string;
+	readonly isDefault: boolean;
+	readonly state?: string;
+	readonly name?: string;
+}
+
+export interface AwsVpcsPayload {
+	readonly status: 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly vpcs: readonly AwsVpcInfo[];
+	readonly truncated: boolean;
+}
+
+export interface GcpNetworkInfo {
+	readonly name: string;
+	readonly autoCreateSubnetworks: boolean;
+	readonly routingMode?: string;
+}
+
+export interface GcpNetworksPayload {
+	readonly status: 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly networks: readonly GcpNetworkInfo[];
+	readonly truncated: boolean;
+}
+
 export type CloudOpsPanelMessage =
 	| { readonly type: 'refreshAll' }
 	| { readonly type: 'checkSignIn'; readonly provider: CloudProvider }
@@ -48,7 +108,11 @@ export type CloudOpsPanelMessage =
 	| { readonly type: 'signInTerminal'; readonly provider: CloudProvider }
 	| { readonly type: 'openAccounts'; readonly provider: CloudProvider }
 	| { readonly type: 'checkAzureQuotas'; readonly location: string }
-	| { readonly type: 'checkAwsQuotas'; readonly region: string };
+	| { readonly type: 'checkAwsQuotas'; readonly region: string }
+	| { readonly type: 'checkGcpQuotas'; readonly location: string }
+	| { readonly type: 'listAzureResourceGroups' }
+	| { readonly type: 'listAwsVpcs'; readonly region: string }
+	| { readonly type: 'listGcpNetworks' };
 
 const VALID_STATUSES = new Set(['ok', 'cliMissing', 'notSignedIn', 'noAccess', 'timedOut', 'failed']);
 const VALID_PROVIDERS = new Set<string>(['azure', 'aws', 'google']);
@@ -120,17 +184,128 @@ export function parseAwsComputeQuotasPayload(value: unknown, fallbackRegion: str
 	};
 }
 
+export function parseGcpComputeQuotasPayload(value: unknown, fallbackLocation: string): GcpComputeQuotasPayload | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !VALID_STATUSES.has(value.status) || !Array.isArray(value.quotas)) {
+		return undefined;
+	}
+	const location = nonEmpty(value.location, 40)?.toLowerCase() ?? fallbackLocation;
+	const refreshedAt = nonEmpty(value.refreshedAt, 64) ?? new Date().toISOString();
+	const quotas: GcpComputeQuotaInfo[] = [];
+	for (const entry of value.quotas) {
+		if (quotas.length >= 200) { break; }
+		if (!isRecord(entry)) { continue; }
+		const metric = nonEmpty(entry.metric, 96);
+		if (!metric || typeof entry.usage !== 'number' || !Number.isFinite(entry.usage) || typeof entry.limit !== 'number' || !Number.isFinite(entry.limit)) { continue; }
+		quotas.push({ metric, usage: entry.usage, limit: entry.limit });
+	}
+	return {
+		status: value.status as GcpComputeQuotasPayload['status'],
+		...(nonEmpty(value.detail, 256) ? { detail: nonEmpty(value.detail, 256) } : {}),
+		location,
+		refreshedAt,
+		quotas,
+		truncated: value.truncated === true || value.quotas.length > 200,
+	};
+}
+
+export function parseAzureResourceGroupsPayload(value: unknown): AzureResourceGroupsPayload | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !VALID_STATUSES.has(value.status) || !Array.isArray(value.groups)) {
+		return undefined;
+	}
+	const refreshedAt = nonEmpty(value.refreshedAt, 64) ?? new Date().toISOString();
+	const groups: AzureResourceGroupInfo[] = [];
+	for (const entry of value.groups) {
+		if (groups.length >= 200) { break; }
+		if (!isRecord(entry)) { continue; }
+		const name = nonEmpty(entry.name, 96);
+		const location = nonEmpty(entry.location, 48);
+		if (!name || !location) { continue; }
+		groups.push({ name, location, ...(nonEmpty(entry.state, 32) ? { state: nonEmpty(entry.state, 32) } : {}) });
+	}
+	return {
+		status: value.status as AzureResourceGroupsPayload['status'],
+		...(nonEmpty(value.detail, 256) ? { detail: nonEmpty(value.detail, 256) } : {}),
+		refreshedAt,
+		groups,
+		truncated: value.truncated === true || value.groups.length > 200,
+	};
+}
+
+export function parseAwsVpcsPayload(value: unknown, fallbackRegion: string): AwsVpcsPayload | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !VALID_STATUSES.has(value.status) || !Array.isArray(value.vpcs)) {
+		return undefined;
+	}
+	const region = nonEmpty(value.region, 32)?.toLowerCase() ?? fallbackRegion;
+	const refreshedAt = nonEmpty(value.refreshedAt, 64) ?? new Date().toISOString();
+	const vpcs: AwsVpcInfo[] = [];
+	for (const entry of value.vpcs) {
+		if (vpcs.length >= 200) { break; }
+		if (!isRecord(entry)) { continue; }
+		const vpcId = nonEmpty(entry.vpcId, 48);
+		if (!vpcId) { continue; }
+		vpcs.push({
+			vpcId,
+			...(nonEmpty(entry.cidrBlock, 48) ? { cidrBlock: nonEmpty(entry.cidrBlock, 48) } : {}),
+			isDefault: entry.isDefault === true,
+			...(nonEmpty(entry.state, 32) ? { state: nonEmpty(entry.state, 32) } : {}),
+			...(nonEmpty(entry.name, 96) ? { name: nonEmpty(entry.name, 96) } : {}),
+		});
+	}
+	return {
+		status: value.status as AwsVpcsPayload['status'],
+		...(nonEmpty(value.detail, 256) ? { detail: nonEmpty(value.detail, 256) } : {}),
+		region,
+		refreshedAt,
+		vpcs,
+		truncated: value.truncated === true || value.vpcs.length > 200,
+	};
+}
+
+export function parseGcpNetworksPayload(value: unknown): GcpNetworksPayload | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !VALID_STATUSES.has(value.status) || !Array.isArray(value.networks)) {
+		return undefined;
+	}
+	const refreshedAt = nonEmpty(value.refreshedAt, 64) ?? new Date().toISOString();
+	const networks: GcpNetworkInfo[] = [];
+	for (const entry of value.networks) {
+		if (networks.length >= 200) { break; }
+		if (!isRecord(entry)) { continue; }
+		const name = nonEmpty(entry.name, 96);
+		if (!name) { continue; }
+		networks.push({
+			name,
+			autoCreateSubnetworks: entry.autoCreateSubnetworks === true,
+			...(nonEmpty(entry.routingMode, 32) ? { routingMode: nonEmpty(entry.routingMode, 32) } : {}),
+		});
+	}
+	return {
+		status: value.status as GcpNetworksPayload['status'],
+		...(nonEmpty(value.detail, 256) ? { detail: nonEmpty(value.detail, 256) } : {}),
+		refreshedAt,
+		networks,
+		truncated: value.truncated === true || value.networks.length > 200,
+	};
+}
+
 export function parseCloudOpsMessage(value: unknown): CloudOpsPanelMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') { return undefined; }
-	if (value.type === 'refreshAll') { return { type: 'refreshAll' }; }
+	if (value.type === 'refreshAll' || value.type === 'listAzureResourceGroups' || value.type === 'listGcpNetworks') {
+		return { type: value.type };
+	}
 	if (value.type === 'checkAzureQuotas') {
 		const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 		return /^[a-z0-9]{2,40}$/.test(location) ? { type: 'checkAzureQuotas', location } : undefined;
 	}
-	if (value.type === 'checkAwsQuotas') {
+	if (value.type === 'checkAwsQuotas' || value.type === 'listAwsVpcs') {
 		const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
 		return region.length >= 4 && region.length <= 32 && /^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) && region.includes('-') && !region.includes('--')
-			? { type: 'checkAwsQuotas', region }
+			? { type: value.type, region }
+			: undefined;
+	}
+	if (value.type === 'checkGcpQuotas') {
+		const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
+		return location.length >= 4 && location.length <= 40 && /^[a-z][a-z0-9-]*[a-z0-9]$/.test(location) && location.includes('-') && !location.includes('--')
+			? { type: 'checkGcpQuotas', location }
 			: undefined;
 	}
 	if (typeof value.provider !== 'string' || !VALID_PROVIDERS.has(value.provider)) { return undefined; }
@@ -155,8 +330,13 @@ export interface CloudOpsPanelState {
 	readonly checking: readonly CloudProvider[];
 	readonly azureQuotas?: { readonly loading: boolean; readonly data?: AzureComputeQuotasPayload };
 	readonly awsQuotas?: { readonly loading: boolean; readonly data?: AwsComputeQuotasPayload };
+	readonly gcpQuotas?: { readonly loading: boolean; readonly data?: GcpComputeQuotasPayload };
+	readonly azureResourceGroups?: { readonly loading: boolean; readonly data?: AzureResourceGroupsPayload };
+	readonly awsVpcs?: { readonly loading: boolean; readonly data?: AwsVpcsPayload };
+	readonly gcpNetworks?: { readonly loading: boolean; readonly data?: GcpNetworksPayload };
 	readonly defaultAzureLocation: string;
 	readonly defaultAwsRegion: string;
+	readonly defaultGcpLocation?: string;
 }
 
 /** Compact Status Bar summary showing which clouds are signed in for the active project. */
@@ -268,6 +448,56 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 		return `<div class="quota-box"><h3>AWS EC2 Service Quotas (${escapeHtml(q.data.region)}) · session-only · read-only</h3><table><thead><tr><th>Quota</th><th>Limit</th><th>Adjustable</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 	})();
 
+	const gcpQuotasHtml = (() => {
+		const q = state.gcpQuotas;
+		if (!q) { return ''; }
+		if (q.loading) { return '<p class="muted">Querying live GCP Compute quotas…</p>'; }
+		if (!q.data) { return ''; }
+		if (q.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(q.data.detail ?? 'Could not load GCP quotas.')}</p>`; }
+		const rows = q.data.quotas.slice(0, 12).map(item => {
+			const pct = item.limit > 0 ? Math.round((item.usage / item.limit) * 100) : 0;
+			const high = pct >= 80 ? ' class="high"' : '';
+			return `<tr${high}><td>${escapeHtml(item.metric)}</td><td>${item.usage} / ${item.limit}</td><td>${pct}%</td></tr>`;
+		}).join('');
+		return `<div class="quota-box"><h3>GCP Compute Quotas (${escapeHtml(q.data.location)}) · session-only · read-only</h3><table><thead><tr><th>Metric</th><th>Used / Limit</th><th>%</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+	})();
+
+	const inventoryHtml = [
+		(() => {
+			const inv = state.azureResourceGroups;
+			if (!inv) { return ''; }
+			if (inv.loading) { return '<p class="muted">Listing Azure Resource Groups…</p>'; }
+			if (!inv.data) { return ''; }
+			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list Azure Resource Groups.')}</p>`; }
+			const rows = inv.data.groups.slice(0, 20).map(g =>
+				`<tr><td><code>${escapeHtml(g.name)}</code></td><td>${escapeHtml(g.location)}</td><td>${escapeHtml(g.state ?? '')}</td></tr>`
+			).join('');
+			return `<div class="quota-box"><h3>Azure Resource Groups (${inv.data.groups.length}) · read-only</h3><table><thead><tr><th>Name</th><th>Location</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+		})(),
+		(() => {
+			const inv = state.awsVpcs;
+			if (!inv) { return ''; }
+			if (inv.loading) { return '<p class="muted">Listing AWS VPCs…</p>'; }
+			if (!inv.data) { return ''; }
+			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list AWS VPCs.')}</p>`; }
+			const rows = inv.data.vpcs.slice(0, 20).map(v =>
+				`<tr><td><code>${escapeHtml(v.vpcId)}</code>${v.isDefault ? ' (default)' : ''}</td><td>${escapeHtml(v.name ?? '—')}</td><td><code>${escapeHtml(v.cidrBlock ?? '')}</code></td></tr>`
+			).join('');
+			return `<div class="quota-box"><h3>AWS VPCs (${escapeHtml(inv.data.region)}, ${inv.data.vpcs.length}) · read-only</h3><table><thead><tr><th>VPC ID</th><th>Name</th><th>CIDR</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+		})(),
+		(() => {
+			const inv = state.gcpNetworks;
+			if (!inv) { return ''; }
+			if (inv.loading) { return '<p class="muted">Listing GCP VPC Networks…</p>'; }
+			if (!inv.data) { return ''; }
+			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list GCP VPC Networks.')}</p>`; }
+			const rows = inv.data.networks.slice(0, 20).map(n =>
+				`<tr><td><code>${escapeHtml(n.name)}</code></td><td>${escapeHtml(n.routingMode ?? '')}</td><td>${n.autoCreateSubnetworks ? 'Auto' : 'Custom'}</td></tr>`
+			).join('');
+			return `<div class="quota-box"><h3>GCP VPC Networks (${inv.data.networks.length}) · read-only</h3><table><thead><tr><th>Name</th><th>Routing</th><th>Subnets</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+		})(),
+	].join('');
+
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -307,14 +537,24 @@ tr.high td { color: var(--vscode-editorWarning-foreground, #d29922); font-weight
 </div>
 <div class="grid">${cards}</div>
 <div class="quota-controls">
-	<span class="muted">Regional Quotas (read-only):</span>
+	<span class="muted">Regional Quotas:</span>
 	<input id="az-loc" type="text" value="${escapeHtml(state.defaultAzureLocation)}" aria-label="Azure location" placeholder="uksouth" />
-	<button type="button" data-action="checkAzureQuotas"${!state.projectOpen ? ' disabled' : ''}>Check Azure Quotas</button>
+	<button type="button" data-action="checkAzureQuotas"${!state.projectOpen ? ' disabled' : ''}>Azure Quotas</button>
 	<input id="aws-reg" type="text" value="${escapeHtml(state.defaultAwsRegion)}" aria-label="AWS region" placeholder="us-east-1" />
-	<button type="button" data-action="checkAwsQuotas"${!state.projectOpen ? ' disabled' : ''}>Check AWS Quotas</button>
+	<button type="button" data-action="checkAwsQuotas"${!state.projectOpen ? ' disabled' : ''}>AWS Quotas</button>
+	<input id="gcp-loc" type="text" value="${escapeHtml(state.defaultGcpLocation ?? 'us-central1')}" aria-label="GCP region" placeholder="us-central1" />
+	<button type="button" data-action="checkGcpQuotas"${!state.projectOpen ? ' disabled' : ''}>GCP Quotas</button>
+</div>
+<div class="quota-controls">
+	<span class="muted">Read-Only Inventory:</span>
+	<button type="button" data-action="listAzureResourceGroups"${!state.projectOpen ? ' disabled' : ''}>Azure Resource Groups</button>
+	<button type="button" data-action="listAwsVpcs"${!state.projectOpen ? ' disabled' : ''}>AWS VPCs</button>
+	<button type="button" data-action="listGcpNetworks"${!state.projectOpen ? ' disabled' : ''}>GCP Networks</button>
 </div>
 ${azQuotasHtml}
 ${awsQuotasHtml}
+${gcpQuotasHtml}
+${inventoryHtml}
 <p class="notice">Interactive CLI sign-in only. Stored CloudForge keys are never exported to terminals or shown here.</p>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
@@ -325,11 +565,14 @@ document.addEventListener('click', e => {
 	if (action === 'checkAzureQuotas') {
 		const loc = document.getElementById('az-loc')?.value || '';
 		vscode.postMessage({ type: 'checkAzureQuotas', location: loc });
-	} else if (action === 'checkAwsQuotas') {
+	} else if (action === 'checkAwsQuotas' || action === 'listAwsVpcs') {
 		const reg = document.getElementById('aws-reg')?.value || '';
-		vscode.postMessage({ type: 'checkAwsQuotas', region: reg });
-	} else if (action === 'refreshAll') {
-		vscode.postMessage({ type: 'refreshAll' });
+		vscode.postMessage({ type: action, region: reg });
+	} else if (action === 'checkGcpQuotas') {
+		const loc = document.getElementById('gcp-loc')?.value || '';
+		vscode.postMessage({ type: 'checkGcpQuotas', location: loc });
+	} else if (action === 'refreshAll' || action === 'listAzureResourceGroups' || action === 'listGcpNetworks') {
+		vscode.postMessage({ type: action });
 	} else {
 		vscode.postMessage({ type: action, provider: btn.dataset.provider });
 	}

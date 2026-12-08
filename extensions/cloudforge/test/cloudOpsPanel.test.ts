@@ -8,8 +8,12 @@ import {
 	buildCloudOpsPanelHtml,
 	formatCloudStatusBar,
 	parseAwsComputeQuotasPayload,
+	parseAwsVpcsPayload,
 	parseAzureComputeQuotasPayload,
+	parseAzureResourceGroupsPayload,
 	parseCloudOpsMessage,
+	parseGcpComputeQuotasPayload,
+	parseGcpNetworksPayload,
 } from '../src/cloudOpsPanel.ts';
 
 test('parseAzureComputeQuotasPayload and parseAwsComputeQuotasPayload validate and cap safely', () => {
@@ -67,4 +71,20 @@ test('parseCloudOpsMessage validates locations/regions strictly and formatCloudS
 	assert.match(html, /CloudForge Cloud Operations/);
 	assert.match(html, /Signed in/);
 	assert.match(html, /never exported to terminals/);
+
+	// V7 inventory & GCP quota parsers and message validators
+	assert.deepEqual(parseCloudOpsMessage({ type: 'checkGcpQuotas', location: 'US-Central1' }), { type: 'checkGcpQuotas', location: 'us-central1' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'listAzureResourceGroups' }), { type: 'listAzureResourceGroups' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'listAwsVpcs', region: 'US-East-1' }), { type: 'listAwsVpcs', region: 'us-east-1' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'listGcpNetworks' }), { type: 'listGcpNetworks' });
+	assert.equal(parseCloudOpsMessage({ type: 'listAwsVpcs', region: 'us-east-1;calc' }), undefined);
+
+	const gq = parseGcpComputeQuotasPayload({ status: 'ok', location: 'us-central1', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, quotas: [{ metric: 'CPUS', usage: 4, limit: 24 }] }, 'us-central1');
+	assert.equal(gq?.quotas[0].metric, 'CPUS');
+	const rgs = parseAzureResourceGroupsPayload({ status: 'ok', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, groups: [{ name: 'rg-prod', location: 'uksouth', state: 'Succeeded' }] });
+	assert.equal(rgs?.groups[0].name, 'rg-prod');
+	const vpcs = parseAwsVpcsPayload({ status: 'ok', region: 'us-east-1', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, vpcs: [{ vpcId: 'vpc-123', cidrBlock: '10.0.0.0/16', isDefault: false, name: 'prod' }] }, 'us-east-1');
+	assert.equal(vpcs?.vpcs[0].vpcId, 'vpc-123');
+	const nets = parseGcpNetworksPayload({ status: 'ok', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, networks: [{ name: 'default', autoCreateSubnetworks: true, routingMode: 'REGIONAL' }] });
+	assert.equal(nets?.networks[0].name, 'default');
 });

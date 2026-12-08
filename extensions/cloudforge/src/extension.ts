@@ -88,7 +88,7 @@ import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, parseSignInCheck, planCloudProviders, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
-import { buildCloudOpsPanelHtml, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAzureComputeQuotasPayload, parseCloudOpsMessage, type AwsComputeQuotasPayload, type AzureComputeQuotasPayload } from './cloudOpsPanel';
+import { buildCloudOpsPanelHtml, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
 import {
 	draftSaveErrorMessage,
@@ -4939,6 +4939,10 @@ export function activate(context: ExtensionContext): void {
 	const cloudOpsChecking = new Set<CloudProvider>();
 	let cloudOpsAzureQuotas: { loading: boolean; data?: AzureComputeQuotasPayload } | undefined;
 	let cloudOpsAwsQuotas: { loading: boolean; data?: AwsComputeQuotasPayload } | undefined;
+	let cloudOpsGcpQuotas: { loading: boolean; data?: GcpComputeQuotasPayload } | undefined;
+	let cloudOpsAzureRgs: { loading: boolean; data?: AzureResourceGroupsPayload } | undefined;
+	let cloudOpsAwsVpcs: { loading: boolean; data?: AwsVpcsPayload } | undefined;
+	let cloudOpsGcpNetworks: { loading: boolean; data?: GcpNetworksPayload } | undefined;
 	const cloudStatusBar = window.createStatusBarItem(StatusBarAlignment.Left, 90);
 	cloudStatusBar.command = 'cloudforge.cloudOps.focus';
 
@@ -4953,8 +4957,13 @@ export function activate(context: ExtensionContext): void {
 			checking: [...cloudOpsChecking],
 			azureQuotas: cloudOpsAzureQuotas,
 			awsQuotas: cloudOpsAwsQuotas,
+			gcpQuotas: cloudOpsGcpQuotas,
+			azureResourceGroups: cloudOpsAzureRgs,
+			awsVpcs: cloudOpsAwsVpcs,
+			gcpNetworks: cloudOpsGcpNetworks,
 			defaultAzureLocation: 'uksouth',
 			defaultAwsRegion: 'us-east-1',
+			defaultGcpLocation: 'us-central1',
 		};
 		const sb = formatCloudStatusBar(state);
 		cloudStatusBar.text = sb.text;
@@ -4974,6 +4983,10 @@ export function activate(context: ExtensionContext): void {
 			delete cloudOpsChecks.google;
 			cloudOpsAzureQuotas = undefined;
 			cloudOpsAwsQuotas = undefined;
+			cloudOpsGcpQuotas = undefined;
+			cloudOpsAzureRgs = undefined;
+			cloudOpsAwsVpcs = undefined;
+			cloudOpsGcpNetworks = undefined;
 			renderCloudOps();
 			return;
 		}
@@ -5061,6 +5074,58 @@ export function activate(context: ExtensionContext): void {
 							cloudOpsAwsQuotas = {
 								loading: false,
 								data: parsed ?? { status: 'failed', detail: l10n.t('Could not query AWS EC2 service quotas.'), region: msg.region, refreshedAt: new Date().toISOString(), quotas: [], truncated: false },
+							};
+							renderCloudOps();
+							return;
+						}
+						case 'checkGcpQuotas': {
+							if (!workspaceId) { return; }
+							cloudOpsGcpQuotas = { loading: true, data: cloudOpsGcpQuotas?.data };
+							renderCloudOps();
+							const res = await callService<unknown>('listGcpComputeQuotas', { workspaceId, location: msg.location });
+							const parsed = res.ok ? parseGcpComputeQuotasPayload(res.value, msg.location) : undefined;
+							cloudOpsGcpQuotas = {
+								loading: false,
+								data: parsed ?? { status: 'failed', detail: l10n.t('Could not query GCP Compute quotas.'), location: msg.location, refreshedAt: new Date().toISOString(), quotas: [], truncated: false },
+							};
+							renderCloudOps();
+							return;
+						}
+						case 'listAzureResourceGroups': {
+							if (!workspaceId) { return; }
+							cloudOpsAzureRgs = { loading: true, data: cloudOpsAzureRgs?.data };
+							renderCloudOps();
+							const res = await callService<unknown>('listAzureResourceGroups', { workspaceId });
+							const parsed = res.ok ? parseAzureResourceGroupsPayload(res.value) : undefined;
+							cloudOpsAzureRgs = {
+								loading: false,
+								data: parsed ?? { status: 'failed', detail: l10n.t('Could not list Azure Resource Groups.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false },
+							};
+							renderCloudOps();
+							return;
+						}
+						case 'listAwsVpcs': {
+							if (!workspaceId) { return; }
+							cloudOpsAwsVpcs = { loading: true, data: cloudOpsAwsVpcs?.data };
+							renderCloudOps();
+							const res = await callService<unknown>('listAwsVpcs', { workspaceId, region: msg.region });
+							const parsed = res.ok ? parseAwsVpcsPayload(res.value, msg.region) : undefined;
+							cloudOpsAwsVpcs = {
+								loading: false,
+								data: parsed ?? { status: 'failed', detail: l10n.t('Could not list AWS VPCs.'), region: msg.region, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false },
+							};
+							renderCloudOps();
+							return;
+						}
+						case 'listGcpNetworks': {
+							if (!workspaceId) { return; }
+							cloudOpsGcpNetworks = { loading: true, data: cloudOpsGcpNetworks?.data };
+							renderCloudOps();
+							const res = await callService<unknown>('listGcpNetworks', { workspaceId });
+							const parsed = res.ok ? parseGcpNetworksPayload(res.value) : undefined;
+							cloudOpsGcpNetworks = {
+								loading: false,
+								data: parsed ?? { status: 'failed', detail: l10n.t('Could not list GCP VPC Networks.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false },
 							};
 							renderCloudOps();
 							return;
