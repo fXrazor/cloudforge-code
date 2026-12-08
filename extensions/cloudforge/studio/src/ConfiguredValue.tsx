@@ -123,7 +123,7 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 						</div>
 						{target && onChange && alternatives.length > 0 && <label className="configured-part-alternative">
 							<span>Use another {resourceDefinition(target).label}</span>
-							<select aria-label={'Use another ' + resourceDefinition(target).label} value="" onChange={event => {
+							<select aria-label={'Use another ' + resourceDefinition(target).label} onChange={event => {
 								const next = alternatives.find(item => item.id === event.target.value);
 								if (next) { onChange(replaceReference(expression, part.address, (part.data ? 'data.' : '') + resourceIdentity(next))); }
 							}}><option value="">Choose a resource…</option>{alternatives.map(item => <option key={item.id} value={item.id}>{choiceLabel(item)}</option>)}</select>
