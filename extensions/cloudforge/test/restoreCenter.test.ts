@@ -65,7 +65,9 @@ test('a dirty editor is a working-copy row, not a restore point', () => {
 	assert.match(html, /Saving the editor updates the canvas and does not add a step/);
 	assert.match(html, /data-action="reveal"[^>]*data-file="&lt;app&gt;\.tf"/);
 	assert.doesNotMatch(html, /data-file="&lt;app&gt;\.tf"[^>]*data-step=/);
-	assert.match(html, /button\.dataset\.step = row\.dataset\.step/);
+	assert.match(html, /function group\(section, box, row, title, items, kind\)/);
+	assert.match(html, /group\(section, box, row, 'Added'/);
+	assert.match(html, /group\(section, box, row, 'Changed'/);
 	assert.match(html, /<span class="mark">M<\/span><span class="path">&lt;app&gt;\.tf<\/span>/);
 	assert.doesNotMatch(html, /data-wip="true"[\s\S]{0,400}data-action="undo"/);
 	assert.match(html, /open dot on the open architecture/);

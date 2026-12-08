@@ -286,7 +286,7 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 				node.textContent = ageText(at, now);
 			}
 		}
-		function group(section, box, title, items, kind) {
+		function group(section, box, row, title, items, kind) {
 			if (items.length === 0) { return; }
 			const heading = document.createElement('h4');
 			heading.className = 'kind';
@@ -344,8 +344,8 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 			box.replaceChildren();
 			const added = [...row.querySelectorAll('.names li[data-kind="added"]')];
 			const changed = [...row.querySelectorAll('.names li[data-kind="changed"]')];
-			group(section, box, 'Added', added, 'added');
-			group(section, box, 'Changed', changed, 'changed');
+			group(section, box, row, 'Added', added, 'added');
+			group(section, box, row, 'Changed', changed, 'changed');
 			if (row.dataset.current !== 'true' && added.length === 0 && changed.length === 0) {
 				const empty = document.createElement('p');
 				empty.className = 'muted empty-files';
