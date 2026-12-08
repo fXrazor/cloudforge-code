@@ -970,6 +970,8 @@ export interface CanvasHistoryScope {
 }
 
 export type ExtensionToWebviewMessage =
+	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
+	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope; readonly message?: string }
 	| {
 		readonly type: 'graph';
@@ -1267,6 +1269,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
 	/** A canvas save has started and has not finished. History must not write over it. */
 	| { readonly type: 'saveActivity'; readonly active: boolean }
+	/** Unsaved canvas edits as Save All files (empty when the canvas is clean again). Kept as a local backup. */
+	| { readonly type: 'canvasBackup'; readonly files: readonly SaveAllFile[]; readonly recovered?: true }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
@@ -1816,6 +1820,13 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return typeof value.dirty === 'boolean' ? { type: 'dirtyState', dirty: value.dirty } : undefined;
 		case 'saveActivity':
 			return typeof value.active === 'boolean' ? { type: 'saveActivity', active: value.active } : undefined;
+		case 'canvasBackup': {
+			if (Array.isArray(value.files) && value.files.length === 0) {
+				return value.recovered === true ? { type: 'canvasBackup', files: [], recovered: true } : { type: 'canvasBackup', files: [] };
+			}
+			const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
+			return parsed?.type === 'requestSaveAllPreview' ? { type: 'canvasBackup', files: parsed.files } : undefined;
+		}
 		case 'requestValidation': {
 			if (value.scope !== 'architecture' && value.scope !== 'resource') {
 				return undefined;

@@ -77,6 +77,10 @@ export interface CanvasPanelHost {
 	onCanvasClosed?(graph: CanvasGraphSnapshot): void;
 	/** Studio Auto mode is about to write; history groups the session. */
 	onAutoWrite?(graph: CanvasGraphSnapshot): void;
+	/** Unsaved canvas edits changed: keep them as a local backup (an empty list deletes it). */
+	onCanvasBackup?(graph: CanvasGraphSnapshot, files: readonly SaveAllFile[], recovered?: boolean): void;
+	/** A backup of unsaved edits from an earlier session that the person chose to review, if any. */
+	takeCanvasBackup?(graph: CanvasGraphSnapshot): Promise<{ readonly files: readonly SaveAllFile[]; readonly savedMs: number } | undefined>;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
@@ -249,6 +253,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
 	private saveActive = false;
+	private backupOffered = false;
 	private notice: CanvasNotice | null = null;
 	private pendingValidation: { readonly scope: 'architecture' | 'resource'; readonly nodeId?: string } | undefined;
 	private pendingSelectNodeId: string | undefined;
@@ -273,6 +278,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 	/** Studio edits not yet saved to Terraform. */
 	get hasUnsavedChanges(): boolean {
 		return this.dirty;
+	}
+
+	/** Offers a backup of unsaved edits once per tab, after the Studio has the graph. */
+	private offerBackup(): void {
+		const graph = this.graph;
+		if (this.backupOffered || !graph || !this.ready || !this.host.takeCanvasBackup) {
+			return;
+		}
+		this.backupOffered = true;
+		void this.host.takeCanvasBackup(graph).then(backup => {
+			if (backup && this.ready && this.isSameArchitecture(graph)) {
+				this.post({ type: 'recoverCanvasBackup', files: backup.files, savedMs: backup.savedMs });
+			}
+		}, () => { });
 	}
 
 	/** A save preview or apply has started and the canvas has not finished it. */
@@ -403,6 +422,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!this.panel) {
 			return;
 		}
+		this.offerBackup();
 		this.panel.title = this.panelTitle(graph);
 		if (this.ready) {
 			this.postCurrentState();
@@ -649,6 +669,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			if (this.panel === panel) {
 				if (this.graph) {
 					this.host.onCanvasClosed?.(this.graph);
+					this.backupOffered = false;
 				}
 				this.panel = undefined;
 				this.ready = false;
@@ -728,7 +749,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -741,6 +762,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
 				}
+				this.offerBackup();
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
@@ -801,6 +823,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'saveActivity':
 				this.saveActive = message.active;
+				return;
+			case 'canvasBackup':
+				if (this.graph) {
+					this.host.onCanvasBackup?.(this.graph, message.files, message.recovered === true);
+				}
 				return;
 			case 'viewState':
 				if (this.graph) {
@@ -1976,6 +2003,8 @@ export class CloudForgeCanvasTabs implements Disposable {
 		}
 		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
 		return entry !== undefined;
+	}
+
 	hasSaveInFlight(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.hasSaveInFlight === true;
 	}

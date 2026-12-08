@@ -435,7 +435,7 @@ function renderWorkingInspector() {
 	const unsaved = w.files.filter(f => f.state === 'unsaved');
 	const saved = w.files.filter(f => f.state === 'saved');
 	if (w.canvasUnsaved) inspector.append(el('p', { class: 'status', text: 'The canvas has edits that are not saved to Terraform yet. Use Save in the Studio.' }));
-	if (unsaved.length) inspector.append(section('Unsaved', String(unsaved.length), true, unsaved.map(f => changeRow('modified', f.path, 'unsaved', () => vscode.postMessage({ type: 'openFile', fileName: f.path }), 'Open the editor with the unsaved text'))));
+	if (unsaved.length) inspector.append(section('Unsaved', String(unsaved.length), true, unsaved.map(f => changeRow('modified', f.path, 'unsaved', () => vscode.postMessage({ type: 'openFile', fileName: f.path }), 'Compare the unsaved text with the file on disk'))));
 	if (saved.length) inspector.append(section('Saved, not in a revision yet', String(saved.length), true, saved.map(f => changeRow('modified', f.path, '', () => state.history && state.history.headRevisionId ? vscode.postMessage({ type: 'diff', revisionId: state.history.headRevisionId, fileName: f.path, against: 'current' }) : undefined, 'Compare with the current revision'))));
 	inspector.append(el('p', { class: 'status', text: 'History holds saved work only. Unsaved text stays in the editor (and survives a restart through VS Code hot exit) until you save or discard it; discarding never adds a revision.' }));
 	const actions = el('div', { class: 'actions' }, [

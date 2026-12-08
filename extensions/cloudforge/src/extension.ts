@@ -78,6 +78,7 @@ import {
 import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type WorkspacePresetId } from './project/workspacePresets';
 import { explainResource } from './canvas/advisorRecipes';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
+import { CanvasBackupStore } from './canvas/canvasBackup';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
@@ -2304,7 +2305,48 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	let revealHistoryFile = async (_architectureId: string, _fileName: string, _stepId?: string): Promise<void> => undefined;
+	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
+	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
+	const heldBackups = new Set<string>();
 	const canvas = new CloudForgeCanvasTabs(context, {
+		onCanvasBackup(graph, files, recovered) {
+			const key = graph.workspaceId + '|' + graph.architectureId;
+			if (heldBackups.has(key)) {
+				// A backup from an earlier session waits for the person: newer edits never replace it.
+				// It goes once its recovered changes are saved.
+				if (!recovered || files.length) {
+					return;
+				}
+				heldBackups.delete(key);
+			}
+			void canvasBackups.update(graph.workspaceId, graph.architectureId, files);
+		},
+		async takeCanvasBackup(graph) {
+			const backup = await canvasBackups.read(graph.workspaceId, graph.architectureId);
+			if (!backup) {
+				return undefined;
+			}
+			const key = graph.workspaceId + '|' + graph.architectureId;
+			heldBackups.add(key);
+			const names = backup.files.map(file => file.fileName).join(', ');
+			const review = l10n.t('Review and save');
+			const discard = l10n.t('Discard');
+			const choice = await window.showInformationMessage(
+				l10n.t('CloudForge kept unsaved canvas changes to {0} from {1}. Review them before saving, or discard them.', names, new Date(backup.savedMs).toLocaleString()),
+				review, discard);
+			if (choice === review) {
+				return backup;
+			}
+			if (choice === discard) {
+				const sure = await window.showWarningMessage(l10n.t('Discard the unsaved canvas changes to {0}? They are not in history and cannot be brought back.', names), { modal: true }, discard);
+				if (sure === discard) {
+					heldBackups.delete(key);
+					await canvasBackups.discard(graph.workspaceId, graph.architectureId);
+				}
+			}
+			// Dismissed: the backup stays and is offered again next time the canvas opens.
+			return undefined;
+		},
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
 		},
@@ -4860,7 +4902,11 @@ export function activate(context: ExtensionContext): void {
 		openFile: async (ref, fileName) => {
 			const folder = architectureFolder(ref.architectureId);
 			if (folder) {
-				await window.showTextDocument(Uri.joinPath(folder, fileName), { preview: false });
+				const document = await window.showTextDocument(Uri.joinPath(folder, fileName), { preview: false });
+				// Unsaved text: show it against the file on disk, as VS Code's Compare with Saved does.
+				if (document.document.isDirty) {
+					await commands.executeCommand('workbench.files.action.compareWithSaved');
+				}
 			}
 		},
 		openArchitectureId: () => provider.getGraph()?.architectureId,
@@ -4869,6 +4915,9 @@ export function activate(context: ExtensionContext): void {
 			const graph = provider.getGraph();
 			if (!graph || graph.architectureId !== architectureId) {
 				return l10n.t('Open this architecture before restoring it.');
+			}
+			if (canvas.hasSaveInFlight(graph)) {
+				return l10n.t('Wait for the save to finish before restoring.');
 			}
 			if (canvas.hasUnsavedChangesFor(graph)) {
 				return l10n.t('Save or discard Studio changes before restoring. A restore never overwrites unsaved work.');

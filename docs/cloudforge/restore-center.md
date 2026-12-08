@@ -201,3 +201,15 @@ No database is added. The records are small immutable JSON files read in one pas
 ### 11.6 Graph reconstruction
 
 Open (or reload) → `getArchitectureHistory` (newest first, up to 400) → rows: one chain by `parentId`, restore links by `restoredFrom`, the working row from workbench state on top → virtualised render. Selection is restored from page state if that revision still exists, else the current revision.
+
+### 11.7 Unsaved canvas backup (8 December 2026, evening)
+
+Unsaved canvas edits used to live only in the Studio webview, so a crash or a closed canvas tab lost them. They now get the same treatment VS Code gives unsaved editors.
+
+- **What is kept:** the Save All files the canvas would write (file name, generated text, the base it was generated from, removals and renames), at most 16 files and 8 MB. Layout is already kept by view state.
+- **Where:** `<extension global storage>/canvas-backups/<sha256(workspace, architecture)>.json`, on this computer only, outside the project and outside history. It is written with write-then-rename 1.5 s after the canvas changes, and deleted when the canvas is clean again.
+- **Not history:** a backup is never a revision. History still only holds saved files (11.1).
+- **Reopen:** when the canvas opens and a backup exists, a notification offers *Review and save* or *Discard*. Review opens the normal Save All preview with the recovered files. The service merges them three-way against today's files using their base, so hand-written code and outside edits are kept and conflicts are shown. Nothing is written until the person applies it.
+- **Held until decided:** after the offer, newer canvas edits never replace the earlier backup. It is removed only when its recovered changes are saved, or after a confirmed Discard. Dismissing the notification keeps it for next time.
+- **Close prompt:** VS Code webview tabs cannot stop a close, so there is no "save before closing" dialog. The backup covers that case instead.
+- **Save in flight:** restore, undo, single-file restore and deploy refuse to run while a canvas save is still running (ported from the `m6m9oi` branch).

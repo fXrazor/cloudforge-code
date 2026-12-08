@@ -760,6 +760,7 @@ export interface RecoveryHistoryScope {
 }
 
 export type HostInboundMessage =
+	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
 	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null; readonly historyCheckpoint?: boolean }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
@@ -844,6 +845,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
 	| { readonly type: 'saveActivity'; readonly active: boolean }
+	| { readonly type: 'canvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly recovered?: true }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: ResourceDraft }
 	| { readonly type: 'openSourceLocation'; readonly sourceRevision: string; readonly fileName: string; readonly line?: number; readonly column?: number }
 	| { readonly type: 'refresh' }
