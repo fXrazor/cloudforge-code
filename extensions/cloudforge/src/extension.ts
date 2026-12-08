@@ -85,6 +85,7 @@ import { isSafeHistoryFile } from './history/steps';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudConnections, planCloudProviders, type CloudProvider } from './sidePanel/model';
+import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { activateLearning } from './learning/learningPanel';
 import {
 	draftSaveErrorMessage,
@@ -1488,6 +1489,93 @@ export function activate(context: ExtensionContext): void {
 		}
 		if (parsed.status === 'ok') { cachedGcpZones.set(cacheKey, parsed); }
 		return parsed;
+	}
+
+	function clearLiveOfferingsCaches(provider?: CloudProvider): void {
+		if (!provider || provider === 'azure') {
+			cachedAzureVmSizes.clear();
+			cachedAzureAksVersions.clear();
+			cachedAzureDiskSkus.clear();
+			cachedAzureVmImages.clear();
+			cachedAzurePostgresSkus.clear();
+			cachedAzureStorageSkus.clear();
+		}
+		if (!provider || provider === 'aws') {
+			cachedAwsInstanceTypes.clear();
+			cachedAwsEksVersions.clear();
+			cachedAwsRdsOfferings.clear();
+			cachedAwsAvailabilityZones.clear();
+		}
+		if (!provider || provider === 'google') {
+			cachedGcpMachineTypes.clear();
+			cachedGcpGkeVersions.clear();
+			cachedGcpSqlTiers.clear();
+			cachedGcpZones.clear();
+		}
+	}
+
+	async function openGuardedCloudTerminal(selectedProvider?: CloudProvider, intent: CloudTerminalIntent = 'shell'): Promise<void> {
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
+			void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by setting cloudforge.cloudTerminal.enabled.'));
+			return;
+		}
+		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
+		if (!workspaceId) {
+			void window.showInformationMessage(l10n.t('Open a CloudForge project first to launch a Guarded Cloud Terminal.'));
+			return;
+		}
+		let targetProvider = selectedProvider;
+		if (!targetProvider) {
+			const picked = await window.showQuickPick(
+				[
+					{ label: 'Azure CLI (az)', description: 'Interactive az sign-in only · stored keys never exported', provider: 'azure' as CloudProvider },
+					{ label: 'AWS CLI (aws)', description: 'Interactive aws/SSO sign-in only · stored keys never exported', provider: 'aws' as CloudProvider },
+					{ label: 'Google Cloud CLI (gcloud)', description: 'Interactive gcloud sign-in only · stored keys never exported', provider: 'google' as CloudProvider },
+				],
+				{ placeHolder: intent === 'signIn' ? l10n.t('Choose a cloud CLI to sign in to') : l10n.t('Choose a cloud CLI for the Guarded Cloud Terminal') }
+			);
+			if (!picked) { return; }
+			targetProvider = picked.provider;
+		}
+		const result = await callService<unknown>('prepareCloudTerminal', { workspaceId, provider: targetProvider, intent });
+		if (!result.ok) {
+			if (result.error.code === 'SCOPE_DENIED') {
+				void window.showWarningMessage(l10n.t('CloudForge refused to launch a cloud CLI found inside the project folder.'));
+			} else {
+				void window.showErrorMessage(l10n.t('CloudForge could not prepare the Guarded Cloud Terminal ({0}).', result.error.code));
+			}
+			return;
+		}
+		const prep = parseCloudTerminalPrep(result.value);
+		if (!prep) {
+			void window.showErrorMessage(l10n.t('CloudForge received an invalid Guarded Cloud Terminal configuration.'));
+			return;
+		}
+		if (prep.status === 'cliMissing') {
+			void window.showWarningMessage(prep.detail ?? l10n.t('The cloud CLI was not found on this machine.'));
+			return;
+		}
+		const cwd = workspace.workspaceFolders?.[0]?.uri;
+		const terminal = window.createTerminal({
+			name: cloudTerminalDisplayName(prep.provider),
+			cwd,
+			env: buildGuardedTerminalEnv(prep, process.env.PATH),
+			message: buildGuardedTerminalBanner(prep),
+		});
+		terminal.show();
+		if (intent === 'signIn') {
+			terminal.sendText(prep.signInCommand, true);
+			const checkLabel = l10n.t('Check Sign-In & Refresh');
+			void window.showInformationMessage(
+				l10n.t('Complete sign-in in the Guarded Cloud Terminal, then check sign-in to refresh live cloud offerings.'),
+				checkLabel
+			).then(choice => {
+				if (choice === checkLabel) {
+					clearLiveOfferingsCaches(prep.provider);
+					void commands.executeCommand('cloudforge.checkCloudSignIn', prep.provider);
+				}
+			});
+		}
 	}
 
 	async function loadCloudRegions(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined> {
@@ -4834,7 +4922,13 @@ export function activate(context: ExtensionContext): void {
 		onDidChangeProject: projectChanged.event,
 		openNodeSource: (graph, nodeId) => openNodeSource(graph.workspaceId, graph.architectureId, graph.sourceRevision, nodeId),
 		reloadArchitecture: (workspaceId, architectureId) => reloadOpenArchitecture(workspaceId, architectureId).then(() => undefined),
+		onCloudConnectionsChanged: changed => clearLiveOfferingsCaches(changed),
+		openCloudTerminal: (targetProvider, intent) => openGuardedCloudTerminal(targetProvider, intent),
 	});
+	context.subscriptions.push(
+		commands.registerCommand('cloudforge.openCloudTerminal', (arg?: CloudProvider) => openGuardedCloudTerminal(arg, 'shell')),
+		commands.registerCommand('cloudforge.signInCloudTerminal', (arg?: CloudProvider) => openGuardedCloudTerminal(arg, 'signIn')),
+	);
 
 	// Stage 12B: Learning Studio, 12 baked-in skills, 6 multi-cloud starter blueprints,
 	// guarded proposal review, seamless AI Models & Simple Auth, and VS Code Agent View MCP auto-discovery.

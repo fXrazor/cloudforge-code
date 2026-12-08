@@ -63,6 +63,11 @@
 					"default": true,
 					"description": "%config.credentialCheck.problems%"
 				},
+				"cloudforge.cloudTerminal.enabled": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.cloudTerminal.enabled%"
+				},
 				"cloudforge.ai.autoDiscoverLocal": {
 					"type": "boolean",
 					"default": true,
@@ -683,6 +688,18 @@
 				"title": "%command.checkCloudSignIn%",
 				"category": "%displayName%",
 				"icon": "$(verified)"
+			},
+			{
+				"command": "cloudforge.openCloudTerminal",
+				"title": "%command.openCloudTerminal%",
+				"category": "%displayName%",
+				"icon": "$(terminal)"
+			},
+			{
+				"command": "cloudforge.signInCloudTerminal",
+				"title": "%command.signInCloudTerminal%",
+				"category": "%displayName%",
+				"icon": "$(sign-in)"
 			},
 			{
 				"command": "cloudforge.revealStateResource",

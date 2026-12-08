@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 Security Hardening, Cache Invalidation & Guarded Cloud Terminal — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-security-hardening-and-terminal` (based on `origin/main` `d36accd3e234`). Paired with Backend `c9ef867` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'prepareCloudTerminal'` (`workspaceId`, `provider`, optional `intent` in `'shell' | 'signIn'`) in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **Opt-in Guarded Cloud Terminal:** Added `cloudforge.cloudTerminal.enabled` setting (default `true`, can be turned off in strict environments) and commands `cloudforge.openCloudTerminal` ("Open Guarded Cloud Terminal…") and `cloudforge.signInCloudTerminal` ("Sign In to Cloud CLI in Terminal…") in `extensions/cloudforge/package.json` + `package.nls.json`.
+  - **Defense-in-depth terminal sanitizer (`extensions/cloudforge/src/cloudTerminal.ts` + `test/cloudTerminal.test.ts`):** Strictly parses Rust `prepareCloudTerminal` responses, enforces an explicit non-secret env allowlist (`ALLOWED_TERMINAL_ENV_KEYS` + `isForbiddenSecretEnvKey` rejecting any `*SECRET*`, `*TOKEN*`, `*KEY*`, `*PASSWORD*`, `*CREDENTIAL*`, `*AUTH*`), validates fixed sign-in commands, prepends only the Rust-verified external `cliDir` to `PATH` (refusing in-project CLIs via `SCOPE_DENIED`), and displays the masked context summary + security notice banner.
+  - **Side Panel & cache invalidation (`sidePanel/model.ts`, `sidePanel/sidePanel.ts`, `extension.ts`):** Added "Open Guarded <Provider> Terminal" button to Cloud Accounts, routed standard sign-in actions through `prepareCloudTerminal`, updated the "How CloudForge keeps your credentials safe" section, and wired `onCloudConnectionsChanged` → `clearLiveOfferingsCaches(provider)` so linking, unlinking, storing keys, or re-checking sign-in immediately invalidates session-only live offering caches.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **309/309 passed** (0 failures, including `cloudTerminal.test.ts` and `azureVmOfferings.test.ts`).
+- **Next:** Continue refining CloudForge Desktop cloud operations & security before cutting any installer build.
+
 ## CF-SDK-001 V5: Azure Storage SKUs & AWS/GCP Availability Zones (`listAzureStorageSkus`, `listAwsAvailabilityZones`, `listGcpZones`) — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v5-storage-and-zones` (based on `origin/main` `d509f3d6ef86`). Paired with Backend `3a7a792` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1).

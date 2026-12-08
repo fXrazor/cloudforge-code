@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -889,6 +889,19 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				projectId = trimmed;
 			}
 			return { workspaceId: value.workspaceId, location, ...(projectId ? { projectId } : {}) };
+		}
+		case 'prepareCloudTerminal': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'provider', 'intent']) || !isOpaqueId(value.workspaceId) || !cloudProviders.has(value.provider as string)) {
+				return undefined;
+			}
+			if (value.intent !== undefined && value.intent !== 'shell' && value.intent !== 'signIn') {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				provider: value.provider,
+				...(value.intent !== undefined ? { intent: value.intent } : {}),
+			};
 		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':

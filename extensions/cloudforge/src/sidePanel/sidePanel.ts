@@ -54,6 +54,10 @@ export interface SidePanelHost {
 	/** The cloud service icon for a Terraform resource type, when its catalogue has loaded. */
 	resourceIcon?(resourceType: string): Uri | undefined;
 	readonly onDidChangeResourceIcons?: Event<void>;
+	/** Notifies the extension host when cloud connections or sign-in state change so session caches invalidate. */
+	onCloudConnectionsChanged?(provider?: CloudProvider): void;
+	/** Opens an opt-in Guarded Cloud CLI terminal verified by Rust `prepareCloudTerminal`. */
+	openCloudTerminal?(provider: CloudProvider, intent: 'shell' | 'signIn'): Promise<void>;
 }
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -122,6 +126,7 @@ class SidePanelData implements Disposable {
 		} else if (changed) {
 			delete this.signInChecks[changed];
 		}
+		this.host.onCloudConnectionsChanged?.(changed);
 		this.changeEmitter.fire();
 	}
 
@@ -143,6 +148,7 @@ class SidePanelData implements Disposable {
 				} else {
 					this.signInChecks[provider] = check;
 				}
+				this.host.onCloudConnectionsChanged?.(provider);
 			}
 			return check ? { ok: true, check } : { ok: false, error: result.ok ? 'UNREADABLE' : result.error.code };
 		} finally {
@@ -1097,12 +1103,26 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				void window.showInformationMessage(l10n.t('Copied the provider block for {0}.{1}. Paste it into providers.tf; resources use it with provider = {0}.{1}.', TERRAFORM_PROVIDER[message.provider], message.alias));
 				return;
 			case 'signIn': {
+				if (
+					workspaceId &&
+					host.openCloudTerminal &&
+					(message.command === 'azureLogin' || message.command === 'awsSsoLogin' || message.command === 'gcloudLogin')
+				) {
+					await host.openCloudTerminal(message.provider, 'signIn');
+					return;
+				}
 				let command: string = SIGN_IN_COMMANDS[message.command];
 				const profile = data.connections?.find(item => item.provider === 'aws')?.binding?.profile;
 				if (message.command === 'awsSsoLogin' && profile && /^[A-Za-z0-9_.-]{1,64}$/.test(profile)) {
 					command += ` --profile ${profile}`;
 				}
 				typeInTerminal(command);
+				return;
+			}
+			case 'openTerminal': {
+				if (host.openCloudTerminal) {
+					await host.openCloudTerminal(message.provider, 'shell');
+				}
 				return;
 			}
 			case 'installCli':
