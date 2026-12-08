@@ -36,12 +36,12 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 		<span class="spacer"></span>
 		<span class="save-state" id="saveState" role="status" aria-live="polite"></span>
 		<button type="button" class="action" id="snapshot" title="Name the current state so you can come back to it">Create snapshot</button>
-		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh">⟳</button>
+		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.45 5.17A6 6 0 1 0 14 8h-1.2a4.8 4.8 0 1 1-.6-2.33L10.5 7.4H14.5V3.4z"/></svg></button>
 	</header>
 	<div class="banner" id="banner" hidden></div>
 	<main class="main">
 		<section class="graph" aria-label="Revision graph">
-			<div class="graph-head" aria-hidden="true"><span class="h-lane">Graph</span><span class="h-label">Revision</span><span class="h-sub">Changed</span><span class="h-time">When</span></div>
+			<div class="graph-head" aria-hidden="true"><span class="h-lane">Graph</span><span class="h-refs">Tags</span><span class="h-label">Revision</span><span class="h-author">By</span><span class="h-changes" title="Lines added and removed">Lines</span><span class="h-time">When</span><span class="h-id">Id</span></div>
 			<div class="viewport" id="viewport" tabindex="0" role="listbox" aria-label="Revisions, newest first" aria-activedescendant="">
 				<div class="spacer-rows" id="spacer"></div>
 				<svg class="lanes" id="lanes" aria-hidden="true"></svg>
@@ -61,7 +61,10 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 }
 
 const STYLES = `
-:root { --row: 30px; --lane: 22px; --inspector: 380px; }
+:root { --row: 24px; --inspector: 380px; --cols: var(--graph-width, 34px) minmax(32px, 150px) minmax(50px, 1fr) minmax(34px, 130px) 44px minmax(44px, 78px) minmax(44px, 70px);
+	/* GitLens lane palette (lane 1 for the revision chain, lane 7 for restore links), per theme. */
+	--lane-1: #15a0bf; --lane-7: #f25d2e; --stat-added: #2ea043; --stat-removed: #cf222e; --stat-modified: #9a6700; --ref-head: #2ea043; }
+body.vscode-dark, body.vscode-high-contrast { --lane-1: #18D1D1; --lane-7: #FE9B5E; --stat-added: #3fb950; --stat-removed: #f85149; --stat-modified: #d29922; }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 0; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size) var(--vscode-font-family); overflow: hidden; }
 button, select, input { font: inherit; color: inherit; }
@@ -88,25 +91,42 @@ button, select, input { font: inherit; color: inherit; }
 .banner.info { background: var(--vscode-editorWidget-background); }
 .main { flex: 1; display: flex; min-height: 0; }
 .graph { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.graph-head { display: grid; grid-template-columns: var(--graph-width, 66px) 1fr 210px 100px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--vscode-descriptionForeground); padding: 4px 0; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
-.graph-head span { padding: 0 8px; }
+.graph-head { display: grid; grid-template-columns: var(--cols); font-size: 11px; color: var(--vscode-descriptionForeground); padding: 3px 0; border-bottom: 1px solid var(--vscode-panel-border, transparent); white-space: nowrap; }
+.graph-head span { padding: 0 6px; overflow: hidden; text-overflow: ellipsis; }
 .viewport { flex: 1; overflow-y: auto; position: relative; }
 .spacer-rows { width: 1px; }
 .lanes { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 1; }
 .rows { position: absolute; left: 0; right: 0; top: 0; }
-.row { position: absolute; left: 0; right: 0; height: var(--row); display: grid; grid-template-columns: var(--graph-width, 66px) 1fr 210px 100px; align-items: center; cursor: pointer; border-left: 2px solid transparent; }
-.row:hover { background: var(--vscode-list-hoverBackground); }
-.row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); border-left-color: var(--vscode-focusBorder); }
-.row.compare { box-shadow: inset 0 0 0 1px var(--vscode-charts-yellow); }
-.row .label { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px; }
+.row { position: absolute; left: 0; right: 0; height: var(--row); display: grid; grid-template-columns: var(--cols); align-items: center; cursor: pointer; background: var(--row-background, transparent); font-size: 12px; }
+.row > span { min-width: 0; }
+.row:hover { --row-background: var(--vscode-list-hoverBackground); }
+.row.selected { --row-background: var(--vscode-list-inactiveSelectionBackground, color-mix(in srgb, var(--vscode-focusBorder) 14%, transparent)); }
+.viewport:focus-within .row.selected { --row-background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+/* GitLens row band: a lane-coloured wash from the node on the selected row. */
+.row.selected::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--graph-width, 34px) + 120px); background: linear-gradient(90deg, color-mix(in srgb, var(--lane-1) 14%, transparent), transparent); pointer-events: none; }
+.viewport:focus-within .row.selected::after { content: ''; position: absolute; inset: 0 0 0 1px; outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; pointer-events: none; z-index: 5; }
+.row.compare { box-shadow: inset 0 0 0 1px var(--stat-modified); }
+.row .label { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 6px; }
+.row .refs { display: flex; gap: 4px; padding: 0 6px; overflow: hidden; }
+.row .author { display: flex; align-items: center; gap: 6px; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
+.row.selected .author { color: inherit; }
+.avatar { flex: none; width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 8px; font-weight: 600; color: #fff; background: var(--avatar, var(--lane-1)); text-shadow: 0 0 2px rgb(0 0 0 / 55%); }
+.row .changes { padding: 0 6px; display: flex; align-items: center; }
+.bar { display: flex; width: 100%; height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent); }
+.bar .add { background: var(--stat-added); }
+.bar .del { background: var(--stat-removed); }
+.row .id { padding: 0 6px; font-family: var(--vscode-editor-font-family); font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; }
+.row.selected .id { color: inherit; opacity: .85; }
+.row .subsys { color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.row.selected .subsys { color: inherit; opacity: .8; }
 .row .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .muted { color: var(--vscode-descriptionForeground); }
 .row.selected .muted { color: inherit; opacity: .8; }
 .row.working-row .text { font-style: italic; }
 .tag.work { border-style: dashed; }
-.wip { font-size: 10px; border-radius: 3px; padding: 0 5px; line-height: 15px; white-space: nowrap; }
-.wip.unsaved { color: var(--vscode-gitDecoration-modifiedResourceForeground); border: 1px solid currentColor; }
-.wip.saved { color: var(--vscode-gitDecoration-addedResourceForeground); border: 1px solid currentColor; }
+.wip { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wip.unsaved { color: var(--stat-modified); }
+.wip.saved { color: var(--stat-added); }
 .save-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
 .save-state .save-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-gitDecoration-addedResourceForeground); }
 .save-state.unsaved { color: var(--vscode-foreground); }
@@ -115,22 +135,18 @@ button, select, input { font: inherit; color: inherit; }
 .save-state.behind .save-dot { background: var(--vscode-charts-yellow); }
 @keyframes pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .save-state.recording .save-dot { animation: none; } }
-.row .time { padding: 0 8px; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.row .time { padding: 0 6px; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
 .row.selected .time { color: inherit; }
-.tag { font-size: 10px; border-radius: 3px; padding: 0 5px; line-height: 16px; white-space: nowrap; border: 1px solid currentColor; }
-.tag.current { background: var(--vscode-charts-green); color: var(--vscode-editor-background); border-color: transparent; font-weight: 600; }
-.tag.snapshot { color: var(--vscode-charts-yellow); }
-.tag.checkpoint { color: var(--vscode-descriptionForeground); }
-.tag.restore { color: var(--vscode-charts-orange); }
-.tag.ai { color: var(--vscode-charts-purple); }
-.tag.import { color: var(--vscode-charts-blue); }
-.tag.external { color: var(--vscode-charts-red); }
-.subs { display: flex; gap: 3px; padding: 0 8px; overflow: hidden; min-width: 0; }
-.sub { font-size: 10px; border-radius: 3px; padding: 0 4px; line-height: 15px; color: var(--vscode-editor-background); }
-.sub.canvas { background: var(--vscode-charts-blue); }
-.sub.resource { background: var(--vscode-charts-green); }
-.sub.code { background: var(--vscode-charts-purple); }
-.sub.files { background: var(--vscode-charts-orange); }
+.tag { --ref-color: var(--lane-1); font-size: 10px; font-weight: 500; border-radius: 4px; padding: 3px 7px; line-height: 1; white-space: nowrap; color: var(--ref-color); background: transparent; box-shadow: inset 0 0 0 1px var(--ref-color); transition: color 150ms ease-out, background-color 150ms ease-out; }
+.row:hover .tag:not(.work) { color: #fff; background: var(--ref-color); }
+.tag.current { --ref-color: var(--ref-head); color: #fff; background: var(--ref-head); font-weight: 600; }
+.tag.snapshot { --ref-color: var(--vscode-charts-yellow); }
+.tag.checkpoint { --ref-color: var(--vscode-descriptionForeground); }
+.tag.restore { --ref-color: var(--lane-7); }
+.tag.ai { --ref-color: var(--vscode-charts-purple); }
+.tag.import { --ref-color: var(--vscode-charts-blue); }
+.tag.external { --ref-color: var(--vscode-charts-red); }
+.tag.work { --ref-color: color-mix(in srgb, var(--vscode-foreground) 40%, transparent); color: var(--vscode-descriptionForeground); }
 .empty, .inspect-empty { padding: 24px; color: var(--vscode-descriptionForeground); }
 .splitter { width: 4px; cursor: col-resize; background: var(--vscode-panel-border, transparent); }
 .splitter:hover, .splitter:focus { background: var(--vscode-focusBorder); }
@@ -156,6 +172,7 @@ button, select, input { font: inherit; color: inherit; }
 .attr .before { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); text-decoration: line-through; }
 .attr .after { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); }
 .lines { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.actions.inline { border-top: none; padding: 2px 14px 10px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--vscode-panel-border, transparent); }
 .plan { margin: 8px 14px 12px; padding: 10px; border: 1px solid var(--vscode-focusBorder); border-radius: 4px; background: var(--vscode-editorWidget-background); }
 .plan h3 { margin: 0 0 6px; font-size: 13px; }
@@ -167,7 +184,8 @@ button, select, input { font: inherit; color: inherit; }
 .scope .hint { color: var(--vscode-descriptionForeground); font-size: 11px; }
 .filepick { margin: 2px 0 2px 22px; max-height: 140px; overflow: auto; }
 .status { padding: 4px 14px; color: var(--vscode-descriptionForeground); font-size: 11px; }
-@media (max-width: 760px) { .main { flex-direction: column; } .inspector { width: auto; max-width: none; border-left: none; border-top: 1px solid var(--vscode-panel-border); max-height: 50vh; } .splitter { display: none; } .graph-head, .row { grid-template-columns: var(--graph-width, 66px) 1fr 90px; } .row .time, .h-time { display: none; } }
+@media (max-width: 1100px) { :root { --cols: var(--graph-width, 34px) minmax(32px, 110px) minmax(50px, 1fr) 34px 44px minmax(44px, 70px) 0; } .row .author span:not(.avatar), .h-author { font-size: 0; } .row .id, .h-id { visibility: hidden; } }
+@media (max-width: 760px) { .main { flex-direction: column; } .inspector { width: auto; max-width: none; border-left: none; border-top: 1px solid var(--vscode-panel-border); max-height: 50vh; } .splitter { display: none; } :root { --cols: var(--graph-width, 34px) 0 minmax(50px, 1fr) 0 44px 70px 0; } .row .refs, .h-refs { visibility: hidden; } }
 @media (prefers-reduced-motion: no-preference) { .row { transition: background-color .08s; } }
 `;
 
@@ -176,7 +194,7 @@ const SCRIPT = `
 (() => {
 const vscode = acquireVsCodeApi();
 const saved = vscode.getState() || {};
-const ROW = 30, LANE = 22, PAD = 12, OVERSCAN = 8;
+const ROW = 24, LANE = 18, PAD = 8, OVERSCAN = 12, R = 5, R_HEAD = 6, R_WIP = 7;
 const $ = id => document.getElementById(id);
 const viewport = $('viewport'), rowsEl = $('rows'), lanes = $('lanes'), spacer = $('spacer'), inspector = $('inspector');
 let state = { architectures: [], architectureId: undefined, history: undefined, rows: [] };
@@ -244,13 +262,50 @@ function applyFilter() {
 }
 
 function nodeColor(r) {
-	if (r.kind === 'restore') return 'var(--vscode-charts-orange)';
+	if (r.kind === 'restore') return 'var(--lane-7)';
 	if (r.origin === 'ai') return 'var(--vscode-charts-purple)';
 	if (r.origin === 'import') return 'var(--vscode-charts-blue)';
 	if (r.origin === 'external') return 'var(--vscode-charts-red)';
 	if (r.kind === 'snapshot' || r.name) return 'var(--vscode-charts-yellow)';
-	if (r.kind === 'checkpoint' || r.origin === 'system') return 'var(--vscode-descriptionForeground)';
-	return 'var(--vscode-charts-green)';
+	return 'var(--lane-1)';
+}
+function svg(ns, tag, attrs) {
+	const node = document.createElementNS(ns, tag);
+	for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+	return node;
+}
+// Initials for the author avatar: who made the revision, as GitLens shows the commit author.
+function byline(r) {
+	if (r.agent && r.agent.source) return r.agent.source;
+	return r.originText || r.origin;
+}
+function initials(text) {
+	const words = String(text || '').replace(/[^A-Za-z0-9 ]+/g, ' ').trim().split(/\\s+/).filter(Boolean);
+	return ((words[0] || '?')[0] + (words[1] ? words[1][0] : '')).toUpperCase();
+}
+function avatarColor(r) {
+	if (r.origin === 'ai') return 'var(--vscode-charts-purple)';
+	if (r.origin === 'import') return 'var(--vscode-charts-blue)';
+	if (r.origin === 'external') return 'var(--vscode-charts-red)';
+	if (r.origin === 'system' || r.origin === 'restore') return 'var(--lane-7)';
+	return 'var(--lane-1)';
+}
+function lineTotals(r) {
+	let added = 0, removed = 0;
+	for (const c of r.changes) { added += c.addedLines || 0; removed += c.removedLines || 0; }
+	return { added, removed };
+}
+function changesBar(added, removed, title) {
+	const total = added + removed;
+	const bar = el('span', { class: 'bar', role: 'img', 'aria-label': title, title });
+	if (!total) return bar;
+	// Square root keeps one-line edits visible next to large ones without a scale legend.
+	const width = Math.max(18, Math.min(100, Math.sqrt(total) * 10));
+	bar.style.width = width + '%';
+	bar.append(el('span', { class: 'add' }), el('span', { class: 'del' }));
+	bar.firstChild.style.flex = String(added);
+	bar.lastChild.style.flex = String(removed);
+	return bar;
 }
 
 function render() {
@@ -265,83 +320,75 @@ function render() {
 	lanes.setAttribute('height', String(visible.length * ROW));
 	const x0 = PAD + LANE / 2, x1 = PAD + LANE + LANE / 2;
 	const realStart = visible.length && visible[0].working ? 1 : 0;
+	const edge = { fill: 'none', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-opacity': .78 };
+	// Working row joins the chain with a dotted edge, as GitLens joins its WIP node.
 	if (realStart === 1 && visible.length > 1 && first <= 1) {
-		const link = document.createElementNS(ns, 'line');
-		link.setAttribute('x1', x0); link.setAttribute('x2', x0);
-		link.setAttribute('y1', ROW / 2 + 7); link.setAttribute('y2', ROW + ROW / 2);
-		link.setAttribute('stroke', 'var(--vscode-descriptionForeground)'); link.setAttribute('stroke-width', '2'); link.setAttribute('stroke-dasharray', '3 3');
-		lanes.append(link);
+		lanes.append(svg(ns, 'line', { ...edge, x1: x0, x2: x0, y1: ROW / 2 + R_WIP, y2: ROW + ROW / 2, stroke: 'var(--lane-1)', 'stroke-dasharray': '0.1 4' }));
 	}
 	if (visible.length - realStart > 1) {
-		const line = document.createElementNS(ns, 'line');
-		line.setAttribute('x1', x0); line.setAttribute('x2', x0);
-		line.setAttribute('y1', Math.max(first, realStart) * ROW + ROW / 2);
-		line.setAttribute('y2', Math.min(last, visible.length - 1) * ROW + ROW / 2);
-		line.setAttribute('stroke', 'var(--vscode-charts-green)'); line.setAttribute('stroke-width', '2');
-		lanes.append(line);
+		lanes.append(svg(ns, 'line', { ...edge, x1: x0, x2: x0, y1: Math.max(first, realStart) * ROW + ROW / 2, y2: Math.min(last, visible.length - 1) * ROW + ROW / 2, stroke: 'var(--lane-1)' }));
 	}
 	for (const row of state.rows) {
 		if (row.link === undefined) continue;
 		const a = row.i, b = row.link;
 		if (Math.max(a, b) < first || Math.min(a, b) > last) continue;
 		const y1 = a * ROW + ROW / 2, y2 = b * ROW + ROW / 2;
-		const path = document.createElementNS(ns, 'path');
-		path.setAttribute('d', 'M' + x0 + ' ' + y1 + ' C' + x1 + ' ' + y1 + ' ' + x1 + ' ' + y1 + ' ' + x1 + ' ' + (y1 + ROW / 2) + ' L' + x1 + ' ' + (y2 - ROW / 2) + ' C' + x1 + ' ' + y2 + ' ' + x1 + ' ' + y2 + ' ' + x0 + ' ' + y2);
-		path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'var(--vscode-charts-orange)'); path.setAttribute('stroke-width', '2'); path.setAttribute('stroke-dasharray', '4 3');
-		lanes.append(path);
+		lanes.append(svg(ns, 'path', { ...edge, stroke: 'var(--lane-7)', 'stroke-dasharray': '0.1 4',
+			d: 'M' + x0 + ' ' + y1 + ' C' + x1 + ' ' + y1 + ' ' + x1 + ' ' + y1 + ' ' + x1 + ' ' + (y1 + ROW / 2) + ' L' + x1 + ' ' + (y2 - ROW / 2) + ' C' + x1 + ' ' + y2 + ' ' + x1 + ' ' + y2 + ' ' + x0 + ' ' + y2 }));
 	}
 	for (let i = first; i < last; i++) {
 		const { r } = state.rows[i];
 		const y = i * ROW + ROW / 2;
 		if (r.working) { renderWorkingRow(i, y, ns, x0); continue; }
 		const color = nodeColor(r);
+		const isHead = r.id === head;
+		const radius = isHead ? R_HEAD : r.layoutOnly ? R - 1 : R;
+		// Carve the edge under the node so nodes read as stations on the line.
+		lanes.append(svg(ns, 'circle', { cx: x0, cy: y, r: radius + 1.5, fill: 'var(--vscode-editor-background)' }));
 		let shape;
 		if (r.kind === 'snapshot' || r.name) {
-			shape = document.createElementNS(ns, 'rect');
-			shape.setAttribute('x', x0 - 6); shape.setAttribute('y', y - 6); shape.setAttribute('width', 12); shape.setAttribute('height', 12);
-			shape.setAttribute('transform', 'rotate(45 ' + x0 + ' ' + y + ')');
+			const d = radius + .5;
+			shape = svg(ns, 'rect', { x: x0 - d, y: y - d, width: d * 2, height: d * 2, rx: 1, transform: 'rotate(45 ' + x0 + ' ' + y + ')' });
 		} else if (r.kind === 'checkpoint') {
-			shape = document.createElementNS(ns, 'rect');
-			shape.setAttribute('x', x0 - 5); shape.setAttribute('y', y - 5); shape.setAttribute('width', 10); shape.setAttribute('height', 10);
+			shape = svg(ns, 'rect', { x: x0 - radius, y: y - radius, width: radius * 2, height: radius * 2, rx: 1.5 });
 		} else {
-			shape = document.createElementNS(ns, 'circle');
-			shape.setAttribute('cx', x0); shape.setAttribute('cy', y); shape.setAttribute('r', r.layoutOnly ? 4 : 6);
+			shape = svg(ns, 'circle', { cx: x0, cy: y, r: radius });
 		}
-		const hollow = r.kind === 'checkpoint' || r.layoutOnly;
+		const hollow = r.kind === 'checkpoint' || r.layoutOnly || r.origin === 'system';
 		shape.setAttribute('fill', hollow ? 'var(--vscode-editor-background)' : color);
 		shape.setAttribute('stroke', color); shape.setAttribute('stroke-width', '2');
 		lanes.append(shape);
-		if (r.id === head) {
-			const ring = document.createElementNS(ns, 'circle');
-			ring.setAttribute('cx', x0); ring.setAttribute('cy', y); ring.setAttribute('r', 10);
-			ring.setAttribute('fill', 'none'); ring.setAttribute('stroke', 'var(--vscode-focusBorder)'); ring.setAttribute('stroke-width', '2');
-			lanes.append(ring);
-		}
 
 		const tags = [];
-		if (r.id === head) tags.push(el('span', { class: 'tag current', text: 'Current' }));
+		if (isHead) tags.push(el('span', { class: 'tag current', text: 'Current' }));
 		if (r.name && r.name !== r.label) tags.push(el('span', { class: 'tag snapshot', text: r.name }));
-		else if (r.name) tags.push(el('span', { class: 'tag snapshot', text: 'Snapshot' }));
-		else if (r.kind === 'snapshot') tags.push(el('span', { class: 'tag snapshot', text: 'Snapshot' }));
+		else if (r.name || r.kind === 'snapshot') tags.push(el('span', { class: 'tag snapshot', text: 'Snapshot' }));
 		if (r.kind === 'checkpoint') tags.push(el('span', { class: 'tag checkpoint', text: 'Checkpoint' }));
 		if (r.kind === 'restore') tags.push(el('span', { class: 'tag restore', text: 'Restore' }));
 		if (r.origin === 'ai') tags.push(el('span', { class: 'tag ai', text: 'AI' }));
 		if (r.origin === 'import') tags.push(el('span', { class: 'tag import', text: 'Import' }));
 		if (r.origin === 'external') tags.push(el('span', { class: 'tag external', text: 'Outside edit' }));
-		const subs = r.subsystems.map(s => el('span', { class: 'sub ' + s, text: s === 'resource' ? 'Resource' : s[0].toUpperCase() + s.slice(1), title: s }));
-		if (r.layoutOnly) subs.unshift(el('span', { class: 'muted', text: 'layout only' }));
+		const subsText = r.layoutOnly ? 'layout only' : r.subsystems.map(s => s === 'resource' ? 'resources' : s).join(', ');
+		const who = byline(r);
+		const avatar = el('span', { class: 'avatar', 'aria-hidden': 'true', text: initials(who) });
+		avatar.style.setProperty('--avatar', avatarColor(r));
+		const totals = lineTotals(r);
+		const totalsText = totals.added + totals.removed ? '+' + totals.added + ' −' + totals.removed + ' lines' : 'No line changes';
 		const node = el('div', {
 			class: 'row' + (r.id === selected ? ' selected' : '') + (r.id === compareWith ? ' compare' : ''),
 			role: 'option', id: 'rev-' + r.id, 'aria-selected': r.id === selected ? 'true' : 'false',
 			'data-vscode-context': JSON.stringify({ webviewSection: 'revision', revisionId: r.id, preventDefaultContextMenuItems: true, cloudforgeRevisionKind: r.kind }),
 			title: r.label + (r.description ? '\\n' + r.description : ''),
 			onclick: event => select(r.id, event.shiftKey),
-			ondblclick: () => openPlan('full'),
+			ondblclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }),
 		}, [
 			el('span', {}),
-			el('span', { class: 'label' }, [el('span', { class: 'text', text: r.label })].concat(tags)),
-			el('span', { class: 'subs' }, subs),
+			el('span', { class: 'refs' }, tags),
+			el('span', { class: 'label' }, [el('span', { class: 'text', text: r.label }), subsText ? el('span', { class: 'subsys', text: subsText }) : null]),
+			el('span', { class: 'author', title: who }, [avatar, el('span', { text: who })]),
+			el('span', { class: 'changes' }, [changesBar(totals.added, totals.removed, totalsText)]),
 			el('span', { class: 'time', text: when(r.createdMs), title: fullTime(r.createdMs) }),
+			el('span', { class: 'id', text: '#' + r.sequence, title: r.id }),
 		]);
 		node.style.top = (i * ROW) + 'px';
 		rowsEl.append(node);
@@ -352,17 +399,16 @@ function render() {
 function renderWorkingRow(i, y, ns, x0) {
 	const w = state.working;
 	const unsaved = w.tone === 'unsaved';
-	const dot = document.createElementNS(ns, 'circle');
-	dot.setAttribute('cx', x0); dot.setAttribute('cy', y); dot.setAttribute('r', 6);
-	dot.setAttribute('fill', 'var(--vscode-editor-background)');
-	dot.setAttribute('stroke', unsaved ? 'var(--vscode-gitDecoration-modifiedResourceForeground)' : 'var(--vscode-descriptionForeground)');
-	dot.setAttribute('stroke-width', '2'); dot.setAttribute('stroke-dasharray', '3 2');
-	lanes.append(dot);
+	const stroke = unsaved ? 'var(--stat-modified)' : 'var(--lane-1)';
+	lanes.append(svg(ns, 'circle', { cx: x0, cy: y, r: R_WIP + 1.5, fill: 'var(--vscode-editor-background)' }));
+	lanes.append(svg(ns, 'circle', { cx: x0, cy: y, r: R_WIP, fill: 'none', stroke, 'stroke-width': 1.75, 'stroke-dasharray': '0.1 3', 'stroke-linecap': 'round' }));
+	// GitLens fills the WIP centre when there is something to save.
+	if (unsaved) lanes.append(svg(ns, 'circle', { cx: x0, cy: y, r: 3, fill: stroke }));
 	const nUnsaved = w.files.filter(f => f.state === 'unsaved').length + (w.canvasUnsaved ? 1 : 0);
 	const nSaved = w.files.filter(f => f.state === 'saved').length;
-	const chips = [];
-	if (nUnsaved) chips.push(el('span', { class: 'wip unsaved', text: '● ' + nUnsaved + ' unsaved', title: 'Not saved yet. Save to keep it; history adds it after saving.' }));
-	if (nSaved) chips.push(el('span', { class: 'wip saved', text: '✓ ' + nSaved + ' saved', title: w.tone === 'recording' ? 'Saved. Being added to history.' : 'Saved. Not in a revision yet.' }));
+	const parts = [];
+	if (nUnsaved) parts.push(el('span', { class: 'wip unsaved', text: nUnsaved + ' unsaved', title: 'Not saved yet. Save to keep it; history adds it after saving.' }));
+	if (nSaved) parts.push(el('span', { class: 'wip saved', text: nSaved + ' saved', title: w.tone === 'recording' ? 'Saved. Being added to history.' : 'Saved. Not in a revision yet.' }));
 	const node = el('div', {
 		class: 'row working-row' + (selected === 'working' ? ' selected' : ''),
 		role: 'option', id: 'rev-working', 'aria-selected': selected === 'working' ? 'true' : 'false',
@@ -370,9 +416,12 @@ function renderWorkingRow(i, y, ns, x0) {
 		onclick: () => select('working'),
 	}, [
 		el('span', {}),
-		el('span', { class: 'label' }, [el('span', { class: 'text', text: r_label(w) }), el('span', { class: 'tag work', text: unsaved ? 'Unsaved' : w.tone === 'recording' ? 'Adding to history' : 'Not in history' })]),
-		el('span', { class: 'subs' }, chips),
+		el('span', { class: 'refs' }, [el('span', { class: 'tag work', text: unsaved ? 'Unsaved' : w.tone === 'recording' ? 'Adding' : 'Not in history' })]),
+		el('span', { class: 'label' }, [el('span', { class: 'text', text: r_label(w) })]),
+		el('span', { class: 'author' }, parts),
+		el('span', {}),
 		el('span', { class: 'time', text: 'now' }),
+		el('span', {}),
 	]);
 	node.style.top = (i * ROW) + 'px';
 	rowsEl.append(node);
@@ -518,6 +567,12 @@ function renderInspector() {
 	add('Revision', '#' + r.sequence + ' · ' + r.id.slice(0, 12));
 	add('Code', r.authoring === 'manual' ? 'Written by hand in the code editor' : r.authoring === 'generated' ? 'Generated by the canvas' : '');
 	inspector.append(meta);
+	const openChanges = r.changes.length
+		? el('div', { class: 'actions inline' }, [
+			el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }), text: 'Open changes', title: 'Every file this revision changed, in the multi-file diff editor' }),
+			el('button', { type: 'button', class: 'action secondary', disabled: r.id === head, onclick: () => vscode.postMessage({ type: 'changes', from: r.id, to: 'working' }), text: 'Compare with current files', title: 'This revision against the files on disk, in the multi-file diff editor' }),
+		]) : null;
+	if (openChanges) inspector.append(openChanges);
 
 	const canvasItems = [];
 	if (r.layoutOnly) canvasItems.push(changeRow('modified', 'Layout only: nothing in Terraform changed'));
@@ -552,7 +607,7 @@ function renderInspector() {
 	const isHead = r.id === head;
 	const actions = el('div', { class: 'actions' }, [
 		el('button', { type: 'button', class: 'action', disabled: isHead || busy, onclick: () => openPlan('full'), title: 'Plan a restore of code, files and canvas. Nothing changes until you confirm.' , text: 'Restore…' }),
-		el('button', { type: 'button', class: 'action secondary', disabled: isHead, onclick: () => vscode.postMessage({ type: 'compare', from: r.id, to: 'working' }), text: 'Compare with current' }),
+		el('button', { type: 'button', class: 'action secondary', disabled: isHead, onclick: () => vscode.postMessage({ type: 'compare', from: r.id, to: 'working' }), text: 'Compare resources with current' }),
 		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'name', revisionId: r.id }), text: r.name ? 'Rename snapshot' : 'Name as snapshot' }),
 		r.kind === 'restore' && isHead ? el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'undoRestore', revisionId: r.id }), text: 'Undo this restore' }) : null,
 	]);
@@ -639,7 +694,7 @@ function renderComparison() {
 			d.drawingsChanged ? changeRow('modified', 'Frames, notes or drawings changed') : null,
 		].filter(Boolean))]));
 	}
-	box.append(el('div', { class: 'actions' }, [el('button', { type: 'button', class: 'action secondary', onclick: () => { state.comparison = undefined; compareWith = undefined; render(); renderInspector(); }, text: 'Close comparison' })]));
+	box.append(el('div', { class: 'actions' }, [c.fileChanges.length ? el('button', { type: 'button', class: 'action', onclick: () => vscode.postMessage({ type: 'changes', from: c.from, to: c.to }), text: 'Open all in diff view' }) : null, el('button', { type: 'button', class: 'action secondary', onclick: () => { state.comparison = undefined; compareWith = undefined; render(); renderInspector(); }, text: 'Close comparison' })]));
 	return box;
 }
 

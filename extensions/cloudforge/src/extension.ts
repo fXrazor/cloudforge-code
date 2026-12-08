@@ -4726,6 +4726,11 @@ export function activate(context: ExtensionContext): void {
 		},
 	});
 	const historyDiff = new HistoryDiffProvider();
+	// Restore Center revision files open on demand in diff and changes editors (read-only).
+	historyDiff.setRevisionReader(async file => {
+		const result = await revisionService.readFile({ workspaceId: file.workspaceId, architectureId: file.architectureId }, file.revisionId, file.fileName);
+		return result.ok ? result.value : undefined;
+	});
 	context.subscriptions.push(historyDiff);
 	revealHistoryFile = async (architectureId, fileName, stepId) => {
 		const controller = projectControllerRef.current;
@@ -4975,15 +4980,14 @@ export function activate(context: ExtensionContext): void {
 			const revisionId = revisionArgument(context);
 			const ref = panelRef();
 			if (revisionId && ref) {
-				const comparison = await revisionService.compare(ref, revisionId, 'working');
-				if (comparison.ok && comparison.value.fileChanges.length) {
-					const first = comparison.value.fileChanges.find(change => change.change !== 'deleted') ?? comparison.value.fileChanges[0];
-					await restorePanel.openDiff(ref, revisionId, first.from ?? first.path, 'current');
-				} else if (comparison.ok) {
-					void window.showInformationMessage(l10n.t('The Terraform files match this revision.'));
-				} else {
-					void window.showWarningMessage(comparison.message);
-				}
+				await restorePanel.openChanges(ref, revisionId, 'working');
+			}
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.openChanges', async (context?: unknown) => {
+			const revisionId = revisionArgument(context);
+			const ref = panelRef();
+			if (revisionId && ref) {
+				await restorePanel.openChanges(ref, 'parent', revisionId);
 			}
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.diffRevisionFile', async (workspaceId?: unknown, architectureId?: unknown, revisionId?: unknown, fileName?: unknown) => {

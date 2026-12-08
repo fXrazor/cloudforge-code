@@ -31,6 +31,7 @@ export interface RestoreCenterPanelHost {
 type Inbound =
 	| { type: 'ready' } | { type: 'refresh' } | { type: 'snapshot' } | { type: 'capture' } | { type: 'saveAll' }
 	| { type: 'openFile'; fileName: string }
+	| { type: 'changes'; from: string; to: string }
 	| { type: 'architecture'; architectureId: string }
 	| { type: 'select'; revisionId: string }
 	| { type: 'compare'; from: string; to: string }
@@ -59,6 +60,8 @@ function parseInbound(value: unknown): Inbound | undefined {
 			return { type: message.type };
 		case 'openFile':
 			return file('fileName') ? { type: 'openFile', fileName: message.fileName as string } : undefined;
+		case 'changes':
+			return (side('from') || message.from === 'parent') && side('to') ? { type: 'changes', from: message.from as string, to: message.to as string } : undefined;
 		case 'architecture':
 			return typeof message.architectureId === 'string' ? { type: 'architecture', architectureId: message.architectureId } : undefined;
 		case 'select': case 'compareCanvas': case 'name': case 'undoRestore':
@@ -278,6 +281,11 @@ export class RestoreCenterPanel {
 					}
 				}
 				return;
+			case 'changes':
+				if (ref) {
+					await this.openChanges(ref, message.from, message.to);
+				}
+				return;
 			case 'compareCanvas':
 				if (ref) {
 					const before = await this.service.readCanvas(ref, message.revisionId);
@@ -351,6 +359,56 @@ export class RestoreCenterPanel {
 				}
 				return;
 		}
+	}
+
+	/**
+	 * Every code change between two states in VS Code's multi-file changes editor (the Source
+	 * Control view of changes). `from` may be 'parent' (what one revision changed); either side may
+	 * be 'working' (the files on disk). Revision sides are read-only revision URIs loaded on demand.
+	 */
+	async openChanges(ref: ArchitectureRef, from: string, to: string): Promise<void> {
+		const target = this.history?.revisions.find(item => item.id === to);
+		const base = from === 'parent' ? target?.parentId : from;
+		let changes: readonly { readonly path: string; readonly change: string; readonly from?: string }[];
+		if (from === 'parent') {
+			changes = target?.changes ?? [];
+		} else {
+			const comparison = await this.service.compare(ref, from, to);
+			if (!comparison.ok) {
+				void window.showWarningMessage(comparison.message);
+				return;
+			}
+			changes = comparison.value.fileChanges;
+		}
+		if (!changes.length) {
+			void window.showInformationMessage(l10n.t('No Terraform file differs between these two.'));
+			return;
+		}
+		const side = async (state: string | undefined, fileName: string): Promise<Uri | undefined> => {
+			if (!state) {
+				return undefined;
+			}
+			if (state === 'working') {
+				const uri = this.currentFileUri(ref.architectureId, fileName);
+				return await this.fileExists(uri) ? uri : undefined;
+			}
+			return this.diffs.revisionUri({ ...ref, revisionId: state, fileName }, this.labelOf(state));
+		};
+		const entries = [];
+		for (const change of changes) {
+			const oldName = change.from ?? change.path;
+			const left = change.change === 'added' ? undefined : await side(base, oldName);
+			const right = change.change === 'deleted' ? undefined : await side(to, change.path);
+			entries.push({ label: this.currentFileUri(ref.architectureId, change.path) ?? right ?? left ?? this.diffs.emptyUri(change.path), left, right });
+		}
+		const name = (state: string | undefined) => !state ? l10n.t('Nothing') : state === 'working' ? l10n.t('Current files') : (() => {
+			const revision = this.history?.revisions.find(item => item.id === state);
+			return revision ? `#${revision.sequence} ${revision.name ?? revision.label}` : state.slice(0, 8);
+		})();
+		const title = from === 'parent' && target
+			? l10n.t('Changes in #{0} {1}', target.sequence, target.name ?? target.label)
+			: l10n.t('{0} ⟷ {1}', name(base), name(to));
+		await this.diffs.openChanges(title, entries);
 	}
 
 	private labelOf(revisionId: string): string | undefined {

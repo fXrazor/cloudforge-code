@@ -114,3 +114,90 @@ Restore scopes: full, code only (files, not canvas), individual files, canvas on
 - No Stage 17 protocol fixtures yet.
 - GitLens source at `z:\gitlens-vscode` was not inspected from the cloud; the graph follows GitLens's public look.
 - Windows `cargo test --locked` and the installed Workbench have not run yet.
+
+## 11. Save lifecycle and history (8 December 2026, second pass)
+
+### 11.1 Terms (one meaning each)
+
+| Term | What it does | Who owns it | Writes |
+| --- | --- | --- | --- |
+| **Save** | Persists the working state: VS Code Save / Save As / Save All for `.tf` editors, Studio "Save to Terraform" for canvas edits. | VS Code workbench, Studio save dialog | `.tf` files (guarded by the service for Studio saves) |
+| **Auto Save** | Saves eligible changes on its own: VS Code `files.autoSave`, Studio Auto mode (valid, conflict-free edits after a pause). | Same as Save | Same as Save |
+| **History** | Records a meaningful, recoverable change *after* it is saved. Never saves anything itself. | Restore Center (`ChangeRecorder` → service Stage 17) | `<service_data_dir>/history/v1/<historyId>/` only |
+| **Snapshot** | A revision with a name. Kept by retention. | Restore Center | History store |
+| **Checkpoint** | A revision CloudForge takes before a restore, an AI change or a template import. | Restore Center | History store |
+| **Restore** | Brings back a previous state through plan → confirm → checkpoint → journaled write → record. | Service Stage 17 | `.tf` files + canvas layout |
+| **Undo / Redo** | Reverses edits inside the working session (Studio canvas undo stack, editor undo). Not history. | Studio, VS Code editor | Memory only until saved |
+
+People never save twice: every save (manual or auto) becomes history on its own. "Add to history now" exists only for saved changes that no revision holds (for example a record that failed while the service restarted).
+
+### 11.2 Save → history event flow
+
+```
+Save (VS Code)        onWillSaveTextDocument(reason) ── reason ≠ Manual ──► recorder.markAuto
+                      onDidSaveTextDocument ──────────► recorder.noteWrite(code-edit, file)
+Save (Studio)         applyDraftSave / applyFocusedSave[Batch] ─► callService ok ─► intentForServiceWrite ─► noteWrite
+Studio Auto mode      applyDraftSave{auto:true} ─► onAutoWrite ─► markAuto, then as above
+Canvas layout         viewState saved ─► noteLayout (4 s quiet)
+Outside edit          file watcher ─► graph refresh ─► noteWrite(external)
+                                     │
+recorder (per architecture):         ▼
+  manual save: 0.7 s quiet · auto save: 15 s quiet, at most 2 min · layout: 4 s quiet
+  higher-priority intent wins (ai > import > restore > user > system > external)
+  Save All of several files = one revision ("Edited N files in the code editor")
+                                     │ recordHistoryRevision (service reads the files from disk)
+                                     ▼
+service: nothing changed → no revision; otherwise one immutable revision
+```
+
+The service records what is **on disk**, never editor buffers or canvas drafts. So unsaved text cannot become a revision, and discarding (Revert File, close without saving, Studio Discard) adds nothing.
+
+### 11.3 What the person sees
+
+One status per architecture, in the Restore Center toolbar, the History Explorer ("Working changes") and the graph's working row:
+
+| State | Shown as | Meaning |
+| --- | --- | --- |
+| Unsaved editor text or canvas edits | **Unsaved changes** (amber dot), files marked ● | Not saved, not in history. Save all (VS Code's command) or Studio Save. |
+| Saved, revision on its way | **All changes saved** · "Adding the latest save to history…" (blue pulse) | Saved. History groups it in a moment. |
+| Saved, no revision holds it | **All changes saved** · "1 saved file is not in a revision yet" + Add to history now | Saved. Only history is behind. |
+| Clean | **All changes saved** · "Everything is in history." | |
+
+A saved file never shows as unsaved because history has not caught up, and a revision never implies an unsaved editor was saved. The Studio History tab keeps its own working-copy dot for unsaved editor text.
+
+### 11.4 Lifecycle
+
+| Scenario | Behaviour |
+| --- | --- |
+| Close a `.tf` editor | VS Code's save/discard prompt. Saved → recorded; discarded → nothing. History untouched. |
+| Close the canvas tab | VS Code / Studio prompts as before. A layout change still waiting is recorded now. |
+| Close the Restore Center | Nothing is deleted. Filters, inspector width, architecture and selected revision are kept in the page state. |
+| Switch architecture | Each architecture has its own pending entry and timers; nothing crosses. Restore never writes another architecture's folder. |
+| Switch project | A project is a window; its own service and history ids. Closing the window records pending saves (`deactivate`, 1.5 s cap). |
+| Close and reopen CloudForge | The Restore Center tab comes back (webview panel serializer, `onWebviewPanel:cloudforge.restoreCenter`) and rebuilds the graph from the store. Unsaved editor text comes back through VS Code hot exit and is still shown as unsaved. |
+| Restart the Rust service | History is on disk; nothing is lost. A restore plan made before the restart is refused ("plan expired"); plan again. A record that failed while it was down shows as "saved, not in a revision yet". |
+| Crash | Saved files are safe on disk; at most the last unrecorded grouping is lost and is picked up by the next record. An interrupted restore leaves a journal: CloudForge refuses new records and offers Roll back / Finish. |
+| Outside edit | Recorded as "Outside edit" when CloudForge sees the files change (also on first open after edits made while closed). |
+| Reopen a saved architecture | The graph is read from the store; `historyId` in `cloudforge.architecture.json` keeps it across renames and moves. |
+
+Unsaved drafts are **not** kept in history. VS Code hot exit / backups already keep unsaved editor text, and Studio keeps its own draft; adding a third copy would create conflicting versions of the same unsaved state.
+
+### 11.5 Persistence model and ownership
+
+| Data | Where | Owner | Notes |
+| --- | --- | --- | --- |
+| Revision metadata + ancestry (`parentId`, `restoredFrom`) | `history/v1/<historyId>/revisions/<seq>-<id>.json`, immutable, integrity hash | Service | Source of truth for the graph |
+| File contents | `objects/<sha256>`, content-addressed, stored once | Service | Full manifest per revision instead of deltas: any revision restores without replay; identical files cost nothing |
+| Canvas checkpoint (layout, drawings) | an object referenced by the revision | Service | Same store, same retention |
+| Resource / file manifests and diffs | inside the revision record | Service | Computed once at record time |
+| Recovery journal | `journal.json` while a restore runs | Service | Deleted on success or recovery |
+| Lock | `lock` | Service | Serialises windows; stale after 60 s |
+| Current canvas layout | VS Code `workspaceState` | Studio host | Working state, not history |
+| Restore Center filters, selection, inspector width | webview state (`vscode.setState`) | Page | Presentation only |
+| Unsaved text | VS Code hot exit backups / Studio draft | Workbench / Studio | Never history |
+
+No database is added. The records are small immutable JSON files read in one pass (1,000 revisions in 20 ms); a database would be a second copy of the same metadata. The graph is **derived** on every load from the records (`buildGraphRows`); it is never stored, and there is no graph image on disk.
+
+### 11.6 Graph reconstruction
+
+Open (or reload) → `getArchitectureHistory` (newest first, up to 400) → rows: one chain by `parentId`, restore links by `restoredFrom`, the working row from workbench state on top → virtualised render. Selection is restored from page state if that revision still exists, else the current revision.

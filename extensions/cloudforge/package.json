@@ -900,6 +900,11 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "cloudforge.restoreCenter.openChanges",
+				"title": "%command.restoreCenter.openChanges%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.restoreCenter.nameRevision",
 				"title": "%command.restoreCenter.nameRevision%",
 				"category": "%displayName%"
@@ -1124,6 +1129,26 @@
 		"menus": {
 			"commandPalette": [
 				{
+					"command": "cloudforge.restoreCenter.openChanges",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.restoreCenter.compareWithCurrent",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.restoreCenter.restoreRevision",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.restoreCenter.nameRevision",
+					"when": "false"
+				},
+				{
+					"command": "cloudforge.restoreCenter.copyRevisionId",
+					"when": "false"
+				},
+				{
 					"command": "cloudforge.openArchitecture",
 					"when": "false"
 				},
@@ -1265,6 +1290,11 @@
 					"command": "cloudforge.restoreCenter.restoreRevision",
 					"when": "webviewId == 'cloudforge.restoreCenter' && webviewSection == 'revision'",
 					"group": "1_restore@1"
+				},
+				{
+					"command": "cloudforge.restoreCenter.openChanges",
+					"when": "webviewId == 'cloudforge.restoreCenter' && webviewSection == 'revision'",
+					"group": "2_compare@0"
 				},
 				{
 					"command": "cloudforge.restoreCenter.compareWithCurrent",

@@ -13,6 +13,9 @@ Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudfor
 - Kept as is: ForgeHistory for the VS Code Timeline view, and Stage 16 file backups ("Older file backups" link in the explorer).
 - Checks (Linux container): extension `tsc --noEmit` clean; `node --test extensions/cloudforge/test/*.test.ts` 324 pass, including the new `restoreCenter.test.ts`. The channel test in `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` was added but not run (no node_modules here).
 - Not run: Windows build, the installed Workbench, Playwright. Dale's checklist: project files `restore-center/TEST-CHECKLIST.md`.
+- Save lifecycle (spec section 11): history records only what is on disk, so unsaved or discarded text never becomes a revision. VS Code hot exit and Studio drafts keep unsaved work. One status vocabulary (Unsaved changes / All changes saved / Everything is in history) in the toolbar, the History Explorer and a GitLens-style working row. Auto-save writes group into one revision after 15 s of quiet (at most 2 min). Pending history flushes on canvas close and on deactivate; the panel survives reload through a serializer.
+- GitLens look (from Z:\vscode-gitlens): 24 px rows; columns Graph / Tags / Revision / By / Lines / When / Id; lane palette per theme; carved nodes, dotted WIP ring and restore links; ref-pill tags; author avatars; changes bar.
+- Diff view: Open changes (revision vs its parent), Compare with current files, and Open all in diff view (any two revisions) use VS Code's multi-file diff editor (`vscode.changes`) with read-only `cloudforge-history:/rev/...` URIs (`historyDiff.ts`, LRU 64). Double-click a row also opens its changes.
 - Next: Dale's Windows test; then move the VS Code Timeline onto Stage 17 and add Stage 17 fixtures.
 
 The "Restore graph: lane, side inspector, and activity icon" entry below describes the replaced sidebar; its icon is still used.
