@@ -29,7 +29,8 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 3px;
 }
-button { color: inherit; }
+/* Every button starts from the Studio theme, never the browser's grey outset default. Any class rule overrides this. */
+button { color: inherit; background: transparent; border: 1px solid var(--border); }
 input, select {
 	width: 100%;
 	min-height: 34px;
@@ -1024,7 +1025,8 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .history-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 0 12px; }
 .history-panel-header h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
 .history-panel-header .quiet-button,
-.history-panel-restore { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 9px; font-size: 11px; }
+.history-panel-restore { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 10px; font-size: 11px; font-weight: 550; color: var(--accent-ink, var(--accent)); background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.history-panel-restore:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .history-panel-scope { margin: 6px 0 0; padding: 0 12px; font-size: 12px; font-weight: 650; }
 .history-panel-note { margin: 4px 0 0; padding: 0 12px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .history-guide { margin: 6px 12px 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
