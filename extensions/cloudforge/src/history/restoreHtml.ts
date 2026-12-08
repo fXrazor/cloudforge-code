@@ -54,7 +54,7 @@ function fileGroup(item: RestoreArchitectureView, title: string, names: readonly
 	const step = stepId ? ` data-step="${escapeHtml(stepId)}"` : '';
 	const tip = escapeHtml(stepId
 		? 'Compare this saved copy with the current file. This does not change the file.'
-		: 'Open the current file.');
+		: 'Compare unsaved edits with the file on disk, or open the file.');
 	const rows = names.map(name => `<li data-kind="${kind}"><button type="button" class="file-row" data-action="reveal" data-architecture="${escapeHtml(item.architectureId)}" data-name="${escapeHtml(item.name)}" data-file="${escapeHtml(name)}"${step} title="${tip}"><span class="mark">${mark}</span><span class="path">${escapeHtml(name)}</span></button></li>`).join('');
 	return `<h4 class="kind">${title}</h4><ul class="inspect-files">${rows}</ul>`;
 }
@@ -127,13 +127,16 @@ function inspector(item: RestoreArchitectureView, step: RestoreStepView | undefi
 	const undo = !copy && step
 		? `<button type="button" title="Put only this step back. Other steps stay. This does not run Terraform." data-action="undo" data-architecture="${escapeHtml(item.architectureId)}" data-name="${escapeHtml(item.name)}" data-step="${escapeHtml(step.id)}">Undo</button>`
 		: '<button type="button" data-action="undo" hidden>Undo</button>';
+	const changes = !copy && step
+		? `<button type="button" title="Show every file of this step before and after, side by side. This does not change any file." data-action="changes" data-architecture="${escapeHtml(item.architectureId)}" data-name="${escapeHtml(item.name)}" data-step="${escapeHtml(step.id)}">Open Changes</button>`
+		: '<button type="button" data-action="changes" hidden>Open Changes</button>';
 	return `<aside class="inspector" aria-live="polite">
 		<h3 class="inspect-title">${title}</h3>
 		<p class="inspect-words">${words}</p>
 		${clock}
 		<div class="files">${files}</div>
 		<p class="inspect-note">${note ? escapeHtml(note) : ''}</p>
-		${undo}
+		<div class="actions">${changes}${undo}</div>
 	</aside>`;
 }
 
@@ -277,7 +280,10 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 	li[data-kind="changed"] .mark { color: var(--changed); }
 	.inspect-note { margin: 8px 0 0; min-height: 1em; font-size: 12px; }
 	button[data-action="open"], button[data-action="undo"] { font: inherit; font-size: 12px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
-	button[data-action="undo"] { margin-top: 10px; }
+	.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+	button[data-action="changes"] { font: inherit; font-size: 12px; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+	button[data-action="changes"]:hover { background: var(--vscode-button-secondaryHoverBackground); }
+	button[hidden] { display: none; }
 	button[data-action="undo"]:hover { background: var(--vscode-button-hoverBackground); }
 	button[data-action="open"] { font-size: 11px; padding: 1px 8px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
 	button[data-action="open"]:hover { background: var(--vscode-button-secondaryHoverBackground); }
@@ -342,7 +348,7 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 				button.dataset.name = section ? section.dataset.name || '' : '';
 				button.dataset.file = item.textContent || '';
 				if (row.dataset.step) { button.dataset.step = row.dataset.step; }
-				button.title = row.dataset.step ? 'Compare this saved copy with the current file. This does not change the file.' : 'Open the current file.';
+				button.title = row.dataset.step ? 'Compare this saved copy with the current file. This does not change the file.' : 'Compare unsaved edits with the file on disk, or open the file.';
 				const mark = document.createElement('span');
 				mark.className = 'mark';
 				mark.textContent = kind === 'added' ? 'A' : 'M';
@@ -408,14 +414,15 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 			} else {
 				note.textContent = names.includes(openFile.toLowerCase()) ? 'This step includes ' + openFile + '.' : 'This step does not include ' + openFile + '.';
 			}
-			const undo = pane.querySelector('button[data-action="undo"]');
-			if (row.dataset.current === 'true' || row.dataset.wip === 'true') {
-				undo.hidden = true;
-			} else {
-				undo.hidden = false;
-				undo.dataset.architecture = row.dataset.architecture || '';
-				undo.dataset.name = row.dataset.name || '';
-				undo.dataset.step = row.dataset.step || '';
+			for (const action of pane.querySelectorAll('button[data-action="undo"], button[data-action="changes"]')) {
+				if (row.dataset.current === 'true' || row.dataset.wip === 'true') {
+					action.hidden = true;
+				} else {
+					action.hidden = false;
+					action.dataset.architecture = row.dataset.architecture || '';
+					action.dataset.name = row.dataset.name || '';
+					action.dataset.step = row.dataset.step || '';
+				}
 			}
 			const saved = vscode.getState() || {};
 			const picks = Object.assign({}, saved.picks);

@@ -2245,6 +2245,7 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	let revealHistoryFile = async (_architectureId: string, _fileName: string, _stepId?: string): Promise<void> => undefined;
+	let openHistoryChanges = async (_architectureId: string, _stepId: string): Promise<void> => undefined;
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
@@ -4644,6 +4645,45 @@ export function activate(context: ExtensionContext): void {
 	});
 	const historyDiff = new HistoryDiffProvider();
 	context.subscriptions.push(historyDiff);
+	const historyRevision = (architectureId: string, listed: unknown): string | undefined => {
+		const openGraph = provider.getGraph();
+		return (openGraph?.architectureId === architectureId ? openGraph.sourceRevision : undefined) ?? parseRecoverySourceRevision(listed);
+	};
+	/** Reads one saved copy through the restore preview. Writes nothing. */
+	const savedCopy = async (workspaceId: string, architectureId: string, revision: string, snapshotId: string) => {
+		const result = await callService<unknown>('previewRestoreSnapshot', { workspaceId, architectureId, expectedSourceRevision: revision, snapshotId });
+		const preview = result.ok ? parseRestoreSnapshotPreview(result.value) : undefined;
+		return preview?.snapshotId === snapshotId ? preview : undefined;
+	};
+	openHistoryChanges = async (architectureId, stepId) => {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const folder = controller?.projectFolder();
+		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
+		if (!folder || !project || !architecture || architecture.source !== 'local' || !isPathComponent(architecture.displayName)) {
+			return;
+		}
+		const listed = await callService<unknown>('listRecoverySnapshots', { workspaceId: project.workspaceId, architectureId });
+		const snapshots = listed.ok ? parseRecoverySnapshots(listed.value) : undefined;
+		const changes = snapshots && forgeHistory?.changesFor(architecture.displayName, snapshots, stepId);
+		const revision = historyRevision(architectureId, listed.ok ? listed.value : undefined);
+		if (!snapshots || !changes || changes.length === 0 || !revision) {
+			void window.showInformationMessage(l10n.t('CloudForge could not read the saved copies for this step.'));
+			return;
+		}
+		const files: { fileName: string; before?: string; after: string | Uri }[] = [];
+		for (const change of changes.filter(item => isSafeHistoryFile(item.fileName))) {
+			const before = change.before ? (await savedCopy(project.workspaceId, architectureId, revision, change.before))?.restoredContents : undefined;
+			const after = change.after ? (await savedCopy(project.workspaceId, architectureId, revision, change.after))?.restoredContents : Uri.joinPath(folder, 'architectures', architecture.displayName, change.fileName);
+			if ((change.before && before === undefined) || after === undefined) {
+				void window.showInformationMessage(l10n.t('The saved copy of {0} is no longer available.', change.fileName));
+				return;
+			}
+			files.push({ fileName: change.fileName, before, after });
+		}
+		const label = forgeHistory?.rowsFor(project.workspaceId, architectureId, snapshots, undefined, architecture.displayName).find(row => row.id === stepId)?.label ?? architecture.displayName;
+		await historyDiff.openChanges(l10n.t('{0} (Before ↔ After)', label), files);
+	};
 	revealHistoryFile = async (architectureId, fileName, stepId) => {
 		const controller = projectControllerRef.current;
 		const project = controller?.current;
@@ -4663,6 +4703,11 @@ export function activate(context: ExtensionContext): void {
 			await window.showTextDocument(uri, { preview: true });
 		};
 		if (!stepId) {
+			// Unsaved work: show it against the file on disk, the same as Compare with Saved.
+			if (workspace.textDocuments.some(document => document.isDirty && document.uri.toString() === uri.toString())) {
+				await commands.executeCommand('workbench.files.action.compareWithSaved', uri);
+				return;
+			}
 			await openCurrent();
 			return;
 		}
@@ -4688,20 +4733,13 @@ export function activate(context: ExtensionContext): void {
 			await openCurrent();
 			return;
 		}
-		const openGraph = provider.getGraph();
-		const revision = (openGraph?.architectureId === architectureId ? openGraph.sourceRevision : undefined) ?? parseRecoverySourceRevision(listed.value);
+		const revision = historyRevision(architectureId, listed.value);
 		if (!revision) {
 			void window.showInformationMessage(l10n.t('Open {0} to restore this step. This graph stays on that architecture.', architecture.displayName));
 			return;
 		}
-		const previewResult = await callService<unknown>('previewRestoreSnapshot', {
-			workspaceId: project.workspaceId,
-			architectureId,
-			expectedSourceRevision: revision,
-			snapshotId: target.snapshotId,
-		});
-		const preview = previewResult.ok ? parseRestoreSnapshotPreview(previewResult.value) : undefined;
-		if (!preview || preview.snapshotId !== target.snapshotId) {
+		const preview = await savedCopy(project.workspaceId, architectureId, revision, target.snapshotId);
+		if (!preview) {
 			void window.showInformationMessage(l10n.t('CloudForge could not read the saved copy of {0}. Opening the current file.', fileName));
 			await openCurrent();
 			return;
@@ -4790,6 +4828,7 @@ export function activate(context: ExtensionContext): void {
 			};
 		},
 		openHistoryFile: (architectureId, fileName, stepId) => revealHistoryFile(architectureId, fileName, stepId),
+		openStepChanges: (architectureId, stepId) => openHistoryChanges(architectureId, stepId),
 		load: async (workspaceId, architectureId, architectureName) => {
 			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
 			if (!listResult.ok) {

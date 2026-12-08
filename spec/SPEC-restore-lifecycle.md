@@ -64,6 +64,12 @@ One word per open architecture, in the section header:
 | Saving… | a canvas save is in flight | Undo waits |
 | History paused | the last editor-save copy failed | saves still write files but are not kept as steps |
 
+Diffs reuse VS Code's own editors and write nothing:
+
+- **Open Changes** on a step opens the multi-file changes editor (`vscode.changes`): each file as it was before the step (left; empty for a file the step added) against what the step left behind (right; the next kept copy of that file, or the file on disk when no later save touched it).
+- A file on a step opens one diff, that saved copy against the current file.
+- A file on the Working copy row opens Compare with Saved: unsaved edits against the file on disk.
+
 The dotted **Working copy** row is unsaved work. **You are here** (HEAD) is the files on disk. Neither is a restore point. A selected step shows its time, files and Undo. A step is never shown as "unsaved", and "Saved" never means a step was added.
 
 The graph follows a commit-graph layout: 24 px rows, a 2 px lane at 0.78 opacity, 10 px dots (filled for HEAD, dotted ring for the working copy) that grow on hover, a HEAD ref pill with an inset outline that fills on hover or selection, list hover/selection tokens, an inset focus outline, and one lane colour per architecture from the theme's chart colours.

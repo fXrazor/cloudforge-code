@@ -16,15 +16,17 @@ export interface RestoreCenterHost {
 	/** The open architecture's canvas: unsaved edits, a save in flight, and why history is not being kept, if it is not. */
 	getSaveState(): { readonly canvasUnsaved: boolean; readonly saving: boolean; readonly historyError?: string };
 	openHistoryFile(architectureId: string, fileName: string, stepId?: string): Promise<void>;
+	/** Every file of one step, before and after, in the changes editor. */
+	openStepChanges(architectureId: string, stepId: string): Promise<void>;
 	load(workspaceId: string, architectureId: string, architectureName: string): Promise<{ readonly steps: readonly { readonly id: string; readonly at: number; readonly label: string; readonly detail: string; readonly added: readonly string[]; readonly changed: readonly string[] }[]; readonly error?: string }>;
 }
 
-function parseMessage(value: unknown): { readonly type: 'open' | 'undo' | 'reveal'; readonly architectureId: string; readonly architectureName?: string; readonly stepId?: string; readonly fileName?: string } | undefined {
+function parseMessage(value: unknown): { readonly type: 'open' | 'undo' | 'reveal' | 'changes'; readonly architectureId: string; readonly architectureName?: string; readonly stepId?: string; readonly fileName?: string } | undefined {
 	if (typeof value !== 'object' || value === null) {
 		return undefined;
 	}
 	const message = value as { type?: unknown; architectureId?: unknown; architectureName?: unknown; stepId?: unknown; fileName?: unknown };
-	if ((message.type !== 'open' && message.type !== 'undo' && message.type !== 'reveal') || typeof message.architectureId !== 'string') {
+	if ((message.type !== 'open' && message.type !== 'undo' && message.type !== 'reveal' && message.type !== 'changes') || typeof message.architectureId !== 'string') {
 		return undefined;
 	}
 	if (message.type === 'reveal' && typeof message.fileName !== 'string') {
@@ -120,6 +122,12 @@ export function activateRestoreCenter(context: ExtensionContext, host: RestoreCe
 		}
 		if (message.type === 'reveal' && message.fileName) {
 			await host.openHistoryFile(message.architectureId, message.fileName, message.stepId);
+			return;
+		}
+		if (message.type === 'changes') {
+			if (message.stepId) {
+				await host.openStepChanges(message.architectureId, message.stepId);
+			}
 			return;
 		}
 		if (message.stepId) {

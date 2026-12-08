@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { architectureFolderName, EDITOR_AUTO_SAVE_MERGE_MS, editorSaveSnapshot, fileBelongsToArchitecture, historyFileName, historyItemsForFile, historyViewScope, revertTargetFromTimelineItem, workingCopyFiles, workingCopyStatus } from '../src/history/timeline.ts';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { buildHistorySteps, filesOnStep, historyCompareTarget, historyPanelRows, keepOperations, MAX_OPERATIONS_PER_ARCHITECTURE, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
+import { buildHistorySteps, filesOnStep, historyCompareTarget, historyPanelRows, historyStepChanges, keepOperations, MAX_OPERATIONS_PER_ARCHITECTURE, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation, type HistoryStep } from '../src/history/steps.ts';
 import type { RecoverySnapshot } from '../src/project/architectureWorkflows.ts';
 
 const main = (id: string, fileName: string): RecoverySnapshot => ({
@@ -197,4 +197,16 @@ test('only a dirty .tf file directly in an architecture folder keeps a copy befo
 			undefined,
 		],
 	);
+});
+
+test('a step’s changes pair the copy it kept with the next copy, or the file on disk', () => {
+	const copy = (snapshotId: string, fileName: string, createdAt: number): RecoverySnapshot => ({ snapshotId, createdAt, fileName, bytes: 1, sha256: 'ab'.repeat(32) });
+	const snapshots = [copy('s3', 'main.tf', 300), copy('s2', 'vars.tf', 200), copy('s1', 'main.tf', 100)];
+	const step: HistoryStep = { id: 'op', at: 110, kind: 'operation', label: 'Saved', detail: '+1 ~2', snapshotIds: ['s1', 's2'], createdFiles: ['new.tf'] };
+	assert.deepEqual(historyStepChanges([step], snapshots, 'op'), [
+		{ fileName: 'new.tf', before: undefined, after: undefined },
+		{ fileName: 'main.tf', before: 's1', after: 's3' },
+		{ fileName: 'vars.tf', before: 's2', after: undefined },
+	]);
+	assert.equal(historyStepChanges([step], snapshots, 'gone'), undefined);
 });

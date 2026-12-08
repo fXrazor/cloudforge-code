@@ -31,6 +31,7 @@ import { fileBelongsToArchitecture, historyFileName, revertTargetFromTimelineIte
 import {
 	buildHistorySteps,
 	historyCompareTarget,
+	historyStepChanges,
 	keepOperations,
 	historyPanelRows,
 	parseHistoryOperations,
@@ -40,6 +41,7 @@ import {
 	snapshotsSince,
 	stepsForFile,
 	type HistoryCompareTarget,
+	type HistoryFileChange,
 	type HistoryOperation,
 	type HistoryPanelRow,
 	type HistoryStep,
@@ -64,6 +66,8 @@ export interface ForgeHistory {
 	rowsFor(workspaceId: string, architectureId: string, snapshots: readonly RecoverySnapshot[], fileName?: string, architectureName?: string): readonly HistoryPanelRow[];
 	/** Saved copy for one file on one step. No step means open the current file. */
 	compareTarget(architectureName: string, snapshots: readonly RecoverySnapshot[], stepId: string | undefined, fileName: string): HistoryCompareTarget;
+	/** Every file one step changed, as before/after snapshot ids. */
+	changesFor(architectureName: string, snapshots: readonly RecoverySnapshot[], stepId: string): readonly HistoryFileChange[] | undefined;
 	/** The service recorded a step outside this module (an editor save). Re-read and redraw. */
 	changed(): void;
 	/** Fires whenever a step is recorded, grouped, renamed or reverted. */
@@ -175,6 +179,9 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 		compareTarget(architectureName, snapshots, stepId, fileName) {
 			const steps = buildHistorySteps(snapshots, operations(), architectureName);
 			return historyCompareTarget(steps, snapshots, stepId, fileName);
+		},
+		changesFor(architectureName, snapshots, stepId) {
+			return historyStepChanges(buildHistorySteps(snapshots, operations(), architectureName), snapshots, stepId);
 		},
 	};
 

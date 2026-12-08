@@ -47,6 +47,7 @@ test('a step count is written out, and a name cannot break the page', () => {
 	assert.match(html, /class="dot"/);
 	assert.match(html, /aria-selected="true"/);
 	assert.match(html, /data-action="undo"[^>]*data-step="op-1"/);
+	assert.match(html, /data-action="changes"[^>]*data-step="op-1"[^>]*>Open Changes/);
 });
 
 test('a dirty editor is a working-copy row, not a restore point', () => {

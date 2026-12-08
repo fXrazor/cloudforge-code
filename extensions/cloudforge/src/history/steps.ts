@@ -206,6 +206,36 @@ export function historyCompareTarget(steps: readonly HistoryStep[], snapshots: r
 	return { kind: 'missing' };
 }
 
+/** One file of a step as a before/after pair. No `before` means the step added it. No `after` means the file on disk. */
+export interface HistoryFileChange {
+	readonly fileName: string;
+	readonly before?: string;
+	readonly after?: string;
+}
+
+/**
+ * What one step changed, file by file, for a changes editor. Before is the copy the step kept.
+ * After is the next copy of that file kept by a later save or restore, else the current file.
+ */
+export function historyStepChanges(steps: readonly HistoryStep[], snapshots: readonly RecoverySnapshot[], stepId: string): readonly HistoryFileChange[] | undefined {
+	const step = steps.find(item => item.id === stepId);
+	if (!step) {
+		return undefined;
+	}
+	const { added, changed } = filesOnStep(step, snapshots);
+	return [...added, ...changed].map(fileName => {
+		const wanted = fileName.toLowerCase();
+		const ofFile = snapshots.filter(snapshot => snapshot.fileName.toLowerCase() === wanted);
+		const own = ofFile.filter(snapshot => step.snapshotIds.includes(snapshot.snapshotId));
+		const before = own.reduce<RecoverySnapshot | undefined>((best, snapshot) => !best || snapshot.createdAt < best.createdAt ? snapshot : best, undefined);
+		const since = Math.max(step.at, ...own.map(snapshot => snapshot.createdAt));
+		const after = ofFile
+			.filter(snapshot => !step.snapshotIds.includes(snapshot.snapshotId) && snapshot.createdAt > since)
+			.reduce<RecoverySnapshot | undefined>((best, snapshot) => !best || snapshot.createdAt < best.createdAt ? snapshot : best, undefined);
+		return { fileName, before: added.includes(fileName) ? undefined : before?.snapshotId, after: after?.snapshotId };
+	});
+}
+
 /** Undo only this step. Used from the row menu on a large change. */
 export function planUndoOne(steps: readonly HistoryStep[], snapshots: readonly RecoverySnapshot[], targetId: string): RevertPlan | undefined {
 	const target = steps.find(step => step.id === targetId);
