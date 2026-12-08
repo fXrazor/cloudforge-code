@@ -48,6 +48,7 @@ const MESSAGES: Record<string, string> = {
 	RECOVERY_REQUIRED: 'A restore was interrupted. Roll it back or finish it first.',
 	RESTORE_BLOCKED: 'This restore has conflicts that must be resolved first.',
 	RESTORE_ROLLED_BACK: 'The restore could not finish, so every file it changed was put back.',
+	HISTORY_BUSY: 'Another CloudForge window is updating this history. Try again in a moment.',
 	SCOPE_DENIED: 'Open this architecture before restoring it.',
 	INVALID_STATE: 'That revision is no longer available, or the plan expired. Refresh and try again.',
 	WORKSPACE_UNAVAILABLE: 'CloudForge could not read or write this architecture’s history.',
@@ -335,7 +336,12 @@ export class ChangeRecorder {
 	}
 
 	async recordNow(ref: ArchitectureRef, intent: RecordIntent): Promise<RevisionSummary | undefined> {
-		const result = await this.service.record(ref, intent, this.canvas.get(key(ref)));
+		let result = await this.service.record(ref, intent, this.canvas.get(key(ref)));
+		// Another window holds the history for a moment: wait and try again rather than drop the save.
+		for (let attempt = 1; !result.ok && result.code === 'HISTORY_BUSY' && attempt <= 3; attempt++) {
+			await new Promise(resolve => setTimeout(resolve, 500 * attempt));
+			result = await this.service.record(ref, intent, this.canvas.get(key(ref)));
+		}
 		if (!result.ok) {
 			// History must never block a save; say once that this change was not recorded.
 			if (result.code !== 'SCOPE_DENIED' && result.code !== 'INVALID_STATE') {

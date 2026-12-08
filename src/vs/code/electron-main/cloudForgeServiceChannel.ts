@@ -110,6 +110,10 @@ const serviceErrorMessages: Readonly<Record<string, string>> = {
 	ALREADY_EXISTS: 'A CloudForge project or workspace file with that name already exists.',
 	SCHEMA_UNAVAILABLE: 'The requested provider schema snapshot or resource type is not available.',
 	REGISTRY_UNAVAILABLE: 'The provider registry could not be reached, or it has no release for that version and platform.',
+	RECOVERY_REQUIRED: 'A restore was interrupted. Roll it back or finish it in the Restore Center first.',
+	RESTORE_BLOCKED: 'This restore has conflicts that must be resolved first.',
+	RESTORE_ROLLED_BACK: 'The restore could not finish, so every file it changed was put back.',
+	HISTORY_BUSY: 'Another CloudForge window is updating this history. Try again in a moment.',
 	CANCELLED: 'The CloudForge request was cancelled.',
 	SERVICE_UNAVAILABLE: 'The CloudForge service is unavailable.',
 	SERVICE_ERROR: 'The CloudForge service could not complete the request.'

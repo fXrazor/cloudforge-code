@@ -18,6 +18,7 @@ Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudfor
 - Diff view: Open changes (revision vs its parent), Compare with current files, and Open all in diff view (any two revisions) use VS Code's multi-file diff editor (`vscode.changes`) with read-only `cloudforge-history:/rev/...` URIs (`historyDiff.ts`, LRU 64). Double-click a row also opens its changes.
 - Unsaved canvas backup (spec 11.7): `canvas/canvasBackup.ts` + `canvasBackupModel.ts`; Studio posts `canvasBackup`, the host offers *Review and save* / *Discard* on reopen and sends `recoverCanvasBackup`, which opens Save All. A save in flight blocks restore, undo and deploy (`saveActivity`, ported from branch `claude/project-thread-m6m9oi`). That branch's other fixes (history for closed architectures, per-architecture caps, rename) are covered by the Stage 17 store; leave it and its backend branch `claude/editor-save-history` unmerged.
 - Recovery hardening (spec 11.8): Timeline on Stage 17 (`history/revisionTimeline.ts`, `revisionTimelineModel.ts`), Load older revisions paging, Check history (`verifyArchitectureHistory`, repairs from current files, Damaged tag), Stage 17 fixtures in the backend.
+- Backend robustness (spec 11.9): history error kinds pass through `safeServiceError` and the channel; the recorder retries `HISTORY_BUSY`.
 - Next: Dale's Windows test; then move the VS Code Timeline onto Stage 17 and add Stage 17 fixtures.
 
 The "Restore graph: lane, side inspector, and activity icon" entry below describes the replaced sidebar; its icon is still used.

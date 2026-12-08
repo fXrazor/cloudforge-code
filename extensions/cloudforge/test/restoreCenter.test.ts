@@ -254,3 +254,19 @@ test('a never-ending auto-save session is still recorded after the maximum wait'
 	}
 	assert.ok(calls.length >= 1 && calls.length <= 2, `recorded ${calls.length} times in 80 s of typing`);
 });
+
+test('a save recorded while another window holds the history is retried, not dropped', async () => {
+	let attempts = 0;
+	const errors: string[] = [];
+	const call: ServiceCall = async <T>() => {
+		attempts += 1;
+		return attempts < 3
+			? { ok: false as const, error: { code: 'HISTORY_BUSY', message: 'busy' } }
+			: { ok: true as const, value: { recorded: true, revision: raw(attempts) } as T };
+	};
+	const recorder = new ChangeRecorder(new RevisionService(call, () => 500), { writeDelayMs: 1, layoutDelayMs: 1, recordLayout: () => true, onError: message => errors.push(message) });
+	const revision = await recorder.recordNow(ref, { origin: 'user', operation: 'save', authoring: 'unknown' });
+	assert.equal(attempts, 3);
+	assert.ok(revision);
+	assert.deepEqual(errors, []);
+});

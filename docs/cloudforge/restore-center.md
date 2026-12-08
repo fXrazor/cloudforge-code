@@ -220,3 +220,21 @@ Unsaved canvas edits used to live only in the Studio webview, so a crash or a cl
 - **Older history.** The graph loads 400 revisions at a time; *Load older revisions* pages back with `beforeSequence`, up to the retention limit.
 - **History check.** `verifyArchitectureHistory` (toolbar *Check history*, command *CloudForge: Check Architecture History*) hashes every stored file and canvas. A damaged copy whose bytes still exist in the folder is rewritten. Revisions that still cannot be fully restored get a *Damaged* tag, and a banner says which. The check never changes project files.
 - **Fixtures.** `docs/protocol/fixtures/stage17` covers all 11 methods; the checker enforces `touchesCloud: false`, `createsCheckpoint: true`, `.tf`-only writes, limited agent attribution and no secrets or absolute paths.
+
+### 11.9 Backend robustness (8 December 2026, night)
+
+Failure cases reviewed in `service/src/history/store.rs` and fixed:
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Window crashes holding the lock | Taken over after 60 s by deleting it; two windows could both take it over, and a slow operation could lose its lock | Lock carries a random token; takeover moves the stale lock aside atomically and re-checks it; long operations (restore writes, history check) refresh it; a guard only removes its own lock |
+| Another window busy | Reported as "revision no longer available"; the save's revision was dropped | `HISTORY_BUSY`; the desktop retries 3 times (0.5, 1, 1.5 s) |
+| Interrupted restore, then a new save in another window | Journal checked before taking the lock (race) | Checked under the lock (record, plan/apply, recover) |
+| Journal file damaged | Read as "no journal", so a half-done restore went unnoticed | Moved aside as a damaged record (banner shows it); history continues |
+| Checkpoint record damaged during an interrupted restore | Recovery failed forever | Recovery uses the before/after hashes in the journal, falling back to the records |
+| Crash mid-write | Staging files left forever; two writers in one process could share a staging name | Unique staging names; leftovers older than an hour are removed on open and during cleanup |
+| Retention after a restore | Could prune the checkpoint "Undo this restore" needs | Keeps the head, named snapshots, and the newest 20 restores with their checkpoints |
+| Unmarked folder opened by two windows | Could get two history IDs | `paths.json` updated under its own lock |
+| Restore error kinds | `RECOVERY_REQUIRED`, `RESTORE_BLOCKED`, `RESTORE_ROLLED_BACK` collapsed to generic errors in the desktop | Passed through with their own messages |
+
+Tests: `a_stale_lock_is_taken_over_and_a_live_one_is_respected`, `a_damaged_journal_is_set_aside_instead_of_blocking_history`, `leftover_staging_files_from_a_crash_are_removed_on_open`, `retention_keeps_the_checkpoint_a_restore_can_be_undone_to`, `an_interrupted_restore_rolls_back_even_when_its_checkpoint_record_is_damaged`; desktop: busy retry, error-kind mapping.
