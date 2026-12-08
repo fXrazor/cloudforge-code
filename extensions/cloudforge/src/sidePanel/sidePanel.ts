@@ -628,56 +628,60 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		}
 		const picked = account === 'manual' ? undefined : account;
 		if (provider === 'azure') {
-			let cloud: string | undefined;
-			let tenantId: string | undefined;
-			let subscriptionId: string | undefined;
 			if (picked?.provider === 'azure') {
-				({ cloud, tenantId, subscriptionId } = picked);
+				// 1-click link from live CLI list: auto-populate label from subscription name, no extra modal prompts.
+				const label = (existing.label || picked.name.slice(0, 128)).trim();
+				binding = { cloud: picked.cloud, tenantId: picked.tenantId, subscriptionId: picked.subscriptionId, ...(label ? { label } : {}) };
 			} else {
-				cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
-				tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
-				subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				const cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
+				const tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				const subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				if (!cloud || !tenantId || !subscriptionId) {
+					return;
+				}
+				// An alias reads its account through provider block variables; a stored key never reaches it.
+				const clientId = alias ? '' : await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				if (clientId === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { cloud, tenantId, subscriptionId, ...(clientId ? { clientId } : {}), ...(label ? { label } : {}) };
 			}
-			if (!cloud || !tenantId || !subscriptionId) {
-				return;
-			}
-			// An alias reads its account through provider block variables; a stored key never reaches it.
-			const clientId = alias ? '' : await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
-			if (clientId === undefined) {
-				return;
-			}
-			const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label ?? (picked?.provider === 'azure' ? picked.name.slice(0, 128) : undefined), optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { cloud, tenantId, subscriptionId, ...(clientId ? { clientId } : {}), ...(label ? { label } : {}) };
 		} else if (provider === 'aws') {
-			const profile = picked?.provider === 'aws'
-				? picked.profile
-				: await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
-			const region = profile && await ask(title, l10n.t('Default region (optional, for example eu-west-2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) });
-			if (!profile || region === undefined) {
-				return;
+			if (picked?.provider === 'aws') {
+				binding = { profile: picked.profile, ...(existing.region ? { region: existing.region } : {}), ...(existing.label ? { label: existing.label } : {}) };
+			} else {
+				const profile = await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
+				const region = profile && await ask(title, l10n.t('Default region (optional, for example eu-west-2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) });
+				if (!profile || region === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { profile, ...(region ? { region } : {}), ...(label ? { label } : {}) };
 			}
-			const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { profile, ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		} else {
-			const projectId = picked?.provider === 'google'
-				? picked.projectId
-				: await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
-			const configuration = projectId && await ask(title, l10n.t('gcloud configuration (optional)'), { value: existing.configuration, optional: true, validate: name => /^[A-Za-z0-9_-]{1,64}$/.test(name) });
-			const region = configuration !== undefined && projectId ? await ask(title, l10n.t('Default region (optional, for example europe-west2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) }) : undefined;
-			if (!projectId || configuration === undefined || region === undefined) {
-				return;
+			if (picked?.provider === 'google') {
+				const label = (existing.label || picked.name?.slice(0, 128) || '').trim();
+				binding = { projectId: picked.projectId, ...(existing.configuration ? { configuration: existing.configuration } : {}), ...(existing.region ? { region: existing.region } : {}), ...(label ? { label } : {}) };
+			} else {
+				const projectId = await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
+				const configuration = projectId && await ask(title, l10n.t('gcloud configuration (optional)'), { value: existing.configuration, optional: true, validate: name => /^[A-Za-z0-9_-]{1,64}$/.test(name) });
+				const region = configuration !== undefined && projectId ? await ask(title, l10n.t('Default region (optional, for example europe-west2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) }) : undefined;
+				if (!projectId || configuration === undefined || region === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
 			}
-			const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		}
 		const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider, binding, ...(alias ? { alias } : {}) });
 		if (!result.ok) {

@@ -340,6 +340,7 @@ export interface CloudOpsPanelState {
 	readonly projectOpen: boolean;
 	readonly projectName?: string;
 	readonly terminalEnabled: boolean;
+	readonly usedProviders?: readonly CloudProvider[];
 	readonly connections?: readonly CloudConnection[];
 	readonly signInChecks: Readonly<Partial<Record<CloudProvider, SignInCheck>>>;
 	readonly checking: readonly CloudProvider[];
@@ -352,6 +353,17 @@ export interface CloudOpsPanelState {
 	readonly defaultAzureLocation: string;
 	readonly defaultAwsRegion: string;
 	readonly defaultGcpLocation?: string;
+	readonly nowSec?: number;
+}
+
+export function formatCheckedAge(checkedAt: number | undefined, nowSec = Math.floor(Date.now() / 1000)): string | undefined {
+	if (typeof checkedAt !== 'number' || !Number.isFinite(checkedAt) || checkedAt <= 0) { return undefined; }
+	const delta = Math.max(0, Math.floor(nowSec - checkedAt));
+	if (delta < 60) { return 'just now'; }
+	const mins = Math.floor(delta / 60);
+	if (mins < 60) { return `${mins}m ago`; }
+	const hrs = Math.floor(mins / 60);
+	return `${hrs}h ago`;
 }
 
 /** Compact Status Bar summary showing which clouds are signed in for the active project. */
@@ -434,13 +446,17 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 			: conn?.linked
 				? 'Linked to project'
 				: 'No project link';
+		const isUsed = state.usedProviders?.includes(p.id) ?? false;
+		const usedChip = isUsed ? '<span class="pill used">Used here</span>' : '';
+		const age = !isChecking ? formatCheckedAge(check?.checkedAt, state.nowSec) : undefined;
+		const ageText = age ? ` · Checked ${age}` : '';
 		const detailLine = check && check.status !== 'ok' ? `<div class="detail">${escapeHtml(check.detail)}</div>` : '';
 		const terminalBtns = state.terminalEnabled
 			? `<button type="button" data-action="signInTerminal" data-provider="${p.id}">Sign In</button><button type="button" data-action="openTerminal" data-provider="${p.id}">Terminal</button>`
 			: '';
 		return `<div class="card">
-			<div class="card-head"><strong>${escapeHtml(p.name)}</strong><span class="pill ${badgeClass}">${escapeHtml(badgeText)}</span></div>
-			<div class="meta">CLI: <code>${p.cli}</code>${conn ? (conn.cliFound ? ' (found)' : ' (missing)') : ''} · ${accountLine}</div>
+			<div class="card-head"><strong>${escapeHtml(p.name)}</strong><span>${usedChip} <span class="pill ${badgeClass}">${escapeHtml(badgeText)}</span></span></div>
+			<div class="meta">CLI: <code>${p.cli}</code>${conn ? (conn.cliFound ? ' (found)' : ' (missing)') : ''} · ${accountLine}${escapeHtml(ageText)}</div>
 			${detailLine}
 			<div class="actions">
 				<button type="button" data-action="checkSignIn" data-provider="${p.id}"${isChecking || !state.projectOpen ? ' disabled' : ''}>Check Sign-In</button>
@@ -542,6 +558,7 @@ body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); 
 .pill.ok { color: var(--vscode-testing-iconPassed, #3fb950); border-color: currentColor; }
 .pill.warn { color: var(--vscode-editorWarning-foreground, #d29922); border-color: currentColor; }
 .pill.muted { color: var(--vscode-descriptionForeground); }
+.pill.used { color: var(--vscode-textLink-foreground, #58a6ff); border-color: currentColor; }
 .meta, .muted { color: var(--vscode-descriptionForeground); font-size: 11px; }
 .detail, .warn-text { color: var(--vscode-editorWarning-foreground, #d29922); font-size: 11px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }

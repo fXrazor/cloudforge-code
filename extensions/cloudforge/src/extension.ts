@@ -86,7 +86,7 @@ import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providersInUse, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
@@ -1563,8 +1563,10 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		const cwd = workspace.workspaceFolders?.[0]?.uri;
-		const terminal = window.createTerminal({
-			name: cloudTerminalDisplayName(prep.provider),
+		const targetName = cloudTerminalDisplayName(prep.provider);
+		const existing = window.terminals.find(t => t.name === targetName);
+		const terminal = existing ?? window.createTerminal({
+			name: targetName,
 			cwd,
 			env: buildGuardedTerminalEnv(prep, process.env.PATH),
 			message: buildGuardedTerminalBanner(prep),
@@ -4961,10 +4963,13 @@ export function activate(context: ExtensionContext): void {
 
 	const renderCloudOps = () => {
 		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
+		const graph = provider.getGraph();
+		const usedProviders = graph ? providersInUse(graph.nodes.map(n => n.resourceType)) : [];
 		const state = {
 			projectOpen: !!workspaceId,
 			projectName: projectControllerRef.current?.current?.displayName,
 			terminalEnabled: workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true),
+			usedProviders,
 			connections: cloudOpsConnections,
 			signInChecks: cloudOpsChecks,
 			checking: [...cloudOpsChecking],
@@ -5052,6 +5057,9 @@ export function activate(context: ExtensionContext): void {
 		projectChanged.event(() => {
 			clearLiveOfferingsCaches();
 			void refreshCloudOpsConnections();
+		}),
+		provider.onDidChangeGraph(() => {
+			renderCloudOps();
 		}),
 		workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('cloudforge.cloudTerminal.enabled')) {

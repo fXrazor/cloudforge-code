@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 UX Quick Win Pass: 1-Click Account Linking, Guarded Terminal Reuse, Freshness & Used-Here Badges — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-ux-quick-wins` (based on `origin/main` `181331f900fe`). No installer build run.
+- **What changed:**
+  - **1-click account linking (`sidePanel/sidePanel.ts`):** Selecting a live Azure subscription, AWS profile, or GCP project from the CLI list now links immediately with auto-populated label and zero extra modal prompts (manual entry still preserves the full wizard).
+  - **Guarded Cloud Terminal reuse (`extension.ts`):** `openGuardedCloudTerminal` still runs `workspace.isTrusted`, `cloudforge.cloudTerminal.enabled`, and Rust `prepareCloudTerminal` every time, then focuses an existing `CloudForge · <Provider> CLI` terminal if already open instead of spawning duplicate tabs.
+  - **Bottom Panel polish (`cloudOpsPanel.ts`, `cloudOpsPanel.test.ts`, `extension.ts`):** Added `"Used here"` architecture badges (reacting live to `provider.onDidChangeGraph`) and `"Checked just now / Xm ago / Xh ago"` sign-in freshness timestamps (`formatCheckedAge`). Kept the 3 provider Activity Bar icons intact because `sidePanel.test.ts` explicitly tests them.
+- **Checks run here (fresh):**
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** Ready for **#2 (Studio ↔ Live Inventory Bridge: inline RG/VPC/Network pickers in `ResourceFields.tsx`)**, **#3 (Per-Architecture Environment Safety)**, or a staged Windows installer build in `Z:\CFStage` when you say go.
+
 ## CF-SDK-001 V8: Audit Hardening & Cloud Operations Polish — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v8-audit-fixes` (based on `origin/main` `623f06eceef8`). Paired with Backend `7416eb1` (`fXrazor/cloudforge-backend:main`, added Windows junction CLI refusal test `ensure_outside_rejects_junction_resolving_into_workspace`, 28/28 `credentials::tests` passed). No installer build run.

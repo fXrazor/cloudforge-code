@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import {
 	buildCloudOpsPanelHtml,
 	buildInventoryDataBlock,
+	formatCheckedAge,
 	formatCloudStatusBar,
 	parseAwsComputeQuotasPayload,
 	parseAwsVpcsPayload,
@@ -96,4 +97,21 @@ test('parseCloudOpsMessage validates locations/regions strictly and formatCloudS
 	assert.match(buildInventoryDataBlock('azureRg', 'rg-prod'), /data "azurerm_resource_group" "rg_prod"/);
 	assert.match(buildInventoryDataBlock('awsVpc', 'vpc-06cb33361dbe8e585'), /data "aws_vpc" "vpc_06cb33361dbe8e585"/);
 	assert.match(buildInventoryDataBlock('gcpNetwork', 'default'), /data "google_compute_network" "default"/);
+
+	// Freshness and "Used here" chip
+	assert.equal(formatCheckedAge(1000, 1020), 'just now');
+	assert.equal(formatCheckedAge(1000, 1300), '5m ago');
+	assert.equal(formatCheckedAge(1000, 8200), '2h ago');
+	const usedHtml = buildCloudOpsPanelHtml({
+		projectOpen: true,
+		terminalEnabled: true,
+		usedProviders: ['azure'],
+		signInChecks: { azure: { provider: 'azure', status: 'ok', detail: 'ok', checkedAt: 1000 } },
+		checking: [],
+		defaultAzureLocation: 'uksouth',
+		defaultAwsRegion: 'us-east-1',
+		nowSec: 1240,
+	}, 'nonce456');
+	assert.match(usedHtml, /Used here/);
+	assert.match(usedHtml, /Checked 4m ago/);
 });
