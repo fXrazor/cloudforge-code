@@ -21,7 +21,10 @@ import { largeEstateArchitecture } from './largeEstateFixture.ts';
 import { fitResourceContainers } from './resourceHierarchy.ts';
 import { blankArchitecture, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { StartScreen } from './StartScreen.tsx';
-import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, saveStartCanvasDraft } from './startCanvasDraft.ts';
+import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, parseSketchArchitecture } from './startCanvasDraft.ts';
+import { NewProjectDialog, type ProjectSetupChoices } from './NewProjectDialog.tsx';
+import { SketchBar } from './SketchBar.tsx';
+import { projectStarterFiles, SKETCH_SAVE_DELAY_MS } from './quickSketch.ts';
 import type { CanvasNode } from './ResourceNode.tsx';
 import type { DesignEdgeType } from './DesignEdge.tsx';
 import { ResourceFields } from './ResourceFields.tsx';
@@ -54,7 +57,7 @@ import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
 import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
-import { createHostBridge, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
+import { createHostBridge, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostProjectSetup, type HostSketchSummary, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues, type FileVariable, type FileVariableSource } from './resourceValues.ts';
@@ -153,6 +156,19 @@ export function Studio() {
 	const [startContext, setStartContext] = useState<HostStartContext | null>(null);
 	// 'Start drawing' hides the start screen; the canvas becomes an architecture when it is saved.
 	const [drawing, setDrawing] = useState(false);
+	/** The quick sketch on the start canvas: kept on this computer by the host as it changes. */
+	type OpenSketch = { readonly id?: string; readonly name: string; readonly savedAt?: number };
+	const [sketch, setSketchState] = useState<OpenSketch | null>(null);
+	const sketchRef = useRef<OpenSketch | null>(null);
+	const setSketch = useCallback((next: OpenSketch | null) => { sketchRef.current = next; setSketchState(next); }, []);
+	const [sketchSaving, setSketchSaving] = useState(false);
+	const [sketchError, setSketchError] = useState('');
+	const [sketchLists, setSketchLists] = useState<{ readonly recent: readonly HostSketchSummary[]; readonly deleted: readonly HostSketchSummary[] }>({ recent: [], deleted: [] });
+	/** One sketch save at a time: a change made while one is in flight is saved when it returns. */
+	const sketchSaveRef = useRef<{ inFlight: boolean; again: boolean; saved: Architecture | null }>({ inFlight: false, again: false, saved: null });
+	const [setupOpen, setSetupOpen] = useState(false);
+	const [setupBusy, setSetupBusy] = useState(false);
+	const [setupError, setSetupError] = useState('');
 	/** The architecture last loaded from the service; the draft is modified when the present differs from it. */
 	const [hostBaseline, setHostBaseline] = useState<Architecture | null>(null);
 	const hostBaselineRef = useRef<Architecture | null>(null);
@@ -352,17 +368,23 @@ export function Studio() {
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
+	const postSketchSave = useCallback((close = false) => {
+		const state = sketchSaveRef.current;
+		const open = sketchRef.current;
+		if (!open) { return; }
+		if (state.inFlight && !close) { state.again = true; return; }
+		state.inFlight = true;
+		state.saved = architectureRef.current;
+		setSketchSaving(true);
+		hostBridge.post({ type: 'sketchSave', architecture: architectureRef.current, ...(open.id ? { sketchId: open.id } : { name: open.name }), ...(close ? { close: true } : {}) });
+	}, [hostBridge]);
+	// A quick sketch is kept on this computer about a second after each change.
 	useEffect(() => {
-		if (hostSnapshot || !startContext || !drawing) { return; }
-		const timer = setTimeout(() => {
-			if (hasStartCanvasContent(architecture)) {
-				saveStartCanvasDraft(architecture);
-			} else {
-				clearStartCanvasDraft();
-			}
-		}, 400);
+		if (hostSnapshot || !startContext || !drawing || !sketch || !hostBridge.isHosted) { return; }
+		if (architecture === sketchSaveRef.current.saved || (!sketch.id && !hasStartCanvasContent(architecture))) { return; }
+		const timer = setTimeout(() => postSketchSave(), SKETCH_SAVE_DELAY_MS);
 		return () => clearTimeout(timer);
-	}, [architecture, drawing, hostSnapshot, startContext]);
+	}, [architecture, drawing, hostSnapshot, startContext, sketch, hostBridge, postSketchSave]);
 	// A bundle imported through Add Architecture: lay its canvas over the graph once it has loaded.
 	const pendingBundleLayout = useRef<Architecture | null>(null);
 	const [pendingLayoutTick, setPendingLayoutTick] = useState(0);
@@ -472,6 +494,8 @@ export function Studio() {
 			switch (incoming.type) {
 				case 'graph': {
 					setStartContext(null);
+					setSketch(null);
+					setSetupOpen(false);
 					sourceValuesRef.current = undefined;
 					setScaffoldInventory(undefined);
 					setSourceValues(undefined);
@@ -653,11 +677,20 @@ export function Studio() {
 						// saved stays: the host re-sends this when the project changes under the start screen.
 						if (incoming.clear) {
 							clearStartCanvasDraft();
+							setSketch(null);
+							sketchSaveRef.current = { inFlight: false, again: false, saved: null };
 						}
-						const keepDrawing = !incoming.clear && !hostGraphRef.current && hasStartCanvasContent(architectureRef.current);
+						const keepDrawing = !incoming.clear && !hostGraphRef.current && (hasStartCanvasContent(architectureRef.current) || !!sketchRef.current?.id);
+						// A drawing from before sketches were kept by the host comes back once and becomes a sketch.
 						const restoredDraft = !keepDrawing && !incoming.clear ? loadStartCanvasDraft() : null;
+						const resumeId = !keepDrawing && !incoming.clear && !restoredDraft ? incoming.start.resumeSketchId : undefined;
 						if (!keepDrawing) {
 							setDrawing(!!restoredDraft);
+							setSketch(restoredDraft ? { name: 'Recovered drawing' } : null);
+							sketchSaveRef.current = { inFlight: false, again: false, saved: null };
+							if (resumeId) {
+								hostBridge.post({ type: 'sketchOpen', sketchId: resumeId });
+							}
 						}
 						hostArchitectureIdRef.current = null;
 						hostGraphRef.current = null;
@@ -679,10 +712,65 @@ export function Studio() {
 							setSelectedIds([]);
 							dispatch({ type: 'replace', architecture: restoredDraft ?? blankArchitecture() });
 							if (restoredDraft) {
-								setMessage('Restored your unsaved drawing from the last session.');
+								setMessage('Restored your drawing from the last session. It is now kept in Recent sketches.');
 							}
 						}
 						setStartContext(incoming.start);
+					}
+					break;
+				case 'sketchList':
+					setSketchLists({ recent: incoming.sketches, deleted: incoming.deleted });
+					break;
+				case 'sketchSaved': {
+					const open = sketchRef.current;
+					const state = sketchSaveRef.current;
+					if (open && (!open.id || open.id === incoming.sketch.id)) {
+						state.inFlight = false;
+						setSketchSaving(false);
+						setSketchError('');
+						setSketch({ id: incoming.sketch.id, name: incoming.sketch.name, savedAt: incoming.sketch.updatedAt });
+						clearStartCanvasDraft();
+						if (state.again) {
+							state.again = false;
+							if (architectureRef.current !== state.saved) { postSketchSave(); }
+						}
+					}
+					break;
+				}
+				case 'sketchSaveFailed':
+					sketchSaveRef.current.inFlight = false;
+					sketchSaveRef.current.again = false;
+					setSketchSaving(false);
+					setSketchError(incoming.message);
+					break;
+				case 'sketchLoaded': {
+					const loaded = parseSketchArchitecture(incoming.architecture);
+					if (!loaded || hostGraphRef.current) { break; }
+					sketchSaveRef.current = { inFlight: false, again: false, saved: loaded };
+					setSketch({ id: incoming.sketch.id, name: incoming.sketch.name, savedAt: incoming.sketch.updatedAt });
+					setSketchError('');
+					setSelectedIds([]);
+					dispatch({ type: 'replace', architecture: loaded });
+					sketchSaveRef.current.saved = loaded;
+					setDrawing(true);
+					break;
+				}
+				case 'startIntent':
+					if (hostGraphRef.current) { break; }
+					if (incoming.intent === 'newProject') {
+						setSetupError('');
+						setSetupOpen(true);
+					} else {
+						startQuickSketchRef.current();
+					}
+					break;
+				case 'projectSetupResult':
+					setSetupBusy(false);
+					if (incoming.ok) {
+						setSetupOpen(false);
+						setMessage('Project created. Opening it…');
+					} else if (!incoming.cancelled) {
+						setSetupError(incoming.message ?? 'CloudForge could not create the project.');
 					}
 					break;
 				case 'catalogueTypes':
@@ -1564,7 +1652,9 @@ export function Studio() {
 		}
 		if (autoCodeSaveRef.current.phase !== 'idle') { setMessage('Wait for the automatic code save to finish.'); return; }
 		if (!hostSnapshot) {
-			// Nothing is open yet: the host creates an architecture from this canvas and opens it.
+			// A sketch with no project: Save is "Make it a project", set up on one page.
+			if (startContext && !startContext.projectOpen) { setSetupError(''); setSetupOpen(true); return; }
+			// In a project: the host creates an architecture from this canvas and opens it.
 			if (!architecture.resources.length) { setMessage('Add a resource before saving.'); return; }
 			hostBridge.post({ type: 'saveAsNewArchitecture', files: newArchitectureFiles(architecture), layout: buildTemplateLayout(architecture) });
 			return;
@@ -1576,7 +1666,56 @@ export function Studio() {
 			return;
 		}
 		openDraftSave(payloads[0]?.fileName);
-	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave, projectFileAdditions]);
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline, requestSaveAll, openDraftSave, projectFileAdditions, startContext]);
+
+	/** Quick sketch: a blank canvas kept on this computer from the first change, no name or folder asked. */
+	const startQuickSketch = useCallback(() => {
+		if (hostGraphRef.current) { return; }
+		sketchSaveRef.current = { inFlight: false, again: false, saved: null };
+		setSketch({ name: 'New sketch' });
+		setSketchError('');
+		setSelectedIds([]);
+		dispatch({ type: 'replace', architecture: blankArchitecture() });
+		setDrawing(true);
+	}, [setSketch]);
+	const startQuickSketchRef = useRef(startQuickSketch);
+	startQuickSketchRef.current = startQuickSketch;
+	/** Back to the start screen. Unsaved changes are kept first; the sketch stays in Recent sketches. */
+	const closeSketch = useCallback(() => {
+		const open = sketchRef.current;
+		if (open && hostBridge.isHosted && architectureRef.current !== sketchSaveRef.current.saved && (open.id || hasStartCanvasContent(architectureRef.current))) {
+			postSketchSave(true);
+		} else {
+			hostBridge.post({ type: 'sketchClose' });
+		}
+		setSketch(null);
+		sketchSaveRef.current = { inFlight: false, again: false, saved: null };
+		setSketchSaving(false);
+		setSketchError('');
+		setSelectedIds([]);
+		dispatch({ type: 'replace', architecture: blankArchitecture() });
+		setDrawing(false);
+	}, [hostBridge, postSketchSave, setSketch]);
+	const renameSketch = useCallback((name: string) => {
+		const open = sketchRef.current;
+		if (!open) { return; }
+		setSketch({ ...open, name });
+		if (open.id) { hostBridge.post({ type: 'sketchRename', sketchId: open.id, name }); }
+	}, [hostBridge, setSketch]);
+	const createProjectFromSetup = useCallback((choices: ProjectSetupChoices) => {
+		const current = architectureRef.current;
+		const open = sketchRef.current;
+		let setup: HostProjectSetup = { name: choices.name, location: choices.location, startFrom: choices.startFrom };
+		if (choices.startFrom === 'sketch') {
+			const files = newArchitectureFiles(current);
+			setup = { ...setup, layout: buildTemplateLayout(current), ...(files.length ? { files } : {}), ...(open?.id ? { sketchId: open.id } : {}) };
+		} else if (choices.startFrom === 'blank' && choices.cloud) {
+			setup = { ...setup, files: projectStarterFiles(choices.cloud, { region: choices.region, googleProject: choices.googleProject }) };
+		}
+		setSetupError('');
+		setSetupBusy(true);
+		hostBridge.post({ type: 'createProjectFromSetup', setup });
+	}, [hostBridge]);
 
 	/** Ctrl+S / Cmd+S from VS Code: the same as the Save button, or a note when the files already match. */
 	keyboardSaveRef.current = () => {
@@ -2091,7 +2230,18 @@ export function Studio() {
        onAddCatalogue={(type, provider, position, parentId) => {
         void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}
-						{startContext && !drawing && <StartScreen context={startContext} onAction={(action, architectureId) => hostBridge.post({ type: 'startAction', action, ...(architectureId ? { architectureId } : {}) })} onDraw={() => setDrawing(true)} />}
+						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
+						{startContext && !drawing && <StartScreen context={startContext}
+							sketches={{
+								recent: sketchLists.recent,
+								deleted: sketchLists.deleted,
+								open: sketchId => hostBridge.post({ type: 'sketchOpen', sketchId }),
+								remove: sketchId => hostBridge.post({ type: 'sketchDelete', sketchId }),
+								restore: sketchId => hostBridge.post({ type: 'sketchRestore', sketchId }),
+							}}
+							onAction={(action, architectureId) => hostBridge.post({ type: 'startAction', action, ...(architectureId ? { architectureId } : {}) })}
+							onQuickSketch={hostBridge.isHosted ? startQuickSketch : () => setDrawing(true)}
+							onNewProject={() => { setSetupError(''); setSetupOpen(true); }} />}
 					</div>
 				</div>
 				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen}>
@@ -2167,6 +2317,10 @@ export function Studio() {
 			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
 			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} azureVmOfferings={hostBridge.isHosted ? { byLocation: azureVmSizesByLocation, onLoad: requestAzureVmSizes } : undefined} azureAksOfferings={hostBridge.isHosted ? { byLocation: azureAksVersionsByLocation, onLoad: requestAzureAksVersions } : undefined} azureDiskOfferings={hostBridge.isHosted ? { byLocation: azureDiskSkusByLocation, onLoad: requestAzureDiskSkus } : undefined} azureVmImageOfferings={hostBridge.isHosted ? { byLocation: azureVmImagesByLocation, onLoad: requestAzureVmImages } : undefined} awsInstanceTypeOfferings={hostBridge.isHosted ? { byRegion: awsInstanceTypesByRegion, onLoad: requestAwsInstanceTypes } : undefined} awsEksOfferings={hostBridge.isHosted ? { byRegion: awsEksVersionsByRegion, onLoad: requestAwsEksVersions } : undefined} gcpMachineTypeOfferings={hostBridge.isHosted ? { byLocation: gcpMachineTypesByLocation, onLoad: requestGcpMachineTypes } : undefined} gcpGkeOfferings={hostBridge.isHosted ? { byLocation: gcpGkeVersionsByLocation, onLoad: requestGcpGkeVersions } : undefined} azurePostgresOfferings={hostBridge.isHosted ? { byLocation: azurePostgresSkusByLocation, onLoad: requestAzurePostgresSkus } : undefined} awsRdsOfferings={hostBridge.isHosted ? { byKey: awsRdsOfferingsByKey, onLoad: requestAwsRdsOfferings } : undefined} gcpSqlOfferings={hostBridge.isHosted ? { byLocation: gcpSqlTiersByLocation, onLoad: requestGcpSqlTiers } : undefined} azureStorageOfferings={hostBridge.isHosted ? { byLocation: azureStorageSkusByLocation, onLoad: requestAzureStorageSkus } : undefined} awsAzOfferings={hostBridge.isHosted ? { byRegion: awsAzsByRegion, onLoad: requestAwsAvailabilityZones } : undefined} gcpZoneOfferings={hostBridge.isHosted ? { byLocation: gcpZonesByLocation, onLoad: requestGcpZones } : undefined} liveInventoryOfferings={hostBridge.isHosted ? { azureResourceGroups: azureResourceGroupsState, onLoadAzureResourceGroups: requestAzureResourceGroups, awsVpcsByRegion, onLoadAwsVpcs: requestAwsVpcs, gcpNetworks: gcpNetworksState, onLoadGcpNetworks: requestGcpNetworks } : undefined} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} syncMode={codeSyncMode} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onSyncModeChange={changeCodeSyncMode} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={organiseDirty} checking={saving} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
+			{hostBridge.isHosted && !hostSnapshot && <NewProjectDialog open={setupOpen} busy={setupBusy} error={setupError}
+				sketchName={drawing && sketch && (sketch.id || hasStartCanvasContent(architecture)) ? sketch.name : undefined}
+				initialName={drawing && sketch?.id && !/^Sketch, /.test(sketch.name) && sketch.name !== 'Recovered drawing' ? sketch.name : undefined}
+				onCreate={createProjectFromSetup} onClose={() => { if (!setupBusy) { setSetupOpen(false); } }} />}
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}

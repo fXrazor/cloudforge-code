@@ -18,6 +18,9 @@ import {
 	type CanvasRecoverySnapshot,
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
+	type CanvasStartIntent,
+	type CanvasSketchSummary,
+	type CanvasProjectSetup,
 	type CanvasStartContext,
 	type CanvasAzureAksVersionsPayload,
 	type CanvasAzureDiskSkusPayload,
@@ -199,6 +202,10 @@ export interface CanvasPanelHost {
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
+	/** Quick sketches kept on this computer (see sketches/sketchStore.ts). */
+	sketches?: CanvasSketchHost;
+	/** The New project setup page pressed Create. */
+	onCreateProjectFromSetup?(setup: CanvasProjectSetup): Promise<{ readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }>;
 	onRunHostAction?(action: CanvasHostAction): Promise<void>;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
@@ -210,6 +217,17 @@ export interface CanvasPanelHost {
 	isFocusModeActive?(): boolean;
 	/** Called when the Studio webview finishes initializing for the active graph. */
 	onCanvasReady?(graph: CanvasGraphSnapshot): void;
+}
+
+/** What the start canvas can do with quick sketches. Every call names a sketch only by its id. */
+export interface CanvasSketchHost {
+	list(): Promise<{ readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }>;
+	save(sketchId: string | undefined, architecture: Readonly<Record<string, unknown>>, options?: { readonly name?: string; readonly close?: boolean }): Promise<{ readonly ok: true; readonly sketch: CanvasSketchSummary } | { readonly ok: false; readonly message: string }>;
+	open(sketchId: string): Promise<{ readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> } | undefined>;
+	rename(sketchId: string, name: string): Promise<CanvasSketchSummary | undefined>;
+	delete(sketchId: string): Promise<void>;
+	restore(sketchId: string): Promise<void>;
+	close(): Promise<void>;
 }
 
 type ArchitectureScope = Pick<CanvasGraphSnapshot, 'workspaceId' | 'architectureId'>;
@@ -245,6 +263,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private pendingSelectNodeId: string | undefined;
 	private pendingOpenExport = false;
 	private pendingOpenTemplates = false;
+	private pendingStartIntent: CanvasStartIntent | undefined;
 	private readonly disposables: Disposable[] = [];
 	/** JSON documents opened from a resource argument, by file URI. */
 	private readonly jsonDocuments = new Map<string, { readonly nodeId: string; readonly attribute: string }>();
@@ -573,6 +592,27 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	/** Opens the start canvas on the New project setup page or a new quick sketch. */
+	startWith(intent: CanvasStartIntent): void {
+		if (!this.panel) {
+			this.show(undefined, false);
+		} else {
+			this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
+		}
+		if (this.ready) {
+			this.post({ type: 'startIntent', intent });
+		} else {
+			this.pendingStartIntent = intent;
+		}
+	}
+
+	private async postSketchList(): Promise<void> {
+		const lists = await this.host.sketches?.list();
+		if (lists && this.panel && this.ready && !this.graph) {
+			this.post({ type: 'sketchList', sketches: lists.sketches, deleted: lists.deleted });
+		}
+	}
+
 	/** Opens the Offline Multi-Cloud Template Library Gallery inside the Architecture Canvas. */
 	openTemplates(graph: CanvasGraphSnapshot | undefined): void {
 		if (!this.panel) {
@@ -640,6 +680,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.pendingSelectNodeId = undefined;
 				this.pendingOpenExport = false;
 				this.pendingOpenTemplates = false;
+				this.pendingStartIntent = undefined;
 				if (!this.graph || !this.tab || this.tab.isCurrent(this.graph)) {
 					void this.host.onCancelValidation?.();
 					if (this.host.isFocusModeActive?.()) {
@@ -773,6 +814,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.pendingOpenTemplates = false;
 					this.post({ type: 'openTemplates' });
 				}
+				if (this.pendingStartIntent && !this.graph) {
+					this.post({ type: 'startIntent', intent: this.pendingStartIntent });
+				}
+				this.pendingStartIntent = undefined;
 				return;
 			case 'selectNode':
 				this.host.onSelectNode(message.nodeId);
@@ -1517,6 +1562,59 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onStartAction?.(message.action, message.architectureId);
 				return;
 			}
+			case 'sketchSave': {
+				const sketches = this.host.sketches;
+				if (!sketches || this.graph) {
+					return;
+				}
+				const result = await sketches.save(message.sketchId, message.architecture, { ...(message.name ? { name: message.name } : {}), ...(message.close ? { close: true } : {}) });
+				if (this.panel && this.ready) {
+					this.post(result.ok ? { type: 'sketchSaved', sketch: result.sketch } : { type: 'sketchSaveFailed', message: result.message });
+				}
+				if (result.ok && (message.sketchId === undefined || message.close)) {
+					await this.postSketchList();
+				}
+				return;
+			}
+			case 'sketchOpen': {
+				const opened = this.graph ? undefined : await this.host.sketches?.open(message.sketchId);
+				if (opened && this.panel && this.ready && !this.graph) {
+					this.post({ type: 'sketchLoaded', sketch: opened.sketch, architecture: opened.architecture });
+				} else if (!opened && this.panel && this.ready) {
+					this.post({ type: 'sketchSaveFailed', message: l10n.t('That sketch could not be opened. It may have been deleted in another window.') });
+					await this.postSketchList();
+				}
+				return;
+			}
+			case 'sketchRename': {
+				const renamed = await this.host.sketches?.rename(message.sketchId, message.name);
+				if (renamed && this.panel && this.ready) {
+					this.post({ type: 'sketchSaved', sketch: renamed });
+				}
+				await this.postSketchList();
+				return;
+			}
+			case 'sketchDelete':
+				await this.host.sketches?.delete(message.sketchId);
+				await this.postSketchList();
+				return;
+			case 'sketchRestore':
+				await this.host.sketches?.restore(message.sketchId);
+				await this.postSketchList();
+				return;
+			case 'sketchClose':
+				await this.host.sketches?.close();
+				await this.postSketchList();
+				return;
+			case 'createProjectFromSetup': {
+				const result = this.host.onCreateProjectFromSetup
+					? await this.host.onCreateProjectFromSetup(message.setup)
+					: { ok: false, message: l10n.t('Projects cannot be created in this window.') };
+				if (this.panel && this.ready) {
+					this.post({ type: 'projectSetupResult', ok: result.ok, ...(result.cancelled ? { cancelled: true } : {}), ...(result.message ? { message: result.message } : {}) });
+				}
+				return;
+			}
 			case 'runHostAction': {
 				await this.host.onRunHostAction?.(message.action);
 				return;
@@ -1652,6 +1750,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				start: this.host.startContext?.() ?? { projectOpen: false, architectures: [], moreArchitectures: 0 },
 				...(clear ? { clear } : {}),
 			});
+			void this.postSketchList();
 			return;
 		}
 		const saved = this.loadViewState(this.graph);
@@ -1939,6 +2038,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	cancelValidation(): void { this.active().cancelValidation(); }
 	refreshCatalogueTypes(): void { this.active().refreshCatalogueTypes(); }
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
+	startWith(intent: CanvasStartIntent): void { this.start.startWith(intent); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }

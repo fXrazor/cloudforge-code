@@ -352,6 +352,17 @@
 				"icon": "$(add)"
 			},
 			{
+				"command": "cloudforge.createProjectQuick",
+				"title": "%command.createProjectQuick%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.newSketch",
+				"title": "%command.newSketch%",
+				"category": "%displayName%",
+				"icon": "$(edit)"
+			},
+			{
 				"command": "cloudforge.openProjectInNewWindow",
 				"title": "%command.openProjectInNewWindow%",
 				"category": "%displayName%",
