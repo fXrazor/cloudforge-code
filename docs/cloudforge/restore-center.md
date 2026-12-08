@@ -238,3 +238,14 @@ Failure cases reviewed in `service/src/history/store.rs` and fixed:
 | Restore error kinds | `RECOVERY_REQUIRED`, `RESTORE_BLOCKED`, `RESTORE_ROLLED_BACK` collapsed to generic errors in the desktop | Passed through with their own messages |
 
 Tests: `a_stale_lock_is_taken_over_and_a_live_one_is_respected`, `a_damaged_journal_is_set_aside_instead_of_blocking_history`, `leftover_staging_files_from_a_crash_are_removed_on_open`, `retention_keeps_the_checkpoint_a_restore_can_be_undone_to`, `an_interrupted_restore_rolls_back_even_when_its_checkpoint_record_is_damaged`; desktop: busy retry, error-kind mapping.
+
+### 11.10 Session step list on the canvas (8 December 2026, night)
+
+Dale asked how canvas moves are tracked. Two layers, on purpose:
+
+- **Steps this session** (Studio History tab, top): a Photoshop-style list of every canvas step since the canvas opened (move, resize, add, rename, style, connect, layout, drawing). Newest first, with the time; the current step is filled, undone steps are dashed and italic. Clicking a row jumps back or forward to the canvas right after that step (`jumpTo` in `historyReducer`, which runs undo/redo so live refresh and rebase rules still apply). A new edit after jumping back drops the undone steps, as Undo does. The list is the existing undo stack (100 steps) with a name and time per step (`History.steps`, `studio/src/stepLabels.ts`); it is not saved and adds no save system.
+- **Saved history** (below it, and the Restore Center): revisions of saved files only, per section 11.1.
+
+Why not record every drag as a revision: a revision is a saved file state that can be restored outside the canvas; a drag that was never saved has nothing on disk to restore. Unsaved canvas work is still protected by the backup in 11.7.
+
+Tests: `studio/src/sessionSteps.test.ts` (labels, row order, undo/redo carry names, jumping, branch drop, missing names).

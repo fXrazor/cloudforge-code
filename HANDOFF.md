@@ -4,6 +4,7 @@
 
 Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
 
+- Session step list (8 Dec night, spec 11.10): Studio History tab starts with "Steps this session", a Photoshop-style list of every canvas step; click to jump (`jumpTo`). Names come from `studio/src/stepLabels.ts`; metadata rides in `History.steps`. Not saved; saved history stays in the Restore Center.
 - Replaces the old Restore sidebar (`restoreCenter.ts`, `restoreHtml.ts`, `restoreModel.ts`, deleted) with: the **History Explorer** view (`history/historyExplorer.ts`) in the `cloudforge-restore` container, and the **Restore Center** editor (`history/restoreCenterPanel.ts`, `restoreCenterPage.ts`): virtualised revision graph, Revision Inspector, compare, plan → confirm → restore. Ctrl+Alt+H opens it.
 - `history/revisionService.ts`: typed Stage 17 calls and `ChangeRecorder` (one revision per finished operation; writes 0.7 s, layout 4 s). `intentForServiceWrite` labels guarded writes. `history/intents.ts`: AI and template imports note their intent and take a checkpoint first (`learningPanel.ts`, template apply in `extension.ts`).
 - `canvasPanel.ts`: `onViewStateSaved` feeds layout changes to the recorder; `restoreLayout` closes the canvas tab, writes the restored layout into view state and lets the panel reopen it.

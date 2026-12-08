@@ -12,6 +12,7 @@ import { bindingKey, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldR
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
+import { describeEdit } from './stepLabels.ts';
 import { applyConflictResolutions, type SourceFieldConflict } from './sourceConflicts.ts';
 import { followResourceChanges } from './outputs.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
@@ -176,6 +177,29 @@ export interface History {
 	past: Architecture[];
 	present: Architecture;
 	future: Architecture[];
+	/**
+	 * What each undo step did, for the session step list. `steps.past[i]` is the edit from
+	 * `past[i]` to the next state; `steps.future[i]` is the edit that produces `future[i]`.
+	 * Optional so plain snapshot histories still work; missing names show as "Edited the canvas".
+	 */
+	steps?: { past: HistoryStepMeta[]; future: HistoryStepMeta[] };
+}
+
+export interface HistoryStepMeta {
+	readonly label: string;
+	readonly at: number;
+}
+
+const UNNAMED_STEP: HistoryStepMeta = { label: 'Edited the canvas', at: 0 };
+
+/** Keeps step names lined up with the snapshots after a rebase or an older history. */
+function alignSteps(steps: History['steps'], past: number, future: number): { past: HistoryStepMeta[]; future: HistoryStepMeta[] } {
+	const before = steps?.past ?? [];
+	const after = steps?.future ?? [];
+	return {
+		past: before.length >= past ? before.slice(before.length - past) : [...Array(past - before.length).fill(UNNAMED_STEP), ...before],
+		future: after.length >= future ? after.slice(0, future) : [...after, ...Array(future - after.length).fill(UNNAMED_STEP)],
+	};
 }
 
 export type Edit =
@@ -221,6 +245,8 @@ export type Edit =
 	| { type: 'connect'; source: string; target: string };
 
 export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'replace'; architecture: Architecture }
+	/** Session step list: go to the state after step `index` (0 = before any step), undoing or redoing as needed. */
+	| { type: 'jumpTo'; index: number }
 	/** A live refresh of the same architecture: keeps undo/redo, rebased onto the refreshed state. */
 	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string>; preserveConflicts?: boolean };
 
@@ -538,19 +564,29 @@ export function historyReducer(history: History, action: Action): History {
 		// Ids the service renumbered are renamed through the whole history first, so undo stays on the right resource.
 		const rekey = createRekeyer(action.rekey ?? new Map());
 		const renamed = action.rekey?.size ? { ...history, past: history.past.map(rekey), present: rekey(history.present), future: history.future.map(rekey) } : history;
-		return rebaseHistory(
+		const rebased = rebaseHistory(
 			renamed,
 			normaliseArchitectureConnections(action.architecture),
 			action.base && normaliseArchitectureConnections(rekey(action.base)),
 			action.preserveConflicts ? { preserveConflicts: true } : undefined,
 		);
+		return { ...rebased, steps: alignSteps(history.steps, rebased.past.length, rebased.future.length) };
 	}
+	if (action.type === 'jumpTo') {
+		const target = Math.max(0, Math.min(Math.trunc(action.index), history.past.length + history.future.length));
+		let moved = history;
+		while (moved.past.length > target) { moved = historyReducer(moved, { type: 'undo' }); }
+		while (moved.past.length < target) { moved = historyReducer(moved, { type: 'redo' }); }
+		return moved;
+	}
+	const steps = alignSteps(history.steps, history.past.length, history.future.length);
 	if (action.type === 'undo') {
 		const previous = history.past.at(-1);
 		return previous ? {
 			past: history.past.slice(0, -1),
 			present: previous,
-			future: [history.present, ...history.future]
+			future: [history.present, ...history.future],
+			steps: { past: steps.past.slice(0, -1), future: [steps.past.at(-1)!, ...steps.future] },
 		} : history;
 	}
 	if (action.type === 'redo') {
@@ -558,14 +594,16 @@ export function historyReducer(history: History, action: Action): History {
 		return next ? {
 			past: [...history.past, history.present],
 			present: next,
-			future: history.future.slice(1)
+			future: history.future.slice(1),
+			steps: { past: [...steps.past, steps.future[0]], future: steps.future.slice(1) },
 		} : history;
 	}
 	const next = followResourceChanges(history.present, editArchitecture(history.present, action));
 	if (next === history.present) {
 		return history;
 	}
-	return { past: [...history.past.slice(-99), history.present], present: next, future: [] };
+	const meta: HistoryStepMeta = { label: describeEdit(action, history.present), at: Date.now() };
+	return { past: [...history.past.slice(-99), history.present], present: next, future: [], steps: { past: [...steps.past.slice(-99), meta], future: [] } };
 }
 
 export interface Finding {
