@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V5: Azure Storage SKUs & AWS/GCP Availability Zones (`listAzureStorageSkus`, `listAwsAvailabilityZones`, `listGcpZones`) — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v5-storage-and-zones` (based on `origin/main` `d509f3d6ef86`). Paired with Backend `3a7a792` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listAzureStorageSkus'`, `'listAwsAvailabilityZones'`, and `'listGcpZones'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **Extension host:** Added V5 protocol types, validators, capped response parsers, message handlers, and session-only in-memory caches in `extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, and `extension.ts` + unit tests in `extensions/cloudforge/test/azureVmOfferings.test.ts` (8/8 passed).
+  - **Studio webview:** Added `extensions/cloudforge/studio/src/storageZonesOfferings.ts` + `storageZonesOfferings.test.ts` (wired into `studio/package.json`), updated `webviewBridge.ts`, `App.tsx`, `ResourceWorkspace.tsx`, and `ResourceFields.tsx` with explicit user-initiated pickers for:
+    - `azurerm_storage_account` (`account_replication_type` and `account_tier`)
+    - `aws_subnet`, `aws_ebs_volume`, `aws_instance`, `aws_db_instance` (`availability_zone`)
+    - `google_compute_instance`, `google_compute_disk`, `google_compute_instance_template` (`zone`)
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts` + `test/azureVmOfferings.test.ts`: **8/8 passed**.
+  - Studio `pnpm run check` + `pnpm run build:webview` + CF-SDK unit tests (`azureVmOfferings`, `awsOfferings`, `gcpOfferings`, `dbOfferings`, `storageZonesOfferings`): **16/16 passed**.
+- **Next:** Live-smoke `Z:\CFStage\service-3a7a792\cloudforge-service.exe` across the V5 RPCs.
+
 ## CF-SDK-001 V4: Multi-Cloud Managed Database Offerings (`listAzurePostgresSkus`, `listAwsRdsOfferings`, `listGcpSqlTiers`) — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v4-managed-db-offerings` (based on `origin/main` `3035af4aa598`). Paired with Backend `1738962` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1).

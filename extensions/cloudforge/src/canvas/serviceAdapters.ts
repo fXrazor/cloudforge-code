@@ -29,6 +29,12 @@ import type {
 	CanvasAwsRdsOfferingsPayload,
 	CanvasGcpSqlTierInfo,
 	CanvasGcpSqlTiersPayload,
+	CanvasAzureStorageSkuInfo,
+	CanvasAzureStorageSkusPayload,
+	CanvasAwsAvailabilityZoneInfo,
+	CanvasAwsAvailabilityZonesPayload,
+	CanvasGcpZoneInfo,
+	CanvasGcpZonesPayload,
 	CanvasAzureVmImagesPayload,
 	CanvasAzureVmSizesPayload,
 	CanvasAzureVmSizesStatus,
@@ -1591,6 +1597,112 @@ export function parseGcpSqlTiersPayload(value: unknown, fallbackLocation: string
 		refreshedAt,
 		tiers,
 		truncated: value.truncated === true || value.tiers.length > 200,
+	};
+}
+
+export function parseAzureStorageSkusPayload(value: unknown, fallbackLocation: string): CanvasAzureStorageSkusPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.skus)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const skus: CanvasAzureStorageSkuInfo[] = [];
+	for (const entry of value.skus) {
+		if (skus.length >= 200) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.name, 48) || !isNonEmptyString(entry.tier, 32) || !isNonEmptyString(entry.kind, 32) || !isNonEmptyString(entry.replication, 32)) {
+			continue;
+		}
+		const zones = Array.isArray(entry.zones)
+			? entry.zones.filter((z): z is string => isNonEmptyString(z, 16)).map(z => z.trim()).slice(0, 16)
+			: [];
+		skus.push({
+			name: entry.name.trim(),
+			tier: entry.tier.trim(),
+			kind: entry.kind.trim(),
+			replication: entry.replication.trim(),
+			zones,
+			restricted: entry.restricted === true,
+			...(isNonEmptyString(entry.restrictionReason, 64) ? { restrictionReason: entry.restrictionReason.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
+		refreshedAt,
+		skus,
+		truncated: value.truncated === true || value.skus.length > 200,
+	};
+}
+
+export function parseAwsAvailabilityZonesPayload(value: unknown, fallbackRegion: string): CanvasAwsAvailabilityZonesPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.zones)
+	) {
+		return undefined;
+	}
+	const region = isNonEmptyString(value.region, 32) ? value.region.trim().toLowerCase() : fallbackRegion;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const zones: CanvasAwsAvailabilityZoneInfo[] = [];
+	for (const entry of value.zones) {
+		if (zones.length >= 100) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.zoneName, 48)) {
+			continue;
+		}
+		zones.push({
+			zoneName: entry.zoneName.trim(),
+			...(isNonEmptyString(entry.zoneId, 32) ? { zoneId: entry.zoneId.trim() } : {}),
+			...(isNonEmptyString(entry.zoneType, 32) ? { zoneType: entry.zoneType.trim() } : {}),
+			...(isNonEmptyString(entry.state, 32) ? { state: entry.state.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		region,
+		refreshedAt,
+		zones,
+		truncated: value.truncated === true || value.zones.length > 100,
+	};
+}
+
+export function parseGcpZonesPayload(value: unknown, fallbackLocation: string): CanvasGcpZonesPayload | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.status !== 'string' ||
+		!VALID_VM_SIZES_STATUSES.has(value.status as CanvasAzureVmSizesStatus) ||
+		!Array.isArray(value.zones)
+	) {
+		return undefined;
+	}
+	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	const zones: CanvasGcpZoneInfo[] = [];
+	for (const entry of value.zones) {
+		if (zones.length >= 100) { break; }
+		if (!isRecord(entry) || !isNonEmptyString(entry.name, 48)) {
+			continue;
+		}
+		zones.push({
+			name: entry.name.trim(),
+			...(isNonEmptyString(entry.status, 24) ? { status: entry.status.trim() } : {}),
+		});
+	}
+	return {
+		status: value.status as CanvasAzureVmSizesStatus,
+		...(isNonEmptyString(value.detail, 256) ? { detail: value.detail.trim() } : {}),
+		location,
+		refreshedAt,
+		zones,
+		truncated: value.truncated === true || value.zones.length > 100,
 	};
 }
 

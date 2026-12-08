@@ -79,7 +79,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpSqlTiersPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
@@ -101,6 +101,9 @@ import {
 	parseAzurePostgresSkusPayload,
 	parseAwsRdsOfferingsPayload,
 	parseGcpSqlTiersPayload,
+	parseAzureStorageSkusPayload,
+	parseAwsAvailabilityZonesPayload,
+	parseGcpZonesPayload,
 	parseAzureVmImagesPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
@@ -1203,6 +1206,9 @@ export function activate(context: ExtensionContext): void {
 	const cachedAzurePostgresSkus = new Map<string, CanvasAzurePostgresSkusPayload>();
 	const cachedAwsRdsOfferings = new Map<string, CanvasAwsRdsOfferingsPayload>();
 	const cachedGcpSqlTiers = new Map<string, CanvasGcpSqlTiersPayload>();
+	const cachedAzureStorageSkus = new Map<string, CanvasAzureStorageSkusPayload>();
+	const cachedAwsAvailabilityZones = new Map<string, CanvasAwsAvailabilityZonesPayload>();
+	const cachedGcpZones = new Map<string, CanvasGcpZonesPayload>();
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
 		const normalized = location.trim().toLowerCase();
@@ -1412,6 +1418,75 @@ export function activate(context: ExtensionContext): void {
 			};
 		}
 		if (parsed.status === 'ok') { cachedGcpSqlTiers.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAzureStorageSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureStorageSkusPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzureStorageSkus.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureStorageSkus', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseAzureStorageSkusPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live Azure Storage SKUs for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAzureStorageSkus.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsAvailabilityZones(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsAvailabilityZonesPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsAvailabilityZones.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsAvailabilityZones', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsAvailabilityZonesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS availability zones for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				zones: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsAvailabilityZones.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpZones(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpZonesPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpZones.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpZones', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpZonesPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP zones for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				zones: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpZones.set(cacheKey, parsed); }
 		return parsed;
 	}
 
@@ -2276,6 +2351,9 @@ export function activate(context: ExtensionContext): void {
 		onLoadAzurePostgresSkus: loadAzurePostgresSkus,
 		onLoadAwsRdsOfferings: loadAwsRdsOfferings,
 		onLoadGcpSqlTiers: loadGcpSqlTiers,
+		onLoadAzureStorageSkus: loadAzureStorageSkus,
+		onLoadAwsAvailabilityZones: loadAwsAvailabilityZones,
+		onLoadGcpZones: loadGcpZones,
 		onInspectDependencies: inspectArchitectureDependenciesOutcome,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadinessOutcome,

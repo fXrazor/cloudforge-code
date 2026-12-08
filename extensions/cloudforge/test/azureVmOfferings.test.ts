@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAwsRdsOfferingsPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzurePostgresSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload, parseGcpGkeVersionsPayload, parseGcpMachineTypesPayload, parseGcpSqlTiersPayload } from '../src/canvas/serviceAdapters.ts';
+import { parseAwsAvailabilityZonesPayload, parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAwsRdsOfferingsPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzurePostgresSkusPayload, parseAzureStorageSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload, parseGcpGkeVersionsPayload, parseGcpMachineTypesPayload, parseGcpSqlTiersPayload, parseGcpZonesPayload } from '../src/canvas/serviceAdapters.ts';
 
 test('requestAzureVmSizes validates location strictly and rejects shell/batch metacharacters', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureVmSizes', location: 'UKSouth' }), {
@@ -213,4 +213,45 @@ test('V4 managed database offering messages validate strictly and parse payloads
 	assert.ok(sql);
 	assert.equal(sql.tiers[0].name, 'db-custom-2-7680');
 	assert.equal(sql.tiers[0].ramBytes, 8053063680);
+});
+
+test('V5 storage SKU and availability zone messages validate strictly and parse payloads', () => {
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureStorageSkus', location: 'UKSouth' }), { type: 'requestAzureStorageSkus', location: 'uksouth' });
+	assert.equal(parseWebviewMessage({ type: 'requestAzureStorageSkus', location: 'uksouth|calc' }), undefined);
+
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAwsAvailabilityZones', region: 'US-East-1', refresh: true }), { type: 'requestAwsAvailabilityZones', region: 'us-east-1', refresh: true });
+	assert.equal(parseWebviewMessage({ type: 'requestAwsAvailabilityZones', region: 'useast1' }), undefined);
+
+	assert.deepEqual(parseWebviewMessage({ type: 'requestGcpZones', location: 'US-Central1' }), { type: 'requestGcpZones', location: 'us-central1' });
+	assert.equal(parseWebviewMessage({ type: 'requestGcpZones', location: 'uscentral1' }), undefined);
+
+	const storage = parseAzureStorageSkusPayload({
+		status: 'ok',
+		location: 'uksouth',
+		refreshedAt: '2026-12-08T09:40:00Z',
+		truncated: false,
+		skus: [{ name: 'Standard_ZRS', tier: 'Standard', kind: 'StorageV2', replication: 'ZRS', zones: ['1', '2', '3'], restricted: false }],
+	}, 'uksouth');
+	assert.ok(storage);
+	assert.equal(storage.skus[0].replication, 'ZRS');
+
+	const azs = parseAwsAvailabilityZonesPayload({
+		status: 'ok',
+		region: 'us-east-1',
+		refreshedAt: '2026-12-08T09:40:00Z',
+		truncated: false,
+		zones: [{ zoneName: 'us-east-1a', zoneId: 'use1-az1', zoneType: 'availability-zone', state: 'available' }],
+	}, 'us-east-1');
+	assert.ok(azs);
+	assert.equal(azs.zones[0].zoneName, 'us-east-1a');
+
+	const gcpZones = parseGcpZonesPayload({
+		status: 'ok',
+		location: 'us-central1',
+		refreshedAt: '2026-12-08T09:40:00Z',
+		truncated: false,
+		zones: [{ name: 'us-central1-a', status: 'UP' }],
+	}, 'us-central1');
+	assert.ok(gcpZones);
+	assert.equal(gcpZones.zones[0].name, 'us-central1-a');
 });

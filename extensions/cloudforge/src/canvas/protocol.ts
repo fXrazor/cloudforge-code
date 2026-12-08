@@ -381,6 +381,55 @@ export interface CanvasGcpSqlTiersPayload {
 	readonly truncated: boolean;
 }
 
+export interface CanvasAzureStorageSkuInfo {
+	readonly name: string;
+	readonly tier: string;
+	readonly kind: string;
+	readonly replication: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface CanvasAzureStorageSkusPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzureStorageSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsAvailabilityZoneInfo {
+	readonly zoneName: string;
+	readonly zoneId?: string;
+	readonly zoneType?: string;
+	readonly state?: string;
+}
+
+export interface CanvasAwsAvailabilityZonesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly CanvasAwsAvailabilityZoneInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpZoneInfo {
+	readonly name: string;
+	readonly status?: string;
+}
+
+export interface CanvasGcpZonesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly CanvasGcpZoneInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -1005,6 +1054,18 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasGcpSqlTiersPayload;
 	}
 	| {
+		readonly type: 'azureStorageSkus';
+		readonly data: CanvasAzureStorageSkusPayload;
+	}
+	| {
+		readonly type: 'awsAvailabilityZones';
+		readonly data: CanvasAwsAvailabilityZonesPayload;
+	}
+	| {
+		readonly type: 'gcpZones';
+		readonly data: CanvasGcpZonesPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -1141,6 +1202,9 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestAzurePostgresSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsRdsOfferings'; readonly region: string; readonly engine: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpSqlTiers'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureStorageSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1759,7 +1823,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		case 'requestAzureAksVersions':
 		case 'requestAzureDiskSkus':
 		case 'requestAzureVmImages':
-		case 'requestAzurePostgresSkus': {
+		case 'requestAzurePostgresSkus':
+		case 'requestAzureStorageSkus': {
 			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 			if (!/^[a-z0-9]{2,40}$/.test(location)) {
 				return undefined;
@@ -1768,7 +1833,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestAwsInstanceTypes':
-		case 'requestAwsEksVersions': {
+		case 'requestAwsEksVersions':
+		case 'requestAwsAvailabilityZones': {
 			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
 			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
 				return undefined;
@@ -1791,7 +1857,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'requestGcpMachineTypes':
 		case 'requestGcpGkeVersions':
-		case 'requestGcpSqlTiers': {
+		case 'requestGcpSqlTiers':
+		case 'requestGcpZones': {
 			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 			if (location.length < 4 || location.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(location) || !location.includes('-') || location.includes('--')) {
 				return undefined;

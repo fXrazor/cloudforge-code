@@ -30,11 +30,12 @@ export type AddChildResourceOptions = {
 };
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
-import type { HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpSqlTiersPayload, HostModuleInspection } from './webviewBridge.ts';
+import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
 import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, filterAzureVmSkus, formatSkuSpecs, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
 import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, filterAwsRdsClasses, filterAzurePostgresSkus, filterGcpSqlTiers, formatAzurePostgresSkuSpecs, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
+import { AWS_AZ_RESOURCE_TYPES, GCP_ZONE_RESOURCE_TYPES, awsAzsStatusNotice, azureStorageSkusStatusNotice, filterAzureStorageSkus, gcpZonesStatusNotice } from './storageZonesOfferings.ts';
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
 import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
@@ -118,6 +119,21 @@ export interface GcpSqlOfferingsProps {
 	readonly onLoad: (location: string, refresh?: boolean) => void;
 }
 
+export interface AzureStorageOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureStorageSkusPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
+}
+
+export interface AwsAzOfferingsProps {
+	readonly byRegion: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAwsAvailabilityZonesPayload | null }>>;
+	readonly onLoad: (region: string, refresh?: boolean) => void;
+}
+
+export interface GcpZoneOfferingsProps {
+	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostGcpZonesPayload | null }>>;
+	readonly onLoad: (location: string, refresh?: boolean) => void;
+}
+
 function isComputedField(schema: HostFormSchema | undefined, path: string, resource: Resource): boolean {
 	if (!schema) {
 		let fields = getDef(resourceDefinition(resource).type)?.attributes, attribute;
@@ -150,7 +166,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 /** Ordinary fields first, then policies: the rule or document, its parameters, then metadata. */
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
-export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const [skuQuery, setSkuQuery] = useState('');
 	const [hideRestrictedSkus, setHideRestrictedSkus] = useState(false);
 	const typeName = resourceDefinition(resource).type;
@@ -550,6 +566,102 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
          ))}
         </ul>
        </>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if ((path === 'account_replication_type' || path === 'account_tier') && typeName === 'azurerm_storage_account' && azureStorageOfferings) {
+   const stLoc = normalizeAzureLocation(resource.region);
+   const stState = stLoc ? azureStorageOfferings.byLocation[stLoc] : undefined;
+   const stPayload = stState?.data ?? undefined;
+   if (stLoc) {
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!stState?.loading} onClick={() => azureStorageOfferings.onLoad(stLoc, !!stPayload)}>
+        {stState?.loading ? 'Loading Storage SKUs…' : stPayload ? 'Refresh Storage SKUs (' + stLoc + ')' : 'Load live Storage SKUs (' + stLoc + ')'}
+       </button>
+      </div>
+      {stPayload && <p className="field-help">{azureStorageSkusStatusNotice(stPayload)}</p>}
+      {stPayload?.status === 'ok' && stPayload.skus.length > 0 && (
+       <>
+        <input type="search" className="live-sku-search" aria-label="Filter Azure Storage SKUs" placeholder="Filter SKUs (e.g. LRS, ZRS, GRS, StorageV2)…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+        <ul className="live-sku-list" aria-label={'Azure Storage SKUs in ' + stLoc}>
+         {filterAzureStorageSkus(stPayload.skus, path === 'account_replication_type' ? resource.settings.account_tier : undefined, resource.settings.account_kind, skuQuery).map(sku => (
+          <li key={sku.name + ':' + sku.kind}>
+           <button type="button" className={'live-sku-item' + ((path === 'account_replication_type' ? sku.replication : sku.tier) === display.trim() ? ' is-selected' : '')} onClick={() => update(path === 'account_replication_type' ? sku.replication : sku.tier)}>
+            <span className="live-sku-name">
+             {sku.name}
+             {sku.restricted && <em className="live-sku-badge is-warn">Restricted</em>}
+            </span>
+            <span className="live-sku-specs">{sku.kind}{sku.zones.length ? ` · Zones ${sku.zones.join(',')}` : ''}</span>
+           </button>
+          </li>
+         ))}
+        </ul>
+       </>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if (path === 'availability_zone' && AWS_AZ_RESOURCE_TYPES.has(typeName) && awsAzOfferings) {
+   const azRegion = normalizeAwsRegion(resource.region);
+   const azState = azRegion ? awsAzOfferings.byRegion[azRegion] : undefined;
+   const azPayload = azState?.data ?? undefined;
+   if (azRegion) {
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!azState?.loading} onClick={() => awsAzOfferings.onLoad(azRegion, !!azPayload)}>
+        {azState?.loading ? 'Loading AZs…' : azPayload ? 'Refresh AZs (' + azRegion + ')' : 'Load live AZs (' + azRegion + ')'}
+       </button>
+      </div>
+      {azPayload && <p className="field-help">{awsAzsStatusNotice(azPayload)}</p>}
+      {azPayload?.status === 'ok' && azPayload.zones.length > 0 && (
+       <ul className="live-sku-list" aria-label={'AWS availability zones in ' + azRegion}>
+        {azPayload.zones.map(z => (
+         <li key={z.zoneName}>
+          <button type="button" className={'live-sku-item' + (z.zoneName === display.trim() ? ' is-selected' : '')} onClick={() => update(z.zoneName)}>
+           <span className="live-sku-name">{z.zoneName}</span>
+           {z.zoneId && <span className="live-sku-specs">{z.zoneId}</span>}
+          </button>
+         </li>
+        ))}
+       </ul>
+      )}
+     </div>
+    </div>;
+   }
+  }
+  if (path === 'zone' && GCP_ZONE_RESOURCE_TYPES.has(typeName) && gcpZoneOfferings) {
+   const gzLoc = normalizeGcpLocation(resource.region);
+   const gzState = gzLoc ? gcpZoneOfferings.byLocation[gzLoc] : undefined;
+   const gzPayload = gzState?.data ?? undefined;
+   if (gzLoc) {
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+      <div className="live-sku-bar">
+       <button type="button" className="quiet-button" disabled={!!gzState?.loading} onClick={() => gcpZoneOfferings.onLoad(gzLoc, !!gzPayload)}>
+        {gzState?.loading ? 'Loading GCP zones…' : gzPayload ? 'Refresh GCP zones (' + gzLoc + ')' : 'Load live GCP zones (' + gzLoc + ')'}
+       </button>
+      </div>
+      {gzPayload && <p className="field-help">{gcpZonesStatusNotice(gzPayload)}</p>}
+      {gzPayload?.status === 'ok' && gzPayload.zones.length > 0 && (
+       <ul className="live-sku-list" aria-label={'GCP zones in ' + gzLoc}>
+        {gzPayload.zones.map(z => (
+         <li key={z.name}>
+          <button type="button" className={'live-sku-item' + (z.name === display.trim() ? ' is-selected' : '')} onClick={() => update(z.name)}>
+           <span className="live-sku-name">{z.name}</span>
+           {z.status && <span className="live-sku-specs">{z.status}</span>}
+          </button>
+         </li>
+        ))}
+       </ul>
       )}
      </div>
     </div>;
