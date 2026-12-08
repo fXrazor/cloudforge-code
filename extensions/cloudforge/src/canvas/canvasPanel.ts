@@ -69,6 +69,18 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
+	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
+	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
+	/** Studio unsaved-edit state changed (Restore Center shows unsaved work apart from history). */
+	onDirtyChanged?(graph: CanvasGraphSnapshot | undefined, dirty: boolean): void;
+	/** The canvas tab closed; pending history for it is recorded now. */
+	onCanvasClosed?(graph: CanvasGraphSnapshot): void;
+	/** Studio Auto mode is about to write; history groups the session. */
+	onAutoWrite?(graph: CanvasGraphSnapshot): void;
+	/** Unsaved canvas edits changed: keep them as a local backup (an empty list deletes it). */
+	onCanvasBackup?(graph: CanvasGraphSnapshot, files: readonly SaveAllFile[], recovered?: boolean): void;
+	/** A backup of unsaved edits from an earlier session that the person chose to review, if any. */
+	takeCanvasBackup?(graph: CanvasGraphSnapshot): Promise<{ readonly files: readonly SaveAllFile[]; readonly savedMs: number } | undefined>;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
@@ -240,6 +252,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private historyRequest = 0;
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
+	private saveActive = false;
+	private backupOffered = false;
 	private notice: CanvasNotice | null = null;
 	private pendingValidation: { readonly scope: 'architecture' | 'resource'; readonly nodeId?: string } | undefined;
 	private pendingSelectNodeId: string | undefined;
@@ -264,6 +278,25 @@ export class CloudForgeCanvasPanel implements Disposable {
 	/** Studio edits not yet saved to Terraform. */
 	get hasUnsavedChanges(): boolean {
 		return this.dirty;
+	}
+
+	/** Offers a backup of unsaved edits once per tab, after the Studio has the graph. */
+	private offerBackup(): void {
+		const graph = this.graph;
+		if (this.backupOffered || !graph || !this.ready || !this.host.takeCanvasBackup) {
+			return;
+		}
+		this.backupOffered = true;
+		void this.host.takeCanvasBackup(graph).then(backup => {
+			if (backup && this.ready && this.isSameArchitecture(graph)) {
+				this.post({ type: 'recoverCanvasBackup', files: backup.files, savedMs: backup.savedMs });
+			}
+		}, () => { });
+	}
+
+	/** A save preview or apply has started and the canvas has not finished it. */
+	get hasSaveInFlight(): boolean {
+		return this.saveActive;
 	}
 
 	get isFocused(): boolean {
@@ -294,6 +327,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			return;
 		}
 		this.dirty = dirty;
+		this.host.onDirtyChanged?.(this.graph, dirty);
 		if (this.panel) {
 			this.panel.title = this.panelTitle(this.graph);
 			if (this.panel.active) {
@@ -388,6 +422,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!this.panel) {
 			return;
 		}
+		this.offerBackup();
 		this.panel.title = this.panelTitle(graph);
 		if (this.ready) {
 			this.postCurrentState();
@@ -632,11 +667,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 			visibilityListener.dispose();
 			disposeListener.dispose();
 			if (this.panel === panel) {
+				if (this.graph) {
+					this.host.onCanvasClosed?.(this.graph);
+					this.backupOffered = false;
+				}
 				this.panel = undefined;
 				this.ready = false;
 				this.settleLayoutRequests();
 				this.pendingValidation = undefined;
 				this.setDirty(false);
+				this.saveActive = false;
 				this.pendingSelectNodeId = undefined;
 				this.pendingOpenExport = false;
 				this.pendingOpenTemplates = false;
@@ -709,7 +749,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -722,6 +762,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
 				}
+				this.offerBackup();
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
@@ -780,9 +821,18 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'dirtyState':
 				this.setDirty(message.dirty);
 				return;
+			case 'saveActivity':
+				this.saveActive = message.active;
+				return;
+			case 'canvasBackup':
+				if (this.graph) {
+					this.host.onCanvasBackup?.(this.graph, message.files, message.recovered === true);
+				}
+				return;
 			case 'viewState':
 				if (this.graph) {
 					await this.saveViewState(this.graph, message.state);
+					this.host.onViewStateSaved?.(this.graph, message.state);
 				}
 				return;
 			case 'refresh':
@@ -869,6 +919,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Guarded draft save is not available in this window.') } },
 					});
 					return;
+				}
+				if (message.auto) {
+					this.host.onAutoWrite?.(graph);
 				}
 				const result = await this.host.onApplyDraftSave(
 					graph.workspaceId,
@@ -1566,9 +1619,21 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.postRecoveryHistory();
 				return;
 			}
+			case 'openRestoreCenter': {
+				const graph = this.graph;
+				if (graph) {
+					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.revisionId);
+				}
+				return;
+			}
 			case 'revertHistoryStep': {
 				const graph = this.graph;
 				if (!graph) {
+					return;
+				}
+				if (/^[0-9a-f]{32}$/.test(message.stepId)) {
+					// A Restore Center revision: open its restore plan; nothing is written until confirmed.
+					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.stepId, true);
 					return;
 				}
 				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId, graph.architectureId, graph.architectureName);
@@ -1906,6 +1971,42 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	hasUnsavedChangesFor(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.hasUnsavedChanges === true;
+	}
+
+	/** The saved layout of an architecture (id first, then name), for Restore Center records. */
+	viewStateFor(architectureId: string, architectureName: string): Record<string, unknown> | undefined {
+		const map = this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {});
+		const value = map[architectureId] ?? map[`name:${architectureName}`];
+		return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+	}
+
+	/**
+	 * Restore Center: puts a historical layout (positions, frames, notes, drawings, icons) back into
+	 * the saved view state, keeping presentation (theme, zoom, selection). An open tab of that
+	 * architecture is closed so it reopens from the restored layout instead of keeping the old one.
+	 * Returns true when a tab was closed and should be reopened.
+	 */
+	async restoreLayout(scope: ArchitectureScope, architectureName: string, layout: Record<string, unknown>): Promise<boolean> {
+		// Close the tab first, so a last save of its old layout cannot land on top of the restored one.
+		const entry = this.tabs.get(this.key(scope));
+		if (entry) {
+			this.tabs.delete(this.key(scope));
+			entry.panel.dispose();
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
+		const previous = (current[scope.architectureId] ?? current[`name:${architectureName}`] ?? {}) as Record<string, unknown>;
+		const merged = sanitizeViewState({ ...previous, ...layout });
+		for (const key of [scope.architectureId, `name:${architectureName}`]) {
+			delete current[key];
+			current[key] = merged;
+		}
+		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
+		return entry !== undefined;
+	}
+
+	hasSaveInFlight(scope: ArchitectureScope): boolean {
+		return this.tabs.get(this.key(scope))?.panel.hasSaveInFlight === true;
 	}
 
 	isOpenFor(scope: ArchitectureScope): boolean {

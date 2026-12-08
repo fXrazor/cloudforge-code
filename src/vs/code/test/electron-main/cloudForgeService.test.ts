@@ -156,6 +156,10 @@ suite('CloudForge service', () => {
 			{ code: -32602, message: 'bad name C:\secret', data: { kind: 'INVALID_PARAMS' } },
 			{ code: -32602, message: 'other', data: { kind: 'SOMETHING_ELSE' } },
 			{ code: -32004, message: 'denied' },
+			{ code: -32003, message: 'interrupted', data: { kind: 'RECOVERY_REQUIRED' } },
+			{ code: -32003, message: 'busy', data: { kind: 'HISTORY_BUSY' } },
+			{ code: -32003, message: 'made up', data: { kind: 'MADE_UP' } },
+			{ code: -32007, message: 'rolled back', data: { kind: 'RESTORE_ROLLED_BACK' } },
 			{ code: -32099, message: 'unknown' },
 			'not an object',
 		];
@@ -168,6 +172,10 @@ suite('CloudForge service', () => {
 			['INVALID_PARAMS', 'INVALID_PARAMS', 'INVALID_PARAMS'],
 			['SERVICE_ERROR', 'SOMETHING_ELSE', 'SERVICE_ERROR'],
 			['SCOPE_DENIED', 'SCOPE_DENIED', 'SCOPE_DENIED'],
+			['RECOVERY_REQUIRED', 'RECOVERY_REQUIRED', 'RECOVERY_REQUIRED'],
+			['HISTORY_BUSY', 'HISTORY_BUSY', 'HISTORY_BUSY'],
+			['INVALID_STATE', 'INVALID_STATE', 'INVALID_STATE'],
+			['RESTORE_ROLLED_BACK', 'RESTORE_ROLLED_BACK', 'RESTORE_ROLLED_BACK'],
 			['SERVICE_ERROR', undefined, 'SERVICE_ERROR'],
 			['SERVICE_ERROR', undefined, 'SERVICE_ERROR'],
 		]);

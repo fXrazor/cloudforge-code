@@ -357,7 +357,7 @@ test('semantic edits and resource positions share one history across both render
 	assert.equal(renamed.present.resources[0].name, 'renamed-network');
 	assert.deepEqual(renamed.present.resources[0].positions.visual, {x:900,y:10});
 	assert.deepEqual(renamed.present.resources[0].positions.technical, renamed.present.resources[0].positions.visual);
-	assert.deepEqual(historyReducer(renamed, { type: 'undo' }), { ...moved, future: [renamed.present] });
+	assert.deepEqual(historyReducer(renamed, { type: 'undo' }), { ...moved, future: [renamed.present], steps: { past: moved.steps!.past, future: renamed.steps!.past.slice(-1) } });
 	assert.deepEqual(historyReducer(historyReducer(renamed, { type: 'undo' }), { type: 'redo' }).present, renamed.present);
 	assert.equal(initial.present.resources[0].name, 'vnet-production');
 });

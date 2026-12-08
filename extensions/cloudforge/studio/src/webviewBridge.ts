@@ -746,6 +746,8 @@ export interface RecoveryHistoryStep {
 	readonly detail: string;
 	readonly added?: readonly string[];
 	readonly changed?: readonly string[];
+	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
+	readonly tag?: string;
 }
 
 export interface RecoveryHistoryScope {
@@ -753,9 +755,12 @@ export interface RecoveryHistoryScope {
 	readonly title: string;
 	readonly fileName?: string;
 	readonly restore: string;
+	/** `revisions`: Restore Center revisions; the step action opens a restore plan. */
+	readonly source?: 'revisions' | 'operations';
 }
 
 export type HostInboundMessage =
+	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
 	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null; readonly historyCheckpoint?: boolean }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
@@ -830,6 +835,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'requestRecoveryHistory' }
+	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
 	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
@@ -838,6 +844,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
+	| { readonly type: 'saveActivity'; readonly active: boolean }
+	| { readonly type: 'canvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly recovered?: true }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: ResourceDraft }
 	| { readonly type: 'openSourceLocation'; readonly sourceRevision: string; readonly fileName: string; readonly line?: number; readonly column?: number }
 	| { readonly type: 'refresh' }
@@ -846,7 +854,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
-	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
+	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'saveAsNewArchitecture'; readonly files: readonly { readonly fileName: string; readonly contents: string }[]; readonly layout: unknown }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[] }

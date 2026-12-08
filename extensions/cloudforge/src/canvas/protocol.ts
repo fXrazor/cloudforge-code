@@ -955,6 +955,8 @@ export interface CanvasHistoryStep {
 	readonly detail: string;
 	readonly added?: readonly string[];
 	readonly changed?: readonly string[];
+	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
+	readonly tag?: string;
 }
 
 /** Which graph the inspector is showing. A file graph is one file inside one architecture. */
@@ -963,9 +965,13 @@ export interface CanvasHistoryScope {
 	readonly title: string;
 	readonly fileName?: string;
 	readonly restore: string;
+	/** `revisions`: steps are Restore Center revisions; the action opens a restore plan, not a one-step undo. */
+	readonly source?: 'revisions' | 'operations';
 }
 
 export type ExtensionToWebviewMessage =
+	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
+	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope; readonly message?: string }
 	| {
 		readonly type: 'graph';
@@ -1244,6 +1250,8 @@ export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | '
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
+	/** Opens the Restore Center on this architecture, optionally on one revision. */
+	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
 	/** Compare one saved step's file with the file on disk. No step id opens the current file. */
@@ -1259,11 +1267,16 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'refresh' }
 	| { readonly type: 'toggleFocusMode'; readonly active?: boolean }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
+	/** A canvas save has started and has not finished. History must not write over it. */
+	| { readonly type: 'saveActivity'; readonly active: boolean }
+	/** Unsaved canvas edits as Save All files (empty when the canvas is clean again). Kept as a local backup. */
+	| { readonly type: 'canvasBackup'; readonly files: readonly SaveAllFile[]; readonly recovered?: true }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
-	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
+	/** `auto`: written by Studio Auto mode, so history groups a typing session into one revision. */
+	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
@@ -1734,6 +1747,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'ready' };
 		case 'requestRecoveryHistory':
 			return { type: 'requestRecoveryHistory' };
+		case 'openRestoreCenter':
+			if (value.revisionId !== undefined && (typeof value.revisionId !== 'string' || !/^[0-9a-f]{32}$/.test(value.revisionId))) {
+				return undefined;
+			}
+			return { type: 'openRestoreCenter', ...(typeof value.revisionId === 'string' ? { revisionId: value.revisionId } : {}) };
 		case 'restoreRecoverySnapshot':
 			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
 		case 'revertHistoryStep':
@@ -1800,6 +1818,15 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return isRecord(value.state) ? { type: 'viewState', state: sanitizeViewState(value.state) } : undefined;
 		case 'dirtyState':
 			return typeof value.dirty === 'boolean' ? { type: 'dirtyState', dirty: value.dirty } : undefined;
+		case 'saveActivity':
+			return typeof value.active === 'boolean' ? { type: 'saveActivity', active: value.active } : undefined;
+		case 'canvasBackup': {
+			if (Array.isArray(value.files) && value.files.length === 0) {
+				return value.recovered === true ? { type: 'canvasBackup', files: [], recovered: true } : { type: 'canvasBackup', files: [] };
+			}
+			const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
+			return parsed?.type === 'requestSaveAllPreview' ? { type: 'canvasBackup', files: parsed.files } : undefined;
+		}
 		case 'requestValidation': {
 			if (value.scope !== 'architecture' && value.scope !== 'resource') {
 				return undefined;
@@ -1855,6 +1882,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				fileName: value.fileName,
 				contents: value.contents,
 				previewToken: value.previewToken,
+				...(value.auto === true ? { auto: true as const } : {}),
 			};
 		case 'requestSaveAllPreview': {
 			if (!Array.isArray(value.files) || value.files.length === 0 || value.files.length > MAX_SAVE_ALL_FILES) {
