@@ -86,9 +86,9 @@ import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { parseCloudConnections, parseSignInCheck, planCloudProviders, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
-import { buildCloudOpsPanelHtml, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
+import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
 import {
 	draftSaveErrorMessage,
@@ -1517,7 +1517,11 @@ export function activate(context: ExtensionContext): void {
 		}
 	}
 
-	async function openGuardedCloudTerminal(selectedProvider?: CloudProvider, intent: CloudTerminalIntent = 'shell'): Promise<void> {
+	async function openGuardedCloudTerminal(selectedProvider?: CloudProvider, intent: CloudTerminalIntent = 'shell', overrideCommand?: string): Promise<void> {
+		if (!workspace.isTrusted) {
+			void window.showWarningMessage(l10n.t('Trust this workspace before opening a CloudForge Guarded Cloud Terminal.'));
+			return;
+		}
 		if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
 			void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by setting cloudforge.cloudTerminal.enabled.'));
 			return;
@@ -1567,7 +1571,9 @@ export function activate(context: ExtensionContext): void {
 		});
 		terminal.show();
 		if (intent === 'signIn') {
-			terminal.sendText(prep.signInCommand, true);
+			const cmdToType = overrideCommand && /^[A-Za-z0-9_.\s-]{1,128}$/.test(overrideCommand) ? overrideCommand : prep.signInCommand;
+			// Type without auto-executing when an explicit override command is passed so the user reviews first.
+			terminal.sendText(cmdToType, !overrideCommand);
 			const checkLabel = l10n.t('Check Sign-In & Refresh');
 			void window.showInformationMessage(
 				l10n.t('Complete sign-in in the Guarded Cloud Terminal, then check sign-in to refresh live cloud offerings.'),
@@ -4929,7 +4935,11 @@ export function activate(context: ExtensionContext): void {
 			clearLiveOfferingsCaches(changed);
 			void refreshCloudOpsConnections();
 		},
-		openCloudTerminal: (targetProvider, intent) => openGuardedCloudTerminal(targetProvider, intent),
+		onSignInChecked: (checkedProvider, check) => {
+			cloudOpsChecks[checkedProvider] = check;
+			renderCloudOps();
+		},
+		openCloudTerminal: (targetProvider, intent, overrideCommand) => openGuardedCloudTerminal(targetProvider, intent, overrideCommand),
 	});
 
 	// CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas) & Status Bar indicator
@@ -4943,6 +4953,9 @@ export function activate(context: ExtensionContext): void {
 	let cloudOpsAzureRgs: { loading: boolean; data?: AzureResourceGroupsPayload } | undefined;
 	let cloudOpsAwsVpcs: { loading: boolean; data?: AwsVpcsPayload } | undefined;
 	let cloudOpsGcpNetworks: { loading: boolean; data?: GcpNetworksPayload } | undefined;
+	let cloudOpsAzureLocation = 'uksouth';
+	let cloudOpsAwsRegion = 'us-east-1';
+	let cloudOpsGcpLocation = 'us-central1';
 	const cloudStatusBar = window.createStatusBarItem(StatusBarAlignment.Left, 90);
 	cloudStatusBar.command = 'cloudforge.cloudOps.focus';
 
@@ -4961,9 +4974,9 @@ export function activate(context: ExtensionContext): void {
 			azureResourceGroups: cloudOpsAzureRgs,
 			awsVpcs: cloudOpsAwsVpcs,
 			gcpNetworks: cloudOpsGcpNetworks,
-			defaultAzureLocation: 'uksouth',
-			defaultAwsRegion: 'us-east-1',
-			defaultGcpLocation: 'us-central1',
+			defaultAzureLocation: cloudOpsAzureLocation,
+			defaultAwsRegion: cloudOpsAwsRegion,
+			defaultGcpLocation: cloudOpsGcpLocation,
 		};
 		const sb = formatCloudStatusBar(state);
 		cloudStatusBar.text = sb.text;
@@ -5003,11 +5016,30 @@ export function activate(context: ExtensionContext): void {
 		cloudOpsChecking.add(targetProvider);
 		renderCloudOps();
 		try {
-			const res = await callService<unknown>('checkCloudSignIn', { workspaceId, provider: targetProvider });
-			const parsed = res.ok ? parseSignInCheck(res.value) : undefined;
-			if (parsed) {
-				cloudOpsChecks[targetProvider] = parsed;
-				clearLiveOfferingsCaches(targetProvider);
+			const conn = cloudOpsConnections?.find(c => c.provider === targetProvider);
+			if (conn?.linked) {
+				const res = await callService<unknown>('checkCloudSignIn', { workspaceId, provider: targetProvider });
+				const parsed = res.ok ? parseSignInCheck(res.value) : undefined;
+				if (parsed) {
+					cloudOpsChecks[targetProvider] = parsed;
+					clearLiveOfferingsCaches(targetProvider);
+				}
+			} else {
+				// Provider is not linked to the project yet: probe read-only CLI sign-in via listCloudAccounts
+				const res = await callService<unknown>('listCloudAccounts', { workspaceId, provider: targetProvider });
+				const list = res.ok ? parseCloudAccountList(res.value) : undefined;
+				if (list) {
+					cloudOpsChecks[targetProvider] = {
+						provider: targetProvider,
+						status: list.status === 'ok' ? 'ok' : list.status === 'cliMissing' ? 'cliMissing' : list.status === 'timedOut' ? 'timedOut' : list.status === 'notSignedIn' ? 'notSignedIn' : 'failed',
+						detail: list.status === 'ok'
+							? `Signed in (${list.accounts.length} account${list.accounts.length === 1 ? '' : 's'} available · not linked to project)`
+							: list.status === 'cliMissing'
+								? 'Provider CLI was not found on this machine.'
+								: 'Not signed in with the provider CLI.',
+						...(list.status === 'ok' ? { targetName: `${list.accounts.length} available (unlinked)` } : {}),
+					};
+				}
 			}
 		} finally {
 			cloudOpsChecking.delete(targetProvider);
@@ -5054,6 +5086,7 @@ export function activate(context: ExtensionContext): void {
 							return;
 						case 'checkAzureQuotas': {
 							if (!workspaceId) { return; }
+							cloudOpsAzureLocation = msg.location;
 							cloudOpsAzureQuotas = { loading: true, data: cloudOpsAzureQuotas?.data };
 							renderCloudOps();
 							const res = await callService<unknown>('listAzureComputeQuotas', { workspaceId, location: msg.location });
@@ -5067,6 +5100,7 @@ export function activate(context: ExtensionContext): void {
 						}
 						case 'checkAwsQuotas': {
 							if (!workspaceId) { return; }
+							cloudOpsAwsRegion = msg.region;
 							cloudOpsAwsQuotas = { loading: true, data: cloudOpsAwsQuotas?.data };
 							renderCloudOps();
 							const res = await callService<unknown>('listAwsComputeQuotas', { workspaceId, region: msg.region });
@@ -5080,6 +5114,7 @@ export function activate(context: ExtensionContext): void {
 						}
 						case 'checkGcpQuotas': {
 							if (!workspaceId) { return; }
+							cloudOpsGcpLocation = msg.location;
 							cloudOpsGcpQuotas = { loading: true, data: cloudOpsGcpQuotas?.data };
 							renderCloudOps();
 							const res = await callService<unknown>('listGcpComputeQuotas', { workspaceId, location: msg.location });
@@ -5106,6 +5141,7 @@ export function activate(context: ExtensionContext): void {
 						}
 						case 'listAwsVpcs': {
 							if (!workspaceId) { return; }
+							cloudOpsAwsRegion = msg.region;
 							cloudOpsAwsVpcs = { loading: true, data: cloudOpsAwsVpcs?.data };
 							renderCloudOps();
 							const res = await callService<unknown>('listAwsVpcs', { workspaceId, region: msg.region });
@@ -5128,6 +5164,17 @@ export function activate(context: ExtensionContext): void {
 								data: parsed ?? { status: 'failed', detail: l10n.t('Could not list GCP VPC Networks.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false },
 							};
 							renderCloudOps();
+							return;
+						}
+						case 'copyText': {
+							await env.clipboard.writeText(msg.text);
+							void window.showInformationMessage(l10n.t('Copied {0}: {1}', msg.label, msg.text));
+							return;
+						}
+						case 'copyDataBlock': {
+							const snippet = buildInventoryDataBlock(msg.kind, msg.id);
+							await env.clipboard.writeText(snippet);
+							void window.showInformationMessage(l10n.t('Copied Terraform data block for {0}.', msg.id));
 							return;
 						}
 					}

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
 	buildCloudOpsPanelHtml,
+	buildInventoryDataBlock,
 	formatCloudStatusBar,
 	parseAwsComputeQuotasPayload,
 	parseAwsVpcsPayload,
@@ -87,4 +88,12 @@ test('parseCloudOpsMessage validates locations/regions strictly and formatCloudS
 	assert.equal(vpcs?.vpcs[0].vpcId, 'vpc-123');
 	const nets = parseGcpNetworksPayload({ status: 'ok', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, networks: [{ name: 'default', autoCreateSubnetworks: true, routingMode: 'REGIONAL' }] });
 	assert.equal(nets?.networks[0].name, 'default');
+
+	// V8 copyText & copyDataBlock validation and Terraform data source formatting
+	assert.deepEqual(parseCloudOpsMessage({ type: 'copyText', text: 'rg-prod', label: 'Resource group name' }), { type: 'copyText', text: 'rg-prod', label: 'Resource group name' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'awsVpc', id: 'vpc-06cb33361dbe8e585' }), { type: 'copyDataBlock', kind: 'awsVpc', id: 'vpc-06cb33361dbe8e585' });
+	assert.equal(parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'awsVpc', id: 'vpc-123"; whoami' }), undefined);
+	assert.match(buildInventoryDataBlock('azureRg', 'rg-prod'), /data "azurerm_resource_group" "rg_prod"/);
+	assert.match(buildInventoryDataBlock('awsVpc', 'vpc-06cb33361dbe8e585'), /data "aws_vpc" "vpc_06cb33361dbe8e585"/);
+	assert.match(buildInventoryDataBlock('gcpNetwork', 'default'), /data "google_compute_network" "default"/);
 });

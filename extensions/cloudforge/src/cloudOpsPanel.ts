@@ -112,7 +112,9 @@ export type CloudOpsPanelMessage =
 	| { readonly type: 'checkGcpQuotas'; readonly location: string }
 	| { readonly type: 'listAzureResourceGroups' }
 	| { readonly type: 'listAwsVpcs'; readonly region: string }
-	| { readonly type: 'listGcpNetworks' };
+	| { readonly type: 'listGcpNetworks' }
+	| { readonly type: 'copyText'; readonly text: string; readonly label: string }
+	| { readonly type: 'copyDataBlock'; readonly kind: 'azureRg' | 'awsVpc' | 'gcpNetwork'; readonly id: string };
 
 const VALID_STATUSES = new Set(['ok', 'cliMissing', 'notSignedIn', 'noAccess', 'timedOut', 'failed']);
 const VALID_PROVIDERS = new Set<string>(['azure', 'aws', 'google']);
@@ -308,6 +310,19 @@ export function parseCloudOpsMessage(value: unknown): CloudOpsPanelMessage | und
 			? { type: 'checkGcpQuotas', location }
 			: undefined;
 	}
+	if (value.type === 'copyText') {
+		const text = nonEmpty(value.text, 128);
+		const label = nonEmpty(value.label, 64);
+		return text && label ? { type: 'copyText', text, label } : undefined;
+	}
+	if (value.type === 'copyDataBlock') {
+		const id = nonEmpty(value.id, 128);
+		if (!id || !/^[A-Za-z0-9._-]+$/.test(id)) { return undefined; }
+		if (value.kind === 'azureRg' || value.kind === 'awsVpc' || value.kind === 'gcpNetwork') {
+			return { type: 'copyDataBlock', kind: value.kind, id };
+		}
+		return undefined;
+	}
 	if (typeof value.provider !== 'string' || !VALID_PROVIDERS.has(value.provider)) { return undefined; }
 	const provider = value.provider as CloudProvider;
 	switch (value.type) {
@@ -368,6 +383,19 @@ export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpe
 		text: `$(cloud) ${parts.join(' · ')}`,
 		tooltip: `${tips.join('\n')}\nClick to open CloudForge Cloud Ops panel.`,
 	};
+}
+
+/** Formats a clean Terraform `data` source snippet for an existing inventory resource. */
+export function buildInventoryDataBlock(kind: 'azureRg' | 'awsVpc' | 'gcpNetwork', id: string): string {
+	const safeIdent = id.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z]+/, 'existing_') || 'existing';
+	switch (kind) {
+		case 'azureRg':
+			return `data "azurerm_resource_group" "${safeIdent}" {\n  name = "${id}"\n}\n`;
+		case 'awsVpc':
+			return `data "aws_vpc" "${safeIdent}" {\n  id = "${id}"\n}\n`;
+		case 'gcpNetwork':
+			return `data "google_compute_network" "${safeIdent}" {\n  name = "${id}"\n}\n`;
+	}
 }
 
 function escapeHtml(text: string): string {
@@ -470,9 +498,9 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 			if (!inv.data) { return ''; }
 			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list Azure Resource Groups.')}</p>`; }
 			const rows = inv.data.groups.slice(0, 20).map(g =>
-				`<tr><td><code>${escapeHtml(g.name)}</code></td><td>${escapeHtml(g.location)}</td><td>${escapeHtml(g.state ?? '')}</td></tr>`
+				`<tr><td><code>${escapeHtml(g.name)}</code></td><td>${escapeHtml(g.location)}</td><td>${escapeHtml(g.state ?? '')}</td><td><button type="button" data-action="copyText" data-text="${escapeHtml(g.name)}" data-label="Resource group name">Copy</button> <button type="button" data-action="copyDataBlock" data-kind="azureRg" data-id="${escapeHtml(g.name)}">Copy data</button></td></tr>`
 			).join('');
-			return `<div class="quota-box"><h3>Azure Resource Groups (${inv.data.groups.length}) · read-only</h3><table><thead><tr><th>Name</th><th>Location</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+			return `<div class="quota-box"><h3>Azure Resource Groups (${inv.data.groups.length}) · read-only</h3><table><thead><tr><th>Name</th><th>Location</th><th>State</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 		})(),
 		(() => {
 			const inv = state.awsVpcs;
@@ -481,9 +509,9 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 			if (!inv.data) { return ''; }
 			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list AWS VPCs.')}</p>`; }
 			const rows = inv.data.vpcs.slice(0, 20).map(v =>
-				`<tr><td><code>${escapeHtml(v.vpcId)}</code>${v.isDefault ? ' (default)' : ''}</td><td>${escapeHtml(v.name ?? '—')}</td><td><code>${escapeHtml(v.cidrBlock ?? '')}</code></td></tr>`
+				`<tr><td><code>${escapeHtml(v.vpcId)}</code>${v.isDefault ? ' (default)' : ''}</td><td>${escapeHtml(v.name ?? '—')}</td><td><code>${escapeHtml(v.cidrBlock ?? '')}</code></td><td><button type="button" data-action="copyText" data-text="${escapeHtml(v.vpcId)}" data-label="VPC ID">Copy</button> <button type="button" data-action="copyDataBlock" data-kind="awsVpc" data-id="${escapeHtml(v.vpcId)}">Copy data</button></td></tr>`
 			).join('');
-			return `<div class="quota-box"><h3>AWS VPCs (${escapeHtml(inv.data.region)}, ${inv.data.vpcs.length}) · read-only</h3><table><thead><tr><th>VPC ID</th><th>Name</th><th>CIDR</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+			return `<div class="quota-box"><h3>AWS VPCs (${escapeHtml(inv.data.region)}, ${inv.data.vpcs.length}) · read-only</h3><table><thead><tr><th>VPC ID</th><th>Name</th><th>CIDR</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 		})(),
 		(() => {
 			const inv = state.gcpNetworks;
@@ -492,9 +520,9 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 			if (!inv.data) { return ''; }
 			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list GCP VPC Networks.')}</p>`; }
 			const rows = inv.data.networks.slice(0, 20).map(n =>
-				`<tr><td><code>${escapeHtml(n.name)}</code></td><td>${escapeHtml(n.routingMode ?? '')}</td><td>${n.autoCreateSubnetworks ? 'Auto' : 'Custom'}</td></tr>`
+				`<tr><td><code>${escapeHtml(n.name)}</code></td><td>${escapeHtml(n.routingMode ?? '')}</td><td>${n.autoCreateSubnetworks ? 'Auto' : 'Custom'}</td><td><button type="button" data-action="copyText" data-text="${escapeHtml(n.name)}" data-label="GCP network name">Copy</button> <button type="button" data-action="copyDataBlock" data-kind="gcpNetwork" data-id="${escapeHtml(n.name)}">Copy data</button></td></tr>`
 			).join('');
-			return `<div class="quota-box"><h3>GCP VPC Networks (${inv.data.networks.length}) · read-only</h3><table><thead><tr><th>Name</th><th>Routing</th><th>Subnets</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+			return `<div class="quota-box"><h3>GCP VPC Networks (${inv.data.networks.length}) · read-only</h3><table><thead><tr><th>Name</th><th>Routing</th><th>Subnets</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 		})(),
 	].join('');
 
@@ -573,6 +601,10 @@ document.addEventListener('click', e => {
 		vscode.postMessage({ type: 'checkGcpQuotas', location: loc });
 	} else if (action === 'refreshAll' || action === 'listAzureResourceGroups' || action === 'listGcpNetworks') {
 		vscode.postMessage({ type: action });
+	} else if (action === 'copyText') {
+		vscode.postMessage({ type: 'copyText', text: btn.dataset.text || '', label: btn.dataset.label || 'Value' });
+	} else if (action === 'copyDataBlock') {
+		vscode.postMessage({ type: 'copyDataBlock', kind: btn.dataset.kind || '', id: btn.dataset.id || '' });
 	} else {
 		vscode.postMessage({ type: action, provider: btn.dataset.provider });
 	}

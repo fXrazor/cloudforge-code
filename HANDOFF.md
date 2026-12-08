@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V8: Audit Hardening & Cloud Operations Polish — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v8-audit-fixes` (based on `origin/main` `623f06eceef8`). Paired with Backend `7416eb1` (`fXrazor/cloudforge-backend:main`, added Windows junction CLI refusal test `ensure_outside_rejects_junction_resolving_into_workspace`, 28/28 `credentials::tests` passed). No installer build run.
+- **What changed (all 6 audit findings resolved):**
+  1. **Untrusted workspace guard (`extension.ts`):** `openGuardedCloudTerminal` now fails closed when `!workspace.isTrusted`.
+  2. **Closed legacy unguarded terminal bypasses (`sidePanel.ts`):** Both legacy `window.createTerminal` paths now enforce `workspace.isTrusted` + `cloudforge.cloudTerminal.enabled` and route through `host.openCloudTerminal` (`prepareCloudTerminal`).
+  3. **Unlinked provider sign-in detection (`extension.ts`):** `checkCloudOpsSignIn` falls back to read-only `listCloudAccounts` for unlinked providers so the `CloudForge Cloud` bottom panel accurately reports which CLIs are signed in even before linking.
+  4. **Sign-in state sync (`sidePanel.ts` → `extension.ts`):** Added `onSignInChecked` callback so Side Panel & Command Palette sign-in checks immediately update the Status Bar and Bottom Panel.
+  5. **Persisted regions & one-click Inventory copy (`cloudOpsPanel.ts`, `cloudOpsPanel.test.ts`, `extension.ts`):** Region inputs persist across re-renders; Azure RG, AWS VPC, and GCP Network rows now include **Copy** and **Copy data** (Terraform `data` source block) buttons with strict input validation.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** CF-SDK-001 V1–V8 is thoroughly completed, audited, and hardened across both repos; ready whenever the user wants a staged Windows installer build in `Z:\CFStage` (remember to ask installer destination before publishing).
+
 ## CF-SDK-001 V7: GCP Compute Quotas & Read-Only Multi-Cloud Inventory in CloudForge Cloud Bottom Panel — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v7-inventory-gcp-quotas` (based on `origin/main` `d6a52225e9aa`). Paired with Backend `775bdab` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).

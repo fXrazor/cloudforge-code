@@ -56,8 +56,10 @@ export interface SidePanelHost {
 	readonly onDidChangeResourceIcons?: Event<void>;
 	/** Notifies the extension host when cloud connections or sign-in state change so session caches invalidate. */
 	onCloudConnectionsChanged?(provider?: CloudProvider): void;
+	/** Pushes a completed SignInCheck to the extension host so the Status Bar & Bottom Panel stay in sync. */
+	onSignInChecked?(provider: CloudProvider, check: SignInCheck): void;
 	/** Opens an opt-in Guarded Cloud CLI terminal verified by Rust `prepareCloudTerminal`. */
-	openCloudTerminal?(provider: CloudProvider, intent: 'shell' | 'signIn'): Promise<void>;
+	openCloudTerminal?(provider: CloudProvider, intent: 'shell' | 'signIn', overrideCommand?: string): Promise<void>;
 }
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -147,6 +149,7 @@ class SidePanelData implements Disposable {
 					this.aliasChecks[key] = check;
 				} else {
 					this.signInChecks[provider] = check;
+					this.host.onSignInChecked?.(provider, check);
 				}
 				this.host.onCloudConnectionsChanged?.(provider);
 			}
@@ -795,7 +798,15 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				void window.showInformationMessage(l10n.t('Run this in a terminal: {0}', command));
 				return;
 			}
-			// Typed, not run: the person reads it and presses Enter. Sign-in stays with the CLI.
+			if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
+				void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by cloudforge.cloudTerminal.enabled. Run in your own terminal: {0}', command));
+				return;
+			}
+			if (host.openCloudTerminal) {
+				await host.openCloudTerminal(provider, 'signIn', command);
+				return;
+			}
+			// Fallback only when host terminal launcher is not wired.
 			const terminal = window.terminals.find(item => item.name === 'CloudForge sign-in') ?? window.createTerminal({ name: 'CloudForge sign-in' });
 			terminal.show();
 			terminal.sendText(command, false);
@@ -985,12 +996,19 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		renderAccounts();
 	};
 
-	const typeInTerminal = (command: string) => {
+	const typeInTerminal = async (provider: CloudProvider, command: string) => {
 		if (!workspace.isTrusted) {
 			void window.showInformationMessage(l10n.t('Run this in a terminal: {0}', command));
 			return;
 		}
-		// Typed, not run: the person reads it and presses Enter. Sign-in stays with the CLI.
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
+			void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by cloudforge.cloudTerminal.enabled. Run in your own terminal: {0}', command));
+			return;
+		}
+		if (host.openCloudTerminal) {
+			await host.openCloudTerminal(provider, 'signIn', command);
+			return;
+		}
 		const terminal = window.terminals.find(item => item.name === 'CloudForge sign-in') ?? window.createTerminal({ name: 'CloudForge sign-in' });
 		terminal.show();
 		terminal.sendText(command, false);
@@ -1103,20 +1121,12 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				void window.showInformationMessage(l10n.t('Copied the provider block for {0}.{1}. Paste it into providers.tf; resources use it with provider = {0}.{1}.', TERRAFORM_PROVIDER[message.provider], message.alias));
 				return;
 			case 'signIn': {
-				if (
-					workspaceId &&
-					host.openCloudTerminal &&
-					(message.command === 'azureLogin' || message.command === 'awsSsoLogin' || message.command === 'gcloudLogin')
-				) {
-					await host.openCloudTerminal(message.provider, 'signIn');
-					return;
-				}
 				let command: string = SIGN_IN_COMMANDS[message.command];
 				const profile = data.connections?.find(item => item.provider === 'aws')?.binding?.profile;
 				if (message.command === 'awsSsoLogin' && profile && /^[A-Za-z0-9_.-]{1,64}$/.test(profile)) {
 					command += ` --profile ${profile}`;
 				}
-				typeInTerminal(command);
+				await typeInTerminal(message.provider, command);
 				return;
 			}
 			case 'openTerminal': {
