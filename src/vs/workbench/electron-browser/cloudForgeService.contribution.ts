@@ -35,6 +35,8 @@ type CloudForgeServiceMethod =
 	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions'
+	| 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones'
+	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAwsVpcs' | 'listGcpNetworks'
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility'
@@ -300,6 +302,10 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'inspectDependencies' && method !== 'readResourceValues' && method !== 'projectEphemeralSnapshot' &&
 		method !== 'listAzureVmSizes' && method !== 'listAzureAksVersions' && method !== 'listAzureDiskSkus' && method !== 'listAzureVmImages' &&
 		method !== 'listAwsInstanceTypes' && method !== 'listAwsEksVersions' && method !== 'listGcpMachineTypes' && method !== 'listGcpGkeVersions' &&
+		method !== 'listAzurePostgresSkus' && method !== 'listAwsRdsOfferings' && method !== 'listGcpSqlTiers' &&
+		method !== 'listAzureStorageSkus' && method !== 'listAwsAvailabilityZones' && method !== 'listGcpZones' &&
+		method !== 'prepareCloudTerminal' && method !== 'listAzureComputeQuotas' && method !== 'listAwsComputeQuotas' && method !== 'listGcpComputeQuotas' &&
+		method !== 'listAzureResourceGroups' && method !== 'listAwsVpcs' && method !== 'listGcpNetworks' &&
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
 		method !== 'runEngineValidate' &&
@@ -384,6 +390,19 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'listAwsEksVersions':
 		case 'listGcpMachineTypes':
 		case 'listGcpGkeVersions':
+		case 'listAzurePostgresSkus':
+		case 'listAwsRdsOfferings':
+		case 'listGcpSqlTiers':
+		case 'listAzureStorageSkus':
+		case 'listAwsAvailabilityZones':
+		case 'listGcpZones':
+		case 'prepareCloudTerminal':
+		case 'listAzureComputeQuotas':
+		case 'listAwsComputeQuotas':
+		case 'listGcpComputeQuotas':
+		case 'listAzureResourceGroups':
+		case 'listAwsVpcs':
+		case 'listGcpNetworks':
 			// Workspace-scoped (checked above); Electron main validates the provider and fields.
 			break;
 		case 'pollDeployment':

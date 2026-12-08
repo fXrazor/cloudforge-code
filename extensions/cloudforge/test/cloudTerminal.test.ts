@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
 	buildGuardedTerminalBanner,
@@ -68,4 +69,15 @@ test('parseCloudTerminalPrep strips any secret/credential env keys and rejects u
 		contextSummary: 'Test',
 		securityNotice: 'Test',
 	}), undefined);
+});
+
+test('workbench bridge allowlists every Electron-main CloudForge service method', () => {
+	const channelSrc = readFileSync(new URL('../../../src/vs/code/electron-main/cloudForgeServiceChannel.ts', import.meta.url), 'utf8');
+	const contribSrc = readFileSync(new URL('../../../src/vs/workbench/electron-browser/cloudForgeService.contribution.ts', import.meta.url), 'utf8');
+	const match = /const cloudForgeMethods[^=]*=\s*new Set[^(]*\(\[([\s\S]*?)\]\);/.exec(channelSrc);
+	assert.ok(match, 'cloudForgeMethods set not found in cloudForgeServiceChannel.ts');
+	const methods = [...match[1].matchAll(/'([^']+)'/g)].map(entry => entry[1]);
+	assert.ok(methods.length > 50, 'expected full CloudForge method allowlist');
+	const missing = methods.filter(name => !contribSrc.includes(`'${name}'`));
+	assert.deepEqual(missing, [], `Methods missing from cloudForgeService.contribution.ts: ${missing.join(', ')}`);
 });
