@@ -49,7 +49,10 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 	context.subscriptions.push(
 		commands.registerCommand('cloudforge.cloneRepository', (provider?: unknown) =>
 			controller.cloneRepository(typeof provider === 'string' && providers.has(provider) ? provider as CloneProvider : undefined)),
-		commands.registerCommand('cloudforge.createProject', () => controller.createProject()),
+		// The setup page in Studio; the input-box flow stays for windows without Studio assets.
+		commands.registerCommand('cloudforge.createProject', () => graph.openProjectSetup ? graph.openProjectSetup() : controller.createProject()),
+		commands.registerCommand('cloudforge.createProjectQuick', () => controller.createProject()),
+		commands.registerCommand('cloudforge.newSketch', () => graph.openNewSketch?.()),
 		commands.registerCommand('cloudforge.openProjectInNewWindow', () => controller.openProjectInNewWindow()),
 		commands.registerCommand('cloudforge.createArchitecture', () => controller.createArchitecture()),
 		commands.registerCommand('cloudforge.addArchitecture', () => controller.addArchitecture()),

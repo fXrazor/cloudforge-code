@@ -74,6 +74,10 @@ export interface GraphHost {
 	validateArchitecture?(): Promise<void>;
 	planArchitecture?(): Promise<void>;
 	openTemplates?(): void;
+	/** Opens the one-page New project setup in Studio. */
+	openProjectSetup?(): void;
+	/** Opens a new quick sketch in Studio. */
+	openNewSketch?(): void;
 	/** Hands a project bundle's canvas model to the canvas for one architecture. */
 	seedBundleLayout?(architectureId: string, architecture: unknown): void;
 	/** Hands a template's layout.json to the canvas for one architecture. */
@@ -95,7 +99,24 @@ interface PendingClone {
 interface PendingNewProject {
 	readonly workspaceFile: string;
 	readonly createdAt: number;
+	/** Set by the setup page: open the Template Library or the existing-Terraform choices instead of a blank architecture. */
+	readonly then?: 'template' | 'existing';
+	/** Starter files from the setup page (versions.tf, providers.tf, variables.tf for the chosen cloud). */
+	readonly starterFiles?: readonly { readonly fileName: string; readonly contents: string }[];
 }
+
+/** What the New project setup page sends: never a path, only where (Documents\CloudForge or a picker). */
+export interface ProjectSetup {
+	readonly name: string;
+	readonly location: 'documents' | 'choose';
+	readonly startFrom: 'blank' | 'template' | 'sketch' | 'existing';
+	readonly files?: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout?: TemplateLayoutSeed;
+}
+
+export type ProjectSetupResult =
+	| { readonly ok: true; readonly projectName: string }
+	| { readonly ok: false; readonly cancelled: boolean; readonly message: string };
 
 interface CanvasDraft {
 	readonly files: readonly { readonly fileName: string; readonly contents: string }[];
@@ -900,6 +921,74 @@ export class ProjectController implements Disposable {
 	}
 
 	/**
+	 * The New project setup page: creates the project in Documents\CloudForge (or a folder the person
+	 * picks), then opens it. What it starts from is carried across the window reload and applied by
+	 * `startNewProject`. The window choice is asked first, so nothing is created when it is cancelled.
+	 */
+	async createProjectFromSetup(setup: ProjectSetup): Promise<ProjectSetupResult> {
+		const name = setup.name.trim();
+		if (!isValidArchitectureName(name)) {
+			return { ok: false, cancelled: false, message: l10n.t('Use a valid Windows folder name.') };
+		}
+		const forceNewWindow = await this.chooseForceNewWindow(l10n.t('Open {0}', name));
+		if (forceNewWindow === undefined) {
+			return { ok: false, cancelled: true, message: '' };
+		}
+		const result = await callProjectService('createProject', setup.location === 'documents' ? { name, location: 'documents' } : { name });
+		if (!result.ok) {
+			return { ok: false, cancelled: result.code === 'CANCELLED', message: result.code === 'CANCELLED' ? '' : projectErrorMessage(result.code) };
+		}
+		const created = parseCreatedProject(result.value);
+		if (!created) {
+			return { ok: false, cancelled: false, message: projectErrorMessage('SERVICE_ERROR') };
+		}
+		const files = setup.files?.length ? setup.files : undefined;
+		let starterFiles: PendingNewProject['starterFiles'];
+		if (setup.startFrom === 'sketch' && setup.layout) {
+			// A sketch of drawings only has no Terraform yet: its layout still carries the boxes and notes.
+			if (!await this.storePendingCanvasDraft(files ?? [], setup.layout, created.workspaceFile)) {
+				void window.showWarningMessage(l10n.t('This sketch is too large to carry into the new project. The project opens empty; your sketch is still in Recent sketches.'));
+			}
+		} else if (setup.startFrom === 'blank' && files) {
+			starterFiles = files;
+		}
+		const then = setup.startFrom === 'template' || setup.startFrom === 'existing' ? setup.startFrom : undefined;
+		const pending: PendingNewProject = { workspaceFile: created.workspaceFile, createdAt: Date.now(), ...(then ? { then } : {}), ...(starterFiles ? { starterFiles } : {}) };
+		await this.context.globalState.update(PENDING_NEW_PROJECT_KEY, pending);
+		await commands.executeCommand('vscode.openFolder', Uri.parse(created.workspaceFile), { forceNewWindow });
+		return { ok: true, projectName: created.folderName };
+	}
+
+	/** After the setup page: Terraform that already exists, without the Blank and Template choices. */
+	private async addExistingTerraform(): Promise<void> {
+		type Choice = 'folder' | 'clone' | 'bundle';
+		const picked = await window.showQuickPick<QuickPickItem & { readonly choice: Choice }>([
+			{ label: `$(folder-opened) ${l10n.t('From a folder on this computer')}`, description: l10n.t('Read in place; CloudForge does not change its files'), choice: 'folder' },
+			{ label: `$(repo-clone) ${l10n.t('Clone a repository')}`, description: l10n.t('GitHub, GitLab, Bitbucket or a URL'), choice: 'clone' },
+			{ label: `$(package) ${l10n.t('From a project bundle (.zip)')}`, description: l10n.t('A .cloudforge.zip exported from CloudForge Studio'), choice: 'bundle' },
+		], { title: l10n.t('Bring Existing Terraform'), placeHolder: l10n.t('Where is your Terraform?'), ignoreFocusOut: true });
+		switch (picked?.choice) {
+			case 'folder': await commands.executeCommand('cloudforge.importRepository'); break;
+			case 'clone': await this.cloneRepository(); break;
+			case 'bundle': await this.createArchitectureFromBundle(); break;
+		}
+	}
+
+	/** Once, in a project just created: where it lives and what is kept. */
+	private showNewProjectWelcome(project: ProjectResult): void {
+		const folder = this.projectFolder();
+		const openFolder = l10n.t('Open Folder');
+		void window.showInformationMessage(
+			l10n.t('{0} is saved in {1}. Press Save to Terraform to write canvas changes into this folder; everything saved stays there when CloudForge closes.', project.displayName, folder?.fsPath ?? l10n.t('its project folder')),
+			openFolder,
+		).then(choice => {
+			if (choice === openFolder && folder) {
+				void commands.executeCommand('revealFileInOS', folder);
+			}
+		});
+	}
+
+	/**
 	 * A project created a moment ago opens straight onto a blank canvas: CloudForge makes its first
 	 * architecture (named after the project, with the service's empty starter `main.tf`) and opens
 	 * it, so there is nothing to set up before drawing. Returns true when it created one.
@@ -927,10 +1016,20 @@ export class ProjectController implements Disposable {
 		if (Date.now() - pending.createdAt >= PENDING_CLONE_LIFETIME_MS || project.architectures.length > 0) {
 			return false;
 		}
+		this.showNewProjectWelcome(project);
+		if (pending.then === 'template') {
+			void commands.executeCommand('cloudforge.openTemplateLibrary', 'architecture');
+			return false;
+		}
+		if (pending.then === 'existing') {
+			void this.addExistingTerraform();
+			return false;
+		}
 		const name = isValidArchitectureName(project.displayName) ? project.displayName : 'main';
 		this.hasAutoOpenedArchitecture = true;
 		const draft = await this.takePendingCanvasDraft();
-		await this.createArchitectureInService(project.workspaceId, name, draft?.files, undefined, draft ? architectureId => {
+		const starter = Array.isArray(pending.starterFiles) && pending.starterFiles.length ? pending.starterFiles : undefined;
+		await this.createArchitectureInService(project.workspaceId, name, draft?.files.length ? draft.files : starter, undefined, draft ? architectureId => {
 			this.graph.seedTemplateLayout?.(architectureId, draft.layout);
 		} : undefined);
 		return true;

@@ -71,7 +71,7 @@ const fabrikamWindow: FakeWindow = {
 	resolved: resolved(fabrikamWorkspace, [URI.file('D:\\Work\\Fabrikam'), URI.file('D:\\Work\\fabrikam-network')])
 };
 
-function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
+function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly defaultFolder?: string; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
 	const services = new Map<number, FakeService>();
 	const dialogs: electron.OpenDialogOptions[] = [];
 	const messageBoxes: electron.MessageBoxOptions[] = [];
@@ -109,7 +109,8 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 			const service = new FakeService(options.reply ?? (() => ({})));
 			services.set(window.id, service);
 			return service;
-		}
+		},
+		options.defaultFolder === undefined ? undefined : async () => options.defaultFolder || undefined
 	);
 	const call = (windowId: number, method: string, params: unknown) => broker.call<CloudForgeCallResult>(`window:${windowId}`, method, params);
 	const callsByWindow = () => Object.fromEntries([...services].map(([id, service]) => [id, service.calls]));
@@ -386,6 +387,28 @@ suite('CloudForgeServiceChannel', () => {
 			}
 		});
 		assert.deepStrictEqual(callsByWindow(), { 1: [{ method: 'createProject', params: { parentPath: 'D:\\Projects', name: 'Contoso Platform' } }] });
+		await broker.stop();
+	});
+
+	test('creates a project in Documents\\CloudForge without a picker when asked for the default location', async () => {
+		const { broker, call, callsByWindow, dialogs } = createBroker([contosoWindow], {
+			defaultFolder: 'C:\\Users\\dale\\Documents\\CloudForge',
+			reply: () => ({ folderName: 'Shop', workspaceFileName: 'Shop.code-workspace' })
+		});
+		const result = await call(1, 'createProject', { name: 'Shop', location: 'documents' });
+		assert.strictEqual(result.ok, true);
+		assert.deepStrictEqual(dialogs, []);
+		assert.deepStrictEqual(callsByWindow(), { 1: [{ method: 'createProject', params: { parentPath: 'C:\\Users\\dale\\Documents\\CloudForge', name: 'Shop' } }] });
+		await broker.stop();
+	});
+
+	test('falls back to the picker when the default project folder cannot be prepared, and refuses unknown locations', async () => {
+		const { broker, call, dialogs } = createBroker([contosoWindow], { defaultFolder: '' });
+		const fallback = await call(1, 'createProject', { name: 'Shop', location: 'documents' });
+		assert.deepStrictEqual(fallback.ok ? 'ok' : fallback.error.code, 'CANCELLED');
+		assert.strictEqual(dialogs.length, 1);
+		const unknown = await call(1, 'createProject', { name: 'Shop', location: 'C:\\Windows' });
+		assert.deepStrictEqual(unknown.ok ? 'ok' : unknown.error.code, 'INVALID_PARAMS');
 		await broker.stop();
 	});
 
