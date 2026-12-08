@@ -57,8 +57,10 @@ test('parseCloudOpsMessage validates locations/regions strictly and formatCloudS
 			aws: { provider: 'aws', status: 'notSignedIn', detail: 'Sign in required' },
 		},
 	});
-	assert.equal(status.text, '$(cloud) Azure ✓ · AWS !');
+	assert.equal(status.text, '$(shield) PROD · Azure ✓ · AWS !');
+	assert.equal(status.isProduction, true);
 	assert.match(status.tooltip, /Prod Sub/);
+	assert.match(status.tooltip, /Production cloud account linked/);
 
 	const html = buildCloudOpsPanelHtml({
 		projectOpen: true,

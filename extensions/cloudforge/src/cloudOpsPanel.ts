@@ -7,6 +7,7 @@
 // HTML renderer for the CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas).
 
 import type { CloudConnection, CloudProvider, SignInCheck } from './sidePanel/model';
+import { isProductionLabel } from './cloudTerminal.ts';
 
 export interface AzureComputeQuotaInfo {
 	readonly name: string;
@@ -366,17 +367,32 @@ export function formatCheckedAge(checkedAt: number | undefined, nowSec = Math.fl
 	return `${hrs}h ago`;
 }
 
+/** Returns true when a linked cloud connection or sign-in target indicates a Production account. */
+export function isProductionConnection(conn: CloudConnection | undefined, check: SignInCheck | undefined): boolean {
+	if (!conn?.linked) { return false; }
+	return (
+		isProductionLabel(conn.binding?.label) ||
+		isProductionLabel(conn.binding?.profile) ||
+		isProductionLabel(conn.binding?.projectId) ||
+		isProductionLabel(check?.targetName)
+	);
+}
+
 /** Compact Status Bar summary showing which clouds are signed in for the active project. */
-export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpen' | 'connections' | 'signInChecks'>): { readonly text: string; readonly tooltip: string } {
+export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpen' | 'connections' | 'signInChecks'>): { readonly text: string; readonly tooltip: string; readonly isProduction: boolean } {
 	if (!state.projectOpen) {
-		return { text: '$(cloud) CloudForge', tooltip: 'Open a CloudForge project to track cloud sign-in and quotas.' };
+		return { text: '$(cloud) CloudForge', tooltip: 'Open a CloudForge project to track cloud sign-in and quotas.', isProduction: false };
 	}
 	const labels: Record<CloudProvider, string> = { azure: 'Azure', aws: 'AWS', google: 'GCP' };
 	const parts: string[] = [];
 	const tips: string[] = [];
+	let isProduction = false;
 	for (const p of ['azure', 'aws', 'google'] as const) {
 		const conn = state.connections?.find(c => c.provider === p);
 		const check = state.signInChecks[p];
+		if (isProductionConnection(conn, check)) {
+			isProduction = true;
+		}
 		if (check?.status === 'ok') {
 			parts.push(`${labels[p]} ✓`);
 			tips.push(`${labels[p]}: Signed in${check.targetName ? ` (${check.targetName})` : ''}`);
@@ -389,11 +405,14 @@ export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpe
 		}
 	}
 	if (parts.length === 0) {
-		return { text: '$(cloud) Cloud: Unchecked', tooltip: 'Click to open the CloudForge Cloud bottom panel and check CLI sign-in.' };
+		return { text: '$(cloud) Cloud: Unchecked', tooltip: 'Click to open the CloudForge Cloud bottom panel and check CLI sign-in.', isProduction: false };
 	}
+	const prefix = isProduction ? '$(shield) PROD · ' : '$(cloud) ';
+	const prodTip = isProduction ? '⚠ Production cloud account linked — verify target before running plans or terminal commands.\n' : '';
 	return {
-		text: `$(cloud) ${parts.join(' · ')}`,
-		tooltip: `${tips.join('\n')}\nClick to open CloudForge Cloud Ops panel.`,
+		text: `${prefix}${parts.join(' · ')}`,
+		tooltip: `${prodTip}${tips.join('\n')}\nClick to open CloudForge Cloud Ops panel.`,
+		isProduction,
 	};
 }
 
@@ -448,6 +467,7 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 				: 'No project link';
 		const isUsed = state.usedProviders?.includes(p.id) ?? false;
 		const usedChip = isUsed ? '<span class="pill used">Used here</span>' : '';
+		const prodChip = isProductionConnection(conn, check) ? '<span class="pill prod">PROD</span>' : '';
 		const age = !isChecking ? formatCheckedAge(check?.checkedAt, state.nowSec) : undefined;
 		const ageText = age ? ` · Checked ${age}` : '';
 		const detailLine = check && check.status !== 'ok' ? `<div class="detail">${escapeHtml(check.detail)}</div>` : '';
@@ -455,7 +475,7 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 			? `<button type="button" data-action="signInTerminal" data-provider="${p.id}">Sign In</button><button type="button" data-action="openTerminal" data-provider="${p.id}">Terminal</button>`
 			: '';
 		return `<div class="card">
-			<div class="card-head"><strong>${escapeHtml(p.name)}</strong><span>${usedChip} <span class="pill ${badgeClass}">${escapeHtml(badgeText)}</span></span></div>
+			<div class="card-head"><strong>${escapeHtml(p.name)}</strong><span>${prodChip} ${usedChip} <span class="pill ${badgeClass}">${escapeHtml(badgeText)}</span></span></div>
 			<div class="meta">CLI: <code>${p.cli}</code>${conn ? (conn.cliFound ? ' (found)' : ' (missing)') : ''} · ${accountLine}${escapeHtml(ageText)}</div>
 			${detailLine}
 			<div class="actions">
@@ -559,6 +579,7 @@ body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); 
 .pill.warn { color: var(--vscode-editorWarning-foreground, #d29922); border-color: currentColor; }
 .pill.muted { color: var(--vscode-descriptionForeground); }
 .pill.used { color: var(--vscode-textLink-foreground, #58a6ff); border-color: currentColor; }
+.pill.prod { color: var(--vscode-editorWarning-foreground, #d29922); border-color: currentColor; font-weight: 600; }
 .meta, .muted { color: var(--vscode-descriptionForeground); font-size: 11px; }
 .detail, .warn-text { color: var(--vscode-editorWarning-foreground, #d29922); font-size: 11px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }

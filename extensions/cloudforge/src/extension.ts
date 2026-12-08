@@ -91,7 +91,7 @@ import { activateRestoreCenter } from './history/restoreCenter';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providersInUse, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
-import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
+import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
 import {
@@ -1643,6 +1643,17 @@ export function activate(context: ExtensionContext): void {
 		if (prep.status === 'cliMissing') {
 			void window.showWarningMessage(prep.detail ?? l10n.t('The cloud CLI was not found on this machine.'));
 			return;
+		}
+		if (isProductionTerminalPrep(prep)) {
+			const openProd = l10n.t('Open Production Terminal');
+			const answer = await window.showWarningMessage(
+				l10n.t('This project is linked to a Production cloud account ({0}). Open a Guarded Cloud Terminal?', prep.contextSummary),
+				{ modal: true },
+				openProd
+			);
+			if (answer !== openProd) {
+				return;
+			}
 		}
 		const cwd = workspace.workspaceFolders?.[0]?.uri;
 		const targetName = cloudTerminalDisplayName(prep.provider);
@@ -5220,6 +5231,7 @@ export function activate(context: ExtensionContext): void {
 		const sb = formatCloudStatusBar(state);
 		cloudStatusBar.text = sb.text;
 		cloudStatusBar.tooltip = sb.tooltip;
+		cloudStatusBar.backgroundColor = sb.isProduction ? new ThemeColor('statusBarItem.warningBackground') : undefined;
 		cloudStatusBar.show();
 		if (cloudOpsView) {
 			cloudOpsView.webview.html = buildCloudOpsPanelHtml(state, randomBytes(16).toString('hex'));

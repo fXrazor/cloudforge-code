@@ -9,6 +9,8 @@ import {
 	buildGuardedTerminalEnv,
 	cloudTerminalDisplayName,
 	isForbiddenSecretEnvKey,
+	isProductionLabel,
+	isProductionTerminalPrep,
 	parseCloudTerminalPrep,
 } from '../src/cloudTerminal.ts';
 
@@ -42,6 +44,14 @@ test('parseCloudTerminalPrep strips any secret/credential env keys and rejects u
 	assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined);
 	assert.equal(cloudTerminalDisplayName('aws'), 'CloudForge · AWS CLI');
 	assert.match(buildGuardedTerminalBanner(parsed), /never exported/);
+	assert.equal(isProductionTerminalPrep(parsed), true);
+	assert.match(buildGuardedTerminalBanner(parsed), /PRODUCTION ACCOUNT LINKED/);
+
+	assert.equal(isProductionLabel('Production Sub'), true);
+	assert.equal(isProductionLabel('aws-prd-admin'), true);
+	assert.equal(isProductionLabel('nonprod-sub'), false);
+	assert.equal(isProductionLabel('pre-prod-east'), false);
+	assert.equal(isProductionLabel('dev-sandbox'), false);
 
 	assert.equal(isForbiddenSecretEnvKey('AWS_SECRET_ACCESS_KEY'), true);
 	assert.equal(isForbiddenSecretEnvKey('ARM_CLIENT_SECRET'), true);

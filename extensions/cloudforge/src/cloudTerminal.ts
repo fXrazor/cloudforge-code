@@ -121,6 +121,27 @@ export function buildGuardedTerminalEnv(prep: CloudTerminalPrep, basePath: strin
 	return out;
 }
 
+const NON_PROD_PATTERN = /\b(?:non[-_]?prod|pre[-_]?prod|npd)\b/i;
+const PROD_PATTERN = /(?:^|[^a-z0-9])(?:prod|production|prd|live)(?:$|[^a-z0-9])/i;
+
+/** Returns true when a non-secret account label, profile, or project summary indicates Production. */
+export function isProductionLabel(text: string | undefined): boolean {
+	if (!text) { return false; }
+	const cleaned = text.replace(NON_PROD_PATTERN, '');
+	return PROD_PATTERN.test(cleaned);
+}
+
+export function isProductionTerminalPrep(prep: CloudTerminalPrep): boolean {
+	return (
+		isProductionLabel(prep.contextSummary) ||
+		isProductionLabel(prep.env.AWS_PROFILE) ||
+		isProductionLabel(prep.env.CLOUDSDK_CORE_PROJECT)
+	);
+}
+
 export function buildGuardedTerminalBanner(prep: CloudTerminalPrep): string {
-	return `${prep.contextSummary}\r\n${prep.securityNotice}`;
+	const prodHeader = isProductionTerminalPrep(prep)
+		? '⚠ PRODUCTION ACCOUNT LINKED — verify every command before running.\r\n'
+		: '';
+	return `${prodHeader}${prep.contextSummary}\r\n${prep.securityNotice}`;
 }

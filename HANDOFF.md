@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 Environment Safety: Production Account Warning Badges & Terminal Confirmation Guard — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-environment-safety` (based on `origin/main` `6d9ecd69dd4b`). No installer build run.
+- **What changed:**
+  - **Production account detection (`cloudTerminal.ts`, `cloudOpsPanel.ts`):** Added `isProductionLabel`, `isProductionTerminalPrep`, and `isProductionConnection` — flags `prod` / `production` / `prd` / `live` in non-secret account labels, AWS profiles, GCP project IDs, or target names while excluding `nonprod` / `non-prod` / `preprod` / `pre-prod`.
+  - **Status Bar warning (`cloudOpsPanel.ts`, `extension.ts`):** When any linked cloud account is Production, the Status Bar item switches to `ThemeColor('statusBarItem.warningBackground')` with `$(shield) PROD · ...` and a production warning tooltip.
+  - **Bottom Panel `PROD` badge (`cloudOpsPanel.ts`):** Shows an amber `PROD` pill on provider cards linked to Production accounts.
+  - **Guarded Cloud Terminal confirmation & banner (`cloudTerminal.ts`, `extension.ts`):** Prompts for an explicit modal confirmation (*"Open Production Terminal"*) before launching a Guarded Cloud Terminal against a Production account and prepends a `⚠ PRODUCTION ACCOUNT LINKED` warning line in the terminal banner.
+- **Checks run here (fresh):**
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - CF-SDK extension tests (`azureVmOfferings`, `cloudOpsPanel`, `cloudTerminal`): **12/12 passed**.
+- **Next:** All three roadmap passes (#1 Quick Wins, #2 Studio Live Inventory Bridge, #3 Environment Safety) and CF-SDK-001 V1–V8 are complete on both `main` branches. Ready whenever the user wants to cut a staged Windows x64 installer in `Z:\CFStage` (remember to ask installer destination before publishing).
+
 ## Restore graph: lane, side inspector, and activity icon (8 December 2026)
 
 The activity bar has a Restore icon at `extensions/cloudforge/resources/history/restore-mark.svg`, on the `cloudforge-restore` container and on the `cloudforge.restore` view. Reload the window to see it. It is not in the installed app until that extension is rebuilt.
