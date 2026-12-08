@@ -303,6 +303,150 @@ export interface HostGcpGkeVersionsPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostAzurePostgresSkuInfo {
+	readonly skuName: string;
+	readonly tier: string;
+	readonly vCores?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly zoneRedundantHa: boolean;
+}
+
+export interface HostAzurePostgresSkusPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzurePostgresSkuInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsRdsInstanceClassInfo {
+	readonly name: string;
+	readonly multiAz: boolean;
+}
+
+export interface HostAwsRdsOfferingsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly engine: string;
+	readonly refreshedAt: string;
+	readonly instanceClasses: readonly HostAwsRdsInstanceClassInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpSqlTierInfo {
+	readonly name: string;
+	readonly ramBytes?: number;
+	readonly diskQuotaBytes?: number;
+}
+
+export interface HostGcpSqlTiersPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly tiers: readonly HostGcpSqlTierInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureStorageSkuInfo {
+	readonly name: string;
+	readonly tier: string;
+	readonly kind: string;
+	readonly replication: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface HostAzureStorageSkusPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzureStorageSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsAvailabilityZoneInfo {
+	readonly zoneName: string;
+	readonly zoneId?: string;
+	readonly zoneType?: string;
+	readonly state?: string;
+}
+
+export interface HostAwsAvailabilityZonesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly HostAwsAvailabilityZoneInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpZoneInfo {
+	readonly name: string;
+	readonly status?: string;
+}
+
+export interface HostGcpZonesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly HostGcpZoneInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureResourceGroupInfo {
+	readonly name: string;
+	readonly location: string;
+	readonly state?: string;
+}
+
+export interface HostAzureResourceGroupsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly groups: readonly HostAzureResourceGroupInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsVpcInfo {
+	readonly vpcId: string;
+	readonly cidrBlock?: string;
+	readonly isDefault: boolean;
+	readonly state?: string;
+	readonly name?: string;
+}
+
+export interface HostAwsVpcsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly vpcs: readonly HostAwsVpcInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpNetworkInfo {
+	readonly name: string;
+	readonly autoCreateSubnetworks: boolean;
+	readonly routingMode?: string;
+}
+
+export interface HostGcpNetworksPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly networks: readonly HostGcpNetworkInfo[];
+	readonly truncated: boolean;
+}
+
 export interface HostProviderDependency {
 	readonly display: string;
 	readonly status: 'locked' | 'unlocked' | 'lockOutsideConstraints' | 'noMatchingRelease' | 'conflict';
@@ -638,6 +782,15 @@ export type HostInboundMessage =
 	| { readonly type: 'awsEksVersions'; readonly data: HostAwsEksVersionsPayload }
 	| { readonly type: 'gcpMachineTypes'; readonly data: HostGcpMachineTypesPayload }
 	| { readonly type: 'gcpGkeVersions'; readonly data: HostGcpGkeVersionsPayload }
+	| { readonly type: 'azurePostgresSkus'; readonly data: HostAzurePostgresSkusPayload }
+	| { readonly type: 'awsRdsOfferings'; readonly data: HostAwsRdsOfferingsPayload }
+	| { readonly type: 'gcpSqlTiers'; readonly data: HostGcpSqlTiersPayload }
+	| { readonly type: 'azureStorageSkus'; readonly data: HostAzureStorageSkusPayload }
+	| { readonly type: 'awsAvailabilityZones'; readonly data: HostAwsAvailabilityZonesPayload }
+	| { readonly type: 'gcpZones'; readonly data: HostGcpZonesPayload }
+	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
+	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
+	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -708,6 +861,15 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzurePostgresSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsRdsOfferings'; readonly region: string; readonly engine: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpSqlTiers'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureStorageSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureResourceGroups'; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }

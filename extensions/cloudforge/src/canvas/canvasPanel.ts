@@ -25,6 +25,15 @@ import {
 	type CanvasAwsInstanceTypesPayload,
 	type CanvasGcpGkeVersionsPayload,
 	type CanvasGcpMachineTypesPayload,
+	type CanvasAzurePostgresSkusPayload,
+	type CanvasAwsRdsOfferingsPayload,
+	type CanvasGcpSqlTiersPayload,
+	type CanvasAzureStorageSkusPayload,
+	type CanvasAwsAvailabilityZonesPayload,
+	type CanvasGcpZonesPayload,
+	type CanvasAzureResourceGroupsPayload,
+	type CanvasAwsVpcsPayload,
+	type CanvasGcpNetworksPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
@@ -132,6 +141,15 @@ export interface CanvasPanelHost {
 	onLoadAwsEksVersions?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsEksVersionsPayload>;
 	onLoadGcpMachineTypes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpMachineTypesPayload>;
 	onLoadGcpGkeVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpGkeVersionsPayload>;
+	onLoadAzurePostgresSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzurePostgresSkusPayload>;
+	onLoadAwsRdsOfferings?(workspaceId: string, region: string, engine: string, refresh?: boolean): Promise<CanvasAwsRdsOfferingsPayload>;
+	onLoadGcpSqlTiers?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpSqlTiersPayload>;
+	onLoadAzureStorageSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureStorageSkusPayload>;
+	onLoadAwsAvailabilityZones?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsAvailabilityZonesPayload>;
+	onLoadGcpZones?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpZonesPayload>;
+	onLoadAzureResourceGroups?(workspaceId: string, refresh?: boolean): Promise<CanvasAzureResourceGroupsPayload>;
+	onLoadAwsVpcs?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsVpcsPayload>;
+	onLoadGcpNetworks?(workspaceId: string, refresh?: boolean): Promise<CanvasGcpNetworksPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<{ readonly ok: true; readonly report: CanvasDependencyReport } | { readonly ok: false; readonly code: string }>;
 	onReadModule?(
 		workspaceId: string,
@@ -1179,6 +1197,186 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const payload = await this.host.onLoadGcpGkeVersions(graph.workspaceId, message.location, message.refresh);
 				if (this.isSameGraph(graph)) {
 					this.post({ type: 'gcpGkeVersions', data: payload });
+				}
+				return;
+			}
+			case 'requestAzurePostgresSkus': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzurePostgresSkus) {
+					this.post({
+						type: 'azurePostgresSkus',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live Azure PostgreSQL SKU discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							skus: [],
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzurePostgresSkus(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azurePostgresSkus', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsRdsOfferings': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsRdsOfferings) {
+					this.post({
+						type: 'awsRdsOfferings',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live AWS RDS offering discovery is not available in this window.'),
+							region: message.region,
+							engine: message.engine,
+							refreshedAt: new Date().toISOString(),
+							instanceClasses: [],
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsRdsOfferings(graph.workspaceId, message.region, message.engine, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsRdsOfferings', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpSqlTiers': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpSqlTiers) {
+					this.post({
+						type: 'gcpSqlTiers',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live GCP Cloud SQL tier discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							tiers: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpSqlTiers(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpSqlTiers', data: payload });
+				}
+				return;
+			}
+			case 'requestAzureStorageSkus': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzureStorageSkus) {
+					this.post({
+						type: 'azureStorageSkus',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live Azure Storage SKU discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							skus: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzureStorageSkus(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azureStorageSkus', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsAvailabilityZones': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsAvailabilityZones) {
+					this.post({
+						type: 'awsAvailabilityZones',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live AWS Availability Zone discovery is not available in this window.'),
+							region: message.region,
+							refreshedAt: new Date().toISOString(),
+							zones: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsAvailabilityZones(graph.workspaceId, message.region, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsAvailabilityZones', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpZones': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpZones) {
+					this.post({
+						type: 'gcpZones',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live GCP zone discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							zones: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpZones(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpZones', data: payload });
+				}
+				return;
+			}
+			case 'requestAzureResourceGroups': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzureResourceGroups) {
+					this.post({
+						type: 'azureResourceGroups',
+						data: { status: 'failed', detail: l10n.t('Live Azure Resource Group inventory is not available in this window.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false },
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzureResourceGroups(graph.workspaceId, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azureResourceGroups', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsVpcs': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsVpcs) {
+					this.post({
+						type: 'awsVpcs',
+						data: { status: 'failed', detail: l10n.t('Live AWS VPC inventory is not available in this window.'), region: message.region, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false },
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsVpcs(graph.workspaceId, message.region, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsVpcs', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpNetworks': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpNetworks) {
+					this.post({
+						type: 'gcpNetworks',
+						data: { status: 'failed', detail: l10n.t('Live GCP Network inventory is not available in this window.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false },
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpNetworks(graph.workspaceId, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpNetworks', data: payload });
 				}
 				return;
 			}

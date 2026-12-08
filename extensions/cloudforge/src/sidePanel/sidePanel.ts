@@ -54,6 +54,12 @@ export interface SidePanelHost {
 	/** The cloud service icon for a Terraform resource type, when its catalogue has loaded. */
 	resourceIcon?(resourceType: string): Uri | undefined;
 	readonly onDidChangeResourceIcons?: Event<void>;
+	/** Notifies the extension host when cloud connections or sign-in state change so session caches invalidate. */
+	onCloudConnectionsChanged?(provider?: CloudProvider): void;
+	/** Pushes a completed SignInCheck to the extension host so the Status Bar & Bottom Panel stay in sync. */
+	onSignInChecked?(provider: CloudProvider, check: SignInCheck): void;
+	/** Opens an opt-in Guarded Cloud CLI terminal verified by Rust `prepareCloudTerminal`. */
+	openCloudTerminal?(provider: CloudProvider, intent: 'shell' | 'signIn', overrideCommand?: string): Promise<void>;
 }
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -122,6 +128,7 @@ class SidePanelData implements Disposable {
 		} else if (changed) {
 			delete this.signInChecks[changed];
 		}
+		this.host.onCloudConnectionsChanged?.(changed);
 		this.changeEmitter.fire();
 	}
 
@@ -142,7 +149,9 @@ class SidePanelData implements Disposable {
 					this.aliasChecks[key] = check;
 				} else {
 					this.signInChecks[provider] = check;
+					this.host.onSignInChecked?.(provider, check);
 				}
+				this.host.onCloudConnectionsChanged?.(provider);
 			}
 			return check ? { ok: true, check } : { ok: false, error: result.ok ? 'UNREADABLE' : result.error.code };
 		} finally {
@@ -619,56 +628,60 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		}
 		const picked = account === 'manual' ? undefined : account;
 		if (provider === 'azure') {
-			let cloud: string | undefined;
-			let tenantId: string | undefined;
-			let subscriptionId: string | undefined;
 			if (picked?.provider === 'azure') {
-				({ cloud, tenantId, subscriptionId } = picked);
+				// 1-click link from live CLI list: auto-populate label from subscription name, no extra modal prompts.
+				const label = (existing.label || picked.name.slice(0, 128)).trim();
+				binding = { cloud: picked.cloud, tenantId: picked.tenantId, subscriptionId: picked.subscriptionId, ...(label ? { label } : {}) };
 			} else {
-				cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
-				tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
-				subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				const cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
+				const tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				const subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				if (!cloud || !tenantId || !subscriptionId) {
+					return;
+				}
+				// An alias reads its account through provider block variables; a stored key never reaches it.
+				const clientId = alias ? '' : await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				if (clientId === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { cloud, tenantId, subscriptionId, ...(clientId ? { clientId } : {}), ...(label ? { label } : {}) };
 			}
-			if (!cloud || !tenantId || !subscriptionId) {
-				return;
-			}
-			// An alias reads its account through provider block variables; a stored key never reaches it.
-			const clientId = alias ? '' : await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
-			if (clientId === undefined) {
-				return;
-			}
-			const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label ?? (picked?.provider === 'azure' ? picked.name.slice(0, 128) : undefined), optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { cloud, tenantId, subscriptionId, ...(clientId ? { clientId } : {}), ...(label ? { label } : {}) };
 		} else if (provider === 'aws') {
-			const profile = picked?.provider === 'aws'
-				? picked.profile
-				: await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
-			const region = profile && await ask(title, l10n.t('Default region (optional, for example eu-west-2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) });
-			if (!profile || region === undefined) {
-				return;
+			if (picked?.provider === 'aws') {
+				binding = { profile: picked.profile, ...(existing.region ? { region: existing.region } : {}), ...(existing.label ? { label: existing.label } : {}) };
+			} else {
+				const profile = await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
+				const region = profile && await ask(title, l10n.t('Default region (optional, for example eu-west-2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) });
+				if (!profile || region === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { profile, ...(region ? { region } : {}), ...(label ? { label } : {}) };
 			}
-			const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { profile, ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		} else {
-			const projectId = picked?.provider === 'google'
-				? picked.projectId
-				: await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
-			const configuration = projectId && await ask(title, l10n.t('gcloud configuration (optional)'), { value: existing.configuration, optional: true, validate: name => /^[A-Za-z0-9_-]{1,64}$/.test(name) });
-			const region = configuration !== undefined && projectId ? await ask(title, l10n.t('Default region (optional, for example europe-west2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) }) : undefined;
-			if (!projectId || configuration === undefined || region === undefined) {
-				return;
+			if (picked?.provider === 'google') {
+				const label = (existing.label || picked.name?.slice(0, 128) || '').trim();
+				binding = { projectId: picked.projectId, ...(existing.configuration ? { configuration: existing.configuration } : {}), ...(existing.region ? { region: existing.region } : {}), ...(label ? { label } : {}) };
+			} else {
+				const projectId = await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
+				const configuration = projectId && await ask(title, l10n.t('gcloud configuration (optional)'), { value: existing.configuration, optional: true, validate: name => /^[A-Za-z0-9_-]{1,64}$/.test(name) });
+				const region = configuration !== undefined && projectId ? await ask(title, l10n.t('Default region (optional, for example europe-west2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) }) : undefined;
+				if (!projectId || configuration === undefined || region === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
 			}
-			const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		}
 		const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider, binding, ...(alias ? { alias } : {}) });
 		if (!result.ok) {
@@ -789,7 +802,15 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				void window.showInformationMessage(l10n.t('Run this in a terminal: {0}', command));
 				return;
 			}
-			// Typed, not run: the person reads it and presses Enter. Sign-in stays with the CLI.
+			if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
+				void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by cloudforge.cloudTerminal.enabled. Run in your own terminal: {0}', command));
+				return;
+			}
+			if (host.openCloudTerminal) {
+				await host.openCloudTerminal(provider, 'signIn', command);
+				return;
+			}
+			// Fallback only when host terminal launcher is not wired.
 			const terminal = window.terminals.find(item => item.name === 'CloudForge sign-in') ?? window.createTerminal({ name: 'CloudForge sign-in' });
 			terminal.show();
 			terminal.sendText(command, false);
@@ -979,12 +1000,19 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		renderAccounts();
 	};
 
-	const typeInTerminal = (command: string) => {
+	const typeInTerminal = async (provider: CloudProvider, command: string) => {
 		if (!workspace.isTrusted) {
 			void window.showInformationMessage(l10n.t('Run this in a terminal: {0}', command));
 			return;
 		}
-		// Typed, not run: the person reads it and presses Enter. Sign-in stays with the CLI.
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
+			void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by cloudforge.cloudTerminal.enabled. Run in your own terminal: {0}', command));
+			return;
+		}
+		if (host.openCloudTerminal) {
+			await host.openCloudTerminal(provider, 'signIn', command);
+			return;
+		}
 		const terminal = window.terminals.find(item => item.name === 'CloudForge sign-in') ?? window.createTerminal({ name: 'CloudForge sign-in' });
 		terminal.show();
 		terminal.sendText(command, false);
@@ -1102,7 +1130,13 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				if (message.command === 'awsSsoLogin' && profile && /^[A-Za-z0-9_.-]{1,64}$/.test(profile)) {
 					command += ` --profile ${profile}`;
 				}
-				typeInTerminal(command);
+				await typeInTerminal(message.provider, command);
+				return;
+			}
+			case 'openTerminal': {
+				if (host.openCloudTerminal) {
+					await host.openCloudTerminal(message.provider, 'shell');
+				}
 				return;
 			}
 			case 'installCli':

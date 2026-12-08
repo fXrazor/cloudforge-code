@@ -8,6 +8,122 @@ Each architecture on that page is a lane plus a side inspector. The newest saved
 
 `previewRestoreSnapshot` returns the saved text of that one file as `restoredContents`. `listRecoverySnapshots` returns `sourceRevision` and still no file contents. An older service that omits the text says so and opens the current file.
 
+## CF-SDK-001 Studio ↔ Live Inventory Bridge (Inline Azure RG, AWS VPC & GCP Network Pickers) — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-studio-inventory-bridge` (based on `origin/main` `7b3fc3727652`). Reuses Backend `7416eb1` (`listAzureResourceGroups`, `listAwsVpcs`, `listGcpNetworks`). No installer build run.
+- **What changed:**
+  - **Extension host (`canvas/protocol.ts`, `canvas/canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added `requestAzureResourceGroups`, `requestAwsVpcs`, and `requestGcpNetworks` canvas messages, handlers, and session-only in-memory caches (`cachedAzureResourceGroups`, `cachedAwsVpcs`, `cachedGcpNetworks` — all invalidated automatically by `clearLiveOfferingsCaches` on connection or workspace change).
+  - **Studio webview (`inventoryOfferings.ts`, `inventoryOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceWorkspace.tsx`, `ResourceFields.tsx`):** Added explicit user-initiated **"Use existing …"** inline searchable pickers right in the resource inspector:
+    - Any `azurerm_*` resource's `resource_group_name` → live Azure Resource Groups (`name · location · state`)
+    - Any `aws_*` resource's `vpc_id` → live AWS VPCs in the resource's region (`vpcId · Default · name · CIDR`)
+    - Any `google_*` resource's `network` → live GCP VPC Networks (`name · routingMode · Auto/Custom subnets`)
+- **Checks run here (fresh):**
+  - Extension `tsc --noEmit` + `node esbuild.mts` + CF-SDK extension tests (`azureVmOfferings`, `cloudOpsPanel`, `cloudTerminal`): **12/12 passed**.
+  - Studio `pnpm run check` + `pnpm run build:webview` + CF-SDK Studio tests (`azureVmOfferings`, `awsOfferings`, `gcpOfferings`, `dbOfferings`, `storageZonesOfferings`, `inventoryOfferings`): **17/17 passed**.
+- **Next:** Ready for **#3 (Per-Architecture Environment Safety / Dev-Prod badges)** or a staged Windows x64 installer build in `Z:\CFStage` whenever you say go.
+
+## CF-SDK-001 UX Quick Win Pass: 1-Click Account Linking, Guarded Terminal Reuse, Freshness & Used-Here Badges — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-ux-quick-wins` (based on `origin/main` `181331f900fe`). No installer build run.
+- **What changed:**
+  - **1-click account linking (`sidePanel/sidePanel.ts`):** Selecting a live Azure subscription, AWS profile, or GCP project from the CLI list now links immediately with auto-populated label and zero extra modal prompts (manual entry still preserves the full wizard).
+  - **Guarded Cloud Terminal reuse (`extension.ts`):** `openGuardedCloudTerminal` still runs `workspace.isTrusted`, `cloudforge.cloudTerminal.enabled`, and Rust `prepareCloudTerminal` every time, then focuses an existing `CloudForge · <Provider> CLI` terminal if already open instead of spawning duplicate tabs.
+  - **Bottom Panel polish (`cloudOpsPanel.ts`, `cloudOpsPanel.test.ts`, `extension.ts`):** Added `"Used here"` architecture badges (reacting live to `provider.onDidChangeGraph`) and `"Checked just now / Xm ago / Xh ago"` sign-in freshness timestamps (`formatCheckedAge`). Kept the 3 provider Activity Bar icons intact because `sidePanel.test.ts` explicitly tests them.
+- **Checks run here (fresh):**
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** Ready for **#2 (Studio ↔ Live Inventory Bridge: inline RG/VPC/Network pickers in `ResourceFields.tsx`)**, **#3 (Per-Architecture Environment Safety)**, or a staged Windows installer build in `Z:\CFStage` when you say go.
+
+## CF-SDK-001 V8: Audit Hardening & Cloud Operations Polish — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v8-audit-fixes` (based on `origin/main` `623f06eceef8`). Paired with Backend `7416eb1` (`fXrazor/cloudforge-backend:main`, added Windows junction CLI refusal test `ensure_outside_rejects_junction_resolving_into_workspace`, 28/28 `credentials::tests` passed). No installer build run.
+- **What changed (all 6 audit findings resolved):**
+  1. **Untrusted workspace guard (`extension.ts`):** `openGuardedCloudTerminal` now fails closed when `!workspace.isTrusted`.
+  2. **Closed legacy unguarded terminal bypasses (`sidePanel.ts`):** Both legacy `window.createTerminal` paths now enforce `workspace.isTrusted` + `cloudforge.cloudTerminal.enabled` and route through `host.openCloudTerminal` (`prepareCloudTerminal`).
+  3. **Unlinked provider sign-in detection (`extension.ts`):** `checkCloudOpsSignIn` falls back to read-only `listCloudAccounts` for unlinked providers so the `CloudForge Cloud` bottom panel accurately reports which CLIs are signed in even before linking.
+  4. **Sign-in state sync (`sidePanel.ts` → `extension.ts`):** Added `onSignInChecked` callback so Side Panel & Command Palette sign-in checks immediately update the Status Bar and Bottom Panel.
+  5. **Persisted regions & one-click Inventory copy (`cloudOpsPanel.ts`, `cloudOpsPanel.test.ts`, `extension.ts`):** Region inputs persist across re-renders; Azure RG, AWS VPC, and GCP Network rows now include **Copy** and **Copy data** (Terraform `data` source block) buttons with strict input validation.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** CF-SDK-001 V1–V8 is thoroughly completed, audited, and hardened across both repos; ready whenever the user wants a staged Windows installer build in `Z:\CFStage` (remember to ask installer destination before publishing).
+
+## CF-SDK-001 V7: GCP Compute Quotas & Read-Only Multi-Cloud Inventory in CloudForge Cloud Bottom Panel — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v7-inventory-gcp-quotas` (based on `origin/main` `d6a52225e9aa`). Paired with Backend `775bdab` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listGcpComputeQuotas'`, `'listAzureResourceGroups'`, `'listAwsVpcs'`, and `'listGcpNetworks'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **CloudForge Cloud Bottom Panel (`extensions/cloudforge/src/cloudOpsPanel.ts`, `test/cloudOpsPanel.test.ts`, `extension.ts`):**
+    - Completed the 3-cloud quota triad with **GCP Compute Quotas** (`us-central1` default, highlights `>= 80%` usage).
+    - Added **Read-Only Live Inventory** actions & tables for **Azure Resource Groups**, **AWS VPCs**, and **GCP VPC Networks** (all explicit user-initiated, session-only, cleared automatically on workspace switch).
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** Ready for user review or further Cloud Operations refinements before cutting any installer build.
+
+## CF-SDK-001 V6: VS Code Bottom Panel ("CloudForge Cloud" Sign-In Tracker + Live Regional Quotas), Status Bar & Workspace Cache Isolation — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v6-cloud-ops-panel` (based on `origin/main` `48b465035b79`). Paired with Backend `7b00575` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listAzureComputeQuotas'` and `'listAwsComputeQuotas'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **VS Code Bottom Panel (`CloudForge Cloud`) & Status Bar:** Added `viewsContainers.panel` (`cloudforge-cloud-ops`) + `cloudforge.cloudOps` webview view in `extensions/cloudforge/package.json` and `package.nls.json`. Implemented pure CSP-strict panel renderer, quota parsers, message validator, and status bar formatter in `extensions/cloudforge/src/cloudOpsPanel.ts` + `test/cloudOpsPanel.test.ts`.
+  - **Wired in `extensions/cloudforge/src/extension.ts`:**
+    - Tracks live sign-in status for Azure, AWS, and Google Cloud in the bottom panel and compact Status Bar item (`$(cloud) Azure ✓ · AWS !` — clicking focuses `CloudForge Cloud`).
+    - Explicit user-initiated regional Compute quota checks for Azure (`az vm list-usage`, highlights `>= 80%` utilization) and AWS (`aws service-quotas` EC2).
+    - Inline Guarded Terminal & Sign-In buttons (respecting `cloudforge.cloudTerminal.enabled`).
+    - Workspace-switch cache isolation: `projectChanged.event` now clears all 14 session-only live offering caches and refreshes Cloud Ops state.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
+- **Next:** Continue refining CloudForge Desktop Cloud Operations & security before cutting any installer build.
+
+## CF-SDK-001 Security Hardening, Cache Invalidation & Guarded Cloud Terminal — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-security-hardening-and-terminal` (based on `origin/main` `d36accd3e234`). Paired with Backend `c9ef867` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1). No installer build run (held per user instruction until thoroughly refined).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'prepareCloudTerminal'` (`workspaceId`, `provider`, optional `intent` in `'shell' | 'signIn'`) in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **Opt-in Guarded Cloud Terminal:** Added `cloudforge.cloudTerminal.enabled` setting (default `true`, can be turned off in strict environments) and commands `cloudforge.openCloudTerminal` ("Open Guarded Cloud Terminal…") and `cloudforge.signInCloudTerminal` ("Sign In to Cloud CLI in Terminal…") in `extensions/cloudforge/package.json` + `package.nls.json`.
+  - **Defense-in-depth terminal sanitizer (`extensions/cloudforge/src/cloudTerminal.ts` + `test/cloudTerminal.test.ts`):** Strictly parses Rust `prepareCloudTerminal` responses, enforces an explicit non-secret env allowlist (`ALLOWED_TERMINAL_ENV_KEYS` + `isForbiddenSecretEnvKey` rejecting any `*SECRET*`, `*TOKEN*`, `*KEY*`, `*PASSWORD*`, `*CREDENTIAL*`, `*AUTH*`), validates fixed sign-in commands, prepends only the Rust-verified external `cliDir` to `PATH` (refusing in-project CLIs via `SCOPE_DENIED`), and displays the masked context summary + security notice banner.
+  - **Side Panel & cache invalidation (`sidePanel/model.ts`, `sidePanel/sidePanel.ts`, `extension.ts`):** Added "Open Guarded <Provider> Terminal" button to Cloud Accounts, routed standard sign-in actions through `prepareCloudTerminal`, updated the "How CloudForge keeps your credentials safe" section, and wired `onCloudConnectionsChanged` → `clearLiveOfferingsCaches(provider)` so linking, unlinking, storing keys, or re-checking sign-in immediately invalidates session-only live offering caches.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
+  - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **309/309 passed** (0 failures, including `cloudTerminal.test.ts` and `azureVmOfferings.test.ts`).
+- **Next:** Continue refining CloudForge Desktop cloud operations & security before cutting any installer build.
+
+## CF-SDK-001 V5: Azure Storage SKUs & AWS/GCP Availability Zones (`listAzureStorageSkus`, `listAwsAvailabilityZones`, `listGcpZones`) — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v5-storage-and-zones` (based on `origin/main` `d509f3d6ef86`). Paired with Backend `3a7a792` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listAzureStorageSkus'`, `'listAwsAvailabilityZones'`, and `'listGcpZones'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **Extension host:** Added V5 protocol types, validators, capped response parsers, message handlers, and session-only in-memory caches in `extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, and `extension.ts` + unit tests in `extensions/cloudforge/test/azureVmOfferings.test.ts` (8/8 passed).
+  - **Studio webview:** Added `extensions/cloudforge/studio/src/storageZonesOfferings.ts` + `storageZonesOfferings.test.ts` (wired into `studio/package.json`), updated `webviewBridge.ts`, `App.tsx`, `ResourceWorkspace.tsx`, and `ResourceFields.tsx` with explicit user-initiated pickers for:
+    - `azurerm_storage_account` (`account_replication_type` and `account_tier`)
+    - `aws_subnet`, `aws_ebs_volume`, `aws_instance`, `aws_db_instance` (`availability_zone`)
+    - `google_compute_instance`, `google_compute_disk`, `google_compute_instance_template` (`zone`)
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts` + `test/azureVmOfferings.test.ts`: **8/8 passed**.
+  - Studio `pnpm run check` + `pnpm run build:webview` + CF-SDK unit tests (`azureVmOfferings`, `awsOfferings`, `gcpOfferings`, `dbOfferings`, `storageZonesOfferings`): **16/16 passed**.
+- **Next:** Live-smoke `Z:\CFStage\service-3a7a792\cloudforge-service.exe` across the V5 RPCs.
+
+## CF-SDK-001 V4: Multi-Cloud Managed Database Offerings (`listAzurePostgresSkus`, `listAwsRdsOfferings`, `listGcpSqlTiers`) — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v4-managed-db-offerings` (based on `origin/main` `3035af4aa598`). Paired with Backend `1738962` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listAzurePostgresSkus'`, `'listAwsRdsOfferings'` (strict 10-engine allowlist), and `'listGcpSqlTiers'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **Extension host:** Added V4 protocol types, message validators, strict response parsers (capped at 200), handlers, and session-only in-memory caches in `extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, and `extension.ts` + unit tests in `extensions/cloudforge/test/azureVmOfferings.test.ts`.
+  - **Studio webview:** Added `extensions/cloudforge/studio/src/dbOfferings.ts` + `dbOfferings.test.ts` (wired into `studio/package.json`), updated `webviewBridge.ts`, `App.tsx`, `ResourceWorkspace.tsx`, and `ResourceFields.tsx` with explicit user-initiated live pickers for `azurerm_postgresql_flexible_server` (`sku_name` + `version`), `aws_db_instance` (`instance_class` + `engine_version`), and `google_sql_database_instance` (`tier` + `settings.tier` preset). Manual entry preserved; session-only notices shown; never auto-runs on mount.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts` + all `extensions/cloudforge/test/*.test.ts`: passed (including 7/7 in `azureVmOfferings.test.ts`).
+  - Studio `pnpm run check` + `pnpm run build:webview`: clean (exit 0).
+  - Studio `node --test src/dbOfferings.test.ts src/azureVmOfferings.test.ts src/awsOfferings.test.ts src/gcpOfferings.test.ts`: **14/14 passed** (full Studio suite 490/491; 1 unrelated pre-existing `providerForms.test.ts:44` failure on `origin/main` `3035af4aa598` where `azurerm_linux_virtual_machine_scale_set` now has 9 curated fields instead of 0).
+- **Next:** Stage and live-smoke the V4 release `cloudforge-service.exe` in `Z:\CFStage` against all 11 CF-SDK-001 RPCs.
+
 ## Local lists are read after the first paint (7 December 2026)
 
 The resource palette, the icon library, and History were blank until their file or the service answered, and the palette said it was loading even when that file was already in memory. The canvas still draws first. The three provider catalogues and the icon index are then read while the machine is idle, one catalogue at a time. Opening a list that has already been read shows it on that paint. History is asked for when the architecture opens, so the History tab is usually filled before it is clicked. A plan, a check, or a live cloud list still waits, because that work is not on this machine. Not clicked through. Not in the installed app.

@@ -893,6 +893,7 @@ export type CloudAccountsMessage =
 	| { readonly type: 'checkSignIn'; readonly provider: CloudProvider; readonly alias: string }
 	| { readonly type: 'copyBlock'; readonly provider: CloudProvider; readonly alias: string }
 	| { readonly type: 'signIn'; readonly provider: CloudProvider; readonly command: SignInCommand }
+	| { readonly type: 'openTerminal'; readonly provider: CloudProvider }
 	| { readonly type: 'installCli'; readonly provider: CloudProvider }
 	| { readonly type: 'storeKey'; readonly provider: CloudProvider }
 	| { readonly type: 'deleteKey'; readonly provider: CloudProvider }
@@ -926,6 +927,7 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 		case 'addAlias':
 		case 'linkManually':
 		case 'installCli':
+		case 'openTerminal':
 			return { type: message.type, provider };
 		case 'storeKey':
 		case 'deleteKey':
@@ -1178,7 +1180,8 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 			rows.push(`<li><div><strong>Application Default Credentials (for Terraform)</strong><div class="muted">What the Google provider uses to plan. Recommended by Google over key files.</div></div>${button('Type gcloud auth application-default login', { message: 'signIn', provider, command: 'gcloudAdc' })}</li>`);
 		}
 		const install = connection && !connection.cliFound ? `<p class="note warn">${escapeHtml(connection.signIn)} was not found. ${button('Install it', { message: 'installCli', provider })}</p>` : '';
-		return `<section class="card"><h2>Sign in</h2><p class="muted">CloudForge types the command into a terminal for you to run. It never sees your password or tokens.</p>${install}<ul class="signin">${rows.join('')}</ul></section>`;
+		const openShell = input.projectOpen ? `<div class="actions">${button(`Open Guarded ${label} Terminal`, { message: 'openTerminal', provider })}</div>` : '';
+		return `<section class="card"><header><h2>Sign in &amp; Cloud CLI</h2>${openShell}</header><p class="muted">CloudForge launches a Guarded Cloud Terminal with your verified external CLI and non-secret project context only. Stored keys are never exported to terminals.</p>${install}<ul class="signin">${rows.join('')}</ul></section>`;
 	})();
 
 	const keys = input.projectOpen && provider !== 'google' && connection?.linked
@@ -1192,6 +1195,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 <li>Provider aliases read their account from variables CloudForge sets only for the plan, so account IDs stay out of your Terraform files.</li>
 <li>A key you choose to store goes to Windows Credential Manager for your Windows user only, and is never shown again.</li>
 <li>The credential check reads your project files on this PC and reports where a secret, key file or unprotected state is, never its value.</li>
+<li>Guarded Cloud Terminals verify the external CLI path (refusing any CLI inside the project folder), never export stored keys, and can be disabled via <code>cloudforge.cloudTerminal.enabled</code>.</li>
 </ul></details>`;
 
 	return `<!DOCTYPE html>

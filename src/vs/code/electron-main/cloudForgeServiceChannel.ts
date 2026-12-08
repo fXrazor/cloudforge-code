@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -798,7 +798,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listAzureVmSizes':
 		case 'listAzureAksVersions':
 		case 'listAzureDiskSkus':
-		case 'listAzureVmImages': {
+		case 'listAzureVmImages':
+		case 'listAzurePostgresSkus':
+		case 'listAzureStorageSkus':
+		case 'listAzureComputeQuotas': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'location', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -816,7 +819,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			return { workspaceId: value.workspaceId, location, ...(subscriptionId ? { subscriptionId } : {}) };
 		}
 		case 'listAwsInstanceTypes':
-		case 'listAwsEksVersions': {
+		case 'listAwsEksVersions':
+		case 'listAwsAvailabilityZones':
+		case 'listAwsComputeQuotas':
+		case 'listAwsVpcs': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'region', 'profile']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -837,8 +843,37 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			}
 			return { workspaceId: value.workspaceId, region, ...(profile ? { profile } : {}) };
 		}
+		case 'listAwsRdsOfferings': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'region', 'engine', 'profile']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
+			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
+				return undefined;
+			}
+			const engine = typeof value.engine === 'string' ? value.engine.trim().toLowerCase() : '';
+			const allowedEngines = ['postgres', 'mysql', 'mariadb', 'aurora-postgresql', 'aurora-mysql', 'sqlserver-ee', 'sqlserver-se', 'sqlserver-ex', 'sqlserver-web', 'oracle-ee'];
+			if (!allowedEngines.includes(engine)) {
+				return undefined;
+			}
+			let profile: string | undefined;
+			if (value.profile !== undefined) {
+				if (typeof value.profile !== 'string') {
+					return undefined;
+				}
+				const trimmed = value.profile.trim();
+				if (trimmed.length < 1 || trimmed.length > 64 || trimmed.startsWith('-') || !/^[A-Za-z0-9_.-]+$/.test(trimmed)) {
+					return undefined;
+				}
+				profile = trimmed;
+			}
+			return { workspaceId: value.workspaceId, region, engine, ...(profile ? { profile } : {}) };
+		}
 		case 'listGcpMachineTypes':
-		case 'listGcpGkeVersions': {
+		case 'listGcpGkeVersions':
+		case 'listGcpSqlTiers':
+		case 'listGcpZones':
+		case 'listGcpComputeQuotas': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'location', 'projectId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -858,6 +893,47 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				projectId = trimmed;
 			}
 			return { workspaceId: value.workspaceId, location, ...(projectId ? { projectId } : {}) };
+		}
+		case 'prepareCloudTerminal': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'provider', 'intent']) || !isOpaqueId(value.workspaceId) || !cloudProviders.has(value.provider as string)) {
+				return undefined;
+			}
+			if (value.intent !== undefined && value.intent !== 'shell' && value.intent !== 'signIn') {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				provider: value.provider,
+				...(value.intent !== undefined ? { intent: value.intent } : {}),
+			};
+		}
+		case 'listAzureResourceGroups': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			let subscriptionId: string | undefined;
+			if (value.subscriptionId !== undefined) {
+				if (typeof value.subscriptionId !== 'string' || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value.subscriptionId.trim())) {
+					return undefined;
+				}
+				subscriptionId = value.subscriptionId.trim().toLowerCase();
+			}
+			return { workspaceId: value.workspaceId, ...(subscriptionId ? { subscriptionId } : {}) };
+		}
+		case 'listGcpNetworks': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'projectId']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			let projectId: string | undefined;
+			if (value.projectId !== undefined) {
+				if (typeof value.projectId !== 'string') { return undefined; }
+				const trimmed = value.projectId.trim().toLowerCase();
+				if (trimmed.length < 6 || trimmed.length > 30 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(trimmed) || trimmed.includes('--')) {
+					return undefined;
+				}
+				projectId = trimmed;
+			}
+			return { workspaceId: value.workspaceId, ...(projectId ? { projectId } : {}) };
 		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':

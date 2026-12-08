@@ -331,6 +331,150 @@ export interface CanvasGcpGkeVersionsPayload {
 	readonly truncated: boolean;
 }
 
+export interface CanvasAzurePostgresSkuInfo {
+	readonly skuName: string;
+	readonly tier: string;
+	readonly vCores?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly zoneRedundantHa: boolean;
+}
+
+export interface CanvasAzurePostgresSkusPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzurePostgresSkuInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsRdsInstanceClassInfo {
+	readonly name: string;
+	readonly multiAz: boolean;
+}
+
+export interface CanvasAwsRdsOfferingsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly engine: string;
+	readonly refreshedAt: string;
+	readonly instanceClasses: readonly CanvasAwsRdsInstanceClassInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpSqlTierInfo {
+	readonly name: string;
+	readonly ramBytes?: number;
+	readonly diskQuotaBytes?: number;
+}
+
+export interface CanvasGcpSqlTiersPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly tiers: readonly CanvasGcpSqlTierInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureStorageSkuInfo {
+	readonly name: string;
+	readonly tier: string;
+	readonly kind: string;
+	readonly replication: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface CanvasAzureStorageSkusPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzureStorageSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsAvailabilityZoneInfo {
+	readonly zoneName: string;
+	readonly zoneId?: string;
+	readonly zoneType?: string;
+	readonly state?: string;
+}
+
+export interface CanvasAwsAvailabilityZonesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly CanvasAwsAvailabilityZoneInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpZoneInfo {
+	readonly name: string;
+	readonly status?: string;
+}
+
+export interface CanvasGcpZonesPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly CanvasGcpZoneInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAzureResourceGroupInfo {
+	readonly name: string;
+	readonly location: string;
+	readonly state?: string;
+}
+
+export interface CanvasAzureResourceGroupsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly groups: readonly CanvasAzureResourceGroupInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsVpcInfo {
+	readonly vpcId: string;
+	readonly cidrBlock?: string;
+	readonly isDefault: boolean;
+	readonly state?: string;
+	readonly name?: string;
+}
+
+export interface CanvasAwsVpcsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly vpcs: readonly CanvasAwsVpcInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpNetworkInfo {
+	readonly name: string;
+	readonly autoCreateSubnetworks: boolean;
+	readonly routingMode?: string;
+}
+
+export interface CanvasGcpNetworksPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly networks: readonly CanvasGcpNetworkInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -961,6 +1105,42 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasGcpGkeVersionsPayload;
 	}
 	| {
+		readonly type: 'azurePostgresSkus';
+		readonly data: CanvasAzurePostgresSkusPayload;
+	}
+	| {
+		readonly type: 'awsRdsOfferings';
+		readonly data: CanvasAwsRdsOfferingsPayload;
+	}
+	| {
+		readonly type: 'gcpSqlTiers';
+		readonly data: CanvasGcpSqlTiersPayload;
+	}
+	| {
+		readonly type: 'azureStorageSkus';
+		readonly data: CanvasAzureStorageSkusPayload;
+	}
+	| {
+		readonly type: 'awsAvailabilityZones';
+		readonly data: CanvasAwsAvailabilityZonesPayload;
+	}
+	| {
+		readonly type: 'gcpZones';
+		readonly data: CanvasGcpZonesPayload;
+	}
+	| {
+		readonly type: 'azureResourceGroups';
+		readonly data: CanvasAzureResourceGroupsPayload;
+	}
+	| {
+		readonly type: 'awsVpcs';
+		readonly data: CanvasAwsVpcsPayload;
+	}
+	| {
+		readonly type: 'gcpNetworks';
+		readonly data: CanvasGcpNetworksPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -1097,6 +1277,15 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzurePostgresSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsRdsOfferings'; readonly region: string; readonly engine: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpSqlTiers'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureStorageSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureResourceGroups'; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1743,7 +1932,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		case 'requestAzureVmSizes':
 		case 'requestAzureAksVersions':
 		case 'requestAzureDiskSkus':
-		case 'requestAzureVmImages': {
+		case 'requestAzureVmImages':
+		case 'requestAzurePostgresSkus':
+		case 'requestAzureStorageSkus': {
 			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 			if (!/^[a-z0-9]{2,40}$/.test(location)) {
 				return undefined;
@@ -1752,7 +1943,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestAwsInstanceTypes':
-		case 'requestAwsEksVersions': {
+		case 'requestAwsEksVersions':
+		case 'requestAwsAvailabilityZones':
+		case 'requestAwsVpcs': {
 			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
 			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
 				return undefined;
@@ -1760,14 +1953,34 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
 			return { type: value.type, region, ...(refresh !== undefined ? { refresh } : {}) };
 		}
+		case 'requestAwsRdsOfferings': {
+			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
+			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
+				return undefined;
+			}
+			const engine = typeof value.engine === 'string' ? value.engine.trim().toLowerCase() : '';
+			const allowedEngines = ['postgres', 'mysql', 'mariadb', 'aurora-postgresql', 'aurora-mysql', 'sqlserver-ee', 'sqlserver-se', 'sqlserver-ex', 'sqlserver-web', 'oracle-ee'];
+			if (!allowedEngines.includes(engine)) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: 'requestAwsRdsOfferings', region, engine, ...(refresh !== undefined ? { refresh } : {}) };
+		}
 		case 'requestGcpMachineTypes':
-		case 'requestGcpGkeVersions': {
+		case 'requestGcpGkeVersions':
+		case 'requestGcpSqlTiers':
+		case 'requestGcpZones': {
 			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 			if (location.length < 4 || location.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(location) || !location.includes('-') || location.includes('--')) {
 				return undefined;
 			}
 			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
 			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
+		}
+		case 'requestAzureResourceGroups':
+		case 'requestGcpNetworks': {
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestSchemaDiff': {
 			const parseKey = (raw: unknown) => {
