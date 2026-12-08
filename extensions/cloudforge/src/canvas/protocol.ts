@@ -955,6 +955,8 @@ export interface CanvasHistoryStep {
 	readonly detail: string;
 	readonly added?: readonly string[];
 	readonly changed?: readonly string[];
+	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
+	readonly tag?: string;
 }
 
 /** Which graph the inspector is showing. A file graph is one file inside one architecture. */
@@ -963,6 +965,8 @@ export interface CanvasHistoryScope {
 	readonly title: string;
 	readonly fileName?: string;
 	readonly restore: string;
+	/** `revisions`: steps are Restore Center revisions; the action opens a restore plan, not a one-step undo. */
+	readonly source?: 'revisions' | 'operations';
 }
 
 export type ExtensionToWebviewMessage =
@@ -1244,6 +1248,8 @@ export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | '
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
+	/** Opens the Restore Center on this architecture, optionally on one revision. */
+	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
 	/** Compare one saved step's file with the file on disk. No step id opens the current file. */
@@ -1734,6 +1740,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'ready' };
 		case 'requestRecoveryHistory':
 			return { type: 'requestRecoveryHistory' };
+		case 'openRestoreCenter':
+			if (value.revisionId !== undefined && (typeof value.revisionId !== 'string' || !/^[0-9a-f]{32}$/.test(value.revisionId))) {
+				return undefined;
+			}
+			return { type: 'openRestoreCenter', ...(typeof value.revisionId === 'string' ? { revisionId: value.revisionId } : {}) };
 		case 'restoreRecoverySnapshot':
 			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
 		case 'revertHistoryStep':

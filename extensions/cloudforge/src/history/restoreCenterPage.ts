@@ -87,13 +87,13 @@ button, select, input { font: inherit; color: inherit; }
 .banner.info { background: var(--vscode-editorWidget-background); }
 .main { flex: 1; display: flex; min-height: 0; }
 .graph { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.graph-head { display: grid; grid-template-columns: var(--graph-width, 66px) 1fr 150px 110px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--vscode-descriptionForeground); padding: 4px 0; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.graph-head { display: grid; grid-template-columns: var(--graph-width, 66px) 1fr 210px 100px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--vscode-descriptionForeground); padding: 4px 0; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 .graph-head span { padding: 0 8px; }
 .viewport { flex: 1; overflow-y: auto; position: relative; }
 .spacer-rows { width: 1px; }
-.lanes { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.lanes { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 1; }
 .rows { position: absolute; left: 0; right: 0; top: 0; }
-.row { position: absolute; left: 0; right: 0; height: var(--row); display: grid; grid-template-columns: var(--graph-width, 66px) 1fr 150px 110px; align-items: center; cursor: pointer; border-left: 2px solid transparent; }
+.row { position: absolute; left: 0; right: 0; height: var(--row); display: grid; grid-template-columns: var(--graph-width, 66px) 1fr 210px 100px; align-items: center; cursor: pointer; border-left: 2px solid transparent; }
 .row:hover { background: var(--vscode-list-hoverBackground); }
 .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); border-left-color: var(--vscode-focusBorder); }
 .row.compare { box-shadow: inset 0 0 0 1px var(--vscode-charts-yellow); }
@@ -111,7 +111,7 @@ button, select, input { font: inherit; color: inherit; }
 .tag.ai { color: var(--vscode-charts-purple); }
 .tag.import { color: var(--vscode-charts-blue); }
 .tag.external { color: var(--vscode-charts-red); }
-.subs { display: flex; gap: 3px; padding: 0 8px; }
+.subs { display: flex; gap: 3px; padding: 0 8px; overflow: hidden; min-width: 0; }
 .sub { font-size: 10px; border-radius: 3px; padding: 0 4px; line-height: 15px; color: var(--vscode-editor-background); }
 .sub.canvas { background: var(--vscode-charts-blue); }
 .sub.resource { background: var(--vscode-charts-green); }
@@ -293,7 +293,8 @@ function render() {
 
 		const tags = [];
 		if (r.id === head) tags.push(el('span', { class: 'tag current', text: 'Current' }));
-		if (r.name) tags.push(el('span', { class: 'tag snapshot', text: r.name }));
+		if (r.name && r.name !== r.label) tags.push(el('span', { class: 'tag snapshot', text: r.name }));
+		else if (r.name) tags.push(el('span', { class: 'tag snapshot', text: 'Snapshot' }));
 		else if (r.kind === 'snapshot') tags.push(el('span', { class: 'tag snapshot', text: 'Snapshot' }));
 		if (r.kind === 'checkpoint') tags.push(el('span', { class: 'tag checkpoint', text: 'Checkpoint' }));
 		if (r.kind === 'restore') tags.push(el('span', { class: 'tag restore', text: 'Restore' }));
@@ -609,6 +610,9 @@ window.addEventListener('message', event => {
 		busy = message.busy; renderInspector();
 	} else if (message.type === 'focusRevision') {
 		select(message.revisionId);
+	} else if (message.type === 'startRestore') {
+		select(message.revisionId);
+		openPlan('full');
 	}
 });
 vscode.postMessage({ type: 'ready' });

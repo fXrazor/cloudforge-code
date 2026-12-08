@@ -109,7 +109,7 @@ Restore scopes: full, code only (files, not canvas), individual files, canvas on
 
 ## 10. Limitations and follow-ups
 
-- Timeline and the Studio History tab still use ForgeHistory/Stage 16; moving them onto Stage 17 is a follow-up.
+- The Studio History tab shows Stage 17 revisions (Restore… opens the plan). The VS Code Timeline still uses ForgeHistory/Stage 16; moving it is a follow-up.
 - AI changes take a checkpoint before the proposal is applied and record one attributed revision; per-step AI history is not shown.
 - No Stage 17 protocol fixtures yet.
 - GitLens source at `z:\gitlens-vscode` was not inspected from the cloud; the graph follows GitLens's public look.

@@ -1569,9 +1569,21 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.postRecoveryHistory();
 				return;
 			}
+			case 'openRestoreCenter': {
+				const graph = this.graph;
+				if (graph) {
+					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.revisionId);
+				}
+				return;
+			}
 			case 'revertHistoryStep': {
 				const graph = this.graph;
 				if (!graph) {
+					return;
+				}
+				if (/^[0-9a-f]{32}$/.test(message.stepId)) {
+					// A Restore Center revision: open its restore plan; nothing is written until confirmed.
+					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.stepId, true);
 					return;
 				}
 				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId, graph.architectureId, graph.architectureName);

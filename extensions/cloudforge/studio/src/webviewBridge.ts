@@ -746,6 +746,8 @@ export interface RecoveryHistoryStep {
 	readonly detail: string;
 	readonly added?: readonly string[];
 	readonly changed?: readonly string[];
+	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
+	readonly tag?: string;
 }
 
 export interface RecoveryHistoryScope {
@@ -753,6 +755,8 @@ export interface RecoveryHistoryScope {
 	readonly title: string;
 	readonly fileName?: string;
 	readonly restore: string;
+	/** `revisions`: Restore Center revisions; the step action opens a restore plan. */
+	readonly source?: 'revisions' | 'operations';
 }
 
 export type HostInboundMessage =
@@ -830,6 +834,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'requestRecoveryHistory' }
+	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
 	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }

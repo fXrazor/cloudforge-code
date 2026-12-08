@@ -90,7 +90,7 @@ import { HistoryDiffProvider } from './history/historyDiff';
 import { activateHistoryExplorer } from './history/historyExplorer';
 import { checkpointBeforeChange, noteHistoryIntent, registerHistoryIntentHandlers } from './history/intents';
 import { RestoreCenterPanel } from './history/restoreCenterPanel';
-import { canvasHistoryDocument } from './history/revisionModel';
+import { canvasHistoryDocument, studioHistorySteps } from './history/revisionModel';
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
@@ -2294,7 +2294,11 @@ export function activate(context: ExtensionContext): void {
 		},
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
-		onCompareHistoryFile: async (_workspaceId, architectureId, fileName, stepId) => {
+		onCompareHistoryFile: async (workspaceId, architectureId, fileName, stepId) => {
+			if (stepId && /^[0-9a-f]{32}$/.test(stepId)) {
+				await commands.executeCommand('cloudforge.restoreCenter.diffRevisionFile', workspaceId, architectureId, stepId, fileName);
+				return;
+			}
 			await revealHistoryFile(architectureId, fileName, stepId);
 		},
 		async onRefresh(workspaceId, architectureId) {
@@ -2552,6 +2556,23 @@ export function activate(context: ExtensionContext): void {
 			return result.ok ? result.value : undefined;
 		},
 		async onListRecoveryHistory(workspaceId, architectureId) {
+			// The Studio History tab shows Restore Center revisions when the service has them.
+			const revisions = await revisionService.history({ workspaceId, architectureId }, 200);
+			if (revisions.ok && revisions.value.revisions.length > 0) {
+				const activeEditor = window.activeTextEditor;
+				const activePath = activeEditor?.document.uri.scheme === 'file' ? activeEditor.document.uri.fsPath : undefined;
+				const baseScope = historyViewScope(revisions.value.architectureName, activePath);
+				return {
+					ok: true as const,
+					snapshots: [],
+					steps: studioHistorySteps(revisions.value, baseScope.fileName),
+					scope: {
+						...baseScope,
+						restore: l10n.t('Every save, layout change, AI change and template import of this architecture. Restore… opens the Restore Center plan; nothing changes until you confirm, and Terraform never runs.'),
+						source: 'revisions' as const,
+					},
+				};
+			}
 			const listResult = await callService<unknown>('listRecoverySnapshots', { workspaceId, architectureId });
 			if (!listResult.ok) {
 				return { ok: false as const, message: errorMessage(listResult.error.code) };
@@ -4859,8 +4880,9 @@ export function activate(context: ExtensionContext): void {
 	const interruptedNoticeShown = new Set<string>();
 	let lastGraphKey = '';
 	context.subscriptions.push(
-		commands.registerCommand('cloudforge.restoreCenter.open', async (architectureId?: unknown) => {
-			await restorePanel.open(typeof architectureId === 'string' ? architectureId : undefined);
+		commands.registerCommand('cloudforge.restoreCenter.open', async (architectureId?: unknown, revisionId?: unknown, startRestore?: unknown) => {
+			const revision = typeof revisionId === 'string' && /^[0-9a-f]{32}$/.test(revisionId) ? revisionId : undefined;
+			await restorePanel.open(typeof architectureId === 'string' ? architectureId : undefined, revision, startRestore === true && !!revision);
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.createSnapshot', async () => {
 			const architectureId = restorePanel.currentArchitectureId ?? provider.getGraph()?.architectureId;
@@ -4874,8 +4896,7 @@ export function activate(context: ExtensionContext): void {
 			const revisionId = revisionArgument(context);
 			const ref = panelRef();
 			if (revisionId && ref) {
-				await restorePanel.open(ref.architectureId, revisionId);
-				await restorePanel.plan(ref, revisionId, 'full', []);
+				await restorePanel.open(ref.architectureId, revisionId, true);
 			}
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.compareWithCurrent', async (context?: unknown) => {
@@ -4891,6 +4912,11 @@ export function activate(context: ExtensionContext): void {
 				} else {
 					void window.showWarningMessage(comparison.message);
 				}
+			}
+		}),
+		commands.registerCommand('cloudforge.restoreCenter.diffRevisionFile', async (workspaceId?: unknown, architectureId?: unknown, revisionId?: unknown, fileName?: unknown) => {
+			if (typeof workspaceId === 'string' && typeof architectureId === 'string' && typeof revisionId === 'string' && /^[0-9a-f]{32}$/.test(revisionId) && typeof fileName === 'string') {
+				await restorePanel.openDiff({ workspaceId, architectureId }, revisionId, fileName, 'current');
 			}
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.nameRevision', async (context?: unknown) => {

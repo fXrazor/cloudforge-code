@@ -84,6 +84,8 @@ export class RestoreCenterPanel {
 	private architectureId: string | undefined;
 	private history: ArchitectureHistory | undefined;
 	private selectedRevision: string | undefined;
+	/** Revision whose restore plan opens once the page shows it (Studio History "Restore…"). */
+	private pendingRestore: string | undefined;
 	private loadToken = 0;
 	private restoring = false;
 
@@ -104,8 +106,9 @@ export class RestoreCenterPanel {
 	}
 
 	/** Opens or focuses the graph editor, optionally on an architecture and revision. */
-	async open(architectureId?: string, revisionId?: string): Promise<void> {
+	async open(architectureId?: string, revisionId?: string, startRestore = false): Promise<void> {
 		const project = this.host.project();
+		this.pendingRestore = startRestore && revisionId ? revisionId : undefined;
 		this.architectureId = architectureId
 			?? this.architectureId
 			?? this.host.openArchitectureId()
@@ -174,6 +177,11 @@ export class RestoreCenterPanel {
 			history: { ...result.value, revisions: result.value.revisions.map(withOriginText) },
 			...(selectRevisionId ?? this.selectedRevision ? { selectRevisionId: selectRevisionId ?? this.selectedRevision } : {}),
 		});
+		const restore = this.pendingRestore;
+		this.pendingRestore = undefined;
+		if (restore && result.value.revisions.some(item => item.id === restore)) {
+			void panel.webview.postMessage({ type: 'startRestore', revisionId: restore });
+		}
 	}
 
 	private ref(): ArchitectureRef | undefined {

@@ -517,3 +517,69 @@ export function compareCanvasDocuments(before: string | undefined, after: string
 	}
 	return { moved, added, removed, drawingsChanged: drawings(before) !== drawings(after) };
 }
+
+export interface StudioHistoryStep {
+	readonly id: string;
+	readonly at: number;
+	readonly label: string;
+	readonly detail: string;
+	readonly added?: readonly string[];
+	readonly changed?: readonly string[];
+	readonly tag?: string;
+}
+
+function studioTag(revision: RevisionSummary): string | undefined {
+	if (revision.kind === 'snapshot' || revision.name) {
+		return 'Snapshot';
+	}
+	if (revision.kind === 'restore') {
+		return 'Restore';
+	}
+	if (revision.kind === 'checkpoint') {
+		return 'Checkpoint';
+	}
+	if (revision.origin === 'ai') {
+		return 'AI';
+	}
+	if (revision.origin === 'import') {
+		return 'Import';
+	}
+	return revision.layoutOnly ? 'Layout' : undefined;
+}
+
+/**
+ * The Studio History tab from Restore Center revisions, newest first, without the current
+ * revision (the tab shows "You are here" for it). With a file, only revisions that touched
+ * that file. The detail keeps the Studio's `+N ~M` badge convention.
+ */
+export function studioHistorySteps(history: ArchitectureHistory, fileName?: string, limit = 120): readonly StudioHistoryStep[] {
+	const wanted = fileName?.toLowerCase();
+	const steps: StudioHistoryStep[] = [];
+	for (const revision of history.revisions) {
+		if (revision.id === history.headRevisionId) {
+			continue;
+		}
+		if (wanted && !revision.changes.some(change => change.path.toLowerCase() === wanted || change.from?.toLowerCase() === wanted)) {
+			continue;
+		}
+		const added = revision.changes.filter(change => change.change === 'added').map(change => change.path);
+		const changed = revision.changes.filter(change => change.change !== 'added' && change.change !== 'deleted').map(change => change.path);
+		const counts = [added.length ? `+${added.length}` : '', changed.length ? `~${changed.length}` : ''].filter(Boolean).join(' ');
+		const who = describeOrigin(revision);
+		const what = revision.layoutOnly ? 'canvas layout' : revision.resources.length ? `${revision.resources.length} ${revision.resources.length === 1 ? 'resource' : 'resources'}` : '';
+		const tag = studioTag(revision);
+		steps.push({
+			id: revision.id,
+			at: revision.createdMs,
+			label: revision.name && revision.name !== revision.label ? `${revision.name} · ${revision.label}` : revision.label,
+			detail: counts ? `${counts} · ${who}` : [who, what].filter(Boolean).join(' · '),
+			...(added.length ? { added } : {}),
+			...(changed.length ? { changed } : {}),
+			...(tag ? { tag } : {}),
+		});
+		if (steps.length >= limit) {
+			break;
+		}
+	}
+	return steps;
+}

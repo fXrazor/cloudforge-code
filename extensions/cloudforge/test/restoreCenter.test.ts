@@ -177,3 +177,25 @@ test('layout recording can be switched off in settings', async t => {
 	assert.equal(calls.length, 0);
 	assert.equal(recorder.currentCanvas(ref), '{"a":1}', 'the canvas is still remembered for the next code revision');
 });
+
+test('the Studio History tab lists Restore Center revisions without the current one, per file when asked', async () => {
+	const { studioHistorySteps } = await import('../src/history/revisionModel.ts');
+	const history = parseArchitectureHistory({
+		workspaceId: 'w', architectureId: 'a', historyId: hex(50), headRevisionId: hex(4),
+		revisions: [
+			raw(4),
+			raw(3, { origin: 'ai', agent: { source: 'Learn' }, changes: [{ path: 'security.tf', change: 'added', addedLines: 30, removedLines: 0 }] }),
+			raw(2, { layoutOnly: true, changes: [], subsystems: ['canvas'], label: 'Changed the canvas layout' }),
+			raw(1, { kind: 'snapshot', name: 'Baseline', label: 'Baseline' }),
+		],
+	})!;
+	const steps = studioHistorySteps(history);
+	assert.deepEqual(steps.map(step => step.id), [hex(3), hex(2), hex(1)]);
+	assert.equal(steps[0].tag, 'AI');
+	assert.equal(steps[0].detail, '+1 · AI agent · Learn');
+	assert.deepEqual(steps[0].added, ['security.tf']);
+	assert.equal(steps[1].tag, 'Layout');
+	assert.equal(steps[2].tag, 'Snapshot');
+	assert.equal(steps[2].label, 'Baseline');
+	assert.deepEqual(studioHistorySteps(history, 'SECURITY.tf').map(step => step.id), [hex(3)]);
+});

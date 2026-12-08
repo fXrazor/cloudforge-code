@@ -9,10 +9,11 @@ Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudfor
 - `canvasPanel.ts`: `onViewStateSaved` feeds layout changes to the recorder; `restoreLayout` closes the canvas tab, writes the restored layout into view state and lets the panel reopen it.
 - Bridge: 10 methods added to the renderer allowlist (`cloudForgeService.contribution.ts`), the method union (`cloudForgeService.ts`) and `validateHistoryParams` (`cloudForgeServiceChannel.ts`). Plan/apply/recover only for the active architecture.
 - Settings: `cloudforge.history.maxRevisions` (500), `cloudforge.history.recordLayoutChanges` (true).
-- Kept as is: ForgeHistory (Timeline, Studio History tab) and Stage 16 file backups ("Older file backups" link in the explorer).
+- Studio History tab now lists Restore Center revisions (`studioHistorySteps` in `revisionModel.ts`, `onListRecoveryHistory` in `extension.ts`), with tags (Snapshot, AI, Restore, Checkpoint, Import, Layout) and a Restore Center button. A revision's Restore… opens its plan in the Restore Center (`openRestoreCenter` webview message, `revertHistoryStep` with a 32-hex id); a file click diffs that revision's file with disk. With no Stage 17 history it falls back to the old ForgeHistory steps and one-step Undo.
+- Kept as is: ForgeHistory for the VS Code Timeline view, and Stage 16 file backups ("Older file backups" link in the explorer).
 - Checks (Linux container): extension `tsc --noEmit` clean; `node --test extensions/cloudforge/test/*.test.ts` 324 pass, including the new `restoreCenter.test.ts`. The channel test in `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` was added but not run (no node_modules here).
 - Not run: Windows build, the installed Workbench, Playwright. Dale's checklist: project files `restore-center/TEST-CHECKLIST.md`.
-- Next: Dale's Windows test; then move Timeline / Studio History tab onto Stage 17 and add Stage 17 fixtures.
+- Next: Dale's Windows test; then move the VS Code Timeline onto Stage 17 and add Stage 17 fixtures.
 
 The "Restore graph: lane, side inspector, and activity icon" entry below describes the replaced sidebar; its icon is still used.
 
