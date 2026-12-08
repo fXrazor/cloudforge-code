@@ -3140,6 +3140,10 @@ export function activate(context: ExtensionContext): void {
 	 */
 	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean): Promise<void> {
 		const verb = destroy ? l10n.t('destroy') : l10n.t('deploy');
+		if (canvas.hasSaveInFlight(graph)) {
+			void window.showWarningMessage(l10n.t('Wait for the save to finish before you {0}.', verb));
+			return;
+		}
 		if (canvas.hasUnsavedChangesFor(graph)) {
 			void window.showWarningMessage(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only deploys saved files.', verb));
 			return;
@@ -4512,6 +4516,10 @@ export function activate(context: ExtensionContext): void {
 				return;
 			}
 			// A restore writes disk files, so unsaved Studio edits or open editor buffers must not be left behind.
+			if (canvas.hasSaveInFlight(graph)) {
+				void window.showWarningMessage(l10n.t('Wait for the save to finish before restoring a file from history.'));
+				return;
+			}
 			if (canvas.hasUnsavedChangesFor(graph)) {
 				void window.showWarningMessage(l10n.t('Save the Studio changes to Terraform or discard them before restoring a file from history.'));
 				return;
@@ -4635,6 +4643,9 @@ export function activate(context: ExtensionContext): void {
 			const graph = provider.getGraph();
 			if (!graph) {
 				return l10n.t('Open an architecture before reverting history.');
+			}
+			if (canvas.hasSaveInFlight(graph)) {
+				return l10n.t('Wait for the save to finish before reverting history.');
 			}
 			if (canvas.hasUnsavedChangesFor(graph)) {
 				return l10n.t('Save or discard Studio changes before reverting history.');

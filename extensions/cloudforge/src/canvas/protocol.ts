@@ -1265,6 +1265,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'refresh' }
 	| { readonly type: 'toggleFocusMode'; readonly active?: boolean }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
+	/** A canvas save has started and has not finished. History must not write over it. */
+	| { readonly type: 'saveActivity'; readonly active: boolean }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
@@ -1812,6 +1814,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return isRecord(value.state) ? { type: 'viewState', state: sanitizeViewState(value.state) } : undefined;
 		case 'dirtyState':
 			return typeof value.dirty === 'boolean' ? { type: 'dirtyState', dirty: value.dirty } : undefined;
+		case 'saveActivity':
+			return typeof value.active === 'boolean' ? { type: 'saveActivity', active: value.active } : undefined;
 		case 'requestValidation': {
 			if (value.scope !== 'architecture' && value.scope !== 'resource') {
 				return undefined;
