@@ -222,7 +222,10 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 
 export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
+	const nodesById = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node])), [snapshot.nodes]);
 	const [zoom, setZoom] = useState(1);
+	const [miniMapOverride, setMiniMapOverride] = useState<boolean>();
+	const showMiniMap = miniMapOverride ?? (snapshot.nodes.length > 40 && snapshot.nodes.length <= 400);
 	const [query, setQuery] = useState('');
 	const [hoverNode, setHoverNode] = useState('');
 	const [hoverEdge, setHoverEdge] = useState('');
@@ -244,15 +247,24 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const collapsedSet = useMemo(() => new Set(presentation.collapsed), [presentation.collapsed]);
 	// Descendant counts for the tree's fold toggles (configured ownership only).
 	const treeDescendants = useMemo(() => {
+		if (presentation.layout !== 'tree') { return {}; }
 		const parents = treeParents(snapshot.nodes); const count: Record<string, number> = {};
 		for (const node of snapshot.nodes) { let parent = parents.get(node.id); while (parent) { count[parent] = (count[parent] ?? 0) + 1; parent = parents.get(parent); } }
 		return count;
-	}, [snapshot.nodes]);
+	}, [presentation.layout, snapshot.nodes]);
 	const toggleTree = useCallback((id: string) => onPresentation({ type: 'toggleCollapsed', id }), [onPresentation]);
-	const focusSet = useMemo(() => presentation.focus && snapshot.nodes.some(node => node.id === presentation.focus!.id) ? neighbourhood(visibleEdges, presentation.focus.id, presentation.focus.depth) : undefined, [presentation.focus, snapshot, visibleEdges]);
+	const focusSet = useMemo(() => presentation.focus && nodesById.has(presentation.focus.id) ? neighbourhood(visibleEdges, presentation.focus.id, presentation.focus.depth) : undefined, [presentation.focus, nodesById, visibleEdges]);
 	// Scope spotlight: the chosen scope and everything it owns stay in colour; the rest greys out.
-	const spotlight = useMemo(() => presentation.spotlight && snapshot.nodes.some(node => node.id === presentation.spotlight) ? new Set(snapshot.nodes.filter(node => node.id === presentation.spotlight || node.scopePath.includes(presentation.spotlight!)).map(node => node.id)) : undefined, [presentation.spotlight, snapshot]);
-	const scopeChoices = useMemo(() => snapshot.nodes.filter(node => node.isScope && node.scopePath.length <= 1).sort((a, b) => (a.scopePath[0] ?? a.id).localeCompare(b.scopePath[0] ?? b.id) || a.scopePath.length - b.scopePath.length || a.label.localeCompare(b.label)).map(node => ({ id: node.id, label: (node.scopePath.length ? '\u2003' : '') + node.label + ' · ' + node.typeLabel, members: snapshot.nodes.filter(item => item.scopePath.includes(node.id)).length })), [snapshot]);
+	const spotlight = useMemo(() => presentation.spotlight && nodesById.has(presentation.spotlight) ? new Set(snapshot.nodes.filter(node => node.id === presentation.spotlight || node.scopePath.includes(presentation.spotlight!)).map(node => node.id)) : undefined, [presentation.spotlight, nodesById, snapshot.nodes]);
+	const scopeChoices = useMemo(() => {
+		const memberCounts = new Map<string, number>();
+		for (const node of snapshot.nodes) {
+			for (const scope of node.scopePath) { memberCounts.set(scope, (memberCounts.get(scope) ?? 0) + 1); }
+		}
+		return snapshot.nodes.filter(node => node.isScope && node.scopePath.length <= 1)
+			.sort((a, b) => (a.scopePath[0] ?? a.id).localeCompare(b.scopePath[0] ?? b.id) || a.scopePath.length - b.scopePath.length || a.label.localeCompare(b.label))
+			.map(node => ({ id: node.id, label: (node.scopePath.length ? '\u2003' : '') + node.label + ' · ' + node.typeLabel, members: memberCounts.get(node.id) ?? 0 }));
+	}, [snapshot.nodes]);
 	useEffect(() => { if (spotlight && flow) { void flow.fitView({ nodes: [...spotlight].map(id => ({ id })), padding: 0.12, maxZoom: 1, duration: 280 }); } }, [spotlight, flow]);
 	const layout = useMemo(() => layoutTechnicalGraph(snapshot, { layout: presentation.layout, expanded, compact: false, pins: presentation.pins, edges: visibleEdges, visible: focusSet, spacing: presentation.spacing, height: presentation.height, collapsed: collapsedSet }), [collapsedSet, snapshot, presentation.layout, expanded, presentation.pins, visibleEdges, focusSet, presentation.spacing, presentation.height]);
 	const inputLayout = useMemo(() => presentation.showInputs && presentation.layout !== 'tree' ? placeInputs(snapshot.inputs.map(input => ({ ...input, consumers: input.consumers.filter(consumer => layout.positions[consumer.resourceId]) })), layout) : { positions: {} as Record<string, { x: number; y: number }> }, [presentation.showInputs, presentation.layout, snapshot.inputs, layout]);
@@ -264,7 +276,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			const change = overlays.byNode[node.id]?.plan;
 			if (!plan) { return undefined; }
 			const affected = overlays.byNode[node.id]?.affectedBy;
-			const affectedTitle = affected?.length ? ' · depends on planned replace/destroy of ' + affected.map(id => snapshot.nodes.find(item => item.id === id)?.label ?? id).slice(0, 4).join(', ') : '';
+			const affectedTitle = affected?.length ? ' · depends on planned replace/destroy of ' + affected.slice(0, 4).map(id => nodesById.get(id)?.label ?? id).join(', ') : '';
 			const inside = overlays.byNode[node.id]?.inside;
 			if (inside && (!change || change.action === 'noOp')) { const parts = [inside.create && '+' + inside.create, inside.update && '~' + inside.update, inside.replace && '±' + inside.replace, inside.delete && '−' + inside.delete].filter(Boolean); return { kind: 'plan', text: 'module ' + parts.join(' '), tone: inside.delete ? 'delete' : inside.replace ? 'replace' : inside.update ? 'update' : 'create', title: 'Planned inside this module: ' + inside.create + ' create, ' + inside.update + ' update, ' + inside.replace + ' replace, ' + inside.delete + ' destroy' + (plan.stale ? ' · plan is older than this draft' : '') }; }
 			if (!change || change.action === 'noOp') { return affected?.length ? { kind: 'plan', text: '⚠ affected', tone: 'affected', title: 'No planned change of its own' + affectedTitle + '. Check that its references survive.' } : { kind: 'plan', text: 'no change', tone: 'muted', title: 'Not in the latest plan, or no changes planned' }; }
@@ -274,8 +286,8 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		if (presentation.overlay === 'order') { const wave = waves[node.id]; return wave === undefined ? { kind: 'order', text: 'cycle', tone: 'delete', title: 'In a reference cycle; Terraform cannot order it' } : { kind: 'order', text: 'wave ' + (wave + 1), tone: 'order', title: 'Longest prerequisite chain before this resource. Resources in the same wave can be created in parallel; destroy runs in reverse.' }; }
 		if (presentation.overlay === 'impact') { const count = impact[node.id] ?? 0; return { kind: 'impact', text: count ? 'used by ' + count : 'leaf', tone: count >= 8 ? 'replace' : count >= 3 ? 'update' : 'muted', title: 'Configured resources downstream of this one. Not an outage or replacement prediction.' }; }
 		return undefined;
-	}, [presentation.overlay, overlays, plan, waves, impact, snapshot.nodes]);
-	const selectedNode = snapshot.nodes.find(node => node.id === selectedId);
+	}, [presentation.overlay, overlays, plan, waves, impact, nodesById]);
+	const selectedNode = nodesById.get(selectedId);
 	const trace = useMemo(() => selectedNode ? traceNodeFromIndex(visibleAdjacency, selectedNode.id) : undefined, [visibleAdjacency, selectedNode]);
 	const selectedEdge = snapshot.edges.find(edge => edge.id === selectedEdgeId);
 	useEffect(() => { if (selectedEdgeId && !selectedEdge) { setSelectedEdgeId(''); } }, [selectedEdgeId, selectedEdge]);
@@ -337,7 +349,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		const cardIds = new Set(Object.keys(layout.positions));
 		const visiblePort = (edge: GraphEdge) => {
 			if (compact) { return 'in'; }
-			const node = snapshot.nodes.find(item => item.id === edge.target); if (!node) { return 'in'; }
+			const node = nodesById.get(edge.target); if (!node) { return 'in'; }
 			const { shown } = visiblePortCount(node, expanded.has(node.id));
 			return node.ports.slice(0, shown).some(port => port.id === edge.targetPort) ? edge.targetPort : 'in';
 		};
@@ -362,9 +374,9 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 				: hoverNode && !selectedNode ? (hovered ? 'trace' : 'dim')
 				: pathEdges ? (pathEdges.has(edge.id) ? 'trace' : 'dim')
 				: !trace ? 'normal' : trace.edges.has(edge.id) ? 'trace' : 'dim';
-			const sourceLabel = snapshot.nodes.find(node => node.id === edge.source)?.label ?? edge.source;
+			const sourceLabel = nodesById.get(edge.source)?.label ?? edge.source;
 			return { id: edge.id, type: 'graph', source: edge.source, target: edge.target, sourceHandle, targetHandle, selectable: true, deletable: false, focusable: true, className: spotlight && !(spotlight.has(edge.source) && spotlight.has(edge.target)) ? 'is-outside' : undefined,
-				ariaLabel: categoryNames[edge.category] + ' from ' + (snapshot.nodes.find(node => node.id === edge.source)?.label ?? edge.source) + ' to ' + (snapshot.nodes.find(node => node.id === edge.target)?.label ?? edge.target),
+				ariaLabel: categoryNames[edge.category] + ' from ' + sourceLabel + ' to ' + (nodesById.get(edge.target)?.label ?? edge.target),
 				markerEnd: { type: 'arrowclosed' as never, width: targetHandle === 'in' || targetHandle.startsWith('in-') ? 16 : 11, height: targetHandle === 'in' || targetHandle.startsWith('in-') ? 16 : 11, color: 'var(--tg-edge-' + edge.category + ')' },
 				data: { edge, route: presentation.route, state, animate: !reducedMotion && (!!trace || !!pathEdges) && (state === 'trace' || edge.id === selectedEdgeId), label: sourceLabel + ' → ' + [...new Set(edge.evidence.map(item => item.field))].join(', ') + ' · ' + categoryNames[edge.category] } };
 		});
@@ -387,20 +399,21 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			}
 		}
 		return graphEdges;
-	}, [inputLayout, visibleEdges, layout, snapshot, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
+	}, [inputLayout, visibleEdges, layout, snapshot, nodesById, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
 
 	const bounds = useRef<HTMLDivElement>(null);
-	const lastFit = useRef('');
+	const lastFit = useRef<{ flow: ReactFlowInstance<GraphFlowNode, GraphFlowEdge>; key: string } | undefined>(undefined);
 	useEffect(() => {
 		// Refit when the layout kind, the resources, or (in the parentage tree) which branches are open changes.
 		// Opening or closing a branch reflows the whole tree, so the view follows that new shape.
 		if (!flow || bundled) { return; }
 		const branches = presentation.layout === 'tree' ? presentation.collapsed.join('\n') : '';
 		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + branches + ':' + snapshot.nodes.map(node => node.id).join(',');
-		if (lastFit.current === key) { return; }
-		const first = !lastFit.current; lastFit.current = key;
+		if (lastFit.current?.flow === flow && lastFit.current.key === key) { return; }
+		const first = !lastFit.current;
 		const saved = first ? viewports?.current?.technical : undefined;
-		requestAnimationFrame(() => { if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
+		const frame = requestAnimationFrame(() => { lastFit.current = { flow, key }; if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
+		return () => cancelAnimationFrame(frame);
 	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, presentation.collapsed, snapshot.nodes, viewports]);
 
 	const [cycleCursor, setCycleCursor] = useState(0);
@@ -478,7 +491,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			minZoom={0.08} maxZoom={2.5} proOptions={{ hideAttribution: true }} onlyRenderVisibleElements={snapshot.nodes.length > 300}>
 			<LaneRuler lanes={[...(inputLayout.lane ? [inputLayout.lane] : []), ...layout.lanes.filter(lane => lane.kind === 'layer')]} />
 			<Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--grid-pattern)" bgColor="var(--canvas)" />
-			{snapshot.nodes.length > 40 && <MiniMap pannable zoomable nodeColor={node => node.type === 'lane' ? 'transparent' : 'var(--tg-mini)'} />}
+			{showMiniMap && <MiniMap pannable zoomable nodeColor={node => node.type === 'lane' ? 'transparent' : 'var(--tg-mini)'} />}
 		</ReactFlow>}
 		{presentation.layout === 'force' && <div className="tg-spread-float"><SpreadDial value={presentation.network.spread} onChange={spread => onPresentation({ type: 'set', patch: { network: { ...presentation.network, spread } } })} /></div>}
 		<div className="tg-toolbar tg-rail" role="toolbar" aria-label="Technical graph view options" aria-orientation="vertical">
@@ -507,6 +520,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 					<label>Detail<select aria-label="Card detail" value={presentation.density} onChange={event => onPresentation({ type: 'set', patch: { density: event.target.value as GraphPresentation['density'] } })}>
 				<option value="auto">Auto</option><option value="detailed">Detailed</option><option value="compact">Compact</option></select></label>
 					</>}
+					{!bundled && <button className="tg-text-button" aria-pressed={showMiniMap} onClick={() => setMiniMapOverride(!showMiniMap)}>Minimap</button>}
 					<button className="tg-text-button" aria-pressed={presentation.showMembership} title="Show resource group membership as lines (otherwise shown on each card)" onClick={() => onPresentation({ type: 'set', patch: { showMembership: !presentation.showMembership } })}>Membership</button>
 					<button className="tg-text-button" aria-pressed={presentation.showInputs} disabled={!snapshot.inputs.length} title={snapshot.inputs.length ? 'Show variables, locals and data sources as ghost cards above the graph' : 'No var., local. or data. references in this draft'} onClick={() => onPresentation({ type: 'set', patch: { showInputs: !presentation.showInputs } })}>Inputs{snapshot.inputs.length ? ' (' + snapshot.inputs.length + ')' : ''}</button>
 					{onExportImage && <div className="tg-export-row"><span>Save image</span><button className="tg-text-button" disabled={exporting} onClick={() => void exportImage('svg')}>SVG</button><button className="tg-text-button" disabled={exporting} onClick={() => void exportImage('png')}>PNG</button></div>}

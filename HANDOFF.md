@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Studio Hot-Path, Alignment, Reference-Picker & TechnicalGraph Performance Sweep — 8 December 2026
+
+- **Workspace & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (atop `21b0d545773`, rebased onto `origin/main` `d2ec28625ed`). Desktop Studio only; zero Rust backend or canonical protocol changes, and zero overlap with active sibling worktrees (`murex`, `swordtail`, `danio`, `snipefish`).
+- **What changed:**
+  - **Diagnostics (`diagnostics.ts`):** Resolve `inheritedReferences` into a `Set` once per resource instead of re-walking ancestors per editable field.
+  - **Alignment guides (`alignmentGuides.ts`, `alignmentGuides.test.ts`):** Replaced O(n²) slice-and-sort equal-spacing gap scans with an O(n log n) row-endpoint sweep while preserving exact tie order for overlapping spans with matching ends.
+  - **Reference picker cycle detection (`fieldBindings.ts`, `resourceRefs.test.ts`):** Compute reachable downstream dependents once per picker invocation (`cyclicReferenceTargets`) instead of rebuilding the dependency graph for every candidate resource.
+  - **Hierarchy index reuse (`resourceHierarchy.ts`):** Switched `visualResourcePlacement`, `resourcePlacement`, and `reparentResource` from linear `resources.find(...)` scans to the cached `resourceById` map.
+  - **TechnicalGraph & Overview scaling (`TechnicalGraph.tsx`, `technicalGraphForce.ts`, `ArchitectureOverview.tsx`):** Added `nodesById` map lookup across badges/ports/edges/focus/spotlight, counted scope members in one pass, skipped tree descendant counting outside `tree` layout, fixed refit on returning from `force`/Network layout, capped default MiniMap rendering above 400 nodes with an explicit toggle, switched force-layout collision buckets to index-based pairs (eliminating per-tick `order` map allocations), and paginated `ArchitectureOverview` in chunks of 50 with a **Show more** button.
+- **Checks run fresh here:**
+  - Studio TypeScript (`corepack pnpm --dir extensions/cloudforge/studio check`) and production webview build (`build:webview`): clean (exit 0).
+  - Full Studio unit test suite: **514 / 514 passed, 0 failed**.
+  - Extension TypeScript (`tsc -p extensions/cloudforge/tsconfig.json --noEmit`), bundle (`esbuild.mts`), and full Extension test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`): **319 / 319 passed, 0 failed**.
+  - `git diff --check`: clean (exit 0).
+- **Remaining / next:** Branch `fXrazor/doliolid` now holds two clean, verified Studio commits (`21b0d545773` + this performance sweep) ready for PR/merge into `main` whenever requested.
+
 ## Older Studio Canvas, Copy, Frame & Terraform Save Backlog Sweep (`#40`, `TF-01`–`TF-07` / Plane `CF-055`–`CF-061`) — 7 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (rebased onto `origin/main` `e24d10f28dc`). Desktop Studio only; zero Rust backend or canonical protocol changes.

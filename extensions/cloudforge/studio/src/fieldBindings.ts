@@ -153,42 +153,47 @@ export function fieldExpression(resource: Resource, target: FieldTarget, variabl
 	return variableBindingExpression(variable, binding);
 }
 
-export function wouldCreateReferenceCycle(architecture: Architecture, consumerId: string, providerId: string): boolean {
-	if (consumerId === providerId) { return true; }
-	const upstreamOf = new Map<string, string[]>();
-	const addDep = (consumer: string, upstream: string) => {
-		const list = upstreamOf.get(consumer) ?? [];
-		if (!list.includes(upstream)) { list.push(upstream); upstreamOf.set(consumer, list); }
+/** Adding a dependency on any downstream resource would close a reference cycle. */
+function cyclicReferenceTargets(architecture: Architecture, consumerId: string): ReadonlySet<string> {
+	const dependents = new Map<string, string[]>();
+	const addDependency = (upstream: string, consumer: string) => {
+		const list = dependents.get(upstream);
+		if (list) { list.push(consumer); } else { dependents.set(upstream, [consumer]); }
 	};
-	for (const res of architecture.resources) {
-		for (const inh of inheritedReferences(architecture, res)) { addDep(res.id, inh.source.id); }
-		for (const refBind of Object.values(res.resourceRefs ?? {})) {
-			for (const entry of refBind.refs) { addDep(res.id, entry.resourceId); }
+	for (const resource of architecture.resources) {
+		for (const inherited of inheritedReferences(architecture, resource)) {
+			addDependency(inherited.source.id, resource.id);
+		}
+		for (const binding of Object.values(resource.resourceRefs ?? {})) {
+			for (const entry of binding.refs) { addDependency(entry.resourceId, resource.id); }
 		}
 	}
-	// Adding edge consumerId -> providerId creates a cycle iff consumerId is reachable upstream from providerId.
-	const visited = new Set<string>([providerId]);
-	const stack = [providerId];
-	while (stack.length > 0) {
-		const cur = stack.pop()!;
-		for (const next of upstreamOf.get(cur) ?? []) {
-			if (next === consumerId) { return true; }
-			if (!visited.has(next)) { visited.add(next); stack.push(next); }
+	const visited = new Set<string>([consumerId]);
+	const pending = [consumerId];
+	while (pending.length > 0) {
+		for (const next of dependents.get(pending.pop()!) ?? []) {
+			if (!visited.has(next)) { visited.add(next); pending.push(next); }
 		}
 	}
-	return false;
+	return visited;
+}
+
+export function wouldCreateReferenceCycle(architecture: Architecture, consumerId: string, providerId: string): boolean {
+	return consumerId === providerId || cyclicReferenceTargets(architecture, consumerId).has(providerId);
 }
 
 export function eligibleReferenceTargets(architecture: Architecture, resource: Resource, definition?: AttrDef, liveSchemas?: LiveSchemaMap): ResourceRefCandidate[] {
 	if (!definition?.refTypes?.length || isSensitiveProperty(definition.name, definition.sensitive)) { return []; }
 	const attribute = definition.refAttr ?? 'id';
+	let cyclic: ReadonlySet<string> | undefined;
 	return architecture.resources
 		.filter(candidate => {
 			if (candidate.id === resource.id || candidate.kind === 'module' || candidate.provider !== resource.provider) { return false; }
 			const candidateType = resourceDefinition(candidate).type;
 			if (!definition.refTypes!.includes(candidateType)) { return false; }
 			if (!referenceableAttribute(candidateType, attribute, definition, liveSchemas)) { return false; }
-			return !wouldCreateReferenceCycle(architecture, resource.id, candidate.id);
+			cyclic ??= cyclicReferenceTargets(architecture, resource.id);
+			return !cyclic.has(candidate.id);
 		})
 		.map(candidate => {
 			const inUseBy = exclusiveReferenceHolder(architecture, resource, definition.name, candidate);
