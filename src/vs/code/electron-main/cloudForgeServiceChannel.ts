@@ -951,7 +951,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			if (field) {
 				// Shape only: the service checks every field. A key is passed through once and never logged.
 				const body = value[field];
-				if (!isRecord(body) || Object.keys(body).length > 8 || !Object.values(body).every(item => item === null || (typeof item === 'string' && item.length <= 512))) {
+				const maxLen = method === 'storeCloudKey' ? 16 * 1024 : 512;
+				if (!isRecord(body) || Object.keys(body).length > 8 || !Object.values(body).every(item => item === null || (typeof item === 'string' && item.length <= maxLen))) {
 					return undefined;
 				}
 				return { workspaceId: value.workspaceId, provider: value.provider, ...alias, [field]: { ...body } };

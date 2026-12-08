@@ -9,6 +9,7 @@ import {
 	buildArchitectureStudyGuideMarkdown,
 	buildExternalMcpConfigSnippet,
 	buildLearningStudioHtml,
+	buildMcpServerLaunchConfig,
 	formatLearningNoteHoverMarkdown,
 	isAllowlistedDocUrl,
 	parseChatTopologyArgs,
@@ -156,6 +157,17 @@ test('formats Codex CLI TOML and Claude Code JSON MCP config snippets cleanly', 
 	const claudeJson = JSON.parse(buildExternalMcpConfigSnippet('claude-code', grant)) as { mcpServers: { cloudforge: { command: string; args: string[] } } };
 	assert.equal(claudeJson.mcpServers.cloudforge.command, grant.mcpCommand);
 	assert.deepEqual(claudeJson.mcpServers.cloudforge.args, ['--mcp', '--grant', 'cfmcp-secretgrant123']);
+
+	const launch = buildMcpServerLaunchConfig(grant, { EXISTING: '1' });
+	assert.equal(launch.command, grant.mcpCommand);
+	assert.deepEqual(launch.args, ['--mcp']);
+	assert.ok(!launch.args.includes('--grant'));
+	assert.ok(!launch.args.includes(grant.grantId));
+	assert.deepEqual(launch.env, { EXISTING: '1', CLOUDFORGE_MCP_GRANT: 'cfmcp-secretgrant123' });
+
+	const eqLaunch = buildMcpServerLaunchConfig({ ...grant, mcpArgs: ['--mcp', '--grant=cfmcp-secretgrant123'] });
+	assert.deepEqual(eqLaunch.args, ['--mcp']);
+	assert.equal(eqLaunch.env.CLOUDFORGE_MCP_GRANT, 'cfmcp-secretgrant123');
 
 	const listed = parseMcpGrantsList({
 		grants: [{ grantIdPreview: 'cfmcp-se…23', displayName: 'Contoso Hub', clientLabel: 'codex', readOnly: false, createdAt: '2026-11-26T18:00:00Z', expiresAtEpoch: 1999999999, active: true, revoked: false }]

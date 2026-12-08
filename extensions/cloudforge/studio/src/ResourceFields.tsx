@@ -44,7 +44,7 @@ import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { classifyFieldTier, groupFieldsByTier, type FormTier } from './formTiers.ts';
 import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, terraformValueText, withExtraFieldValue, withoutExtraFieldValue } from './additionalTerraform.ts';
-import type { VariableDefinition } from './variables.ts';
+import { isSensitiveExpression, isSensitiveProperty, type VariableDefinition } from './variables.ts';
 
 // Visibility only: leave optional capacity unset until the user supplies a value.
 const primaryParameters: Readonly<Record<string, readonly string[]>> = {
@@ -208,8 +208,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   const path = fieldTargetPath(resource,{kind:'setting',name}).join('.');
   const definition = path === 'zone' && liveVmZones.length > 0 && baseDefinition ? { ...baseDefinition, options: liveVmZones } : baseDefinition;
   if (isComputedField(liveSchema, path, resource)) { return <ProviderOutput key={name} name={name} value={value}/>; }
+  const sensitiveField = isSensitiveProperty(definition?.name ?? name, definition?.sensitive) || isSensitiveProperty(name, definition?.sensitive);
   const unset=()=>{const settings={...resource.settings};delete settings[name];dispatch({type:'update',id:resource.id,patch:{settings}});};
-  const update=(value:string)=>{if(!value.trim()&&definition?.type!=='string'){unset();return;}dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[name]:value}}});};
+  const update=(value:string)=>{if(sensitiveField&&value.trim()&&!isSensitiveExpression(value)){return;}if(!value.trim()&&definition?.type!=='string'){unset();return;}dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[name]:value}}});};
   let display = value;
   if (!resource.catalogue && definition?.type === 'list') { try { JSON.parse(value); } catch { display = JSON.stringify([value]); } }
   if (!resource.catalogue && definition?.type === 'bool' && ['Enabled','Disabled'].includes(value)) { display = value === 'Enabled' ? 'true' : 'false'; }
@@ -1220,9 +1221,13 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 					<div className="nested-block-body">
 						{blockHints[block.type] ? <p className="field-help block-hint">{blockHints[block.type]}</p> : definition?.description && <p className="field-help">{definition.description}</p>}
 						{!definition && <p className="field-help">Schema unavailable. Existing values are preserved; review against your provider version.</p>}
-						{fields.map(name => isComputedField(liveSchemas?.[resourceDefinition(resource).type], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
-							? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
-							: <SchemaField key={name} name={name} value={block.values[name] ?? ''} definition={definition?.attributes?.find(field => field.name === name)} onChange={value => update({ ...block, values: { ...block.values, [name]: value } })} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>)}
+						{fields.map(name => {
+							const blockAttr = definition?.attributes?.find(field => field.name === name);
+							const blockSensitive = isSensitiveProperty(blockAttr?.name ?? name, blockAttr?.sensitive) || isSensitiveProperty(name, blockAttr?.sensitive);
+							return isComputedField(liveSchemas?.[resourceDefinition(resource).type], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
+								? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
+								: <SchemaField key={name} name={name} value={block.values[name] ?? ''} definition={blockAttr} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>;
+						})}
 						<NestedBlocks blocks={block.blocks} definitions={definition?.children ?? []} scope={label} parentBlockId={block.id}
 								resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform} onChange={children => update({ ...block, blocks: children })} />
 						<button type="button" className="remove-block code-action" disabled={required} title={removeTitle} onClick={() => onChange(blocks.filter(item => item.id !== block.id))}><Trash2 size={13} aria-hidden="true"/>{required ? label + ' is required' : 'Remove ' + label}</button>

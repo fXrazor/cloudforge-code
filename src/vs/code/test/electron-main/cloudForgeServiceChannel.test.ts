@@ -542,6 +542,9 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', binding: { profile: { nested: true } } }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', key: { a: 'b' } }), undefined);
 		assert.ok(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'azure', key: { clientSecret: 'abcdefgh' } }));
+		assert.ok(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'google', key: { serviceAccountJson: 'x'.repeat(16 * 1024) } }));
+		assert.strictEqual(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'google', key: { serviceAccountJson: 'x'.repeat(16 * 1024 + 1) } }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', binding: { profile: 'x'.repeat(513) } }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'google', keyOnly: true }), { workspaceId, provider: 'google', keyOnly: true });
 		assert.strictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'google', binding: {} }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'azure' }), { workspaceId, provider: 'azure' });

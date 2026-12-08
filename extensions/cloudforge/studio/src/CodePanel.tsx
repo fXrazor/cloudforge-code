@@ -22,7 +22,8 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
  const fileLabel = resource ? resourceSourceFile(resource) + (resource.sourceLine ? ':' + resource.sourceLine : '') : 'main.tf';
  const targetFileName = resource ? resourceSourceFile(resource) : 'main.tf';
  const catalogueRevision=useSyncExternalStore(subscribeCatalog,catalogRevision);
- const source=useMemo(() => hidden ? '' : terraformCode(architecture,resource?.id),[hidden,architecture,resource?.id,catalogueRevision]);
+ const liveSchemas=useMemo(() => liveSchema ? { [liveSchema.typeName]: liveSchema } : undefined,[liveSchema]);
+ const source=useMemo(() => hidden ? '' : terraformCode(architecture,resource?.id,undefined,liveSchemas),[hidden,architecture,resource?.id,catalogueRevision,liveSchemas]);
  const draftId=resource ? 'resource:' + resource.id : 'architecture';
  const [drafts,setDrafts]=useState<Record<string,Draft>>({});
  const [review,setReview]=useState<{ draftId: string; base: string; text: string; resources: Resource[]; architecture: Architecture }>();
@@ -63,7 +64,7 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
     return;
    }
    const nextArchitecture={...architecture,resources:architecture.resources.map(item=>resources.find(next=>next.id===item.id)??item)};
-   const nextSource=terraformCode(nextArchitecture,resource?.id);
+   const nextSource=terraformCode(nextArchitecture,resource?.id,undefined,liveSchemas);
    dispatch({type:'applyResourceCode',resources});
    setDrafts(values=>({...values,[draftId]:{base:nextSource,text:nextSource,error:''}}));
    onAutoApply(nextArchitecture,targetFileName,resource?.id);

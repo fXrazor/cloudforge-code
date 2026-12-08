@@ -624,6 +624,29 @@ export function parseIssuedMcpGrant(value: unknown): IssuedMcpGrant | undefined 
 	};
 }
 
+export function buildMcpServerLaunchConfig(
+	grant: Pick<IssuedMcpGrant, 'grantId' | 'mcpCommand' | 'mcpArgs'>,
+	existingEnv: Record<string, string | number | null> = {}
+): { readonly command: string; readonly args: string[]; readonly env: Record<string, string | number | null> } {
+	const args: string[] = [];
+	for (let i = 0; i < grant.mcpArgs.length; i++) {
+		const arg = grant.mcpArgs[i];
+		if (arg === '--grant') {
+			i++;
+			continue;
+		}
+		if (arg.startsWith('--grant=')) {
+			continue;
+		}
+		args.push(arg);
+	}
+	return {
+		command: grant.mcpCommand,
+		args,
+		env: { ...existingEnv, CLOUDFORGE_MCP_GRANT: grant.grantId }
+	};
+}
+
 export function buildExternalMcpConfigSnippet(client: 'codex' | 'claude-code', grant: IssuedMcpGrant): string {
 	if (client === 'codex') {
 		const escapedCmd = grant.mcpCommand.replace(/\\/g, '\\\\').replace(/"/g, '\\"');

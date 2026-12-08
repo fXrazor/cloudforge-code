@@ -6,7 +6,7 @@ import { fieldIssue } from './formDefinition.ts';
 import { CircleHelp, CornerDownRight, Link2, TriangleAlert, Variable, X, Code2, Unlink } from 'lucide-react';
 import type { FieldImpact } from './fieldImpact.ts';
 import { resourceRefBindingIssue, variableBindingIssue, variablePreview, type ListEntry, type ResourceRefBinding, type ResourceRefCandidate, type ResourceRefEntry, type VariableBinding } from './fieldBindings.ts';
-import { isSensitiveProperty, type VariableDefinition } from './variables.ts';
+import { isSensitiveExpression, isSensitiveProperty, type VariableDefinition } from './variables.ts';
 import { VariablePicker } from './VariablePicker.tsx';
 import { ResourceReferencePicker } from './ResourceReferencePicker.tsx';
 import { ContextPopover } from './ContextPopover.tsx';
@@ -43,7 +43,14 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	const refBinding = !mixed && resourceReference?.binding?.refs.length ? resourceReference.binding : undefined;
 	const literalEntries = (() => { if (!scalarList) { return undefined; } if (!value.trim()) { return []; } try { const parsed = JSON.parse(value); return Array.isArray(parsed) && parsed.every(item => typeof item === 'string' || typeof item === 'number') ? parsed.map(item => ({ kind: 'value' as const, value: String(item) })) : undefined; } catch { return undefined; } })();
 	const entries = mixed ?? literalEntries;
-	const canReference = !!resourceReference && !!definition?.refTypes?.length && !isSensitiveProperty(name, definition.sensitive) && (!definition.refInferred || resourceReference.candidates.length > 0 || !!resourceReference.binding?.refs.length);
+	const sensitive = isSensitiveProperty(definition?.name ?? name, definition?.sensitive) || isSensitiveProperty(name, definition?.sensitive);
+	const [sensitiveDraft, setSensitiveDraft] = useState<string | null>(null);
+	const suggestedVarName = (path ?? definition?.name ?? name).toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z_]+/, '') || 'secret';
+	const sensitiveDisplay = sensitiveDraft ?? (isSensitiveExpression(value) ? value : '');
+	const sensitiveError = sensitive && sensitiveDraft !== null && sensitiveDraft.trim() !== '' && !isSensitiveExpression(sensitiveDraft)
+		? 'Use a Terraform reference (var.<name>, data.*, local.*, or azurerm_key_vault_secret.*). Plaintext secrets are not stored.'
+		: undefined;
+	const canReference = !!resourceReference && !!definition?.refTypes?.length && !sensitive && (!definition.refInferred || resourceReference.candidates.length > 0 || !!resourceReference.binding?.refs.length);
 	const issue = terraform ? undefined : reference
 		? undefined
 		: mixed ? list?.issue
@@ -51,7 +58,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 			? resourceRefBindingIssue(refBinding, resourceReference?.architecture, resourceReference!.resource!, definition)
 			: binding
 				? variableBindingIssue(binding,variables,definition)
-				: fieldIssue(value,definition);
+				: sensitiveError ?? fieldIssue(value,definition);
 	const variable = variables.find(item=>item.id===binding?.variableId);
 	const isToggle = definition?.type==='bool' && !definition.options?.length && (!value || value==='true' || value==='false');
 	const fixed = () => { inheritance?.onInherit(false); onBind?.(undefined); if (!mixed) { resourceReference?.onSelect(undefined); } };
@@ -91,7 +98,8 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		: entries && list ? <ListEntries id={id} labelId={id+'-label'} name={name} entries={entries} element={{type: shape?.element?.kind === 'number' ? 'number' : 'string'}} variables={variables} candidates={list.candidates} onChange={items => list.onChange(items)} onUnset={onUnset ?? (() => list.onChange([]))}/>
 		: definition?.literalShape && ['object','list','set','map','tuple'].includes(definition.literalShape.kind) ? <LiteralFields value={value} shape={definition.literalShape} name={name} id={id} labelId={id+'-label'} onChange={onChange} onUnset={onUnset}/>
 		: definition?.type==='list'||definition?.type==='map'||definition?.type==='json' ? <textarea {...props} rows={2} spellCheck={false}/>
-		: <input {...props} type={isSensitiveProperty(name,definition?.sensitive)?'password':'text'} inputMode={definition?.type==='number'?'decimal':undefined} placeholder={definition?.placeholder}/>}
+		: sensitive ? <div className="sensitive-ref-input"><input id={id} type="text" value={sensitiveDisplay} aria-invalid={!!issue} aria-required={!!definition?.required} aria-describedby={id+'-help'} placeholder={'var.'+suggestedVarName} spellCheck={false} onChange={event=>{const next=event.target.value;const trimmed=next.trim();if(!trimmed){setSensitiveDraft(null);onChange('');}else if(isSensitiveExpression(trimmed)){setSensitiveDraft(null);onChange(trimmed);}else{setSensitiveDraft(next);}}}/><button type="button" className="quiet-button" onClick={()=>{setSensitiveDraft(null);onChange('var.'+suggestedVarName);}}>Use sensitive variable (<code>var.{suggestedVarName}</code>)</button></div>
+		: <input {...props} type="text" inputMode={definition?.type==='number'?'decimal':undefined} placeholder={definition?.placeholder}/>}
 		{!reference&&inheritance?.available&&<button className="restore-inheritance" onClick={()=>inheritance.onInherit(true)}>Use inherited {inheritance.available.source.name}.{inheritance.available.attribute}</button>}
 		<div id={id+'-help'} className={issue?'schema-field-error':'field-help'}>{issue??definition?.description}</div>
 		{impact && <div className="field-impact" role="note"><TriangleAlert size={15}/><div><strong>{impact.kind === 'replacement' ? 'May replace an existing resource' : 'May stop the instance to update'}</strong><p>{impact.kind === 'replacement' ? 'Changing this argument can require a new resource. Review the plan for affected dependencies.' : 'Review allow_stopping_for_update and the instance status before changing this argument.'}</p>{impact.docsUrl ? <a href={impact.docsUrl} target="_blank" rel="noreferrer">{impact.source}</a> : <small>{impact.source}</small>}</div></div>}
