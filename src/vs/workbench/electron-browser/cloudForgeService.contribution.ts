@@ -40,7 +40,7 @@ type CloudForgeServiceMethod =
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility'
-	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot';
+	| 'listRecoverySnapshots' | 'snapshotBeforeEditorSave' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot';
 type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage' | 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage';
 type CloudForgeProjectMethod = 'createProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
 
@@ -313,7 +313,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInitOffline' &&
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
 		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'checkTemplateCompatibility' &&
-		method !== 'listRecoverySnapshots' && method !== 'previewRestoreSnapshot' && method !== 'applyRestoreSnapshot'
+		method !== 'listRecoverySnapshots' && method !== 'snapshotBeforeEditorSave' && method !== 'previewRestoreSnapshot' && method !== 'applyRestoreSnapshot'
 	) {
 		return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
 	}
@@ -344,7 +344,6 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'exportPortableBundle':
 		case 'previewProviderUpgrade':
 		case 'recoverUpgradeJournal':
-		case 'listRecoverySnapshots':
 		case 'runEngineValidate':
 		case 'runEnginePlan':
 		case 'runEngineFmt':
@@ -358,6 +357,14 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'checkTemplateCompatibility':
 			if (!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId || (params.expectedSourceRevision !== undefined && (typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)))) {
 				return failure('SCOPE_DENIED', 'The requested architecture is not active in this window.');
+			}
+			break;
+		case 'listRecoverySnapshots':
+		case 'snapshotBeforeEditorSave':
+			// History is per architecture and never touches project files, so the Restore view may read, and an
+			// editor save may keep, any architecture of the active project, not only the one on the canvas.
+			if (!isOpaqueId(params.architectureId) || !architectureIds.has(params.architectureId)) {
+				return failure('SCOPE_DENIED', 'The requested architecture is not in this project.');
 			}
 			break;
 		case 'previewDraftSave':

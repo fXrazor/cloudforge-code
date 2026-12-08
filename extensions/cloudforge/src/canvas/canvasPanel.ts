@@ -69,6 +69,8 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
+	/** The canvas became dirty or clean, or a save started or ended. */
+	onSaveStateChanged?(): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
@@ -300,6 +302,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			return;
 		}
 		this.dirty = dirty;
+		this.host.onSaveStateChanged?.();
 		if (this.panel) {
 			this.panel.title = this.panelTitle(this.graph);
 			if (this.panel.active) {
@@ -643,7 +646,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.settleLayoutRequests();
 				this.pendingValidation = undefined;
 				this.setDirty(false);
-				this.saveActive = false;
+				if (this.saveActive) {
+					this.saveActive = false;
+					this.host.onSaveStateChanged?.();
+				}
 				this.pendingSelectNodeId = undefined;
 				this.pendingOpenExport = false;
 				this.pendingOpenTemplates = false;
@@ -788,7 +794,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.setDirty(message.dirty);
 				return;
 			case 'saveActivity':
-				this.saveActive = message.active;
+				if (this.saveActive !== message.active) {
+					this.saveActive = message.active;
+					this.host.onSaveStateChanged?.();
+				}
 				return;
 			case 'viewState':
 				if (this.graph) {

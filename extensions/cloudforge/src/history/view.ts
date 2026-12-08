@@ -19,6 +19,7 @@ import {
 	Uri,
 	window,
 	workspace,
+	type Event,
 	type ExtensionContext,
 	type Memento,
 	type Timeline,
@@ -30,6 +31,7 @@ import { fileBelongsToArchitecture, historyFileName, revertTargetFromTimelineIte
 import {
 	buildHistorySteps,
 	historyCompareTarget,
+	keepOperations,
 	historyPanelRows,
 	parseHistoryOperations,
 	planJump,
@@ -62,6 +64,10 @@ export interface ForgeHistory {
 	rowsFor(workspaceId: string, architectureId: string, snapshots: readonly RecoverySnapshot[], fileName?: string, architectureName?: string): readonly HistoryPanelRow[];
 	/** Saved copy for one file on one step. No step means open the current file. */
 	compareTarget(architectureName: string, snapshots: readonly RecoverySnapshot[], stepId: string | undefined, fileName: string): HistoryCompareTarget;
+	/** The service recorded a step outside this module (an editor save). Re-read and redraw. */
+	changed(): void;
+	/** Fires whenever a step is recorded, grouped, renamed or reverted. */
+	readonly onDidChange: Event<void>;
 }
 
 export function activateForgeHistory(context: ExtensionContext, options: {
@@ -78,7 +84,8 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 }): ForgeHistory {
 	const filesChanged = new EventEmitter<Uri | undefined>();
 	const workspaceChanged = new EventEmitter<void>();
-	context.subscriptions.push(filesChanged, workspaceChanged);
+	const historyChanged = new EventEmitter<void>();
+	context.subscriptions.push(filesChanged, workspaceChanged, historyChanged);
 	const state: Memento = context.workspaceState;
 	let cache: { readonly key: string; readonly at: number; readonly snapshots: readonly RecoverySnapshot[] } | undefined;
 	let sequence = 0;
@@ -91,6 +98,7 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 		cache = undefined;
 		filesChanged.fire(undefined);
 		workspaceChanged.fire();
+		historyChanged.fire();
 	}
 
 	async function snapshotsFor(scope: ForgeHistoryScope): Promise<readonly RecoverySnapshot[]> {
@@ -106,12 +114,14 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 	}
 
 	async function remember(operation: HistoryOperation): Promise<void> {
-		const next = [operation, ...operations()].slice(0, 80);
+		const next = keepOperations([operation, ...operations()]);
 		await state.update(OPERATIONS_KEY, next);
 		publish();
 	}
 
 	const history: ForgeHistory = {
+		onDidChange: historyChanged.event,
+		changed: () => publish(),
 		async recordOperation(input) {
 			sequence += 1;
 			await remember({

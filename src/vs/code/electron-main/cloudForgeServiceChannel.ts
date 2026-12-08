@@ -53,7 +53,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
-	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot'
+	'listRecoverySnapshots', 'snapshotBeforeEditorSave', 'previewRestoreSnapshot', 'applyRestoreSnapshot'
 ]);
 
 /** The service allows `installGit` 10 minutes; the broker waits a little longer for its reply. */
@@ -1375,6 +1375,24 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				expectedSourceRevision: value.expectedSourceRevision,
 				snapshotId: value.snapshotId,
 				...(method === 'applyRestoreSnapshot' ? { previewToken: value.previewToken } : {})
+			};
+		}
+		case 'snapshotBeforeEditorSave': {
+			// The service reads the file on disk itself; only a plain `.tf` name crosses the wire.
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'fileName', 'mergeWithinMs']) ||
+				!isOpaqueId(value.workspaceId) ||
+				!isOpaqueId(value.architectureId) ||
+				typeof value.fileName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.tf$/i.test(value.fileName) || value.fileName.includes('..') ||
+				(value.mergeWithinMs !== undefined && (typeof value.mergeWithinMs !== 'number' || !Number.isInteger(value.mergeWithinMs) || value.mergeWithinMs < 0 || value.mergeWithinMs > 3_600_000))
+			) {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				fileName: value.fileName,
+				...(value.mergeWithinMs !== undefined ? { mergeWithinMs: value.mergeWithinMs } : {})
 			};
 		}
 		case 'listRecoverySnapshots':

@@ -20,6 +20,7 @@ import {
 	ProgressLocation,
 	Range,
 	StatusBarAlignment,
+	TextDocumentSaveReason,
 	ThemeColor,
 	ThemeIcon,
 	TreeItem,
@@ -85,7 +86,7 @@ import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas
 import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
-import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
+import { architectureFolderName, editorSaveSnapshot, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
 import { HistoryDiffProvider } from './history/historyDiff';
 import { activateRestoreCenter } from './history/restoreCenter';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
@@ -2248,6 +2249,7 @@ export function activate(context: ExtensionContext): void {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
 		},
+		onSaveStateChanged: () => restoreCenter?.refresh(),
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
 		onCompareHistoryFile: async (_workspaceId, architectureId, fileName, stepId) => {
@@ -4720,6 +4722,39 @@ export function activate(context: ExtensionContext): void {
 		}
 		await historyDiff.openSavedCopy(fileName, preview.restoredContents, current);
 	};
+	// Save is the one way to keep work. A code-editor save of an architecture's `.tf` file asks the service
+	// to keep the bytes on disk first, in the same Stage 16 store a canvas save uses, so it is a history
+	// step without a second save. The service reads the file itself. The save never waits more than a
+	// moment and never fails because of history: an older service without the method, or a slow one,
+	// leaves the save as it was and only shows that it was not recorded.
+	let editorSaveHistory: 'recording' | 'unavailable' = 'recording';
+	context.subscriptions.push(workspace.onWillSaveTextDocument(event => {
+		const document = event.document;
+		if (document.uri.scheme !== 'file' || !workspace.getWorkspaceFolder(document.uri)) {
+			return;
+		}
+		const request = editorSaveSnapshot(document.uri.fsPath, event.reason === TextDocumentSaveReason.Manual, document.isDirty);
+		const project = projectControllerRef.current?.current;
+		const architecture = request && project?.architectures.find(item => item.displayName.toLowerCase() === request.architectureFolder.toLowerCase());
+		if (!request || !project || !architecture) {
+			return;
+		}
+		const call = callService<unknown>('snapshotBeforeEditorSave', {
+			workspaceId: project.workspaceId,
+			architectureId: architecture.architectureId,
+			fileName: request.fileName,
+			...(request.mergeWithinMs !== undefined ? { mergeWithinMs: request.mergeWithinMs } : {}),
+		}).then(result => {
+			const next = result.ok ? 'recording' : 'unavailable';
+			const recorded = result.ok && isRecord(result.value) && result.value.recorded === true;
+			if (next !== editorSaveHistory || recorded) {
+				editorSaveHistory = next;
+				forgeHistory?.changed();
+			}
+		});
+		const limit = new Promise<void>(resolve => setTimeout(resolve, 1_500));
+		event.waitUntil(Promise.race([call.then(() => undefined), limit]));
+	}));
 	restoreCenter = activateRestoreCenter(context, {
 		getProject: () => {
 			const project = projectControllerRef.current?.current;
@@ -4735,12 +4770,24 @@ export function activate(context: ExtensionContext): void {
 				path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
 				dirty: document.isDirty,
 			})));
-			if (files.length === 0) {
+			const graph = provider.getGraph();
+			const canvasUnsaved = !!graph && canvas.hasUnsavedChangesFor(graph);
+			if (files.length === 0 && !canvasUnsaved) {
 				return undefined;
 			}
-			const openId = provider.getGraph()?.architectureId;
-			const sync = lastWorkingSync && lastWorkingSync.architectureId === openId ? lastWorkingSync : undefined;
+			if (files.length === 0) {
+				return { files, detail: 'Unsaved canvas edits', tone: 'work' };
+			}
+			const sync = lastWorkingSync && lastWorkingSync.architectureId === graph?.architectureId ? lastWorkingSync : undefined;
 			return { files, detail: sync?.detail ?? 'Live unsaved', tone: sync?.tone ?? 'work' };
+		},
+		getSaveState: () => {
+			const graph = provider.getGraph();
+			return {
+				canvasUnsaved: !!graph && canvas.hasUnsavedChangesFor(graph),
+				saving: !!graph && canvas.hasSaveInFlight(graph),
+				historyError: editorSaveHistory === 'unavailable' ? 'The CloudForge service could not keep a copy before the last editor save.' : undefined,
+			};
 		},
 		openHistoryFile: (architectureId, fileName, stepId) => revealHistoryFile(architectureId, fileName, stepId),
 		load: async (workspaceId, architectureId, architectureName) => {
@@ -4755,6 +4802,9 @@ export function activate(context: ExtensionContext): void {
 			return { steps: forgeHistory?.rowsFor(workspaceId, architectureId, snapshots, undefined, architectureName) ?? [] };
 		},
 	});
+	if (forgeHistory) {
+		context.subscriptions.push(forgeHistory.onDidChange(() => restoreCenter?.refresh()));
+	}
 	context.subscriptions.push(commands.registerCommand('cloudforge.extractMirrorSchema', async (rawKey?: unknown) => {
 		const preselectedKey: MirrorPackageKey | undefined = rawKey === undefined ? undefined : parseMirrorPackageKeyStrict(rawKey);
 		if (rawKey !== undefined && !preselectedKey) {

@@ -1176,6 +1176,19 @@ suite('CloudForgeServiceChannel', () => {
 		], [scope, undefined, preview, undefined, undefined, undefined, apply, undefined, undefined]);
 	});
 
+	test('validates an editor-save snapshot: one plain .tf name, optional merge window', () => {
+		const save = { workspaceId: 'ws-1', architectureId: 'arch-1', fileName: 'main.tf' };
+		assert.deepStrictEqual([
+			validateCloudForgeServiceParams('snapshotBeforeEditorSave', save),
+			validateCloudForgeServiceParams('snapshotBeforeEditorSave', { ...save, mergeWithinMs: 300_000 }),
+			validateCloudForgeServiceParams('snapshotBeforeEditorSave', { ...save, fileName: '../main.tf' }),
+			validateCloudForgeServiceParams('snapshotBeforeEditorSave', { ...save, fileName: 'nested/main.tf' }),
+			validateCloudForgeServiceParams('snapshotBeforeEditorSave', { ...save, fileName: 'terraform.tfstate' }),
+			validateCloudForgeServiceParams('snapshotBeforeEditorSave', { ...save, mergeWithinMs: 3_600_001 }),
+			validateCloudForgeServiceParams('snapshotBeforeEditorSave', { ...save, contents: 'resource "a" "b" {}' })
+		], [save, { ...save, mergeWithinMs: 300_000 }, undefined, undefined, undefined, undefined, undefined]);
+	});
+
 	test('validates listProviderVersions, downloadProviderPackage, and runEngineInitOffline createLockFile parity', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listProviderVersions', {
 			address: 'registry.opentofu.org/hashicorp/azurerm',

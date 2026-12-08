@@ -5,9 +5,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { architectureFolderName, fileBelongsToArchitecture, historyFileName, historyItemsForFile, historyViewScope, revertTargetFromTimelineItem, workingCopyFiles, workingCopyStatus } from '../src/history/timeline.ts';
+import { architectureFolderName, EDITOR_AUTO_SAVE_MERGE_MS, editorSaveSnapshot, fileBelongsToArchitecture, historyFileName, historyItemsForFile, historyViewScope, revertTargetFromTimelineItem, workingCopyFiles, workingCopyStatus } from '../src/history/timeline.ts';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { buildHistorySteps, filesOnStep, historyCompareTarget, historyPanelRows, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
+import { buildHistorySteps, filesOnStep, historyCompareTarget, historyPanelRows, keepOperations, MAX_OPERATIONS_PER_ARCHITECTURE, planJump, planUndoOne, renameHistoryOperations, snapshotsSince, type HistoryOperation } from '../src/history/steps.ts';
 import type { RecoverySnapshot } from '../src/project/architectureWorkflows.ts';
 
 const main = (id: string, fileName: string): RecoverySnapshot => ({
@@ -166,4 +166,35 @@ test('a file click uses that step’s snapshot and does not diff the newest copy
 	});
 	assert.equal(parseWebviewMessage({ type: 'compareHistoryFile', fileName: '../network.tf' }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'compareHistoryFile', fileName: 'terraform.tfstate' }), undefined);
+});
+
+test('a busy architecture cannot push another architecture out of history', () => {
+	const operation = (architectureName: string, at: number): HistoryOperation => ({ id: `${architectureName}-${at}`, architectureName, at, label: 'Saved main.tf', createdFiles: [], snapshotIds: [] });
+	const busy = Array.from({ length: MAX_OPERATIONS_PER_ARCHITECTURE + 5 }, (_, index) => operation('web', 1_000 + index));
+	const kept = keepOperations([operation('API', 1), ...busy]);
+	assert.deepEqual(
+		[kept.filter(item => item.architectureName === 'web').length, kept.some(item => item.id === 'API-1'), kept[0].at],
+		[MAX_OPERATIONS_PER_ARCHITECTURE, true, 1_000 + MAX_OPERATIONS_PER_ARCHITECTURE + 4],
+	);
+});
+
+test('only a dirty .tf file directly in an architecture folder keeps a copy before an editor save', () => {
+	assert.deepEqual(
+		[
+			editorSaveSnapshot('C:\\p\\architectures\\web\\main.tf', true, true),
+			editorSaveSnapshot('/p/architectures/web/main.tf', false, true),
+			editorSaveSnapshot('/p/architectures/web/main.tf', true, false),
+			editorSaveSnapshot('/p/architectures/web/modules/vpc/main.tf', true, true),
+			editorSaveSnapshot('/p/architectures/web/terraform.tfvars', true, true),
+			editorSaveSnapshot('/p/main.tf', true, true),
+		],
+		[
+			{ architectureFolder: 'web', fileName: 'main.tf' },
+			{ architectureFolder: 'web', fileName: 'main.tf', mergeWithinMs: EDITOR_AUTO_SAVE_MERGE_MS },
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+		],
+	);
 });

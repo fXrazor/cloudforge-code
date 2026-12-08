@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildRestoreHtml } from '../src/history/restoreHtml.ts';
-import { describeStepDetail, orderRestoreArchitectures } from '../src/history/restoreModel.ts';
+import { describeStepDetail, orderRestoreArchitectures, restoreSaveStatus } from '../src/history/restoreModel.ts';
 
 test('the open architecture is the first graph', () => {
 	const ordered = orderRestoreArchitectures([
@@ -62,7 +62,8 @@ test('a dirty editor is a working-copy row, not a restore point', () => {
 	assert.match(html, /data-wip="true" data-tone="work" aria-selected="true"/);
 	assert.match(html, /class="chip work">WIP/);
 	assert.match(html, /class="chip changed">~1/);
-	assert.match(html, /Saving the editor updates the canvas and does not add a step/);
+	assert.match(html, /Not in history yet\. Saving keeps a step on its own/);
+	assert.doesNotMatch(html, /does not add a step/);
 	assert.match(html, /data-action="reveal"[^>]*data-file="&lt;app&gt;\.tf"/);
 	assert.doesNotMatch(html, /data-file="&lt;app&gt;\.tf"[^>]*data-step=/);
 	assert.match(html, /function group\(section, box, row, title, items, kind\)/);
@@ -70,7 +71,7 @@ test('a dirty editor is a working-copy row, not a restore point', () => {
 	assert.match(html, /group\(section, box, row, 'Changed'/);
 	assert.match(html, /<span class="mark">M<\/span><span class="path">&lt;app&gt;\.tf<\/span>/);
 	assert.doesNotMatch(html, /data-wip="true"[\s\S]{0,400}data-action="undo"/);
-	assert.match(html, /open dot on the open architecture/);
+	assert.match(html, /dotted Working copy row is unsaved work/);
 });
 
 test('a syntax error stays on the working-copy row', () => {
@@ -87,4 +88,27 @@ test('a syntax error stays on the working-copy row', () => {
 	assert.match(html, /class="chip warn">WIP/);
 	assert.match(html, /Stale · syntax error/);
 	assert.doesNotMatch(html, /data-action="undo"[^>]*data-step=/);
+});
+
+test('one save word per open architecture; saved never means a step was added', () => {
+	assert.deepEqual(
+		[
+			restoreSaveStatus({ unsavedFiles: 0, canvasUnsaved: false, saving: false }),
+			restoreSaveStatus({ unsavedFiles: 2, canvasUnsaved: false, saving: false }),
+			restoreSaveStatus({ unsavedFiles: 0, canvasUnsaved: true, saving: true }),
+			restoreSaveStatus({ unsavedFiles: 1, canvasUnsaved: true, saving: true, historyError: 'No copy.' }),
+		].map(status => `${status.kind}:${status.text}`),
+		['saved:Saved', 'unsaved:Unsaved', 'saving:Saving…', 'failed:History paused'],
+	);
+	const html = buildRestoreHtml({
+		architectures: [
+			{ architectureId: 'a', name: 'web', open: true, status: restoreSaveStatus({ unsavedFiles: 0, canvasUnsaved: true, saving: false }), workingCopy: { files: [], detail: 'Unsaved canvas edits' }, steps: [] },
+			{ architectureId: 'b', name: 'api', open: false, steps: [] },
+		],
+	}, 'nonce', 'csp');
+	assert.match(html, /<section class="lane-0 open"[\s\S]*class="state" data-kind="unsaved" role="status"/);
+	assert.match(html, /<section class="lane-1"/);
+	assert.match(html, /Unsaved canvas edits/);
+	assert.doesNotMatch(html, /class="chip changed">~0/);
+	assert.match(html, /class="columns"/);
 });

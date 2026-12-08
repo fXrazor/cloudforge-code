@@ -70,7 +70,7 @@ export type CloudForgeServiceMethod =
 	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant'
 	| 'listTemplates' | 'getTemplateDetails' | 'checkTemplateCompatibility' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage'
 	| 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage'
-	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot';
+	| 'listRecoverySnapshots' | 'snapshotBeforeEditorSave' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot';
 
 export class CloudForgeServiceError extends Error {
 	constructor(readonly code: string, readonly kind?: string) {

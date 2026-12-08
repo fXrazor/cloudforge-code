@@ -231,12 +231,39 @@ export function renameHistoryOperations(operations: readonly HistoryOperation[],
 	return changed ? next : operations;
 }
 
+/** Grouped steps kept per architecture. Stage 16 keeps 200 file copies per architecture. */
+export const MAX_OPERATIONS_PER_ARCHITECTURE = 80;
+/** Ceiling across the project, so the workspace record stays small. */
+export const MAX_OPERATIONS_TOTAL = 400;
+
+/**
+ * Newest first, at most {@link MAX_OPERATIONS_PER_ARCHITECTURE} per architecture. A cap shared by every
+ * architecture would let a busy architecture push another architecture's grouped steps out.
+ */
+export function keepOperations(operations: readonly HistoryOperation[]): readonly HistoryOperation[] {
+	const counts = new Map<string, number>();
+	const kept: HistoryOperation[] = [];
+	for (const operation of [...operations].sort((left, right) => right.at - left.at)) {
+		const key = operation.architectureName.toLowerCase();
+		const count = counts.get(key) ?? 0;
+		if (count >= MAX_OPERATIONS_PER_ARCHITECTURE) {
+			continue;
+		}
+		counts.set(key, count + 1);
+		kept.push(operation);
+		if (kept.length >= MAX_OPERATIONS_TOTAL) {
+			break;
+		}
+	}
+	return kept;
+}
+
 export function parseHistoryOperations(value: unknown): readonly HistoryOperation[] {
 	if (!Array.isArray(value)) {
 		return [];
 	}
 	const operations: HistoryOperation[] = [];
-	for (const item of value.slice(0, 80)) {
+	for (const item of value.slice(0, MAX_OPERATIONS_TOTAL)) {
 		if (
 			typeof item !== 'object' || item === null
 			|| typeof (item as HistoryOperation).id !== 'string'

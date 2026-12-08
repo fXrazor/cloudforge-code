@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, Uri, window, type ExtensionContext, type WebviewView, type WebviewViewProvider } from 'vscode';
 import { historyViewScope } from './timeline';
-import { orderRestoreArchitectures, type RestoreArchitectureView } from './restoreModel.ts';
+import { orderRestoreArchitectures, restoreSaveStatus, type RestoreArchitectureView } from './restoreModel.ts';
 import { buildRestoreHtml, type RestorePage } from './restoreHtml.ts';
 
 export interface RestoreCenterHost {
@@ -13,6 +13,8 @@ export interface RestoreCenterHost {
 	getOpenArchitectureId(): string | undefined;
 	getActiveFilePath(): string | undefined;
 	getWorkingCopy(architectureName: string): { readonly files: readonly string[]; readonly detail: string; readonly tone?: 'work' | 'warning' } | undefined;
+	/** The open architecture's canvas: unsaved edits, a save in flight, and why history is not being kept, if it is not. */
+	getSaveState(): { readonly canvasUnsaved: boolean; readonly saving: boolean; readonly historyError?: string };
 	openHistoryFile(architectureId: string, fileName: string, stepId?: string): Promise<void>;
 	load(workspaceId: string, architectureId: string, architectureName: string): Promise<{ readonly steps: readonly { readonly id: string; readonly at: number; readonly label: string; readonly detail: string; readonly added: readonly string[]; readonly changed: readonly string[] }[]; readonly error?: string }>;
 }
@@ -73,12 +75,16 @@ export function activateRestoreCenter(context: ExtensionContext, host: RestoreCe
 		const loaded = await Promise.all(project.architectures.map(async (architecture): Promise<RestoreArchitectureView> => {
 			const scope = historyViewScope(architecture.displayName, activeFile);
 			const result = await host.load(project.workspaceId, architecture.architectureId, architecture.displayName);
+			const open = architecture.architectureId === openId;
+			const workingCopy = open ? host.getWorkingCopy(architecture.displayName) : undefined;
+			const state = open ? host.getSaveState() : undefined;
 			return {
 				architectureId: architecture.architectureId,
 				name: architecture.displayName,
-				open: architecture.architectureId === openId,
+				open,
 				activeFile: scope.kind === 'file' ? scope.fileName : undefined,
-				workingCopy: architecture.architectureId === openId ? host.getWorkingCopy(architecture.displayName) : undefined,
+				workingCopy,
+				status: state ? restoreSaveStatus({ unsavedFiles: workingCopy?.files.length ?? 0, ...state }) : undefined,
 				steps: result.steps,
 				error: result.error,
 			};

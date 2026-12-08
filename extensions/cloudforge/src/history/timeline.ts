@@ -30,6 +30,32 @@ export function architectureFolderName(filePath: string): string | undefined {
 	return folder;
 }
 
+/** Auto-saves of one file inside this window are one history step (the copy from before the burst). */
+export const EDITOR_AUTO_SAVE_MERGE_MS = 5 * 60 * 1000;
+
+/**
+ * What to keep before the code editor saves a file, or nothing. Only a `.tf` file directly inside
+ * `architectures/<name>/` is history; the service reads its bytes from disk itself. A manual save is
+ * always its own step. An auto-save (after delay or on focus change) merges into the file's last step
+ * while that step is younger than {@link EDITOR_AUTO_SAVE_MERGE_MS}.
+ */
+export function editorSaveSnapshot(filePath: string, manual: boolean, dirty: boolean): { readonly architectureFolder: string; readonly fileName: string; readonly mergeWithinMs?: number } | undefined {
+	if (!dirty) {
+		return undefined;
+	}
+	const parts = filePath.split(/[/\\]/);
+	const index = parts.findIndex(part => part.toLowerCase() === 'architectures');
+	const folder = architectureFolderName(filePath);
+	const fileName = parts[parts.length - 1];
+	if (!folder || index < 0 || index + 2 !== parts.length - 1 || !fileName || fileName.includes('..')) {
+		return undefined;
+	}
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.tf$/i.test(fileName)) {
+		return undefined;
+	}
+	return manual ? { architectureFolder: folder, fileName } : { architectureFolder: folder, fileName, mergeWithinMs: EDITOR_AUTO_SAVE_MERGE_MS };
+}
+
 export type WorkingCopyTone = 'work' | 'warning';
 
 /**

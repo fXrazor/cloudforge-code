@@ -17,7 +17,7 @@ Stage 16 on the existing sidecar is the store:
 - `listRecoverySnapshots` for the open `workspaceId` and `architectureId`
 - `previewRestoreSnapshot` then `applyRestoreSnapshot`
 - Copies live under the service data directory, outside the project
-- Each copy is the file from before a guarded `.tf` save
+- Each copy is the file from before a guarded `.tf` save, or from before a code-editor save (`snapshotBeforeEditorSave`)
 - A restore snapshots the current file first, so the restore itself can be restored back
 - File contents never cross the protocol
 
@@ -33,7 +33,7 @@ One architecture, one Timeline. The top row is where you are now.
 
 A step is one saved file, or one larger save such as a template or several files. The detail reads `+4` or `~3`. File copies come from Stage 16. Files a revert removes are kept under the extension's storage so that revert can be undone. A restore never runs Terraform.
 
-The activity bar Restore view lists every architecture in the project as its own graph, with the open one first. Its activity-bar icon is `resources/history/restore-mark.svg` on the `cloudforge-restore` container. Each architecture is a lane plus a side inspector for the selected step. The canvas History tab stays one column. This stays on the existing view and does not add a service. The list is the built-in Timeline. Each open architecture has its own graph. Clicking a Terraform file inside that architecture narrows the graph to that file. Switching back to another file, or to a file in another architecture, switches the graph. Undo of a step in an architecture that is not open asks you to open that architecture. The inspector History tab draws the selected graph as one line, newest at the top, with the time of each step. Unsaved editor text is one open dot above that line, and only when it is in the file or architecture on screen. Saving the editor removes the open dot and does not add a step. A syntax error or a failed live sync is a warning on that dot, not a new step. Ctrl+Z does not add a dot. Pin Workspace Timeline shows the open architecture. A file Timeline shows that file only when it is inside `architectures/<open architecture>/`.
+The activity bar Restore view lists every architecture in the project as its own graph, with the open one first. Its activity-bar icon is `resources/history/restore-mark.svg` on the `cloudforge-restore` container. Each architecture is a lane plus a side inspector for the selected step. The canvas History tab stays one column. This stays on the existing view and does not add a service. The list is the built-in Timeline. Each open architecture has its own graph. Clicking a Terraform file inside that architecture narrows the graph to that file. Switching back to another file, or to a file in another architecture, switches the graph. Undo of a step in an architecture that is not open asks you to open that architecture. The inspector History tab draws the selected graph as one line, newest at the top, with the time of each step. Unsaved editor text is one open dot above that line, and only when it is in the file or architecture on screen. Saving the editor removes the open dot and adds a step, the same as a canvas save (see `SPEC-restore-lifecycle.md`). A syntax error or a failed live sync is a warning on that dot, not a new step. Ctrl+Z does not add a dot. Pin Workspace Timeline shows the open architecture. A file Timeline shows that file only when it is inside `architectures/<open architecture>/`.
 
 ## Commands
 
@@ -44,7 +44,7 @@ npx tsc -p extensions/cloudforge/tsconfig.json --noEmit
 
 ## Boundaries
 
-- Always: scope every list and restore to the open architecture. Keep secrets and Terraform state out of history. Confirm before a restore.
+- Always: scope every restore to the open architecture. A list may read any architecture in the open project, never another project. Keep secrets and Terraform state out of history. Confirm before a restore.
 - Ask first: a new protocol method, a second service process, or a change to Stage 16 snapshot bytes.
 - Never: run Terraform or change cloud resources as part of a restore. Mix two architectures in one Timeline. Return snapshot contents or absolute paths over the protocol.
 

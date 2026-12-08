@@ -3,7 +3,10 @@
  *  The lane is the graph. The side pane is the selected step.
  *--------------------------------------------------------------------------------------------*/
 
-import { describeStepDetail, type RestoreArchitectureView, type RestoreStepView } from './restoreModel.ts';
+import { describeStepDetail, type RestoreArchitectureView, type RestoreSaveStatus, type RestoreStepView } from './restoreModel.ts';
+
+/** Lane colours, one per architecture, like branch lanes in a commit graph. */
+const LANES = 5;
 
 export interface RestorePage {
 	readonly projectName?: string;
@@ -97,7 +100,7 @@ function workingRow(item: RestoreArchitectureView, selected: boolean): string {
 	const tone = copy.tone === 'warning' ? 'warning' : 'work';
 	const chip = tone === 'warning' ? 'warn' : 'work';
 	return `<li>
-		<button type="button" class="row" title="${tone === 'warning' ? 'Unsaved editor text needs attention. This is not a restore point.' : 'Unsaved editor text. Saving the editor updates the canvas and does not add a step.'}" data-action="select" data-wip="true" data-tone="${tone}" aria-selected="${selected ? 'true' : 'false'}">
+		<button type="button" class="row" title="${tone === 'warning' ? 'Unsaved edits need attention. They are not in history yet.' : 'Unsaved edits. They are not in history until you save.'}" data-action="select" data-wip="true" data-tone="${tone}" aria-selected="${selected ? 'true' : 'false'}">
 			<span class="lane" aria-hidden="true"><span class="dot"></span></span>
 			<span class="face">
 				<span class="label">Working copy</span>
@@ -119,8 +122,8 @@ function inspector(item: RestoreArchitectureView, step: RestoreStepView | undefi
 		? fileGroup(item, 'Changed', copy.files, 'changed')
 		: step
 			? `${fileGroup(item, 'Added', step.added, 'added', step.id)}${fileGroup(item, 'Changed', step.changed, 'changed', step.id)}${(step.added.length === 0 && step.changed.length === 0) ? '<p class="muted empty-files">No file list for this step.</p>' : ''}`
-			: (item.steps.length === 0 ? '<p class="muted empty-files">No saved steps yet. A canvas save or a template shows up here.</p>' : '');
-	const note = copy ? 'Saving the editor updates the canvas and does not add a step.' : openFileSentence(item.activeFile, step);
+			: (item.steps.length === 0 ? '<p class="muted empty-files">No saved steps yet. Every save shows up here.</p>' : '');
+	const note = copy ? 'Not in history yet. Saving keeps a step on its own, so you never save twice.' : openFileSentence(item.activeFile, step);
 	const undo = !copy && step
 		? `<button type="button" title="Put only this step back. Other steps stay. This does not run Terraform." data-action="undo" data-architecture="${escapeHtml(item.architectureId)}" data-name="${escapeHtml(item.name)}" data-step="${escapeHtml(step.id)}">Undo</button>`
 		: '<button type="button" data-action="undo" hidden>Undo</button>';
@@ -134,7 +137,11 @@ function inspector(item: RestoreArchitectureView, step: RestoreStepView | undefi
 	</aside>`;
 }
 
-function architectureSection(item: RestoreArchitectureView): string {
+function saveState(status: RestoreSaveStatus | undefined): string {
+	return status ? `<span class="state" data-kind="${status.kind}" role="status" title="${escapeHtml(status.tip)}">${escapeHtml(status.text)}</span>` : '';
+}
+
+function architectureSection(item: RestoreArchitectureView, index: number): string {
 	const file = item.activeFile ? `<p class="file">File open: ${escapeHtml(item.activeFile)}</p>` : '';
 	const badge = item.open ? '<span class="badge" title="This architecture is open on the canvas.">Open</span>' : `<button type="button" title="Open this architecture on the canvas before undoing a step here." data-action="open" data-architecture="${escapeHtml(item.architectureId)}">Open</button>`;
 	const working = Boolean(item.workingCopy);
@@ -143,6 +150,8 @@ function architectureSection(item: RestoreArchitectureView): string {
 	const body = item.error
 		? `<p class="muted">${escapeHtml(item.error)}</p>`
 		: `<div class="split">
+			<div class="graph-box">
+			<div class="columns" aria-hidden="true"><span></span><span>Step</span><span>Changes</span><span>When</span></div>
 			<ol class="graph">
 				${workingRow(item, working)}
 				<li>
@@ -158,10 +167,11 @@ function architectureSection(item: RestoreArchitectureView): string {
 				</li>
 				${rows}
 			</ol>
+			</div>
 			${inspector(item, selected, working)}
 		</div>`;
-	return `<section class="${item.open ? 'open' : ''}" data-architecture="${escapeHtml(item.architectureId)}" data-name="${escapeHtml(item.name)}" data-open-file="${item.activeFile ? escapeHtml(item.activeFile) : ''}">
-		<header><h2>${escapeHtml(item.name)}</h2>${badge}</header>
+	return `<section class="lane-${index % LANES}${item.open ? ' open' : ''}" data-architecture="${escapeHtml(item.architectureId)}" data-name="${escapeHtml(item.name)}" data-open-file="${item.activeFile ? escapeHtml(item.activeFile) : ''}">
+		<header><h2>${escapeHtml(item.name)}</h2><span class="tools">${saveState(item.status)}${badge}</span></header>
 		${file}
 		${body}
 	</section>`;
@@ -170,15 +180,17 @@ function architectureSection(item: RestoreArchitectureView): string {
 export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: string): string {
 	const intro = page.message
 		? `<p class="muted">${escapeHtml(page.message)}</p>`
-		: `<p class="lead">${page.projectName ? `${escapeHtml(page.projectName)}. ` : ''}Each architecture has its own graph. Select a step to see its files. Undo restores that one save. The open dot on the open architecture is unsaved editor text, not a restore point.</p>
+		: `<p class="lead">${page.projectName ? `${escapeHtml(page.projectName)}. ` : ''}Each architecture has its own graph. Every save, from the canvas or the editor, adds a step on its own. Select a step to see its files. Undo puts that one save back. The dotted Working copy row is unsaved work, not a restore point.</p>
 			<details class="guide"><summary>How Restore works</summary><ul>
 				<li>Select a step to read its time and files. Undo puts only that step back.</li>
 				<li>Click a file on a saved step to compare the saved copy with the file on disk. The file stays as it is until you choose Undo.</li>
-				<li>You are here and the dashed working-copy dot are not restore points. Saving the editor does not add a dot.</li>
+				<li>Saving adds a step on its own, from the canvas or the editor. Editor auto-saves of one file within five minutes are one step.</li>
+				<li>Working copy and You are here are not restore points. Discarding unsaved work leaves history as it was.</li>
+				<li>Closing a file, the canvas, this view or CloudForge never removes a step.</li>
 				<li>Ctrl+Z undoes unsaved canvas edits. After Undo, it starts from the restored files.</li>
 				<li>Restore does not run Terraform and does not change what is deployed.</li>
 			</ul></details>
-			${page.architectures.map(architectureSection).join('')}`;
+			${page.architectures.map((item, index) => architectureSection(item, index)).join('')}`;
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -187,8 +199,8 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Restore</title>
 <style nonce="${nonce}">
-	:root { --lane: var(--vscode-charts-blue, var(--vscode-focusBorder)); --added: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green, #3fb950)); --changed: var(--vscode-gitDecoration-modifiedResourceForeground, var(--vscode-charts-yellow, #d29922)); }
-	body { margin: 0; padding: 0 0 12px; color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: 13px; background: var(--vscode-editor-background); }
+	:root { --added: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green, #3fb950)); --changed: var(--vscode-gitDecoration-modifiedResourceForeground, var(--vscode-charts-yellow, #d29922)); --surface: var(--vscode-sideBar-background, var(--vscode-editor-background)); --row: 24px; --rail: 26px; --dot: 10px; }
+	body { margin: 0; padding: 0 0 12px; color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: 13px; background: var(--surface); }
 	h1 { margin: 0; padding: 8px 12px 0; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--vscode-descriptionForeground); }
 	.lead, .file, .inspect-note, .empty-files { color: var(--vscode-descriptionForeground); line-height: 1.4; }
 	.lead { margin: 2px 12px 8px; font-size: 12px; }
@@ -197,40 +209,61 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 	details.guide ul { margin: 4px 0 0; padding-left: 18px; }
 	details.guide li { margin: 2px 0; }
 	.file { margin: 0; padding: 0 10px 4px; font-size: 11px; }
-	section { container-type: inline-size; margin: 0; padding: 0; border: 0; border-top: 1px solid var(--vscode-panel-border); background: transparent; }
-	section.open header h2::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--lane); vertical-align: 1px; }
-	section header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; background: var(--vscode-sideBarSectionHeader-background, var(--vscode-editorWidget-background)); }
-	h2 { margin: 0; font-size: 12px; font-weight: 650; }
-	.badge { font-size: 10px; padding: 0 6px; border-radius: 99px; background: color-mix(in srgb, var(--lane) 22%, transparent); color: var(--lane); }
+	section { --lane: var(--vscode-charts-blue, #3794ff); container-type: inline-size; margin: 0; padding: 0; border: 0; border-top: 1px solid var(--vscode-panel-border, transparent); }
+	section.lane-1 { --lane: var(--vscode-charts-purple, #b180d7); }
+	section.lane-2 { --lane: var(--vscode-charts-green, #89d185); }
+	section.lane-3 { --lane: var(--vscode-charts-orange, #d18616); }
+	section.lane-4 { --lane: var(--vscode-charts-yellow, #cca700); }
+	section header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; padding: 0 10px; background: var(--vscode-sideBarSectionHeader-background, var(--vscode-editorWidget-background)); }
+	section header h2::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--lane); }
+	section.open header h2::before { background: var(--lane); }
+	h2 { margin: 0; min-width: 0; font-size: 12px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.tools { display: flex; align-items: center; gap: 8px; flex: none; }
+	.badge { font-size: 10px; line-height: 16px; padding: 0 6px; border-radius: 4px; color: var(--lane); box-shadow: inset 0 0 0 1px var(--lane); }
+	.state { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+	.state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--added); }
+	.state[data-kind="unsaved"]::before { background: var(--changed); }
+	.state[data-kind="saving"]::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--lane); animation: pulse 0.9s ease-in-out infinite alternate; }
+	.state[data-kind="failed"] { color: var(--vscode-errorForeground); }
+	.state[data-kind="failed"]::before { background: var(--vscode-errorForeground); }
+	@keyframes pulse { to { opacity: 0.35; } }
+	@media (prefers-reduced-motion: reduce) { .state[data-kind="saving"]::before { animation: none; } .dot, .chip.head { transition: none; } }
 	.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 280px); align-items: start; }
 	@container (max-width: 640px) {
 		.split { grid-template-columns: minmax(0, 1fr); }
-		.inspector { border-left: 0; border-top: 1px solid var(--vscode-panel-border); }
+		.inspector { border-left: 0; border-top: 1px solid var(--vscode-panel-border, transparent); }
 		.graph { max-height: 280px; }
 	}
+	.graph-box { min-width: 0; }
+	.columns { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr) 56px 92px; gap: 8px; align-items: center; height: 22px; padding-right: 10px; font-size: 11px; color: var(--vscode-descriptionForeground); border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 	.graph { position: relative; list-style: none; margin: 0; padding: 0; max-height: min(70vh, 640px); overflow: auto; }
-	.graph::before { content: ''; position: absolute; left: 12px; top: 14px; bottom: 14px; width: 2px; background: var(--lane); pointer-events: none; }
-	.row { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; width: 100%; height: 28px; margin: 0; padding: 0; text-align: left; color: inherit; background: transparent; border: 0; cursor: pointer; }
-	.row:hover .face { background: var(--vscode-list-hoverBackground); }
-	.row[aria-selected="true"] .face { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
+	.graph::before { content: ''; position: absolute; left: calc(var(--rail) / 2 - 1px); top: calc(var(--row) / 2); bottom: calc(var(--row) / 2); width: 2px; background: var(--lane); opacity: 0.78; pointer-events: none; }
+	.graph > li:nth-child(even) .face { background: color-mix(in srgb, var(--lane) 4%, transparent); }
+	.row { position: relative; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); align-items: center; width: 100%; height: var(--row); margin: 0; padding: 0; text-align: left; color: inherit; font: inherit; background: transparent; border: 0; cursor: pointer; }
+	.row:hover .face { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground, inherit); }
+	.row[aria-selected="true"] .face { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground, inherit); }
+	.graph:focus-within .row[aria-selected="true"] .face { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground, inherit); }
 	.row[aria-selected="true"] .age { color: inherit; }
-	.lane { position: relative; width: 28px; height: 28px; }
-	.dot { position: absolute; left: 7px; top: 8px; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; background: var(--vscode-editor-background); border: 2px solid var(--lane); z-index: 1; }
+	.lane { position: relative; width: var(--rail); height: var(--row); }
+	.dot { position: absolute; left: calc((var(--rail) - var(--dot)) / 2); top: calc((var(--row) - var(--dot)) / 2); width: var(--dot); height: var(--dot); box-sizing: border-box; border-radius: 50%; background: var(--surface); border: 2px solid var(--lane); z-index: 1; transition: transform 120ms ease-out; }
+	.row:hover .dot { transform: scale(1.18); }
 	.row[data-current="true"] .dot { background: var(--lane); }
-	.row[data-wip="true"] .dot { border-style: dashed; }
+	.row[data-wip="true"] .dot { border: 1.75px dotted var(--lane); }
 	.row[data-wip="true"][data-tone="warning"] .dot { border-color: var(--vscode-editorWarning-foreground, var(--changed)); }
-	.chip.work { color: var(--lane); background: color-mix(in srgb, var(--lane) 16%, transparent); }
-	.chip.warn { color: var(--changed); background: color-mix(in srgb, var(--changed) 16%, transparent); }
-	.face { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-width: 0; height: 100%; padding-right: 10px; }
+	.row[data-wip="true"] .label { font-style: italic; }
+	.face { display: grid; grid-template-columns: minmax(0, 1fr) 56px 92px; gap: 8px; align-items: center; height: 100%; min-width: 0; padding-right: 10px; }
 	.label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.chips { display: flex; gap: 4px; }
 	.chip { font-family: var(--vscode-editor-font-family); font-size: 10px; line-height: 16px; padding: 0 4px; border-radius: 3px; }
 	.chip.added { color: var(--added); background: color-mix(in srgb, var(--added) 18%, transparent); }
 	.chip.changed { color: var(--changed); background: color-mix(in srgb, var(--changed) 18%, transparent); }
-	.chip.head { color: var(--lane); background: color-mix(in srgb, var(--lane) 20%, transparent); }
-	.age, .inspect-time { font-size: 11px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.chip.work { color: var(--lane); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lane) 60%, transparent); }
+	.chip.warn { color: var(--changed); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--changed) 60%, transparent); }
+	.chip.head { font-family: var(--vscode-font-family); font-weight: 600; padding: 0 6px; border-radius: 4px; color: var(--lane); box-shadow: inset 0 0 0 1px var(--lane); transition: background-color 120ms ease-out, color 120ms ease-out; }
+	.row:hover .chip.head, .row[aria-selected="true"] .chip.head { color: var(--surface); background: var(--lane); }
+	.age, .inspect-time { font-size: 11px; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.words, .names { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-	.inspector { position: sticky; top: 0; border-left: 1px solid var(--vscode-panel-border); padding: 10px 12px 12px; min-width: 0; background: var(--vscode-sideBar-background); }
+	.inspector { position: sticky; top: 0; border-left: 1px solid var(--vscode-panel-border, transparent); padding: 10px 12px 12px; min-width: 0; }
 	.inspect-title { margin: 0 0 4px; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 	.inspect-words { margin: 0; color: var(--vscode-descriptionForeground); }
 	.inspect-time { display: block; margin-top: 4px; }
@@ -243,9 +276,14 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 	li[data-kind="added"] .mark { color: var(--added); }
 	li[data-kind="changed"] .mark { color: var(--changed); }
 	.inspect-note { margin: 8px 0 0; min-height: 1em; font-size: 12px; }
-	button[data-action="open"], button[data-action="undo"] { margin-top: 10px; font: inherit; font-size: 12px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
-	button[data-action="open"] { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
-	button:focus-visible, .row:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+	button[data-action="open"], button[data-action="undo"] { font: inherit; font-size: 12px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+	button[data-action="undo"] { margin-top: 10px; }
+	button[data-action="undo"]:hover { background: var(--vscode-button-hoverBackground); }
+	button[data-action="open"] { font-size: 11px; padding: 1px 8px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+	button[data-action="open"]:hover { background: var(--vscode-button-secondaryHoverBackground); }
+	button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+	.row:focus-visible { outline: none; }
+	.row:focus-visible .face { outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder)); outline-offset: -1px; }
 </style>
 </head>
 <body>
@@ -355,14 +393,14 @@ export function buildRestoreHtml(page: RestorePage, nonce: string, cspSource: st
 			if (row.dataset.current === 'true' && !section.querySelector('.row[data-step]')) {
 				const empty = document.createElement('p');
 				empty.className = 'muted empty-files';
-				empty.textContent = 'No saved steps yet. A canvas save or a template shows up here.';
+				empty.textContent = 'No saved steps yet. Every save shows up here.';
 				box.append(empty);
 			}
 			const openFile = section.dataset.openFile || '';
 			const names = [...added, ...changed].map(item => (item.textContent || '').toLowerCase());
 			const note = pane.querySelector('.inspect-note');
 			if (row.dataset.wip === 'true') {
-				note.textContent = 'Saving the editor updates the canvas and does not add a step.';
+				note.textContent = 'Not in history yet. Saving keeps a step on its own, so you never save twice.';
 			} else if (!openFile) {
 				note.textContent = '';
 			} else if (row.dataset.current === 'true') {
