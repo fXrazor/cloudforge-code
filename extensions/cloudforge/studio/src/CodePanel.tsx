@@ -45,7 +45,8 @@ export function CodePanel({
 	const fileLabel = resource ? resourceSourceFile(resource) + (resource.sourceLine ? ':' + resource.sourceLine : '') : 'main.tf';
 	const targetFileName = resource ? resourceSourceFile(resource) : 'main.tf';
 	const catalogueRevision = useSyncExternalStore(subscribeCatalog, catalogRevision);
-	const source = useMemo(() => (hidden ? '' : terraformCode(architecture, resource?.id)), [hidden, architecture, resource?.id, catalogueRevision]);
+	const liveSchemas = useMemo(() => (liveSchema ? { [liveSchema.typeName]: liveSchema } : undefined), [liveSchema]);
+	const source = useMemo(() => (hidden ? '' : terraformCode(architecture, resource?.id, undefined, liveSchemas)), [hidden, architecture, resource?.id, catalogueRevision, liveSchemas]);
 	const draftId = resource ? 'resource:' + resource.id : 'architecture';
 	const [drafts, setDrafts] = useState<Record<string, Draft>>({});
 	const [review, setReview] = useState<{ draftId: string; base: string; text: string; resources: Resource[]; architecture: Architecture }>();

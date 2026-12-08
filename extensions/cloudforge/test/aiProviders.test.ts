@@ -14,6 +14,8 @@ import {
 	parseOllamaTagsResponse,
 	parseOpenAiModelsResponse,
 	parseOpenAiSseLine,
+	redactNormalizedMessages,
+	redactSensitiveText,
 	sanitizeCustomModels,
 	sanitizeProvidersConfig,
 	validateProviderEndpointUrl
@@ -94,4 +96,58 @@ test('builds OpenAI and Anthropic chat payloads with tool calling and parses SSE
 		parseAnthropicSseLine('data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_1","name":"cloudforge_get_guide"}}'),
 		{ toolStart: { index: 1, id: 'tu_1', name: 'cloudforge_get_guide' } }
 	);
+});
+
+test('redactSensitiveText masks high-confidence secrets while preserving normal Terraform HCL', () => {
+	const hcl = [
+		'resource "azurerm_virtual_network" "hub" {',
+		'  name                = "vnet-hub-prod"',
+		'  location            = "eastus"',
+		'  resource_group_name = azurerm_resource_group.core.name',
+		'  address_space       = ["10.0.0.0/16"]',
+		'}',
+		'resource "azurerm_linux_virtual_machine" "app" {',
+		'  admin_password = var.vm_admin_password',
+		'}'
+	].join('\n');
+	assert.equal(redactSensitiveText(hcl), hcl);
+
+	const leaky = [
+		'aws=AKIAIOSFODNN7EXAMPLE',
+		'-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA12345\n-----END RSA PRIVATE KEY-----',
+		'DefaultEndpointsProtocol=https;AccountName=demo;AccountKey=abcDEF123456==;EndpointSuffix=core.windows.net',
+		'SharedAccessKey=xyz987654321==',
+		'https://demo.blob.core.windows.net/c?sv=2022-11-02&sig=SuperSecretSig123%3D',
+		'ghp_1234567890abcdefghijklmnop',
+		'sk-ant-api03-1234567890abcdefghijklmnop',
+		'sk-proj1234567890abcdefghijklmnop',
+		'xoxb-1234567890-abcdef123456',
+		'https://admin:TopSecret99@db.example.com/prod',
+		'admin_password = "PlaintextPassword1!"',
+		'{"client_secret": "SuperSecretValue!"}'
+	].join('\n');
+	const redacted = redactSensitiveText(leaky);
+	for (const forbidden of [
+		'AKIAIOSFODNN7EXAMPLE',
+		'MIIEowIBAAKCAQEA12345',
+		'abcDEF123456==',
+		'xyz987654321==',
+		'SuperSecretSig123',
+		'ghp_1234567890abcdefghijklmnop',
+		'sk-ant-api03-1234567890abcdefghijklmnop',
+		'sk-proj1234567890abcdefghijklmnop',
+		'xoxb-1234567890-abcdef123456',
+		'TopSecret99',
+		'PlaintextPassword1!',
+		'SuperSecretValue!'
+	]) {
+		assert.ok(!redacted.includes(forbidden), `expected secret ${forbidden} to be redacted`);
+	}
+
+	const msgs = redactNormalizedMessages([
+		{ role: 'user', text: 'key sk-proj1234567890abcdefghijklmnop' },
+		{ role: 'assistant', text: '', toolCalls: [{ id: 'c1', name: 'write', argumentsJson: '{"password":"PlaintextPassword1!"}' }] }
+	]);
+	assert.ok(!msgs[0].text.includes('sk-proj1234567890abcdefghijklmnop'));
+	assert.ok(!msgs[1].toolCalls![0].argumentsJson.includes('PlaintextPassword1!'));
 });

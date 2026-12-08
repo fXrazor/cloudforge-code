@@ -18,7 +18,11 @@ export interface VariableDefinition {
 	typeConstraint?: string;
 }
 const reserved = new Set(['source', 'version', 'providers', 'count', 'for_each', 'lifecycle', 'depends_on', 'locals']);
-export const isSensitiveProperty = (name: string, declared = false) => declared || /(?:password|secret|token|private[_ ]?key|access[_ ]?key|api[_ ]?key)$/i.test(name);
+const NON_SENSITIVE_PROPERTY = /(?:^(?:enable|disable)[_ ]|[_ ](?:enabled|disabled|ttl|id|ids)$|(?:^|[_ ])public[_ ]?key(?:$|[_ ]))/i;
+const SENSITIVE_PROPERTY = /(?:password|passwd|secret|token|private[_ ]?key|access[_ ]?key|api[_ ]?key|connection[_ ]?string|sas[_ ]|passphrase|shared[_ ]?key|raw[_ ]?key|custom[_ ]?data)/i;
+export const isSensitiveProperty = (name: string, declared = false): boolean => declared || (!NON_SENSITIVE_PROPERTY.test(name) && SENSITIVE_PROPERTY.test(name));
+const SENSITIVE_EXPR_PATTERN = /^(?:(?:var|local)\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*|(?:data\.[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*|azurerm_key_vault_secret\.[A-Za-z_][A-Za-z0-9_-]*)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+)$/;
+export const isSensitiveExpression = (value: string): boolean => SENSITIVE_EXPR_PATTERN.test(value.trim());
 export function variableError(variable: VariableDefinition, variables: VariableDefinition[]): string | undefined {
 	if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(variable.name) || reserved.has(variable.name)) { return 'Use a valid, non-reserved Terraform variable name.'; }
 	if (variables.some(item => item.id !== variable.id && item.name === variable.name)) { return 'A variable with this name already exists.'; }
@@ -132,11 +136,11 @@ export function exportableArchitecture(architecture: Architecture): Architecture
 	const key = (name: string) => name.toLowerCase().replace(/\s+/g, '_');
 	const blocks = (items: ResourceBlock[], attrs: AttrDef[]): ResourceBlock[] => items.map(block => {
 		const fields = attrs.find(attr => attr.name === block.type)?.children ?? [];
-		return { ...block, values: Object.fromEntries(Object.entries(block.values).map(([name, value]) => [name, isSensitiveProperty(name, fields.find(field => field.name === key(name))?.sensitive) ? '<sensitive value omitted>' : value])), blocks: blocks(block.blocks, fields) };
+		return { ...block, values: Object.fromEntries(Object.entries(block.values).map(([name, value]) => [name, isSensitiveProperty(name, fields.find(field => field.name === key(name))?.sensitive) && !isSensitiveExpression(value) ? '<sensitive value omitted>' : value])), blocks: blocks(block.blocks, fields) };
 	});
 	return { ...architecture, resources: architecture.resources.map(resource => {
 		const attrs = getDef(resourceDefinition(resource).type)?.attributes ?? [];
-		return { ...resource, settings: Object.fromEntries(Object.entries(resource.settings).map(([name, value]) => [name, isSensitiveProperty(name, resource.catalogue?.fields.find(field => field.name === name)?.sensitive || attrs.find(attr => attr.name === key(name))?.sensitive) ? '<sensitive value omitted>' : value])), blocks: blocks(resource.blocks, attrs) };
+		return { ...resource, settings: Object.fromEntries(Object.entries(resource.settings).map(([name, value]) => [name, isSensitiveProperty(name, resource.catalogue?.fields.find(field => field.name === name)?.sensitive || attrs.find(attr => attr.name === key(name))?.sensitive) && !isSensitiveExpression(value) ? '<sensitive value omitted>' : value])), blocks: blocks(resource.blocks, attrs) };
 	}), variables: architecture.variables?.map(variable => variable.sensitive ? { ...variable, defaultValue: undefined, value: undefined } : variable) };
 }
 

@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHistory, historyReducer } from './model.ts';
 import { sampleArchitecture } from './fixture.ts';
-import { variableUses, type VariableDefinition } from './variables.ts';
+import { isSensitiveExpression, isSensitiveProperty, variableUses, type VariableDefinition } from './variables.ts';
+import { terraformCode } from './terraformProjection.ts';
+import type { LiveSchemaMap } from './liveSchema.ts';
 
 test('mixed list variable uses protect deletion and rename until entries are removed, including object leaves', () => {
 	const architecture = sampleArchitecture();
@@ -31,4 +33,70 @@ test('mixed list variable uses protect deletion and rename until entries are rem
 	history = historyReducer(historyReducer(removed, { type: 'undo' }), { type: 'undo' });
 	assert.deepEqual([...variableUses(history.present).get(scalar.name) ?? []], ['vm'], 'Undo restores usage protection');
 	assert.equal(historyReducer(history, { type: 'deleteVariable', id: scalar.id }), history);
+});
+
+test('isSensitiveProperty matches unanchored secret patterns while excluding public and flag fields', () => {
+	for (const name of [
+		'admin_password', 'password_wo', 'db_passwd', 'client_secret', 'secret_value',
+		'auth_token', 'private_key', 'private key', 'tls_private_key_pem',
+		'access_key', 'access key', 'api_key', 'api key', 'primary_connection_string',
+		'sas_token', 'sas_url', 'ssh_passphrase', 'primary_shared_key', 'customer_raw_key', 'custom_data',
+	]) {
+		assert.equal(isSensitiveProperty(name), true, `expected ${name} to be sensitive`);
+	}
+	for (const name of [
+		'public_key', 'ssh_public_key', 'key_vault_id', 'secret_id', 'key_vault_secret_id',
+		'token_ttl', 'password_authentication_enabled', 'disable_password_authentication',
+		'enable_secret_sync', 'enable_password_login', 'token_rotation_enabled',
+	]) {
+		assert.equal(isSensitiveProperty(name), false, `expected ${name} not to be sensitive`);
+	}
+	assert.equal(isSensitiveProperty('custom_opaque_field', true), true, 'declared sensitive always wins');
+});
+
+test('isSensitiveExpression allows Terraform references and rejects plaintext literals', () => {
+	for (const expr of [
+		'var.admin_password',
+		'var.db.password',
+		'local.db_secret',
+		'data.azurerm_key_vault_secret.db.value',
+		'azurerm_key_vault_secret.db.value',
+	]) {
+		assert.equal(isSensitiveExpression(expr), true, `expected ${expr} to be allowed`);
+	}
+	for (const literal of ['', 'hunter2', 'P@ssw0rd!', 'var.', 'data.only_two']) {
+		assert.equal(isSensitiveExpression(literal), false, `expected ${literal} to be rejected`);
+	}
+});
+
+test('terraformProjection consults liveSchemas for sensitive attributes and preserves valid sensitive expressions', () => {
+	const architecture = sampleArchitecture();
+	architecture.resources[0] = {
+		...architecture.resources[0],
+		kind: 'compute',
+		settings: {
+			opaque_provider_credential: 'plaintext-from-old-state',
+			admin_password: 'data.azurerm_key_vault_secret.vm.value',
+		},
+	};
+	const liveSchemas: LiveSchemaMap = {
+		azurerm_linux_virtual_machine: {
+			kind: 'resource',
+			typeName: 'azurerm_linux_virtual_machine',
+			providerSource: 'hashicorp/azurerm',
+			providerVersion: '4.0.0',
+			description: '',
+			docsUrl: '',
+			exampleHcl: '',
+			attributes: [
+				{ name: 'opaque_provider_credential', path: 'opaque_provider_credential', access: 'optional', valueType: 'string', description: '', sensitive: true },
+			],
+			blocks: [],
+			outputs: [],
+		},
+	};
+	const code = terraformCode(architecture, architecture.resources[0].id, undefined, liveSchemas);
+	assert.ok(!code.includes('plaintext-from-old-state'), 'liveSchema sensitive attribute must never emit plaintext');
+	assert.match(code, /opaque_provider_credential\s*=\s*var\./);
+	assert.match(code, /admin_password\s*=\s*data\.azurerm_key_vault_secret\.vm\.value/);
 });

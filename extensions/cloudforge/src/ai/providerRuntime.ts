@@ -43,6 +43,7 @@ import {
 	parseOllamaTagsResponse,
 	parseOpenAiModelsResponse,
 	parseOpenAiSseLine,
+	redactNormalizedMessages,
 	sanitizeCustomModels,
 	sanitizeProvidersConfig,
 	validateProviderEndpointUrl,
@@ -544,7 +545,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 			throw new Error(`Authentication required for ${target.displayName}. Connect it in CloudForge Learning Studio → AI Models.`);
 		}
 
-		const normalizedMessages = normalizeMessages(messages);
+		const normalizedMessages = redactNormalizedMessages(normalizeMessages(messages));
 		const normalizedTools = normalizeTools(options);
 		const controller = new AbortController();
 		const cancelSub = token.onCancellationRequested(() => controller.abort());

@@ -1,4 +1,5 @@
 import type { Architecture } from './model.ts';
+import { exportableArchitecture } from './variables.ts';
 
 export const START_CANVAS_DRAFT_KEY = 'cloudforge.startCanvasDraft.v1';
 export const MAX_START_CANVAS_DRAFT_BYTES = 2 * 1024 * 1024;
@@ -28,7 +29,7 @@ export function serializeStartCanvasDraft(architecture: Architecture, now = Date
 	const payload: StoredStartCanvasDraft = {
 		version: 1,
 		savedAt: now,
-		architecture,
+		architecture: exportableArchitecture(architecture),
 	};
 	const encoded = JSON.stringify(payload);
 	if (encoded.length > MAX_START_CANVAS_DRAFT_BYTES) {
