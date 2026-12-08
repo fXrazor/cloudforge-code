@@ -81,7 +81,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
@@ -1213,6 +1213,9 @@ export function activate(context: ExtensionContext): void {
 	const cachedAzureStorageSkus = new Map<string, CanvasAzureStorageSkusPayload>();
 	const cachedAwsAvailabilityZones = new Map<string, CanvasAwsAvailabilityZonesPayload>();
 	const cachedGcpZones = new Map<string, CanvasGcpZonesPayload>();
+	const cachedAzureResourceGroups = new Map<string, CanvasAzureResourceGroupsPayload>();
+	const cachedAwsVpcs = new Map<string, CanvasAwsVpcsPayload>();
+	const cachedGcpNetworks = new Map<string, CanvasGcpNetworksPayload>();
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
 		const normalized = location.trim().toLowerCase();
@@ -1494,6 +1497,50 @@ export function activate(context: ExtensionContext): void {
 		return parsed;
 	}
 
+	async function loadAzureResourceGroups(workspaceId: string, refresh = false): Promise<CanvasAzureResourceGroupsPayload> {
+		if (!refresh) {
+			const cached = cachedAzureResourceGroups.get(workspaceId);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzureResourceGroups', { workspaceId });
+		const parsed = result.ok ? parseAzureResourceGroupsPayload(result.value) : undefined;
+		if (!parsed) {
+			return { status: 'failed', detail: l10n.t('CloudForge could not list Azure Resource Groups.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false };
+		}
+		if (parsed.status === 'ok') { cachedAzureResourceGroups.set(workspaceId, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsVpcs(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsVpcsPayload> {
+		const normalized = region.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAwsVpcs.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsVpcs', { workspaceId, region: normalized });
+		const parsed = result.ok ? parseAwsVpcsPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return { status: 'failed', detail: l10n.t('CloudForge could not list AWS VPCs for this region.'), region: normalized, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false };
+		}
+		if (parsed.status === 'ok') { cachedAwsVpcs.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpNetworks(workspaceId: string, refresh = false): Promise<CanvasGcpNetworksPayload> {
+		if (!refresh) {
+			const cached = cachedGcpNetworks.get(workspaceId);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpNetworks', { workspaceId });
+		const parsed = result.ok ? parseGcpNetworksPayload(result.value) : undefined;
+		if (!parsed) {
+			return { status: 'failed', detail: l10n.t('CloudForge could not list GCP VPC Networks.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false };
+		}
+		if (parsed.status === 'ok') { cachedGcpNetworks.set(workspaceId, parsed); }
+		return parsed;
+	}
+
 	function clearLiveOfferingsCaches(provider?: CloudProvider): void {
 		if (!provider || provider === 'azure') {
 			cachedAzureVmSizes.clear();
@@ -1502,18 +1549,21 @@ export function activate(context: ExtensionContext): void {
 			cachedAzureVmImages.clear();
 			cachedAzurePostgresSkus.clear();
 			cachedAzureStorageSkus.clear();
+			cachedAzureResourceGroups.clear();
 		}
 		if (!provider || provider === 'aws') {
 			cachedAwsInstanceTypes.clear();
 			cachedAwsEksVersions.clear();
 			cachedAwsRdsOfferings.clear();
 			cachedAwsAvailabilityZones.clear();
+			cachedAwsVpcs.clear();
 		}
 		if (!provider || provider === 'google') {
 			cachedGcpMachineTypes.clear();
 			cachedGcpGkeVersions.clear();
 			cachedGcpSqlTiers.clear();
 			cachedGcpZones.clear();
+			cachedGcpNetworks.clear();
 		}
 	}
 
@@ -2453,6 +2503,9 @@ export function activate(context: ExtensionContext): void {
 		onLoadAzureStorageSkus: loadAzureStorageSkus,
 		onLoadAwsAvailabilityZones: loadAwsAvailabilityZones,
 		onLoadGcpZones: loadGcpZones,
+		onLoadAzureResourceGroups: loadAzureResourceGroups,
+		onLoadAwsVpcs: loadAwsVpcs,
+		onLoadGcpNetworks: loadGcpNetworks,
 		onInspectDependencies: inspectArchitectureDependenciesOutcome,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadinessOutcome,

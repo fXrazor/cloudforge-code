@@ -430,6 +430,51 @@ export interface CanvasGcpZonesPayload {
 	readonly truncated: boolean;
 }
 
+export interface CanvasAzureResourceGroupInfo {
+	readonly name: string;
+	readonly location: string;
+	readonly state?: string;
+}
+
+export interface CanvasAzureResourceGroupsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly groups: readonly CanvasAzureResourceGroupInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsVpcInfo {
+	readonly vpcId: string;
+	readonly cidrBlock?: string;
+	readonly isDefault: boolean;
+	readonly state?: string;
+	readonly name?: string;
+}
+
+export interface CanvasAwsVpcsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly vpcs: readonly CanvasAwsVpcInfo[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpNetworkInfo {
+	readonly name: string;
+	readonly autoCreateSubnetworks: boolean;
+	readonly routingMode?: string;
+}
+
+export interface CanvasGcpNetworksPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly networks: readonly CanvasGcpNetworkInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -1066,6 +1111,18 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasGcpZonesPayload;
 	}
 	| {
+		readonly type: 'azureResourceGroups';
+		readonly data: CanvasAzureResourceGroupsPayload;
+	}
+	| {
+		readonly type: 'awsVpcs';
+		readonly data: CanvasAwsVpcsPayload;
+	}
+	| {
+		readonly type: 'gcpNetworks';
+		readonly data: CanvasGcpNetworksPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -1205,6 +1262,9 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestAzureStorageSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureResourceGroups'; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1834,7 +1894,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		}
 		case 'requestAwsInstanceTypes':
 		case 'requestAwsEksVersions':
-		case 'requestAwsAvailabilityZones': {
+		case 'requestAwsAvailabilityZones':
+		case 'requestAwsVpcs': {
 			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
 			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
 				return undefined;
@@ -1865,6 +1926,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
 			return { type: value.type, location, ...(refresh !== undefined ? { refresh } : {}) };
+		}
+		case 'requestAzureResourceGroups':
+		case 'requestGcpNetworks': {
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: value.type, ...(refresh !== undefined ? { refresh } : {}) };
 		}
 		case 'requestSchemaDiff': {
 			const parseKey = (raw: unknown) => {

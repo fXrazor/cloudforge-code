@@ -255,3 +255,10 @@ test('V5 storage SKU and availability zone messages validate strictly and parse 
 	assert.ok(gcpZones);
 	assert.equal(gcpZones.zones[0].name, 'us-central1-a');
 });
+
+test('Studio live inventory bridge messages validate strictly', () => {
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureResourceGroups', refresh: true }), { type: 'requestAzureResourceGroups', refresh: true });
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAwsVpcs', region: 'US-East-1' }), { type: 'requestAwsVpcs', region: 'us-east-1' });
+	assert.equal(parseWebviewMessage({ type: 'requestAwsVpcs', region: 'us-east-1;whoami' }), undefined);
+	assert.deepEqual(parseWebviewMessage({ type: 'requestGcpNetworks' }), { type: 'requestGcpNetworks' });
+});

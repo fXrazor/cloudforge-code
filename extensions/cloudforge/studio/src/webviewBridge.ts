@@ -402,6 +402,51 @@ export interface HostGcpZonesPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostAzureResourceGroupInfo {
+	readonly name: string;
+	readonly location: string;
+	readonly state?: string;
+}
+
+export interface HostAzureResourceGroupsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly groups: readonly HostAzureResourceGroupInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsVpcInfo {
+	readonly vpcId: string;
+	readonly cidrBlock?: string;
+	readonly isDefault: boolean;
+	readonly state?: string;
+	readonly name?: string;
+}
+
+export interface HostAwsVpcsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly vpcs: readonly HostAwsVpcInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpNetworkInfo {
+	readonly name: string;
+	readonly autoCreateSubnetworks: boolean;
+	readonly routingMode?: string;
+}
+
+export interface HostGcpNetworksPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly networks: readonly HostGcpNetworkInfo[];
+	readonly truncated: boolean;
+}
+
 export interface HostProviderDependency {
 	readonly display: string;
 	readonly status: 'locked' | 'unlocked' | 'lockOutsideConstraints' | 'noMatchingRelease' | 'conflict';
@@ -726,6 +771,9 @@ export type HostInboundMessage =
 	| { readonly type: 'azureStorageSkus'; readonly data: HostAzureStorageSkusPayload }
 	| { readonly type: 'awsAvailabilityZones'; readonly data: HostAwsAvailabilityZonesPayload }
 	| { readonly type: 'gcpZones'; readonly data: HostGcpZonesPayload }
+	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
+	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
+	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -800,6 +848,9 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAzureStorageSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureResourceGroups'; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }

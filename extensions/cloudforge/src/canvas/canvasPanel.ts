@@ -29,6 +29,9 @@ import {
 	type CanvasAzureStorageSkusPayload,
 	type CanvasAwsAvailabilityZonesPayload,
 	type CanvasGcpZonesPayload,
+	type CanvasAzureResourceGroupsPayload,
+	type CanvasAwsVpcsPayload,
+	type CanvasGcpNetworksPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
@@ -140,6 +143,9 @@ export interface CanvasPanelHost {
 	onLoadAzureStorageSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureStorageSkusPayload>;
 	onLoadAwsAvailabilityZones?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsAvailabilityZonesPayload>;
 	onLoadGcpZones?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpZonesPayload>;
+	onLoadAzureResourceGroups?(workspaceId: string, refresh?: boolean): Promise<CanvasAzureResourceGroupsPayload>;
+	onLoadAwsVpcs?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsVpcsPayload>;
+	onLoadGcpNetworks?(workspaceId: string, refresh?: boolean): Promise<CanvasGcpNetworksPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<{ readonly ok: true; readonly report: CanvasDependencyReport } | { readonly ok: false; readonly code: string }>;
 	onReadModule?(
 		workspaceId: string,
@@ -1301,6 +1307,51 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const payload = await this.host.onLoadGcpZones(graph.workspaceId, message.location, message.refresh);
 				if (this.isSameGraph(graph)) {
 					this.post({ type: 'gcpZones', data: payload });
+				}
+				return;
+			}
+			case 'requestAzureResourceGroups': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzureResourceGroups) {
+					this.post({
+						type: 'azureResourceGroups',
+						data: { status: 'failed', detail: l10n.t('Live Azure Resource Group inventory is not available in this window.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false },
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzureResourceGroups(graph.workspaceId, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azureResourceGroups', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsVpcs': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsVpcs) {
+					this.post({
+						type: 'awsVpcs',
+						data: { status: 'failed', detail: l10n.t('Live AWS VPC inventory is not available in this window.'), region: message.region, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false },
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsVpcs(graph.workspaceId, message.region, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsVpcs', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpNetworks': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpNetworks) {
+					this.post({
+						type: 'gcpNetworks',
+						data: { status: 'failed', detail: l10n.t('Live GCP Network inventory is not available in this window.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false },
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpNetworks(graph.workspaceId, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpNetworks', data: payload });
 				}
 				return;
 			}

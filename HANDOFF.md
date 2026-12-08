@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 Studio ↔ Live Inventory Bridge (Inline Azure RG, AWS VPC & GCP Network Pickers) — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-studio-inventory-bridge` (based on `origin/main` `7b3fc3727652`). Reuses Backend `7416eb1` (`listAzureResourceGroups`, `listAwsVpcs`, `listGcpNetworks`). No installer build run.
+- **What changed:**
+  - **Extension host (`canvas/protocol.ts`, `canvas/canvasPanel.ts`, `extension.ts`, `test/azureVmOfferings.test.ts`):** Added `requestAzureResourceGroups`, `requestAwsVpcs`, and `requestGcpNetworks` canvas messages, handlers, and session-only in-memory caches (`cachedAzureResourceGroups`, `cachedAwsVpcs`, `cachedGcpNetworks` — all invalidated automatically by `clearLiveOfferingsCaches` on connection or workspace change).
+  - **Studio webview (`inventoryOfferings.ts`, `inventoryOfferings.test.ts`, `webviewBridge.ts`, `App.tsx`, `ResourceWorkspace.tsx`, `ResourceFields.tsx`):** Added explicit user-initiated **"Use existing …"** inline searchable pickers right in the resource inspector:
+    - Any `azurerm_*` resource's `resource_group_name` → live Azure Resource Groups (`name · location · state`)
+    - Any `aws_*` resource's `vpc_id` → live AWS VPCs in the resource's region (`vpcId · Default · name · CIDR`)
+    - Any `google_*` resource's `network` → live GCP VPC Networks (`name · routingMode · Auto/Custom subnets`)
+- **Checks run here (fresh):**
+  - Extension `tsc --noEmit` + `node esbuild.mts` + CF-SDK extension tests (`azureVmOfferings`, `cloudOpsPanel`, `cloudTerminal`): **12/12 passed**.
+  - Studio `pnpm run check` + `pnpm run build:webview` + CF-SDK Studio tests (`azureVmOfferings`, `awsOfferings`, `gcpOfferings`, `dbOfferings`, `storageZonesOfferings`, `inventoryOfferings`): **17/17 passed**.
+- **Next:** Ready for **#3 (Per-Architecture Environment Safety / Dev-Prod badges)** or a staged Windows x64 installer build in `Z:\CFStage` whenever you say go.
+
 ## CF-SDK-001 UX Quick Win Pass: 1-Click Account Linking, Guarded Terminal Reuse, Freshness & Used-Here Badges — 8 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-ux-quick-wins` (based on `origin/main` `181331f900fe`). No installer build run.
