@@ -1,5 +1,29 @@
 # CloudForge Code OSS handoff
 
+## Integrated Windows x64 Installer: main + #69 + #70 + backend #37 (`integrate/2026-12-08`) — 8 December 2026
+
+- **Installer (overwritten per Dale's request):** `Z:\CFStage\CloudForgeSetup-x64.exe`, copy `Z:\CFStage\CloudForgeSetup-x64-a63a3f3.exe`
+  - **Size:** `338,189,453` bytes
+  - **Installer SHA-256:** `6caf047519e6129c7889857e59ee052663e76953a304ab8c02d51749c45a6cb3`
+- **Desktop:** branch `integrate/2026-12-08` at `a63a3f34c5112163baf23af333dbcc44d5eac4b3` (worktree `Z:\CFStage\code-integrate`) = `origin/main` `0b6741e9ade0` + PR #69 (`claude/project-thread-tvkh1z` @ `af15f287549f`, Restore Center) + PR #70 (`claude/project-thread-xbfneh` @ `c0bd8c48fdbb`, Quick sketch + New project setup). Package log `Z:\CFStage\code-a63a3f3-package.log`.
+- **Backend:** branch `integrate/2026-12-08` at `72df514599421753a196c94f86d8f63e396928ee` (worktree `Z:\CFStage\svc-integrate`) = `origin/main` `7721181` + PR #37 (`claude/project-thread-tvkh1z` @ `6eaffdd`, Stage 17 history store). Release `cloudforge-service.exe` `11,687,424` bytes, SHA-256 `51ea8b3b36d395ff726aef092eed69e0a143ea9b14ef686f801019257bd97bca`, protocol `1`, unsigned.
+- **Conflicts (#70 onto #69), all resolved keeping both features:**
+  - `extensions/cloudforge/src/extension.ts`: both import sets; the `CanvasBackupStore` setup and the `SketchStore` setup both precede `new CloudForgeCanvasTabs`, whose options carry `onCanvasBackup`/`takeCanvasBackup` (#69) and `sketches`/`onCreateProjectFromSetup` (#70).
+  - `extensions/cloudforge/studio/src/App.tsx`: #70's `NewProjectDialog` plus #69's `SaveAllDialog` (its `onClose` also clears `recoveringRef`).
+  - `extensions/cloudforge/studio/package.json`: test list has both `quickSketch.test.ts` and `sessionSteps.test.ts`.
+  - `HANDOFF.md`: both entries kept.
+- **Left out:**
+  - Desktop local branch `claude/project-thread-m6m9oi` (3 commits, 8 Dec: save steps, open step changes in the changes editor): an earlier parallel version of #69's work; it conflicts with #69 in 5 files (`webviewBridge.ts`, `restoreCenter.test.ts`, `cloudForgeService.ts`, `cloudForgeServiceChannel.ts`, `cloudForgeService.contribution.ts`).
+  - Backend `claude/editor-save-history` (2 commits, pushed, no PR): merges cleanly, but its new `snapshotBeforeEditorSave` RPC is only used by `m6m9oi`, so it was left out with it.
+  - Other open PRs not named for this build: desktop #64, #66; backend #34, #35.
+  - Untracked folders in Dale's trees (`.forgejo/`, `.superpowers/` in CloudForge-Code; `service/target-esh/` in CloudForge-Backend): not product code.
+- **Checks (fresh, in the integration worktrees):**
+  - Studio `check`: clean. Studio tests: **528 / 528 passed**.
+  - Extension `tsc --noEmit` (with `extensions/node_modules/typescript`): clean. Extension tests (`CLOUDFORGE_REPO=Z:\CFStage\svc-integrate`): **348 / 348 passed**.
+  - Backend `cargo test --locked`: first run 309 / 310 lib tests (`workspace::tests::reopening_the_same_project_keeps_workspace_and_architecture_ids` failed with "Could not record project access"); it passed alone and the full rerun passed: **376 passed, 1 ignored, 0 failed**. Looks flaky under parallel load; worth a look.
+  - `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` (after `build-fast --client-only`): **39 passing**, including #70's 2 new tests.
+- **Upgrade note:** close CloudForge, then run `Z:\CFStage\CloudForgeSetup-x64.exe`; it upgrades in place.
+
 ## Restore Center: architecture history, revision graph and restore (Stage 17) — 8 December 2026
 
 Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
