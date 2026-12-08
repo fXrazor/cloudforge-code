@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -798,7 +798,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listAzureVmSizes':
 		case 'listAzureAksVersions':
 		case 'listAzureDiskSkus':
-		case 'listAzureVmImages': {
+		case 'listAzureVmImages':
+		case 'listAzurePostgresSkus': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'location', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -837,8 +838,35 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			}
 			return { workspaceId: value.workspaceId, region, ...(profile ? { profile } : {}) };
 		}
+		case 'listAwsRdsOfferings': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'region', 'engine', 'profile']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
+			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
+				return undefined;
+			}
+			const engine = typeof value.engine === 'string' ? value.engine.trim().toLowerCase() : '';
+			const allowedEngines = ['postgres', 'mysql', 'mariadb', 'aurora-postgresql', 'aurora-mysql', 'sqlserver-ee', 'sqlserver-se', 'sqlserver-ex', 'sqlserver-web', 'oracle-ee'];
+			if (!allowedEngines.includes(engine)) {
+				return undefined;
+			}
+			let profile: string | undefined;
+			if (value.profile !== undefined) {
+				if (typeof value.profile !== 'string') {
+					return undefined;
+				}
+				const trimmed = value.profile.trim();
+				if (trimmed.length < 1 || trimmed.length > 64 || trimmed.startsWith('-') || !/^[A-Za-z0-9_.-]+$/.test(trimmed)) {
+					return undefined;
+				}
+				profile = trimmed;
+			}
+			return { workspaceId: value.workspaceId, region, engine, ...(profile ? { profile } : {}) };
+		}
 		case 'listGcpMachineTypes':
-		case 'listGcpGkeVersions': {
+		case 'listGcpGkeVersions':
+		case 'listGcpSqlTiers': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'location', 'projectId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}

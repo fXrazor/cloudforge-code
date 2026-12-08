@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload, parseGcpGkeVersionsPayload, parseGcpMachineTypesPayload } from '../src/canvas/serviceAdapters.ts';
+import { parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAwsRdsOfferingsPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzurePostgresSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload, parseGcpGkeVersionsPayload, parseGcpMachineTypesPayload, parseGcpSqlTiersPayload } from '../src/canvas/serviceAdapters.ts';
 
 test('requestAzureVmSizes validates location strictly and rejects shell/batch metacharacters', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureVmSizes', location: 'UKSouth' }), {
@@ -164,4 +164,53 @@ test('requestGcpMachineTypes and requestGcpGkeVersions validate location strictl
 	assert.equal(gke.versions.length, 1);
 	assert.equal(gke.versions[0].version, '1.31.4-gke.100');
 	assert.equal(gke.versions[0].channel, 'REGULAR');
+});
+
+test('V4 managed database offering messages validate strictly and parse payloads', () => {
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAzurePostgresSkus', location: 'UKSouth' }), { type: 'requestAzurePostgresSkus', location: 'uksouth' });
+	assert.equal(parseWebviewMessage({ type: 'requestAzurePostgresSkus', location: 'uksouth|calc' }), undefined);
+
+	assert.deepEqual(parseWebviewMessage({ type: 'requestAwsRdsOfferings', region: 'US-East-1', engine: 'Postgres', refresh: true }), { type: 'requestAwsRdsOfferings', region: 'us-east-1', engine: 'postgres', refresh: true });
+	assert.equal(parseWebviewMessage({ type: 'requestAwsRdsOfferings', region: 'us-east-1', engine: 'postgres; whoami' }), undefined);
+
+	assert.deepEqual(parseWebviewMessage({ type: 'requestGcpSqlTiers', location: 'US-Central1' }), { type: 'requestGcpSqlTiers', location: 'us-central1' });
+	assert.equal(parseWebviewMessage({ type: 'requestGcpSqlTiers', location: 'uscentral1' }), undefined);
+
+	const pg = parseAzurePostgresSkusPayload({
+		status: 'ok',
+		location: 'uksouth',
+		refreshedAt: '2026-12-08T09:00:00Z',
+		truncated: false,
+		skus: [{ skuName: 'GP_Standard_D2ds_v4', tier: 'GeneralPurpose', vCores: 2, memoryGb: 8, zones: ['1', '2'], zoneRedundantHa: true }],
+		versions: ['16', '15'],
+	}, 'uksouth');
+	assert.ok(pg);
+	assert.equal(pg.skus[0].skuName, 'GP_Standard_D2ds_v4');
+	assert.equal(pg.skus[0].zoneRedundantHa, true);
+	assert.deepEqual(pg.versions, ['16', '15']);
+
+	const rds = parseAwsRdsOfferingsPayload({
+		status: 'ok',
+		region: 'us-east-1',
+		engine: 'postgres',
+		refreshedAt: '2026-12-08T09:00:00Z',
+		truncated: false,
+		instanceClasses: [{ name: 'db.t4g.medium', multiAz: true }],
+		versions: ['16.3', '15.7'],
+	}, 'us-east-1', 'postgres');
+	assert.ok(rds);
+	assert.equal(rds.instanceClasses[0].name, 'db.t4g.medium');
+	assert.equal(rds.instanceClasses[0].multiAz, true);
+	assert.deepEqual(rds.versions, ['16.3', '15.7']);
+
+	const sql = parseGcpSqlTiersPayload({
+		status: 'ok',
+		location: 'us-central1',
+		refreshedAt: '2026-12-08T09:00:00Z',
+		truncated: false,
+		tiers: [{ name: 'db-custom-2-7680', ramBytes: 8053063680, diskQuotaBytes: 1099511627776 }],
+	}, 'us-central1');
+	assert.ok(sql);
+	assert.equal(sql.tiers[0].name, 'db-custom-2-7680');
+	assert.equal(sql.tiers[0].ramBytes, 8053063680);
 });

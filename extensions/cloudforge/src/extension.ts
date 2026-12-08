@@ -79,7 +79,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpSqlTiersPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
@@ -98,6 +98,9 @@ import {
 	parseAwsInstanceTypesPayload,
 	parseGcpGkeVersionsPayload,
 	parseGcpMachineTypesPayload,
+	parseAzurePostgresSkusPayload,
+	parseAwsRdsOfferingsPayload,
+	parseGcpSqlTiersPayload,
 	parseAzureVmImagesPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
@@ -1197,6 +1200,9 @@ export function activate(context: ExtensionContext): void {
 	const cachedAwsEksVersions = new Map<string, CanvasAwsEksVersionsPayload>();
 	const cachedGcpMachineTypes = new Map<string, CanvasGcpMachineTypesPayload>();
 	const cachedGcpGkeVersions = new Map<string, CanvasGcpGkeVersionsPayload>();
+	const cachedAzurePostgresSkus = new Map<string, CanvasAzurePostgresSkusPayload>();
+	const cachedAwsRdsOfferings = new Map<string, CanvasAwsRdsOfferingsPayload>();
+	const cachedGcpSqlTiers = new Map<string, CanvasGcpSqlTiersPayload>();
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
 		const normalized = location.trim().toLowerCase();
@@ -1333,6 +1339,79 @@ export function activate(context: ExtensionContext): void {
 			};
 		}
 		if (parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAzurePostgresSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzurePostgresSkusPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedAzurePostgresSkus.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAzurePostgresSkus', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseAzurePostgresSkusPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live Azure PostgreSQL SKUs for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				skus: [],
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAzurePostgresSkus.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadAwsRdsOfferings(workspaceId: string, region: string, engine: string, refresh = false): Promise<CanvasAwsRdsOfferingsPayload> {
+		const normalizedRegion = region.trim().toLowerCase();
+		const normalizedEngine = engine.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalizedRegion}|${normalizedEngine}`;
+		if (!refresh) {
+			const cached = cachedAwsRdsOfferings.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listAwsRdsOfferings', { workspaceId, region: normalizedRegion, engine: normalizedEngine });
+		const parsed = result.ok ? parseAwsRdsOfferingsPayload(result.value, normalizedRegion, normalizedEngine) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live AWS RDS offerings for this region.'),
+				region: normalizedRegion,
+				engine: normalizedEngine,
+				refreshedAt: new Date().toISOString(),
+				instanceClasses: [],
+				versions: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedAwsRdsOfferings.set(cacheKey, parsed); }
+		return parsed;
+	}
+
+	async function loadGcpSqlTiers(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpSqlTiersPayload> {
+		const normalized = location.trim().toLowerCase();
+		const cacheKey = `${workspaceId}|${normalized}`;
+		if (!refresh) {
+			const cached = cachedGcpSqlTiers.get(cacheKey);
+			if (cached) { return cached; }
+		}
+		const result = await callService<unknown>('listGcpSqlTiers', { workspaceId, location: normalized });
+		const parsed = result.ok ? parseGcpSqlTiersPayload(result.value, normalized) : undefined;
+		if (!parsed) {
+			return {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not query live GCP Cloud SQL tiers for this location.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				tiers: [],
+				truncated: false,
+			};
+		}
+		if (parsed.status === 'ok') { cachedGcpSqlTiers.set(cacheKey, parsed); }
 		return parsed;
 	}
 
@@ -2194,6 +2273,9 @@ export function activate(context: ExtensionContext): void {
 		onLoadAwsEksVersions: loadAwsEksVersions,
 		onLoadGcpMachineTypes: loadGcpMachineTypes,
 		onLoadGcpGkeVersions: loadGcpGkeVersions,
+		onLoadAzurePostgresSkus: loadAzurePostgresSkus,
+		onLoadAwsRdsOfferings: loadAwsRdsOfferings,
+		onLoadGcpSqlTiers: loadGcpSqlTiers,
 		onInspectDependencies: inspectArchitectureDependenciesOutcome,
 		onReadModule: readArchitectureModule,
 		onAuditExportReadiness: auditArchitectureExportReadinessOutcome,

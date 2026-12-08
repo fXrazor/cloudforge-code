@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## CF-SDK-001 V4: Multi-Cloud Managed Database Offerings (`listAzurePostgresSkus`, `listAwsRdsOfferings`, `listGcpSqlTiers`) — 8 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/cf-sdk-v4-managed-db-offerings` (based on `origin/main` `3035af4aa598`). Paired with Backend `1738962` (`fXrazor/cloudforge-backend:main`, additive protocol `cloudforge-service-v1` v1).
+- **What changed:**
+  - **Electron-main broker:** Allowlisted and validated `'listAzurePostgresSkus'`, `'listAwsRdsOfferings'` (strict 10-engine allowlist), and `'listGcpSqlTiers'` in `src/vs/code/electron-main/cloudForgeService.ts` and `cloudForgeServiceChannel.ts`.
+  - **Extension host:** Added V4 protocol types, message validators, strict response parsers (capped at 200), handlers, and session-only in-memory caches in `extensions/cloudforge/src/canvas/protocol.ts`, `serviceAdapters.ts`, `canvasPanel.ts`, and `extension.ts` + unit tests in `extensions/cloudforge/test/azureVmOfferings.test.ts`.
+  - **Studio webview:** Added `extensions/cloudforge/studio/src/dbOfferings.ts` + `dbOfferings.test.ts` (wired into `studio/package.json`), updated `webviewBridge.ts`, `App.tsx`, `ResourceWorkspace.tsx`, and `ResourceFields.tsx` with explicit user-initiated live pickers for `azurerm_postgresql_flexible_server` (`sku_name` + `version`), `aws_db_instance` (`instance_class` + `engine_version`), and `google_sql_database_instance` (`tier` + `settings.tier` preset). Manual entry preserved; session-only notices shown; never auto-runs on mount.
+- **Checks run here (fresh):**
+  - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
+  - Extension `tsc --noEmit` + `node esbuild.mts` + all `extensions/cloudforge/test/*.test.ts`: passed (including 7/7 in `azureVmOfferings.test.ts`).
+  - Studio `pnpm run check` + `pnpm run build:webview`: clean (exit 0).
+  - Studio `node --test src/dbOfferings.test.ts src/azureVmOfferings.test.ts src/awsOfferings.test.ts src/gcpOfferings.test.ts`: **14/14 passed** (full Studio suite 490/491; 1 unrelated pre-existing `providerForms.test.ts:44` failure on `origin/main` `3035af4aa598` where `azurerm_linux_virtual_machine_scale_set` now has 9 curated fields instead of 0).
+- **Next:** Stage and live-smoke the V4 release `cloudforge-service.exe` in `Z:\CFStage` against all 11 CF-SDK-001 RPCs.
+
 ## Local lists are read after the first paint (7 December 2026)
 
 The resource palette, the icon library, and History were blank until their file or the service answered, and the palette said it was loading even when that file was already in memory. The canvas still draws first. The three provider catalogues and the icon index are then read while the machine is idle, one catalogue at a time. Opening a list that has already been read shows it on that paint. History is asked for when the architecture opens, so the History tab is usually filled before it is clicked. A plan, a check, or a live cloud list still waits, because that work is not on this machine. Not clicked through. Not in the installed app.

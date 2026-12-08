@@ -303,6 +303,56 @@ export interface HostGcpGkeVersionsPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostAzurePostgresSkuInfo {
+	readonly skuName: string;
+	readonly tier: string;
+	readonly vCores?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly zoneRedundantHa: boolean;
+}
+
+export interface HostAzurePostgresSkusPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzurePostgresSkuInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsRdsInstanceClassInfo {
+	readonly name: string;
+	readonly multiAz: boolean;
+}
+
+export interface HostAwsRdsOfferingsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly engine: string;
+	readonly refreshedAt: string;
+	readonly instanceClasses: readonly HostAwsRdsInstanceClassInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpSqlTierInfo {
+	readonly name: string;
+	readonly ramBytes?: number;
+	readonly diskQuotaBytes?: number;
+}
+
+export interface HostGcpSqlTiersPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly tiers: readonly HostGcpSqlTierInfo[];
+	readonly truncated: boolean;
+}
+
 export interface HostProviderDependency {
 	readonly display: string;
 	readonly status: 'locked' | 'unlocked' | 'lockOutsideConstraints' | 'noMatchingRelease' | 'conflict';
@@ -621,6 +671,9 @@ export type HostInboundMessage =
 	| { readonly type: 'awsEksVersions'; readonly data: HostAwsEksVersionsPayload }
 	| { readonly type: 'gcpMachineTypes'; readonly data: HostGcpMachineTypesPayload }
 	| { readonly type: 'gcpGkeVersions'; readonly data: HostGcpGkeVersionsPayload }
+	| { readonly type: 'azurePostgresSkus'; readonly data: HostAzurePostgresSkusPayload }
+	| { readonly type: 'awsRdsOfferings'; readonly data: HostAwsRdsOfferingsPayload }
+	| { readonly type: 'gcpSqlTiers'; readonly data: HostGcpSqlTiersPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -689,6 +742,9 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzurePostgresSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsRdsOfferings'; readonly region: string; readonly engine: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpSqlTiers'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }

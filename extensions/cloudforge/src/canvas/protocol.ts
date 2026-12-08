@@ -331,6 +331,56 @@ export interface CanvasGcpGkeVersionsPayload {
 	readonly truncated: boolean;
 }
 
+export interface CanvasAzurePostgresSkuInfo {
+	readonly skuName: string;
+	readonly tier: string;
+	readonly vCores?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly zoneRedundantHa: boolean;
+}
+
+export interface CanvasAzurePostgresSkusPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly CanvasAzurePostgresSkuInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasAwsRdsInstanceClassInfo {
+	readonly name: string;
+	readonly multiAz: boolean;
+}
+
+export interface CanvasAwsRdsOfferingsPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly engine: string;
+	readonly refreshedAt: string;
+	readonly instanceClasses: readonly CanvasAwsRdsInstanceClassInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface CanvasGcpSqlTierInfo {
+	readonly name: string;
+	readonly ramBytes?: number;
+	readonly diskQuotaBytes?: number;
+}
+
+export interface CanvasGcpSqlTiersPayload {
+	readonly status: CanvasAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly tiers: readonly CanvasGcpSqlTierInfo[];
+	readonly truncated: boolean;
+}
+
 export interface CanvasProviderDependency {
 	readonly display: string;
 	readonly address?: string;
@@ -943,6 +993,18 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasGcpGkeVersionsPayload;
 	}
 	| {
+		readonly type: 'azurePostgresSkus';
+		readonly data: CanvasAzurePostgresSkusPayload;
+	}
+	| {
+		readonly type: 'awsRdsOfferings';
+		readonly data: CanvasAwsRdsOfferingsPayload;
+	}
+	| {
+		readonly type: 'gcpSqlTiers';
+		readonly data: CanvasGcpSqlTiersPayload;
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -1076,6 +1138,9 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzurePostgresSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsRdsOfferings'; readonly region: string; readonly engine: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpSqlTiers'; readonly location: string; readonly refresh?: boolean }
 	| {
 		readonly type: 'requestSchemaDiff';
 		readonly fromKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
@@ -1693,7 +1758,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		case 'requestAzureVmSizes':
 		case 'requestAzureAksVersions':
 		case 'requestAzureDiskSkus':
-		case 'requestAzureVmImages': {
+		case 'requestAzureVmImages':
+		case 'requestAzurePostgresSkus': {
 			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 			if (!/^[a-z0-9]{2,40}$/.test(location)) {
 				return undefined;
@@ -1710,8 +1776,22 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
 			return { type: value.type, region, ...(refresh !== undefined ? { refresh } : {}) };
 		}
+		case 'requestAwsRdsOfferings': {
+			const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
+			if (region.length < 4 || region.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) || !region.includes('-') || region.includes('--')) {
+				return undefined;
+			}
+			const engine = typeof value.engine === 'string' ? value.engine.trim().toLowerCase() : '';
+			const allowedEngines = ['postgres', 'mysql', 'mariadb', 'aurora-postgresql', 'aurora-mysql', 'sqlserver-ee', 'sqlserver-se', 'sqlserver-ex', 'sqlserver-web', 'oracle-ee'];
+			if (!allowedEngines.includes(engine)) {
+				return undefined;
+			}
+			const refresh = typeof value.refresh === 'boolean' ? value.refresh : undefined;
+			return { type: 'requestAwsRdsOfferings', region, engine, ...(refresh !== undefined ? { refresh } : {}) };
+		}
 		case 'requestGcpMachineTypes':
-		case 'requestGcpGkeVersions': {
+		case 'requestGcpGkeVersions':
+		case 'requestGcpSqlTiers': {
 			const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 			if (location.length < 4 || location.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(location) || !location.includes('-') || location.includes('--')) {
 				return undefined;

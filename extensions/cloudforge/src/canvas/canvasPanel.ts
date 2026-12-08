@@ -23,6 +23,9 @@ import {
 	type CanvasAwsInstanceTypesPayload,
 	type CanvasGcpGkeVersionsPayload,
 	type CanvasGcpMachineTypesPayload,
+	type CanvasAzurePostgresSkusPayload,
+	type CanvasAwsRdsOfferingsPayload,
+	type CanvasGcpSqlTiersPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
 	type CanvasCloudRegionsPayload,
@@ -128,6 +131,9 @@ export interface CanvasPanelHost {
 	onLoadAwsEksVersions?(workspaceId: string, region: string, refresh?: boolean): Promise<CanvasAwsEksVersionsPayload>;
 	onLoadGcpMachineTypes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpMachineTypesPayload>;
 	onLoadGcpGkeVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpGkeVersionsPayload>;
+	onLoadAzurePostgresSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzurePostgresSkusPayload>;
+	onLoadAwsRdsOfferings?(workspaceId: string, region: string, engine: string, refresh?: boolean): Promise<CanvasAwsRdsOfferingsPayload>;
+	onLoadGcpSqlTiers?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasGcpSqlTiersPayload>;
 	onInspectDependencies?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<{ readonly ok: true; readonly report: CanvasDependencyReport } | { readonly ok: false; readonly code: string }>;
 	onReadModule?(
 		workspaceId: string,
@@ -1154,6 +1160,75 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const payload = await this.host.onLoadGcpGkeVersions(graph.workspaceId, message.location, message.refresh);
 				if (this.isSameGraph(graph)) {
 					this.post({ type: 'gcpGkeVersions', data: payload });
+				}
+				return;
+			}
+			case 'requestAzurePostgresSkus': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAzurePostgresSkus) {
+					this.post({
+						type: 'azurePostgresSkus',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live Azure PostgreSQL SKU discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							skus: [],
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAzurePostgresSkus(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'azurePostgresSkus', data: payload });
+				}
+				return;
+			}
+			case 'requestAwsRdsOfferings': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadAwsRdsOfferings) {
+					this.post({
+						type: 'awsRdsOfferings',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live AWS RDS offering discovery is not available in this window.'),
+							region: message.region,
+							engine: message.engine,
+							refreshedAt: new Date().toISOString(),
+							instanceClasses: [],
+							versions: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadAwsRdsOfferings(graph.workspaceId, message.region, message.engine, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'awsRdsOfferings', data: payload });
+				}
+				return;
+			}
+			case 'requestGcpSqlTiers': {
+				const graph = this.graph;
+				if (!graph || !this.host.onLoadGcpSqlTiers) {
+					this.post({
+						type: 'gcpSqlTiers',
+						data: {
+							status: 'failed',
+							detail: l10n.t('Live GCP Cloud SQL tier discovery is not available in this window.'),
+							location: message.location,
+							refreshedAt: new Date().toISOString(),
+							tiers: [],
+							truncated: false,
+						},
+					});
+					return;
+				}
+				const payload = await this.host.onLoadGcpSqlTiers(graph.workspaceId, message.location, message.refresh);
+				if (this.isSameGraph(graph)) {
+					this.post({ type: 'gcpSqlTiers', data: payload });
 				}
 				return;
 			}
