@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 8 December 2026
+
+- **Installer path (overwrote latest per user instruction):** `Z:\CFStage\CloudForgeSetup-x64.exe`
+  - **Size:** `337,987,233` bytes
+  - **Installer SHA-256:** `de2c6e98e3d37692c0b86362453356995e9baea547ffeb28d68b4a227bcfcc1a`
+- **Packaged commits & artifacts (all staged in `Z:\CFStage`):**
+  - **Desktop (`fXrazor/cloudforge-code:main`):** `6f5635e235f1d5bb0db448c2dd1c933ed70d6f5a` (staged in `Z:\CFStage\code-1c230e4`, log `Z:\CFStage\code-6f5635e-package.log`)
+  - **Backend (`fXrazor/cloudforge-backend:main`):** `269bf5c0c9a84e4cfd11b629fb5d88f3b1f12cfc` (protocol `1`, `x64`, staged at `Z:\CFStage\service-269bf5c\cloudforge-service.exe`, SHA-256 `66e65e74a38725d57ca4aa120ec03b4f6385e8a746861159ff124c374d8c897b`)
+  - **Bundled extensions:** `cloudforge` VSIX SHA-256 `7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`, `jsoncrack` VSIX SHA-256 `7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`.
+- **Includes:** Full CF-SDK-001 V1–V8 (21 hardened live Cloud SDK & Cloud Operations RPCs, Guarded Cloud Terminal, `CloudForge Cloud` bottom panel, Status Bar sign-in + PROD safety badges, Studio inline RG/VPC/Network pickers, 1-click account linking) plus all latest `main` merges (Studio performance sweep, Restore graph lane/inspector, local `delete_architecture` fix, subnet header alignment).
+- **Upgrade note:** Close any running CloudForge Desktop window and run `Z:\CFStage\CloudForgeSetup-x64.exe` directly — no uninstall needed (Inno Setup user-setup upgrades cleanly in place and preserves your settings & linked cloud accounts).
+
 ## Studio Hot-Path, Alignment, Reference-Picker & TechnicalGraph Performance Sweep — 8 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (atop `21b0d545773`, rebased onto `origin/main` `d2ec28625ed`). Desktop Studio only; zero Rust backend or canonical protocol changes, and zero overlap with active sibling worktrees (`murex`, `swordtail`, `danio`, `snipefish`).
