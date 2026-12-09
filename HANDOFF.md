@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Windows x64 Installer from `claude/project-thread-jaxrcu` (History panels + new Restore icon) — 9 December 2026
+
+- **Installer (overwritten, no extra copy per Dale):** `Z:\CFStage\CloudForgeSetup-x64.exe`, `338,217,749` bytes, SHA-256 `f7bef36d0085f95ef587eec55f2041acaec36feebeec16f8a49b100a67fe2caf`.
+- **Desktop:** `9767260ce298eb49140e2cf2d8c049e7c957a903` (`integrate/2026-12-08` + History panels fill their space, bottom buttons, How Restore works guides, day-grouped History Explorer, new violet Restore activity icon). Package log `Z:\CFStage\code-9767260-package.log`.
+- **Backend:** unchanged `integrate/2026-12-08` `72df514599421753a196c94f86d8f63e396928ee`; same release `cloudforge-service.exe` (SHA-256 `51ea8b3b36d395ff726aef092eed69e0a143ea9b14ef686f801019257bd97bca`, protocol `1`, unsigned).
+- **Checks before packaging:** Studio `check` clean, Studio tests **528 / 528**; extension `tsc` clean, extension tests **349 / 349**.
+- **Not done:** not installed or click-tested; no screenshots.
 ## Integrated Windows x64 Installer: main + #69 + #70 + backend #37 (`integrate/2026-12-08`) — 8 December 2026
 
 - **Installer (overwritten per Dale's request):** `Z:\CFStage\CloudForgeSetup-x64.exe`, copy `Z:\CFStage\CloudForgeSetup-x64-a63a3f3.exe`
