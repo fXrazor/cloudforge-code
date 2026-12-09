@@ -4,6 +4,10 @@ import type { Architecture } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { fieldExpression, fieldDefinition } from './fieldBindings.ts';
 import { isSensitiveProperty } from './variables.ts';
+import { CodeEditor } from './CodeEditor.tsx';
+import { defaultEditor } from './editor-appearance.ts';
+
+const editorSettings = { editor: defaultEditor };
 
 const pageSize = 50;
 
@@ -32,13 +36,15 @@ function ValueDialog({ open, onSave, onClose, onConfigure }: { open: OpenValue; 
   };
  }, []);
  const changed = draft !== open.value;
+ const language = /^\s*[[{]/.test(open.value) ? 'json' : 'plaintext';
+ const apply = () => { if (open.editable && draft !== open.value) { onSave(draft); } };
  return <dialog ref={dialog} className="draft-save-dialog value-dialog" aria-labelledby="value-dialog-title" onCancel={event => { event.preventDefault(); onClose(); }}>
   <header className="value-dialog-header"><h2 id="value-dialog-title"><span>{open.name}</span><span className="muted">{open.resourceName}</span></h2><button type="button" className="quiet-button" aria-label="Close" onClick={onClose}><X size={15} /></button></header>
-  <textarea className="value-dialog-text" aria-label={open.name + ' of ' + open.resourceName} spellCheck={false} readOnly={!open.editable} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && open.editable && changed) { event.preventDefault(); onSave(draft); } }} />
+  <div className="value-dialog-editor"><CodeEditor value={draft} onChange={setDraft} settings={editorSettings} label={open.name + ' of ' + open.resourceName} language={language} readOnly={!open.editable} onApply={apply} onDiscard={() => setDraft(open.value)} /></div>
   <footer className="value-dialog-footer">
-   <span className="muted">{open.editable ? 'Edits the canvas; save the architecture to write it to Terraform. Ctrl+Enter applies.' : 'This value is an expression or reference. Change it in the resource form.'}</span>
+   <span className="muted">{open.editable ? 'Apply changes the canvas (undo works); save the architecture to write it to Terraform.' : 'This value is an expression or reference. Change it in the resource form.'}</span>
    <button type="button" className="quiet-button" onClick={onConfigure}>Open in form</button>
-   {open.editable && <button type="button" className="primary-button" disabled={!changed} onClick={() => onSave(draft)}>Apply</button>}
+   {open.editable && <button type="button" className="primary-button" disabled={!changed} onClick={apply}>Apply</button>}
   </footer>
  </dialog>;
 }
