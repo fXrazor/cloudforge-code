@@ -402,6 +402,26 @@ const ORIGIN_WORDS: Record<RevisionOrigin, string> = {
 	external: 'Outside CloudForge',
 };
 
+/** GitLens-style day sections (Today, Yesterday, Last 7 days, Older) for a newest-first list, in local time. */
+export function groupRevisionsByDay(revisions: readonly RevisionSummary[], now: number): readonly { readonly label: string; readonly revisions: readonly RevisionSummary[] }[] {
+	const midnight = new Date(now);
+	midnight.setHours(0, 0, 0, 0);
+	const today = midnight.getTime();
+	const day = 86_400_000;
+	const label = (ms: number) => ms >= today ? 'Today' : ms >= today - day ? 'Yesterday' : ms >= today - 6 * day ? 'Last 7 days' : 'Older';
+	const groups: { label: string; revisions: RevisionSummary[] }[] = [];
+	for (const revision of revisions) {
+		const name = label(revision.createdMs);
+		const last = groups[groups.length - 1];
+		if (last?.label === name) {
+			last.revisions.push(revision);
+		} else {
+			groups.push({ label: name, revisions: [revision] });
+		}
+	}
+	return groups;
+}
+
 export function describeOrigin(revision: RevisionSummary): string {
 	if (revision.origin === 'ai' && revision.agent) {
 		return `AI agent · ${revision.agent.source}`;

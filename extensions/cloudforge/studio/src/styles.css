@@ -1021,7 +1021,14 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .shell-diagnostics .has-warnings { color: var(--warning); }
 .issues-panel { padding: 16px 12px; }
 .issues-panel h2 { font-size: 14px; margin: 0 0 8px; }
-.history-panel.issues-panel { padding: 12px 0 16px; }
+.history-panel.issues-panel { padding: 12px 0 0; }
+/* The History tab fills the inspector: steps grow, the selected step and its buttons sit at the very bottom. */
+.inspector-content-history { display: flex; flex-direction: column; }
+.inspector-content-history > .history-panel { flex: 1 0 auto; display: flex; flex-direction: column; }
+.history-panel-bottom { position: sticky; bottom: 0; z-index: 2; margin-top: auto; border-top: 1px solid var(--border); background: var(--panel, var(--surface)); }
+.history-panel-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 12px; }
+.history-guide ol { margin: 4px 0 0; padding-left: 18px; }
+.history-guide ol li { margin: 3px 0; }
 .session-steps { margin: 0 0 10px; padding: 0 0 8px; border-bottom: 1px solid var(--border); }
 .session-steps > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 12px; cursor: pointer; font-size: 13px; font-weight: 600; list-style-position: inside; }
 .session-steps-count { font-size: 11px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1043,7 +1050,7 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 @media (prefers-reduced-motion: no-preference) { .session-step { transition: background-color 80ms linear; } }
 .history-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 0 12px; }
 .history-panel-header h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
-.history-panel-header .quiet-button,
+.history-panel-footer .quiet-button,
 .history-panel-restore { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 10px; font-size: 11px; font-weight: 550; color: var(--accent-ink, var(--accent)); background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .history-panel-restore:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .history-panel-scope { margin: 6px 0 0; padding: 0 12px; font-size: 12px; font-weight: 650; }
@@ -1078,9 +1085,8 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .history-chip.tag.snapshot, .history-chip.tag.restore { color: var(--warning); }
 .history-chip.tag.ai { color: var(--accent); }
 .history-chip.tag.checkpoint, .history-chip.tag.layout { opacity: .8; }
-.history-panel-actions { display: inline-flex; gap: 4px; }
 .history-graph-rel { font-size: 11px; color: var(--muted); white-space: nowrap; }
-.history-detail { position: sticky; bottom: 0; margin: 0; padding: 10px 12px 4px; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: var(--panel, var(--surface)); }
+.history-detail { margin: 0; padding: 10px 12px 4px; border: 0; border-radius: 0; }
 .history-detail h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .history-files-title { margin: 10px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .history-detail p, .history-detail time { margin: 0; font-size: 12px; color: var(--muted); }
@@ -1094,7 +1100,7 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .history-files li span { font-weight: 700; }
 .history-files li[data-kind="added"] span { color: var(--success); }
 .history-files li[data-kind="changed"] span { color: var(--warning); }
-.history-panel-restore { margin-top: 8px; }
+.history-panel-restore { margin-top: 0; }
 .issues-panel h3 { display: flex; gap: 8px; font-size: 12px; margin: 22px 0 10px; }
 .issues-panel h3 span { font-weight: 400; color: var(--muted); }
 .issue-card { display: flex; gap: 8px; align-items: flex-start; width: 100%; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 10px; margin: 6px 0; text-align: left; }

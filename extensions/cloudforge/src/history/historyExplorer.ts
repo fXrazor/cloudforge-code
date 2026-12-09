@@ -7,7 +7,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, window, type ExtensionContext, type WebviewView, type WebviewViewProvider } from 'vscode';
-import { describeOrigin, recentlyModifiedResources, summarizeWorkingState, type ArchitectureHistory, type RevisionSummary, type WorkingState, type WorkingSummary } from './revisionModel.ts';
+import { describeOrigin, groupRevisionsByDay, recentlyModifiedResources, summarizeWorkingState, type ArchitectureHistory, type RevisionSummary, type WorkingState, type WorkingSummary } from './revisionModel.ts';
 import type { RevisionService } from './revisionService.ts';
 
 export interface HistoryExplorerHost {
@@ -64,9 +64,18 @@ function revisionItem(revision: RevisionSummary, page: ExplorerPage, extra = '')
 <span class="dot ${escapeHtml(revision.kind)}${revision.origin === 'ai' ? ' ai' : ''}"></span><span class="text">${escapeHtml(revision.name && revision.kind === 'snapshot' ? revision.label : revision.label)}</span>${tags}${extra}<span class="when">${escapeHtml(ago(revision.createdMs, page.now))}</span></button></li>`;
 }
 
-function group(title: string, body: string, open = true, count?: number): string {
-	return `<details${open ? ' open' : ''}><summary>${escapeHtml(title)}${count !== undefined ? `<span class="count">${count}</span>` : ''}</summary>${body}</details>`;
+function group(title: string, body: string, open = true, count?: number, className?: string): string {
+	return `<details${className ? ` class="${className}"` : ''}${open ? ' open' : ''}><summary>${escapeHtml(title)}${count !== undefined ? `<span class="count">${count}</span>` : ''}</summary>${body}</details>`;
 }
+
+const RESTORE_GUIDE = `<ol class="guide">
+<li><strong>Pick a revision</strong> in the history below, or open the revision graph. Every canvas save, code save, layout change, AI change and template import is one revision.</li>
+<li><strong>Look before you restore.</strong> In the revision graph, select the revision to see its files and resources. Click a file to compare it with the file on disk. Comparing never changes anything.</li>
+<li><strong>Choose Restore…</strong> and pick what comes back: everything, code only, chosen files or the canvas only. The plan lists every file that will change. Nothing is written yet.</li>
+<li><strong>Confirm.</strong> CloudForge first saves your current state as an automatic checkpoint, then restores. The restore is a new revision; nothing is deleted.</li>
+<li><strong>Changed your mind?</strong> Choose Undo restore in the revision graph, or restore the checkpoint.</li>
+</ol>
+<p class="note">Restore only changes files in this project. It never runs Terraform and does not change what is deployed. Name a snapshot before a big change so it is easy to find.</p>`;
 
 export function buildExplorerHtml(page: ExplorerPage, nonce: string, cspSource: string): string {
 	const options = page.architectures.map(item => `<option value="${escapeHtml(item.architectureId)}"${item.architectureId === page.architectureId ? ' selected' : ''}>${escapeHtml(item.name)}${item.open ? ' (open)' : ''}</option>`).join('');
@@ -82,6 +91,7 @@ export function buildExplorerHtml(page: ExplorerPage, nonce: string, cspSource: 
 		if (history.recovery) {
 			body += `<div class="warn" role="alert"><strong>A restore was interrupted.</strong> Open the revision graph to roll it back or finish it.<button type="button" class="link" data-action="graph">Open revision graph</button></div>`;
 		}
+		body += group('How Restore works', RESTORE_GUIDE, revisions.length < 2);
 		body += group('Current revision', head
 			? `<ul>${revisionItem(head, page)}</ul><p class="note">${escapeHtml(describeOrigin(head))} · ${head.resourceCount} resources · ${head.fileCount} files</p>`
 			: '<p class="note">No revision yet. The first save or snapshot starts the history.</p>');
@@ -100,20 +110,30 @@ export function buildExplorerHtml(page: ExplorerPage, nonce: string, cspSource: 
 		body += group('Recently modified resources', resources.length
 			? `<ul>${resources.map(item => `<li><button type="button" class="rev" data-action="reveal" data-revision="${escapeHtml(item.revisionId)}"><span class="mark ${escapeHtml(item.change)}">${escapeHtml(item.change[0].toUpperCase())}</span><span class="text mono">${escapeHtml(item.address)}</span><span class="when">${escapeHtml(ago(item.at, page.now))}</span></button></li>`).join('')}</ul>`
 			: '<p class="note">No resource changes recorded yet.</p>', false, resources.length);
+		const days = groupRevisionsByDay(revisions.slice(0, 60), page.now);
 		body += group('Architecture history', revisions.length
-			? `<input type="search" id="filter" placeholder="Filter history" aria-label="Filter history"><ul id="history">${revisions.slice(0, 60).map(item => revisionItem(item, page)).join('')}</ul>${revisions.length > 60 || history.truncated ? '<button type="button" class="link" data-action="graph">Show all in the revision graph</button>' : ''}`
-			: '<p class="note">No revisions yet.</p>', true, history.total);
+			? `<input type="search" id="filter" placeholder="Filter history ( / )" aria-label="Filter history"><ul id="history">${days.map(day => `<li class="day" role="presentation">${escapeHtml(day.label)}</li>${day.revisions.map(item => revisionItem(item, page)).join('')}`).join('')}</ul>${revisions.length > 60 || history.truncated ? '<button type="button" class="link" data-action="graph">Show all in the revision graph</button>' : ''}`
+			: '<p class="note">No revisions yet.</p>', true, history.total, 'grow');
 		body += group('Storage and settings', `<p class="note">${history.total} revisions · ${escapeHtml(bytes(history.storageBytes))} on this computer, outside the project folder. Git is not needed.${history.corruptRecords ? ` ${history.corruptRecords} damaged records skipped.` : ''}</p>
 <button type="button" class="link" data-action="settings">History settings</button><button type="button" class="link" data-action="backups">Older file backups…</button>`, false);
 	}
+	const headId = page.history?.headRevisionId;
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
 <style nonce="${nonce}">
-body { padding: 0 0 12px; color: var(--vscode-foreground); font: var(--vscode-font-size) var(--vscode-font-family); }
-.top { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; position: sticky; top: 0; background: var(--vscode-sideBar-background); z-index: 1; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); }
+html, body { height: 100%; }
+/* The view fills the whole side bar: selector on top, history in the middle, buttons at the very bottom. */
+body { margin: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; color: var(--vscode-foreground); font: var(--vscode-font-size) var(--vscode-font-family); }
+.top { flex: none; padding: 8px 12px; background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.bottom { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--vscode-sideBar-background); border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
+.bottom .secondary { flex: 1 1 auto; }
+.bottom .primary { flex: 1 1 100%; }
+.day { padding: 6px 12px 2px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.guide { margin: 2px 12px 4px; padding-left: 18px; font-size: 12px; line-height: 1.45; }
+.guide li { margin: 3px 0; }
 select, input { width: 100%; box-sizing: border-box; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, transparent); padding: 3px 6px; font: inherit; }
 select:focus, input:focus, button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.buttons { display: flex; gap: 6px; }
 .primary { flex: 1; background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; padding: 4px 8px; cursor: pointer; font: inherit; }
 .primary:hover { background: var(--vscode-button-hoverBackground); }
 .secondary { flex: 1; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: none; padding: 4px 8px; cursor: pointer; font: inherit; }
@@ -154,9 +174,9 @@ details input { margin: 2px 12px 4px; width: calc(100% - 24px); }
 </style></head><body>
 <div class="top">
 <select id="architecture" aria-label="Architecture to inspect">${options}</select>
-<div class="buttons"><button type="button" class="primary" data-action="graph">Open revision graph</button><button type="button" class="secondary" data-action="snapshot" title="Name the current state">Snapshot</button></div>
 </div>
-${body}
+<main class="scroll">${body}</main>
+<footer class="bottom"><button type="button" class="primary" data-action="graph" title="Open the revision graph: compare revisions and restore">Open revision graph</button><button type="button" class="secondary" data-action="snapshot" title="Name the current state so it is easy to find and restore">Snapshot</button>${headId ? `<button type="button" class="secondary" data-action="reveal" data-revision="${escapeHtml(headId)}" title="Show the current revision in the revision graph">Go to current</button>` : ''}</footer>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 document.getElementById('architecture').addEventListener('change', event => vscode.postMessage({ type: 'architecture', architectureId: event.target.value }));
@@ -168,7 +188,28 @@ document.addEventListener('click', event => {
 const filter = document.getElementById('filter');
 if (filter) filter.addEventListener('input', () => {
 	const query = filter.value.toLowerCase();
-	for (const item of document.querySelectorAll('#history li')) item.hidden = query && !item.textContent.toLowerCase().includes(query);
+	let day;
+	let shown = false;
+	for (const item of document.querySelectorAll('#history li')) {
+		if (item.classList.contains('day')) {
+			if (day) day.hidden = !shown;
+			day = item;
+			shown = false;
+			continue;
+		}
+		item.hidden = !!query && !item.textContent.toLowerCase().includes(query);
+		shown = shown || !item.hidden;
+	}
+	if (day) day.hidden = !shown;
+});
+// GitLens-style keys: / filters, arrows move between revisions, Enter opens the selected one.
+document.addEventListener('keydown', event => {
+	if (event.key === '/' && filter && document.activeElement !== filter) { filter.focus(); event.preventDefault(); return; }
+	if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+	const rows = [...document.querySelectorAll('.rev')].filter(row => row.offsetParent);
+	const index = rows.indexOf(document.activeElement);
+	const next = rows[index < 0 ? 0 : index + (event.key === 'ArrowDown' ? 1 : -1)];
+	if (next) { next.focus(); event.preventDefault(); }
 });
 </script></body></html>`;
 }
