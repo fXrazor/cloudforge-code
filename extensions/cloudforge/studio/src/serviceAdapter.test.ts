@@ -241,6 +241,37 @@ test('projectHostDiagnostics unifies graph, Rust validation, and CLI validate -j
 	assert.equal(isStaleDiagnostic({ ...validation, resourceId: 'deleted-node' }, architecture, '3'.repeat(64)), true, 'a deleted target makes the finding stale');
 });
 
+test('projectHostDiagnostics places graph diagnostics at their file and line and drops the copies a validation run repeats', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-1',
+		architectureId: 'arch-1',
+		architectureName: 'Soc',
+		sourceRevision: '4'.repeat(64),
+		status: 'partial',
+		nodes: [
+			{ id: 'law', kind: 'resource', resourceType: 'azurerm_log_analytics_workspace', name: 'soc', label: 'soc', hasSource: true, sourceFile: 'main.tf', sourceLine: 10 },
+		],
+		edges: [],
+		diagnostics: [
+			{ code: 'DUPLICATE_DECLARATION', severity: 'error', message: 'This Terraform address is declared more than once.', source: { file: 'main.tf', line: 40 } },
+			{ code: 'DUPLICATE_DECLARATION', severity: 'error', message: 'This Terraform address is declared more than once.', source: { file: 'extra.tf', line: 10, column: 1 } },
+		],
+	};
+	const { architecture } = projectGraphSnapshotToArchitecture(snapshot);
+	const run: HostValidationRun = {
+		runId: 'run-2', scope: 'architecture', targetNodeId: null, capturedRevision: '4'.repeat(64), stale: false,
+		outcome: 'completed_with_warnings', coverage: 'partial', coverageNotes: [],
+		nodeResults: { law: { nodeId: 'law', status: 'failed', blockedBy: [], schemaCovered: true, findings: [
+			{ id: 'g-1', nodeId: 'law', code: 'DUPLICATE_DECLARATION', severity: 'error', message: 'This Terraform address is declared more than once.', remediation: 'Remove the copy.' },
+		] } },
+	};
+	const diags = projectHostDiagnostics(architecture, snapshot, run, null);
+	assert.equal(diags.length, 2, 'the validation run does not count the graph diagnostics a second time');
+	assert.deepEqual(diags.map(d => d.location), [{ fileName: 'main.tf', line: 40 }, { fileName: 'extra.tf', line: 10, column: 1 }]);
+	assert.notEqual(diags[0].id, diags[1].id);
+	assert.equal(diags.some(d => isStaleDiagnostic(d, architecture, '4'.repeat(64))), false);
+});
+
 test('historyReducer replace resets undo/redo history cleanly for live workspace loads', () => {
 	const snapshot: HostGraphSnapshot = {
 		workspaceId: 'ws-1',

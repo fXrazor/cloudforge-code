@@ -847,6 +847,15 @@ function resolveResourceIdByAddress(architecture: Architecture, address: string 
 	return exact?.id ?? architecture.resources[0]?.id ?? '';
 }
 
+/** Codes the service gives graph (parser) diagnostics; a validation run reports the same ones again. */
+const GRAPH_DIAGNOSTIC_CODES: ReadonlySet<string> = new Set(['INVALID_TERRAFORM', 'DUPLICATE_DECLARATION', 'UNRESOLVED_REFERENCE', 'GRAPH_LIMIT', 'STATIC_ANALYSIS_WARNING']);
+
+/** The resource whose block starts on that line of that file, if the canvas has it. */
+function resourceIdAtLine(architecture: Architecture, file: string, line: number): string | undefined {
+	const name = file.toLowerCase();
+	return architecture.resources.find(resource => resource.sourceLine === line && resource.sourceFile?.toLowerCase() === name)?.id;
+}
+
 /**
  * Unify Rust graph diagnostics, Stage 3/5 ValidationRun findings, and Stage 9A CLI `validate -json`
  * diagnostics into Studio's Diagnostic model without losing source provenance.
@@ -862,14 +871,16 @@ export function projectHostDiagnostics(
 
 	if (snapshot) {
 		snapshot.diagnostics.forEach((diag, index) => {
+			const at = diag.source;
 			out.push({
-				id: `graph:${index}:${diag.code}`,
-				resourceId: fallbackResourceId,
+				id: `graph:${index}:${diag.code}${at ? `:${at.file}:${at.line}` : ''}`,
+				resourceId: at ? resourceIdAtLine(architecture, at.file, at.line) ?? fallbackResourceId : fallbackResourceId,
 				severity: diag.severity === 'error' ? 'error' : 'warning',
 				code: diag.code,
 				message: diag.message,
 				source: 'graph',
 				sourceRevision: snapshot.sourceRevision,
+				...(at ? { location: { fileName: at.file, line: at.line, ...(at.column ? { column: at.column } : {}) } } : {}),
 			});
 		});
 	}
@@ -877,6 +888,10 @@ export function projectHostDiagnostics(
 	if (validationRun) {
 		for (const nodeResult of Object.values(validationRun.nodeResults)) {
 			for (const finding of nodeResult.findings) {
+				// A validation run repeats the graph's own diagnostics; the graph already listed them once.
+				if (snapshot && GRAPH_DIAGNOSTIC_CODES.has(finding.code)) {
+					continue;
+				}
 				out.push({
 					id: `validation:${finding.id}`,
 					resourceId: finding.nodeId ?? nodeResult.nodeId ?? fallbackResourceId,

@@ -86,7 +86,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
@@ -221,6 +221,7 @@ interface GraphDiagnostic {
 	readonly code: string;
 	readonly severity: string;
 	readonly message: string;
+	readonly source?: CanvasDiagnosticSource;
 }
 
 interface ArchitectureGraph {
@@ -498,7 +499,8 @@ function parseGraph(value: unknown, workspaceId: string, architectureId: string)
 		if (!isRecord(diagnostic) || !isSafeText(diagnostic.code, 128) || !isSafeText(diagnostic.severity, 32) || !isSafeText(diagnostic.message, 1024)) {
 			return undefined;
 		}
-		diagnostics.push({ code: diagnostic.code, severity: diagnostic.severity, message: diagnostic.message });
+		const source = parseDiagnosticSource(diagnostic.source);
+		diagnostics.push({ code: diagnostic.code, severity: diagnostic.severity, message: diagnostic.message, ...(source ? { source } : {}) });
 	}
 	return {
 		workspaceId,
@@ -895,11 +897,22 @@ export function activate(context: ExtensionContext): void {
 			bucket.list.push(diag);
 		};
 		const zeroRange = new Range(new Position(0, 0), new Position(0, 0));
+		const fileUri = (relative: string | undefined): Uri => {
+			const safeRel = relative && !relative.startsWith('/') && !relative.includes('..') && !/^[A-Za-z]:/.test(relative)
+				? relative.replace(/\\/g, '/')
+				: undefined;
+			return folder && safeRel ? Uri.joinPath(folder, ...safeRel.split('/').filter(Boolean)) : fallbackUri;
+		};
+		const lineRange = (line?: number, column?: number) => {
+			const position = new Position(typeof line === 'number' && line > 0 ? line - 1 : 0, typeof column === 'number' && column > 0 ? column - 1 : 0);
+			return new Range(position, position);
+		};
 		for (const d of graph.diagnostics) {
-			const diag = new Diagnostic(zeroRange, d.message, toVsSeverity(d.severity));
+			// Each diagnostic sits where the service found it, so identical messages are not folded into one row.
+			const diag = new Diagnostic(d.source ? lineRange(d.source.line, d.source.column) : zeroRange, d.message, toVsSeverity(d.severity));
 			diag.source = 'CloudForge';
 			diag.code = d.code;
-			pushDiag(fallbackUri, diag);
+			pushDiag(d.source ? fileUri(d.source.file) : fallbackUri, diag);
 		}
 		if (cliReport) {
 			for (const d of cliReport.diagnostics) {

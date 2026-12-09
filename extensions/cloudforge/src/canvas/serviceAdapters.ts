@@ -81,6 +81,7 @@ import type {
 	SaveAllPreviewResult,
 	BlockMove
 } from './protocol';
+import { parseDiagnosticSource } from './protocol';
 import type {
 	FieldAccess,
 	FieldValueType,
@@ -1826,7 +1827,8 @@ function parseChildModuleGraph(raw: unknown, architectureName: string): CanvasGr
 		if (!isRecord(diag) || !isNonEmptyString(diag.code, 128) || !isNonEmptyString(diag.severity, 32) || !isSafeString(diag.message, 1024)) {
 			continue;
 		}
-		diagnostics.push({ code: diag.code, severity: diag.severity, message: diag.message });
+		const source = parseDiagnosticSource(diag.source);
+		diagnostics.push({ code: diag.code, severity: diag.severity, message: diag.message, ...(source ? { source } : {}) });
 	}
 	return {
 		workspaceId: raw.workspaceId,

@@ -36,6 +36,8 @@ export interface HostDiagnosticSummary {
 	readonly code: string;
 	readonly severity: string;
 	readonly message: string;
+	/** Where the service found it: a project-relative .tf file and a 1-based line. */
+	readonly source?: { readonly file: string; readonly line: number; readonly column?: number };
 }
 
 export interface HostGraphSnapshot {

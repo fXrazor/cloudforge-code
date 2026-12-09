@@ -17,6 +17,7 @@ import type {
 	CanvasLiveProjectionPayload,
 	CanvasNodeSummary,
 } from './protocol.ts';
+import { parseDiagnosticSource } from './protocol.ts';
 
 /** Leaves safe JSON envelope headroom under the 1.9 MiB Electron-main broker batch cap. */
 export const MAX_EPHEMERAL_REQUEST_BYTES = 1_850_000;
@@ -219,7 +220,8 @@ function parseStage14Graph(
 		if (!isRecord(diag) || !isSafeText(diag.code, 128) || !isSafeText(diag.severity, 32) || !isSafeText(diag.message, 1024)) {
 			return undefined;
 		}
-		diagnostics.push({ code: diag.code, severity: diag.severity, message: diag.message });
+		const source = parseDiagnosticSource(diag.source);
+		diagnostics.push({ code: diag.code, severity: diag.severity, message: diag.message, ...(source ? { source } : {}) });
 	}
 
 	return {
