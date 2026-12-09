@@ -718,10 +718,40 @@ export interface CanvasEdgeSummary {
 	readonly kind: string;
 }
 
+/** Where the service found a graph diagnostic: a project-relative .tf file and a 1-based line. */
+export interface CanvasDiagnosticSource {
+	readonly file: string;
+	readonly line: number;
+	readonly column?: number;
+}
+
 export interface CanvasDiagnosticSummary {
 	readonly code: string;
 	readonly severity: string;
 	readonly message: string;
+	readonly source?: CanvasDiagnosticSource;
+}
+
+/** Reads the service's `source` range on a graph diagnostic; anything unsafe or malformed is dropped. */
+export function parseDiagnosticSource(raw: unknown): CanvasDiagnosticSource | undefined {
+	if (!raw || typeof raw !== 'object') {
+		return undefined;
+	}
+	const value = raw as { file?: unknown; line?: unknown; column?: unknown };
+	const line = value.line;
+	const column = value.column;
+	if (
+		typeof value.file !== 'string' || value.file.length > 255 || value.file.startsWith('.')
+		|| !/^[^<>:"/\\|?*\u0000-\u001f]+\.tf(\.json)?$/i.test(value.file)
+		|| typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1
+	) {
+		return undefined;
+	}
+	return {
+		file: value.file,
+		line,
+		...(typeof column === 'number' && Number.isSafeInteger(column) && column >= 1 ? { column } : {}),
+	};
 }
 
 export interface CanvasGraphSnapshot {
