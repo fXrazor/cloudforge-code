@@ -84,19 +84,23 @@ export function HistoryPanel({ state, live, onRefresh, onUndo, onOpenFile, onOpe
 	return (
 		<section className="issues-panel history-panel" aria-label="History">
 			<header className="history-panel-header">
-				<h2><History size={14} aria-hidden="true" /> Saved history</h2>
+				<h2><History size={14} aria-hidden="true" /> History</h2>
+				<span className="history-panel-actions">
+					{onOpenRestoreCenter && <button type="button" className="quiet-button" title="Open the full revision graph, compare revisions and restore (Ctrl+Alt+H)." onClick={() => onOpenRestoreCenter()}>Restore Center</button>}
+					<button type="button" className="quiet-button" title="Reload the saved steps for this architecture." onClick={onRefresh}>Refresh</button>
+				</span>
 			</header>
 			{scopeLabel && <p className="history-panel-scope">{scopeLabel}</p>}
 			<p className="history-panel-note">{state?.scope?.restore ?? 'Filled dots are canvas saves and templates. Undo puts that one back. The open dot is unsaved editor text. Saving the editor updates the canvas and does not add a dot.'}</p>
 			<details className="history-guide">
-				<summary>How restore works</summary>
-				{revisions ? <ol>
-					<li><b>Pick a saved step</b> in the list. Every canvas save, code save, layout change, AI change and template import is one step.</li>
-					<li><b>Click a file</b> to compare that saved copy with the file on disk. Nothing changes.</li>
-					<li><b>Click Restore…</b> at the bottom. The Restore Center opens the plan: choose Everything, Code only, Chosen files or Canvas only, and see every file it will change.</li>
-					<li><b>Click Restore now</b> there. Your current files are saved as a checkpoint first, so Undo this restore brings them back.</li>
-					<li>Save or discard unsaved canvas changes first. A restore never runs Terraform, never changes what is deployed, and never touches other architectures.</li>
-				</ol> : <ul>
+				<summary>How History works</summary>
+				{revisions ? <ul>
+					<li>Every canvas save, code save, layout change, AI change and template import is one step. Dragging is one step once you stop.</li>
+					<li>Select a step to read its time and files. Click a file to compare that revision with the file on disk.</li>
+					<li>Restore… opens the plan in the Restore Center: choose everything, code only, chosen files or canvas only, and see what changes first.</li>
+					<li>Your current state is saved as a checkpoint before any restore, so a restore can be undone.</li>
+					<li>History does not run Terraform and does not change what is deployed.</li>
+				</ul> : <ul>
 					<li>Select a step to read its time and files. Undo puts only that step back.</li>
 					<li>Click a file on a saved step to compare the saved copy with the file on disk. The file stays as it is until you choose Undo.</li>
 					<li>You are here and the dashed working-copy dot are not restore points.</li>
@@ -151,25 +155,20 @@ export function HistoryPanel({ state, live, onRefresh, onUndo, onOpenFile, onOpe
 									</ul>
 								</>
 							) : null}
+							{selected.undoId && revisions && (
+								<button type="button" className="history-panel-restore" title="Open the restore plan for this revision. Nothing changes until you confirm. This does not run Terraform." aria-label={`Restore ${selected.label}`} onClick={() => { if (selected.undoId) { onUndo(selected.undoId); } }}>
+									<RotateCcw size={12}/><span>Restore…</span>
+								</button>
+							)}
+							{selected.undoId && !revisions && (
+								<button type="button" className="history-panel-restore" title="Put only this step back. Other steps stay. This does not run Terraform." aria-label={`Undo ${selected.label}`} onClick={() => { if (selected.undoId) { onUndo(selected.undoId); } }}>
+									<RotateCcw size={12}/><span>Undo</span>
+								</button>
+							)}
 						</aside>
 					)}
 				</>
 			)}
-			<footer className="history-panel-footer">
-				{selected?.undoId && revisions && (
-					<button type="button" className="history-panel-restore primary" title="Open the restore plan for this revision. Nothing changes until you confirm. This does not run Terraform." aria-label={`Restore ${selected.label}`} onClick={() => { if (selected.undoId) { onUndo(selected.undoId); } }}>
-						<RotateCcw size={12}/><span>Restore…</span>
-					</button>
-				)}
-				{selected?.undoId && !revisions && (
-					<button type="button" className="history-panel-restore primary" title="Put only this step back. Other steps stay. This does not run Terraform." aria-label={`Undo ${selected.label}`} onClick={() => { if (selected.undoId) { onUndo(selected.undoId); } }}>
-						<RotateCcw size={12}/><span>Undo</span>
-					</button>
-				)}
-				{onOpenRestoreCenter && <button type="button" className="history-panel-restore" title="Open the full revision graph, compare revisions and restore (Ctrl+Alt+H)." onClick={() => onOpenRestoreCenter(selected?.undoId && /^[0-9a-f]{32}$/.test(selected.undoId) ? selected.undoId : undefined)}>Restore Center</button>}
-				<span className="history-panel-footer-spacer" />
-				<button type="button" className="history-panel-restore" title="Reload the saved steps for this architecture." onClick={onRefresh}>Refresh</button>
-			</footer>
 		</section>
 	);
 }
