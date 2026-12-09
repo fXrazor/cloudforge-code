@@ -11,6 +11,7 @@ import {
 	describeOrigin,
 	describePlan,
 	filterRevisions,
+	groupRevisionsByDay,
 	parseArchitectureHistory,
 	parseRestorePlan,
 	parseRevisionSummary,
@@ -32,6 +33,14 @@ function raw(n: number, extra: Record<string, unknown> = {}): Record<string, unk
 
 const summary = (n: number, extra: Record<string, unknown> = {}): RevisionSummary => parseRevisionSummary(raw(n, extra))!;
 
+test('history is grouped by day like GitLens, newest first, in local time', () => {
+	const now = new Date(2026, 11, 9, 10, 0, 0).getTime();
+	const at = (days: number, hour: number) => new Date(2026, 11, 9 - days, hour).getTime();
+	const revisions = [summary(5, { createdMs: at(0, 9) }), summary(4, { createdMs: at(0, 0) }), summary(3, { createdMs: at(1, 23) }), summary(2, { createdMs: at(6, 8) }), summary(1, { createdMs: at(7, 8) })];
+	assert.deepEqual(groupRevisionsByDay(revisions, now).map(group => [group.label, group.revisions.map(item => item.sequence)]), [
+		['Today', [5, 4]], ['Yesterday', [3]], ['Last 7 days', [2]], ['Older', [1]],
+	]);
+});
 test('parsers drop malformed ids and clamp unknown enums', () => {
 	assert.equal(parseRevisionSummary({ ...raw(1), id: 'not-an-id' }), undefined);
 	const parsed = parseRevisionSummary(raw(2, { origin: 'hacker', kind: 'weird', subsystems: ['code', 'cloud'], restoredFrom: '../x' }))!;
