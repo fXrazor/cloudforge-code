@@ -1280,6 +1280,8 @@ export type WebviewToExtensionMessage =
 	/** Unsaved canvas edits as Save All files (empty when the canvas is clean again). Kept as a local backup. */
 	| { readonly type: 'canvasBackup'; readonly files: readonly SaveAllFile[]; readonly recovered?: true }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
+	/** The canvas's own checks (fields, ranges, rules) so the project, side bar and Problems count what the canvas counts. */
+	| { readonly type: 'canvasChecks'; readonly findings: readonly CanvasCheckFinding[] }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
@@ -1495,6 +1497,28 @@ export function defaultCanvasViewState(): CanvasViewState {
 		checkpoints: [],
 		sampleContext: null,
 	};
+}
+
+/** One canvas-only check result; the resource id is the graph node id when the resource came from Terraform. */
+export interface CanvasCheckFinding {
+	readonly resourceId: string;
+	readonly severity: 'error' | 'warning';
+	readonly message: string;
+}
+
+function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | undefined {
+	if (!Array.isArray(value) || value.length > 5000) {
+		return undefined;
+	}
+	const findings: CanvasCheckFinding[] = [];
+	for (const item of value) {
+		if (!isRecord(item) || typeof item.resourceId !== 'string' || item.resourceId.length > 512 || (item.severity !== 'error' && item.severity !== 'warning')
+			|| typeof item.message !== 'string' || !item.message || item.message.length > 2000) {
+			return undefined;
+		}
+		findings.push({ resourceId: item.resourceId, severity: item.severity, message: item.message });
+	}
+	return findings;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1915,6 +1939,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return isRecord(value.state) ? { type: 'viewState', state: sanitizeViewState(value.state) } : undefined;
 		case 'dirtyState':
 			return typeof value.dirty === 'boolean' ? { type: 'dirtyState', dirty: value.dirty } : undefined;
+		case 'canvasChecks': {
+			const findings = parseCanvasChecks(value.findings);
+			return findings ? { type: 'canvasChecks', findings } : undefined;
+		}
 		case 'saveActivity':
 			return typeof value.active === 'boolean' ? { type: 'saveActivity', active: value.active } : undefined;
 		case 'canvasBackup': {

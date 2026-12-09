@@ -1867,6 +1867,22 @@ export function Studio() {
 	}, [hostBridge.isHosted, saveAllOpen, architecture, hostBaseline, saveAllPreview, saveAllFiles, hostSnapshot?.sourceRevision, saving, liveProjection, pendingConflicts, findings, validationRun, engineReport, enginePlanReport]);
 
 	const errorCount = useMemo(() => findings.filter(item => item.severity === 'error').length, [findings]);
+	// The project, side bar and Problems get the canvas's own checks so they count what this header counts.
+	const postedChecks = useRef('');
+	useEffect(() => {
+		if (!hostBridge.isHosted || !hostSnapshot) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			const local = findings.filter(item => item.source === 'local').map(item => ({ resourceId: item.resourceId, severity: item.severity, message: item.message }));
+			const key = hostSnapshot.architectureId + '\n' + JSON.stringify(local);
+			if (key !== postedChecks.current) {
+				postedChecks.current = key;
+				hostBridge.post({ type: 'canvasChecks', findings: local });
+			}
+		}, 300);
+		return () => clearTimeout(timer);
+	}, [findings, hostSnapshot]);
 	const warningCount = useMemo(() => findings.filter(item => item.severity === 'warning').length, [findings]);
 
 	const architectureGuidance = useMemo(() => {
