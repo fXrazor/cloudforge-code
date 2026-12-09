@@ -74,6 +74,20 @@
 .studio .summary-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 8px; font-size: 11px; align-items: start; }
 .studio .summary-row dt { color: var(--muted); text-transform: capitalize; }
 .studio .summary-row dd { margin: 0; overflow-wrap: anywhere; }
+/* Long values (queries, policies) stay two lines in the card; the full text opens in a dialog. */
+.studio .summary-row dd.summary-long { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.studio .summary-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; font-family: var(--font-code, ui-monospace, monospace); font-size: 10.5px; }
+.studio .summary-open { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 10.5px; cursor: pointer; }
+.studio .summary-open:hover { text-decoration: underline; }
+.studio .value-dialog { display: flex; flex-direction: column; width: min(820px, calc(100vw - 32px)); height: min(78vh, 680px); }
+.studio .value-dialog:not([open]) { display: none; }
+.studio .value-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.studio .value-dialog-header h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 13px; text-transform: capitalize; }
+.studio .value-dialog-header .muted { font-size: 11px; font-weight: 400; text-transform: none; }
+.studio .value-dialog-text { flex: 1; min-height: 0; margin: 0; padding: 12px 14px; border: 0; border-radius: 0; resize: none; background: var(--surface); color: var(--text); font-family: var(--font-code, ui-monospace, monospace); font-size: 12px; line-height: 1.5; tab-size: 2; white-space: pre; overflow: auto; }
+.studio .value-dialog-text:focus { outline: none; }
+.studio .value-dialog-footer { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.studio .value-dialog-footer .muted { flex: 1; font-size: 11px; }
 .studio .summary-literal { color: var(--text); }
 .studio .summary-expression { color: var(--accent); font-size: 10px; }
 .studio .summary-ref { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: inherit; text-align: left; overflow-wrap: anywhere; }
