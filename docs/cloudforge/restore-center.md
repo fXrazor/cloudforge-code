@@ -252,7 +252,6 @@ Tests: `studio/src/sessionSteps.test.ts` (labels, row order, undo/redo carry nam
 
 ### 11.11 Layout, icon, instructions and more GitLens features (9 December 2026)
 
-- **Activity bar icon:** Dale's history clock (`resources/history/restore-mark.svg`), cropped to its edges so it fills the icon box, painted in the Canvas tab purple `#8B5CF6` in every state and theme (core `activityaction.css`). The Restore Center editor tab uses the same file.
-- **Studio History tab fills the inspector:** "Steps this session" on top, the saved list stretches to the bottom, the selected step's details sit under it, and the actions (Restore… / Undo, Restore Center, Refresh) are pinned at the very bottom.
-- **How restore works:** a numbered guide in the Studio History tab, a "How restore works" toolbar button in the Restore Center (remembered per panel), and the steps in the empty inspector.
+- **From Dale's PC build (commit 9767260, folded in):** the new history clock icon, cropped to fill its slot and painted the Canvas tab violet in every state; the Studio History tab and the History Explorer side bar fill the panel height with their buttons pinned at the bottom; a How Restore works guide in both; the History Explorer groups revisions by day (Today, Yesterday, Last 7 days, Older), filters with /, moves with the arrow keys, and has Go to current.
+- **Restore Center:** a "How restore works" toolbar button (remembered per panel) and the steps in the empty inspector.
 - **GitLens features added:** activity minimap above the graph (revisions per day, restores marked, click a day to jump), and Open File at Revision (`openAt`, read-only document from the history content provider) on every code row and every row of "All files in this revision". Already present: search (/), Shift+click compare, multi-file diff, copy id, keyboard navigation, working-changes row.
