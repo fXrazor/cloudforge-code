@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Windows x64 Installer from `claude/project-thread-jaxrcu` (matching error counts + shorter Architecture cards) — 9 December 2026
+
+- **Installer (overwritten, no extra copy per Dale):** `Z:\CFStage\CloudForgeSetup-x64.exe`, `338,218,532` bytes, SHA-256 `d880fdb28ceacc7e10ba04e250f1b23c2156afc33c5aa71241082a3a3caaf9df`.
+- **Desktop:** `d103960eea01` on top of `9767260`: `80a7e00` (canvas checks sent to the extension so the project tree, Project Status, Problems and status bar count what the canvas counts), `3bb2741` and `d103960` (long Architecture card values cut to two lines; View / edit opens the full value in the Studio code editor and applies through the canvas, so undo works). Package log `Z:\CFStage\jaxrcu-package3.log`.
+- **Backend:** unchanged `72df514599421753a196c94f86d8f63e396928ee`, same `cloudforge-service.exe` (SHA-256 `51ea8b3b36d395ff726aef092eed69e0a143ea9b14ef686f801019257bd97bca`).
+- **Checks before packaging:** Studio `check` clean, Studio tests **528 / 528**; extension `tsc` clean, extension tests **350 / 350**.
+- **Not done:** not installed or click-tested; KQL language support (highlighting/checks, e.g. monaco-kusto) left for a separate thread.
 ## Windows x64 Installer from `claude/project-thread-jaxrcu` (History panels + new Restore icon) — 9 December 2026
 
 - **Installer (overwritten, no extra copy per Dale):** `Z:\CFStage\CloudForgeSetup-x64.exe`, `338,217,749` bytes, SHA-256 `f7bef36d0085f95ef587eec55f2041acaec36feebeec16f8a49b100a67fe2caf`.
