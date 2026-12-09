@@ -1021,7 +1021,27 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .shell-diagnostics .has-warnings { color: var(--warning); }
 .issues-panel { padding: 16px 12px; }
 .issues-panel h2 { font-size: 14px; margin: 0 0 8px; }
-.history-panel.issues-panel { padding: 12px 0 16px; }
+.history-panel.issues-panel { padding: 12px 0 0; }
+/* History tab fills the inspector: step list on top, saved history list stretches, actions pinned at the bottom. */
+.inspector-content.inspector-content-history { display: flex; flex-direction: column; overflow: hidden; }
+.history-tab { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.history-tab > .session-steps { flex: 0 0 auto; }
+.history-tab > .session-steps .session-steps-list { max-height: min(240px, 30vh); }
+.history-tab > .history-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.history-tab > .history-panel > .history-graph { flex: 1 1 auto; min-height: 84px; overflow-y: auto; }
+.history-tab > .history-panel > .history-graph::before { display: none; }
+.history-tab .history-graph-lane::before { content: ''; position: absolute; left: 16px; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.history-tab .history-graph > li:first-child .history-graph-lane::before { top: 14px; }
+.history-tab .history-graph > li:last-child .history-graph-lane::before { bottom: 14px; }
+.history-tab .history-graph > li:only-child .history-graph-lane::before { display: none; }
+.history-tab > .history-panel > .history-detail { position: static; flex: 0 0 auto; max-height: 34%; overflow-y: auto; }
+.history-panel-footer { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-top: auto; padding: 8px 12px; border-top: 1px solid var(--border); background: var(--panel, var(--surface)); }
+.history-panel-footer-spacer { flex: 1; }
+.history-panel-footer .history-panel-restore { margin: 0; }
+.history-panel-footer .history-panel-restore.primary { color: var(--accent-contrast, #fff); background: var(--accent); border-color: var(--accent); }
+.history-panel-footer .history-panel-restore.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #000); }
+.history-guide ol { margin: 4px 0 0; padding-left: 18px; }
+.history-guide ol li { margin: 3px 0; }
 .session-steps { margin: 0 0 10px; padding: 0 0 8px; border-bottom: 1px solid var(--border); }
 .session-steps > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 12px; cursor: pointer; font-size: 13px; font-weight: 600; list-style-position: inside; }
 .session-steps-count { font-size: 11px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1094,7 +1114,6 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .history-files li span { font-weight: 700; }
 .history-files li[data-kind="added"] span { color: var(--success); }
 .history-files li[data-kind="changed"] span { color: var(--warning); }
-.history-panel-restore { margin-top: 8px; }
 .issues-panel h3 { display: flex; gap: 8px; font-size: 12px; margin: 22px 0 10px; }
 .issues-panel h3 span { font-weight: 400; color: var(--muted); }
 .issue-card { display: flex; gap: 8px; align-items: flex-start; width: 100%; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 10px; margin: 6px 0; text-align: left; }

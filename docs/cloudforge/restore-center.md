@@ -249,3 +249,10 @@ Dale asked how canvas moves are tracked. Two layers, on purpose:
 Why not record every drag as a revision: a revision is a saved file state that can be restored outside the canvas; a drag that was never saved has nothing on disk to restore. Unsaved canvas work is still protected by the backup in 11.7.
 
 Tests: `studio/src/sessionSteps.test.ts` (labels, row order, undo/redo carry names, jumping, branch drop, missing names).
+
+### 11.11 Layout, icon, instructions and more GitLens features (9 December 2026)
+
+- **Activity bar icon:** Dale's history clock (`resources/history/restore-mark.svg`), cropped to its edges so it fills the icon box, painted in the Canvas tab purple `#8B5CF6` in every state and theme (core `activityaction.css`). The Restore Center editor tab uses the same file.
+- **Studio History tab fills the inspector:** "Steps this session" on top, the saved list stretches to the bottom, the selected step's details sit under it, and the actions (Restore… / Undo, Restore Center, Refresh) are pinned at the very bottom.
+- **How restore works:** a numbered guide in the Studio History tab, a "How restore works" toolbar button in the Restore Center (remembered per panel), and the steps in the empty inspector.
+- **GitLens features added:** activity minimap above the graph (revisions per day, restores marked, click a day to jump), and Open File at Revision (`openAt`, read-only document from the history content provider) on every code row and every row of "All files in this revision". Already present: search (/), Shift+click compare, multi-file diff, copy id, keyboard navigation, working-changes row.

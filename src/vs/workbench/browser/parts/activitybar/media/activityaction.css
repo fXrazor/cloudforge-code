@@ -76,18 +76,15 @@
 	background-color: var(--vscode-activityBar-foreground) !important;
 }
 
-/* Restore uses the gauge mark as a mask, so idle follows the theme foreground.
-   While that view is checked, paint the brand purple: #5B21FF on light, #b29aff on dark. */
-.monaco-workbench.vs .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .action-label.uri-icon[class*="activity-cloudforge-restore-"],
-.monaco-workbench.vs .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked:hover .action-label.uri-icon[class*="activity-cloudforge-restore-"],
-.monaco-workbench.vs .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked:focus .action-label.uri-icon[class*="activity-cloudforge-restore-"] {
-	background-color: #5B21FF !important;
-}
-
-.monaco-workbench.vs-dark .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .action-label.uri-icon[class*="activity-cloudforge-restore-"],
-.monaco-workbench.vs-dark .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked:hover .action-label.uri-icon[class*="activity-cloudforge-restore-"],
-.monaco-workbench.vs-dark .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked:focus .action-label.uri-icon[class*="activity-cloudforge-restore-"] {
-	background-color: #b29aff !important;
+/* Restore (history clock) is always painted in the Canvas tab purple, #8B5CF6, in every state and theme,
+   so it reads as part of the canvas. The mark is cropped to its edges so it fills the icon box. */
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.active .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item:hover .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item:focus .action-label.uri-icon[class*="activity-cloudforge-restore-"] {
+	background-color: #8B5CF6 !important;
+	opacity: 1;
 }
 
 .monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .active-item-indicator:before,

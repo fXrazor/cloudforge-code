@@ -37,6 +37,7 @@ type Inbound =
 	| { type: 'compare'; from: string; to: string }
 	| { type: 'compareCanvas'; revisionId: string }
 	| { type: 'diff'; revisionId: string; fileName: string; against: 'parent' | 'current' }
+	| { type: 'openAt'; revisionId: string; fileName: string }
 	| { type: 'diffPair'; from: string; to: string; fileName: string; fromName: string }
 	| { type: 'plan'; revisionId: string; scope: RestoreScope; files: string[] }
 	| { type: 'apply'; planToken: string }
@@ -71,6 +72,8 @@ function parseInbound(value: unknown): Inbound | undefined {
 		case 'diff':
 			return revision('revisionId') && file('fileName') && (message.against === 'parent' || message.against === 'current')
 				? { type: 'diff', revisionId: message.revisionId as string, fileName: message.fileName as string, against: message.against } : undefined;
+		case 'openAt':
+			return revision('revisionId') && file('fileName') ? { type: 'openAt', revisionId: message.revisionId as string, fileName: message.fileName as string } : undefined;
 		case 'diffPair':
 			return side('from') && side('to') && file('fileName') && file('fromName')
 				? { type: 'diffPair', from: message.from as string, to: message.to as string, fileName: message.fileName as string, fromName: message.fromName as string } : undefined;
@@ -350,6 +353,11 @@ export class RestoreCenterPanel {
 					await this.openDiff(ref, message.revisionId, message.fileName, message.against);
 				}
 				return;
+			case 'openAt':
+				if (ref) {
+					await this.openAt(ref, message.revisionId, message.fileName);
+				}
+				return;
 			case 'diffPair':
 				if (ref) {
 					await this.openPairDiff(ref, message.from, message.to, message.fromName, message.fileName);
@@ -489,6 +497,18 @@ export class RestoreCenterPanel {
 			return true;
 		} catch {
 			return false;
+		}
+	}
+
+	/** GitLens "Open File at Revision": the file as it was in that revision, read-only. Nothing is written. */
+	async openAt(ref: ArchitectureRef, revisionId: string, fileName: string): Promise<void> {
+		const revision = await this.revisionOf(ref, revisionId);
+		const label = revision ? `#${revision.sequence} ${revision.name ?? revision.label}` : undefined;
+		try {
+			const document = await workspace.openTextDocument(this.diffs.revisionUri({ ...ref, revisionId, fileName }, label));
+			await window.showTextDocument(document, { preview: true });
+		} catch {
+			void window.showWarningMessage(l10n.t('{0} is not stored in that revision.', fileName));
 		}
 	}
 

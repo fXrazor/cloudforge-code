@@ -35,13 +35,27 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 		</div>
 		<span class="spacer"></span>
 		<span class="save-state" id="saveState" role="status" aria-live="polite"></span>
+		<button type="button" class="action secondary" id="howto" aria-expanded="false" aria-controls="guide" title="Step-by-step: how a restore works and what it never touches">How restore works</button>
 		<button type="button" class="action secondary" id="verify" title="Check every stored copy in this history and repair what can be repaired. Changes no project file.">Check history</button>
 		<button type="button" class="action" id="snapshot" title="Name the current state so you can come back to it">Create snapshot</button>
 		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.45 5.17A6 6 0 1 0 14 8h-1.2a4.8 4.8 0 1 1-.6-2.33L10.5 7.4H14.5V3.4z"/></svg></button>
 	</header>
 	<div class="banner" id="banner" hidden></div>
+	<section class="guide" id="guide" hidden aria-labelledby="guideTitle">
+		<h2 id="guideTitle">How restore works</h2>
+		<ol>
+			<li><b>Pick a revision</b> in the graph. Each row is one save, snapshot or restore of this architecture. The inspector on the right shows the files, code lines, resources and canvas layout it changed. Click a file to see the change in the diff editor, or <b>Open</b> to read the file as it was.</li>
+			<li><b>Click Restore…</b> and choose what to bring back: <b>Everything</b> (code, files and canvas), <b>Code only</b>, <b>Chosen files</b>, or <b>Canvas only</b> (layout and board, no Terraform change).</li>
+			<li><b>Read the plan.</b> It lists every file that will be added, replaced or removed, with line counts. Click any file to preview the file now against the file after the restore. Nothing has changed yet.</li>
+			<li><b>Click Restore now.</b> CloudForge first saves your current files as a checkpoint, then writes the files, then checks them and records a new <b>Restore</b> revision at the top of the graph.</li>
+			<li><b>Changed your mind?</b> Select that Restore revision and click <b>Undo this restore</b>, or restore the checkpoint just below it. The old revisions are never deleted by a restore.</li>
+		</ol>
+		<p class="guide-rules"><b>What a restore never does:</b> run Terraform, change anything deployed in the cloud, touch Terraform state, credentials or other architectures. <b>Before you restore:</b> save or discard unsaved canvas and editor changes; a restore will not overwrite unsaved work. If CloudForge closes during a restore, it offers to roll back or finish when you reopen the architecture.</p>
+		<p class="guide-rules"><b>Graph and search:</b> type <kbd>/</kbd> to search revisions, files and resources. Shift+click a second revision to compare two. The activity strip above the graph shows saves per day; click a day to jump to it. Arrow keys, Page Up/Down, Home and End move through revisions.</p>
+	</section>
 	<main class="main">
 		<section class="graph" aria-label="Revision graph">
+			<div class="minimap" id="minimap" role="group" aria-label="Revisions per day. Click a day to jump to it." hidden></div>
 			<div class="graph-head" aria-hidden="true"><span class="h-lane">Graph</span><span class="h-refs">Tags</span><span class="h-label">Revision</span><span class="h-author">By</span><span class="h-changes" title="Lines added and removed">Lines</span><span class="h-time">When</span><span class="h-id">Id</span></div>
 			<div class="viewport" id="viewport" tabindex="0" role="listbox" aria-label="Revisions, newest first" aria-activedescendant="">
 				<div class="spacer-rows" id="spacer"></div>
@@ -151,6 +165,24 @@ button, select, input { font: inherit; color: inherit; }
 .tag.work { --ref-color: color-mix(in srgb, var(--vscode-foreground) 40%, transparent); color: var(--vscode-descriptionForeground); }
 .more { position: absolute; left: calc(var(--graph-width, 34px) + 6px); margin-top: 6px; background: transparent; border: none; color: var(--vscode-textLink-foreground); cursor: pointer; padding: 2px 4px; font-size: 12px; }
 .more:hover { text-decoration: underline; }
+.guide { padding: 10px 16px 12px; border-bottom: 1px solid var(--vscode-panel-border, transparent); background: var(--vscode-editorWidget-background); max-height: 45vh; overflow-y: auto; }
+.guide h2 { margin: 0 0 6px; font-size: 13px; }
+.guide ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 980px; line-height: 1.45; }
+.guide-rules { margin: 8px 0 0; max-width: 980px; line-height: 1.45; color: var(--vscode-descriptionForeground); }
+.guide kbd { font-family: var(--vscode-editor-font-family); font-size: 11px; padding: 0 4px; border: 1px solid var(--vscode-widget-border, currentColor); border-radius: 3px; }
+#howto[aria-expanded="true"] { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.minimap { display: flex; align-items: flex-end; gap: 1px; height: 34px; padding: 4px 8px 2px; border-bottom: 1px solid var(--vscode-panel-border, transparent); overflow: hidden; }
+.minimap .day { flex: 1 1 0; min-width: 3px; max-width: 40px; height: 100%; display: flex; align-items: flex-end; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 2px; }
+.minimap .day:hover { background: var(--vscode-list-hoverBackground); }
+.minimap .day.empty { cursor: default; }
+.minimap .day.empty:hover { background: transparent; }
+.minimap .bar { width: 100%; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--lane-1); opacity: .55; }
+.minimap .day.restore .bar { background: var(--lane-7); }
+.minimap .day.current .bar { opacity: 1; }
+.minimap .day.empty .bar { background: var(--vscode-widget-border, currentColor); opacity: .25; min-height: 1px; }
+.inspect-empty ol { margin: 8px 0 0; padding-left: 18px; line-height: 1.5; }
+.inspector li .open-at { margin-left: 6px; padding: 0 6px; border: 0; background: transparent; color: var(--vscode-textLink-foreground); cursor: pointer; font-size: 11px; }
+.inspector li .open-at:hover { text-decoration: underline; }
 .empty, .inspect-empty { padding: 24px; color: var(--vscode-descriptionForeground); }
 .splitter { width: 4px; cursor: col-resize; background: var(--vscode-panel-border, transparent); }
 .splitter:hover, .splitter:focus { background: var(--vscode-focusBorder); }
@@ -222,7 +254,7 @@ function el(tag, attrs, children) {
 	for (const child of [].concat(children || [])) { if (child) node.append(child); }
 	return node;
 }
-function persist() { vscode.setState({ ...filter, selected: selected === 'working' ? undefined : selected, architectureId: state.architectureId, inspector: document.documentElement.style.getPropertyValue('--inspector') }); }
+function persist() { vscode.setState({ ...filter, selected: selected === 'working' ? undefined : selected, architectureId: state.architectureId, inspector: document.documentElement.style.getPropertyValue('--inspector'), guide: !!document.getElementById('guide') && !document.getElementById('guide').hidden }); }
 if (saved.inspector) document.documentElement.style.setProperty('--inspector', saved.inspector);
 
 function when(ms) {
@@ -267,6 +299,46 @@ function applyFilter() {
 		? 'No revisions yet. Save from the canvas or the code editor, or create a snapshot, and they appear here.'
 		: 'No revision matches these filters.';
 	render();
+	renderMinimap();
+}
+
+// GitLens-style minimap: revisions per day across the loaded history. Click a day to jump to its newest revision.
+const DAY = 86400000;
+function dayStart(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
+function renderMinimap() {
+	const box = $('minimap');
+	const real = visible.filter(r => !r.working && r.createdMs);
+	box.replaceChildren();
+	box.hidden = real.length < 2;
+	if (box.hidden) return;
+	const newest = dayStart(real[0].createdMs), oldest = dayStart(real[real.length - 1].createdMs);
+	const days = Math.min(120, Math.round((newest - oldest) / DAY) + 1);
+	const from = newest - (days - 1) * DAY;
+	const buckets = Array.from({ length: days }, (_, i) => ({ at: from + i * DAY, count: 0, restore: false, first: undefined }));
+	for (const r of real) {
+		const i = Math.round((dayStart(r.createdMs) - from) / DAY);
+		if (i < 0 || i >= days) continue;
+		const b = buckets[i];
+		b.count++;
+		if (r.kind === 'restore') b.restore = true;
+		if (!b.first) b.first = r.id;
+	}
+	const max = Math.max(1, ...buckets.map(b => b.count));
+	const current = real.find(r => r.id === selected);
+	const currentDay = current ? dayStart(current.createdMs) : undefined;
+	for (const b of buckets) {
+		const label = new Date(b.at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ': ' + (b.count === 1 ? '1 revision' : b.count + ' revisions') + (b.restore ? ', includes a restore' : '');
+		const bar = el('span', { class: 'bar' });
+		bar.style.height = (b.count ? Math.max(12, Math.round(b.count / max * 100)) : 4) + '%';
+		box.append(el('button', { type: 'button', class: 'day' + (b.count ? '' : ' empty') + (b.restore ? ' restore' : '') + (b.at === currentDay ? ' current' : ''), title: label, 'aria-label': label, disabled: b.count ? undefined : true, onclick: () => { if (b.first) jumpTo(b.first); } }, [bar]));
+	}
+}
+function jumpTo(id) {
+	const index = visible.findIndex(r => r.id === id);
+	if (index < 0) return;
+	select(id);
+	viewport.scrollTop = Math.max(0, index * ROW - viewport.clientHeight / 3);
+	viewport.focus();
 }
 
 function nodeColor(r) {
@@ -474,7 +546,7 @@ function select(id, compare) {
 	compareWith = undefined;
 	if (selected === id && detail && detail.id === id) return;
 	selected = id; plan = undefined; detail = undefined;
-	persist(); render(); renderInspector();
+	persist(); render(); renderMinimap(); renderInspector();
 	if (id !== 'working') vscode.postMessage({ type: 'select', revisionId: id });
 }
 
@@ -523,6 +595,15 @@ $('refresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh
 $('more').addEventListener('click', () => { $('more').disabled = true; $('more').textContent = 'Loading older revisions…'; vscode.postMessage({ type: 'more' }); });
 $('snapshot').addEventListener('click', () => vscode.postMessage({ type: 'snapshot' }));
 $('verify').addEventListener('click', () => { $('verify').disabled = true; vscode.postMessage({ type: 'verify' }); });
+function toggleGuide(force) {
+	const open = force === undefined ? $('guide').hidden : force;
+	$('guide').hidden = !open;
+	$('howto').setAttribute('aria-expanded', String(open));
+	persist();
+	if (open) $('guide').scrollIntoView({ block: 'nearest' });
+}
+$('howto').addEventListener('click', () => toggleGuide());
+if (saved.guide) { $('guide').hidden = false; $('howto').setAttribute('aria-expanded', 'true'); }
 
 // Inspector resize.
 (() => {
@@ -540,11 +621,12 @@ $('verify').addEventListener('click', () => { $('verify').disabled = true; vscod
 })();
 
 const CHANGE_MARK = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', removed: 'D', moved: 'M', create: 'A', replace: 'M', delete: 'D' };
-function changeRow(kind, label, extra, onclick, title) {
+function changeRow(kind, label, extra, onclick, title, openAt) {
 	return el('li', { class: onclick ? 'click' : '', onclick, title, tabindex: onclick ? 0 : undefined, onkeydown: onclick ? (e => { if (e.key === 'Enter') onclick(); }) : undefined }, [
 		el('span', { class: 'mark ' + kind, text: CHANGE_MARK[kind] || '•', 'aria-label': kind }),
 		el('span', { class: 'text', text: label }),
 		extra ? el('span', { class: 'lines', text: extra }) : null,
+		openAt ? el('button', { type: 'button', class: 'open-at', text: 'Open', title: 'Open the file as it was in this revision (read-only)', 'aria-label': 'Open ' + label + ' as it was in this revision', onclick: event => { event.stopPropagation(); openAt(); } }) : null,
 	]);
 }
 function section(title, countText, open, children) {
@@ -556,7 +638,19 @@ function renderInspector() {
 	inspector.replaceChildren();
 	if (selected === 'working' && state.working && visible[0] && visible[0].working) { renderWorkingInspector(); return; }
 	const summary = visible.find(r => r.id === selected) || (state.history && state.history.revisions.find(r => r.id === selected));
-	if (!summary) { inspector.append(el('div', { class: 'inspect-empty', text: 'Select a revision to see what it changed. Shift+click a second revision to compare the two.' })); return; }
+	if (!summary) {
+		inspector.append(el('div', { class: 'inspect-empty' }, [
+			el('p', { text: 'Select a revision to see what it changed. Shift+click a second revision to compare the two.' }),
+			el('ol', {}, [
+				el('li', { text: 'Pick a revision in the graph.' }),
+				el('li', { text: 'Click Restore… and choose Everything, Code only, Chosen files or Canvas only.' }),
+				el('li', { text: 'Read the plan. Nothing changes yet.' }),
+				el('li', { text: 'Click Restore now. Your current files are saved as a checkpoint first, so you can undo it.' }),
+			]),
+			el('button', { type: 'button', class: 'action secondary', onclick: () => toggleGuide(true), text: 'How restore works' }),
+		]));
+		return;
+	}
 	const r = detail && detail.id === summary.id ? detail : summary;
 	const head = state.history && state.history.headRevisionId;
 	inspector.append(el('h2', { text: r.name ? r.name + ' — ' + r.label : r.label }));
@@ -605,13 +699,13 @@ function renderInspector() {
 	inspector.append(section('Resources', String(r.resources.length), r.resources.length > 0 && r.resources.length <= 20, resourceItems.length ? resourceItems : [el('p', { class: 'status', text: 'No resource changed.' })]));
 
 	const code = r.changes.filter(c => c.change === 'modified');
-	inspector.append(section('Code', String(code.length), code.length > 0, code.length ? code.map(c => changeRow('modified', c.path, '+' + c.addedLines + ' −' + c.removedLines, () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }), 'Open the change in the diff editor')) : [el('p', { class: 'status', text: 'No code change.' })]));
+	inspector.append(section('Code', String(code.length), code.length > 0, code.length ? code.map(c => changeRow('modified', c.path, '+' + c.addedLines + ' −' + c.removedLines, () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }), 'Open the change in the diff editor', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: c.path }))) : [el('p', { class: 'status', text: 'No code change.' })]));
 
 	const structure = r.changes.filter(c => c.change !== 'modified');
 	inspector.append(section('Files', String(structure.length), structure.length > 0, structure.length ? structure.map(c => changeRow(c.change, c.change === 'renamed' ? c.from + ' → ' + c.path : c.path, c.change === 'added' ? '+' + c.addedLines : c.change === 'deleted' ? '−' + c.removedLines : '', c.change === 'deleted' ? undefined : () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }))) : [el('p', { class: 'status', text: 'No file added, removed or renamed.' })]));
 
 	if (detail && detail.id === r.id && detail.files) {
-		inspector.append(section('All files in this revision', String(detail.files.length), false, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file'))));
+		inspector.append(section('All files in this revision', String(detail.files.length), false, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: file.name })))));
 		if (detail.unparsedFiles && detail.unparsedFiles.length) inspector.append(el('div', { class: 'finding', text: 'These files had syntax errors when recorded, so their resources are not listed: ' + detail.unparsedFiles.join(', ') }));
 	}
 
