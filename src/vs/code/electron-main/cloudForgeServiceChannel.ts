@@ -388,10 +388,11 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			};
 		}
 		case 'createProject': {
-			if (!hasOnlyKeys(value, ['name']) || !isPathComponent(value.name)) {
+			// `location` says where, never a path: 'documents' is Documents\CloudForge, anything else asks with the native picker.
+			if (!hasOnlyKeys(value, ['name', 'location']) || !isPathComponent(value.name) || (value.location !== undefined && value.location !== 'documents' && value.location !== 'choose')) {
 				return undefined;
 			}
-			return { name: value.name };
+			return value.location === 'documents' ? { name: value.name, location: 'documents' } : { name: value.name };
 		}
 		case 'openProject':
 		case 'grantProject':
@@ -1967,6 +1968,8 @@ export interface ICloudForgeRequestContext {
 	resolveScope(): Promise<ICloudForgeWindowScope | undefined>;
 	/** Opens a native folder picker owned by the calling window. `undefined` when cancelled. */
 	pickParentFolder(): Promise<string | undefined>;
+	/** The default parent for new projects (Documents\CloudForge), created when missing. `undefined` when unavailable. */
+	defaultProjectsFolder?(): Promise<string | undefined>;
 	/** Opens a native schema JSON file picker owned by the calling window. `undefined` when cancelled. */
 	pickSchemaFile?(): Promise<string | undefined>;
 	/** Opens a native provider `.zip` archive picker owned by the calling window. `undefined` when cancelled. */
@@ -1990,7 +1993,9 @@ export type CloudForgeResolvedRequest =
 export async function resolveCloudForgeRequest(method: CloudForgeServiceMethod, params: Record<string, unknown>, context: ICloudForgeRequestContext): Promise<CloudForgeResolvedRequest> {
 	switch (method) {
 		case 'createProject': {
-			const parentPath = await context.pickParentFolder();
+			const parentPath = params.location === 'documents' && context.defaultProjectsFolder
+				? await context.defaultProjectsFolder() ?? await context.pickParentFolder()
+				: await context.pickParentFolder();
 			if (parentPath === undefined) {
 				return { kind: 'failure', code: 'CANCELLED' };
 			}
@@ -2205,7 +2210,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		private readonly windowsMainService: ICloudForgeWindows,
 		private readonly workspacesManagementMainService: ICloudForgeWorkspaces,
 		private readonly dialogMainService: ICloudForgeDialogs,
-		private readonly createService: (appRoot: string, logService: ILogService) => ICloudForgeServiceConnection = (appRoot, logService) => new CloudForgeServiceProcess(appRoot, logService)
+		private readonly createService: (appRoot: string, logService: ILogService) => ICloudForgeServiceConnection = (appRoot, logService) => new CloudForgeServiceProcess(appRoot, logService),
+		private readonly defaultProjectsFolder?: () => Promise<string | undefined>
 	) {
 		this.openListener = windowsMainService.onDidOpenWindow(window => this.startWindow(window.id));
 		this.destroyListener = windowsMainService.onDidDestroyWindow(window => this.stopWindow(window.id));
@@ -2244,6 +2250,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			const request = await resolveCloudForgeRequest(method, params, {
 				resolveScope: () => resolveCloudForgeWindowScope(window.openedWorkspace, configPath => this.workspacesManagementMainService.resolveLocalWorkspace(configPath)),
 				pickParentFolder: () => this.pickParentFolder(window.win ?? undefined),
+				...(this.defaultProjectsFolder ? { defaultProjectsFolder: this.defaultProjectsFolder } : {}),
 				pickSchemaFile: () => this.pickSchemaFile(window.win ?? undefined),
 				pickMirrorArchive: () => this.pickMirrorArchive(window.win ?? undefined),
 				pickExportDestination: () => this.pickExportDestination(window.win ?? undefined),

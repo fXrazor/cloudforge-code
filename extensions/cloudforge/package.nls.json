@@ -7,6 +7,8 @@
 	"view.resources.welcome": "Open a folder with [CloudForge: Open Workspace](command:cloudforge.openWorkspace) to inspect its resources.",
 	"command.cloneRepository": "Clone into Project…",
 	"command.createProject": "Create Project…",
+	"command.createProjectQuick": "Create Project (Name and Folder Only)",
+	"command.newSketch": "New Quick Sketch",
 	"command.openProjectInNewWindow": "Open Project in New Window…",
 	"command.createArchitecture": "New Architecture…",
 	"command.switchArchitecture": "Switch Architecture…",

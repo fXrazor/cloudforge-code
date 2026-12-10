@@ -760,6 +760,12 @@ export type HostInboundMessage =
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
 	| { readonly type: 'empty'; readonly message: string; readonly start?: HostStartContext; readonly clear?: boolean }
+	| { readonly type: 'sketchList'; readonly sketches: readonly HostSketchSummary[]; readonly deleted: readonly HostSketchSummary[] }
+	| { readonly type: 'sketchSaved'; readonly sketch: HostSketchSummary }
+	| { readonly type: 'sketchSaveFailed'; readonly message: string }
+	| { readonly type: 'sketchLoaded'; readonly sketch: HostSketchSummary; readonly architecture: unknown }
+	| { readonly type: 'startIntent'; readonly intent: HostStartIntent }
+	| { readonly type: 'projectSetupResult'; readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }
 	| { readonly type: 'validationRunUpdate'; readonly run: HostValidationRun }
 	| { readonly type: 'draftSavePreview'; readonly result: { readonly ok: true; readonly preview: HostDraftSavePreview } | { readonly ok: false; readonly error: HostDraftSaveError } }
 	| { readonly type: 'draftSaveApplied'; readonly result: { readonly ok: true; readonly applied: HostDraftSaveApplied } | { readonly ok: false; readonly error: HostDraftSaveError } }
@@ -822,6 +828,32 @@ export interface HostStartContext {
 	readonly projectName?: string;
 	readonly architectures: readonly { readonly architectureId: string; readonly name: string }[];
 	readonly moreArchitectures: number;
+	/** The sketch that was open when the canvas last closed. */
+	readonly resumeSketchId?: string;
+}
+
+export type HostStartIntent = 'newProject' | 'newSketch';
+
+/** A quick sketch kept on this computer by the host. */
+export interface HostSketchSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly createdAt: number;
+	readonly updatedAt: number;
+	readonly resources: number;
+	readonly drawings: number;
+	readonly movedTo?: string;
+	readonly deletedAt?: number;
+}
+
+/** The New project setup page. Never a path: Documents\CloudForge or a folder picked natively at Create. */
+export interface HostProjectSetup {
+	readonly name: string;
+	readonly location: 'documents' | 'choose';
+	readonly startFrom: 'blank' | 'template' | 'sketch' | 'existing';
+	readonly sketchId?: string;
+	readonly files?: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout?: unknown;
 }
 
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
@@ -835,6 +867,13 @@ export type HostOutboundMessage =
 	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
+	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly close?: true; readonly architecture: unknown }
+	| { readonly type: 'sketchOpen'; readonly sketchId: string }
+	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
+	| { readonly type: 'sketchDelete'; readonly sketchId: string }
+	| { readonly type: 'sketchRestore'; readonly sketchId: string }
+	| { readonly type: 'sketchClose' }
+	| { readonly type: 'createProjectFromSetup'; readonly setup: HostProjectSetup }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
