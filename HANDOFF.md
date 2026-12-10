@@ -2991,3 +2991,6 @@ Branch codex/backlog-dec6, base 1e1e415cdea. Duplicate now retargets terraformEx
 
 ## Terraform issue inventory, 6 December 2026
 See [individual Terraform follow-ups](docs/cloudforge/terraform-issue-handoff.md) for eight separately assignable Studio tasks, source evidence, existing fixes and acceptance cases. Documentation only on codex/backlog-dec6 based on 02e5f1796a8. Cross-check Plane before filing tickets.
+
+## 10 December 2026 Canvas modernisation
+In the canvas-code-sync worktree on codex/backlog-dec6, documented the initial source review and phases in docs/cloudforge/canvas-modernisation-plan.md. Studio model.ts now keys local duplicate checks by Terraform address. The typecheck and 72 model tests passed, including distinct types sharing a label and duplicate addresses. Missing-file Problems navigation remains open. Continue live sync through the existing guarded-edit roadmap. Three older form autosave prototype files remain uncommitted and were excluded from this change.
