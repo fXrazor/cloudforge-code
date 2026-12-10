@@ -1022,7 +1022,7 @@ export function buildDraftSavePayload(
 	const files = projectSourceFiles(architecture);
 	const contents = files.includes(safeName)
 		? terraformCode(architecture, undefined, safeName)
-		: terraformCode(architecture);
+		: baseline && projectSourceFiles(baseline).includes(safeName) ? '' : terraformCode(architecture);
 	return {
 		fileName: safeName,
 		contents,

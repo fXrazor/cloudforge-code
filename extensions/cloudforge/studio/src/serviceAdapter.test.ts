@@ -375,6 +375,12 @@ test('multi-file Terraform projects preserve per-resource sourceFile and scope g
 	assert.doesNotMatch(computePayload.contents, /resource "azurerm_virtual_network" "vnet_hub"/);
 });
 
+test('live save of a removed file does not emit the other project files', () => {
+	const baseline = schemaSample();
+	baseline.resources = baseline.resources.map((resource, index) => ({ ...resource, sourceFile: index === 0 ? 'removed.tf' : 'main.tf' }));
+	const current = { ...baseline, resources: baseline.resources.slice(1) };
+	assert.equal(buildDraftSavePayload(current, 'removed.tf', undefined, undefined, baseline).contents, '');
+});
 test('focused save summary says what changes and what is kept', () => {
 	assert.deepEqual(describeMerge({ updated: ['aws_vpc.main'], added: ['aws_subnet.a'], removed: [], unchanged: 1, preserved: 2, skipped: [] }), [
 		'Updates aws_vpc.main',
