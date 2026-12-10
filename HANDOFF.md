@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Restore Center layout and Terraform form audit — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, based on main `c8be90cda1e6` and the first audit commit `a6361fe27aff`. The continuation is the commit following that audit. See the [audit and Windows verification checklist](docs/cloudforge/app-audit-2026-12-10.md#restore-center-and-terraform-forms). This pass changes the desktop extension and Studio. The paired Backend source is `adfe6d5126e4`.
+
 ## Restore Center: architecture history, revision graph and restore (Stage 17) — 8 December 2026
 
 Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.

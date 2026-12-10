@@ -11,6 +11,7 @@
 export type TemplateSegment =
 	| { readonly kind: 'text'; readonly value: string }
 	| { readonly kind: 'var'; readonly name: string }
+	| { readonly kind: 'local'; readonly name: string }
 	| { readonly kind: 'resourceAttr'; readonly resourceType: string; readonly resourceName: string; readonly attribute: string };
 
 export type StructuredExpression =
@@ -113,7 +114,8 @@ export function parseStructuredExpression(raw: string): StructuredExpression {
 			if (body.includes('{') || body.includes('"')) {
 				return { kind: 'unsupported', raw };
 			}
-			const ref = parseSingleReference(body);
+			const local = /^local\.([A-Za-z_][A-Za-z0-9_-]*)$/.exec(body.trim());
+			const ref = local ? { kind: 'local' as const, name: local[1] } : parseSingleReference(body);
 			if (!ref) {
 				return { kind: 'unsupported', raw };
 			}
@@ -121,6 +123,11 @@ export function parseStructuredExpression(raw: string): StructuredExpression {
 			segments.push(ref);
 			hasInterpolation = true;
 			i = closeIndex;
+			continue;
+		}
+		if (ch === '%' && inner[i + 1] === '%' && inner[i + 2] === '{') {
+			textBuffer += '%{';
+			i += 2;
 			continue;
 		}
 		// Directive %{ ... } is outside V1 subset.
@@ -156,9 +163,9 @@ export function validateStructuredExpression(expr: StructuredExpression): string
 			if (!expr.segments.length) { return 'Add at least one variable or resource reference segment.'; }
 			let hasRef = false;
 			for (const segment of expr.segments) {
-				if (segment.kind === 'var') {
+				if (segment.kind === 'var' || segment.kind === 'local') {
 					hasRef = true;
-					if (!IDENTIFIER.test(segment.name)) { return `Invalid variable name "${segment.name}".`; }
+					if (!IDENTIFIER.test(segment.name)) { return `Invalid ${segment.kind === 'var' ? 'variable' : 'local'} name "${segment.name}".`; }
 				} else if (segment.kind === 'resourceAttr') {
 					hasRef = true;
 					if (!RESOURCE_TYPE.test(segment.resourceType) || RESERVED_PREFIXES.has(segment.resourceType)) {
@@ -182,7 +189,24 @@ function escapeTemplateText(value: string): string {
 	return value
 		.replace(/\\/g, '\\\\')
 		.replace(/"/g, '\\"')
-		.replace(/\$\{/g, () => '$${');
+		.replace(/\$\{/g, () => '$${')
+		.replace(/%\{/g, '%%{');
+}
+
+/** Exposes trailing literal text without changing any byte of the expression that precedes it. */
+export function editableNameSuffix(expression: string, parsed: StructuredExpression) {
+	if (parsed.kind !== 'stringTemplate') { return undefined; }
+	const suffix = parsed.segments.at(-1);
+	const value = suffix?.kind === 'text' ? suffix.value : '';
+	const end = expression.trimEnd().length - 1;
+	const encoded = escapeTemplateText(value);
+	const start = end - encoded.length;
+	if (expression.slice(start, end) !== encoded) { return undefined; }
+	return {
+		value,
+		prefix: expression.slice(expression.indexOf('"') + 1, start),
+		replace: (value: string) => expression.slice(0, start) + escapeTemplateText(value) + expression.slice(end),
+	};
 }
 
 /** Formats a structured expression back into exact Terraform HCL syntax. */
@@ -198,6 +222,7 @@ export function formatStructuredExpression(expr: StructuredExpression): string {
 			const inner = expr.segments.map(segment => {
 				if (segment.kind === 'text') { return escapeTemplateText(segment.value); }
 				if (segment.kind === 'var') { return `\${var.${segment.name}}`; }
+				if (segment.kind === 'local') { return `\${local.${segment.name}}`; }
 				return `\${${segment.resourceType}.${segment.resourceName}.${segment.attribute}}`;
 			}).join('');
 			return `"${inner}"`;

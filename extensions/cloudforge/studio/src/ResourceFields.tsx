@@ -780,7 +780,14 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const poolFields = resource.kind === 'cluster' ? ['Node count', 'VM size'] : [];
 	const settings = Object.entries(resource.settings);
 	const paths = new Set(settings.map(([name])=>fieldTargetPath(resource,{kind:'setting',name}).join('.')));
-	for (const property of properties) { if ((property.required || primaryParameters[typeName]?.includes(property.name)) && !['name','location','region'].includes(property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
+	for (const property of properties) {
+		if (['name', 'location', 'region'].includes(property.name) || paths.has(property.name)) { continue; }
+		const configured = !property.readOnly && extraFieldValue(resource, { kind: 'setting', name: property.name }) !== undefined;
+		if (property.required || primaryParameters[typeName]?.includes(property.name) || configured) {
+			settings.push([property.name, '']);
+			paths.add(property.name);
+		}
+	}
 	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
 	return (

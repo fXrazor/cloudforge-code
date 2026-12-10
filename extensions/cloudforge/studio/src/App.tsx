@@ -347,8 +347,9 @@ export function Studio() {
 	const [saveAllPreview, setSaveAllPreview] = useState<HostSaveAllPreview | null>(null);
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
-	type AutoSaveRequest = { architecture: Architecture; fileName: string; resourceId?: string; scopeKey?: string };
+	type AutoSaveRequest = { architecture?: Architecture; fileName: string; resourceId?: string; scopeKey?: string };
 	const autoCodeSaveRef = useRef<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>());
+	const autoSavePreviewArchitecture = useRef<Architecture | undefined>(undefined);
 	const saveHoldReported = useRef(false);
 	const reportSaveHoldRef = useRef(() => undefined);
 	reportSaveHoldRef.current = () => {
@@ -1037,8 +1038,8 @@ export function Studio() {
 							autoCodeSaveRef.current = noteAutoSaveScopeChanged(autoCodeSaveRef.current, autoSaveScopeKey(hostGraphRef.current));
 							break;
 						}
-						if (incoming.result.ok && autoCodeSaveRef.current.active) {
-							savedFilesRef.current = { state: autoCodeSaveRef.current.active.request.architecture, files: new Set([incoming.result.applied.fileName]) };
+						if (incoming.result.ok && activeReq && autoSavePreviewArchitecture.current) {
+							savedFilesRef.current = { state: autoSavePreviewArchitecture.current, files: new Set([incoming.result.applied.fileName]) };
 							// Q03 / TF-04: wait for the acknowledged disk revision (or a later refresh if skipped) before draining.
 							autoCodeSaveRef.current = noteAutoSaveApplied(autoCodeSaveRef.current, incoming.result.applied.newSourceRevision, hostGraphRef.current?.sourceRevision);
 							setMessage('Auto-saved ' + incoming.result.applied.fileName);
@@ -1426,7 +1427,7 @@ export function Studio() {
 		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
 	}, [hostBridge, architecture, selectedId, hostSnapshot, hostBaseline]);
 
-	const liveEditBatch = useRef<{ before: Architecture; graph: HostGraphSnapshot; timer?: ReturnType<typeof setTimeout> } | null>(null);
+	const liveEditBatch = useRef<{ before: Architecture; scopeKey: string; timer?: ReturnType<typeof setTimeout> } | null>(null);
 	const cancelLiveEditBatch = useCallback(() => {
 		if (liveEditBatch.current?.timer) { clearTimeout(liveEditBatch.current.timer); }
 		liveEditBatch.current = null;
@@ -1448,11 +1449,14 @@ export function Studio() {
 			invalidFiles: live.invalidFiles.map(entry => entry.relativePath),
 		};
 		let payload: ReturnType<typeof buildDraftSavePayload> | undefined;
+		const current = architectureRef.current;
 		const next = beginAutoSave(state, request => {
-			payload = buildDraftSavePayload(request.architecture, request.fileName, request.resourceId, hostSnapshot, hostBaseline);
+			// A form edit can wait behind an editor buffer. Use the rebased model when its file is ready.
+			payload = buildDraftSavePayload(request.architecture ?? current, request.fileName, request.resourceId, hostSnapshot, hostBaseline);
 			return payload.contents;
 		}, request => !shouldBlockAutoSaveApply({ ...blockedFiles, fileName: request.fileName }));
-		if (!payload) { return; }
+		if (!payload || !next.active) { return; }
+		autoSavePreviewArchitecture.current = next.active.request.architecture ?? current;
 		autoCodeSaveRef.current = next;
 		setSaving(true);
 		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
@@ -1480,18 +1484,14 @@ export function Studio() {
 	const formFindings = useRef(findings);
 	formFindings.current = findings;
 	const dispatchLiveCanvasEdit = useCallback((action: Action) => {
-		const graph = hostGraphRef.current;
-		if (hostBridge.isHosted && graph) {
-			const batch = liveEditBatch.current?.graph === graph ? liveEditBatch.current : { before: architectureRef.current, graph };
+		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
+		if (hostBridge.isHosted && scopeKey) {
+			const batch = liveEditBatch.current?.scopeKey === scopeKey ? liveEditBatch.current : { before: architectureRef.current, scopeKey };
 			cancelLiveEditBatch();
 			liveEditBatch.current = batch;
 			batch.timer = setTimeout(() => {
 				liveEditBatch.current = null;
-				if (graph !== hostGraphRef.current || !hostBaselineRef.current) { return; }
-				if (pendingConflictsRef.current.length || liveProjectionRef.current.dirtyFiles.length) {
-					setMessage('Edits are in the canvas draft. Review source changes before saving.');
-					return;
-				}
+				if (scopeKey !== autoSaveScopeKey(hostGraphRef.current) || !hostBaselineRef.current) { return; }
 				const current = architectureRef.current;
 				const files = new Set([...projectSourceFiles(batch.before), ...projectSourceFiles(current)]);
 				for (const fileName of files) {
@@ -1501,7 +1501,7 @@ export function Studio() {
 						setMessage('Edits are in the canvas draft. Resolve field errors to auto-save.');
 						continue;
 					}
-					autoCodeSaveRef.current = enqueueAutoSave(autoCodeSaveRef.current, { architecture: current, fileName, scopeKey: autoSaveScopeKey(graph) });
+					autoCodeSaveRef.current = enqueueAutoSave(autoCodeSaveRef.current, { fileName, scopeKey });
 				}
 				startAutoCodeSaveRef.current();
 			}, 600);
