@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Restore Center graph and History Explorer — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10`, based on layout rollback `c6e4f4178235`. The [audit handoff](docs/cloudforge/app-audit-2026-12-10.md#graph-clarity-and-history-explorer) records the graph rendering changes, Explorer revision navigation, and browser checks. The original column order and backend restore sequence remain in use.
+
 ## Restore Center layout rollback and Terraform form audit — 10 December 2026
 
 Desktop branch `codex/app-audit-dec10` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, based on main `c8be90cda1e6`. The Restore Center page is restored to its version at `a6361fe27aff`. The Terraform form and live-save changes from `4bc7641d39c6` are still present. See the [audit and Windows verification checklist](docs/cloudforge/app-audit-2026-12-10.md#restore-center-and-terraform-forms). The paired Backend source is `adfe6d5126e4`.

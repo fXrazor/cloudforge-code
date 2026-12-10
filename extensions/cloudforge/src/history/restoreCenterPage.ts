@@ -53,7 +53,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 			<li><b>Changed your mind?</b> Select that Restore revision and click <b>Undo this restore</b>, or restore the checkpoint just below it. The old revisions are never deleted by a restore.</li>
 		</ol>
 		<p class="guide-rules"><b>What a restore never does:</b> run Terraform, change anything deployed in the cloud, touch Terraform state, credentials or other architectures. <b>Before you restore:</b> save or discard unsaved canvas and editor changes; a restore will not overwrite unsaved work. If CloudForge closes during a restore, it offers to roll back or finish when you reopen the architecture.</p>
-		<p class="guide-rules"><b>Graph and search:</b> type <kbd>/</kbd> to search revisions, files and resources. Shift+click a second revision to compare two. The activity strip above the graph shows saves per day; click a day to jump to it. Arrow keys, Page Up/Down, Home and End move through revisions.</p>
+		<p class="guide-rules"><b>Graph and search:</b> dashed arrows point from a restore to its source revision. Type <kbd>/</kbd> to search revisions, files and resources. Shift+click a second revision to compare two. Click an activity day to jump to it. Arrow keys, Page Up/Down, Home and End move through revisions.</p>
 	</section>
 	<main class="main">
 		<section class="graph" aria-label="Revision graph">
@@ -86,8 +86,8 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 const STYLES = `
 :root { --row: 24px; --inspector: 380px; --cols: var(--graph-width, 34px) minmax(32px, 150px) minmax(50px, 1fr) minmax(34px, 130px) 44px minmax(44px, 78px) minmax(44px, 70px);
 	/* GitLens lane palette (lane 1 for the revision chain, lane 7 for restore links), per theme. */
-	--lane-1: #15a0bf; --lane-7: #f25d2e; --stat-added: #2ea043; --stat-removed: #cf222e; --stat-modified: #9a6700; --ref-head: #2ea043; }
-body.vscode-dark, body.vscode-high-contrast { --lane-1: #18D1D1; --lane-7: #FE9B5E; --stat-added: #3fb950; --stat-removed: #f85149; --stat-modified: #d29922; }
+	--lane-1: #00798b; --lane-7: #ad471a; --restore-lane-2: #7147ac; --restore-lane-3: #245da8; --graph-focus: #3f2c71; --stat-added: #2ea043; --stat-removed: #cf222e; --stat-modified: #9a6700; --ref-head: #2ea043; }
+body.vscode-dark, body.vscode-high-contrast { --lane-1: #18d1d1; --lane-7: #fe9b5e; --restore-lane-2: #c1a0ff; --restore-lane-3: #72abff; --graph-focus: #f4edff; --stat-added: #3fb950; --stat-removed: #f85149; --stat-modified: #d29922; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; padding: 0; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size) var(--vscode-font-family); overflow: hidden; }
@@ -258,14 +258,21 @@ const SCRIPT = `
 const vscode = acquireVsCodeApi();
 const saved = vscode.getState() || {};
 const ROW = 24, LANE = 18, PAD = 8, OVERSCAN = 12, R = 5, R_HEAD = 6, R_WIP = 7;
+const RESTORE_LANES = [
+	{ color: 'var(--lane-7)', dash: '5 3' },
+	{ color: 'var(--restore-lane-2)', dash: '2 3' },
+	{ color: 'var(--restore-lane-3)', dash: '8 3 2 3' },
+];
 const $ = id => document.getElementById(id);
 const viewport = $('viewport'), rowsEl = $('rows'), lanes = $('lanes'), spacer = $('spacer'), inspector = $('inspector');
-let state = { architectures: [], architectureId: undefined, history: undefined, rows: [] };
+let state = { architectures: [], architectureId: undefined, history: undefined, rows: [], restoreLinks: [], graphWidth: PAD * 2 + LANE };
 let filter = { query: saved.query || '', subsystems: saved.subsystems || [], snapshots: !!saved.snapshots, hideLayout: !!saved.hideLayout };
 let visible = [];
 let selected = saved.selected;
+let revealed;
 let compareWith = undefined;
 let detail = undefined;
+let detailError;
 let plan = undefined;
 let busy = false;
 
@@ -300,6 +307,7 @@ function applyFilter() {
 	const query = filter.query.trim().toLowerCase();
 	const all = state.history ? state.history.revisions : [];
 	visible = all.filter(r => {
+		if (r.id === revealed) return true;
 		if (filter.hideLayout && r.layoutOnly) return false;
 		if (filter.snapshots && !(r.kind === 'snapshot' || r.kind === 'checkpoint' || r.name)) return false;
 		if (filter.subsystems.length && !r.subsystems.some(s => filter.subsystems.includes(s))) return false;
@@ -313,9 +321,19 @@ function applyFilter() {
 		visible.unshift({ id: 'working', working: true, label: state.working.tone === 'unsaved' ? 'Unsaved changes' : 'Saved changes', subsystems: [], changes: [], resources: [], kind: 'working', createdMs: 0 });
 	}
 	const index = new Map(visible.map((r, i) => [r.id, i]));
-	state.rows = visible.map((r, i) => ({ r, i, link: r.restoredFrom !== undefined ? index.get(r.restoredFrom) : undefined }));
-	const width = state.rows.some(row => row.link !== undefined) ? PAD * 2 + LANE * 2 : PAD * 2 + LANE;
-	document.documentElement.style.setProperty('--graph-width', width + 'px');
+	state.rows = visible.map(r => ({ r }));
+	const laneEnds = [];
+	state.restoreLinks = visible.flatMap((r, from) => {
+		const to = index.get(r.restoredFrom);
+		return to === undefined || to === from ? [] : [{ from, to, start: Math.min(from, to), end: Math.max(from, to) }];
+	}).sort((a, b) => a.start - b.start).map(link => {
+		let lane = laneEnds.findIndex(end => end < link.start);
+		if (lane < 0) lane = Math.min(laneEnds.length, RESTORE_LANES.length - 1);
+		laneEnds[lane] = Math.max(laneEnds[lane] || 0, link.end);
+		return { ...link, lane };
+	});
+	state.graphWidth = PAD * 2 + LANE * (1 + laneEnds.length);
+	document.documentElement.style.setProperty('--graph-width', state.graphWidth + 'px');
 	const more = $('more');
 	more.disabled = false; more.textContent = 'Load older revisions';
 	more.hidden = !(state.history && state.history.truncated) || !!query;
@@ -418,6 +436,11 @@ function changesBar(added, removed, title) {
 	return bar;
 }
 
+function drawSelection(ns, x, y) {
+	lanes.append(svg(ns, 'circle', { cx: x, cy: y, r: 11, fill: 'var(--vscode-editor-background)' }));
+	lanes.append(svg(ns, 'circle', { cx: x, cy: y, r: 10, fill: 'none', stroke: 'var(--graph-focus)', 'stroke-width': 1.6, class: 'graph-selection' }));
+}
+
 function render() {
 	const top = viewport.scrollTop, height = viewport.clientHeight || 600;
 	const first = Math.max(0, Math.floor(top / ROW) - OVERSCAN);
@@ -426,9 +449,9 @@ function render() {
 	const head = state.history && state.history.headRevisionId;
 	const ns = 'http://www.w3.org/2000/svg';
 	lanes.replaceChildren();
-	lanes.setAttribute('width', String(PAD * 2 + LANE * 2));
+	lanes.setAttribute('width', String(state.graphWidth));
 	lanes.setAttribute('height', String(visible.length * ROW));
-	const x0 = PAD + LANE / 2, x1 = PAD + LANE + LANE / 2;
+	const x0 = PAD + LANE / 2;
 	const realStart = visible.length && visible[0].working ? 1 : 0;
 	const edge = { fill: 'none', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-opacity': .78 };
 	// Working row joins the chain with a dotted edge, as GitLens joins its WIP node.
@@ -438,17 +461,25 @@ function render() {
 	if (visible.length - realStart > 1) {
 		lanes.append(svg(ns, 'line', { ...edge, x1: x0, x2: x0, y1: Math.max(first, realStart) * ROW + ROW / 2, y2: Math.min(last, visible.length - 1) * ROW + ROW / 2, stroke: 'var(--lane-1)' }));
 	}
-	for (const row of state.rows) {
-		if (row.link === undefined) continue;
-		const a = row.i, b = row.link;
-		if (Math.max(a, b) < first || Math.min(a, b) > last) continue;
-		const y1 = a * ROW + ROW / 2, y2 = b * ROW + ROW / 2;
-		lanes.append(svg(ns, 'path', { ...edge, stroke: 'var(--lane-7)', 'stroke-dasharray': '0.1 4',
-			d: 'M' + x0 + ' ' + y1 + ' C' + x1 + ' ' + y1 + ' ' + x1 + ' ' + y1 + ' ' + x1 + ' ' + (y1 + ROW / 2) + ' L' + x1 + ' ' + (y2 - ROW / 2) + ' C' + x1 + ' ' + y2 + ' ' + x1 + ' ' + y2 + ' ' + x0 + ' ' + y2 }));
+	const links = state.restoreLinks.filter(link => link.end >= first && link.start < last);
+	const touchesSelection = link => visible[link.from].id === selected || visible[link.to].id === selected;
+	// Draw the selected relationship last so it stays legible when several restores share the same lane.
+	for (const link of links.sort((a, b) => Number(touchesSelection(a)) - Number(touchesSelection(b)))) {
+		const active = touchesSelection(link);
+		const { color, dash } = RESTORE_LANES[link.lane];
+		const x1 = x0 + (link.lane + 1) * LANE;
+		const y1 = link.from * ROW + ROW / 2, y2 = link.to * ROW + ROW / 2;
+		const bend = Math.sign(y2 - y1) * 8;
+		const arrow = x0 + 12;
+		lanes.append(svg(ns, 'path', { ...edge, stroke: color, 'stroke-width': active ? 3 : 2, 'stroke-opacity': active ? 1 : .8,
+			'stroke-dasharray': dash, class: 'restore-link',
+			d: 'M' + x0 + ' ' + y1 + ' H' + (x1 - 4) + ' Q' + x1 + ' ' + y1 + ' ' + x1 + ' ' + (y1 + bend) + ' V' + (y2 - bend) + ' Q' + x1 + ' ' + y2 + ' ' + (x1 - 4) + ' ' + y2 + ' H' + arrow }));
+		lanes.append(svg(ns, 'path', { fill: color, d: 'M' + arrow + ' ' + y2 + ' l6 -3.5 v7 z', 'fill-opacity': active ? 1 : .8 }));
 	}
 	for (let i = first; i < last; i++) {
 		const { r } = state.rows[i];
 		const y = i * ROW + ROW / 2;
+		if (r.id === selected) drawSelection(ns, x0, y);
 		if (r.working) { renderWorkingRow(i, y, ns, x0); continue; }
 		const color = nodeColor(r);
 		const isHead = r.id === head;
@@ -583,7 +614,7 @@ function select(id, compare) {
 	}
 	compareWith = undefined;
 	if (selected === id && detail && detail.id === id) return;
-	selected = id; plan = undefined; detail = undefined;
+	selected = id; plan = undefined; detail = undefined; detailError = undefined;
 	persist(); render(); renderMinimap(); renderInspector();
 	if (id !== 'working') vscode.postMessage({ type: 'select', revisionId: id });
 }
@@ -616,9 +647,10 @@ document.addEventListener('keydown', event => {
 new ResizeObserver(() => render()).observe(viewport);
 
 $('query').value = filter.query;
-$('query').addEventListener('input', () => { filter.query = $('query').value; persist(); applyFilter(); });
+$('query').addEventListener('input', () => { revealed = undefined; filter.query = $('query').value; persist(); applyFilter(); });
 for (const chip of document.querySelectorAll('#filters .chip')) {
 	const sub = chip.dataset.subsystem, toggle = chip.dataset.toggle;
+	revealed = undefined;
 	const pressed = () => sub ? filter.subsystems.includes(sub) : toggle === 'snapshots' ? filter.snapshots : filter.hideLayout;
 	chip.setAttribute('aria-pressed', String(pressed()));
 	chip.addEventListener('click', () => {
@@ -715,7 +747,8 @@ function renderInspector() {
 		if (scrollPlan) { scrollPlan = false; requestAnimationFrame(() => { box.scrollIntoView({ block: 'nearest' }); const radio = box.querySelector('input:checked'); if (radio) radio.focus(); }); }
 	}
 	if (state.comparison) inspector.append(renderComparison());
-	if (!(detail && detail.id === r.id)) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Loading the files in this revision…' }));
+	if (detailError) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Could not load the files in this revision. ' + detailError }));
+	else if (!(detail && detail.id === r.id)) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Loading the files in this revision…' }));
 
 	const parent = r.parentId && state.history ? state.history.revisions.find(item => item.id === r.parentId) : undefined;
 	const restored = r.restoredFrom && state.history ? state.history.revisions.find(item => item.id === r.restoredFrom) : undefined;
@@ -902,7 +935,7 @@ window.addEventListener('message', event => {
 	}
 	if (message.type === 'state') {
 		state.architectures = message.architectures;
-		if (state.architectureId !== message.architectureId) state.health = undefined;
+		if (state.architectureId !== message.architectureId) { state.health = undefined; revealed = undefined; }
 		state.architectureId = message.architectureId;
 		state.history = message.history;
 		state.error = message.error;
@@ -911,15 +944,18 @@ window.addEventListener('message', event => {
 		const select = $('architecture');
 		select.replaceChildren(...message.architectures.map(a => el('option', { value: a.architectureId, selected: a.architectureId === message.architectureId, text: a.name + (a.open ? ' (open)' : '') })));
 		if (message.selectRevisionId) selected = message.selectRevisionId;
+		if (message.revealRevisionId) revealed = message.revealRevisionId;
 		if (state.history && selected && !state.history.revisions.some(r => r.id === selected)) selected = undefined;
 		if (state.history && !selected && state.history.revisions.length) selected = state.history.revisions[0].id;
-		busy = false; plan = undefined; state.comparison = undefined;
+		busy = false; plan = undefined; detailError = undefined; state.comparison = undefined;
 		renderBanner(); renderSaveState(); applyFilter(); renderInspector();
 		if (selected) vscode.postMessage({ type: 'select', revisionId: selected, quiet: true });
 		const index = visible.findIndex(r => r.id === selected);
 		if (message.selectRevisionId && index >= 0) viewport.scrollTop = Math.max(0, index * ROW - viewport.clientHeight / 2);
 	} else if (message.type === 'detail') {
-		if (message.revision && message.revision.id === selected) { detail = message.revision; renderInspector(); }
+		if (message.revision && message.revision.id === selected) { detail = message.revision; detailError = undefined; renderInspector(); }
+	} else if (message.type === 'detailError') {
+		if (message.revisionId === selected) { detail = undefined; detailError = message.message; renderInspector(); }
 	} else if (message.type === 'plan') {
 		busy = false;
 		if (message.plan && message.plan.targetRevisionId === selected) { plan = message.plan; renderInspector(); }

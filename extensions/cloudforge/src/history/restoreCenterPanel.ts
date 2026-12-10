@@ -100,6 +100,7 @@ export class RestoreCenterPanel {
 	private olderPages = 0;
 	private olderArchitectureId: string | undefined;
 	private selectedRevision: string | undefined;
+	private pendingReveal: string | undefined;
 	/** Revision whose restore plan opens once the page shows it (Studio History "Restore…"). */
 	private pendingRestore: string | undefined;
 	private loadToken = 0;
@@ -132,6 +133,7 @@ export class RestoreCenterPanel {
 		if (revisionId) {
 			this.selectedRevision = revisionId;
 		}
+		this.pendingReveal = revisionId;
 		if (this.panel) {
 			this.panel.reveal(this.panel.viewColumn ?? ViewColumn.Active);
 			await this.refresh(revisionId);
@@ -254,7 +256,9 @@ export class RestoreCenterPanel {
 			history: { ...result.value, revisions: result.value.revisions.map(withOriginText) },
 			working: summarizeWorkingState(this.host.workingState(ref), result.value.pendingChanges),
 			...(selectRevisionId ?? this.selectedRevision ? { selectRevisionId: selectRevisionId ?? this.selectedRevision } : {}),
+			...(this.pendingReveal ? { revealRevisionId: this.pendingReveal } : {}),
 		});
+		this.pendingReveal = undefined;
 		const restore = this.pendingRestore;
 		this.pendingRestore = undefined;
 		if (restore && result.value.revisions.some(item => item.id === restore)) {
@@ -317,6 +321,8 @@ export class RestoreCenterPanel {
 				const detail = await this.service.revision(ref, message.revisionId);
 				if (detail.ok) {
 					this.post({ type: 'detail', revision: withOriginText(detail.value) });
+				} else {
+					this.post({ type: 'detailError', revisionId: message.revisionId, message: detail.message });
 				}
 				this.host.onHistoryChanged();
 				return;
