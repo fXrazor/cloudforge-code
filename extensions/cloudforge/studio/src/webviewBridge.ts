@@ -849,6 +849,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'saveActivity'; readonly active: boolean }
 	| { readonly type: 'sessionSteps'; readonly steps: readonly { readonly index: number; readonly label: string; readonly at: number; readonly state: 'done' | 'current' | 'undone' }[]; readonly pins: readonly { readonly id: string; readonly label: string; readonly at: number }[] }
 	| { readonly type: 'canvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly recovered?: true }
+	| { readonly type: 'canvasChecks'; readonly findings: readonly { readonly resourceId: string; readonly severity: 'error' | 'warning'; readonly message: string }[] }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: ResourceDraft }
 	| { readonly type: 'openSourceLocation'; readonly sourceRevision: string; readonly fileName: string; readonly line?: number; readonly column?: number }
 	| { readonly type: 'refresh' }

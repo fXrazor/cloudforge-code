@@ -54,6 +54,7 @@ import {
 	type CanvasOfflineMirrorReadiness,
 	type CanvasSchemaDiffReport,
 	type CanvasViewState,
+	type CanvasCheckFinding,
 	type DraftSaveApplyResult,
 	type DraftSaveError,
 	type DraftSavePreviewResult,
@@ -86,6 +87,8 @@ export interface CanvasPanelHost {
 	onCanvasBackup?(graph: CanvasGraphSnapshot, files: readonly SaveAllFile[], recovered?: boolean): void;
 	/** A backup of unsaved edits from an earlier session that the person chose to review, if any. */
 	takeCanvasBackup?(graph: CanvasGraphSnapshot): Promise<{ readonly files: readonly SaveAllFile[]; readonly savedMs: number } | undefined>;
+	/** Publish Studio checks for this architecture. */
+	onCanvasChecks?(graph: CanvasGraphSnapshot, findings: readonly CanvasCheckFinding[]): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
@@ -682,6 +685,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 		});
 		const disposeListener = panel.onDidDispose(() => {
+			if (this.graph) { this.host.onCanvasChecks?.(this.graph, []); }
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
@@ -768,7 +772,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -850,6 +854,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'canvasBackup':
 				if (this.graph) {
 					this.host.onCanvasBackup?.(this.graph, message.files, message.recovered === true);
+				}
+				return;
+			case 'canvasChecks':
+				if (this.graph) {
+					this.host.onCanvasChecks?.(this.graph, message.findings);
 				}
 				return;
 			case 'viewState':

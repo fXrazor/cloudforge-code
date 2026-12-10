@@ -42,6 +42,9 @@ export interface SidePanelHost {
 	callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>>;
 	getGraph(): SidePanelGraph | undefined;
 	readonly onDidChangeGraph: Event<unknown>;
+	/** The open canvas's own checks for an architecture, counted with the service diagnostics as the canvas does. */
+	canvasChecks?(architectureId: string): { readonly errors: number; readonly warnings: number } | undefined;
+	readonly onDidChangeCanvasChecks?: Event<void>;
 	architectureName(): string | undefined;
 	projectName(): string | undefined;
 	projectArchitectures(): readonly { readonly architectureId: string; readonly displayName: string }[];
@@ -71,8 +74,13 @@ function nodeAddress(node: SidePanelGraphNode): string | undefined {
 	return node.kind === 'data' ? `data.${node.resourceType}.${node.name}` : `${node.resourceType}.${node.name}`;
 }
 
-function countSeverity(graph: SidePanelGraph | undefined, severity: 'error' | 'warning'): number {
-	return graph?.diagnostics.filter(item => item.severity.toLowerCase().startsWith(severity === 'error' ? 'error' : 'warn')).length ?? 0;
+function countSeverity(graph: SidePanelGraph | undefined, severity: 'error' | 'warning', host?: Pick<SidePanelHost, 'canvasChecks'>): number {
+	if (!graph) {
+		return 0;
+	}
+	const canvas = host?.canvasChecks?.(graph.architectureId);
+	return graph.diagnostics.filter(item => item.severity.toLowerCase().startsWith(severity === 'error' ? 'error' : 'warn')).length
+		+ (severity === 'error' ? canvas?.errors ?? 0 : canvas?.warnings ?? 0);
 }
 
 /** The loaded summaries for the active workspace and architecture. */
@@ -308,7 +316,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		}
 		const graph = host.getGraph();
 		if (graph && graph.workspaceId === workspaceId) {
-			lastDiagnostics.set(graph.architectureId, { errors: countSeverity(graph, 'error'), warnings: countSeverity(graph, 'warning') });
+			lastDiagnostics.set(graph.architectureId, { errors: countSeverity(graph, 'error', host), warnings: countSeverity(graph, 'warning', host) });
 		}
 		return host.projectArchitectures().map(item => ({
 			architectureId: item.architectureId,
@@ -367,8 +375,8 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			nodes.push(leaf('status.none', l10n.t('No architecture open'), { icon: 'circle-slash', command: { command: 'cloudforge.openWorkspace', title: l10n.t('Open Workspace') } }));
 			return nodes;
 		}
-		const errors = countSeverity(graph, 'error');
-		const warnings = countSeverity(graph, 'warning');
+		const errors = countSeverity(graph, 'error', host);
+		const warnings = countSeverity(graph, 'warning', host);
 		nodes.push(
 			leaf('status.architecture', l10n.t('Active architecture'), { description: host.architectureName(), icon: 'type-hierarchy', command: { command: 'cloudforge.openCanvas', title: l10n.t('Open Canvas') } }),
 			leaf('status.resources', l10n.t('Active resources'), { description: String(graph.nodes.filter(node => node.kind === 'resource').length), icon: 'symbol-class' }),
@@ -537,8 +545,8 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			architectureName: graph ? host.architectureName() : undefined,
 			sourceRevision: graph?.sourceRevision,
 			resourceCount: graph?.nodes.filter(node => node.kind === 'resource').length ?? 0,
-			errorCount: countSeverity(graph, 'error'),
-			warningCount: countSeverity(graph, 'warning'),
+			errorCount: countSeverity(graph, 'error', host),
+			warningCount: countSeverity(graph, 'warning', host),
 			declaredAddresses: graph?.nodes.map(nodeAddress).filter((address): address is string => !!address) ?? [],
 			providersInUse: providersInUse(graph?.nodes.map(node => node.resourceType) ?? []),
 			state: data.state,
@@ -1216,6 +1224,11 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			renderStatusPanel();
 			scheduleRefresh();
 		}),
+		...(host.onDidChangeCanvasChecks ? [host.onDidChangeCanvasChecks(() => {
+			projectArchitectures();
+			statusTree.redraw();
+			renderStatusPanel();
+		})] : []),
 		host.onDidChangeGraph(() => { if (accountsPanel) { void loadDeclaredAliases().then(renderAccounts); } }),
 		host.onDidChangeGraph(scheduleCredentialCheck),
 		// .tfvars, .gitignore and key files are not part of the graph; a save of one checks again.
