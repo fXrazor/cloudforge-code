@@ -255,3 +255,10 @@ Tests: `studio/src/sessionSteps.test.ts` (labels, row order, undo/redo carry nam
 - **From Dale's PC build (commit 9767260, folded in):** the new history clock icon, cropped to fill its slot and painted the Canvas tab violet in every state; the Studio History tab and the History Explorer side bar fill the panel height with their buttons pinned at the bottom; a How Restore works guide in both; the History Explorer groups revisions by day (Today, Yesterday, Last 7 days, Older), filters with /, moves with the arrow keys, and has Go to current.
 - **Restore Center:** a "How restore works" toolbar button (remembered per panel) and the steps in the empty inspector.
 - **GitLens features added:** activity minimap above the graph (revisions per day, restores marked, click a day to jump), and Open File at Revision (`openAt`, read-only document from the history content provider) on every code row and every row of "All files in this revision". Already present: search (/), Shift+click compare, multi-file diff, copy id, keyboard navigation, working-changes row.
+
+### 11.12 Friendlier inspector and plan (10 December 2026)
+
+- The inspector leads with the revision name, a byline (who, when, number) and one plain sentence on what restoring it would do; the current revision says "This is where you are now".
+- The actions sit at the top, right under that sentence: Restore… (or Undo this restore on a restore that is current), What changed, Compare with now, Name as snapshot. Technical details (kind, operation, parent, id) are folded under Details.
+- Restore… opens the plan directly under the actions, scrolls it into view and focuses the choice. The plan says "Step 1 of 2 … Step 2", the choices read Everything / Code only / Canvas only / Chosen files (the same words as the guide), and the footer says the checkpoint comes first.
+- Toolbar fits at 1280 px: Check history is a shield icon, the search box flexes.

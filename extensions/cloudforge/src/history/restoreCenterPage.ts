@@ -23,7 +23,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 			<select id="architecture" aria-label="Architecture"></select>
 		</label>
 		<div class="search">
-			<input id="query" type="search" placeholder="Search revisions, files, resources ( / )" aria-label="Search revisions">
+			<input id="query" type="search" placeholder="Search history ( / )" title="Search revisions, files and resources" aria-label="Search revisions">
 		</div>
 		<div class="chips" id="filters" role="group" aria-label="Show changes to">
 			<button type="button" class="chip" data-subsystem="canvas" aria-pressed="false">Canvas</button>
@@ -36,7 +36,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 		<span class="spacer"></span>
 		<span class="save-state" id="saveState" role="status" aria-live="polite"></span>
 		<button type="button" class="action secondary" id="howto" aria-expanded="false" aria-controls="guide" title="Step-by-step: how a restore works and what it never touches">How restore works</button>
-		<button type="button" class="action secondary" id="verify" title="Check every stored copy in this history and repair what can be repaired. Changes no project file.">Check history</button>
+		<button type="button" class="icon" id="verify" title="Check history: test every stored copy and repair what can be repaired. Changes no project file." aria-label="Check history"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1 2 3.5V8c0 3.3 2.6 6.2 6 7 3.4-.8 6-3.7 6-7V3.5L8 1Zm-1 10.4L4.3 8.7l1-1L7 9.4l3.7-3.7 1 1L7 11.4Z"/></svg></button>
 		<button type="button" class="action" id="snapshot" title="Name the current state so you can come back to it">Create snapshot</button>
 		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.45 5.17A6 6 0 1 0 14 8h-1.2a4.8 4.8 0 1 1-.6-2.33L10.5 7.4H14.5V3.4z"/></svg></button>
 	</header>
@@ -89,7 +89,8 @@ button, select, input { font: inherit; color: inherit; }
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); flex-wrap: wrap; }
 .toolbar select, .toolbar input { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; padding: 3px 6px; }
 .toolbar select { min-width: 180px; font-weight: 600; }
-.toolbar input { width: 260px; }
+.toolbar .search { flex: 1 1 160px; max-width: 300px; min-width: 140px; }
+.toolbar input { width: 100%; }
 .toolbar input:focus, .toolbar select:focus, button:focus-visible, .viewport:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .chip { border: 1px solid var(--vscode-button-secondaryBackground, var(--vscode-widget-border)); background: transparent; border-radius: 10px; padding: 1px 9px; cursor: pointer; font-size: 11px; }
@@ -191,6 +192,11 @@ button, select, input { font: inherit; color: inherit; }
 .inspector .meta { margin: 0 14px 8px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
 .inspector .meta dt { color: var(--vscode-descriptionForeground); }
 .inspector .meta dd { margin: 0; word-break: break-all; }
+.inspector .byline { margin: 0 14px 6px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.inspector .explain { margin: 0 14px 4px; padding: 6px 8px; border-left: 3px solid var(--lane-1); background: var(--vscode-textBlockQuote-background, transparent); font-size: 12px; line-height: 1.45; }
+.inspector .explain.current { border-left-color: var(--ref-head); }
+.actions.top { border-top: none; padding-top: 6px; }
+.plan .step { margin: 0 0 6px; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .inspector .desc { margin: 4px 14px 10px; color: var(--vscode-descriptionForeground); }
 .inspector details { border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
 .inspector summary { padding: 6px 14px; cursor: pointer; font-weight: 600; display: flex; gap: 8px; align-items: center; }
@@ -216,7 +222,8 @@ button, select, input { font: inherit; color: inherit; }
 .finding { padding: 4px 6px; margin: 4px 0; border-left: 3px solid var(--vscode-inputValidation-warningBorder); background: var(--vscode-inputValidation-warningBackground); font-size: 12px; }
 .finding.blocking { border-color: var(--vscode-inputValidation-errorBorder); background: var(--vscode-inputValidation-errorBackground); }
 .scope { display: grid; gap: 4px; margin: 6px 14px; }
-.scope label { display: flex; gap: 6px; align-items: baseline; }
+.scope label { display: grid; grid-template-columns: 16px 96px minmax(0, 1fr); gap: 6px; align-items: baseline; cursor: pointer; }
+.scope .filepick label { grid-template-columns: 16px minmax(0, 1fr); }
 .scope .hint { color: var(--vscode-descriptionForeground); font-size: 11px; }
 .filepick { margin: 2px 0 2px 22px; max-height: 140px; overflow: auto; }
 .status { padding: 4px 14px; color: var(--vscode-descriptionForeground); font-size: 11px; }
@@ -653,31 +660,44 @@ function renderInspector() {
 	}
 	const r = detail && detail.id === summary.id ? detail : summary;
 	const head = state.history && state.history.headRevisionId;
+	const isHead = r.id === head;
 	inspector.append(el('h2', { text: r.name ? r.name + ' — ' + r.label : r.label }));
+	inspector.append(el('p', { class: 'byline', text: [r.originText, when(r.createdMs) + ' (' + fullTime(r.createdMs) + ')', '#' + r.sequence].filter(Boolean).join(' · ') }));
 	if (r.description) inspector.append(el('p', { class: 'desc', text: r.description }));
+	inspector.append(el('p', { class: 'explain' + (isHead ? ' current' : ''), text: explainRevision(r, isHead) }));
+	const actions = el('div', { class: 'actions top' }, [
+		isHead && r.kind === 'restore'
+			? el('button', { type: 'button', class: 'action', onclick: () => vscode.postMessage({ type: 'undoRestore', revisionId: r.id }), text: 'Undo this restore', title: 'Put back the files as they were just before this restore' })
+			: el('button', { type: 'button', class: 'action', disabled: isHead || busy, onclick: () => openPlan('full'), title: isHead ? 'This is already the current state' : 'Choose what to bring back and see the plan. Nothing changes until you click Restore now.', text: 'Restore…' }),
+		r.changes.length ? el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }), text: 'What changed', title: 'Every file this revision changed, in the multi-file diff editor' }) : null,
+		isHead ? null : el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: r.id, to: 'working' }), text: 'Compare with now', title: 'This revision against the files on disk, in the multi-file diff editor' }),
+		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'name', revisionId: r.id }), text: r.name ? 'Rename snapshot' : 'Name as snapshot', title: 'Give this revision a name so it is easy to find and is never cleaned up' }),
+	]);
+	inspector.append(actions);
+	if (plan) {
+		const box = renderPlan(r);
+		inspector.append(box);
+		if (scrollPlan) { scrollPlan = false; requestAnimationFrame(() => { box.scrollIntoView({ block: 'nearest' }); const radio = box.querySelector('input:checked'); if (radio) radio.focus(); }); }
+	}
+	if (state.comparison) inspector.append(renderComparison());
+
 	const parent = r.parentId && state.history ? state.history.revisions.find(item => item.id === r.parentId) : undefined;
 	const restored = r.restoredFrom && state.history ? state.history.revisions.find(item => item.id === r.restoredFrom) : undefined;
 	const meta = el('dl', { class: 'meta' });
 	const add = (k, v) => { if (v) meta.append(el('dt', { text: k }), el('dd', { text: v })); };
 	add('Architecture', state.history ? state.history.architectureName : '');
-	add('When', fullTime(r.createdMs));
-	add('By', r.originText);
-	add('Kind', r.id === head ? 'Current working revision' : r.kind === 'checkpoint' ? 'Automatic checkpoint' : r.kind === 'snapshot' ? 'Named snapshot' : r.kind === 'restore' ? 'Restore (' + (r.restoreScope || 'full') + ')' : 'Revision');
+	add('Kind', isHead ? 'Current revision' : r.kind === 'checkpoint' ? 'Automatic checkpoint' : r.kind === 'snapshot' ? 'Named snapshot' : r.kind === 'restore' ? 'Restore (' + (r.restoreScope || 'full') + ')' : 'Revision');
 	add('Operation', r.operation);
 	if (r.agent) add('Agent', r.agent.source + (r.agent.task ? ' · ' + r.agent.task : '') + (r.agent.outcome ? ' · ' + r.agent.outcome : ''));
 	add('Resources', String(r.resourceCount) + ' in this revision');
 	add('Files', String(r.fileCount));
 	add('Parent', parent ? '#' + parent.sequence + ' ' + parent.label : r.parentId ? r.parentId.slice(0, 8) + ' (older history)' : 'None (first revision)');
 	if (restored) add('Restored from', '#' + restored.sequence + ' ' + restored.label);
-	add('Revision', '#' + r.sequence + ' · ' + r.id.slice(0, 12));
+	add('Id', r.id.slice(0, 12));
 	add('Code', r.authoring === 'manual' ? 'Written by hand in the code editor' : r.authoring === 'generated' ? 'Generated by the canvas' : '');
-	inspector.append(meta);
-	const openChanges = r.changes.length
-		? el('div', { class: 'actions inline' }, [
-			el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }), text: 'Open changes', title: 'Every file this revision changed, in the multi-file diff editor' }),
-			el('button', { type: 'button', class: 'action secondary', disabled: r.id === head, onclick: () => vscode.postMessage({ type: 'changes', from: r.id, to: 'working' }), text: 'Compare with current files', title: 'This revision against the files on disk, in the multi-file diff editor' }),
-		]) : null;
-	if (openChanges) inspector.append(openChanges);
+	inspector.append(section('Details', '', false, [meta, el('div', { class: 'actions inline' }, [
+		isHead ? null : el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'compare', from: r.id, to: 'working' }), text: 'Compare resources with now' }),
+	])]));
 
 	const canvasItems = [];
 	if (r.layoutOnly) canvasItems.push(changeRow('modified', 'Layout only: nothing in Terraform changed'));
@@ -709,18 +729,16 @@ function renderInspector() {
 		if (detail.unparsedFiles && detail.unparsedFiles.length) inspector.append(el('div', { class: 'finding', text: 'These files had syntax errors when recorded, so their resources are not listed: ' + detail.unparsedFiles.join(', ') }));
 	}
 
-	const isHead = r.id === head;
-	const actions = el('div', { class: 'actions' }, [
-		el('button', { type: 'button', class: 'action', disabled: isHead || busy, onclick: () => openPlan('full'), title: 'Plan a restore of code, files and canvas. Nothing changes until you confirm.' , text: 'Restore…' }),
-		el('button', { type: 'button', class: 'action secondary', disabled: isHead, onclick: () => vscode.postMessage({ type: 'compare', from: r.id, to: 'working' }), text: 'Compare resources with current' }),
-		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'name', revisionId: r.id }), text: r.name ? 'Rename snapshot' : 'Name as snapshot' }),
-		r.kind === 'restore' && isHead ? el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'undoRestore', revisionId: r.id }), text: 'Undo this restore' }) : null,
-	]);
-	inspector.append(actions);
-	if (plan) inspector.append(renderPlan(r));
-	if (state.comparison) inspector.append(renderComparison());
 }
 
+let scrollPlan = false;
+function explainRevision(r, isHead) {
+	if (isHead) return 'This is where you are now. Pick an older revision to go back to it.';
+	const day = new Date(r.createdMs).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+	if (r.layoutOnly) return 'Restoring this puts the canvas layout back as it was on ' + day + '. Terraform files stay as they are.';
+	if (r.kind === 'checkpoint') return 'A safety copy taken automatically before a restore. Restore it to undo that restore.';
+	return 'Restoring this brings ' + (r.fileCount === 1 ? 'the 1 file' : 'the ' + r.fileCount + ' files') + ' and the canvas back to how they were on ' + day + '. You see the plan first, and your current files are kept as a checkpoint.';
+}
 let scopeChoice = 'full';
 let filesChoice = [];
 function openPlan(scope) {
@@ -728,6 +746,7 @@ function openPlan(scope) {
 	if (!r || (state.history && r.id === state.history.headRevisionId)) return;
 	scopeChoice = scope; filesChoice = [];
 	plan = { draft: true };
+	scrollPlan = true;
 	renderInspector();
 	requestPlan();
 }
@@ -739,11 +758,12 @@ function requestPlan() {
 function renderPlan(r) {
 	const box = el('div', { class: 'plan', role: 'region', 'aria-label': 'Restore plan' });
 	box.append(el('h3', { text: 'Restore "' + (r.name || r.label) + '"' }));
+	box.append(el('p', { class: 'step', text: 'Step 1 of 2: choose what to bring back. Step 2: check the list below and click Restore now.' }));
 	const scopes = [
-		['full', 'Whole revision', 'Code, files and canvas layout'],
+		['full', 'Everything', 'Code, files and canvas layout'],
 		['code', 'Code only', 'Terraform files; the canvas layout stays'],
 		['canvas', 'Canvas only', 'Positions and drawings; no file is written'],
-		['files', 'Selected files', 'Only the files you tick'],
+		['files', 'Chosen files', 'Only the files you tick'],
 	];
 	const scopeBox = el('div', { class: 'scope', role: 'radiogroup', 'aria-label': 'What to restore' });
 	for (const [value, label, hint] of scopes) {
@@ -768,7 +788,7 @@ function renderPlan(r) {
 	if (ops.length) box.append(section('Files this changes', String(ops.length), true, [el('ul', {}, ops)]));
 	if (plan.resourceChanges.length) box.append(section('Resources this changes', String(plan.resourceChanges.length), plan.resourceChanges.length <= 12, [el('ul', {}, plan.resourceChanges.map(c => changeRow(c.change, c.change === 'renamed' && c.from ? c.from + ' → ' + c.address : c.address, c.file || '')))]));
 	for (const finding of plan.findings) box.append(el('div', { class: 'finding ' + finding.severity, role: finding.severity === 'blocking' ? 'alert' : undefined, text: finding.message + (finding.address ? ' (' + finding.address + ')' : '') + (finding.file ? ' — ' + finding.file : '') }));
-	box.append(el('p', { class: 'status', text: 'This only changes files on this computer. It never runs Terraform, changes state or touches your cloud.' }));
+	box.append(el('p', { class: 'status', text: 'Your current files are saved as a checkpoint first, so you can undo this. It only changes files on this computer. It never runs Terraform, changes state or touches your cloud.' }));
 	box.append(el('div', { class: 'actions' }, [
 		el('button', { type: 'button', class: 'action', disabled: plan.blocked || busy, onclick: () => { busy = true; renderInspector(); vscode.postMessage({ type: 'apply', planToken: plan.planToken }); }, text: plan.blocked ? 'Cannot restore' : 'Restore now' }),
 		el('button', { type: 'button', class: 'action secondary', onclick: () => { plan = undefined; renderInspector(); }, text: 'Cancel' }),
