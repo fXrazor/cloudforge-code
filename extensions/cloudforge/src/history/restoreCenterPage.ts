@@ -63,7 +63,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 				<div class="minimap" id="minimap" role="group" aria-label="Revisions per day. Click a day to jump to it."></div>
 				<span class="minimap-range" id="minimapTo"></span>
 			</div>
-			<div class="graph-head" aria-hidden="true"><span class="h-lane">Graph</span><span class="h-label">Revision</span><span class="h-author">By</span><span class="h-changes" title="Lines added and removed">Lines</span><span class="h-time">When</span><span class="h-id">Id</span></div>
+			<div class="graph-head" aria-hidden="true"><span class="h-lane">Graph</span><span class="h-refs">Tags</span><span class="h-label">Revision</span><span class="h-author">By</span><span class="h-changes" title="Lines added and removed">Lines</span><span class="h-time">When</span><span class="h-id">Id</span></div>
 			<div class="viewport" id="viewport" tabindex="0" role="listbox" aria-label="Revisions, newest first" aria-activedescendant="">
 				<div class="spacer-rows" id="spacer"></div>
 				<svg class="lanes" id="lanes" aria-hidden="true"></svg>
@@ -84,7 +84,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 }
 
 const STYLES = `
-:root { --row: 24px; --inspector: 380px;
+:root { --row: 24px; --inspector: 380px; --cols: var(--graph-width, 34px) minmax(32px, 150px) minmax(50px, 1fr) minmax(34px, 130px) 44px minmax(44px, 78px) minmax(44px, 70px);
 	/* GitLens lane palette (lane 1 for the revision chain, lane 7 for restore links), per theme. */
 	--lane-1: #15a0bf; --lane-7: #f25d2e; --stat-added: #2ea043; --stat-removed: #cf222e; --stat-modified: #9a6700; --ref-head: #2ea043; }
 body.vscode-dark, body.vscode-high-contrast { --lane-1: #18D1D1; --lane-7: #FE9B5E; --stat-added: #3fb950; --stat-removed: #f85149; --stat-modified: #d29922; }
@@ -94,14 +94,13 @@ body { margin: 0; padding: 0; color: var(--vscode-foreground); background: var(-
 button, select, input { font: inherit; color: inherit; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .shell { display: flex; flex-direction: column; height: 100vh; }
-.toolbar { display: flex; align-items: center; gap: 6px 8px; padding: 8px 10px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); flex-wrap: wrap; }
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); flex-wrap: nowrap; }
 .toolbar select, .toolbar input { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; padding: 3px 6px; }
-.toolbar .arch { flex: 0 1 180px; min-width: 0; }
-.toolbar select { width: 100%; font-weight: 600; }
-.toolbar .search { flex: 1 1 160px; max-width: 300px; min-width: min(100%, 120px); }
+.toolbar select { min-width: 180px; font-weight: 600; }
+.toolbar .search { flex: 1 1 160px; max-width: 300px; min-width: 140px; }
 .toolbar input { width: 100%; }
 .toolbar input:focus, .toolbar select:focus, button:focus-visible, .viewport:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.chips { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.chips { display: flex; gap: 4px; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .chip { flex: 0 0 auto; white-space: nowrap; border: 1px solid var(--vscode-button-secondaryBackground, var(--vscode-widget-border)); background: transparent; border-radius: 10px; padding: 1px 9px; cursor: pointer; font-size: 11px; }
 .chip[aria-pressed="true"] { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
 .spacer { flex: 1; }
@@ -128,8 +127,7 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .banner.warning { background: var(--vscode-inputValidation-warningBackground); border-color: var(--vscode-inputValidation-warningBorder); }
 .banner.info { background: var(--vscode-editorWidget-background); }
 .main { flex: 1; display: flex; min-height: 0; }
-.graph { container: history-graph / inline-size; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.graph-head, .row { --cols: var(--graph-width, 34px) minmax(0, 1fr) minmax(56px, 130px) 44px 76px 56px; }
+.graph { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .graph-head { display: grid; grid-template-columns: var(--cols); font-size: 11px; color: var(--vscode-descriptionForeground); padding: 3px 0; border-bottom: 1px solid var(--vscode-panel-border, transparent); white-space: nowrap; }
 .graph-head span { padding: 0 6px; overflow: hidden; text-overflow: ellipsis; }
 .viewport { flex: 1; overflow-y: auto; position: relative; }
@@ -146,7 +144,7 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .viewport:focus-within .row.selected::after { content: ''; position: absolute; inset: 0 0 0 1px; outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; pointer-events: none; z-index: 5; }
 .row.compare { box-shadow: inset 0 0 0 1px var(--stat-modified); }
 .row .label { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 6px; }
-.row .refs { display: flex; flex: 0 0 auto; gap: 4px; }
+.row .refs { display: flex; gap: 4px; padding: 0 6px; overflow: hidden; }
 .row .author { display: flex; align-items: center; gap: 6px; padding: 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
 .row.selected .author { color: inherit; }
 .avatar { flex: none; width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 8px; font-weight: 600; color: #fff; background: var(--avatar, var(--lane-1)); text-shadow: 0 0 2px rgb(0 0 0 / 55%); }
@@ -158,7 +156,7 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .row.selected .id { color: inherit; opacity: .85; }
 .row .subsys { color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .row.selected .subsys { color: inherit; opacity: .8; }
-.row .text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .muted { color: var(--vscode-descriptionForeground); }
 .row.selected .muted { color: inherit; opacity: .8; }
 .row.working-row .text { font-style: italic; }
@@ -249,21 +247,8 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .scope .hint { color: var(--vscode-descriptionForeground); font-size: 11px; }
 .filepick { margin: 2px 0 2px 22px; max-height: 140px; overflow: auto; }
 .status { padding: 4px 14px; color: var(--vscode-descriptionForeground); font-size: 11px; }
-@container history-graph (max-width: 700px) {
-	.graph-head, .row { --cols: var(--graph-width, 34px) minmax(0, 1fr) 34px 44px 72px; }
-	.row .author span:not(.avatar), .h-author { font-size: 0; }
-	.row .id, .h-id { display: none; }
-	.row .subsys { display: none; }
-}
-@container history-graph (max-width: 480px) {
-	.graph-head, .row { --cols: var(--graph-width, 34px) minmax(0, 1fr) 68px; }
-	.row .author, .h-author, .row .changes, .h-changes, .row .tag.origin { display: none; }
-}
-@container history-graph (max-width: 300px) {
-	.graph-head, .row { --cols: var(--graph-width, 34px) minmax(0, 1fr); }
-	.row .time, .h-time { display: none; }
-}
-@media (max-width: 760px) { .main { flex-direction: column; } .inspector { width: auto; min-width: 0; max-width: none; border-left: none; border-top: 1px solid var(--vscode-panel-border); max-height: 44vh; } .splitter { display: none; } }
+@media (max-width: 1100px) { :root { --cols: var(--graph-width, 34px) minmax(32px, 110px) minmax(50px, 1fr) 34px 44px minmax(44px, 70px) 0; } .row .author span:not(.avatar), .h-author { font-size: 0; } .row .id, .h-id { visibility: hidden; } }
+@media (max-width: 760px) { .main { flex-direction: column; } .inspector { width: auto; max-width: none; border-left: none; border-top: 1px solid var(--vscode-panel-border); max-height: 50vh; } .splitter { display: none; } :root { --cols: var(--graph-width, 34px) 0 minmax(50px, 1fr) 0 44px 70px 0; } .row .refs, .h-refs { visibility: hidden; } }
 @media (prefers-reduced-motion: no-preference) { .row { transition: background-color .08s; } }
 `;
 
@@ -486,12 +471,13 @@ function render() {
 
 		const tags = [];
 		if (isHead) tags.push(el('span', { class: 'tag current', text: 'Current' }));
-		if (r.name || r.kind === 'snapshot') tags.push(el('span', { class: 'tag snapshot', text: 'Snapshot' }));
+		if (r.name && r.name !== r.label) tags.push(el('span', { class: 'tag snapshot', text: r.name }));
+		else if (r.name || r.kind === 'snapshot') tags.push(el('span', { class: 'tag snapshot', text: 'Snapshot' }));
 		if (r.kind === 'checkpoint') tags.push(el('span', { class: 'tag checkpoint', text: 'Checkpoint' }));
 		if (r.kind === 'restore') tags.push(el('span', { class: 'tag restore', text: 'Restore' }));
-		if (r.origin === 'ai') tags.push(el('span', { class: 'tag origin ai', text: 'AI' }));
-		if (r.origin === 'import') tags.push(el('span', { class: 'tag origin import', text: 'Import' }));
-		if (r.origin === 'external') tags.push(el('span', { class: 'tag origin external', text: 'Outside edit' }));
+		if (r.origin === 'ai') tags.push(el('span', { class: 'tag ai', text: 'AI' }));
+		if (r.origin === 'import') tags.push(el('span', { class: 'tag import', text: 'Import' }));
+		if (r.origin === 'external') tags.push(el('span', { class: 'tag external', text: 'Outside edit' }));
 		if (state.health && state.health.damaged.has(r.id)) tags.unshift(el('span', { class: 'tag external', text: 'Damaged', title: 'Some stored copies of this revision are damaged, so it cannot be fully restored.' }));
 		const subsText = r.layoutOnly ? 'layout only' : r.subsystems.map(s => s === 'resource' ? 'resources' : s).join(', ');
 		const who = byline(r);
@@ -503,12 +489,13 @@ function render() {
 			class: 'row' + (r.id === selected ? ' selected' : '') + (r.id === compareWith ? ' compare' : ''),
 			role: 'option', id: 'rev-' + r.id, 'aria-selected': r.id === selected ? 'true' : 'false',
 			'data-vscode-context': JSON.stringify({ webviewSection: 'revision', revisionId: r.id, preventDefaultContextMenuItems: true, cloudforgeRevisionKind: r.kind }),
-			title: (r.name && r.name !== r.label ? r.name + ' — ' : '') + r.label + (r.description ? '\\n' + r.description : ''),
+			title: r.label + (r.description ? '\\n' + r.description : ''),
 			onclick: event => select(r.id, event.shiftKey),
 			ondblclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }),
 		}, [
 			el('span', {}),
-			el('span', { class: 'label' }, [el('span', { class: 'text', text: r.name || r.label }), tags.length ? el('span', { class: 'refs' }, tags) : null, subsText ? el('span', { class: 'subsys', text: subsText }) : null]),
+			el('span', { class: 'refs' }, tags),
+			el('span', { class: 'label' }, [el('span', { class: 'text', text: r.label }), subsText ? el('span', { class: 'subsys', text: subsText }) : null]),
 			el('span', { class: 'author', title: who }, [avatar, el('span', { text: who })]),
 			el('span', { class: 'changes' }, [changesBar(totals.added, totals.removed, totalsText)]),
 			el('span', { class: 'time', text: when(r.createdMs), title: fullTime(r.createdMs) }),
@@ -540,11 +527,12 @@ function renderWorkingRow(i, y, ns, x0) {
 		onclick: () => select('working'),
 	}, [
 		el('span', {}),
-		el('span', { class: 'label' }, [el('span', { class: 'text', text: r_label(w) }), el('span', { class: 'tag work', text: unsaved ? 'Unsaved' : w.tone === 'recording' ? 'Adding' : 'Not in history' })]),
+		el('span', { class: 'refs' }, [el('span', { class: 'tag work', text: unsaved ? 'Unsaved' : w.tone === 'recording' ? 'Adding' : 'Not in history' })]),
+		el('span', { class: 'label' }, [el('span', { class: 'text', text: r_label(w) })]),
 		el('span', { class: 'author' }, parts),
-		el('span', { class: 'changes' }),
+		el('span', {}),
 		el('span', { class: 'time', text: 'now' }),
-		el('span', { class: 'id' }),
+		el('span', {}),
 	]);
 	node.style.top = (i * ROW) + 'px';
 	rowsEl.append(node);
@@ -712,12 +700,12 @@ function renderInspector() {
 	if (r.description) inspector.append(el('p', { class: 'desc', text: r.description }));
 	inspector.append(el('p', { class: 'explain' + (isHead ? ' current' : ''), text: explainRevision(r, isHead) }));
 	const actions = el('div', { class: 'actions top' }, [
-		r.changes.length ? el('button', { type: 'button', class: 'action', onclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }), text: 'View changes', title: 'Every file this revision changed, in the multi-file diff editor' }) : null,
+		isHead && r.kind === 'restore'
+			? el('button', { type: 'button', class: 'action', onclick: () => vscode.postMessage({ type: 'undoRestore', revisionId: r.id }), text: 'Undo this restore', title: 'Put back the files as they were just before this restore' })
+			: el('button', { type: 'button', class: 'action', disabled: isHead || busy, onclick: () => openPlan('full'), title: isHead ? 'This is already the current state' : 'Choose what to bring back and see the plan. Nothing changes until you click Restore now.', text: 'Restore…' }),
+		r.changes.length ? el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }), text: 'What changed', title: 'Every file this revision changed, in the multi-file diff editor' }) : null,
 		isHead ? null : el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: r.id, to: 'working' }), text: 'Compare with now', title: 'This revision against the files on disk, in the multi-file diff editor' }),
 		el('button', { type: 'button', class: 'action secondary', onclick: () => setPicking(true), text: 'Compare with…', title: 'Then click another revision in the graph (or Shift+click it)' }),
-		isHead && r.kind === 'restore'
-			? el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'undoRestore', revisionId: r.id }), text: 'Undo this restore', title: 'Put back the files as they were just before this restore' })
-			: isHead ? null : el('button', { type: 'button', class: 'action secondary', disabled: busy, onclick: () => openPlan('full'), title: 'Choose what to bring back and see the plan. Nothing changes until you click Restore now.', text: 'Restore…' }),
 		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'name', revisionId: r.id }), text: r.name ? 'Rename snapshot' : 'Name as snapshot', title: 'Give this revision a name so it is easy to find and is never cleaned up' }),
 	]);
 	inspector.append(actions);
