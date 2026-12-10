@@ -300,3 +300,8 @@ How history follows it:
 - **Code editor edits:** arrive as live refreshes (rebase), which keep undo/redo and the step list aligned (11.10); they are saved history when the file is saved.
 
 When 19d938f is merged with #69, `App.tsx` conflicts only around the CodePanel props; keep both sides.
+
+### 11.17 Live code panel folded in, History tab layout (10 December 2026)
+
+- Cherry-picked f4d47b6 and 19d938f from `claude/merge-editable-forms-final` (Auto/Restricted removed, live code-canvas sync). 0b6741e (CF-SDK-002 security) was left out, as Cloud SDK work stays out of #69; the one line of CodePanel that depended on it (`terraformCode(..., liveSchemas)`) uses the current signature.
+- Studio History tab: two matching section headers, "This session" (steps, pins, Pin button inline) and "Saved" (count), each with one short line of explanation; the two guides are merged into one "How saving and restoring work".

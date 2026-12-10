@@ -83,13 +83,13 @@ export function HistoryPanel({ state, live, onRefresh, onUndo, onOpenFile, onOpe
 	const scopeLabel = state?.scope ? `${state.scope.kind === 'file' ? 'File' : 'Architecture'} · ${state.scope.title}` : undefined;
 	return (
 		<section className="issues-panel history-panel" aria-label="History">
-			<header className="history-panel-header">
-				<h2><History size={14} aria-hidden="true" /> History</h2>
+			<header className="history-panel-header history-section-head">
+				<h2 className="history-section-title"><History size={14} aria-hidden="true" /> Saved</h2>
+				{scopeLabel && <span className="session-steps-count" title={scopeLabel}>{state?.scope?.kind === 'file' ? state.scope.title : nodes.filter(node => node.role === 'step').length + ' saved ' + (nodes.filter(node => node.role === 'step').length === 1 ? 'step' : 'steps')}</span>}
 			</header>
-			{scopeLabel && <p className="history-panel-scope">{scopeLabel}</p>}
-			<p className="history-panel-note">{state?.scope?.restore ?? 'Filled dots are canvas saves and templates. Undo puts that one back. The open dot is unsaved editor text. Saving the editor updates the canvas and does not add a dot.'}</p>
+			<p className="history-panel-note" title={state?.scope?.restore}>{revisions ? 'Every save of this architecture. Pick one to see its files or restore it.' : 'Saved canvas steps. Pick one to see its files or undo it.'}</p>
 			<details className="history-guide">
-				<summary>How History works</summary>
+				<summary>How saving and restoring work</summary>
 				{revisions ? <ul>
 					<li>Every canvas save, code save, layout change, AI change and template import is one step. Dragging is one step once you stop.</li>
 					<li>Select a step to read its time and files. Click a file to compare that revision with the file on disk.</li>
@@ -101,9 +101,7 @@ export function HistoryPanel({ state, live, onRefresh, onUndo, onOpenFile, onOpe
 					<li>Ctrl+Z undoes unsaved canvas edits. After Undo, it starts from the restored files.</li>
 					<li>History does not run Terraform and does not change what is deployed.</li>
 				</ul>}
-			</details>
-			<details className="history-guide">
-				<summary>How Restore works</summary>
+				<p className="history-guide-sub">Restoring</p>
 				{revisions ? <ol>
 					<li>Pick a step in the list. Its time and changed files show at the bottom of this panel.</li>
 					<li>Click a file to compare that step with the file on disk. Comparing never changes anything.</li>

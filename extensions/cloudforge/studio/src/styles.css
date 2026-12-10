@@ -1045,6 +1045,12 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .session-step.undone .session-step-dot { border-color: var(--muted); border-style: dashed; }
 .session-step-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-step-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.history-section-head { display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: 26px; }
+.history-section-head .history-section-title { margin: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.history-section-head .session-steps-count { margin-left: auto; }
+.session-steps > summary.history-section-head { list-style: none; }
+.session-steps > summary.history-section-head::-webkit-details-marker { display: none; }
+.history-guide-sub { margin: 8px 0 2px; font-size: 11px; font-weight: 650; color: var(--muted); }
 .session-steps-tools { display: flex; justify-content: flex-end; padding: 0 12px 4px; }
 .session-pin-now { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 1px 8px; font-size: 11px; color: var(--accent); background: transparent; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 4px; cursor: pointer; }
 .session-pin-now:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }

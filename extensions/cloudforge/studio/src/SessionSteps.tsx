@@ -31,12 +31,12 @@ export function SessionSteps({ rows, onJump, pins = [], onPin, onOpenPin, onUnpi
 	const shown = all ? rows : rows.slice(0, SHOWN);
 	return (
 		<details className="session-steps" open>
-			<summary>
-				<span>Steps this session</span>
-				<span className="session-steps-count">{steps === 0 ? 'none yet' : `${steps} ${steps === 1 ? 'step' : 'steps'}`}</span>
+			<summary className="history-section-head">
+				<span className="history-section-title">This session</span>
+				<span className="session-steps-count">{steps === 0 ? 'no steps yet' : `${steps} ${steps === 1 ? 'step' : 'steps'}`}{pins.length ? ` · ${pins.length} pinned` : ''}</span>
+				{onPin && <button type="button" className="session-pin-now" onClick={event => { event.preventDefault(); onPin(rows.find(row => row.state === 'current')?.index ?? 0); }} title="Pin the canvas as it is now, so you can come back to it"><Pin size={12} aria-hidden="true"/><span>Pin</span></button>}
 			</summary>
-			<p className="session-steps-hint">Click a step to go back to it. Pin a step to keep that point: clicking the pin brings the canvas back to it, even after more edits. Steps and pins last until the canvas closes; the Restore Center keeps saved history.</p>
-			{onPin && <div className="session-steps-tools"><button type="button" className="session-pin-now" onClick={() => onPin(rows.find(row => row.state === 'current')?.index ?? 0)} title="Pin the canvas as it is now"><Pin size={12} aria-hidden="true"/><span>Pin now</span></button></div>}
+			<p className="session-steps-hint" title="Steps and pins last until the canvas closes. Ctrl+Z and Ctrl+Y move one step. Saved history is below and in the Restore Center.">Not saved yet. Click a step to go back; pin one to keep that point.</p>
 			{pins.length > 0 && (
 				<ol className="session-pins" aria-label="Pinned points, newest first">
 					{pins.map((pin, number) => (
