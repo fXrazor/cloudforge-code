@@ -39,7 +39,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 		case 'addItem': case 'addConnectedItem': return `Added ${ITEM_NAMES[action.item.kind] ?? 'item'}`;
 		case 'updateItem': return action.patch.text !== undefined ? `Edited text of ${nameOf(before, action.id)}` : `Styled ${nameOf(before, action.id)}`;
 		case 'update': return action.patch.name !== undefined || action.patch.label !== undefined ? `Renamed ${nameOf(before, action.id)}` : `Changed settings of ${nameOf(before, action.id)}`;
-		case 'applyResourceCode': return 'Applied code changes';
+		case 'applyResourceCode': return action.resources.length === 1 ? `Edited code of ${nameOf(before, action.resources[0].id)}` : `Edited code of ${action.resources.length} resources`;
 		case 'connect': case 'connectEndpoints': return 'Connected two items';
 		case 'updateConnection': case 'styleDependency': return 'Styled a connector';
 		case 'reverseConnection': return 'Reversed a connector';

@@ -188,7 +188,12 @@ export interface History {
 export interface HistoryStepMeta {
 	readonly label: string;
 	readonly at: number;
+	/** Steps with the same key a moment apart join into one (live code typing is one step, not one per pause). */
+	readonly key?: string;
 }
+
+/** Live code edits to the same resources within this long of each other are one step. */
+export const LIVE_EDIT_JOIN_MS = 3000;
 
 const UNNAMED_STEP: HistoryStepMeta = { label: 'Edited the canvas', at: 0 };
 
@@ -602,7 +607,14 @@ export function historyReducer(history: History, action: Action): History {
 	if (next === history.present) {
 		return history;
 	}
-	const meta: HistoryStepMeta = { label: describeEdit(action, history.present), at: Date.now() };
+	const now = Date.now();
+	const key = action.type === 'applyResourceCode' ? 'code:' + action.resources.map(resource => resource.id).sort().join(',') : undefined;
+	const last = steps.past.at(-1);
+	if (key && last?.key === key && now - last.at <= LIVE_EDIT_JOIN_MS && history.past.length > 0) {
+		// Same resources still being typed: the step keeps its "before" state and moves its end forward.
+		return { ...history, present: next, future: [], steps: { past: [...steps.past.slice(0, -1), { ...last, at: now }], future: [] } };
+	}
+	const meta: HistoryStepMeta = { label: describeEdit(action, history.present), at: now, ...(key ? { key } : {}) };
 	return { past: [...history.past.slice(-99), history.present], present: next, future: [], steps: { past: [...steps.past.slice(-99), meta], future: [] } };
 }
 

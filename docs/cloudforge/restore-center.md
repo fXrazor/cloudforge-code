@@ -289,3 +289,14 @@ Capabilities:
 ### 11.15 Canvas steps in the Timeline (10 December 2026)
 
 VS Code's Timeline (Explorer side bar) shows the history of the file in the active editor: VS Code Local History and Git, plus CloudForge revisions for `.tf` files (11.8). When the canvas is focused there is no file, so this fork shows workspace sources instead. CloudForge now adds a second one, **Canvas steps (this session)**: every step and pin of the open canvas, mirrored from the Studio (`sessionSteps` message, at most 120 rows, 300 ms debounce). Clicking a step runs `jumpToStep` (undo/redo); clicking a pin brings the canvas back to it as one step. Nothing is saved. The saved architecture revisions stay next to it under "CloudForge".
+
+### 11.16 Live code editing (10 December 2026)
+
+Dale's live-edit direction (branch `claude/merge-editable-forms-final`, commit 19d938f, not yet merged here): the Auto/Restricted switch goes away; code typed in the Studio updates the canvas after a 300 ms pause and is saved through the auto-save queue; the code editor and forms update together.
+
+How history follows it:
+- **Steps:** live code edits to the same resources within 3 s of each other are one step ("Edited code of vnet-hub"), so typing does not flood the step list or the undo stack. A pause or another resource starts a new step; Ctrl+Z goes back to before the typing.
+- **Saved history:** live saves already go through the auto-save path (`markAuto`): one revision after 15 s of quiet, at most every 2 minutes.
+- **Code editor edits:** arrive as live refreshes (rebase), which keep undo/redo and the step list aligned (11.10); they are saved history when the file is saved.
+
+When 19d938f is merged with #69, `App.tsx` conflicts only around the CodePanel props; keep both sides.

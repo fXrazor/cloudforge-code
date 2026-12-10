@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHistory, historyReducer, type History } from './model.ts';
-import { blankArchitecture } from './fixture.ts';
+import { blankArchitecture, sampleArchitecture } from './fixture.ts';
 import { architectureAt, MAX_SESSION_PINS, pinStep, sessionStepRows } from './stepLabels.ts';
 
 function withNotes(): History {
@@ -88,4 +88,22 @@ test('pins are capped and every step index maps to its canvas', () => {
 		pins = [{ ...pins[0], id: 'p' + i, architecture: { ...h.present } }, ...pins];
 	}
 	assert.ok(pinStep(pins, h, 2, 5).length <= MAX_SESSION_PINS);
+});
+
+test('live code typing on one resource is one step; a pause or another resource starts a new one', t => {
+	t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+	let s = createHistory(sampleArchitecture());
+	const first = s.present.resources[0];
+	const edit = (name: string) => ({ type: 'applyResourceCode' as const, resources: [{ ...first, name }] });
+	s = historyReducer(s, edit('a'));
+	t.mock.timers.tick(1000);
+	s = historyReducer(s, edit('ab'));
+	t.mock.timers.tick(1000);
+	s = historyReducer(s, edit('abc'));
+	assert.equal(s.past.length, 1, 'three quick edits are one undo step');
+	assert.equal(sessionStepRows(s)[0].label.startsWith('Edited code of'), true);
+	assert.equal(historyReducer(s, { type: 'undo' }).present.resources[0].name, first.name, 'undo goes back to before the typing');
+	t.mock.timers.tick(5000);
+	s = historyReducer(s, edit('abcd'));
+	assert.equal(s.past.length, 2, 'after a pause it is a new step');
 });
