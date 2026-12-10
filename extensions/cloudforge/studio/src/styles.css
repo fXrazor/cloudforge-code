@@ -1372,17 +1372,25 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .source-conflict-footer { flex-wrap: wrap; gap: 8px; }
 
 /* Bounded structured Terraform expression builder inside ConfiguredValue. */
-.expression-builder-wrap { margin-top: 6px; display: grid; gap: 6px; }
+.expression-builder-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .expression-builder-toggle { justify-self: start; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
-.expression-builder { border: 1px solid var(--border); border-radius: 6px; padding: 8px; background: var(--surface); display: grid; gap: 8px; }
+.expression-builder { border-top: 1px solid var(--border); padding-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .expression-builder-modes, .expression-builder-add-row, .expression-builder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .expression-builder-modes button[aria-pressed='true'] { background: var(--input); border-color: var(--accent); color: var(--accent-ink, var(--accent)); }
-.expression-builder-row { display: grid; gap: 6px; }
-.expression-builder-row label { display: grid; gap: 4px; font-size: 11px; }
+.expression-builder-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.expression-builder-row label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 11px; }
+.expression-builder-row select, .expression-builder-row input, .expression-name-suffix input { width: 100%; min-width: 0; }
 .expression-builder-segments { display: grid; gap: 6px; }
-.expression-segment-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.expression-segment-row input, .expression-segment-row select { flex: 1 1 90px; min-width: 0; font-size: 11px; min-height: 26px; padding: 3px 6px; }
-.expression-builder-preview { display: grid; gap: 2px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.expression-segment-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 5px 8px; padding-block: 4px 8px; border-bottom: 1px solid var(--border); }
+.expression-segment-label { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
+.expression-segment-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr)); gap: 5px 8px; }
+.expression-segment-row input, .expression-segment-row select { width: 100%; min-width: 0; font-size: 11px; min-height: 26px; padding: 3px 6px; }
+.expression-builder-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; font-size: 11px; color: var(--muted); }
+.expression-builder-preview code, .expression-name-suffix code, .expression-segment-row code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.expression-name-suffix { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.expression-name-suffix p { margin: 0; color: var(--muted); }
+.expression-name-suffix code { display: block; margin-top: 3px; }
+.expression-dependencies summary { cursor: pointer; color: var(--muted); margin-block: 4px; }
 .expression-builder-error { margin: 0; font-size: 11px; color: var(--danger, #d14343); }
 .expression-builder-actions { justify-content: flex-end; }
 .expression-raw-note { margin: 4px 0 0; font-size: 11px; }

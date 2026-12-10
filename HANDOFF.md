@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Studio save status, session steps and template imports — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in the canvas-code-sync worktree, based on `de63c9e2e14c`. Studio owns live-save feedback and the session list. The desktop extension owns template file planning and routes the post-import Organise action to the existing Studio dialog. See the [audit and remaining Windows checks](docs/cloudforge/app-audit-2026-12-10.md#studio-live-save-session-steps-and-template-imports).
+
+## Revision breakdown and history retention — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in the canvas-code-sync worktree, based on `230130b86cb4`. `restoreCenterPage.ts` separates changed files and resource values from stored revision content. `historyExplorer.ts` exposes the existing retention setting, with its effective target supplied by `revisionService.ts`. See the [verification and Studio follow-up](docs/cloudforge/app-audit-2026-12-10.md#revision-breakdown-and-retention).
+
+## Restore Center graph and History Explorer — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10`, based on layout rollback `c6e4f4178235`. The [audit handoff](docs/cloudforge/app-audit-2026-12-10.md#graph-clarity-and-history-explorer) records the graph rendering changes, Explorer revision navigation, and browser checks. The original column order and backend restore sequence remain in use.
+
+## Restore Center layout rollback and Terraform form audit — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, based on main `c8be90cda1e6`. The Restore Center page is restored to its version at `a6361fe27aff`. The Terraform form and live-save changes from `4bc7641d39c6` are still present. See the [audit and Windows verification checklist](docs/cloudforge/app-audit-2026-12-10.md#restore-center-and-terraform-forms). The paired Backend source is `adfe6d5126e4`.
+
 ## Restore Center: architecture history, revision graph and restore (Stage 17) — 8 December 2026
 
 Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
@@ -3723,3 +3739,6 @@ Branch codex/live-terraform-windows, based on 97ba0633067f. The packaged executa
 ## Windows verification of Canvas Problems and native live projection
 Branch codex/live-terraform-windows, based on e50efb4dc470 and remote main 0b6741e9ade0. Ported the CloudForge canvas checks publication from installed revision d103960eea01's lineage without its unrelated features. Native Problems resolve against the local architecture folder and an existing file. Studio rebases successive native editor projections against the last accepted projection while keeping the disk baseline separate.
 Verified with installed Windows executable d103960eea01 and the candidate extension loaded in an isolated development profile. Clicking the CloudForge canvas invalid IPv4 CIDR entry opened architectures/bench/network.tf at line 1 column 1. Two consecutive unsaved edits to app.tf reached the Canvas in order without a source conflict. The file on disk still held rg-code-live. Studio typecheck, 518 Studio tests, the Canvas checks protocol test and both builds passed. The production installation was not replaced.
+
+## 10 December 2026 app audit
+Branch codex/app-audit-dec10 in the canvas-code-sync worktree, based on Desktop c8be90cda1e6 and Backend adfe6d5126e4. Fixed Restore Center flush waiting, independent Terraform save queue progress, and Studio duplicate Terraform addresses. See [app audit handoff](docs/cloudforge/app-audit-2026-12-10.md) for file ownership, red/green evidence, test results, and the Windows validation backlog. Next test the two races and Problems using the regular installed app after a new package is available.

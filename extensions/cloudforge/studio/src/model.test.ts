@@ -387,7 +387,10 @@ test('connections reject dangling, self and duplicate links without adding histo
 
 test('draft name findings are derived from current edits and clear after correction', () => {
 	const initial = createHistory(sampleArchitecture());
-	const duplicate = historyReducer(initial, { type: 'update', id: 'subnet', patch: { name: 'VNET-PRODUCTION' } });
+	const repeatedName = historyReducer(initial, { type: 'update', id: 'subnet', patch: { name: 'vnet-production' } });
+	assert.deepEqual(checkDraft(repeatedName.present), []);
+	const original = initial.present.resources[0];
+	const duplicate = { present: { ...initial.present, resources: [...initial.present.resources, { ...original, id: 'duplicate' }] } };
 	assert.equal(checkDraft(duplicate.present).length, 1);
 	assert.deepEqual(checkDraft(initial.present), []);
 });

@@ -1243,6 +1243,7 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'openTemplates';
 	}
+	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
 	| {
 		readonly type: 'exportResult';
 		readonly ok: boolean;

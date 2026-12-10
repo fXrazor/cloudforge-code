@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	autoSaveFeedback,
 	beginAutoSave,
 	canBeginAutoSave,
 	createAutoSaveQueueState,
@@ -21,6 +22,20 @@ import {
 	suspendAutoSavePreview,
 	type AutoSaveRequestBase,
 } from './autoSaveQueue.ts';
+
+test('live save feedback identifies each file and explains a native editor block', () => {
+	let queue = enqueueAutoSave(createAutoSaveQueueState(), { fileName: 'network.tf' });
+	queue = enqueueAutoSave(queue, { fileName: 'app.tf' });
+	queue = beginAutoSave(queue, () => '', request => request.fileName === 'app.tf');
+	const conditions = { hasConflicts: false, dirtyFiles: ['NETWORK.tf'], invalidFiles: [], reviewing: false };
+	assert.deepEqual(autoSaveFeedback(queue, undefined, conditions).map(row => [row.fileName, row.state, row.reason]), [
+		['network.tf', 'waiting', 'dirty-buffer'],
+		['app.tf', 'saving', undefined],
+	]);
+	queue = noteAutoSaveApplied(queue, 'new');
+	const after = autoSaveFeedback(queue, { fileName: 'app.tf', state: 'saved' }, conditions);
+	assert.deepEqual(after.map(row => [row.fileName, row.state]), [['app.tf', 'saved'], ['network.tf', 'waiting']]);
+});
 
 interface Req extends AutoSaveRequestBase {
 	readonly tag: string;
@@ -204,4 +219,13 @@ test('TF-05: blocks automatic apply when source conflicts exist or the target fi
 	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: false, dirtyFiles: [], invalidFiles: ['main.tf'] }), 'invalid-buffer');
 	// An unrelated dirty file does not block saving main.tf.
 	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: false, dirtyFiles: ['other.tf'], invalidFiles: [] }), null);
+});
+test('a blocked Terraform file does not starve another queued file', () => {
+	const first = req('app.tf');
+	const second = req('network.tf');
+	const queue = enqueueAutoSave(enqueueAutoSave(createAutoSaveQueueState<Req>(), first), second);
+	const next = beginAutoSave(queue, contents, request => request.fileName !== first.fileName);
+	assert.equal(next.active?.request, second);
+	assert.deepEqual(next.pending, [first]);
+	assert.equal(beginAutoSave(queue, contents, () => false), queue);
 });

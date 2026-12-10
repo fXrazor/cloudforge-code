@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { endpointElementId, type DesignEndpoint } from './connectionEndpoints.ts';
-import { useEffect, useRef, useState, type CSSProperties, type Dispatch } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowLeft, Code2, PanelRight, Variable, X, SlidersHorizontal, CircleCheck, TriangleAlert, Layers, ChevronRight, CircleHelp, FileCode2 } from 'lucide-react';
 import type { Action, Architecture, Resource } from './model.ts';
@@ -25,7 +25,7 @@ import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import type { VariableProvenanceSummary } from './variableProvenance.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
-export function ResourceWorkspace({ resource, architecture, dispatch, formDispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, onAutoApply }: {
+export function ResourceWorkspace({ resource, architecture, dispatch, formDispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, onAutoApply, saveFeedback }: {
 	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; formDispatch: Dispatch<Action>; open: boolean;
 	onClose: () => void; onNavigate: (id: string) => void;
 	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; diagnostics: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
@@ -33,6 +33,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 	guidance?: NextStepGuidance; onGuidanceAction?: (action: GuidanceAction) => void;
 	variableProvenance?: VariableProvenanceSummary;
 	onAutoApply?: (architecture: Architecture, fileName: string, resourceId?: string) => void;
+	saveFeedback?: ReactNode;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
@@ -116,6 +117,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 			</div>
 			<button type="button" className="workspace-close" aria-label="Close resource details" title="Close resource details (Escape)" onClick={onClose}><X size={18} /></button>
 		</header>
+		{saveFeedback}
 		<p className="sr-only" id="resource-workspace-description">Edit this resource's Terraform and parameters. Close with Escape, the close button, or the background. Closing preserves edits and unapplied code.</p>
 		<div className="workspace-mobile-tabs" role="group" aria-label="Node details view">{['code', 'parameters', 'context'].map(tab => <button key={tab} aria-pressed={mobileTab === tab} onClick={() => { setMobileTab(tab); if (tab === 'code') { setCodeOpen(true); } if (tab === 'context') { setContextOpen(true); } }}>{tab === 'code' ? 'Terraform' : tab === 'parameters' ? 'Parameters' : 'Context'}</button>)}</div>
 		<div className="workspace-columns">

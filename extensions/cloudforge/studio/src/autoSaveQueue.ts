@@ -63,15 +63,18 @@ export function canBeginAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQ
 }
 
 /**
- * Begin the next queued request as the single in-flight write. `contentsFor` builds the
+ * Begin the first eligible request as the single in-flight write. `contentsFor` builds the
  * payload for the head request (kept out of this pure module because it needs host state).
  * No-op unless `canBeginAutoSave` holds.
  */
-export function beginAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, contentsFor: (request: T) => string): AutoSaveQueueState<T> {
+export function beginAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, contentsFor: (request: T) => string, eligible: (request: T) => boolean = () => true): AutoSaveQueueState<T> {
 	if (!canBeginAutoSave(state)) {
 		return state;
 	}
-	const [request, ...pending] = state.pending;
+	const index = state.pending.findIndex(eligible);
+	if (index < 0) { return state; }
+	const request = state.pending[index];
+	const pending = state.pending.filter((_, position) => position !== index);
 	return { phase: 'preview', pending, active: { request, contents: contentsFor(request) }, awaitingRevision: undefined, preApplyRevision: undefined };
 }
 
@@ -151,6 +154,27 @@ export function noteAutoSaveScopeChanged<T extends AutoSaveRequestBase>(state: A
 }
 
 export type AutoSaveApplyBlockReason = 'conflicts' | 'dirty-buffer' | 'invalid-buffer';
+
+export type AutoSaveOutcome = { readonly fileName: string; readonly state: 'saved' | 'error'; readonly detail?: string };
+export type AutoSaveFeedback = { readonly fileName: string; readonly state: 'saving' | 'waiting' | 'saved' | 'error'; readonly detail?: string; readonly reason?: AutoSaveApplyBlockReason };
+
+export function autoSaveFeedback<T extends AutoSaveRequestBase>(queue: AutoSaveQueueState<T>, outcome: AutoSaveOutcome | undefined, conditions: Omit<Parameters<typeof shouldBlockAutoSaveApply>[0], 'fileName'> & { readonly reviewing: boolean }): AutoSaveFeedback[] {
+	const rows = new Map<string, AutoSaveFeedback>();
+	if (outcome) { rows.set(outcome.fileName.toLowerCase(), outcome); }
+	for (const { fileName } of queue.pending) {
+		const reason = shouldBlockAutoSaveApply({ ...conditions, fileName });
+		const detail = reason === 'conflicts' ? 'Review source conflicts to resume.'
+			: reason === 'invalid-buffer' ? 'Fix the Terraform syntax in the editor, then save the file.'
+				: reason === 'dirty-buffer' ? 'Save or discard the unsaved editor changes to resume.'
+					: conditions.reviewing ? 'Close the save review to resume.' : 'Queued for live save.';
+		rows.set(fileName.toLowerCase(), { fileName, state: 'waiting', detail, ...(reason ? { reason } : {}) });
+	}
+	if (queue.active) {
+		const { fileName } = queue.active.request;
+		rows.set(fileName.toLowerCase(), { fileName, state: 'saving' });
+	}
+	return [...rows.values()];
+}
 
 /**
  * TF-05: Immediately before dispatching `applyDraftSave` from an accepted Auto preview, recheck

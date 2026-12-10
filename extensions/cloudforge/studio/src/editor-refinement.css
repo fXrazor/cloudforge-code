@@ -235,6 +235,10 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 
 /* Hosted Webview controls, validation provenance & guarded save dialog */
 .studio-action-status { max-width: min(580px, calc(100vw - 32px)); white-space: normal; text-align: center; line-height: 1.45; }
+.studio-live-save { flex: none; max-height: 22vh; overflow: auto; display: grid; gap: 4px; margin: 0; padding: 6px 12px; list-style: none; border-top: 1px solid var(--border); background: var(--surface); font-size: 12px; }
+.studio-live-save li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
+.studio-live-save li > span { color: var(--muted); }
+.studio-live-save strong span { font-family: var(--font-code); }
 .cloudlab-topbar .shell-preview.is-hosted { display: inline-flex; align-items: center; background: var(--accent-soft); color: var(--accent-ink, var(--accent)); border-color: transparent; font-family: var(--font-code); font-size: 11px; }
 @media (max-width: 1160px) { .cloudlab-topbar .shell-preview.is-hosted { display: none; } }
 .shell-preview.is-dirty { background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent); color: var(--warning, #b45309); }
@@ -652,7 +656,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .policy-builder .literal-ghost:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 /* Configured in Terraform: what the expression does, in form terms. */
 .terraform-configured > code { padding: 6px 8px; border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 11px; }
-.configured-value { display: grid; gap: 6px; }
+.configured-value { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
 .configured-summary { margin: 0; color: var(--text); line-height: 1.45; }
 .configured-preview { margin: 0; color: var(--muted); }
 .configured-preview strong { color: var(--text); font-family: var(--font-code); font-weight: 500; }
@@ -660,7 +664,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .configured-part { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 32px; padding: 4px 6px 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .configured-part > img, .configured-part-main > img { width: 18px; height: 18px; flex: none; }
 .configured-part > svg, .configured-part-main > svg { flex: none; color: var(--muted); }
-.configured-part-main { display: flex; align-items: center; gap: 8px; flex: 1 0 100%; min-width: 0; }
+.configured-part-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: 1 0 100%; min-width: 0; }
 .configured-part-name { display: flex; align-items: baseline; gap: 4px; min-width: 0; flex: 1; overflow: hidden; }
 .configured-part-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
 .configured-part-name small { color: var(--muted); white-space: nowrap; font-family: var(--font-code); }
@@ -671,7 +675,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .configured-part-alternative { display: flex; flex-direction: column; gap: 3px; flex: 1 0 100%; min-width: 0; }
 .configured-part-alternative > span { font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
 .configured-part-alternative select { width: 100%; max-width: 100%; }
-.configured-part .configured-missing { color: var(--warning, #b7791f); white-space: nowrap; }
+.configured-part .configured-missing { color: var(--warning, #b7791f); }
 .configured-part .configured-json { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 
 /* Long descriptions and identifiers must wrap inside the inspector. Their min-content

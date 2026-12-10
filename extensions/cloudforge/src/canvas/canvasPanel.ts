@@ -644,6 +644,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	organiseImportedFile(architectureId: string, fileName: string): void {
+		if (this.graph?.architectureId !== architectureId || !this.panel) { return; }
+		this.panel.reveal(undefined, false);
+		this.post({ type: 'organiseImportedFile', fileName });
+	}
+
 	/** Cancels the active validation run in both the Rust service and the Architecture Canvas Webview. */
 	cancelValidation(): void {
 		this.pendingValidation = undefined;

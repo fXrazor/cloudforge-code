@@ -68,6 +68,10 @@ export class RevisionService {
 		this.maxRevisions = maxRevisions;
 	}
 
+	get revisionRetentionLimit(): number {
+		return this.maxRevisions();
+	}
+
 	private async request<T>(method: string, params: Record<string, unknown>, parse: (value: unknown) => T | undefined): Promise<Result<T>> {
 		const result = await this.call<unknown>(method, params);
 		if (!result.ok) {
@@ -204,6 +208,7 @@ export interface RecorderOptions {
  */
 export class ChangeRecorder {
 	private readonly pending = new Map<string, Pending>();
+	private readonly inFlight = new Map<string, Promise<RevisionSummary | undefined>>();
 	private readonly canvas = new Map<string, string>();
 	private readonly listeners = new Set<(ref: ArchitectureRef, revision: RevisionSummary) => void>();
 	private readonly pendingListeners = new Set<(ref: ArchitectureRef) => void>();
@@ -231,7 +236,7 @@ export class ChangeRecorder {
 
 	/** True while saved changes of this architecture wait to become a revision. */
 	isPending(ref: ArchitectureRef): boolean {
-		return this.pending.has(key(ref));
+		return this.pending.has(key(ref)) || this.inFlight.has(key(ref));
 	}
 
 	/**
@@ -338,10 +343,15 @@ export class ChangeRecorder {
 
 	/** Records now (used before a restore and when the window closes). */
 	async flushAll(): Promise<void> {
-		await Promise.all([...this.pending.keys()].map(id => this.flush(id)));
+		await Promise.all([...new Set([...this.pending.keys(), ...this.inFlight.keys()])].map(id => this.flush(id)));
 	}
 
 	async flush(id: string): Promise<RevisionSummary | undefined> {
+		const recording = this.inFlight.get(id);
+		if (recording) {
+			const revision = await recording;
+			return this.pending.has(id) ? this.flush(id) : revision;
+		}
 		const entry = this.pending.get(id);
 		if (!entry) {
 			return undefined;
@@ -355,8 +365,11 @@ export class ChangeRecorder {
 			return undefined;
 		}
 		try {
-			return await this.recordNow(entry.ref, entry.intent);
+			const recording = this.recordNow(entry.ref, entry.intent);
+			this.inFlight.set(id, recording);
+			return await recording;
 		} finally {
+			this.inFlight.delete(id);
 			this.firePending(entry.ref);
 		}
 	}

@@ -53,7 +53,7 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 			<li><b>Changed your mind?</b> Select that Restore revision and click <b>Undo this restore</b>, or restore the checkpoint just below it. The old revisions are never deleted by a restore.</li>
 		</ol>
 		<p class="guide-rules"><b>What a restore never does:</b> run Terraform, change anything deployed in the cloud, touch Terraform state, credentials or other architectures. <b>Before you restore:</b> save or discard unsaved canvas and editor changes; a restore will not overwrite unsaved work. If CloudForge closes during a restore, it offers to roll back or finish when you reopen the architecture.</p>
-		<p class="guide-rules"><b>Graph and search:</b> type <kbd>/</kbd> to search revisions, files and resources. Shift+click a second revision to compare two. The activity strip above the graph shows saves per day; click a day to jump to it. Arrow keys, Page Up/Down, Home and End move through revisions.</p>
+		<p class="guide-rules"><b>Graph and search:</b> dashed arrows point from a restore to its source revision. Type <kbd>/</kbd> to search revisions, files and resources. Shift+click a second revision to compare two. Click an activity day to jump to it. Arrow keys, Page Up/Down, Home and End move through revisions.</p>
 	</section>
 	<main class="main">
 		<section class="graph" aria-label="Revision graph">
@@ -86,8 +86,8 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 const STYLES = `
 :root { --row: 24px; --inspector: 380px; --cols: var(--graph-width, 34px) minmax(32px, 150px) minmax(50px, 1fr) minmax(34px, 130px) 44px minmax(44px, 78px) minmax(44px, 70px);
 	/* GitLens lane palette (lane 1 for the revision chain, lane 7 for restore links), per theme. */
-	--lane-1: #15a0bf; --lane-7: #f25d2e; --stat-added: #2ea043; --stat-removed: #cf222e; --stat-modified: #9a6700; --ref-head: #2ea043; }
-body.vscode-dark, body.vscode-high-contrast { --lane-1: #18D1D1; --lane-7: #FE9B5E; --stat-added: #3fb950; --stat-removed: #f85149; --stat-modified: #d29922; }
+	--lane-1: #00798b; --lane-7: #ad471a; --restore-lane-2: #7147ac; --restore-lane-3: #245da8; --graph-focus: #3f2c71; --stat-added: #2ea043; --stat-removed: #cf222e; --stat-modified: #9a6700; --ref-head: #2ea043; }
+body.vscode-dark, body.vscode-high-contrast { --lane-1: #18d1d1; --lane-7: #fe9b5e; --restore-lane-2: #c1a0ff; --restore-lane-3: #72abff; --graph-focus: #f4edff; --stat-added: #3fb950; --stat-removed: #f85149; --stat-modified: #d29922; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; padding: 0; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size) var(--vscode-font-family); overflow: hidden; }
@@ -230,8 +230,17 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .mark.modified, .mark.replace, .mark.moved { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--vscode-charts-yellow)); }
 .mark.deleted, .mark.removed, .mark.delete { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); }
 .mark.renamed { color: var(--vscode-gitDecoration-renamedResourceForeground, var(--vscode-charts-blue)); }
-.attr { margin: 0 14px 4px 42px; font-family: var(--vscode-editor-font-family); font-size: 11px; }
-.attr .before { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); text-decoration: line-through; }
+.inspector .revision-summary { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 8px 14px 12px; }
+.revision-summary span { color: var(--vscode-descriptionForeground); }
+.revision-changes li { flex-wrap: wrap; }
+.revision-changes .text { flex: 1 1 125px; min-width: 0; overflow-wrap: anywhere; }
+.revision-changes .mark { flex: none; }
+.inspector li.resource-attributes { display: block; padding: 0 14px 7px 42px; }
+.attr { display: grid; gap: 3px; margin-block: 4px; font-size: 11px; }
+.attr code { font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; white-space: pre-wrap; }
+.attr .attribute-value { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 5px; }
+.attr .attribute-value > span { color: var(--vscode-descriptionForeground); }
+.attr .before { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); }
 .attr .after { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); }
 .lines { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
 .actions.inline { border-top: none; padding: 2px 14px 10px; }
@@ -258,14 +267,21 @@ const SCRIPT = `
 const vscode = acquireVsCodeApi();
 const saved = vscode.getState() || {};
 const ROW = 24, LANE = 18, PAD = 8, OVERSCAN = 12, R = 5, R_HEAD = 6, R_WIP = 7;
+const RESTORE_LANES = [
+	{ color: 'var(--lane-7)', dash: '5 3' },
+	{ color: 'var(--restore-lane-2)', dash: '2 3' },
+	{ color: 'var(--restore-lane-3)', dash: '8 3 2 3' },
+];
 const $ = id => document.getElementById(id);
 const viewport = $('viewport'), rowsEl = $('rows'), lanes = $('lanes'), spacer = $('spacer'), inspector = $('inspector');
-let state = { architectures: [], architectureId: undefined, history: undefined, rows: [] };
+let state = { architectures: [], architectureId: undefined, history: undefined, rows: [], restoreLinks: [], graphWidth: PAD * 2 + LANE };
 let filter = { query: saved.query || '', subsystems: saved.subsystems || [], snapshots: !!saved.snapshots, hideLayout: !!saved.hideLayout };
 let visible = [];
 let selected = saved.selected;
+let revealed;
 let compareWith = undefined;
 let detail = undefined;
+let detailError;
 let plan = undefined;
 let busy = false;
 
@@ -300,6 +316,7 @@ function applyFilter() {
 	const query = filter.query.trim().toLowerCase();
 	const all = state.history ? state.history.revisions : [];
 	visible = all.filter(r => {
+		if (r.id === revealed) return true;
 		if (filter.hideLayout && r.layoutOnly) return false;
 		if (filter.snapshots && !(r.kind === 'snapshot' || r.kind === 'checkpoint' || r.name)) return false;
 		if (filter.subsystems.length && !r.subsystems.some(s => filter.subsystems.includes(s))) return false;
@@ -313,9 +330,19 @@ function applyFilter() {
 		visible.unshift({ id: 'working', working: true, label: state.working.tone === 'unsaved' ? 'Unsaved changes' : 'Saved changes', subsystems: [], changes: [], resources: [], kind: 'working', createdMs: 0 });
 	}
 	const index = new Map(visible.map((r, i) => [r.id, i]));
-	state.rows = visible.map((r, i) => ({ r, i, link: r.restoredFrom !== undefined ? index.get(r.restoredFrom) : undefined }));
-	const width = state.rows.some(row => row.link !== undefined) ? PAD * 2 + LANE * 2 : PAD * 2 + LANE;
-	document.documentElement.style.setProperty('--graph-width', width + 'px');
+	state.rows = visible.map(r => ({ r }));
+	const laneEnds = [];
+	state.restoreLinks = visible.flatMap((r, from) => {
+		const to = index.get(r.restoredFrom);
+		return to === undefined || to === from ? [] : [{ from, to, start: Math.min(from, to), end: Math.max(from, to) }];
+	}).sort((a, b) => a.start - b.start).map(link => {
+		let lane = laneEnds.findIndex(end => end < link.start);
+		if (lane < 0) lane = Math.min(laneEnds.length, RESTORE_LANES.length - 1);
+		laneEnds[lane] = Math.max(laneEnds[lane] || 0, link.end);
+		return { ...link, lane };
+	});
+	state.graphWidth = PAD * 2 + LANE * (1 + laneEnds.length);
+	document.documentElement.style.setProperty('--graph-width', state.graphWidth + 'px');
 	const more = $('more');
 	more.disabled = false; more.textContent = 'Load older revisions';
 	more.hidden = !(state.history && state.history.truncated) || !!query;
@@ -418,6 +445,11 @@ function changesBar(added, removed, title) {
 	return bar;
 }
 
+function drawSelection(ns, x, y) {
+	lanes.append(svg(ns, 'circle', { cx: x, cy: y, r: 11, fill: 'var(--vscode-editor-background)' }));
+	lanes.append(svg(ns, 'circle', { cx: x, cy: y, r: 10, fill: 'none', stroke: 'var(--graph-focus)', 'stroke-width': 1.6, class: 'graph-selection' }));
+}
+
 function render() {
 	const top = viewport.scrollTop, height = viewport.clientHeight || 600;
 	const first = Math.max(0, Math.floor(top / ROW) - OVERSCAN);
@@ -426,9 +458,9 @@ function render() {
 	const head = state.history && state.history.headRevisionId;
 	const ns = 'http://www.w3.org/2000/svg';
 	lanes.replaceChildren();
-	lanes.setAttribute('width', String(PAD * 2 + LANE * 2));
+	lanes.setAttribute('width', String(state.graphWidth));
 	lanes.setAttribute('height', String(visible.length * ROW));
-	const x0 = PAD + LANE / 2, x1 = PAD + LANE + LANE / 2;
+	const x0 = PAD + LANE / 2;
 	const realStart = visible.length && visible[0].working ? 1 : 0;
 	const edge = { fill: 'none', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-opacity': .78 };
 	// Working row joins the chain with a dotted edge, as GitLens joins its WIP node.
@@ -438,17 +470,25 @@ function render() {
 	if (visible.length - realStart > 1) {
 		lanes.append(svg(ns, 'line', { ...edge, x1: x0, x2: x0, y1: Math.max(first, realStart) * ROW + ROW / 2, y2: Math.min(last, visible.length - 1) * ROW + ROW / 2, stroke: 'var(--lane-1)' }));
 	}
-	for (const row of state.rows) {
-		if (row.link === undefined) continue;
-		const a = row.i, b = row.link;
-		if (Math.max(a, b) < first || Math.min(a, b) > last) continue;
-		const y1 = a * ROW + ROW / 2, y2 = b * ROW + ROW / 2;
-		lanes.append(svg(ns, 'path', { ...edge, stroke: 'var(--lane-7)', 'stroke-dasharray': '0.1 4',
-			d: 'M' + x0 + ' ' + y1 + ' C' + x1 + ' ' + y1 + ' ' + x1 + ' ' + y1 + ' ' + x1 + ' ' + (y1 + ROW / 2) + ' L' + x1 + ' ' + (y2 - ROW / 2) + ' C' + x1 + ' ' + y2 + ' ' + x1 + ' ' + y2 + ' ' + x0 + ' ' + y2 }));
+	const links = state.restoreLinks.filter(link => link.end >= first && link.start < last);
+	const touchesSelection = link => visible[link.from].id === selected || visible[link.to].id === selected;
+	// Draw the selected relationship last so it stays legible when several restores share the same lane.
+	for (const link of links.sort((a, b) => Number(touchesSelection(a)) - Number(touchesSelection(b)))) {
+		const active = touchesSelection(link);
+		const { color, dash } = RESTORE_LANES[link.lane];
+		const x1 = x0 + (link.lane + 1) * LANE;
+		const y1 = link.from * ROW + ROW / 2, y2 = link.to * ROW + ROW / 2;
+		const bend = Math.sign(y2 - y1) * 8;
+		const arrow = x0 + 12;
+		lanes.append(svg(ns, 'path', { ...edge, stroke: color, 'stroke-width': active ? 3 : 2, 'stroke-opacity': active ? 1 : .8,
+			'stroke-dasharray': dash, class: 'restore-link',
+			d: 'M' + x0 + ' ' + y1 + ' H' + (x1 - 4) + ' Q' + x1 + ' ' + y1 + ' ' + x1 + ' ' + (y1 + bend) + ' V' + (y2 - bend) + ' Q' + x1 + ' ' + y2 + ' ' + (x1 - 4) + ' ' + y2 + ' H' + arrow }));
+		lanes.append(svg(ns, 'path', { fill: color, d: 'M' + arrow + ' ' + y2 + ' l6 -3.5 v7 z', 'fill-opacity': active ? 1 : .8 }));
 	}
 	for (let i = first; i < last; i++) {
 		const { r } = state.rows[i];
 		const y = i * ROW + ROW / 2;
+		if (r.id === selected) drawSelection(ns, x0, y);
 		if (r.working) { renderWorkingRow(i, y, ns, x0); continue; }
 		const color = nodeColor(r);
 		const isHead = r.id === head;
@@ -583,7 +623,7 @@ function select(id, compare) {
 	}
 	compareWith = undefined;
 	if (selected === id && detail && detail.id === id) return;
-	selected = id; plan = undefined; detail = undefined;
+	selected = id; plan = undefined; detail = undefined; detailError = undefined;
 	persist(); render(); renderMinimap(); renderInspector();
 	if (id !== 'working') vscode.postMessage({ type: 'select', revisionId: id });
 }
@@ -616,9 +656,10 @@ document.addEventListener('keydown', event => {
 new ResizeObserver(() => render()).observe(viewport);
 
 $('query').value = filter.query;
-$('query').addEventListener('input', () => { filter.query = $('query').value; persist(); applyFilter(); });
+$('query').addEventListener('input', () => { revealed = undefined; filter.query = $('query').value; persist(); applyFilter(); });
 for (const chip of document.querySelectorAll('#filters .chip')) {
 	const sub = chip.dataset.subsystem, toggle = chip.dataset.toggle;
+	revealed = undefined;
 	const pressed = () => sub ? filter.subsystems.includes(sub) : toggle === 'snapshots' ? filter.snapshots : filter.hideLayout;
 	chip.setAttribute('aria-pressed', String(pressed()));
 	chip.addEventListener('click', () => {
@@ -662,8 +703,10 @@ if (saved.guide) { $('guide').hidden = false; $('howto').setAttribute('aria-expa
 
 const CHANGE_MARK = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', removed: 'D', moved: 'M', create: 'A', replace: 'M', delete: 'D' };
 function changeRow(kind, label, extra, onclick, title, openAt, restore) {
-	return el('li', { class: onclick ? 'click' : '', onclick, title, tabindex: onclick ? 0 : undefined, onkeydown: onclick ? (e => { if (e.key === 'Enter') onclick(); }) : undefined }, [
-		el('span', { class: 'mark ' + kind, text: CHANGE_MARK[kind] || '•', 'aria-label': kind }),
+	return el('li', { class: onclick ? 'click' : '', onclick, title, tabindex: onclick ? 0 : undefined, onkeydown: onclick ? event => {
+		if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onclick(); }
+	} : undefined }, [
+		el('span', { class: 'mark ' + kind, text: CHANGE_MARK[kind] || '•', 'aria-label': kind, title: kind }),
 		el('span', { class: 'text', text: label }),
 		extra ? el('span', { class: 'lines', text: extra }) : null,
 		restore ? el('button', { type: 'button', class: 'open-at', text: 'Restore', title: 'Plan a restore of just this file', 'aria-label': 'Restore only ' + label, onclick: event => { event.stopPropagation(); restore(); } }) : null,
@@ -673,6 +716,10 @@ function changeRow(kind, label, extra, onclick, title, openAt, restore) {
 function section(title, countText, open, children) {
 	const box = el('details', open ? { open: true } : {}, [el('summary', {}, [el('span', { text: title }), el('span', { class: 'count', text: countText })])].concat(children));
 	return box;
+}
+
+function changedCount(count, singular) {
+	return count + ' ' + singular + (count === 1 ? '' : 's');
 }
 
 function renderInspector() {
@@ -715,7 +762,18 @@ function renderInspector() {
 		if (scrollPlan) { scrollPlan = false; requestAnimationFrame(() => { box.scrollIntoView({ block: 'nearest' }); const radio = box.querySelector('input:checked'); if (radio) radio.focus(); }); }
 	}
 	if (state.comparison) inspector.append(renderComparison());
-	if (!(detail && detail.id === r.id)) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Loading the files in this revision…' }));
+	if (detailError) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Could not load the files in this revision. ' + detailError }));
+	else if (!(detail && detail.id === r.id)) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Loading the files in this revision…' }));
+	const totals = lineTotals(r);
+	const canvasChanged = r.subsystems.includes('canvas');
+	if (r.changes.length || r.resources.length || canvasChanged || r.layoutOnly) {
+		inspector.append(el('div', { class: 'revision-summary', 'aria-label': 'Changes in this revision' }, [
+			r.changes.length ? el('span', { text: changedCount(r.changes.length, 'file') + ' changed' }) : null,
+			r.resources.length ? el('span', { text: changedCount(r.resources.length, 'resource') + ' changed' }) : null,
+			totals.added || totals.removed ? el('span', { text: '+' + totals.added + ' / −' + totals.removed + ' lines' }) : null,
+			canvasChanged || r.layoutOnly ? el('span', { text: r.layoutOnly ? 'Canvas layout only' : 'Canvas layout changed' }) : null,
+		]));
+	}
 
 	const parent = r.parentId && state.history ? state.history.revisions.find(item => item.id === r.parentId) : undefined;
 	const restored = r.restoredFrom && state.history ? state.history.revisions.find(item => item.id === r.restoredFrom) : undefined;
@@ -725,15 +783,27 @@ function renderInspector() {
 	add('Kind', isHead ? 'Current revision' : r.kind === 'checkpoint' ? 'Automatic checkpoint' : r.kind === 'snapshot' ? 'Named snapshot' : r.kind === 'restore' ? 'Restore (' + (r.restoreScope || 'full') + ')' : 'Revision');
 	add('Operation', r.operation);
 	if (r.agent) add('Agent', r.agent.source + (r.agent.task ? ' · ' + r.agent.task : '') + (r.agent.outcome ? ' · ' + r.agent.outcome : ''));
-	add('Resources', String(r.resourceCount) + ' in this revision');
-	add('Files', String(r.fileCount));
+	add('Resources stored', String(r.resourceCount));
+	add('Files stored', String(r.fileCount));
 	add('Parent', parent ? '#' + parent.sequence + ' ' + parent.label : r.parentId ? r.parentId.slice(0, 8) + ' (older history)' : 'None (first revision)');
 	if (restored) add('Restored from', '#' + restored.sequence + ' ' + restored.label);
 	add('Id', r.id.slice(0, 12));
 	add('Code', r.authoring === 'manual' ? 'Written by hand in the code editor' : r.authoring === 'generated' ? 'Generated by the canvas' : '');
-	inspector.append(section('Details', '', false, [meta, el('div', { class: 'actions inline' }, [
+	const revisionDetails = section('Revision information', '', false, [meta, el('div', { class: 'actions inline' }, [
 		isHead ? null : el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'compare', from: r.id, to: 'working' }), text: 'Compare resources with now' }),
-	])]));
+	])]);
+
+	if (r.changes.length) {
+		const rows = r.changes.map(change => {
+			const label = change.change === 'renamed' ? change.from + ' → ' + change.path : change.path;
+			const lines = [change.addedLines ? '+' + change.addedLines : '', change.removedLines ? '−' + change.removedLines : ''].filter(Boolean).join(' ');
+			const openDiff = () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: change.path, against: 'parent' });
+			const openAt = change.change === 'modified' ? () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: change.path }) : undefined;
+			const restore = change.change === 'modified' && !isHead ? () => restoreFile(change.path) : undefined;
+			return changeRow(change.change, label, lines, openDiff, 'Open the change in the diff editor', openAt, restore);
+		});
+		inspector.append(section('Changed files', String(rows.length), true, [el('ul', { class: 'revision-changes' }, rows)]));
+	}
 
 	const canvasItems = [];
 	if (r.layoutOnly) canvasItems.push(changeRow('modified', 'Layout only: nothing in Terraform changed'));
@@ -744,25 +814,17 @@ function renderInspector() {
 	const resourceItems = [];
 	for (const change of r.resources) {
 		resourceItems.push(changeRow(change.change, change.change === 'renamed' && change.from ? change.from + ' → ' + change.address : change.address, change.file || ''));
-		for (const attribute of change.attributes || []) {
-			resourceItems.push(el('div', { class: 'attr' }, [
-				el('div', { text: attribute.path }),
-				attribute.before !== undefined ? el('div', { class: 'before', text: attribute.before }) : null,
-				attribute.after !== undefined ? el('div', { class: 'after', text: attribute.after }) : null,
-			]));
-		}
+		if (change.attributes?.length) resourceItems.push(el('li', { class: 'resource-attributes' }, change.attributes.map(attribute => el('div', { class: 'attr' }, [
+			el('strong', { text: attribute.path }),
+			attribute.before !== undefined ? el('div', { class: 'attribute-value' }, [el('span', { text: 'Before' }), el('code', { class: 'before', text: attribute.before })]) : null,
+			attribute.after !== undefined ? el('div', { class: 'attribute-value' }, [el('span', { text: 'After' }), el('code', { class: 'after', text: attribute.after })]) : null,
+		]))));
 	}
-	if (resourceItems.length) inspector.append(section('Resources', String(r.resources.length), r.resources.length <= 20, resourceItems));
-
-	const code = r.changes.filter(c => c.change === 'modified');
-	if (code.length) inspector.append(section('Code', String(code.length), true, code.map(c => changeRow('modified', c.path, '+' + c.addedLines + ' −' + c.removedLines, () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }), 'Open the change in the diff editor', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: c.path }), isHead ? undefined : () => restoreFile(c.path)))));
-
-	const structure = r.changes.filter(c => c.change !== 'modified');
-	if (structure.length) inspector.append(section('Files', String(structure.length), true, structure.map(c => changeRow(c.change, c.change === 'renamed' ? c.from + ' → ' + c.path : c.path, c.change === 'added' ? '+' + c.addedLines : c.change === 'deleted' ? '−' + c.removedLines : '', c.change === 'deleted' ? undefined : () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' })))));
-
-	if (!canvasItems.length && !resourceItems.length && !code.length && !structure.length) inspector.append(el('p', { class: 'status', text: r.kind === 'checkpoint' ? 'A checkpoint stores the files as they were; it changes nothing itself.' : 'No file, resource or layout changed in this revision.' }));
+	if (resourceItems.length) inspector.append(section('Changed resources', String(r.resources.length), r.resources.length <= 20, [el('ul', { class: 'revision-changes' }, resourceItems)]));
+	if (!r.changes.length && !resourceItems.length && !canvasChanged && !r.layoutOnly) inspector.append(el('p', { class: 'status', text: r.kind === 'checkpoint' ? 'This checkpoint stores the current files and layout.' : 'No file, resource or layout changed in this revision.' }));
+	inspector.append(revisionDetails);
 	if (detail && detail.id === r.id && detail.files) {
-		inspector.append(section('All files in this revision', String(detail.files.length), false, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: file.name }), isHead ? undefined : () => restoreFile(file.name)))));
+		inspector.append(section('Stored files', String(detail.files.length), false, [el('ul', { class: 'revision-changes' }, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: file.name }), isHead ? undefined : () => restoreFile(file.name))))]));
 		if (detail.unparsedFiles && detail.unparsedFiles.length) inspector.append(el('div', { class: 'finding', text: 'These files had syntax errors when recorded, so their resources are not listed: ' + detail.unparsedFiles.join(', ') }));
 	}
 
@@ -902,7 +964,7 @@ window.addEventListener('message', event => {
 	}
 	if (message.type === 'state') {
 		state.architectures = message.architectures;
-		if (state.architectureId !== message.architectureId) state.health = undefined;
+		if (state.architectureId !== message.architectureId) { state.health = undefined; revealed = undefined; }
 		state.architectureId = message.architectureId;
 		state.history = message.history;
 		state.error = message.error;
@@ -911,15 +973,18 @@ window.addEventListener('message', event => {
 		const select = $('architecture');
 		select.replaceChildren(...message.architectures.map(a => el('option', { value: a.architectureId, selected: a.architectureId === message.architectureId, text: a.name + (a.open ? ' (open)' : '') })));
 		if (message.selectRevisionId) selected = message.selectRevisionId;
+		if (message.revealRevisionId) revealed = message.revealRevisionId;
 		if (state.history && selected && !state.history.revisions.some(r => r.id === selected)) selected = undefined;
 		if (state.history && !selected && state.history.revisions.length) selected = state.history.revisions[0].id;
-		busy = false; plan = undefined; state.comparison = undefined;
+		busy = false; plan = undefined; detailError = undefined; state.comparison = undefined;
 		renderBanner(); renderSaveState(); applyFilter(); renderInspector();
 		if (selected) vscode.postMessage({ type: 'select', revisionId: selected, quiet: true });
 		const index = visible.findIndex(r => r.id === selected);
 		if (message.selectRevisionId && index >= 0) viewport.scrollTop = Math.max(0, index * ROW - viewport.clientHeight / 2);
 	} else if (message.type === 'detail') {
-		if (message.revision && message.revision.id === selected) { detail = message.revision; renderInspector(); }
+		if (message.revision && message.revision.id === selected) { detail = message.revision; detailError = undefined; renderInspector(); }
+	} else if (message.type === 'detailError') {
+		if (message.revisionId === selected) { detail = undefined; detailError = message.message; renderInspector(); }
 	} else if (message.type === 'plan') {
 		busy = false;
 		if (message.plan && message.plan.targetRevisionId === selected) { plan = message.plan; renderInspector(); }

@@ -6,7 +6,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { randomBytes } from 'node:crypto';
-import { commands, l10n, Uri, window, type ExtensionContext, type WebviewView, type WebviewViewProvider } from 'vscode';
+import { commands, l10n, Uri, window, workspace, type ExtensionContext, type WebviewView, type WebviewViewProvider } from 'vscode';
 import { describeOrigin, groupRevisionsByDay, recentlyModifiedResources, summarizeWorkingState, type ArchitectureHistory, type RevisionSummary, type WorkingState, type WorkingSummary } from './revisionModel.ts';
 import type { RevisionService } from './revisionService.ts';
 
@@ -45,11 +45,12 @@ export interface ExplorerPage {
 	readonly history?: ArchitectureHistory;
 	readonly working?: WorkingSummary;
 	readonly selectedRevisionId?: string;
+	readonly revisionRetentionLimit?: number;
 	readonly error?: string;
 	readonly now: number;
 }
 
-function revisionItem(revision: RevisionSummary, page: ExplorerPage, extra = ''): string {
+function revisionItem(revision: RevisionSummary, page: ExplorerPage, searchable = false): string {
 	const head = page.history?.headRevisionId === revision.id;
 	const selected = page.selectedRevisionId === revision.id;
 	const tags = [
@@ -60,8 +61,17 @@ function revisionItem(revision: RevisionSummary, page: ExplorerPage, extra = '')
 		revision.origin === 'ai' ? '<span class="tag ai">AI</span>' : '',
 		revision.layoutOnly ? '<span class="tag">Layout</span>' : '',
 	].join('');
-	return `<li><button type="button" class="rev${selected ? ' selected' : ''}" data-action="reveal" data-revision="${escapeHtml(revision.id)}" title="${escapeHtml(`${revision.label}\n${describeOrigin(revision)} · ${new Date(revision.createdMs).toLocaleString()}`)}">
-<span class="dot ${escapeHtml(revision.kind)}${revision.origin === 'ai' ? ' ai' : ''}"></span><span class="text">${escapeHtml(revision.name && revision.kind === 'snapshot' ? revision.label : revision.label)}</span>${tags}${extra}<span class="when">${escapeHtml(ago(revision.createdMs, page.now))}</span></button></li>`;
+	const search = searchable ? ` data-search="${escapeHtml([revision.name, revision.label, revision.description, revision.operation, describeOrigin(revision), ...revision.changes.map(change => change.path), ...revision.resources.map(change => change.address)].join(' ').toLowerCase())}"` : '';
+	return `<li${search}><button type="button" class="rev${selected ? ' selected' : ''}"${selected ? ' aria-current="true"' : ''} data-action="reveal" data-revision="${escapeHtml(revision.id)}" title="${escapeHtml(`${revision.label}\n${describeOrigin(revision)} · ${new Date(revision.createdMs).toLocaleString()}`)}">
+<span class="dot ${escapeHtml(revision.kind)}${revision.origin === 'ai' ? ' ai' : ''}"></span><span class="text">${escapeHtml(revision.label)}</span>${tags}<span class="when">${escapeHtml(ago(revision.createdMs, page.now))}</span></button></li>`;
+}
+
+function revisionPreview(revision: RevisionSummary): string {
+	const files = revision.changes.slice(0, 4).map(change => `<li class="preview-file"><span class="mark ${change.change}" aria-hidden="true">${change.change[0].toUpperCase()}</span><span>${escapeHtml(change.path)} <small>${escapeHtml(change.change)}</small></span></li>`).join('');
+	const changes = `${revision.changes.length} file${revision.changes.length === 1 ? '' : 's'} · ${revision.resources.length} resource${revision.resources.length === 1 ? '' : 's'} changed`;
+	const remaining = revision.changes.length - 4;
+	return `<p class="preview-title">${escapeHtml(revision.name || revision.label)}</p><p class="note">${escapeHtml(describeOrigin(revision))} · #${revision.sequence} · ${revision.layoutOnly ? 'Layout only' : changes}</p>${files ? `<ul>${files}</ul>` : ''}${remaining > 0 ? `<p class="note">${remaining} more in the revision graph</p>` : ''}
+<button type="button" class="link" data-action="reveal" data-revision="${escapeHtml(revision.id)}">View revision details in graph</button>`;
 }
 
 function group(title: string, body: string, open = true, count?: number, className?: string): string {
@@ -95,6 +105,8 @@ export function buildExplorerHtml(page: ExplorerPage, nonce: string, cspSource: 
 		body += group('Current revision', head
 			? `<ul>${revisionItem(head, page)}</ul><p class="note">${escapeHtml(describeOrigin(head))} · ${head.resourceCount} resources · ${head.fileCount} files</p>`
 			: '<p class="note">No revision yet. The first save or snapshot starts the history.</p>');
+		const selected = revisions.find(item => item.id === page.selectedRevisionId) ?? head;
+		if (selected) { body += group('Revision details', revisionPreview(selected)); }
 		const working = page.working;
 		if (working) {
 			const files = working.files.map(file => `<li class="file"><span class="mark ${file.state === 'unsaved' ? 'unsaved' : 'saved'}" title="${file.state === 'unsaved' ? 'Unsaved in the editor' : 'Saved'}">${file.state === 'unsaved' ? '●' : '✓'}</span>${escapeHtml(file.path)}</li>`).join('');
@@ -110,12 +122,14 @@ export function buildExplorerHtml(page: ExplorerPage, nonce: string, cspSource: 
 		body += group('Recently modified resources', resources.length
 			? `<ul>${resources.map(item => `<li><button type="button" class="rev" data-action="reveal" data-revision="${escapeHtml(item.revisionId)}"><span class="mark ${escapeHtml(item.change)}">${escapeHtml(item.change[0].toUpperCase())}</span><span class="text mono">${escapeHtml(item.address)}</span><span class="when">${escapeHtml(ago(item.at, page.now))}</span></button></li>`).join('')}</ul>`
 			: '<p class="note">No resource changes recorded yet.</p>', false, resources.length);
+		body += group('History retention', `<p class="note">${history.total} revisions · ${escapeHtml(bytes(history.storageBytes))} stored on this computer.${history.corruptRecords ? ` ${history.corruptRecords} damaged records skipped.` : ''}</p>
+${page.revisionRetentionLimit !== undefined ? `<p class="note">Target per architecture: <strong>${page.revisionRetentionLimit} revisions</strong></p>` : ''}
+<p class="note">When a new revision is recorded, CloudForge trims the oldest eligible revisions. Named snapshots, the current revision, and recent restores with their undo checkpoints are kept.</p>
+<button type="button" class="link" data-action="retention">Change retention limit</button><button type="button" class="link" data-action="settings">History settings</button><button type="button" class="link" data-action="backups">Older file backups…</button>`, false);
 		const days = groupRevisionsByDay(revisions.slice(0, 60), page.now);
 		body += group('Architecture history', revisions.length
-			? `<input type="search" id="filter" placeholder="Filter history ( / )" aria-label="Filter history"><ul id="history">${days.map(day => `<li class="day" role="presentation">${escapeHtml(day.label)}</li>${day.revisions.map(item => revisionItem(item, page)).join('')}`).join('')}</ul>${revisions.length > 60 || history.truncated ? '<button type="button" class="link" data-action="graph">Show all in the revision graph</button>' : ''}`
+			? `<input type="search" id="filter" placeholder="Filter revisions, files, resources" aria-label="Filter history"><p class="note" id="no-results" role="status" hidden>No revisions match.</p><ul id="history">${days.map(day => `<li class="day" role="presentation">${escapeHtml(day.label)}</li>${day.revisions.map(item => revisionItem(item, page, true)).join('')}`).join('')}</ul>${revisions.length > 60 || history.truncated ? '<button type="button" class="link" data-action="graph">Show all in the revision graph</button>' : ''}`
 			: '<p class="note">No revisions yet.</p>', true, history.total, 'grow');
-		body += group('Storage and settings', `<p class="note">${history.total} revisions · ${escapeHtml(bytes(history.storageBytes))} on this computer, outside the project folder. Git is not needed.${history.corruptRecords ? ` ${history.corruptRecords} damaged records skipped.` : ''}</p>
-<button type="button" class="link" data-action="settings">History settings</button><button type="button" class="link" data-action="backups">Older file backups…</button>`, false);
 	}
 	const headId = page.history?.headRevisionId;
 	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
@@ -159,6 +173,10 @@ details input { margin: 2px 12px 4px; width: calc(100% - 24px); }
 .tag.restore { color: var(--vscode-charts-orange); }
 .tag.ai { color: var(--vscode-charts-purple); }
 .file { padding: 2px 12px; display: flex; gap: 6px; align-items: baseline; }
+.preview-title { margin: 4px 12px; font-weight: 600; overflow-wrap: anywhere; }
+.preview-file { display: flex; gap: 6px; align-items: baseline; margin: 2px 12px; overflow-wrap: anywhere; }
+.preview-file .mark { flex: none; }
+.preview-file small { color: var(--vscode-descriptionForeground); }
 .mark { font-weight: 700; font-size: 11px; width: 10px; }
 .mark.added { color: var(--vscode-gitDecoration-addedResourceForeground); }
 .mark.modified, .mark.moved, .mark.unsaved { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
@@ -186,10 +204,13 @@ document.addEventListener('click', event => {
 	vscode.postMessage({ type: target.dataset.action, revisionId: target.dataset.revision });
 });
 const filter = document.getElementById('filter');
-if (filter) filter.addEventListener('input', () => {
-	const query = filter.value.toLowerCase();
+const savedFilter = vscode.getState();
+const architecture = document.getElementById('architecture').value;
+function applyFilter() {
+	const query = filter.value.trim().toLowerCase();
 	let day;
 	let shown = false;
+	let found = false;
 	for (const item of document.querySelectorAll('#history li')) {
 		if (item.classList.contains('day')) {
 			if (day) day.hidden = !shown;
@@ -197,13 +218,22 @@ if (filter) filter.addEventListener('input', () => {
 			shown = false;
 			continue;
 		}
-		item.hidden = !!query && !item.textContent.toLowerCase().includes(query);
+		item.hidden = !!query && !(item.dataset.search || '').includes(query);
 		shown = shown || !item.hidden;
+		found = found || !item.hidden;
 	}
 	if (day) day.hidden = !shown;
-});
+	document.getElementById('no-results').hidden = found;
+	vscode.setState({ architecture, query: filter.value });
+}
+if (filter) {
+	if (savedFilter?.architecture === architecture) filter.value = savedFilter.query || '';
+	filter.addEventListener('input', applyFilter);
+	applyFilter();
+}
 // GitLens-style keys: / filters, arrows move between revisions, Enter opens the selected one.
 document.addEventListener('keydown', event => {
+	if (event.target.matches('input, select, textarea')) return;
 	if (event.key === '/' && filter && document.activeElement !== filter) { filter.focus(); event.preventDefault(); return; }
 	if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
 	const rows = [...document.querySelectorAll('.rev')].filter(row => row.offsetParent);
@@ -242,7 +272,7 @@ export function activateHistoryExplorer(context: ExtensionContext, service: Revi
 		const project = host.project();
 		architectureId = current();
 		const architectures = (project?.architectures ?? []).map(item => ({ architectureId: item.architectureId, name: item.displayName, open: item.architectureId === host.openArchitectureId() }));
-		let page: ExplorerPage = { architectures, now: Date.now(), ...(architectureId ? { architectureId } : {}) };
+		let page: ExplorerPage = { architectures, now: Date.now(), revisionRetentionLimit: service.revisionRetentionLimit, ...(architectureId ? { architectureId } : {}) };
 		if (!project || !architectureId) {
 			page = { ...page, error: l10n.t('Open a CloudForge project to see its architecture history.') };
 		} else {
@@ -310,6 +340,9 @@ export function activateHistoryExplorer(context: ExtensionContext, service: Revi
 					case 'settings':
 						await commands.executeCommand('workbench.action.openSettings', 'cloudforge.history');
 						return;
+					case 'retention':
+						await commands.executeCommand('workbench.action.openSettings', '@id:cloudforge.history.maxRevisions');
+						return;
 					case 'backups':
 						await commands.executeCommand('cloudforge.restoreFromHistory');
 						return;
@@ -323,6 +356,9 @@ export function activateHistoryExplorer(context: ExtensionContext, service: Revi
 	context.subscriptions.push(
 		window.registerWebviewViewProvider('cloudforge.restore', provider, { webviewOptions: { retainContextWhenHidden: false } }),
 		commands.registerCommand('cloudforge.refreshRestore', () => render()),
+		workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('cloudforge.history.maxRevisions')) { void render(); }
+		}),
 	);
 	return {
 		// Saves and layout moves arrive in bursts; one redraw per burst is enough.

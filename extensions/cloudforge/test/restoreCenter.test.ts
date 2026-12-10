@@ -320,3 +320,30 @@ test('a canvas restore replaces the layout: positions the revision did not store
 	assert.equal(JSON.stringify(restored).includes('900'), false, 'later moves are not carried over');
 	assert.equal(JSON.stringify(restored).includes('"n"'), false, 'later drawings are not carried over');
 });
+
+test('flushing history before restore waits for an in-flight revision', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	let finish!: () => void;
+	const gate = new Promise<void>(resolve => { finish = resolve; });
+	let calls = 0;
+	const service = new RevisionService(async <T>() => {
+		calls++;
+		await gate;
+		return { ok: true, value: { recorded: true, revision: raw(calls) } as T };
+	}, () => 500);
+	const recorder = new ChangeRecorder(service, { writeDelayMs: 1, layoutDelayMs: 1, recordLayout: () => true });
+	recorder.noteWrite(ref, { origin: 'user', operation: 'save' });
+	t.mock.timers.tick(1);
+	assert.equal(calls, 1);
+	let flushed = false;
+	const wait = recorder.flushAll().then(() => { flushed = true; });
+	await new Promise(resolve => setImmediate(resolve));
+	try {
+		assert.equal(flushed, false, 'restore must wait for the current History write');
+		assert.equal(recorder.isPending(ref), true);
+	} finally {
+		finish();
+		await wait;
+	}
+	assert.equal(recorder.isPending(ref), false);
+});
