@@ -171,6 +171,7 @@ export function Studio() {
 	const [hostNotice, setHostNotice] = useState<HostNotice | null>(null);
 	const [liveProjection, setLiveProjection] = useState<LiveProjectionState>(() => initialLiveProjectionState());
 	const liveProjectionRef = useRef<LiveProjectionState>(liveProjection);
+	const nativeProjectionBase = useRef<Architecture | null>(null);
 	liveProjectionRef.current = liveProjection;
 	const [pendingConflicts, setPendingConflicts] = useState<readonly SourceFieldConflict[]>([]);
 	const pendingConflictsRef = useRef<readonly SourceFieldConflict[]>([]);
@@ -513,6 +514,8 @@ export function Studio() {
 					}
 					setHostSnapshot(incoming.graph);
 					hostGraphRef.current = incoming.graph;
+					const rebaseBase = sameArch ? nativeProjectionBase.current ?? priorBaseline : null;
+					nativeProjectionBase.current = null;
 					const resetLive = initialLiveProjectionState(incoming.graph.sourceRevision);
 					liveProjectionRef.current = resetLive;
 					setLiveProjection(resetLive);
@@ -544,11 +547,11 @@ export function Studio() {
 					if (incoming.viewState?.viewports) {
 						viewport.current = { ...viewport.current, ...incoming.viewState.viewports };
 					}
-					if (sameArch && priorBaseline) {
+					if (sameArch && rebaseBase) {
 						const nextConflicts = reconcilePendingConflicts(
 							pendingConflictsRef.current,
 							architectureRef.current,
-							priorBaseline,
+							rebaseBase,
 							projected.architecture,
 							incoming.graph.sourceRevision,
 						);
@@ -572,7 +575,7 @@ export function Studio() {
 						dispatch({ type: 'replace', architecture: projected.architecture });
 						hostBridge.post({ type: 'requestRecoveryHistory' });
 					} else {
-						dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(priorBaseline ? { base: priorBaseline } : {}), ...(idMap.size ? { rekey: idMap } : {}), preserveConflicts: true } : { type: 'replace', architecture: projected.architecture });
+						dispatch(sameArch ? { type: 'rebase', architecture: projected.architecture, ...(rebaseBase ? { base: rebaseBase } : {}), ...(idMap.size ? { rekey: idMap } : {}), preserveConflicts: true } : { type: 'replace', architecture: projected.architecture });
 					}
 					setHostBaseline(projected.architecture);
 					hostBaselineRef.current = projected.architecture;
@@ -667,6 +670,7 @@ export function Studio() {
 						setHostSnapshot(null);
 						setHostBaseline(null);
 						setHostNotice(null);
+						nativeProjectionBase.current = null;
 						const emptyLive = initialLiveProjectionState();
 						liveProjectionRef.current = emptyLive;
 						setLiveProjection(emptyLive);
@@ -739,6 +743,10 @@ export function Studio() {
 					const nextLive = reduceLiveProjectionState(liveProjectionRef.current, { type: 'incoming', payload: projection });
 					liveProjectionRef.current = nextLive;
 					setLiveProjection(nextLive);
+					if (projection.status === 'saved' && nativeProjectionBase.current && hostBaselineRef.current) {
+						dispatch({ type: 'rebase', architecture: hostBaselineRef.current, base: nativeProjectionBase.current, preserveConflicts: true });
+						nativeProjectionBase.current = null;
+					}
 					if (projection.status === 'invalid' || projection.status === 'stale' || projection.status === 'unavailable' || projection.status === 'saved' || !projection.graph) {
 						break;
 					}
@@ -746,7 +754,7 @@ export function Studio() {
 					// The disk baseline stays what the files last said. The unsaved editor
 					// overlay is rebased onto the canvas only, so a later save still sees
 					// those edits and does not treat the buffer as already written.
-					const priorBaseline = hostBaselineRef.current;
+					const priorBaseline = nativeProjectionBase.current ?? hostBaselineRef.current;
 					const idMap = snapshotIdMap(liveGraph.nodes, [architectureRef.current, priorBaseline]);
 					const rekey = createRekeyer(idMap);
 					const previousBaseline = rekey(priorBaseline);
@@ -782,6 +790,7 @@ export function Studio() {
 							setConflictDialogOpen(false);
 						}
 					}
+					nativeProjectionBase.current = nextBaseline;
 					dispatch({
 						type: 'rebase',
 						architecture: nextBaseline,
@@ -1689,6 +1698,22 @@ export function Studio() {
 	}, [hostBridge.isHosted, saveAllOpen, architecture, hostBaseline, saveAllPreview, saveAllFiles, hostSnapshot?.sourceRevision, saving, liveProjection, pendingConflicts, findings, validationRun, engineReport, enginePlanReport]);
 
 	const errorCount = useMemo(() => findings.filter(item => item.severity === 'error').length, [findings]);
+	// The project, side bar and Problems get the canvas's own checks so they count what this header counts.
+	const postedChecks = useRef('');
+	useEffect(() => {
+		if (!hostBridge.isHosted || !hostSnapshot) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			const local = findings.filter(item => item.source === 'local').map(item => ({ resourceId: item.resourceId, severity: item.severity, message: item.message }));
+			const key = hostSnapshot.architectureId + '\n' + JSON.stringify(local);
+			if (key !== postedChecks.current) {
+				postedChecks.current = key;
+				hostBridge.post({ type: 'canvasChecks', findings: local });
+			}
+		}, 300);
+		return () => clearTimeout(timer);
+	}, [findings, hostSnapshot]);
 	const warningCount = useMemo(() => findings.filter(item => item.severity === 'warning').length, [findings]);
 
 	const architectureGuidance = useMemo(() => {

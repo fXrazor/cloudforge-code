@@ -51,6 +51,7 @@ import {
 	type CanvasOfflineMirrorReadiness,
 	type CanvasSchemaDiffReport,
 	type CanvasViewState,
+	type CanvasCheckFinding,
 	type DraftSaveApplyResult,
 	type DraftSaveError,
 	type DraftSavePreviewResult,
@@ -69,6 +70,8 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
+	/** Publish Studio checks for this architecture. */
+	onCanvasChecks?(graph: CanvasGraphSnapshot, findings: readonly CanvasCheckFinding[]): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
@@ -628,6 +631,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 		});
 		const disposeListener = panel.onDidDispose(() => {
+			if (this.graph) { this.host.onCanvasChecks?.(this.graph, []); }
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
@@ -709,7 +713,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -779,6 +783,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'dirtyState':
 				this.setDirty(message.dirty);
+				return;
+			case 'canvasChecks':
+				if (this.graph) {
+					this.host.onCanvasChecks?.(this.graph, message.findings);
+				}
 				return;
 			case 'viewState':
 				if (this.graph) {

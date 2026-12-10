@@ -82,7 +82,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
@@ -702,6 +702,9 @@ export function activate(context: ExtensionContext): void {
 	const problems = languages.createDiagnosticCollection('cloudforge');
 	const lintProblems = languages.createDiagnosticCollection('cloudforge-lint');
 	context.subscriptions.push(lintProblems);
+	/** The canvas's own checks (Studio fields, ranges and rules), so Problems lists what the canvas counts. */
+	const canvasProblems = languages.createDiagnosticCollection('cloudforge-canvas');
+	context.subscriptions.push(canvasProblems);
 	const planOutput = window.createOutputChannel(l10n.t('CloudForge Plan'));
 	const deployOutput = window.createOutputChannel(l10n.t('CloudForge Deploy'));
 	context.subscriptions.push(deployOutput);
@@ -787,9 +790,22 @@ export function activate(context: ExtensionContext): void {
 	const architectureDiagnosticsById = new Map<string, { readonly errors: number; readonly warnings: number }>();
 	const lintDiagnosticsByArchId = new Map<string, { readonly errors: number; readonly warnings: number }>();
 	const lintUrisByArchId = new Map<string, readonly Uri[]>();
+	const canvasChecksByArchId = new Map<string, { readonly errors: number; readonly warnings: number }>();
+	const canvasCheckUrisByArchId = new Map<string, readonly Uri[]>();
 	const architectureDiagnosticsChanged = new EventEmitter<void>();
 	context.subscriptions.push(architectureDiagnosticsChanged);
 
+	function diagnosticArchitectureFolder(graph: Pick<ArchitectureGraph, 'workspaceId' | 'architectureId'>): Uri | undefined {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const architecture = project?.workspaceId === graph.workspaceId
+			? project.architectures.find(item => item.architectureId === graph.architectureId) : undefined;
+		const projectFolder = controller?.projectFolder();
+		return projectFolder && architecture?.source === 'local' && isPathComponent(architecture.displayName)
+			? Uri.joinPath(projectFolder, 'architectures', architecture.displayName) : undefined;
+	}
+
+	const canvasPublishTokens = new Map<string, object>();
 	let problemsGeneration = 0;
 	function syncProblems(
 		graph: ArchitectureGraph | undefined,
@@ -806,16 +822,14 @@ export function activate(context: ExtensionContext): void {
 			lintDiagnosticsByArchId.clear();
 			lintUrisByArchId.clear();
 			lintProblems.clear();
+			canvasChecksByArchId.clear();
+			canvasCheckUrisByArchId.clear();
+			canvasPublishTokens.clear();
+			canvasProblems.clear();
 		}
 		let errorCount = 0;
 		let warningCount = 0;
-		const controller = projectControllerRef.current;
-		const project = controller?.current;
-		const architecture = project?.workspaceId === graph.workspaceId
-			? project.architectures.find(item => item.architectureId === graph.architectureId) : undefined;
-		const projectFolder = controller?.projectFolder();
-		const folder = projectFolder && architecture?.source === 'local' && isPathComponent(architecture.displayName)
-			? Uri.joinPath(projectFolder, 'architectures', architecture.displayName) : undefined;
+		const folder = diagnosticArchitectureFolder(graph);
 		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
 		const pushDiag = (uri: Uri | undefined, diag: Diagnostic) => {
 			if (diag.severity === DiagnosticSeverity.Error) { errorCount++; }
@@ -862,6 +876,60 @@ export function activate(context: ExtensionContext): void {
 		}
 		architectureDiagnosticsById.set(graph.architectureId, { errors: errorCount, warnings: warningCount });
 		architectureDiagnosticsChanged.fire();
+	}
+
+	/**
+	 * Publishes the canvas's own checks for one architecture: on the resource's file and line when the
+	 * resource has an existing source file. Draft findings remain in Studio and the architecture count.
+	 */
+	function syncCanvasChecks(workspaceId: string, architectureId: string, findings: readonly CanvasCheckFinding[]): void {
+		for (const uri of canvasCheckUrisByArchId.get(architectureId) ?? []) {
+			canvasProblems.delete(uri);
+		}
+		canvasCheckUrisByArchId.delete(architectureId);
+		const token = {};
+		if (findings.length) { canvasPublishTokens.set(architectureId, token); }
+		else { canvasPublishTokens.delete(architectureId); }
+		if (architectureDiagnosticsWorkspace !== undefined && architectureDiagnosticsWorkspace !== workspaceId) {
+			return;
+		}
+		const before = canvasChecksByArchId.get(architectureId);
+		const graph = provider.getGraph();
+		const nodes = graph?.workspaceId === workspaceId && graph.architectureId === architectureId ? new Map(graph.nodes.map(node => [node.id, node])) : new Map<string, GraphNode>();
+		const folder = diagnosticArchitectureFolder({ workspaceId, architectureId });
+		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
+		let errors = 0;
+		let warnings = 0;
+		for (const finding of findings) {
+			const node = nodes.get(finding.resourceId);
+			if (finding.severity === 'error') { errors++; } else { warnings++; }
+			const rel = node?.sourceFile;
+			if (!folder || !rel || !isValidTfFileName(rel)) { continue; }
+			const uri = Uri.joinPath(folder, rel);
+			const line = node?.sourceLine && node.sourceLine > 0 ? node.sourceLine - 1 : 0;
+			const label = node ? (node.resourceType ? `${node.resourceType}.${node.name}` : node.name) : undefined;
+			const diag = new Diagnostic(new Range(line, 0, line, 0), label ? `${label}: ${finding.message}` : finding.message, finding.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
+			diag.source = 'CloudForge canvas';
+			const bucket = byUri.get(uri.toString()) ?? { uri, list: [] };
+			bucket.list.push(diag);
+			byUri.set(uri.toString(), bucket);
+		}
+		for (const { uri, list } of byUri.values()) {
+			void workspace.fs.stat(uri).then(stat => {
+				if (canvasPublishTokens.get(architectureId) === token && (stat.type & FileType.File) !== 0) {
+					canvasProblems.set(uri, list);
+				}
+			}, () => { /* Draft-only or missing files have no native Problems destination. */ });
+		}
+		canvasCheckUrisByArchId.set(architectureId, [...byUri.values()].map(bucket => bucket.uri));
+		if (findings.length) {
+			canvasChecksByArchId.set(architectureId, { errors, warnings });
+		} else {
+			canvasChecksByArchId.delete(architectureId);
+		}
+		if (before?.errors !== (findings.length ? errors : undefined) || before?.warnings !== (findings.length ? warnings : undefined)) {
+			architectureDiagnosticsChanged.fire();
+		}
 	}
 
 	let bufferCaptureGeneration = 0;
@@ -2258,6 +2326,9 @@ export function activate(context: ExtensionContext): void {
 		onSelectNode() {
 			// Selection is preserved inside the canvas state; native tree selection stays non-destructive.
 		},
+		onCanvasChecks(graph, findings) {
+			syncCanvasChecks(graph.workspaceId, graph.architectureId, findings);
+		},
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
 		onCompareHistoryFile: async (_workspaceId, architectureId, fileName, stepId) => {
@@ -3018,7 +3089,7 @@ export function activate(context: ExtensionContext): void {
 		tfWatcher,
 		tfWatcher.onDidChange(uri => { if (isTerraformUri(uri)) { scheduleTfRefresh(); } }),
 		tfWatcher.onDidCreate(uri => { if (isTerraformUri(uri)) { scheduleTfRefresh(); } }),
-		tfWatcher.onDidDelete(uri => { if (isTerraformUri(uri)) { problems.delete(uri); scheduleTfRefresh(); } }),
+		tfWatcher.onDidDelete(uri => { if (isTerraformUri(uri)) { problems.delete(uri); canvasProblems.delete(uri); scheduleTfRefresh(); } }),
 	);
 	context.subscriptions.push({
 		dispose() {
@@ -5006,12 +5077,13 @@ export function activate(context: ExtensionContext): void {
 			}
 			const graphCounts = architectureDiagnosticsById.get(architectureId);
 			const lintCounts = lintDiagnosticsByArchId.get(architectureId);
-			if (!graphCounts && !lintCounts) {
+			const canvasCounts = canvasChecksByArchId.get(architectureId);
+			if (!graphCounts && !lintCounts && !canvasCounts) {
 				return undefined;
 			}
 			return {
-				errors: (graphCounts?.errors ?? 0) + (lintCounts?.errors ?? 0),
-				warnings: (graphCounts?.warnings ?? 0) + (lintCounts?.warnings ?? 0),
+				errors: (graphCounts?.errors ?? 0) + (lintCounts?.errors ?? 0) + (canvasCounts?.errors ?? 0),
+				warnings: (graphCounts?.warnings ?? 0) + (lintCounts?.warnings ?? 0) + (canvasCounts?.warnings ?? 0),
 			};
 		},
 		onDidChangeDiagnostics: architectureDiagnosticsChanged.event,
@@ -5179,6 +5251,8 @@ export function activate(context: ExtensionContext): void {
 		callService,
 		getGraph: () => provider.getGraph(),
 		onDidChangeGraph: provider.onDidChangeGraph,
+		canvasChecks: architectureId => canvasChecksByArchId.get(architectureId),
+		onDidChangeCanvasChecks: architectureDiagnosticsChanged.event,
 		resourceIcon: type => resourceIcons.iconFor(type),
 		onDidChangeResourceIcons: resourceIcons.onDidChange,
 		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined,
