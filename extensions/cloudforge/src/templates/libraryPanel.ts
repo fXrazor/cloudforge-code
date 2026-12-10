@@ -10,7 +10,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, type Event, type ExtensionContext, type WebviewPanel } from 'vscode';
-import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPlan';
+import { pageImportPlan, planTemplateImport, templateDraftFiles, type ImportPlan } from './importPlan';
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
 import { availableOnlinePackages, catalogueIndexNeedsReload, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
@@ -63,6 +63,7 @@ export interface TemplateLibraryHost {
 	isValidArchitectureName(name: string): boolean;
 	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
+	organiseImportedFile?(architectureId: string, fileName: string): void;
 	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
 	activeArchitectureFolder?(): string | undefined;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
@@ -420,7 +421,17 @@ export class TemplateLibraryPanel implements Disposable {
 			}
 			// The canvas is already showing the architecture. Close this page so it is what is on screen.
 			this.panel?.dispose();
-			void window.showInformationMessage(l10n.t('{0} Nothing was run.', built.plan.summary));
+			const importedFile = built.plan.files.find(file => file.fileName.endsWith('.tf'));
+			const message = l10n.t('{0} Nothing was run.', built.plan.summary);
+			if (importedFile && built.architectureId && built.plan.addedResources > 1 && this.host.organiseImportedFile) {
+				const architectureId = built.architectureId;
+				const organise = l10n.t('Organise Terraform files…');
+				void window.showInformationMessage(message, organise).then(choice => {
+					if (choice === organise) { this.host.organiseImportedFile?.(architectureId, importedFile.fileName); }
+				});
+			} else {
+				void window.showInformationMessage(message);
+			}
 			// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
 			const folder = this.host.activeArchitectureFolder?.();
 			if (folder) {
@@ -567,7 +578,7 @@ export class TemplateLibraryPanel implements Disposable {
 			await fail(l10n.t('Some parameters need attention.'), errors);
 			return;
 		}
-		const files = details.terraformFiles.map(file => ({ fileName: file.fileName, contents: file.contents }));
+		const files = templateDraftFiles(details.terraformFiles);
 		const tfvars = renderTfvars(details.summary, fields, values);
 		if (tfvars && !files.some(file => file.fileName.toLowerCase() === 'terraform.tfvars')) {
 			files.push({ fileName: 'terraform.tfvars', contents: tfvars });

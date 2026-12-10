@@ -18,6 +18,14 @@ export interface HclFile {
 	readonly contents: string;
 }
 
+/** Assemble a new root module without renaming overrides, JSON, or variable-value files. */
+export function templateDraftFiles(files: readonly HclFile[]): HclFile[] {
+	const rootSource = (name: string) => /^[^./\\][^/\\]*\.tf$/i.test(name) && !/(?:^|_)override\.tf$/i.test(name);
+	const sources = files.filter(file => rootSource(file.fileName));
+	if (!sources.length) { return [...files]; }
+	return [{ fileName: 'main.tf', contents: sources.map(file => file.contents.replace(/^\uFEFF/, '')).join('\n\n') }, ...files.filter(file => !rootSource(file.fileName))];
+}
+
 export interface AddressRemap {
 	readonly from: string;
 	readonly to: string;
@@ -550,7 +558,9 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 	if (rewritten.length) {
 		const slug = templateFileSlug(input.templateId);
 		const takenNames = new Set(existing.fileNames);
-		const fileName = uniqueFileName(takenNames, `template-${slug}.tf`);
+		const onlyScaffold = input.existing.every(file => /^(?:providers|versions)\.tf$/i.test(file.fileName)
+			&& scanTerraformBlocks(file.contents, file.fileName).every(block => DROPPED.has(block.kind)));
+		const fileName = uniqueFileName(takenNames, onlyScaffold ? 'main.tf' : `template-${slug}.tf`);
 		const header = `# Added from ${input.templateName} (${input.templateId} ${input.templateVersion}). CloudForge did not run Terraform.\n\n`;
 		files.push({ fileName, contents: header + rewritten.join('\n\n') + '\n' });
 		const parameterFile = input.parameterFileContents?.trim();

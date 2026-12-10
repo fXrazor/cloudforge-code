@@ -5693,6 +5693,7 @@ export function activate(context: ExtensionContext): void {
 		isValidArchitectureName,
 		readCanvasLayout: (architectureId, addresses) => canvas.requestTemplateLayout(architectureId, addresses),
 		seedTemplateLayout: (architectureId, seed) => canvas.seedTemplateLayout(architectureId, seed),
+		organiseImportedFile: (architectureId, fileName) => canvas.organiseImportedFile(architectureId, fileName),
 		activeArchitectureFolder: () => {
 			const project = templatesController.current;
 			const architecture = project?.architectures.find(item => item.architectureId === templatesController.activeArchitectureId);

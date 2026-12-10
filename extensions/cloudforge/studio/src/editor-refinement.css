@@ -235,6 +235,10 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 
 /* Hosted Webview controls, validation provenance & guarded save dialog */
 .studio-action-status { max-width: min(580px, calc(100vw - 32px)); white-space: normal; text-align: center; line-height: 1.45; }
+.studio-live-save { flex: none; max-height: 22vh; overflow: auto; display: grid; gap: 4px; margin: 0; padding: 6px 12px; list-style: none; border-top: 1px solid var(--border); background: var(--surface); font-size: 12px; }
+.studio-live-save li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
+.studio-live-save li > span { color: var(--muted); }
+.studio-live-save strong span { font-family: var(--font-code); }
 .cloudlab-topbar .shell-preview.is-hosted { display: inline-flex; align-items: center; background: var(--accent-soft); color: var(--accent-ink, var(--accent)); border-color: transparent; font-family: var(--font-code); font-size: 11px; }
 @media (max-width: 1160px) { .cloudlab-topbar .shell-preview.is-hosted { display: none; } }
 .shell-preview.is-dirty { background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent); color: var(--warning, #b45309); }

@@ -810,6 +810,7 @@ export type HostInboundMessage =
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'openExport' }
 	| { readonly type: 'openTemplates' }
+	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'requestTemplateLayout'; readonly requestId: string; readonly addresses?: readonly string[] }

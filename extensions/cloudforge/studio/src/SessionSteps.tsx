@@ -27,8 +27,10 @@ export function SessionSteps({ rows, onJump, pins = [], onPin, onOpenPin, onUnpi
 	readonly onUnpin?: (id: string) => void;
 }) {
 	const [all, setAll] = useState(false);
-	const steps = rows.length - 1;
-	const shown = all ? rows : rows.slice(0, SHOWN);
+	const steps = Math.max(0, rows.length - 1);
+	const currentIndex = rows.findIndex(row => row.state === 'current');
+	const start = Math.min(Math.max(0, currentIndex - Math.floor(SHOWN / 2)), Math.max(0, rows.length - SHOWN));
+	const shown = all ? rows : rows.slice(start, start + SHOWN);
 	return (
 		<details className="session-steps" open>
 			<summary className="history-section-head">
@@ -36,7 +38,7 @@ export function SessionSteps({ rows, onJump, pins = [], onPin, onOpenPin, onUnpi
 				<span className="session-steps-count">{steps === 0 ? 'no steps yet' : `${steps} ${steps === 1 ? 'step' : 'steps'}`}{pins.length ? ` · ${pins.length} pinned` : ''}</span>
 				{onPin && <button type="button" className="session-pin-now" onClick={event => { event.preventDefault(); onPin(rows.find(row => row.state === 'current')?.index ?? 0); }} title="Pin the canvas as it is now, so you can come back to it"><Pin size={12} aria-hidden="true"/><span>Pin</span></button>}
 			</summary>
-			<p className="session-steps-hint" title="Steps and pins last until the canvas closes. Ctrl+Z and Ctrl+Y move one step. Saved history is below and in the Restore Center.">Not saved yet. Click a step to go back; pin one to keep that point.</p>
+			<p className="session-steps-hint">Choose a step to move through this session. Steps and pins last until the canvas closes. Saved revisions appear below.</p>
 			{pins.length > 0 && (
 				<ol className="session-pins" aria-label="Pinned points, newest first">
 					{pins.map((pin, number) => (
@@ -63,13 +65,13 @@ export function SessionSteps({ rows, onJump, pins = [], onPin, onOpenPin, onUnpi
 						>
 							<span className="session-step-dot" aria-hidden="true" />
 							<span className="session-step-label">{row.label}</span>
-							<span className="session-step-time">{row.state === 'current' ? 'Now' : clock(row.at)}</span>
+							<span className="session-step-time">{row.state === 'current' ? 'Now' : row.state === 'undone' ? 'Undone' : clock(row.at)}</span>
 						</button>
 						{onPin && <button type="button" className="session-step-pin" aria-label={`Pin ${row.label}`} title="Pin this point so you can come back to it" onClick={() => onPin(row.index)}><Pin size={12} aria-hidden="true"/></button>}
 					</li>
 				))}
 			</ol>
-			{rows.length > SHOWN && !all ? <button type="button" className="session-steps-more" onClick={() => setAll(true)}>Show all {steps} steps</button> : null}
+			{rows.length > SHOWN && <button type="button" className="session-steps-more" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? 'Show fewer steps' : `Show all ${steps} steps`}</button>}
 		</details>
 	);
 }

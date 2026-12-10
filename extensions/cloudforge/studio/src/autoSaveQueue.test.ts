@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	autoSaveFeedback,
 	beginAutoSave,
 	canBeginAutoSave,
 	createAutoSaveQueueState,
@@ -21,6 +22,20 @@ import {
 	suspendAutoSavePreview,
 	type AutoSaveRequestBase,
 } from './autoSaveQueue.ts';
+
+test('live save feedback identifies each file and explains a native editor block', () => {
+	let queue = enqueueAutoSave(createAutoSaveQueueState(), { fileName: 'network.tf' });
+	queue = enqueueAutoSave(queue, { fileName: 'app.tf' });
+	queue = beginAutoSave(queue, () => '', request => request.fileName === 'app.tf');
+	const conditions = { hasConflicts: false, dirtyFiles: ['NETWORK.tf'], invalidFiles: [], reviewing: false };
+	assert.deepEqual(autoSaveFeedback(queue, undefined, conditions).map(row => [row.fileName, row.state, row.reason]), [
+		['network.tf', 'waiting', 'dirty-buffer'],
+		['app.tf', 'saving', undefined],
+	]);
+	queue = noteAutoSaveApplied(queue, 'new');
+	const after = autoSaveFeedback(queue, { fileName: 'app.tf', state: 'saved' }, conditions);
+	assert.deepEqual(after.map(row => [row.fileName, row.state]), [['app.tf', 'saved'], ['network.tf', 'waiting']]);
+});
 
 interface Req extends AutoSaveRequestBase {
 	readonly tag: string;

@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Studio save status, session steps and template imports — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in the canvas-code-sync worktree, based on `de63c9e2e14c`. Studio owns live-save feedback and the session list. The desktop extension owns template file planning and routes the post-import Organise action to the existing Studio dialog. See the [audit and remaining Windows checks](docs/cloudforge/app-audit-2026-12-10.md#studio-live-save-session-steps-and-template-imports).
+
 ## Revision breakdown and history retention — 10 December 2026
 
 Desktop branch `codex/app-audit-dec10` in the canvas-code-sync worktree, based on `230130b86cb4`. `restoreCenterPage.ts` separates changed files and resource values from stored revision content. `historyExplorer.ts` exposes the existing retention setting, with its effective target supplied by `revisionService.ts`. See the [verification and Studio follow-up](docs/cloudforge/app-audit-2026-12-10.md#revision-breakdown-and-retention).

@@ -73,7 +73,7 @@ import { SourceConflictDialog } from './SourceConflictDialog.tsx';
 import { reconcilePendingConflicts, type SourceFieldConflict } from './sourceConflicts.ts';
 import { formatLiveProjectionBanner, initialLiveProjectionState, reduceLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 import { buildChangeReviewSummary } from './changeReview.ts';
-import { beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, pauseAutoSave, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveQueueState } from './autoSaveQueue.ts';
+import { autoSaveFeedback, beginAutoSave, canBeginAutoSave, createAutoSaveQueueState, enqueueAutoSave, isAutoSaveSuperseded, noteAutoSaveApplied, noteAutoSavePreviewReady, noteAutoSaveRevisionObserved, noteAutoSaveScopeChanged, noteAutoSaveSuperseded, pauseAutoSave, suspendAutoSavePreview, shouldBlockAutoSaveApply, type AutoSaveOutcome, type AutoSaveQueueState } from './autoSaveQueue.ts';
 import { evaluateArchitectureGuidance, evaluateResourceGuidance, type GuidanceAction } from './nextStepGuidance.ts';
 import type { IssueSeverityFilter } from './IssuesPanel.tsx';
 import { missingProjectFiles, newResourceFile, organiseBlocks, parseScaffoldInventory, splitAdvice, type ScaffoldInventory } from './projectFiles.ts';
@@ -334,6 +334,8 @@ export function Studio() {
 	const [addProjectFiles, setAddProjectFiles] = useState(true);
 	// Organise files: move blocks of a large file into files by purpose (Rust previewBlockMoves).
 	const [organiseOpen, setOrganiseOpen] = useState(false);
+	const [organiseImportFile, setOrganiseImportFile] = useState<string>();
+	const openOrganiseRef = useRef<(fileName?: string) => void>(() => undefined);
 	const [organisePreview, setOrganisePreview] = useState<HostSaveAllPreview | null>(null);
 	const [organiseError, setOrganiseError] = useState<HostDraftSaveError | null>(null);
 	const [organiseBusy, setOrganiseBusy] = useState(false);
@@ -348,7 +350,13 @@ export function Studio() {
 	const [saveAllError, setSaveAllError] = useState<HostDraftSaveError | null>(null);
 	const [focusMode, setFocusMode] = useState(false);
 	type AutoSaveRequest = { architecture?: Architecture; fileName: string; resourceId?: string; scopeKey?: string };
-	const autoCodeSaveRef = useRef<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>());
+	const [autoCodeSave, setAutoCodeSave] = useState<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>);
+	const autoCodeSaveRef = useRef(autoCodeSave);
+	const updateAutoCodeSave = useCallback((next: AutoSaveQueueState<AutoSaveRequest>) => {
+		autoCodeSaveRef.current = next;
+		setAutoCodeSave(next);
+	}, []);
+	const [autoSaveOutcome, setAutoSaveOutcome] = useState<AutoSaveOutcome & { readonly scopeKey?: string }>();
 	const autoSavePreviewArchitecture = useRef<Architecture | undefined>(undefined);
 	const saveHoldReported = useRef(false);
 	const reportSaveHoldRef = useRef(() => undefined);
@@ -521,7 +529,7 @@ export function Studio() {
 					if (!sameArch) {
 						const resetQueue = noteAutoSaveScopeChanged(autoCodeSaveRef.current, autoSaveScopeKey(incoming.graph));
 						if (resetQueue !== autoCodeSaveRef.current) {
-							autoCodeSaveRef.current = resetQueue;
+							updateAutoCodeSave(resetQueue);
 							setSaving(false);
 						}
 					}
@@ -701,7 +709,7 @@ export function Studio() {
 						hostGraphRef.current = null;
 						hostBaselineRef.current = null;
 						savedFilesRef.current = null;
-						autoCodeSaveRef.current = noteAutoSaveScopeChanged(autoCodeSaveRef.current, undefined);
+						updateAutoCodeSave(noteAutoSaveScopeChanged(autoCodeSaveRef.current, undefined));
 						setSaving(false);
 						setHostSnapshot(null);
 						setHostBaseline(null);
@@ -980,26 +988,27 @@ export function Studio() {
 				case 'draftSavePreview':
 					if (autoCodeSaveRef.current.phase === 'preview') {
 						if (!autoCodeSaveRef.current.active) {
-							autoCodeSaveRef.current = noteAutoSaveSuperseded(autoCodeSaveRef.current);
+							updateAutoCodeSave(noteAutoSaveSuperseded(autoCodeSaveRef.current));
 							setSaving(false);
 							startAutoCodeSaveRef.current();
 							break;
 						}
 						const activeScope = autoCodeSaveRef.current.active.request.scopeKey;
 						if (activeScope && activeScope !== autoSaveScopeKey(hostGraphRef.current)) {
-							autoCodeSaveRef.current = noteAutoSaveScopeChanged(autoCodeSaveRef.current, autoSaveScopeKey(hostGraphRef.current));
+							updateAutoCodeSave(noteAutoSaveScopeChanged(autoCodeSaveRef.current, autoSaveScopeKey(hostGraphRef.current)));
 							setSaving(false);
 							break;
 						}
 						if (!incoming.result.ok) {
-							autoCodeSaveRef.current = pauseAutoSave(autoCodeSaveRef.current);
+							const fileName = autoCodeSaveRef.current.active.request.fileName;
+							updateAutoCodeSave(pauseAutoSave(autoCodeSaveRef.current));
 							setSaving(false);
-							setMessage('Auto-save paused: ' + incoming.result.error.message);
+							setAutoSaveOutcome({ fileName, state: 'error', scopeKey: activeScope, detail: incoming.result.error.message });
 							break;
 						}
 						if (isAutoSaveSuperseded(autoCodeSaveRef.current)) {
 							// A newer edit to this file arrived while the preview was in flight: drop it and re-drain.
-							autoCodeSaveRef.current = noteAutoSaveSuperseded(autoCodeSaveRef.current);
+							updateAutoCodeSave(noteAutoSaveSuperseded(autoCodeSaveRef.current));
 							startAutoCodeSaveRef.current();
 							break;
 						}
@@ -1010,14 +1019,11 @@ export function Studio() {
 							invalidFiles: liveProjectionRef.current.invalidFiles.map(entry => entry.relativePath),
 						});
 						if (blockReason) {
-							autoCodeSaveRef.current = noteAutoSaveSuperseded(suspendAutoSavePreview(autoCodeSaveRef.current));
+							updateAutoCodeSave(noteAutoSaveSuperseded(suspendAutoSavePreview(autoCodeSaveRef.current)));
 							setSaving(false);
-							setMessage(blockReason === 'conflicts'
-								? 'Auto-save paused: resolve source conflicts before saving.'
-								: `Auto-save paused: ${incoming.result.preview.fileName} has unsaved editor changes.`);
 							break;
 						}
-						autoCodeSaveRef.current = noteAutoSavePreviewReady(autoCodeSaveRef.current);
+						updateAutoCodeSave(noteAutoSavePreviewReady(autoCodeSaveRef.current));
 						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: autoCodeSaveRef.current.active!.contents, previewToken: incoming.result.preview.previewToken, auto: true });
 						break;
 					}
@@ -1035,17 +1041,17 @@ export function Studio() {
 						setSaving(false);
 						const activeReq = autoCodeSaveRef.current.active?.request;
 						if (activeReq?.scopeKey && activeReq.scopeKey !== autoSaveScopeKey(hostGraphRef.current)) {
-							autoCodeSaveRef.current = noteAutoSaveScopeChanged(autoCodeSaveRef.current, autoSaveScopeKey(hostGraphRef.current));
+							updateAutoCodeSave(noteAutoSaveScopeChanged(autoCodeSaveRef.current, autoSaveScopeKey(hostGraphRef.current)));
 							break;
 						}
 						if (incoming.result.ok && activeReq && autoSavePreviewArchitecture.current) {
 							savedFilesRef.current = { state: autoSavePreviewArchitecture.current, files: new Set([incoming.result.applied.fileName]) };
 							// Q03 / TF-04: wait for the acknowledged disk revision (or a later refresh if skipped) before draining.
-							autoCodeSaveRef.current = noteAutoSaveApplied(autoCodeSaveRef.current, incoming.result.applied.newSourceRevision, hostGraphRef.current?.sourceRevision);
-							setMessage('Auto-saved ' + incoming.result.applied.fileName);
+							updateAutoCodeSave(noteAutoSaveApplied(autoCodeSaveRef.current, incoming.result.applied.newSourceRevision, hostGraphRef.current?.sourceRevision));
+							setAutoSaveOutcome({ fileName: incoming.result.applied.fileName, state: 'saved', scopeKey: activeReq.scopeKey });
 						} else {
-							autoCodeSaveRef.current = pauseAutoSave(autoCodeSaveRef.current);
-							setMessage('Auto-save paused: ' + (incoming.result.ok ? 'the editor changed during save.' : incoming.result.error.message));
+							updateAutoCodeSave(pauseAutoSave(autoCodeSaveRef.current));
+							if (activeReq) setAutoSaveOutcome({ fileName: activeReq.fileName, state: 'error', scopeKey: activeReq.scopeKey, detail: incoming.result.ok ? 'The editor changed during save. Review the Terraform draft.' : incoming.result.error.message });
 						}
 						break;
 					}
@@ -1186,6 +1192,9 @@ export function Studio() {
 					// Templates live in the Template Library.
 					hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' });
 					break;
+				case 'organiseImportedFile':
+					openOrganiseRef.current(incoming.fileName);
+					break;
 				case 'requestTemplateLayout': {
 					const addresses = incoming.addresses ? new Set(incoming.addresses) : undefined;
 					hostBridge.post({ type: 'templateLayout', requestId: incoming.requestId, layout: hostGraphRef.current ? buildTemplateLayout(architectureRef.current, addresses) : null });
@@ -1228,7 +1237,7 @@ export function Studio() {
 		});
 		hostBridge.post({ type: 'ready' });
 		return unsubscribe;
-	}, [hostBridge, setSelectedId]);
+	}, [hostBridge, setSelectedId, updateAutoCodeSave]);
 
 	// Request live version-matched Rust FormSchema when a resource is selected in hosted mode.
 	useEffect(() => {
@@ -1437,7 +1446,7 @@ export function Studio() {
 		const currentScope = autoSaveScopeKey(hostSnapshot);
 		const cleaned = noteAutoSaveScopeChanged(autoCodeSaveRef.current, currentScope);
 		if (cleaned !== autoCodeSaveRef.current) {
-			autoCodeSaveRef.current = cleaned;
+			updateAutoCodeSave(cleaned);
 		}
 		const state = autoCodeSaveRef.current;
 		// Explicit save review owns the save channel while it is open.
@@ -1457,29 +1466,28 @@ export function Studio() {
 		}, request => !shouldBlockAutoSaveApply({ ...blockedFiles, fileName: request.fileName }));
 		if (!payload || !next.active) { return; }
 		autoSavePreviewArchitecture.current = next.active.request.architecture ?? current;
-		autoCodeSaveRef.current = next;
+		updateAutoCodeSave(next);
 		setSaving(true);
 		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
-	}, [hostBridge, hostSnapshot, hostBaseline, saveDialogOpen, saveAllOpen]);
+	}, [hostBridge, hostSnapshot, hostBaseline, saveDialogOpen, saveAllOpen, updateAutoCodeSave]);
 	const startAutoCodeSaveRef = useRef<() => void>(() => undefined);
 	startAutoCodeSaveRef.current = startAutoCodeSave;
 	const autoApplyCode = useCallback((nextArchitecture: Architecture, fileName: string, resourceId?: string) => {
 		// Q02 / TF-01: coalesce per file and bind to the originating workspace/architecture scope.
 		const scopeKey = autoSaveScopeKey(hostGraphRef.current);
-		autoCodeSaveRef.current = enqueueAutoSave(autoCodeSaveRef.current, { architecture: nextArchitecture, fileName, ...(resourceId ? { resourceId } : {}), ...(scopeKey ? { scopeKey } : {}) });
-		if (saveDialogOpen || saveAllOpen) { setMessage('The code updated the canvas. Auto saving will resume after the save review closes.'); return; }
+		updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { architecture: nextArchitecture, fileName, ...(resourceId ? { resourceId } : {}), ...(scopeKey ? { scopeKey } : {}) }));
 		startAutoCodeSave();
-	}, [startAutoCodeSave, saveDialogOpen, saveAllOpen]);
+	}, [startAutoCodeSave, updateAutoCodeSave]);
 	useEffect(() => { if (!saveDialogOpen && !saveAllOpen) { startAutoCodeSave(); } }, [saveDialogOpen, saveAllOpen, startAutoCodeSave, pendingConflicts, liveProjection.dirtyFiles, liveProjection.invalidFiles]);
 	useEffect(() => {
 		// Q03: drain the next queued file only once the acknowledged disk revision is observed.
 		const next = noteAutoSaveRevisionObserved(autoCodeSaveRef.current, hostSnapshot?.sourceRevision);
 		if (next !== autoCodeSaveRef.current) {
-			autoCodeSaveRef.current = next;
+			updateAutoCodeSave(next);
 			startAutoCodeSave();
 		}
 		reportSaveHoldRef.current();
-	}, [hostSnapshot?.sourceRevision, startAutoCodeSave]);
+	}, [hostSnapshot?.sourceRevision, startAutoCodeSave, updateAutoCodeSave]);
 
 	const formFindings = useRef(findings);
 	formFindings.current = findings;
@@ -1498,16 +1506,16 @@ export function Studio() {
 					if (terraformCode(current, undefined, fileName) === terraformCode(batch.before, undefined, fileName)) { continue; }
 					const ids = new Set(current.resources.filter(item => resourceSourceFile(item) === fileName).map(item => item.id));
 					if (formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId))) {
-						setMessage('Edits are in the canvas draft. Resolve field errors to auto-save.');
+						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, detail: 'Your edit is in the canvas draft. Resolve field errors to resume.' });
 						continue;
 					}
-					autoCodeSaveRef.current = enqueueAutoSave(autoCodeSaveRef.current, { fileName, scopeKey });
+					updateAutoCodeSave(enqueueAutoSave(autoCodeSaveRef.current, { fileName, scopeKey }));
 				}
 				startAutoCodeSaveRef.current();
 			}, 600);
 		}
 		dispatch(action);
-	}, [hostBridge.isHosted, cancelLiveEditBatch]);
+	}, [hostBridge.isHosted, cancelLiveEditBatch, updateAutoCodeSave]);
 
 	const selectDraftSaveProjectFile = useCallback((nextFileName: string) => {
 		if (!hostBridge.isHosted) {
@@ -1596,7 +1604,8 @@ export function Studio() {
 			return next;
 		});
 	}, [organiseAdvice, adviceKey]);
-	const openOrganise = useCallback(() => {
+	const openOrganise = useCallback((fileName?: string) => {
+		setOrganiseImportFile(fileName);
 		setOrganisePreview(null);
 		setOrganiseError(null);
 		setOrganiseOpen(true);
@@ -1606,6 +1615,7 @@ export function Studio() {
 			requestSaveAll();
 		}
 	}, [saving, hostSnapshot, architecture, hostBaseline, requestSaveAll]);
+	openOrganiseRef.current = openOrganise;
 	const previewOrganise = useCallback((moves: readonly { readonly address: string; readonly toFile: string }[]) => {
 		if (!hostBridge.isHosted || !moves.length) { return; }
 		setOrganiseBusy(true);
@@ -2170,6 +2180,22 @@ export function Studio() {
 	}
 
 	const statusText = message;
+	const saveRows = hostBridge.isHosted && hostSnapshot ? autoSaveFeedback(autoCodeSave, autoSaveOutcome?.scopeKey === autoSaveScopeKey(hostSnapshot) ? autoSaveOutcome : undefined, {
+		hasConflicts: pendingConflicts.length > 0,
+		dirtyFiles: liveProjection.dirtyFiles,
+		invalidFiles: liveProjection.invalidFiles.map(entry => entry.relativePath),
+		reviewing: saveDialogOpen || saveAllOpen,
+	}) : [];
+	const saveFeedback = saveRows.length > 0 && <ul className="studio-live-save" aria-label="Terraform live save" aria-live="polite">
+		{saveRows.map(row => <li key={row.fileName}>
+			<strong>{row.state === 'saved' ? 'Saved to Terraform' : row.state === 'saving' ? 'Saving' : row.state === 'waiting' ? 'Waiting for' : 'Save paused'} <span>{row.fileName}</span></strong>
+			{row.detail && <span>{row.detail}</span>}
+			{row.reason === 'conflicts' && <button type="button" className="quiet-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>}
+			{hostSnapshot && (row.reason === 'dirty-buffer' || row.reason === 'invalid-buffer') && <button type="button" className="quiet-button" onClick={() => hostBridge.post({ type: 'openSourceLocation', fileName: row.fileName, sourceRevision: hostSnapshot.sourceRevision })}>Open editor file</button>}
+			{row.state === 'error' && <button type="button" className="quiet-button" onClick={() => openDraftSave(row.fileName)}>Review draft</button>}
+			{(row.state === 'saved' || row.state === 'error') && <button type="button" className="quiet-button" onClick={() => setAutoSaveOutcome(undefined)}>Dismiss</button>}
+		</li>)}
+	</ul>;
 	return (
 		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen ? ' library-closed' : '') + (!inspectorOpen ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
@@ -2215,7 +2241,7 @@ export function Studio() {
 						{hostBridge.isHosted && showOrganiseAdvice && organiseAdvice && (
 							<aside className="organise-advice" role="status" aria-label="Organise Terraform files">
 								<p><strong>{organiseAdvice.fileName} has {organiseAdvice.count} blocks.</strong> Terraform style guides suggest splitting a file this size by purpose, such as network.tf and compute.tf. You choose what moves; comments are kept and nothing changes in your infrastructure.</p>
-								<div><button type="button" className="primary-button" onClick={openOrganise}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
+								<div><button type="button" className="primary-button" onClick={() => openOrganise()}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
 							</aside>
 						)}
 						{mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
@@ -2306,10 +2332,11 @@ export function Studio() {
 					<button type="button" className="primary-button" onClick={() => setConflictDialogOpen(true)}>Review conflicts</button>
 				</div>
 			)}
+			{!workspaceOpen && saveFeedback}
 			{statusText && <div className="studio-action-status" role="status">{statusText}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
 			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
-			{workspaceResource && <ResourceWorkspace formDispatch={dispatchLiveCanvasEdit} open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} azureVmOfferings={hostBridge.isHosted ? { byLocation: azureVmSizesByLocation, onLoad: requestAzureVmSizes } : undefined} azureAksOfferings={hostBridge.isHosted ? { byLocation: azureAksVersionsByLocation, onLoad: requestAzureAksVersions } : undefined} azureDiskOfferings={hostBridge.isHosted ? { byLocation: azureDiskSkusByLocation, onLoad: requestAzureDiskSkus } : undefined} azureVmImageOfferings={hostBridge.isHosted ? { byLocation: azureVmImagesByLocation, onLoad: requestAzureVmImages } : undefined} awsInstanceTypeOfferings={hostBridge.isHosted ? { byRegion: awsInstanceTypesByRegion, onLoad: requestAwsInstanceTypes } : undefined} awsEksOfferings={hostBridge.isHosted ? { byRegion: awsEksVersionsByRegion, onLoad: requestAwsEksVersions } : undefined} gcpMachineTypeOfferings={hostBridge.isHosted ? { byLocation: gcpMachineTypesByLocation, onLoad: requestGcpMachineTypes } : undefined} gcpGkeOfferings={hostBridge.isHosted ? { byLocation: gcpGkeVersionsByLocation, onLoad: requestGcpGkeVersions } : undefined} azurePostgresOfferings={hostBridge.isHosted ? { byLocation: azurePostgresSkusByLocation, onLoad: requestAzurePostgresSkus } : undefined} awsRdsOfferings={hostBridge.isHosted ? { byKey: awsRdsOfferingsByKey, onLoad: requestAwsRdsOfferings } : undefined} gcpSqlOfferings={hostBridge.isHosted ? { byLocation: gcpSqlTiersByLocation, onLoad: requestGcpSqlTiers } : undefined} azureStorageOfferings={hostBridge.isHosted ? { byLocation: azureStorageSkusByLocation, onLoad: requestAzureStorageSkus } : undefined} awsAzOfferings={hostBridge.isHosted ? { byRegion: awsAzsByRegion, onLoad: requestAwsAvailabilityZones } : undefined} gcpZoneOfferings={hostBridge.isHosted ? { byLocation: gcpZonesByLocation, onLoad: requestGcpZones } : undefined} liveInventoryOfferings={hostBridge.isHosted ? { azureResourceGroups: azureResourceGroupsState, onLoadAzureResourceGroups: requestAzureResourceGroups, awsVpcsByRegion, onLoadAwsVpcs: requestAwsVpcs, gcpNetworks: gcpNetworksState, onLoadGcpNetworks: requestGcpNetworks } : undefined} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
-			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={organiseDirty} checking={saving} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
+			{workspaceResource && <ResourceWorkspace saveFeedback={saveFeedback} formDispatch={dispatchLiveCanvasEdit} open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} azureVmOfferings={hostBridge.isHosted ? { byLocation: azureVmSizesByLocation, onLoad: requestAzureVmSizes } : undefined} azureAksOfferings={hostBridge.isHosted ? { byLocation: azureAksVersionsByLocation, onLoad: requestAzureAksVersions } : undefined} azureDiskOfferings={hostBridge.isHosted ? { byLocation: azureDiskSkusByLocation, onLoad: requestAzureDiskSkus } : undefined} azureVmImageOfferings={hostBridge.isHosted ? { byLocation: azureVmImagesByLocation, onLoad: requestAzureVmImages } : undefined} awsInstanceTypeOfferings={hostBridge.isHosted ? { byRegion: awsInstanceTypesByRegion, onLoad: requestAwsInstanceTypes } : undefined} awsEksOfferings={hostBridge.isHosted ? { byRegion: awsEksVersionsByRegion, onLoad: requestAwsEksVersions } : undefined} gcpMachineTypeOfferings={hostBridge.isHosted ? { byLocation: gcpMachineTypesByLocation, onLoad: requestGcpMachineTypes } : undefined} gcpGkeOfferings={hostBridge.isHosted ? { byLocation: gcpGkeVersionsByLocation, onLoad: requestGcpGkeVersions } : undefined} azurePostgresOfferings={hostBridge.isHosted ? { byLocation: azurePostgresSkusByLocation, onLoad: requestAzurePostgresSkus } : undefined} awsRdsOfferings={hostBridge.isHosted ? { byKey: awsRdsOfferingsByKey, onLoad: requestAwsRdsOfferings } : undefined} gcpSqlOfferings={hostBridge.isHosted ? { byLocation: gcpSqlTiersByLocation, onLoad: requestGcpSqlTiers } : undefined} azureStorageOfferings={hostBridge.isHosted ? { byLocation: azureStorageSkusByLocation, onLoad: requestAzureStorageSkus } : undefined} awsAzOfferings={hostBridge.isHosted ? { byRegion: awsAzsByRegion, onLoad: requestAwsAvailabilityZones } : undefined} gcpZoneOfferings={hostBridge.isHosted ? { byLocation: gcpZonesByLocation, onLoad: requestGcpZones } : undefined} liveInventoryOfferings={hostBridge.isHosted ? { azureResourceGroups: azureResourceGroupsState, onLoadAzureResourceGroups: requestAzureResourceGroups, awsVpcsByRegion, onLoadAwsVpcs: requestAwsVpcs, gcpNetworks: gcpNetworksState, onLoadGcpNetworks: requestGcpNetworks } : undefined} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
+			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseImportFile ?? organiseAdvice?.fileName} dirty={organiseDirty} checking={saving} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}
