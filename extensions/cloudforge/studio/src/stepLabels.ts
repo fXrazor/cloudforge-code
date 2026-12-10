@@ -34,7 +34,7 @@ export function describeEdit(action: Edit, before: Architecture): string {
 		case 'resizeContainer': case 'resizeResource': case 'resizeItem': return `Resized ${nameOf(before, action.id)}`;
 		case 'add': return `Added ${action.resource.label || action.resource.name || 'resource'}`;
 		case 'insert': case 'mergeArchitecture': return `Added ${action.architecture.resources.length + action.architecture.items.length} items`;
-		case 'applyContent': return 'Applied a layout';
+		case 'applyContent': return action.label ?? 'Applied a layout';
 		case 'delete': case 'deleteItem': return `Deleted ${nameOf(before, action.id)}`;
 		case 'addItem': case 'addConnectedItem': return `Added ${ITEM_NAMES[action.item.kind] ?? 'item'}`;
 		case 'updateItem': return action.patch.text !== undefined ? `Edited text of ${nameOf(before, action.id)}` : `Styled ${nameOf(before, action.id)}`;
@@ -82,6 +82,36 @@ export interface SessionStepRow {
 	readonly at: number;
 	/** `current`: the canvas now. `done`: before now, click to go back. `undone`: undone, click to redo up to it. */
 	readonly state: 'done' | 'current' | 'undone';
+}
+
+/** The canvas right after step `index` (0 is the start of the session), or undefined when out of range. */
+export function architectureAt(history: Pick<History, 'past' | 'present' | 'future'>, index: number): Architecture | undefined {
+	const past = history.past.length;
+	if (index < 0 || index > past + history.future.length) {
+		return undefined;
+	}
+	return index < past ? history.past[index] : index === past ? history.present : history.future[index - past - 1];
+}
+
+/** A Photoshop-style snapshot of the canvas this session: click it to bring the canvas back to it. */
+export interface SessionPin {
+	readonly id: string;
+	readonly label: string;
+	readonly at: number;
+	readonly architecture: Architecture;
+}
+
+export const MAX_SESSION_PINS = 20;
+
+/** Pins the canvas right after step `index`. Same step twice is one pin; the oldest pin goes past the limit. */
+export function pinStep(pins: readonly SessionPin[], history: Pick<History, 'past' | 'present' | 'future' | 'steps'>, index: number, now = Date.now()): readonly SessionPin[] {
+	const architecture = architectureAt(history, index);
+	if (!architecture || pins.some(pin => pin.architecture === architecture)) {
+		return pins;
+	}
+	const row = sessionStepRows(history).find(item => item.index === index);
+	const pin: SessionPin = { id: `pin-${now}-${index}`, label: row?.label ?? 'Canvas', at: now, architecture };
+	return [pin, ...pins].slice(0, MAX_SESSION_PINS);
 }
 
 /** The session step list, newest first, ending with "Start of session". */

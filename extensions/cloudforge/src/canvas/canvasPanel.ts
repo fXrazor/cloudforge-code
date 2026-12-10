@@ -10,6 +10,7 @@ import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessag
 import {
 	defaultCanvasViewState,
 	parseWebviewMessage,
+	restoredViewState,
 	sanitizeViewState,
 	type CanvasCatalogueSnapshot,
 	type CanvasCatalogueTypes,
@@ -1996,7 +1997,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 		}
 		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
 		const previous = (current[scope.architectureId] ?? current[`name:${architectureName}`] ?? {}) as Record<string, unknown>;
-		const merged = sanitizeViewState({ ...previous, ...layout });
+		const merged = restoredViewState(previous, layout);
 		for (const key of [scope.architectureId, `name:${architectureName}`]) {
 			delete current[key];
 			current[key] = merged;

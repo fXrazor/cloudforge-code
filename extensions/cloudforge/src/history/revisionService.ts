@@ -187,6 +187,10 @@ export interface RecorderOptions {
 	/** An auto-save session is recorded at the latest this long after its first change. */
 	readonly autoMaxWaitMs?: number;
 	readonly recordLayout: () => boolean;
+	/** Canvas-made writes wait this long after the last layout change, so their revision has the final positions. */
+	readonly canvasSettleMs?: number;
+	/** A template import waits at most this long for the canvas to place its resources. */
+	readonly importWaitMs?: number;
 	readonly onError?: (message: string) => void;
 }
 
@@ -262,7 +266,26 @@ export class ChangeRecorder {
 	noteWrite(ref: ArchitectureRef, intent: RecordIntent, fileName?: string): void {
 		const id = key(ref);
 		const auto = (this.autoUntil.get(id) ?? 0) > Date.now();
-		this.schedule(ref, intent, auto ? this.options.autoDelayMs ?? this.options.writeDelayMs : this.options.writeDelayMs, fileName);
+		const base = auto ? this.options.autoDelayMs ?? this.options.writeDelayMs : this.options.writeDelayMs;
+		// A template places its resources on the canvas after the files land, and a canvas save posts its
+		// layout a moment later: wait for that layout so the revision stores where things really are.
+		const settle = intent.origin === 'import' ? this.options.importWaitMs ?? base : intent.authoring === 'generated' ? this.options.canvasSettleMs ?? base : base;
+		this.schedule(ref, intent, Math.max(base, settle), fileName);
+	}
+
+	/** A canvas-made write still waiting for its layout: record it once the canvas has been quiet a moment. */
+	private settleWithLayout(ref: ArchitectureRef): boolean {
+		const entry = this.pending.get(key(ref));
+		if (!entry || (entry.intent.origin !== 'import' && entry.intent.authoring !== 'generated')) {
+			return false;
+		}
+		if (entry.timer) {
+			clearTimeout(entry.timer);
+		}
+		const cap = (this.options.importWaitMs ?? this.options.writeDelayMs) - (Date.now() - entry.since);
+		const delay = Math.max(0, Math.min(this.options.canvasSettleMs ?? this.options.writeDelayMs, cap));
+		entry.timer = setTimeout(() => void this.flush(key(ref)), delay);
+		return true;
 	}
 
 	noteLayout(ref: ArchitectureRef, document: string | undefined): void {
@@ -270,6 +293,9 @@ export class ChangeRecorder {
 			return;
 		}
 		this.canvas.set(key(ref), document);
+		if (this.settleWithLayout(ref)) {
+			return;
+		}
 		if (!this.options.recordLayout()) {
 			return;
 		}

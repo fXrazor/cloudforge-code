@@ -262,3 +262,14 @@ Tests: `studio/src/sessionSteps.test.ts` (labels, row order, undo/redo carry nam
 - The actions sit at the top, right under that sentence: Restore… (or Undo this restore on a restore that is current), What changed, Compare with now, Name as snapshot. Technical details (kind, operation, parent, id) are folded under Details.
 - Restore… opens the plan directly under the actions, scrolls it into view and focuses the choice. The plan says "Step 1 of 2 … Step 2", the choices read Everything / Code only / Canvas only / Chosen files (the same words as the guide), and the footer says the checkpoint comes first.
 - Toolbar fits at 1280 px: Check history is a shield icon, the search box flexes.
+
+### 11.13 Canvas positions after a restore, and session pins (10 December 2026)
+
+Dale reported: after restoring the revision of a template import, resources he had moved since did not move back.
+
+Causes and fixes:
+- **The template revision stored the layout from before the template was placed.** The Studio places template resources once the graph has them (up to 30 s later), but the revision was recorded 0.7 s after the files were written. Now a template import waits for the canvas to be quiet for 1.5 s after its layout changes (at most 12 s), and a canvas save waits 1.5 s, so the revision stores the real positions (`canvasSettleMs`, `importWaitMs` in `ChangeRecorder`).
+- **A restore merged the old layout over the current one.** Keys the revision did not store (for example no positions yet) kept today's values, so later moves survived. `restoredViewState` now replaces every layout key (positions, frames, drawings, board, graph) and keeps only presentation (theme, zoom, panels).
+- **The plan now says so** when a revision has no stored canvas layout: "resources stay where they are on the canvas".
+
+Session pins (Photoshop snapshots): the step list has "Pin now" and a pin button on every step. A pin keeps that whole canvas; clicking it brings the canvas back as one new step ("Went back to pin: …"), so Ctrl+Z undoes it and nothing is saved until Save. Up to 20 pins, cleared when the canvas closes or another architecture opens. A pin that should outlive the session is a Restore Center snapshot (save first, then Create snapshot).

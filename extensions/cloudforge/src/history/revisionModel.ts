@@ -454,7 +454,10 @@ export function describePlan(plan: RestorePlan): string {
 		parts.push('puts the canvas layout back');
 	}
 	const body = parts.length ? parts.join(', ') : 'changes nothing';
-	return `Restoring "${plan.targetLabel}" ${body}. Your current state is saved as a checkpoint first, so you can undo this. Nothing is deployed.`;
+	const noLayout = !plan.restoresCanvas && (plan.scope === 'full' || plan.scope === 'canvas')
+		? ' This revision has no saved canvas layout, so resources stay where they are on the canvas.'
+		: '';
+	return `Restoring "${plan.targetLabel}" ${body}.${noLayout} Your current state is saved as a checkpoint first, so you can undo this. Nothing is deployed.`;
 }
 
 /** A stable canvas document from the view state: layout and drawings, not selection or zoom. */

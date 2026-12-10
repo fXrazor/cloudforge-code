@@ -225,7 +225,7 @@ export type Edit =
 	/** Merge an imported project bundle: elements, connectors, groups, layer order and new variables, as one undo step. */
 	| { type: 'mergeArchitecture'; architecture: Architecture }
 	/** Swap in a precomputed architecture (bundle layout restore) as one undo step. */
-	| { type: 'applyContent'; architecture: Architecture }
+	| { type: 'applyContent'; architecture: Architecture; label?: string }
 	| { type: 'delete'; id: string }
 	| { type: 'addItem'; item: BoardItem }
 	/** Drop a connector on empty canvas: create the drawing there and link to it, as one undo step. */

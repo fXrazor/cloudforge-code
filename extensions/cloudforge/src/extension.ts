@@ -739,6 +739,8 @@ export function activate(context: ExtensionContext): void {
 	const changeRecorder = new ChangeRecorder(revisionService, {
 		writeDelayMs: 700,
 		layoutDelayMs: 4000,
+		canvasSettleMs: 1500,
+		importWaitMs: 12_000,
 		autoDelayMs: 15_000,
 		autoMaxWaitMs: 120_000,
 		recordLayout: () => historyConfig().get<boolean>('recordLayoutChanges', true),

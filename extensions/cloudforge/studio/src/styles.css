@@ -1045,6 +1045,18 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .session-step.undone .session-step-dot { border-color: var(--muted); border-style: dashed; }
 .session-step-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-step-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.session-steps-tools { display: flex; justify-content: flex-end; padding: 0 12px 4px; }
+.session-pin-now { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 1px 8px; font-size: 11px; color: var(--accent); background: transparent; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 4px; cursor: pointer; }
+.session-pin-now:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.session-pins { list-style: none; margin: 0 0 6px; padding: 0 0 6px; border-bottom: 1px dashed var(--border); }
+.session-pin { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; }
+.session-pin-open { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 24px; padding: 0 4px 0 12px; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.session-pin-open:hover { background: var(--hover); }
+.session-pin-remove, .session-step-pin { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; }
+.session-pin-remove:hover, .session-step-pin:hover { background: var(--hover); color: var(--accent); }
+.session-step-item { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; }
+.session-step-item .session-step-pin { opacity: 0; }
+.session-step-item:hover .session-step-pin, .session-step-pin:focus-visible { opacity: 1; }
 .session-steps-more { margin: 4px 12px 0; padding: 2px 0; border: 0; background: transparent; color: var(--accent); font-size: 11px; cursor: pointer; }
 .session-steps-more:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: no-preference) { .session-step { transition: background-color 80ms linear; } }

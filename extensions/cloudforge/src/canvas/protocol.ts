@@ -1466,6 +1466,22 @@ function sanitizeNodePositionMap(value: unknown): Readonly<Record<string, Canvas
 	return count > 0 ? out : undefined;
 }
 
+/** The layout parts a Restore Center canvas restore owns (the same keys `canvasHistoryDocument` keeps). */
+const RESTORABLE_LAYOUT_KEYS = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph'] as const;
+
+/**
+ * The view state after a Restore Center canvas restore. The revision's layout replaces the current one
+ * outright: a layout key the revision did not store (no positions or drawings yet) is cleared, so moves
+ * made after that revision do not survive the restore. Presentation (theme, zoom, panels) is kept.
+ */
+export function restoredViewState(previous: Record<string, unknown>, layout: Record<string, unknown>): CanvasViewState {
+	const base: Record<string, unknown> = { ...previous };
+	for (const key of RESTORABLE_LAYOUT_KEYS) {
+		delete base[key];
+	}
+	return sanitizeViewState({ ...base, ...layout });
+}
+
 export function sanitizeViewState(value: unknown): CanvasViewState {
 	const fallback = defaultCanvasViewState();
 	if (!isRecord(value)) {

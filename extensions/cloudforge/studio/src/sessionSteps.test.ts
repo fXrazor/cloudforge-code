@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHistory, historyReducer, type History } from './model.ts';
 import { blankArchitecture } from './fixture.ts';
-import { sessionStepRows } from './stepLabels.ts';
+import { architectureAt, MAX_SESSION_PINS, pinStep, sessionStepRows } from './stepLabels.ts';
 
 function withNotes(): History {
 	let h = createHistory(blankArchitecture());
@@ -62,4 +62,30 @@ test('a history without step names still lists every step', () => {
 	const rows = sessionStepRows({ past: h.past, future: h.future });
 	assert.equal(rows.length, 4);
 	assert.equal(rows[0].label, 'Edited the canvas');
+});
+
+test('a pin keeps a point: going back to it is one new step that Undo reverses', () => {
+	let h = withNotes();
+	const pins = pinStep([], h, 1, 1000);
+	assert.equal(pins.length, 1);
+	assert.equal(pins[0].label, 'Added sticky note');
+	assert.equal(pinStep(pins, h, 1, 2000), pins, 'the same point is pinned once');
+	h = historyReducer(h, { type: 'deleteItem', id: 'n1' });
+	h = historyReducer(h, { type: 'applyContent', architecture: pins[0].architecture, label: `Went back to pin: ${pins[0].label}` });
+	assert.equal(h.present.items.find(item => item.id === 'n1')?.positions.visual.x, 10);
+	assert.equal(sessionStepRows(h)[0].label, 'Went back to pin: Added sticky note');
+	h = historyReducer(h, { type: 'undo' });
+	assert.equal(h.present.items.length, 0);
+});
+
+test('pins are capped and every step index maps to its canvas', () => {
+	const h = withNotes();
+	assert.equal(architectureAt(h, 0), h.past[0]);
+	assert.equal(architectureAt(h, 3), h.present);
+	assert.equal(architectureAt(h, 4), undefined);
+	let pins = pinStep([], h, 0, 1);
+	for (let i = 0; i < 30; i++) {
+		pins = [{ ...pins[0], id: 'p' + i, architecture: { ...h.present } }, ...pins];
+	}
+	assert.ok(pinStep(pins, h, 2, 5).length <= MAX_SESSION_PINS);
 });

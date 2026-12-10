@@ -279,3 +279,44 @@ test('a save recorded while another window holds the history is retried, not dro
 	assert.ok(revision);
 	assert.deepEqual(errors, []);
 });
+
+test('a template import waits for the canvas to place its resources before it is recorded', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+	const { service, calls } = fakeService();
+	const recorder = new ChangeRecorder(service, { writeDelayMs: 700, layoutDelayMs: 4000, canvasSettleMs: 1500, importWaitMs: 12_000, recordLayout: () => true });
+	recorder.noteLayout(ref, '{"nodePositions":{"old":1}}');
+	t.mock.timers.tick(4000);
+	await new Promise(resolve => setImmediate(resolve));
+	const before = calls.length;
+	recorder.noteWrite(ref, { origin: 'import', operation: 'template-import', label: 'Imported template "Hub"' });
+	t.mock.timers.tick(700);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, before, 'not recorded before the template is placed');
+	recorder.noteLayout(ref, '{"nodePositions":{"hub":2}}');
+	t.mock.timers.tick(1000);
+	recorder.noteLayout(ref, '{"nodePositions":{"hub":3}}');
+	t.mock.timers.tick(1500);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, before + 1);
+	assert.equal(calls.at(-1)!.params.operation, 'template-import');
+	assert.equal(calls.at(-1)!.params.canvas, '{"nodePositions":{"hub":3}}', 'the revision stores where the template was placed');
+});
+
+test('a template import is still recorded when the canvas never answers', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+	const { service, calls } = fakeService();
+	const recorder = new ChangeRecorder(service, { writeDelayMs: 700, layoutDelayMs: 4000, canvasSettleMs: 1500, importWaitMs: 12_000, recordLayout: () => true });
+	recorder.noteWrite(ref, { origin: 'import', operation: 'template-import' });
+	t.mock.timers.tick(12_000);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, 1);
+});
+
+test('a canvas restore replaces the layout: positions the revision did not store do not survive', async () => {
+	const { restoredViewState } = await import('../src/canvas/protocol.ts');
+	const previous = { theme: 'dark', nodePositions: { visual: { moved: { x: 900, y: 900 } } }, annotations: [{ id: 'n', kind: 'note' }] };
+	const restored = restoredViewState(previous, { addresses: { a: 'azurerm_resource_group.rg' } }) as unknown as Record<string, unknown>;
+	assert.equal(restored.theme, 'dark', 'presentation is kept');
+	assert.equal(JSON.stringify(restored).includes('900'), false, 'later moves are not carried over');
+	assert.equal(JSON.stringify(restored).includes('"n"'), false, 'later drawings are not carried over');
+});
