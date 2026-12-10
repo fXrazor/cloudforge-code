@@ -27,6 +27,8 @@ export interface TemplatesHost {
 	readCanvasLayout?(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined>;
 	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
+	/** Offers to lay out a just-imported file's resources on that architecture's canvas. */
+	organiseImportedFile?(architectureId: string, fileName: string): void;
 	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
 	activeArchitectureFolder?(): string | undefined;
 }
@@ -163,6 +165,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		applyNewArchitectureFiles: (sourceRevision, files) => host.applyNewArchitectureFiles(sourceRevision, files),
 		isValidArchitectureName: name => host.isValidArchitectureName(name),
 		...(host.seedTemplateLayout ? { seedTemplateLayout: host.seedTemplateLayout } : {}),
+		...(host.organiseImportedFile ? { organiseImportedFile: host.organiseImportedFile } : {}),
 		...(host.activeArchitectureFolder ? { activeArchitectureFolder: () => host.activeArchitectureFolder!() } : {}),
 		assetsRoot,
 	});
