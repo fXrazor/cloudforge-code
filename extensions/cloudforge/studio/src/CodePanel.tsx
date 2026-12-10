@@ -55,11 +55,11 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
   } catch(error) {setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text,error:error instanceof Error?error.message:'Correct the Terraform syntax.'}}));}
  }
  function applyAutomatically() {
-  if (syncMode !== 'auto' || !dirty || stale || additional || !onAutoApply) { return; }
+  if (syncMode !== 'auto' || !dirty || stale || !onAutoApply) { return; }
   try {
    const resources=applyTerraformDraft(architecture,text,resource?.id,resource?{allowAdditional:true,schema:liveSchema}:undefined);
-   if (resources.some(item=>hasTerraformExtras(item.terraformExtras))) {
-    setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text,error:'Additional Terraform needs review before it can update the canvas automatically.'}}));
+   if (resources.some(item=>hasTerraformExtras(item.terraformExtras)) || additional) {
+    setReview({draftId,base:source,text,resources,architecture});
     return;
    }
    const nextArchitecture={...architecture,resources:architecture.resources.map(item=>resources.find(next=>next.id===item.id)??item)};
@@ -72,10 +72,10 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
   }
  }
  useEffect(() => {
-  if (syncMode !== 'auto' || hidden || !dirty || stale || additional || !onAutoApply) { return; }
+  if (syncMode !== 'auto' || hidden || !dirty || stale || !onAutoApply) { return; }
   const timer=window.setTimeout(applyAutomatically,700);
   return () => window.clearTimeout(timer);
- },[syncMode,hidden,dirty,stale,additional,text,source,architecture,resource?.id,liveSchema,onAutoApply]);
+ },[syncMode,hidden,dirty,stale,text,source,architecture,resource?.id,liveSchema,onAutoApply]);
  const actions = <div className="resource-code-actions">
    {onSyncModeChange&&<label className="code-sync-mode">Sync <select aria-label="Code sync mode" value={syncMode} onChange={event=>onSyncModeChange(event.target.value as CodeSyncMode)}><option value="auto">Auto</option><option value="restricted">Restricted</option></select></label>}
    {dirty&&<><span className="shell-count">{syncMode==='auto'?'waiting for valid code':'edited'}</span><button onClick={reload}>Discard</button>{(syncMode==='restricted'||!!record?.error||additional)&&<button disabled={stale} onClick={apply}>{record?.error||additional?'Review':'Apply'}</button>}</>}
