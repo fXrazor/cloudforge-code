@@ -35,12 +35,14 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 		</div>
 		<span class="spacer"></span>
 		<span class="save-state" id="saveState" role="status" aria-live="polite"></span>
+		<span class="divider" aria-hidden="true"></span>
 		<button type="button" class="action secondary" id="howto" aria-expanded="false" aria-controls="guide" title="Step-by-step: how a restore works and what it never touches">How restore works</button>
 		<button type="button" class="icon" id="verify" title="Check history: test every stored copy and repair what can be repaired. Changes no project file." aria-label="Check history"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1 2 3.5V8c0 3.3 2.6 6.2 6 7 3.4-.8 6-3.7 6-7V3.5L8 1Zm-1 10.4L4.3 8.7l1-1L7 9.4l3.7-3.7 1 1L7 11.4Z"/></svg></button>
 		<button type="button" class="action" id="snapshot" title="Name the current state so you can come back to it">Create snapshot</button>
 		<button type="button" class="icon" id="refresh" title="Refresh" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.45 5.17A6 6 0 1 0 14 8h-1.2a4.8 4.8 0 1 1-.6-2.33L10.5 7.4H14.5V3.4z"/></svg></button>
 	</header>
 	<div class="banner" id="banner" hidden></div>
+	<div class="pick-hint" id="pickHint" role="status" hidden><span>Pick the revision to compare with. Esc cancels.</span><button type="button" class="action secondary" id="pickCancel">Cancel</button></div>
 	<section class="guide" id="guide" hidden aria-labelledby="guideTitle">
 		<h2 id="guideTitle">How restore works</h2>
 		<ol>
@@ -55,7 +57,12 @@ export function buildRestoreCenterHtml(nonce: string, cspSource: string): string
 	</section>
 	<main class="main">
 		<section class="graph" aria-label="Revision graph">
-			<div class="minimap" id="minimap" role="group" aria-label="Revisions per day. Click a day to jump to it." hidden></div>
+			<div class="minimap-wrap" id="minimapWrap" hidden>
+				<span class="minimap-label">Activity</span>
+				<span class="minimap-range" id="minimapFrom"></span>
+				<div class="minimap" id="minimap" role="group" aria-label="Revisions per day. Click a day to jump to it."></div>
+				<span class="minimap-range" id="minimapTo"></span>
+			</div>
 			<div class="graph-head" aria-hidden="true"><span class="h-lane">Graph</span><span class="h-refs">Tags</span><span class="h-label">Revision</span><span class="h-author">By</span><span class="h-changes" title="Lines added and removed">Lines</span><span class="h-time">When</span><span class="h-id">Id</span></div>
 			<div class="viewport" id="viewport" tabindex="0" role="listbox" aria-label="Revisions, newest first" aria-activedescendant="">
 				<div class="spacer-rows" id="spacer"></div>
@@ -82,20 +89,33 @@ const STYLES = `
 	--lane-1: #15a0bf; --lane-7: #f25d2e; --stat-added: #2ea043; --stat-removed: #cf222e; --stat-modified: #9a6700; --ref-head: #2ea043; }
 body.vscode-dark, body.vscode-high-contrast { --lane-1: #18D1D1; --lane-7: #FE9B5E; --stat-added: #3fb950; --stat-removed: #f85149; --stat-modified: #d29922; }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; padding: 0; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size) var(--vscode-font-family); overflow: hidden; }
 button, select, input { font: inherit; color: inherit; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .shell { display: flex; flex-direction: column; height: 100vh; }
-.toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); flex-wrap: wrap; }
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); flex-wrap: nowrap; }
 .toolbar select, .toolbar input { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; padding: 3px 6px; }
 .toolbar select { min-width: 180px; font-weight: 600; }
 .toolbar .search { flex: 1 1 160px; max-width: 300px; min-width: 140px; }
 .toolbar input { width: 100%; }
 .toolbar input:focus, .toolbar select:focus, button:focus-visible, .viewport:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.chips { display: flex; gap: 4px; flex-wrap: wrap; }
-.chip { border: 1px solid var(--vscode-button-secondaryBackground, var(--vscode-widget-border)); background: transparent; border-radius: 10px; padding: 1px 9px; cursor: pointer; font-size: 11px; }
+.chips { display: flex; gap: 4px; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.chip { flex: 0 0 auto; white-space: nowrap; border: 1px solid var(--vscode-button-secondaryBackground, var(--vscode-widget-border)); background: transparent; border-radius: 10px; padding: 1px 9px; cursor: pointer; font-size: 11px; }
 .chip[aria-pressed="true"] { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
 .spacer { flex: 1; }
+.divider { width: 1px; align-self: stretch; margin: 2px 2px; background: var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
+.toolbar .action, .toolbar select, .toolbar input, .toolbar .icon { height: 26px; flex: 0 0 auto; }
+.toolbar .action { white-space: nowrap; }
+.toolbar .save-state { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.toolbar .icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; padding: 0; }
+.row.pick-target { cursor: crosshair; }
+body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-offset: -2px; }
+.pick-hint { padding: 6px 14px; font-size: 12px; background: var(--vscode-editorWidget-background); border-bottom: 1px solid var(--vscode-panel-border, transparent); display: flex; gap: 8px; align-items: center; }
+.inspect-loading { padding: 4px 14px 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.minimap-wrap { display: flex; align-items: flex-end; gap: 8px; padding: 6px 10px 4px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.minimap-label { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; line-height: 1; padding-bottom: 2px; min-width: 52px; }
+.minimap-range { font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; line-height: 1; padding-bottom: 2px; }
 .action { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; border-radius: 2px; padding: 4px 10px; cursor: pointer; }
 .action:hover { background: var(--vscode-button-hoverBackground); }
 .action.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
@@ -172,8 +192,8 @@ button, select, input { font: inherit; color: inherit; }
 .guide-rules { margin: 8px 0 0; max-width: 980px; line-height: 1.45; color: var(--vscode-descriptionForeground); }
 .guide kbd { font-family: var(--vscode-editor-font-family); font-size: 11px; padding: 0 4px; border: 1px solid var(--vscode-widget-border, currentColor); border-radius: 3px; }
 #howto[aria-expanded="true"] { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.minimap { display: flex; align-items: flex-end; gap: 1px; height: 34px; padding: 4px 8px 2px; border-bottom: 1px solid var(--vscode-panel-border, transparent); overflow: hidden; }
-.minimap .day { flex: 1 1 0; min-width: 3px; max-width: 40px; height: 100%; display: flex; align-items: flex-end; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 2px; }
+.minimap { flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-end; gap: 2px; height: 22px; overflow: hidden; }
+.minimap .day { flex: 0 1 12px; min-width: 3px; width: 12px; height: 100%; display: flex; align-items: flex-end; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 2px; }
 .minimap .day:hover { background: var(--vscode-list-hoverBackground); }
 .minimap .day.empty { cursor: default; }
 .minimap .day.empty:hover { background: transparent; }
@@ -316,8 +336,8 @@ function renderMinimap() {
 	const box = $('minimap');
 	const real = visible.filter(r => !r.working && r.createdMs);
 	box.replaceChildren();
-	box.hidden = real.length < 2;
-	if (box.hidden) return;
+	$('minimapWrap').hidden = real.length < 2;
+	if (real.length < 2) return;
 	const newest = dayStart(real[0].createdMs), oldest = dayStart(real[real.length - 1].createdMs);
 	const days = Math.min(120, Math.round((newest - oldest) / DAY) + 1);
 	const from = newest - (days - 1) * DAY;
@@ -331,6 +351,9 @@ function renderMinimap() {
 		if (!b.first) b.first = r.id;
 	}
 	const max = Math.max(1, ...buckets.map(b => b.count));
+	const short = ms => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+	$('minimapFrom').textContent = short(from);
+	$('minimapTo').textContent = dayStart(Date.now()) === newest ? 'Today' : short(newest);
 	const current = real.find(r => r.id === selected);
 	const currentDay = current ? dayStart(current.createdMs) : undefined;
 	for (const b of buckets) {
@@ -543,7 +566,15 @@ function renderSaveState() {
 	box.append(el('span', { class: 'save-dot', 'aria-hidden': 'true' }), el('span', { text: w.title }));
 }
 
+let picking = false;
+function setPicking(on) {
+	picking = on;
+	document.body.classList.toggle('picking', on);
+	$('pickHint').hidden = !on;
+	if (on) viewport.focus();
+}
 function select(id, compare) {
+	if (picking) { setPicking(false); compare = true; }
 	if (compare && selected && id !== selected) {
 		compareWith = id;
 		render();
@@ -579,6 +610,7 @@ viewport.addEventListener('keydown', event => {
 });
 document.addEventListener('keydown', event => {
 	if (event.key === '/' && document.activeElement !== $('query')) { $('query').focus(); event.preventDefault(); }
+	if (event.key === 'Escape' && picking) { setPicking(false); return; }
 	if (event.key === 'Escape' && plan) { plan = undefined; renderInspector(); }
 });
 new ResizeObserver(() => render()).observe(viewport);
@@ -610,6 +642,7 @@ function toggleGuide(force) {
 	if (open) $('guide').scrollIntoView({ block: 'nearest' });
 }
 $('howto').addEventListener('click', () => toggleGuide());
+$('pickCancel').addEventListener('click', () => setPicking(false));
 if (saved.guide) { $('guide').hidden = false; $('howto').setAttribute('aria-expanded', 'true'); }
 
 // Inspector resize.
@@ -628,11 +661,12 @@ if (saved.guide) { $('guide').hidden = false; $('howto').setAttribute('aria-expa
 })();
 
 const CHANGE_MARK = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', removed: 'D', moved: 'M', create: 'A', replace: 'M', delete: 'D' };
-function changeRow(kind, label, extra, onclick, title, openAt) {
+function changeRow(kind, label, extra, onclick, title, openAt, restore) {
 	return el('li', { class: onclick ? 'click' : '', onclick, title, tabindex: onclick ? 0 : undefined, onkeydown: onclick ? (e => { if (e.key === 'Enter') onclick(); }) : undefined }, [
 		el('span', { class: 'mark ' + kind, text: CHANGE_MARK[kind] || '•', 'aria-label': kind }),
 		el('span', { class: 'text', text: label }),
 		extra ? el('span', { class: 'lines', text: extra }) : null,
+		restore ? el('button', { type: 'button', class: 'open-at', text: 'Restore', title: 'Plan a restore of just this file', 'aria-label': 'Restore only ' + label, onclick: event => { event.stopPropagation(); restore(); } }) : null,
 		openAt ? el('button', { type: 'button', class: 'open-at', text: 'Open', title: 'Open the file as it was in this revision (read-only)', 'aria-label': 'Open ' + label + ' as it was in this revision', onclick: event => { event.stopPropagation(); openAt(); } }) : null,
 	]);
 }
@@ -671,6 +705,7 @@ function renderInspector() {
 			: el('button', { type: 'button', class: 'action', disabled: isHead || busy, onclick: () => openPlan('full'), title: isHead ? 'This is already the current state' : 'Choose what to bring back and see the plan. Nothing changes until you click Restore now.', text: 'Restore…' }),
 		r.changes.length ? el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: 'parent', to: r.id }), text: 'What changed', title: 'Every file this revision changed, in the multi-file diff editor' }) : null,
 		isHead ? null : el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'changes', from: r.id, to: 'working' }), text: 'Compare with now', title: 'This revision against the files on disk, in the multi-file diff editor' }),
+		el('button', { type: 'button', class: 'action secondary', onclick: () => setPicking(true), text: 'Compare with…', title: 'Then click another revision in the graph (or Shift+click it)' }),
 		el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'name', revisionId: r.id }), text: r.name ? 'Rename snapshot' : 'Name as snapshot', title: 'Give this revision a name so it is easy to find and is never cleaned up' }),
 	]);
 	inspector.append(actions);
@@ -680,6 +715,7 @@ function renderInspector() {
 		if (scrollPlan) { scrollPlan = false; requestAnimationFrame(() => { box.scrollIntoView({ block: 'nearest' }); const radio = box.querySelector('input:checked'); if (radio) radio.focus(); }); }
 	}
 	if (state.comparison) inspector.append(renderComparison());
+	if (!(detail && detail.id === r.id)) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Loading the files in this revision…' }));
 
 	const parent = r.parentId && state.history ? state.history.revisions.find(item => item.id === r.parentId) : undefined;
 	const restored = r.restoredFrom && state.history ? state.history.revisions.find(item => item.id === r.restoredFrom) : undefined;
@@ -703,7 +739,7 @@ function renderInspector() {
 	if (r.layoutOnly) canvasItems.push(changeRow('modified', 'Layout only: nothing in Terraform changed'));
 	else if (r.subsystems.includes('canvas')) canvasItems.push(changeRow('modified', 'Canvas layout changed with this revision'));
 	if (r.hasCanvas) canvasItems.push(changeRow('modified', 'Compare canvas layout with the current one', '', () => vscode.postMessage({ type: 'compareCanvas', revisionId: r.id }), 'Shows which resources moved. Does not change the canvas.'));
-	inspector.append(section('Canvas', r.subsystems.includes('canvas') ? 'changed' : '—', r.layoutOnly, canvasItems.length ? canvasItems : [el('p', { class: 'status', text: 'No canvas change.' })]));
+	if (canvasItems.length) inspector.append(section('Canvas', r.subsystems.includes('canvas') ? 'changed' : 'stored', r.layoutOnly, canvasItems));
 
 	const resourceItems = [];
 	for (const change of r.resources) {
@@ -716,16 +752,17 @@ function renderInspector() {
 			]));
 		}
 	}
-	inspector.append(section('Resources', String(r.resources.length), r.resources.length > 0 && r.resources.length <= 20, resourceItems.length ? resourceItems : [el('p', { class: 'status', text: 'No resource changed.' })]));
+	if (resourceItems.length) inspector.append(section('Resources', String(r.resources.length), r.resources.length <= 20, resourceItems));
 
 	const code = r.changes.filter(c => c.change === 'modified');
-	inspector.append(section('Code', String(code.length), code.length > 0, code.length ? code.map(c => changeRow('modified', c.path, '+' + c.addedLines + ' −' + c.removedLines, () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }), 'Open the change in the diff editor', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: c.path }))) : [el('p', { class: 'status', text: 'No code change.' })]));
+	if (code.length) inspector.append(section('Code', String(code.length), true, code.map(c => changeRow('modified', c.path, '+' + c.addedLines + ' −' + c.removedLines, () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }), 'Open the change in the diff editor', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: c.path }), isHead ? undefined : () => restoreFile(c.path)))));
 
 	const structure = r.changes.filter(c => c.change !== 'modified');
-	inspector.append(section('Files', String(structure.length), structure.length > 0, structure.length ? structure.map(c => changeRow(c.change, c.change === 'renamed' ? c.from + ' → ' + c.path : c.path, c.change === 'added' ? '+' + c.addedLines : c.change === 'deleted' ? '−' + c.removedLines : '', c.change === 'deleted' ? undefined : () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }))) : [el('p', { class: 'status', text: 'No file added, removed or renamed.' })]));
+	if (structure.length) inspector.append(section('Files', String(structure.length), true, structure.map(c => changeRow(c.change, c.change === 'renamed' ? c.from + ' → ' + c.path : c.path, c.change === 'added' ? '+' + c.addedLines : c.change === 'deleted' ? '−' + c.removedLines : '', c.change === 'deleted' ? undefined : () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' })))));
 
+	if (!canvasItems.length && !resourceItems.length && !code.length && !structure.length) inspector.append(el('p', { class: 'status', text: r.kind === 'checkpoint' ? 'A checkpoint stores the files as they were; it changes nothing itself.' : 'No file, resource or layout changed in this revision.' }));
 	if (detail && detail.id === r.id && detail.files) {
-		inspector.append(section('All files in this revision', String(detail.files.length), false, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: file.name })))));
+		inspector.append(section('All files in this revision', String(detail.files.length), false, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: file.name }), isHead ? undefined : () => restoreFile(file.name)))));
 		if (detail.unparsedFiles && detail.unparsedFiles.length) inspector.append(el('div', { class: 'finding', text: 'These files had syntax errors when recorded, so their resources are not listed: ' + detail.unparsedFiles.join(', ') }));
 	}
 
@@ -741,6 +778,15 @@ function explainRevision(r, isHead) {
 }
 let scopeChoice = 'full';
 let filesChoice = [];
+function restoreFile(name) {
+	const r = visible.find(item => item.id === selected);
+	if (!r || (state.history && r.id === state.history.headRevisionId)) return;
+	scopeChoice = 'files'; filesChoice = [name];
+	plan = { draft: true };
+	scrollPlan = true;
+	renderInspector();
+	requestPlan();
+}
 function openPlan(scope) {
 	const r = visible.find(item => item.id === selected);
 	if (!r || (state.history && r.id === state.history.headRevisionId)) return;

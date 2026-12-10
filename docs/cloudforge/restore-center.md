@@ -273,3 +273,15 @@ Causes and fixes:
 - **The plan now says so** when a revision has no stored canvas layout: "resources stay where they are on the canvas".
 
 Session pins (Photoshop snapshots): the step list has "Pin now" and a pin button on every step. A pin keeps that whole canvas; clicking it brings the canvas back as one new step ("Went back to pin: …"), so Ctrl+Z undoes it and nothing is saved until Save. Up to 20 pins, cleared when the canvas closes or another architecture opens. A pin that should outlive the session is a Restore Center snapshot (save first, then Create snapshot).
+
+### 11.14 Layout pass and new capabilities (10 December 2026)
+
+Design pass (no impeccable engine in this environment, so its rules were applied by hand: hierarchy, one control height, no empty chrome, every state covered):
+- Fixed: hidden elements (warning banner, activity strip) still took space because `display` rules beat the `hidden` attribute; `[hidden]` now always wins.
+- Toolbar is one row at any width: 26 px controls, filter chips scroll instead of wrapping, a divider separates filters from actions.
+- Activity strip is labelled ("Activity", first day, Today) with slim 12 px bars.
+- The inspector hides empty sections (no "Files 0", "No code change" rows); a revision that changed nothing says so in one line. While a revision loads it says "Loading the files in this revision…".
+
+Capabilities:
+- **Compare with…**: a button puts the graph in pick mode (dashed outline and a hint bar; Esc or Cancel leaves). The next click compares the two. Shift+click still works.
+- **Restore one file**: every row under Code and All files in this revision has Restore, which opens the plan with Chosen files and only that file ticked.
