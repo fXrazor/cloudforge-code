@@ -9,7 +9,7 @@
 import { EventEmitter, l10n, ThemeIcon, TimelineItem, workspace, type Disposable, type Timeline, type Uri } from 'vscode';
 import type { RevisionSummary } from './revisionModel.ts';
 import type { ArchitectureRef, RevisionService } from './revisionService.ts';
-import { revisionsForFile, timelineRow, TIMELINE_REVISION_CONTEXT } from './revisionTimelineModel.ts';
+import { revisionsForFile, sessionTimelineRows, timelineRow, TIMELINE_REVISION_CONTEXT } from './revisionTimelineModel.ts';
 
 export { timelineRevisionTarget } from './revisionTimelineModel.ts';
 
@@ -73,5 +73,40 @@ export function registerRevisionTimeline(service: RevisionService, options: {
 			workspaceChanged.fire();
 		},
 		dispose: () => disposables.forEach(item => item.dispose()),
+	};
+}
+
+/**
+ * A second Timeline source while the canvas is focused: this session's canvas steps and pins, so
+ * the step list is one click away even with the Studio History tab closed. Clicking a row moves
+ * the canvas there (undo/redo); nothing is saved.
+ */
+export function registerSessionTimeline(source: () => { readonly steps: readonly { readonly index: number; readonly label: string; readonly at: number; readonly state: 'done' | 'current' | 'undone' }[]; readonly pins: readonly { readonly id: string; readonly label: string; readonly at: number }[] } | undefined): { readonly refresh: () => void } & Disposable {
+	const changed = new EventEmitter<void>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const registration = workspace.registerWorkspaceTimelineProvider('cloudforge.canvasSession', l10n.t('Canvas steps (this session)'), {
+		onDidChangeWorkspaceTimeline: changed.event,
+		async provideWorkspaceTimeline(): Promise<Timeline> {
+			const session = source();
+			return {
+				items: session ? sessionTimelineRows(session).map(row => {
+					const item = new TimelineItem(row.label, row.at);
+					item.id = row.id;
+					item.description = row.description;
+					item.tooltip = row.tooltip;
+					item.iconPath = new ThemeIcon(row.icon);
+					item.command = { command: row.command, title: row.label, arguments: [row.argument] };
+					return item;
+				}) : [],
+			};
+		},
+	});
+	return {
+		refresh: () => {
+			// Dragging reports many steps; the Timeline refreshes once things settle.
+			if (timer) { clearTimeout(timer); }
+			timer = setTimeout(() => changed.fire(), 300);
+		},
+		dispose: () => { if (timer) { clearTimeout(timer); } registration.dispose(); changed.dispose(); },
 	};
 }

@@ -48,3 +48,53 @@ export function timelineRevisionTarget(item: unknown): { readonly ref: Architect
 	}
 	return { ref: { workspaceId, architectureId }, revisionId, ...(typeof fileName === 'string' ? { fileName } : {}) };
 }
+
+/** A row of the canvas session in the Timeline: every step and pin of the open canvas, unsaved. */
+export interface SessionTimelineRow {
+	readonly id: string;
+	readonly label: string;
+	readonly at: number;
+	readonly description: string;
+	readonly tooltip: string;
+	readonly icon: string;
+	readonly command: 'cloudforge.canvas.jumpToStep' | 'cloudforge.canvas.openSessionPin';
+	readonly argument: number | string;
+}
+
+export function sessionTimelineRows(session: {
+	readonly steps: readonly { readonly index: number; readonly label: string; readonly at: number; readonly state: 'done' | 'current' | 'undone' }[];
+	readonly pins: readonly { readonly id: string; readonly label: string; readonly at: number }[];
+}): SessionTimelineRow[] {
+	const real = session.steps.filter(step => step.index > 0);
+	if (!real.length && !session.pins.length) {
+		return [];
+	}
+	const first = Math.min(...real.map(step => step.at).filter(at => at > 0), ...session.pins.map(pin => pin.at), Date.now());
+	const rows: SessionTimelineRow[] = [];
+	for (const step of session.steps) {
+		const start = step.index === 0;
+		rows.push({
+			id: `session-step-${step.index}`,
+			label: step.label,
+			at: start ? first - 1 : step.at,
+			description: step.state === 'current' ? 'Now · not saved' : step.state === 'undone' ? 'Undone · click to redo' : 'Not saved',
+			tooltip: step.state === 'current'
+				? 'The canvas now. Steps are kept until the canvas closes; saved history is in the Restore Center.'
+				: step.state === 'undone' ? 'Undone. Click to redo up to here.' : 'Click to take the canvas back to right after this step. Ctrl+Z / Ctrl+Y also move one step.',
+			icon: step.state === 'current' ? 'circle-filled' : step.state === 'undone' ? 'circle-outline' : start ? 'debug-start' : 'circle-small-filled',
+			command: 'cloudforge.canvas.jumpToStep',
+			argument: step.index,
+		});
+	}
+	session.pins.forEach((pin, number) => rows.push({
+		id: `session-${pin.id}`,
+		label: `Pin ${session.pins.length - number}: ${pin.label}`,
+		at: pin.at,
+		description: 'Pinned · not saved',
+		tooltip: 'Click to bring the canvas back to this pin as one new step (Ctrl+Z undoes it).',
+		icon: 'pinned',
+		command: 'cloudforge.canvas.openSessionPin',
+		argument: pin.id,
+	}));
+	return rows;
+}

@@ -364,6 +364,18 @@ export function Studio() {
 		hostBridge.post({ type: 'saveActivity', active });
 	};
 	useEffect(() => { reportSaveHoldRef.current(); });
+	// The Timeline mirrors the step list and pins, so they are one click away with the History tab closed.
+	const sessionPinsRef = useRef<readonly SessionPin[]>([]);
+	sessionPinsRef.current = sessionPins;
+	useEffect(() => {
+		if (!hostBridge.isHosted || !hostSnapshot) { return; }
+		const timer = setTimeout(() => hostBridge.post({
+			type: 'sessionSteps',
+			steps: sessionStepRows(history).slice(0, 120).map(row => ({ index: row.index, label: row.label, at: row.at, state: row.state })),
+			pins: sessionPins.map(pin => ({ id: pin.id, label: pin.label, at: pin.at })),
+		}), 250);
+		return () => clearTimeout(timer);
+	}, [hostBridge, hostSnapshot, history, sessionPins]);
 	const autoSaveScopeKey = (snap: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureId'> | null | undefined) => snap ? `${snap.workspaceId}|${snap.architectureId}` : undefined;
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
@@ -1073,6 +1085,14 @@ export function Studio() {
 						setOrganiseError(incoming.result.error);
 					}
 					break;
+				case 'jumpToStep':
+					dispatch({ type: 'jumpTo', index: incoming.index });
+					break;
+				case 'openSessionPin': {
+					const pin = sessionPinsRef.current.find(item => item.id === incoming.id);
+					if (pin) { dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` }); }
+					break;
+				}
 				case 'recoverCanvasBackup': {
 					recoveringRef.current = true;
 					saveAllDeferredRef.current = [];

@@ -79,7 +79,7 @@ import { findWorkspacePreset, isWorkspacePresetId, WORKSPACE_PRESETS, type Works
 import { explainResource } from './canvas/advisorRecipes';
 import { CloudForgeCanvasTabs } from './canvas/canvasPanel';
 import { CanvasBackupStore } from './canvas/canvasBackup';
-import { registerRevisionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
+import { registerRevisionTimeline, registerSessionTimeline, timelineRevisionTarget } from './history/revisionTimeline';
 import { createDraftDocument } from './canvas/draftDocument';
 import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
@@ -2311,6 +2311,7 @@ export function activate(context: ExtensionContext): void {
 	// Unsaved canvas edits survive a crash or a closed tab, like VS Code's backups of unsaved editors.
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
 	const heldBackups = new Set<string>();
+	const sessionTimelineRef: { refresh?: () => void } = {};
 	const canvas = new CloudForgeCanvasTabs(context, {
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
@@ -2363,6 +2364,9 @@ export function activate(context: ExtensionContext): void {
 		},
 		onAutoWrite(graph) {
 			changeRecorder.markAuto({ workspaceId: graph.workspaceId, architectureId: graph.architectureId });
+		},
+		onSessionSteps() {
+			sessionTimelineRef.refresh?.();
 		},
 		onViewStateSaved(graph, state) {
 			// Moves, resizes and drawings: one layout revision once the person pauses.
@@ -5020,6 +5024,22 @@ export function activate(context: ExtensionContext): void {
 		},
 	});
 	context.subscriptions.push(revisionTimeline, changeRecorder.onDidRecord(() => revisionTimeline.refresh()), provider.onDidChangeGraph(() => revisionTimeline.refresh()));
+	const sessionTimeline = registerSessionTimeline(() => canvas.sessionPanel()?.sessionSteps);
+	sessionTimelineRef.refresh = sessionTimeline.refresh;
+	context.subscriptions.push(
+		sessionTimeline,
+		window.onDidChangeActiveTextEditor(() => sessionTimeline.refresh()),
+		commands.registerCommand('cloudforge.canvas.jumpToStep', (index: unknown) => {
+			if (Number.isInteger(index) && (index as number) >= 0) {
+				canvas.sessionPanel()?.jumpToStep(index as number);
+			}
+		}),
+		commands.registerCommand('cloudforge.canvas.openSessionPin', (id: unknown) => {
+			if (typeof id === 'string' && /^pin-[0-9]+-[0-9]+$/.test(id)) {
+				canvas.sessionPanel()?.openSessionPin(id);
+			}
+		}),
+	);
 	// After a reload, VS Code reopens the Restore Center tab; the graph is rebuilt from history.
 	context.subscriptions.push(window.registerWebviewPanelSerializer('cloudforge.restoreCenter', {
 		deserializeWebviewPanel: async (panel, state) => {

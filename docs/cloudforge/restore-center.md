@@ -285,3 +285,7 @@ Design pass (no impeccable engine in this environment, so its rules were applied
 Capabilities:
 - **Compare with…**: a button puts the graph in pick mode (dashed outline and a hint bar; Esc or Cancel leaves). The next click compares the two. Shift+click still works.
 - **Restore one file**: every row under Code and All files in this revision has Restore, which opens the plan with Chosen files and only that file ticked.
+
+### 11.15 Canvas steps in the Timeline (10 December 2026)
+
+VS Code's Timeline (Explorer side bar) shows the history of the file in the active editor: VS Code Local History and Git, plus CloudForge revisions for `.tf` files (11.8). When the canvas is focused there is no file, so this fork shows workspace sources instead. CloudForge now adds a second one, **Canvas steps (this session)**: every step and pin of the open canvas, mirrored from the Studio (`sessionSteps` message, at most 120 rows, 300 ms debounce). Clicking a step runs `jumpToStep` (undo/redo); clicking a pin brings the canvas back to it as one step. Nothing is saved. The saved architecture revisions stay next to it under "CloudForge".

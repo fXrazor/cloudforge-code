@@ -969,9 +969,58 @@ export interface CanvasHistoryScope {
 	readonly source?: 'revisions' | 'operations';
 }
 
+/** One row of the canvas session step list, mirrored to the Timeline. */
+export interface CanvasSessionStep {
+	readonly index: number;
+	readonly label: string;
+	readonly at: number;
+	readonly state: 'done' | 'current' | 'undone';
+}
+
+export interface CanvasSessionPin {
+	readonly id: string;
+	readonly label: string;
+	readonly at: number;
+}
+
+const MAX_SESSION_ROWS = 120;
+
+function sessionText(value: unknown): string | undefined {
+	return typeof value === 'string' && value.length > 0 ? value.slice(0, 160) : undefined;
+}
+
+export function parseSessionSteps(value: readonly unknown[]): CanvasSessionStep[] {
+	const steps: CanvasSessionStep[] = [];
+	for (const item of value.slice(0, MAX_SESSION_ROWS)) {
+		const row = item as Record<string, unknown> | null;
+		const label = sessionText(row?.label);
+		if (!row || !label || !Number.isInteger(row.index) || (row.index as number) < 0 || typeof row.at !== 'number' || !Number.isFinite(row.at)
+			|| (row.state !== 'done' && row.state !== 'current' && row.state !== 'undone')) {
+			continue;
+		}
+		steps.push({ index: row.index as number, label, at: row.at, state: row.state });
+	}
+	return steps;
+}
+
+export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] {
+	const pins: CanvasSessionPin[] = [];
+	for (const item of value.slice(0, 20)) {
+		const row = item as Record<string, unknown> | null;
+		const label = sessionText(row?.label);
+		if (!row || !label || typeof row.id !== 'string' || !/^pin-[0-9]+-[0-9]+$/.test(row.id) || typeof row.at !== 'number' || !Number.isFinite(row.at)) {
+			continue;
+		}
+		pins.push({ id: row.id, label, at: row.at });
+	}
+	return pins;
+}
+
 export type ExtensionToWebviewMessage =
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
+	| { readonly type: 'jumpToStep'; readonly index: number }
+	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope; readonly message?: string }
 	| {
 		readonly type: 'graph';
@@ -1269,6 +1318,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
 	/** A canvas save has started and has not finished. History must not write over it. */
 	| { readonly type: 'saveActivity'; readonly active: boolean }
+	| { readonly type: 'sessionSteps'; readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[] }
 	/** Unsaved canvas edits as Save All files (empty when the canvas is clean again). Kept as a local backup. */
 	| { readonly type: 'canvasBackup'; readonly files: readonly SaveAllFile[]; readonly recovered?: true }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
@@ -1836,6 +1886,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return typeof value.dirty === 'boolean' ? { type: 'dirtyState', dirty: value.dirty } : undefined;
 		case 'saveActivity':
 			return typeof value.active === 'boolean' ? { type: 'saveActivity', active: value.active } : undefined;
+		case 'sessionSteps':
+			return Array.isArray(value.steps) && Array.isArray(value.pins)
+				? { type: 'sessionSteps', steps: parseSessionSteps(value.steps), pins: parseSessionPins(value.pins) }
+				: undefined;
 		case 'canvasBackup': {
 			if (Array.isArray(value.files) && value.files.length === 0) {
 				return value.recovered === true ? { type: 'canvasBackup', files: [], recovered: true } : { type: 'canvasBackup', files: [] };

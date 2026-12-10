@@ -16,6 +16,8 @@ import {
 	type CanvasCatalogueTypes,
 	type CanvasHistoryScope,
 	type CanvasHistoryStep,
+	type CanvasSessionPin,
+	type CanvasSessionStep,
 	type CanvasRecoverySnapshot,
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
@@ -72,6 +74,8 @@ export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
 	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
 	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
+	/** The canvas step list changed (for the Timeline's session view). */
+	onSessionSteps?(): void;
 	/** Studio unsaved-edit state changed (Restore Center shows unsaved work apart from history). */
 	onDirtyChanged?(graph: CanvasGraphSnapshot | undefined, dirty: boolean): void;
 	/** The canvas tab closed; pending history for it is recorded now. */
@@ -254,6 +258,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
 	private saveActive = false;
+	private session: { readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[] } = { steps: [], pins: [] };
+
+	/** The canvas step list and pins this session, as the Studio last reported them. */
+	get sessionSteps(): { readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[]; readonly architectureName?: string } {
+		return { ...this.session, architectureName: this.graph?.architectureName };
+	}
+
+	jumpToStep(index: number): void {
+		this.post({ type: 'jumpToStep', index });
+	}
+
+	openSessionPin(id: string): void {
+		this.post({ type: 'openSessionPin', id });
+	}
 	private backupOffered = false;
 	private notice: CanvasNotice | null = null;
 	private pendingValidation: { readonly scope: 'architecture' | 'resource'; readonly nodeId?: string } | undefined;
@@ -750,7 +768,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -824,6 +842,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'saveActivity':
 				this.saveActive = message.active;
+				return;
+			case 'sessionSteps':
+				this.session = { steps: message.steps, pins: message.pins };
+				this.host.onSessionSteps?.();
 				return;
 			case 'canvasBackup':
 				if (this.graph) {
@@ -1939,6 +1961,15 @@ export class CloudForgeCanvasTabs implements Disposable {
 		}
 		this.rebind(stale[0].scope, { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
 		return stale[0];
+	}
+
+	/** The canvas the Timeline's session view follows: the focused one, else the current architecture's. */
+	sessionPanel(): CloudForgeCanvasPanel | undefined {
+		for (const { panel } of this.tabs.values()) {
+			if (panel.isFocused) { return panel; }
+		}
+		const scope = this.scope.current();
+		return scope ? this.tabs.get(this.key(scope))?.panel : undefined;
 	}
 
 	private active(): CloudForgeCanvasPanel {
