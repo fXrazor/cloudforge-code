@@ -320,3 +320,12 @@ test('a canvas restore replaces the layout: positions the revision did not store
 	assert.equal(JSON.stringify(restored).includes('900'), false, 'later moves are not carried over');
 	assert.equal(JSON.stringify(restored).includes('"n"'), false, 'later drawings are not carried over');
 });
+
+test('history status bar says whether the open architecture is in history', async () => {
+	const { historyStatusBar } = await import('../src/history/revisionModel.ts');
+	assert.equal(historyStatusBar({ unsavedFiles: [], canvasUnsaved: true, recording: false }, 'Hub').text, '$(history) Unsaved');
+	assert.match(historyStatusBar({ unsavedFiles: [], canvasUnsaved: true, recording: false }, 'Hub').tooltip, /^Hub: Canvas edits are not saved/);
+	assert.match(historyStatusBar({ unsavedFiles: ['a.tf', 'b.tf'], canvasUnsaved: false, recording: false }, 'Hub').tooltip, /2 unsaved changes are/);
+	assert.equal(historyStatusBar({ unsavedFiles: [], canvasUnsaved: false, recording: true }, 'Hub').text, '$(sync~spin) Adding to history');
+	assert.equal(historyStatusBar({ unsavedFiles: [], canvasUnsaved: false, recording: false }, 'Hub').text, '$(history) In history');
+});

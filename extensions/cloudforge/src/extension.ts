@@ -93,7 +93,7 @@ import { HistoryDiffProvider } from './history/historyDiff';
 import { activateHistoryExplorer } from './history/historyExplorer';
 import { checkpointBeforeChange, noteHistoryIntent, registerHistoryIntentHandlers } from './history/intents';
 import { RestoreCenterPanel } from './history/restoreCenterPanel';
-import { canvasHistoryDocument, studioHistorySteps } from './history/revisionModel';
+import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './history/revisionModel';
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
@@ -5060,6 +5060,24 @@ export function activate(context: ExtensionContext): void {
 			}
 		},
 	});
+	// GitLens-style status bar entry: is the open architecture's work in history? Click opens the graph.
+	const historyStatus = window.createStatusBarItem('cloudforge.history', StatusBarAlignment.Left, 98);
+	historyStatus.name = l10n.t('CloudForge History');
+	historyStatus.command = 'cloudforge.restoreCenter.open';
+	context.subscriptions.push(historyStatus);
+	const updateHistoryStatus = () => {
+		const graph = provider.getGraph();
+		if (!graph) {
+			historyStatus.hide();
+			return;
+		}
+		const status = historyStatusBar(workingState({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }), currentArchitectureName);
+		historyStatus.text = status.text;
+		historyStatus.tooltip = status.tooltip;
+		historyStatus.show();
+	};
+	const historyStatusTimer = setInterval(updateHistoryStatus, 5000);
+	context.subscriptions.push({ dispose: () => clearInterval(historyStatusTimer) });
 	// Unsaved / saved / adding-to-history status: light, debounced, no service call.
 	let workingTimer: ReturnType<typeof setTimeout> | undefined;
 	workingListeners.add(architectureId => {
@@ -5070,12 +5088,14 @@ export function activate(context: ExtensionContext): void {
 			workingTimer = undefined;
 			restorePanel.postWorking(architectureId);
 			explorer.refreshWorking();
+			updateHistoryStatus();
 		}, 250);
 	});
 	restoreCenter = {
 		refresh: () => {
 			explorer.refresh();
 			void restorePanel.refresh();
+			updateHistoryStatus();
 		},
 	};
 	const revisionArgument = (value: unknown): string | undefined => {
@@ -5143,6 +5163,17 @@ export function activate(context: ExtensionContext): void {
 		commands.registerCommand('cloudforge.restoreCenter.open', async (architectureId?: unknown, revisionId?: unknown, startRestore?: unknown) => {
 			const revision = typeof revisionId === 'string' && /^[0-9a-f]{32}$/.test(revisionId) ? revisionId : undefined;
 			await restorePanel.open(typeof architectureId === 'string' ? architectureId : undefined, revision, startRestore === true && !!revision);
+		}),
+		// GitLens "File History": the Restore Center filtered to the revisions that touched this file.
+		commands.registerCommand('cloudforge.restoreCenter.fileHistory', async (target?: unknown) => {
+			const uri = target instanceof Uri ? target : window.activeTextEditor?.document.uri;
+			const ref = uri ? documentArchitecture({ uri }) : undefined;
+			const fileName = uri?.path.split('/').pop();
+			if (!uri || !ref || !fileName) {
+				void window.showInformationMessage(l10n.t('Open a Terraform file of a CloudForge architecture to see its history.'));
+				return;
+			}
+			await restorePanel.open(ref.architectureId, undefined, false, fileName);
 		}),
 		commands.registerCommand('cloudforge.restoreCenter.createSnapshot', async () => {
 			const architectureId = restorePanel.currentArchitectureId ?? provider.getGraph()?.architectureId;

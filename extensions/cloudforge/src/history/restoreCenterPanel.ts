@@ -102,6 +102,8 @@ export class RestoreCenterPanel {
 	private selectedRevision: string | undefined;
 	/** Revision whose restore plan opens once the page shows it (Studio History "Restore…"). */
 	private pendingRestore: string | undefined;
+	/** A search to show once (File History: the file's name), then the person's own search. */
+	private pendingQuery: string | undefined;
 	private loadToken = 0;
 	private restoring = false;
 
@@ -122,9 +124,10 @@ export class RestoreCenterPanel {
 	}
 
 	/** Opens or focuses the graph editor, optionally on an architecture and revision. */
-	async open(architectureId?: string, revisionId?: string, startRestore = false): Promise<void> {
+	async open(architectureId?: string, revisionId?: string, startRestore = false, query?: string): Promise<void> {
 		const project = this.host.project();
 		this.pendingRestore = startRestore && revisionId ? revisionId : undefined;
+		this.pendingQuery = query;
 		this.architectureId = architectureId
 			?? this.architectureId
 			?? this.host.openArchitectureId()
@@ -253,8 +256,10 @@ export class RestoreCenterPanel {
 			architectureId: this.architectureId,
 			history: { ...result.value, revisions: result.value.revisions.map(withOriginText) },
 			working: summarizeWorkingState(this.host.workingState(ref), result.value.pendingChanges),
+			...(this.pendingQuery !== undefined ? { query: this.pendingQuery } : {}),
 			...(selectRevisionId ?? this.selectedRevision ? { selectRevisionId: selectRevisionId ?? this.selectedRevision } : {}),
 		});
+		this.pendingQuery = undefined;
 		const restore = this.pendingRestore;
 		this.pendingRestore = undefined;
 		if (restore && result.value.revisions.some(item => item.id === restore)) {

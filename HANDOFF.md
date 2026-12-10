@@ -4,6 +4,7 @@
 
 Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
 
+- 10 Dec, after #69 (merged c8be90cd) and backend #37 (adfe6d5) merged: branch restarted from main. Added Open File History, a history status bar entry (spec 11.18) and the user guide [docs/cloudforge/user-guide/restore-center.md](docs/cloudforge/user-guide/restore-center.md). Checklist items 102–104.
 - 9 Dec (spec 11.11): folded in 9767260 from claude/project-thread-jaxrcu (icon, full-height History tab and History Explorer, day groups, restore guide); added Restore Center guide button, activity minimap and Open File at Revision.
 - 10 Dec (spec 11.13): template/canvas revisions wait for the canvas layout before recording; canvas restore replaces layout keys outright (`restoredViewState`); session pins in the step list.
 - Session step list (8 Dec night, spec 11.10): Studio History tab starts with "Steps this session", a Photoshop-style list of every canvas step; click to jump (`jumpTo`). Names come from `studio/src/stepLabels.ts`; metadata rides in `History.steps`. Not saved; saved history stays in the Restore Center.

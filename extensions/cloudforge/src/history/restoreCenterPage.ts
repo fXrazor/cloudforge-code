@@ -911,10 +911,14 @@ window.addEventListener('message', event => {
 		const select = $('architecture');
 		select.replaceChildren(...message.architectures.map(a => el('option', { value: a.architectureId, selected: a.architectureId === message.architectureId, text: a.name + (a.open ? ' (open)' : '') })));
 		if (message.selectRevisionId) selected = message.selectRevisionId;
+		if (typeof message.query === 'string') { filter.query = message.query; $('query').value = message.query; persist(); }
 		if (state.history && selected && !state.history.revisions.some(r => r.id === selected)) selected = undefined;
 		if (state.history && !selected && state.history.revisions.length) selected = state.history.revisions[0].id;
 		busy = false; plan = undefined; state.comparison = undefined;
-		renderBanner(); renderSaveState(); applyFilter(); renderInspector();
+		renderBanner(); renderSaveState(); applyFilter();
+		// File History: land on the newest revision that touched the file.
+		if (typeof message.query === 'string' && message.query && !message.selectRevisionId && visible.length && !visible.some(r => r.id === selected)) selected = visible[0].id;
+		renderInspector();
 		if (selected) vscode.postMessage({ type: 'select', revisionId: selected, quiet: true });
 		const index = visible.findIndex(r => r.id === selected);
 		if (message.selectRevisionId && index >= 0) viewport.scrollTop = Math.max(0, index * ROW - viewport.clientHeight / 2);
