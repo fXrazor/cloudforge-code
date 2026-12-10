@@ -790,10 +790,12 @@ export function activate(context: ExtensionContext): void {
 	const architectureDiagnosticsChanged = new EventEmitter<void>();
 	context.subscriptions.push(architectureDiagnosticsChanged);
 
+	let problemsGeneration = 0;
 	function syncProblems(
 		graph: ArchitectureGraph | undefined,
 		cliReport?: { readonly engine: 'openTofu' | 'terraform'; readonly diagnostics: readonly CanvasEngineValidateDiagnostic[] }
 	): void {
+		const generation = ++problemsGeneration;
 		problems.clear();
 		if (!graph) {
 			return;
@@ -807,14 +809,18 @@ export function activate(context: ExtensionContext): void {
 		}
 		let errorCount = 0;
 		let warningCount = 0;
-		const folder = workspace.workspaceFolders?.[0]?.uri;
-		const fallbackUri = folder
-			? Uri.joinPath(folder, 'main.tf')
-			: Uri.parse(`cloudforge:/${encodeURIComponent(currentArchitectureName)}/main.tf`);
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const architecture = project?.workspaceId === graph.workspaceId
+			? project.architectures.find(item => item.architectureId === graph.architectureId) : undefined;
+		const projectFolder = controller?.projectFolder();
+		const folder = projectFolder && architecture?.source === 'local' && isPathComponent(architecture.displayName)
+			? Uri.joinPath(projectFolder, 'architectures', architecture.displayName) : undefined;
 		const byUri = new Map<string, { uri: Uri; list: Diagnostic[] }>();
-		const pushDiag = (uri: Uri, diag: Diagnostic) => {
+		const pushDiag = (uri: Uri | undefined, diag: Diagnostic) => {
 			if (diag.severity === DiagnosticSeverity.Error) { errorCount++; }
 			else if (diag.severity === DiagnosticSeverity.Warning) { warningCount++; }
+			if (!uri) { return; }
 			const key = uri.toString();
 			let bucket = byUri.get(key);
 			if (!bucket) {
@@ -828,16 +834,16 @@ export function activate(context: ExtensionContext): void {
 			const diag = new Diagnostic(zeroRange, d.message, toVsSeverity(d.severity));
 			diag.source = 'CloudForge';
 			diag.code = d.code;
-			pushDiag(fallbackUri, diag);
+			pushDiag(undefined, diag);
 		}
 		if (cliReport) {
 			for (const d of cliReport.diagnostics) {
 				const lineIdx = typeof d.line === 'number' && d.line > 0 ? d.line - 1 : 0;
 				const range = new Range(new Position(lineIdx, 0), new Position(lineIdx, 0));
-				const safeRel = d.filename && !d.filename.startsWith('/') && !d.filename.includes('..') && !/^[A-Za-z]:/.test(d.filename)
+				const safeRel = d.filename && !/^[\\/]/.test(d.filename) && !d.filename.includes('..') && !d.filename.includes(':')
 					? d.filename.replace(/\\/g, '/')
 					: undefined;
-				const uri = folder && safeRel ? Uri.joinPath(folder, ...safeRel.split('/').filter(Boolean)) : fallbackUri;
+				const uri = folder && safeRel ? Uri.joinPath(folder, ...safeRel.split('/').filter(Boolean)) : undefined;
 				const msg = d.detail ? `${d.summary}: ${d.detail}` : d.summary;
 				const diag = new Diagnostic(range, msg, toVsSeverity(d.severity));
 				diag.source = cliReport.engine === 'openTofu' ? 'CloudForge (OpenTofu)' : 'CloudForge (Terraform)';
@@ -848,7 +854,11 @@ export function activate(context: ExtensionContext): void {
 			}
 		}
 		for (const { uri, list } of byUri.values()) {
-			problems.set(uri, list);
+			void workspace.fs.stat(uri).then(stat => {
+				if (generation === problemsGeneration && (stat.type & FileType.File) !== 0) {
+					problems.set(uri, list);
+				}
+			}, () => { /* A missing file has no usable Problems destination. */ });
 		}
 		architectureDiagnosticsById.set(graph.architectureId, { errors: errorCount, warnings: warningCount });
 		architectureDiagnosticsChanged.fire();
@@ -3008,7 +3018,7 @@ export function activate(context: ExtensionContext): void {
 		tfWatcher,
 		tfWatcher.onDidChange(uri => { if (isTerraformUri(uri)) { scheduleTfRefresh(); } }),
 		tfWatcher.onDidCreate(uri => { if (isTerraformUri(uri)) { scheduleTfRefresh(); } }),
-		tfWatcher.onDidDelete(uri => { if (isTerraformUri(uri)) { scheduleTfRefresh(); } }),
+		tfWatcher.onDidDelete(uri => { if (isTerraformUri(uri)) { problems.delete(uri); scheduleTfRefresh(); } }),
 	);
 	context.subscriptions.push({
 		dispose() {
