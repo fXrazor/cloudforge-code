@@ -230,8 +230,17 @@ body.picking .viewport { outline: 1px dashed var(--vscode-focusBorder); outline-
 .mark.modified, .mark.replace, .mark.moved { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--vscode-charts-yellow)); }
 .mark.deleted, .mark.removed, .mark.delete { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); }
 .mark.renamed { color: var(--vscode-gitDecoration-renamedResourceForeground, var(--vscode-charts-blue)); }
-.attr { margin: 0 14px 4px 42px; font-family: var(--vscode-editor-font-family); font-size: 11px; }
-.attr .before { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); text-decoration: line-through; }
+.inspector .revision-summary { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 8px 14px 12px; }
+.revision-summary span { color: var(--vscode-descriptionForeground); }
+.revision-changes li { flex-wrap: wrap; }
+.revision-changes .text { flex: 1 1 125px; min-width: 0; overflow-wrap: anywhere; }
+.revision-changes .mark { flex: none; }
+.inspector li.resource-attributes { display: block; padding: 0 14px 7px 42px; }
+.attr { display: grid; gap: 3px; margin-block: 4px; font-size: 11px; }
+.attr code { font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; white-space: pre-wrap; }
+.attr .attribute-value { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 5px; }
+.attr .attribute-value > span { color: var(--vscode-descriptionForeground); }
+.attr .before { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); }
 .attr .after { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); }
 .lines { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
 .actions.inline { border-top: none; padding: 2px 14px 10px; }
@@ -694,8 +703,10 @@ if (saved.guide) { $('guide').hidden = false; $('howto').setAttribute('aria-expa
 
 const CHANGE_MARK = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', removed: 'D', moved: 'M', create: 'A', replace: 'M', delete: 'D' };
 function changeRow(kind, label, extra, onclick, title, openAt, restore) {
-	return el('li', { class: onclick ? 'click' : '', onclick, title, tabindex: onclick ? 0 : undefined, onkeydown: onclick ? (e => { if (e.key === 'Enter') onclick(); }) : undefined }, [
-		el('span', { class: 'mark ' + kind, text: CHANGE_MARK[kind] || '•', 'aria-label': kind }),
+	return el('li', { class: onclick ? 'click' : '', onclick, title, tabindex: onclick ? 0 : undefined, onkeydown: onclick ? event => {
+		if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onclick(); }
+	} : undefined }, [
+		el('span', { class: 'mark ' + kind, text: CHANGE_MARK[kind] || '•', 'aria-label': kind, title: kind }),
 		el('span', { class: 'text', text: label }),
 		extra ? el('span', { class: 'lines', text: extra }) : null,
 		restore ? el('button', { type: 'button', class: 'open-at', text: 'Restore', title: 'Plan a restore of just this file', 'aria-label': 'Restore only ' + label, onclick: event => { event.stopPropagation(); restore(); } }) : null,
@@ -705,6 +716,10 @@ function changeRow(kind, label, extra, onclick, title, openAt, restore) {
 function section(title, countText, open, children) {
 	const box = el('details', open ? { open: true } : {}, [el('summary', {}, [el('span', { text: title }), el('span', { class: 'count', text: countText })])].concat(children));
 	return box;
+}
+
+function changedCount(count, singular) {
+	return count + ' ' + singular + (count === 1 ? '' : 's');
 }
 
 function renderInspector() {
@@ -749,6 +764,16 @@ function renderInspector() {
 	if (state.comparison) inspector.append(renderComparison());
 	if (detailError) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Could not load the files in this revision. ' + detailError }));
 	else if (!(detail && detail.id === r.id)) inspector.append(el('p', { class: 'inspect-loading', role: 'status', text: 'Loading the files in this revision…' }));
+	const totals = lineTotals(r);
+	const canvasChanged = r.subsystems.includes('canvas');
+	if (r.changes.length || r.resources.length || canvasChanged || r.layoutOnly) {
+		inspector.append(el('div', { class: 'revision-summary', 'aria-label': 'Changes in this revision' }, [
+			r.changes.length ? el('span', { text: changedCount(r.changes.length, 'file') + ' changed' }) : null,
+			r.resources.length ? el('span', { text: changedCount(r.resources.length, 'resource') + ' changed' }) : null,
+			totals.added || totals.removed ? el('span', { text: '+' + totals.added + ' / −' + totals.removed + ' lines' }) : null,
+			canvasChanged || r.layoutOnly ? el('span', { text: r.layoutOnly ? 'Canvas layout only' : 'Canvas layout changed' }) : null,
+		]));
+	}
 
 	const parent = r.parentId && state.history ? state.history.revisions.find(item => item.id === r.parentId) : undefined;
 	const restored = r.restoredFrom && state.history ? state.history.revisions.find(item => item.id === r.restoredFrom) : undefined;
@@ -758,15 +783,27 @@ function renderInspector() {
 	add('Kind', isHead ? 'Current revision' : r.kind === 'checkpoint' ? 'Automatic checkpoint' : r.kind === 'snapshot' ? 'Named snapshot' : r.kind === 'restore' ? 'Restore (' + (r.restoreScope || 'full') + ')' : 'Revision');
 	add('Operation', r.operation);
 	if (r.agent) add('Agent', r.agent.source + (r.agent.task ? ' · ' + r.agent.task : '') + (r.agent.outcome ? ' · ' + r.agent.outcome : ''));
-	add('Resources', String(r.resourceCount) + ' in this revision');
-	add('Files', String(r.fileCount));
+	add('Resources stored', String(r.resourceCount));
+	add('Files stored', String(r.fileCount));
 	add('Parent', parent ? '#' + parent.sequence + ' ' + parent.label : r.parentId ? r.parentId.slice(0, 8) + ' (older history)' : 'None (first revision)');
 	if (restored) add('Restored from', '#' + restored.sequence + ' ' + restored.label);
 	add('Id', r.id.slice(0, 12));
 	add('Code', r.authoring === 'manual' ? 'Written by hand in the code editor' : r.authoring === 'generated' ? 'Generated by the canvas' : '');
-	inspector.append(section('Details', '', false, [meta, el('div', { class: 'actions inline' }, [
+	const revisionDetails = section('Revision information', '', false, [meta, el('div', { class: 'actions inline' }, [
 		isHead ? null : el('button', { type: 'button', class: 'action secondary', onclick: () => vscode.postMessage({ type: 'compare', from: r.id, to: 'working' }), text: 'Compare resources with now' }),
-	])]));
+	])]);
+
+	if (r.changes.length) {
+		const rows = r.changes.map(change => {
+			const label = change.change === 'renamed' ? change.from + ' → ' + change.path : change.path;
+			const lines = [change.addedLines ? '+' + change.addedLines : '', change.removedLines ? '−' + change.removedLines : ''].filter(Boolean).join(' ');
+			const openDiff = () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: change.path, against: 'parent' });
+			const openAt = change.change === 'modified' ? () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: change.path }) : undefined;
+			const restore = change.change === 'modified' && !isHead ? () => restoreFile(change.path) : undefined;
+			return changeRow(change.change, label, lines, openDiff, 'Open the change in the diff editor', openAt, restore);
+		});
+		inspector.append(section('Changed files', String(rows.length), true, [el('ul', { class: 'revision-changes' }, rows)]));
+	}
 
 	const canvasItems = [];
 	if (r.layoutOnly) canvasItems.push(changeRow('modified', 'Layout only: nothing in Terraform changed'));
@@ -777,25 +814,17 @@ function renderInspector() {
 	const resourceItems = [];
 	for (const change of r.resources) {
 		resourceItems.push(changeRow(change.change, change.change === 'renamed' && change.from ? change.from + ' → ' + change.address : change.address, change.file || ''));
-		for (const attribute of change.attributes || []) {
-			resourceItems.push(el('div', { class: 'attr' }, [
-				el('div', { text: attribute.path }),
-				attribute.before !== undefined ? el('div', { class: 'before', text: attribute.before }) : null,
-				attribute.after !== undefined ? el('div', { class: 'after', text: attribute.after }) : null,
-			]));
-		}
+		if (change.attributes?.length) resourceItems.push(el('li', { class: 'resource-attributes' }, change.attributes.map(attribute => el('div', { class: 'attr' }, [
+			el('strong', { text: attribute.path }),
+			attribute.before !== undefined ? el('div', { class: 'attribute-value' }, [el('span', { text: 'Before' }), el('code', { class: 'before', text: attribute.before })]) : null,
+			attribute.after !== undefined ? el('div', { class: 'attribute-value' }, [el('span', { text: 'After' }), el('code', { class: 'after', text: attribute.after })]) : null,
+		]))));
 	}
-	if (resourceItems.length) inspector.append(section('Resources', String(r.resources.length), r.resources.length <= 20, resourceItems));
-
-	const code = r.changes.filter(c => c.change === 'modified');
-	if (code.length) inspector.append(section('Code', String(code.length), true, code.map(c => changeRow('modified', c.path, '+' + c.addedLines + ' −' + c.removedLines, () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' }), 'Open the change in the diff editor', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: c.path }), isHead ? undefined : () => restoreFile(c.path)))));
-
-	const structure = r.changes.filter(c => c.change !== 'modified');
-	if (structure.length) inspector.append(section('Files', String(structure.length), true, structure.map(c => changeRow(c.change, c.change === 'renamed' ? c.from + ' → ' + c.path : c.path, c.change === 'added' ? '+' + c.addedLines : c.change === 'deleted' ? '−' + c.removedLines : '', c.change === 'deleted' ? undefined : () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: c.path, against: 'parent' })))));
-
-	if (!canvasItems.length && !resourceItems.length && !code.length && !structure.length) inspector.append(el('p', { class: 'status', text: r.kind === 'checkpoint' ? 'A checkpoint stores the files as they were; it changes nothing itself.' : 'No file, resource or layout changed in this revision.' }));
+	if (resourceItems.length) inspector.append(section('Changed resources', String(r.resources.length), r.resources.length <= 20, [el('ul', { class: 'revision-changes' }, resourceItems)]));
+	if (!r.changes.length && !resourceItems.length && !canvasChanged && !r.layoutOnly) inspector.append(el('p', { class: 'status', text: r.kind === 'checkpoint' ? 'This checkpoint stores the current files and layout.' : 'No file, resource or layout changed in this revision.' }));
+	inspector.append(revisionDetails);
 	if (detail && detail.id === r.id && detail.files) {
-		inspector.append(section('All files in this revision', String(detail.files.length), false, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: file.name }), isHead ? undefined : () => restoreFile(file.name)))));
+		inspector.append(section('Stored files', String(detail.files.length), false, [el('ul', { class: 'revision-changes' }, detail.files.map(file => changeRow('modified', file.name, Math.ceil(file.bytes / 1024) + ' KB', () => vscode.postMessage({ type: 'diff', revisionId: r.id, fileName: file.name, against: 'current' }), 'Compare this file with the current file', () => vscode.postMessage({ type: 'openAt', revisionId: r.id, fileName: file.name }), isHead ? undefined : () => restoreFile(file.name))))]));
 		if (detail.unparsedFiles && detail.unparsedFiles.length) inspector.append(el('div', { class: 'finding', text: 'These files had syntax errors when recorded, so their resources are not listed: ' + detail.unparsedFiles.join(', ') }));
 	}
 

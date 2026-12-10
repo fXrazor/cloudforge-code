@@ -68,6 +68,10 @@ export class RevisionService {
 		this.maxRevisions = maxRevisions;
 	}
 
+	get revisionRetentionLimit(): number {
+		return this.maxRevisions();
+	}
+
 	private async request<T>(method: string, params: Record<string, unknown>, parse: (value: unknown) => T | undefined): Promise<Result<T>> {
 		const result = await this.call<unknown>(method, params);
 		if (!result.ok) {
