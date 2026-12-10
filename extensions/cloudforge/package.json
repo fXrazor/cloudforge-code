@@ -884,6 +884,12 @@
 				"icon": "$(git-commit)"
 			},
 			{
+				"command": "cloudforge.restoreCenter.fileHistory",
+				"title": "%command.restoreCenter.fileHistory%",
+				"category": "%displayName%",
+				"icon": "$(history)"
+			},
+			{
 				"command": "cloudforge.restoreCenter.verifyHistory",
 				"title": "%command.restoreCenter.verifyHistory%",
 				"category": "%displayName%"
@@ -1820,7 +1826,26 @@
 					"when": "timelineItem =~ /^cloudforge:history(Operation)?$/"
 				}
 			],
+			"editor/title/context": [
+				{
+					"command": "cloudforge.restoreCenter.fileHistory",
+					"when": "resourceExtname == .tf",
+					"group": "cloudforge@1"
+				}
+			],
+			"explorer/context": [
+				{
+					"command": "cloudforge.restoreCenter.fileHistory",
+					"when": "resourceExtname == .tf",
+					"group": "cloudforge@1"
+				}
+			],
 			"editor/context": [
+				{
+					"command": "cloudforge.restoreCenter.fileHistory",
+					"when": "resourceExtname == .tf",
+					"group": "cloudforge@5"
+				},
 				{
 					"command": "cloudforge.revealNodeInCanvas",
 					"when": "resourceLangId == terraform || resourceLangId == hcl",

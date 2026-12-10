@@ -347,3 +347,12 @@ test('flushing history before restore waits for an in-flight revision', async t 
 	}
 	assert.equal(recorder.isPending(ref), false);
 });
+
+test('history status bar says whether the open architecture is in history', async () => {
+	const { historyStatusBar } = await import('../src/history/revisionModel.ts');
+	assert.equal(historyStatusBar({ unsavedFiles: [], canvasUnsaved: true, recording: false }, 'Hub').text, '$(history) Unsaved');
+	assert.match(historyStatusBar({ unsavedFiles: [], canvasUnsaved: true, recording: false }, 'Hub').tooltip, /^Hub: Canvas edits are not saved/);
+	assert.match(historyStatusBar({ unsavedFiles: ['a.tf', 'b.tf'], canvasUnsaved: false, recording: false }, 'Hub').tooltip, /2 unsaved changes are/);
+	assert.equal(historyStatusBar({ unsavedFiles: [], canvasUnsaved: false, recording: true }, 'Hub').text, '$(sync~spin) Adding to history');
+	assert.equal(historyStatusBar({ unsavedFiles: [], canvasUnsaved: false, recording: false }, 'Hub').text, '$(history) In history');
+});
