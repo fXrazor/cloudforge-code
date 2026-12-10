@@ -55,11 +55,12 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
   } catch(error) {setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text,error:error instanceof Error?error.message:'Correct the Terraform syntax.'}}));}
  }
  function applyAutomatically() {
-  if (!dirty || stale || additional) { return; }
+  if (syncMode !== 'auto' || !dirty || stale || !onAutoApply) { return; }
+
   try {
    const resources=applyTerraformDraft(architecture,text,resource?.id,resource?{allowAdditional:true,schema:liveSchema}:undefined);
-   if (resources.some(item=>hasTerraformExtras(item.terraformExtras))) {
-    setDrafts(values=>({...values,[draftId]:{base:record?.base??source,text,error:'Additional Terraform needs review before it can update the canvas automatically.'}}));
+   if (resources.some(item=>hasTerraformExtras(item.terraformExtras)) || additional) {
+    setReview({draftId,base:source,text,resources,architecture});
     return;
    }
    const nextArchitecture={...architecture,resources:architecture.resources.map(item=>resources.find(next=>next.id===item.id)??item)};
@@ -72,10 +73,17 @@ export function CodePanel({ resource, architecture, dispatch, hidden, compact=fa
   }
  }
  useEffect(() => {
+<<<<<<< HEAD
   if (hidden || !dirty || stale || additional) { return; }
   const timer=window.setTimeout(applyAutomatically,700);
   return () => window.clearTimeout(timer);
- },[hidden,dirty,stale,additional,text,source,architecture,resource?.id,liveSchema,onAutoApply]);
+ },[syncMode,hidden,dirty,stale,text,source,architecture,resource?.id,liveSchema,onAutoApply]);
+=======
+  if (syncMode !== 'auto' || hidden || !dirty || stale || !onAutoApply) { return; }
+  const timer=window.setTimeout(applyAutomatically,700);
+  return () => window.clearTimeout(timer);
+ },[syncMode,hidden,dirty,stale,text,source,architecture,resource?.id,liveSchema,onAutoApply]);
+>>>>>>> f4d47b6701d2 (fix(studio): make auto mode trigger Review for additional Terraform)
  const actions = <div className="resource-code-actions">
    {dirty&&<><span className="shell-count">Waiting for valid code</span><button onClick={reload}>Discard</button>{(!!record?.error||additional)&&<button disabled={stale} onClick={apply}>{record?.error||additional?'Review':'Apply'}</button>}</>}
    {hasSource && onOpenSource && <button type="button" className="quiet-button" title={'Open ' + fileLabel + ' in editor'} onClick={onOpenSource}><FileCode2 size={13} /><span>Open {targetFileName}</span></button>}
