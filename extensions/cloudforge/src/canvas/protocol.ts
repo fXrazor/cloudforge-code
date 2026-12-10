@@ -955,6 +955,8 @@ export interface CanvasHistoryStep {
 	readonly detail: string;
 	readonly added?: readonly string[];
 	readonly changed?: readonly string[];
+	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
+	readonly tag?: string;
 }
 
 /** Which graph the inspector is showing. A file graph is one file inside one architecture. */
@@ -963,9 +965,62 @@ export interface CanvasHistoryScope {
 	readonly title: string;
 	readonly fileName?: string;
 	readonly restore: string;
+	/** `revisions`: steps are Restore Center revisions; the action opens a restore plan, not a one-step undo. */
+	readonly source?: 'revisions' | 'operations';
+}
+
+/** One row of the canvas session step list, mirrored to the Timeline. */
+export interface CanvasSessionStep {
+	readonly index: number;
+	readonly label: string;
+	readonly at: number;
+	readonly state: 'done' | 'current' | 'undone';
+}
+
+export interface CanvasSessionPin {
+	readonly id: string;
+	readonly label: string;
+	readonly at: number;
+}
+
+const MAX_SESSION_ROWS = 120;
+
+function sessionText(value: unknown): string | undefined {
+	return typeof value === 'string' && value.length > 0 ? value.slice(0, 160) : undefined;
+}
+
+export function parseSessionSteps(value: readonly unknown[]): CanvasSessionStep[] {
+	const steps: CanvasSessionStep[] = [];
+	for (const item of value.slice(0, MAX_SESSION_ROWS)) {
+		const row = item as Record<string, unknown> | null;
+		const label = sessionText(row?.label);
+		if (!row || !label || !Number.isInteger(row.index) || (row.index as number) < 0 || typeof row.at !== 'number' || !Number.isFinite(row.at)
+			|| (row.state !== 'done' && row.state !== 'current' && row.state !== 'undone')) {
+			continue;
+		}
+		steps.push({ index: row.index as number, label, at: row.at, state: row.state });
+	}
+	return steps;
+}
+
+export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] {
+	const pins: CanvasSessionPin[] = [];
+	for (const item of value.slice(0, 20)) {
+		const row = item as Record<string, unknown> | null;
+		const label = sessionText(row?.label);
+		if (!row || !label || typeof row.id !== 'string' || !/^pin-[0-9]+-[0-9]+$/.test(row.id) || typeof row.at !== 'number' || !Number.isFinite(row.at)) {
+			continue;
+		}
+		pins.push({ id: row.id, label, at: row.at });
+	}
+	return pins;
 }
 
 export type ExtensionToWebviewMessage =
+	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
+	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
+	| { readonly type: 'jumpToStep'; readonly index: number }
+	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps?: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope; readonly message?: string }
 	| {
 		readonly type: 'graph';
@@ -1244,6 +1299,8 @@ export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | '
 export type WebviewToExtensionMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
+	/** Opens the Restore Center on this architecture, optionally on one revision. */
+	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
 	/** Compare one saved step's file with the file on disk. No step id opens the current file. */
@@ -1259,13 +1316,19 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'refresh' }
 	| { readonly type: 'toggleFocusMode'; readonly active?: boolean }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
+	/** A canvas save has started and has not finished. History must not write over it. */
+	| { readonly type: 'saveActivity'; readonly active: boolean }
+	| { readonly type: 'sessionSteps'; readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[] }
+	/** Unsaved canvas edits as Save All files (empty when the canvas is clean again). Kept as a local backup. */
+	| { readonly type: 'canvasBackup'; readonly files: readonly SaveAllFile[]; readonly recovered?: true }
 	| { readonly type: 'viewState'; readonly state: CanvasViewState }
 	/** The canvas's own checks (fields, ranges, rules) so the project, side bar and Problems count what the canvas counts. */
 	| { readonly type: 'canvasChecks'; readonly findings: readonly CanvasCheckFinding[] }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
-	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
+	/** `auto`: written by Studio Auto mode, so history groups a typing session into one revision. */
+	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly SaveAllFile[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
@@ -1475,6 +1538,22 @@ function sanitizeNodePositionMap(value: unknown): Readonly<Record<string, Canvas
 		}
 	}
 	return count > 0 ? out : undefined;
+}
+
+/** The layout parts a Restore Center canvas restore owns (the same keys `canvasHistoryDocument` keeps). */
+const RESTORABLE_LAYOUT_KEYS = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph'] as const;
+
+/**
+ * The view state after a Restore Center canvas restore. The revision's layout replaces the current one
+ * outright: a layout key the revision did not store (no positions or drawings yet) is cleared, so moves
+ * made after that revision do not survive the restore. Presentation (theme, zoom, panels) is kept.
+ */
+export function restoredViewState(previous: Record<string, unknown>, layout: Record<string, unknown>): CanvasViewState {
+	const base: Record<string, unknown> = { ...previous };
+	for (const key of RESTORABLE_LAYOUT_KEYS) {
+		delete base[key];
+	}
+	return sanitizeViewState({ ...base, ...layout });
 }
 
 export function sanitizeViewState(value: unknown): CanvasViewState {
@@ -1758,6 +1837,11 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'ready' };
 		case 'requestRecoveryHistory':
 			return { type: 'requestRecoveryHistory' };
+		case 'openRestoreCenter':
+			if (value.revisionId !== undefined && (typeof value.revisionId !== 'string' || !/^[0-9a-f]{32}$/.test(value.revisionId))) {
+				return undefined;
+			}
+			return { type: 'openRestoreCenter', ...(typeof value.revisionId === 'string' ? { revisionId: value.revisionId } : {}) };
 		case 'restoreRecoverySnapshot':
 			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
 		case 'revertHistoryStep':
@@ -1824,6 +1908,19 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return isRecord(value.state) ? { type: 'viewState', state: sanitizeViewState(value.state) } : undefined;
 		case 'dirtyState':
 			return typeof value.dirty === 'boolean' ? { type: 'dirtyState', dirty: value.dirty } : undefined;
+		case 'saveActivity':
+			return typeof value.active === 'boolean' ? { type: 'saveActivity', active: value.active } : undefined;
+		case 'sessionSteps':
+			return Array.isArray(value.steps) && Array.isArray(value.pins)
+				? { type: 'sessionSteps', steps: parseSessionSteps(value.steps), pins: parseSessionPins(value.pins) }
+				: undefined;
+		case 'canvasBackup': {
+			if (Array.isArray(value.files) && value.files.length === 0) {
+				return value.recovered === true ? { type: 'canvasBackup', files: [], recovered: true } : { type: 'canvasBackup', files: [] };
+			}
+			const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
+			return parsed?.type === 'requestSaveAllPreview' ? { type: 'canvasBackup', files: parsed.files } : undefined;
+		}
 		case 'canvasChecks': {
 			const findings = parseCanvasChecks(value.findings);
 			return findings ? { type: 'canvasChecks', findings } : undefined;
@@ -1883,6 +1980,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				fileName: value.fileName,
 				contents: value.contents,
 				previewToken: value.previewToken,
+				...(value.auto === true ? { auto: true as const } : {}),
 			};
 		case 'requestSaveAllPreview': {
 			if (!Array.isArray(value.files) || value.files.length === 0 || value.files.length > MAX_SAVE_ALL_FILES) {

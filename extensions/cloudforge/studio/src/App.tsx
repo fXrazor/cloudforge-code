@@ -45,6 +45,8 @@ import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
 import { HistoryPanel, type HistoryPanelState } from './HistoryPanel.tsx';
+import { SessionSteps } from './SessionSteps.tsx';
+import { pinStep, sessionStepRows, type SessionPin } from './stepLabels.ts';
 import { nextFreeRange, subnetRangeFieldBinding, subnetSeedSettings } from './networkAddressing.ts';
 import { bindingKey } from './fieldBindings.ts';
 import { DeployPanel } from './DeployPanel.tsx';
@@ -143,6 +145,9 @@ export function Studio() {
 	const [pendingField,setPendingField]=useState<Diagnostic>();
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
+	const [sessionPins, setSessionPins] = useState<readonly SessionPin[]>([]);
+	// Pins belong to one architecture's session, like the step list.
+	useEffect(() => { setSessionPins([]); }, [hostSnapshot?.architectureId]);
 	const historyAsked = useRef('');
 	useEffect(() => {
 		const id = hostSnapshot?.architectureId;
@@ -333,6 +338,9 @@ export function Studio() {
 	const [organiseError, setOrganiseError] = useState<HostDraftSaveError | null>(null);
 	const [organiseBusy, setOrganiseBusy] = useState(false);
 	const movingRef = useRef(false);
+	// Save All is showing unsaved edits recovered from an earlier session, not the canvas's own edits.
+	const recoveringRef = useRef(false);
+	const backupSentRef = useRef('');
 	const [adviceDismissed, setAdviceDismissed] = useState<Record<string, number>>(() => {
 		try { return JSON.parse(localStorage.getItem('cloudforge.organiseAdvice') ?? '{}') as Record<string, number>; } catch { return {}; }
 	});
@@ -341,6 +349,33 @@ export function Studio() {
 	const [focusMode, setFocusMode] = useState(false);
 	type AutoSaveRequest = { architecture: Architecture; fileName: string; resourceId?: string; scopeKey?: string };
 	const autoCodeSaveRef = useRef<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>());
+	const saveHoldReported = useRef(false);
+	const reportSaveHoldRef = useRef(() => undefined);
+	reportSaveHoldRef.current = () => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		// Preview, apply, and the wait for the new revision all count. A finished idle queue does not.
+		const active = saving || autoCodeSaveRef.current.phase !== 'idle';
+		if (active === saveHoldReported.current) {
+			return;
+		}
+		saveHoldReported.current = active;
+		hostBridge.post({ type: 'saveActivity', active });
+	};
+	useEffect(() => { reportSaveHoldRef.current(); });
+	// The Timeline mirrors the step list and pins, so they are one click away with the History tab closed.
+	const sessionPinsRef = useRef<readonly SessionPin[]>([]);
+	sessionPinsRef.current = sessionPins;
+	useEffect(() => {
+		if (!hostBridge.isHosted || !hostSnapshot) { return; }
+		const timer = setTimeout(() => hostBridge.post({
+			type: 'sessionSteps',
+			steps: sessionStepRows(history).slice(0, 120).map(row => ({ index: row.index, label: row.label, at: row.at, state: row.state })),
+			pins: sessionPins.map(pin => ({ id: pin.id, label: pin.label, at: pin.at })),
+		}), 250);
+		return () => clearTimeout(timer);
+	}, [hostBridge, hostSnapshot, history, sessionPins]);
 	const autoSaveScopeKey = (snap: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureId'> | null | undefined) => snap ? `${snap.workspaceId}|${snap.architectureId}` : undefined;
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
@@ -982,7 +1017,7 @@ export function Studio() {
 							break;
 						}
 						autoCodeSaveRef.current = noteAutoSavePreviewReady(autoCodeSaveRef.current);
-						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: autoCodeSaveRef.current.active!.contents, previewToken: incoming.result.preview.previewToken });
+						hostBridge.post({ type: 'applyDraftSave', fileName: incoming.result.preview.fileName, contents: autoCodeSaveRef.current.active!.contents, previewToken: incoming.result.preview.previewToken, auto: true });
 						break;
 					}
 					setSaving(false);
@@ -1058,8 +1093,42 @@ export function Studio() {
 						setOrganiseError(incoming.result.error);
 					}
 					break;
+				case 'jumpToStep':
+					dispatch({ type: 'jumpTo', index: incoming.index });
+					break;
+				case 'openSessionPin': {
+					const pin = sessionPinsRef.current.find(item => item.id === incoming.id);
+					if (pin) { dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` }); }
+					break;
+				}
+				case 'recoverCanvasBackup': {
+					recoveringRef.current = true;
+					saveAllDeferredRef.current = [];
+					setSaveAllDeferredFiles([]);
+					setSaveAllFiles(incoming.files.map(file => file.fileName));
+					setSaveAllPreview(null);
+					setSaveAllError(null);
+					setSaving(true);
+					setSaveAllOpen(true);
+					hostBridge.post({ type: 'requestSaveAllPreview', files: incoming.files });
+					setMessage('Unsaved canvas changes from ' + new Date(incoming.savedMs).toLocaleString() + ' are back. Review them, then save. Closing keeps them for next time.');
+					break;
+				}
 				case 'saveAllApplied':
 					setSaving(false);
+					if (recoveringRef.current) {
+						if (incoming.result.ok) {
+							recoveringRef.current = false;
+							setSaveAllOpen(false);
+							setSaveAllPreview(null);
+							setSaveAllError(null);
+							hostBridge.post({ type: 'canvasBackup', files: [], recovered: true });
+							setMessage('Recovered and saved ' + incoming.result.applied.files.map(file => file.fileName).join(', ') + ' · rev ' + incoming.result.applied.newSourceRevision.slice(0, 8));
+						} else {
+							setSaveAllError(incoming.result.error);
+						}
+						break;
+					}
 					if (movingRef.current) {
 						// A file move is a source change only: the refresh brings the new files; nothing
 						// on the canvas was saved, so no file adopts the canvas version.
@@ -1403,6 +1472,7 @@ export function Studio() {
 			autoCodeSaveRef.current = next;
 			startAutoCodeSave();
 		}
+		reportSaveHoldRef.current();
 	}, [hostSnapshot?.sourceRevision, startAutoCodeSave]);
 
 	const formFindings = useRef(findings);
@@ -1478,6 +1548,7 @@ export function Studio() {
 	const projectFileAdditions = useMemo(() => hostSnapshot ? missingProjectFiles(architecture, scaffoldInventory) : [], [architecture, scaffoldInventory, hostSnapshot]);
 
 	const requestSaveAll = useCallback((includeProjectFiles: boolean = addProjectFiles) => {
+		recoveringRef.current = false;
 		saveAllCheckedRef.current = architecture;
 		const payloads = changedFilePayloads(architecture, hostSnapshot, hostBaseline);
 		const planned = planSaveAllBatch(payloads, includeProjectFiles ? projectFileAdditions : []);
@@ -1635,6 +1706,24 @@ export function Studio() {
 				hostBridge.post({ type: 'dirtyState', dirty });
 			}
 		}, 400);
+		return () => clearTimeout(timer);
+	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
+
+	// Keep unsaved canvas edits as a local backup (VS Code keeps unsaved editors the same way), so a
+	// crash or a closed tab does not lose them. Only what Save All would write is kept; a clean canvas clears it.
+	useEffect(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			const files = planSaveAllBatch(changedFilePayloads(architecture, hostSnapshot, hostBaseline), []).batchFiles;
+			const signature = files.length ? JSON.stringify(files) : '';
+			if (signature === backupSentRef.current) {
+				return;
+			}
+			backupSentRef.current = signature;
+			hostBridge.post({ type: 'canvasBackup', files });
+		}, 1500);
 		return () => clearTimeout(timer);
 	}, [hostBridge, architecture, hostSnapshot, hostBaseline]);
 
@@ -2156,7 +2245,7 @@ export function Studio() {
        {errorCount > 0 && <span className="tab-count-badge is-error" aria-hidden="true">{errorCount}</span>}
        {warningCount > 0 && <span className="tab-count-badge is-warning" aria-hidden="true">{warningCount}</span>}
       </button>
-      {hostBridge.isHosted && <button className="inspector-issues-tab inspector-history-tab" aria-label="History" title="History of this architecture. Undo one canvas save or template." aria-pressed={detailTab === 'history'} onClick={() => { setInspectorOpen(true); setDetailTab('history'); }}><History size={14}/><span>History</span></button>}
+      {hostBridge.isHosted && <button className="inspector-issues-tab inspector-history-tab" aria-label="History" title="Steps this session, and saved history of this architecture." aria-pressed={detailTab === 'history'} onClick={() => { setInspectorOpen(true); setDetailTab('history'); }}><History size={14}/><span>History</span></button>}
       <button className="inspector-issues-tab inspector-deploy-tab" aria-label="Deploy" title="Deploy: preview plan, deploy or destroy" aria-pressed={detailTab === 'deploy'} onClick={showDeploy}><Rocket size={14}/><span>Deploy</span></button>
       <span className="spacer"/><button aria-label="Close resource inspector" onClick={() => setInspectorOpen(false)}><PanelRightClose size={15}/></button>
      </div>
@@ -2172,8 +2261,8 @@ export function Studio() {
 						</div>
 						<div className="form-action-row"><span className="form-action-spacer" />{hostBridge.isHosted && hasSourceById[selected.id] && <button aria-label="Open Terraform source" title="Open Terraform source in editor" onClick={() => hostBridge.post({ type: 'openSource', nodeId: selected.id })}><FileCode2 /></button>}<button aria-label="Open focused resource workspace" title="Open focused resource workspace" onClick={() => openDetails(selected.id)}><PanelsTopLeft /></button><button aria-label="Focus selected resource" title="Focus selected resource" onClick={() => { void flow?.fitView({ nodes: [{ id: selected.id }], padding: 0.5, maxZoom: 1.5 }); }}><Scan /></button></div>
      </>}
-     <div className={'inspector-content'+(detailTab==='code'&&inspectorCategory==='resources'?' inspector-content-code':'')}>
-     {detailTab === 'history' ? <HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => hostBridge.post({ type: 'revertHistoryStep', stepId })} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined}/> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy } : undefined}/> : detailTab === 'deploy' ? <DeployPanel host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
+     <div className={'inspector-content'+(detailTab==='code'&&inspectorCategory==='resources'?' inspector-content-code':'')+(detailTab==='history'?' inspector-content-history':'')}>
+     {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => hostBridge.post({ type: 'revertHistoryStep', stepId })} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy } : undefined}/> : detailTab === 'deploy' ? <DeployPanel host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
 
 					{detailTab === 'code' && !selected ? null : overview ? (
 						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} />
@@ -2219,7 +2308,7 @@ export function Studio() {
 			{hostBridge.isHosted && <SourceConflictDialog open={conflictDialogOpen} conflicts={pendingConflicts} onKeepStudio={keepStudioConflict} onUseSource={useSourceConflict} onKeepAllStudio={keepAllStudioConflicts} onUseAllSource={useAllSourceConflicts} onClose={() => setConflictDialogOpen(false)} />}
 			{workspaceResource && <ResourceWorkspace formDispatch={dispatchLiveCanvasEdit} open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} azureVmOfferings={hostBridge.isHosted ? { byLocation: azureVmSizesByLocation, onLoad: requestAzureVmSizes } : undefined} azureAksOfferings={hostBridge.isHosted ? { byLocation: azureAksVersionsByLocation, onLoad: requestAzureAksVersions } : undefined} azureDiskOfferings={hostBridge.isHosted ? { byLocation: azureDiskSkusByLocation, onLoad: requestAzureDiskSkus } : undefined} azureVmImageOfferings={hostBridge.isHosted ? { byLocation: azureVmImagesByLocation, onLoad: requestAzureVmImages } : undefined} awsInstanceTypeOfferings={hostBridge.isHosted ? { byRegion: awsInstanceTypesByRegion, onLoad: requestAwsInstanceTypes } : undefined} awsEksOfferings={hostBridge.isHosted ? { byRegion: awsEksVersionsByRegion, onLoad: requestAwsEksVersions } : undefined} gcpMachineTypeOfferings={hostBridge.isHosted ? { byLocation: gcpMachineTypesByLocation, onLoad: requestGcpMachineTypes } : undefined} gcpGkeOfferings={hostBridge.isHosted ? { byLocation: gcpGkeVersionsByLocation, onLoad: requestGcpGkeVersions } : undefined} azurePostgresOfferings={hostBridge.isHosted ? { byLocation: azurePostgresSkusByLocation, onLoad: requestAzurePostgresSkus } : undefined} awsRdsOfferings={hostBridge.isHosted ? { byKey: awsRdsOfferingsByKey, onLoad: requestAwsRdsOfferings } : undefined} gcpSqlOfferings={hostBridge.isHosted ? { byLocation: gcpSqlTiersByLocation, onLoad: requestGcpSqlTiers } : undefined} azureStorageOfferings={hostBridge.isHosted ? { byLocation: azureStorageSkusByLocation, onLoad: requestAzureStorageSkus } : undefined} awsAzOfferings={hostBridge.isHosted ? { byRegion: awsAzsByRegion, onLoad: requestAwsAvailabilityZones } : undefined} gcpZoneOfferings={hostBridge.isHosted ? { byLocation: gcpZonesByLocation, onLoad: requestGcpZones } : undefined} liveInventoryOfferings={hostBridge.isHosted ? { azureResourceGroups: azureResourceGroupsState, onLoadAzureResourceGroups: requestAzureResourceGroups, awsVpcsByRegion, onLoadAwsVpcs: requestAwsVpcs, gcpNetworks: gcpNetworksState, onLoadGcpNetworks: requestGcpNetworks } : undefined} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} diagnostics={findings} guidance={resourceGuidance} onGuidanceAction={handleGuidanceAction} variableProvenance={variableProvenance} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={organiseDirty} checking={saving} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
-			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
+			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} deferredFileNames={saveAllDeferredFiles} busy={saving} preview={saveAllPreview} error={saveAllError} review={saveAllChangeReview} onRefreshPreview={() => requestSaveAll()} onReviewConflicts={openConflictReviewFromSave} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => { recoveringRef.current = false; setSaveAllOpen(false); }} />}
 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} review={draftChangeReview} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onReviewConflicts={openConflictReviewFromSave} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
 			{moduleImportOpen && <ModuleImport onClose={() => setModuleImportOpen(false)} onImport={importModule} />}
 		</div>

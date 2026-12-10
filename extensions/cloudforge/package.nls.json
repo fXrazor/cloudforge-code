@@ -158,7 +158,17 @@
 	"command.restoreFromHistory": "Restore a File from History…",
 	"command.history.jumpToStep": "Undo This History Step",
 	"command.history.revertStep": "Undo This Change",
-	"command.refreshRestore": "Refresh Restore Points",
-	"view.restore": "Restore",
-	"viewContainer.restore": "Restore"
+	"command.refreshRestore": "Refresh Restore Center",
+	"command.restoreCenter.open": "Open Restore Center Revision Graph",
+	"command.restoreCenter.createSnapshot": "Create Architecture Snapshot",
+	"command.restoreCenter.restoreRevision": "Restore This Revision…",
+	"command.restoreCenter.compareWithCurrent": "Compare with Current Files",
+	"command.restoreCenter.verifyHistory": "Check Architecture History",
+	"command.restoreCenter.openChanges": "Open Changes",
+	"command.restoreCenter.nameRevision": "Name as Snapshot…",
+	"command.restoreCenter.copyRevisionId": "Copy Revision ID",
+	"config.history.maxRevisions": "How many revisions the Restore Center keeps per architecture. Named snapshots are always kept. History lives on this computer, outside the project folder.",
+	"config.history.recordLayoutChanges": "Record canvas layout changes (moving, resizing, drawing) as revisions once you pause. Turn off to record only Terraform changes.",
+	"view.restore": "History Explorer",
+	"viewContainer.restore": "Restore Center"
 }

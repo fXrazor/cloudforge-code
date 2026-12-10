@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { historyGraph, liveForHistoryFile } from './historyGraph.ts';
+import { explainHistoryDetail, historyGraph, liveForHistoryFile } from './historyGraph.ts';
 import { historyRows } from './historyPanelRows.ts';
 import { initialLiveProjectionState, type LiveProjectionState } from './liveProjectionState.ts';
 
@@ -94,4 +94,12 @@ test('a failed live sync is a warning on the open dot, not another step', () => 
 	assert.equal(nodes[0].undoId, undefined);
 	assert.equal(historyGraph([], live('stale'), NOW)[0].detail, 'Stale · refreshing');
 	assert.equal(historyGraph([], initialLiveProjectionState(), NOW).length, 0);
+});
+
+test('Restore Center steps keep their tag and who made them', () => {
+	const nodes = historyGraph([{ id: '0123456789abcdef0123456789abcdef', at: 1_700_000_000_000, label: 'AI: add a firewall', detail: '+1 · AI agent · Learn', added: ['security.tf'], tag: 'AI' }], null, 1_700_000_060_000);
+	const step = nodes.find(node => node.role === 'step')!;
+	assert.equal(step.tag, 'AI');
+	assert.equal(step.detail, '1 file added · AI agent · Learn');
+	assert.equal(explainHistoryDetail('You · canvas layout'), 'You · canvas layout');
 });

@@ -1,5 +1,31 @@
 # CloudForge Code OSS handoff
 
+## Restore Center: architecture history, revision graph and restore (Stage 17) — 8 December 2026
+
+Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
+
+- 9 Dec (spec 11.11): folded in 9767260 from claude/project-thread-jaxrcu (icon, full-height History tab and History Explorer, day groups, restore guide); added Restore Center guide button, activity minimap and Open File at Revision.
+- 10 Dec (spec 11.13): template/canvas revisions wait for the canvas layout before recording; canvas restore replaces layout keys outright (`restoredViewState`); session pins in the step list.
+- Session step list (8 Dec night, spec 11.10): Studio History tab starts with "Steps this session", a Photoshop-style list of every canvas step; click to jump (`jumpTo`). Names come from `studio/src/stepLabels.ts`; metadata rides in `History.steps`. Not saved; saved history stays in the Restore Center.
+- Replaces the old Restore sidebar (`restoreCenter.ts`, `restoreHtml.ts`, `restoreModel.ts`, deleted) with: the **History Explorer** view (`history/historyExplorer.ts`) in the `cloudforge-restore` container, and the **Restore Center** editor (`history/restoreCenterPanel.ts`, `restoreCenterPage.ts`): virtualised revision graph, Revision Inspector, compare, plan → confirm → restore. Ctrl+Alt+H opens it.
+- `history/revisionService.ts`: typed Stage 17 calls and `ChangeRecorder` (one revision per finished operation; writes 0.7 s, layout 4 s). `intentForServiceWrite` labels guarded writes. `history/intents.ts`: AI and template imports note their intent and take a checkpoint first (`learningPanel.ts`, template apply in `extension.ts`).
+- `canvasPanel.ts`: `onViewStateSaved` feeds layout changes to the recorder; `restoreLayout` closes the canvas tab, writes the restored layout into view state and lets the panel reopen it.
+- Bridge: 10 methods added to the renderer allowlist (`cloudForgeService.contribution.ts`), the method union (`cloudForgeService.ts`) and `validateHistoryParams` (`cloudForgeServiceChannel.ts`). Plan/apply/recover only for the active architecture.
+- Settings: `cloudforge.history.maxRevisions` (500), `cloudforge.history.recordLayoutChanges` (true).
+- Studio History tab now lists Restore Center revisions (`studioHistorySteps` in `revisionModel.ts`, `onListRecoveryHistory` in `extension.ts`), with tags (Snapshot, AI, Restore, Checkpoint, Import, Layout) and a Restore Center button. A revision's Restore… opens its plan in the Restore Center (`openRestoreCenter` webview message, `revertHistoryStep` with a 32-hex id); a file click diffs that revision's file with disk. With no Stage 17 history it falls back to the old ForgeHistory steps and one-step Undo.
+- Kept as is: ForgeHistory for the VS Code Timeline view, and Stage 16 file backups ("Older file backups" link in the explorer).
+- Checks (Linux container): extension `tsc --noEmit` clean; `node --test extensions/cloudforge/test/*.test.ts` 324 pass, including the new `restoreCenter.test.ts`. The channel test in `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` was added but not run (no node_modules here).
+- Not run: Windows build, the installed Workbench, Playwright. Dale's checklist: project files `restore-center/TEST-CHECKLIST.md`.
+- Save lifecycle (spec section 11): history records only what is on disk, so unsaved or discarded text never becomes a revision. VS Code hot exit and Studio drafts keep unsaved work. One status vocabulary (Unsaved changes / All changes saved / Everything is in history) in the toolbar, the History Explorer and a GitLens-style working row. Auto-save writes group into one revision after 15 s of quiet (at most 2 min). Pending history flushes on canvas close and on deactivate; the panel survives reload through a serializer.
+- GitLens look (from Z:\vscode-gitlens): 24 px rows; columns Graph / Tags / Revision / By / Lines / When / Id; lane palette per theme; carved nodes, dotted WIP ring and restore links; ref-pill tags; author avatars; changes bar.
+- Diff view: Open changes (revision vs its parent), Compare with current files, and Open all in diff view (any two revisions) use VS Code's multi-file diff editor (`vscode.changes`) with read-only `cloudforge-history:/rev/...` URIs (`historyDiff.ts`, LRU 64). Double-click a row also opens its changes.
+- Unsaved canvas backup (spec 11.7): `canvas/canvasBackup.ts` + `canvasBackupModel.ts`; Studio posts `canvasBackup`, the host offers *Review and save* / *Discard* on reopen and sends `recoverCanvasBackup`, which opens Save All. A save in flight blocks restore, undo and deploy (`saveActivity`, ported from branch `claude/project-thread-m6m9oi`). That branch's other fixes (history for closed architectures, per-architecture caps, rename) are covered by the Stage 17 store; leave it and its backend branch `claude/editor-save-history` unmerged.
+- Recovery hardening (spec 11.8): Timeline on Stage 17 (`history/revisionTimeline.ts`, `revisionTimelineModel.ts`), Load older revisions paging, Check history (`verifyArchitectureHistory`, repairs from current files, Damaged tag), Stage 17 fixtures in the backend.
+- Backend robustness (spec 11.9): history error kinds pass through `safeServiceError` and the channel; the recorder retries `HISTORY_BUSY`.
+- Next: Dale's Windows test; then move the VS Code Timeline onto Stage 17 and add Stage 17 fixtures.
+
+The "Restore graph: lane, side inspector, and activity icon" entry below describes the replaced sidebar; its icon is still used.
+
 ## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 8 December 2026
 
 - **Installer path (overwrote latest per user instruction):** `Z:\CFStage\CloudForgeSetup-x64.exe`
