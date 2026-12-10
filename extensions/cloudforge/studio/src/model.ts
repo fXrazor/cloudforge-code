@@ -9,7 +9,7 @@ export type { DesignEndpoint } from './connectionEndpoints.ts';
 import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvasOperations.ts';
 import { createRekeyer } from './resourceIdentity.ts';
 import { bindingKey, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
-import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
+import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
 import { describeEdit } from './stepLabels.ts';
@@ -626,14 +626,15 @@ export interface Finding {
 /** Local draft checks only. Provider, source and cloud validation belong to Rust. */
 export function checkDraft(architecture: Architecture): Finding[] {
 	const findings: Finding[] = [];
-	const names = new Set<string>();
+	const addresses = new Set<string>();
 	for (const resource of architecture.resources) {
+		const address = resourceAddress(resource);
 		if (!resource.name.trim()) {
 			findings.push({ resourceId: resource.id, message: 'Enter a resource name.' });
-		} else if (names.has(resource.name.trim().toLowerCase())) {
-			findings.push({ resourceId: resource.id, message: 'Use a unique name in this sample architecture.' });
+		} else if (addresses.has(address)) {
+			findings.push({ resourceId: resource.id, message: 'Use a unique Terraform address for this declaration.' });
 		}
-		names.add(resource.name.trim().toLowerCase());
+		addresses.add(address);
 	}
 	return findings;
 }

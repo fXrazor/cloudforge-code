@@ -63,15 +63,18 @@ export function canBeginAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQ
 }
 
 /**
- * Begin the next queued request as the single in-flight write. `contentsFor` builds the
+ * Begin the first eligible request as the single in-flight write. `contentsFor` builds the
  * payload for the head request (kept out of this pure module because it needs host state).
  * No-op unless `canBeginAutoSave` holds.
  */
-export function beginAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, contentsFor: (request: T) => string): AutoSaveQueueState<T> {
+export function beginAutoSave<T extends AutoSaveRequestBase>(state: AutoSaveQueueState<T>, contentsFor: (request: T) => string, eligible: (request: T) => boolean = () => true): AutoSaveQueueState<T> {
 	if (!canBeginAutoSave(state)) {
 		return state;
 	}
-	const [request, ...pending] = state.pending;
+	const index = state.pending.findIndex(eligible);
+	if (index < 0) { return state; }
+	const request = state.pending[index];
+	const pending = state.pending.filter((_, position) => position !== index);
 	return { phase: 'preview', pending, active: { request, contents: contentsFor(request) }, awaitingRevision: undefined, preApplyRevision: undefined };
 }
 

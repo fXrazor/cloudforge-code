@@ -205,3 +205,12 @@ test('TF-05: blocks automatic apply when source conflicts exist or the target fi
 	// An unrelated dirty file does not block saving main.tf.
 	assert.equal(shouldBlockAutoSaveApply({ fileName: 'main.tf', hasConflicts: false, dirtyFiles: ['other.tf'], invalidFiles: [] }), null);
 });
+test('a blocked Terraform file does not starve another queued file', () => {
+	const first = req('app.tf');
+	const second = req('network.tf');
+	const queue = enqueueAutoSave(enqueueAutoSave(createAutoSaveQueueState<Req>(), first), second);
+	const next = beginAutoSave(queue, contents, request => request.fileName !== first.fileName);
+	assert.equal(next.active?.request, second);
+	assert.deepEqual(next.pending, [first]);
+	assert.equal(beginAutoSave(queue, contents, () => false), queue);
+});

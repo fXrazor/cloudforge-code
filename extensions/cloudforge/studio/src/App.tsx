@@ -1441,16 +1441,18 @@ export function Studio() {
 		const state = autoCodeSaveRef.current;
 		// Explicit save review owns the save channel while it is open.
 		if (!hostBridge.isHosted || saveDialogOpen || saveAllOpen || !canBeginAutoSave(state) || !hostSnapshot) { return; }
-		const head = state.pending[0];
-		const blockReason = shouldBlockAutoSaveApply({
-			fileName: head.fileName,
+		const live = liveProjectionRef.current;
+		const blockedFiles = {
 			hasConflicts: pendingConflictsRef.current.length > 0,
-			dirtyFiles: liveProjectionRef.current.dirtyFiles,
-			invalidFiles: liveProjectionRef.current.invalidFiles.map(entry => entry.relativePath),
-		});
-		if (blockReason) { return; }
-		const payload = buildDraftSavePayload(head.architecture, head.fileName, head.resourceId, hostSnapshot, hostBaseline);
-		const next = beginAutoSave(state, () => payload.contents);
+			dirtyFiles: live.dirtyFiles,
+			invalidFiles: live.invalidFiles.map(entry => entry.relativePath),
+		};
+		let payload: ReturnType<typeof buildDraftSavePayload> | undefined;
+		const next = beginAutoSave(state, request => {
+			payload = buildDraftSavePayload(request.architecture, request.fileName, request.resourceId, hostSnapshot, hostBaseline);
+			return payload.contents;
+		}, request => !shouldBlockAutoSaveApply({ ...blockedFiles, fileName: request.fileName }));
+		if (!payload) { return; }
 		autoCodeSaveRef.current = next;
 		setSaving(true);
 		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
@@ -1464,7 +1466,7 @@ export function Studio() {
 		if (saveDialogOpen || saveAllOpen) { setMessage('The code updated the canvas. Auto saving will resume after the save review closes.'); return; }
 		startAutoCodeSave();
 	}, [startAutoCodeSave, saveDialogOpen, saveAllOpen]);
-	useEffect(() => { if (!saveDialogOpen && !saveAllOpen) { startAutoCodeSave(); } }, [saveDialogOpen, saveAllOpen, startAutoCodeSave]);
+	useEffect(() => { if (!saveDialogOpen && !saveAllOpen) { startAutoCodeSave(); } }, [saveDialogOpen, saveAllOpen, startAutoCodeSave, pendingConflicts, liveProjection.dirtyFiles, liveProjection.invalidFiles]);
 	useEffect(() => {
 		// Q03: drain the next queued file only once the acknowledged disk revision is observed.
 		const next = noteAutoSaveRevisionObserved(autoCodeSaveRef.current, hostSnapshot?.sourceRevision);
