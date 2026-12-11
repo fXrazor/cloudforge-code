@@ -47,6 +47,10 @@ const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
 const multiSelectKeys = ['Control', 'Meta'];
 
+function isCanvasContainer(node: CanvasNode): boolean {
+	return node.type === 'resource' ? isResourceContainer(node.data.resource) : node.data.item.kind === 'frame';
+}
+
 function minimapNodeClass(node: CanvasNode): string {
 	if (node.type === 'resource') { return isResourceContainer(node.data.resource) ? 'minimap-outline' : 'minimap-resource'; }
 	return node.data.item.kind === 'frame' ? 'minimap-outline' : 'minimap-drawing';
@@ -296,8 +300,12 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const result = alignmentGuides(boxes, movingIds, flow?.getZoom() ?? 1);
 		return { nodes: next.map(node => result.roots.has(node.id) ? { ...node, position: { x: node.position.x + result.dx, y: node.position.y + result.dy } } : node), lines: result.lines };
 	}
+	const marqueeActive = useRef(false);
 	const onNodesChange: OnNodesChange<CanvasNode> = changes => {
 		let next = changes.applyTo(nodes);
+		if (marqueeActive.current) {
+			next = next.map(node => node.selected && isCanvasContainer(node) ? { ...node, selected: false } : node);
+		}
 		const positions = [...changes].filter(change => change.type === 'position' && change.position && change.dragging !== undefined);
 		if (positions.length && guides && !snap) {
 			const result = guidedNodes(next, positions.map(change => change.id)); next = result.nodes;
@@ -696,7 +704,11 @@ export const DesignCanvas = memo(function DesignCanvas({
 				}}
 				isValidConnection={connection => mode === 'visual' && !freeDrop.current && canConnect(architecture, connection.source, connection.target)}
 				minZoom={0.1} maxZoom={20}
-				onSelectionEnd={() => requestAnimationFrame(() => onSelectionChange(expandGroups(architecture, (flow?.getNodes() ?? []).filter(node => node.selected).map(node => node.id))))}
+				onSelectionStart={() => { marqueeActive.current = true; }}
+				onSelectionEnd={() => {
+					marqueeActive.current = false;
+					requestAnimationFrame(() => onSelectionChange(expandGroups(architecture, (flow?.getNodes() ?? []).filter(node => node.selected && !isCanvasContainer(node)).map(node => node.id))));
+				}}
 				onNodeClick={(event, node) => {
 					if (!creatingConnection) {
 						setSelectedConnectionId('');

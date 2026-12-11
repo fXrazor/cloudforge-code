@@ -600,15 +600,31 @@ export class RestoreCenterPanel {
 		this.post({ type: 'plan', plan: { ...result.value, sentence: describePlan(result.value) } });
 	}
 
-	private async apply(ref: ArchitectureRef, planToken: string): Promise<void> {
+	/** The Studio modal uses the same service plan and guarded apply as the graph inspector. */
+	async planForStudio(ref: ArchitectureRef, revisionId: string, scope: RestoreScope, files: readonly string[]) {
+		await this.recorder.flushAll();
+		const [history, target] = await Promise.all([this.service.history(ref, 1), this.service.revision(ref, revisionId)]);
+		if (!history.ok) { return { error: history.message }; }
+		if (!target.ok) { return { error: target.message }; }
+		const headId = history.value.headRevisionId;
+		const [result, head] = await Promise.all([
+			this.service.plan(ref, revisionId, scope, files, headId),
+			headId ? this.service.revision(ref, headId) : undefined,
+		]);
+		if (!result.ok) { return { error: result.message }; }
+		const choices = [...new Set([...target.value.files, ...(head?.ok ? head.value.files : [])].map(file => file.name))].sort();
+		return { plan: { ...result.value, sentence: describePlan(result.value) }, choices };
+	}
+
+	async apply(ref: ArchitectureRef, planToken: string): Promise<boolean> {
 		if (this.restoring) {
-			return;
+			return false;
 		}
 		const blocked = this.host.blockReason(ref.architectureId);
 		if (blocked) {
 			void window.showWarningMessage(blocked);
 			this.post({ type: 'busy', busy: false });
-			return;
+			return false;
 		}
 		this.restoring = true;
 		this.recorder.setEnabled(false);
@@ -617,7 +633,7 @@ export class RestoreCenterPanel {
 			if (!result.ok) {
 				void window.showErrorMessage(result.message);
 				await this.refresh();
-				return;
+				return false;
 			}
 			if (result.value.canvasDocument) {
 				this.recorder.rememberCanvas(ref, result.value.canvasDocument);
@@ -634,6 +650,7 @@ export class RestoreCenterPanel {
 					await this.plan(ref, result.value.checkpointRevisionId, 'full', []);
 				}
 			});
+			return true;
 		} finally {
 			this.recorder.setEnabled(true);
 			this.restoring = false;

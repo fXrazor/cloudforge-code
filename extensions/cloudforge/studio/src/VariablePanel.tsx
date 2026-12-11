@@ -69,8 +69,9 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 	</form>;
 }
 
-export function VariablePanel({ architecture, dispatch, code, azureRegions, selectedIds = [], provenance }: {
+export function VariablePanel({ architecture, dispatch, code, azureRegions, selectedIds = [], provenance, onOpenTerraform }: {
 	architecture: Architecture; dispatch: Dispatch<Action>; code: boolean; azureRegions?: HostCloudRegionsPayload; selectedIds?: readonly string[]; provenance?: VariableProvenanceSummary;
+	onOpenTerraform?: (fileName: string) => void;
 }) {
 	const provenanceByName = new Map((provenance?.entries ?? []).map(entry => [entry.name, entry]));
 	const variables = architecture.variables ?? [];
@@ -97,7 +98,13 @@ export function VariablePanel({ architecture, dispatch, code, azureRegions, sele
 	const [error, setError] = useState('');
 	const filtered = variables.filter(variable => (variable.name + ' ' + variable.description).toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'sensitive' && variable.sensitive || filter === 'required' && variable.defaultValue === undefined || filter === 'referenced' && uses.has(variable.name))).sort((a,b) => { const order = sort.startsWith('name') ? a.name.localeCompare(b.name) : (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''); return (sort.endsWith('desc') ? -order : order) || a.name.localeCompare(b.name); });
 	const missing = [...uses.keys()].filter(name => !variables.some(variable => variable.name === name));
+	const sourceOnly = (variable: VariableDefinition) => {
+		const entry = provenanceByName.get(variable.name);
+		return entry?.file && (entry.sensitive || entry.ephemeral || entry.defaultStatus === 'expression-default' || !/^[A-Za-z0-9._-]+\.tf$/i.test(entry.file)) ? entry.file : undefined;
+	};
 	function edit(variable: VariableDefinition) {
+		const file = sourceOnly(variable);
+		if (file && onOpenTerraform) { onOpenTerraform(file); return; }
 		returnFocus.current = variable.id;
 		setEditing(variable); setError(''); setDefaultSet(variable.defaultValue !== undefined); setValueSet(variable.value !== undefined);
 		setDefaultText(displayValue(variable.defaultValue)); setValueText(displayValue(variable.value));
@@ -107,14 +114,16 @@ export function VariablePanel({ architecture, dispatch, code, azureRegions, sele
 		try {
 			const parse = (text: string): VariableValue => parseVariableInput(text,editing.type);
 			const variable = { ...editing, updatedAt: new Date().toISOString(), name: editing.name.trim(), defaultValue: defaultSet ? parse(defaultText) : undefined, value: valueSet ? parse(valueText) : undefined };
+			if (onOpenTerraform && variable.sensitive && variable.defaultValue !== undefined) { throw new Error('Set sensitive values through a secure Terraform input source.'); }
 			const problem = variableError(variable, variables);
 			if (problem) { throw new Error(problem); }
 			const previous = variables.find(item => item.id === variable.id);
+			if (previous && previous.name !== variable.name && onOpenTerraform && provenanceByName.get(previous.name)?.file) { throw new Error('Rename this Terraform declaration in its source file.'); }
 			if (previous && previous.name !== variable.name && uses.has(previous.name)) { throw new Error('Update the resource references before renaming this variable.'); }
 			dispatch({ type: 'saveVariable', variable }); setEditing(undefined);
 		} catch (error) { setError(error instanceof SyntaxError ? 'Enter valid JSON for number, bool, list, map or any values.' : error instanceof Error ? error.message : 'Check the variable values.'); }
 	}
-	if (code) { return <section className="variables-panel"><h2>variables.tf</h2><p className="muted">Declaration preview. Sensitive defaults and assigned values are omitted. This does not write workspace files.</p><pre className="variable-code">{variableDeclarations(variables) || '# No variables declared.'}</pre></section>; }
+	if (code) { return <section className="variables-panel"><h2>Terraform declarations</h2><p className="muted">Preview of the project variables. Source files are linked in the variable list. Sensitive defaults and Studio-only overrides are omitted.</p><pre className="variable-code">{variableDeclarations(variables) || '# No variables declared.'}</pre></section>; }
 	if (importing) { return <VariableImport variables={variables} dispatch={dispatch} onClose={() => setImporting(false)} />; }
 	if (addingRegion) { return <AzureRegionInput architecture={architecture} deploymentRegions={azureRegions} selectedIds={selectedIds}
 		onClose={() => setAddingRegion(false)} onSave={(variable, targets) => {
@@ -184,7 +193,7 @@ export function VariablePanel({ architecture, dispatch, code, azureRegions, sele
 						{meta.ephemeral && <span className="provenance-chip is-warning">ephemeral</span>}
 					</div>
 				)}
-				<footer><button aria-label={'Copy reference to ' + variable.name} onClick={() => { void navigator.clipboard.writeText('var.' + variable.name).then(() => setCopied('Copied var.' + variable.name), () => setCopied('Clipboard unavailable. Reference: var.' + variable.name)); }}><Copy size={12}/></button><span>{variable.type} · {uses.get(variable.name)?.size ?? 0} resource uses</span><button disabled={uses.has(variable.name)} title={uses.has(variable.name) ? 'Remove resource references first' : 'Delete variable'} onClick={() => dispatch({ type: 'deleteVariable', id: variable.id })}>Delete</button></footer>
+				<footer><button aria-label={'Copy reference to ' + variable.name} onClick={() => { void navigator.clipboard.writeText('var.' + variable.name).then(() => setCopied('Copied var.' + variable.name), () => setCopied('Clipboard unavailable. Reference: var.' + variable.name)); }}><Copy size={12}/></button><span>{variable.type} · {uses.get(variable.name)?.size ?? 0} resource uses</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={uses.has(variable.name) || !!sourceOnly(variable)} title={sourceOnly(variable) ? 'Edit this declaration in Terraform' : uses.has(variable.name) ? 'Remove resource references first' : 'Delete variable'} onClick={() => dispatch({ type: 'deleteVariable', id: variable.id })}>Delete</button></footer>
 			</article>;
 		})}
 		{!variables.length && <div className="variable-empty"><Variable size={24}/><h3>Define once, reuse in your resources</h3><p>An input keeps shared settings, such as a region, consistent across the architecture.</p><div className="variable-empty-example"><span>Example input</span><code>deployment_region</code><span>Example value</span><code>uksouth</code></div><p>Choose <strong>Variable</strong> beside a resource field to connect an input.</p><button onClick={()=>edit({id:crypto.randomUUID(),name:'',type:'string',description:'',sensitive:false})}><Plus size={15}/>Create your first variable</button></div>}
