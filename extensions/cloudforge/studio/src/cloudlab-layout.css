@@ -219,7 +219,7 @@
 .studio .inspector .resource-fields input,.studio .inspector .resource-fields select { min-height:30px; border:1px solid var(--border-strong); background:var(--panel-solid); }
 .studio .inspector .form-section-body .provider-field > span { font-family:var(--font-code); font-weight:600; }
 .studio .board-item.frame { border-style:solid; border-color:color-mix(in srgb,var(--accent) 24%,var(--border)); background:transparent; border-radius:6px; }
-.studio .frame-label { top:8px; left:10px; color:var(--text); font-size:12px; font-weight:600; }
+.studio .frame-label { inset:8px auto auto 10px; color:var(--text); font-size:12px; font-weight:600; }
 .studio .visual .react-flow, .studio.visual .react-flow { --xy-edge-stroke-default:var(--accent); }
 .studio .code-panel { max-height:75vh; }
 .studio .inspector-back, .studio .form-action-row button { display:inline-flex; align-items:center; justify-content:center; gap:5px; border:1px solid transparent; padding:5px; border-radius:5px; background:transparent; color:var(--muted); }

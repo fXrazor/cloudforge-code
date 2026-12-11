@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Canvas containers across providers — 11 December 2026
+
+Follow-up to local desktop main `27b7f5eca180`, verified in the `canvas-code-sync` Studio preview. The shared marquee behavior was checked against Azure resource groups, virtual networks and subnets, AWS VPCs and subnets, Google Cloud networks and subnetworks, Kubernetes namespaces, drawing Group boxes, and a resource displayed as a custom-sized container. An inside drag selects the covered child, an outside drag can select both the container and child, and an outline-only drag selects the container. `cloudlab-layout.css` resets the bottom inset on drawing titles so their rendered text has a selectable area. Studio type check and all 533 tests passed. Windows installer verification is pending.
+
 ## Studio restore, variables and container hit targets — 11 December 2026
 
 Desktop worktree `canvas-code-sync`, branch `codex/app-audit-dec10`, was based on `aa24a6f745fe` before the follow-up fixes. Studio owns the restore modal, variable entry points, and canvas hit targets. The desktop history host owns guarded restore planning and application. See [verification and remaining native checks](docs/cloudforge/app-audit-2026-12-10.md#studio-restore-variables-and-nested-selection).
