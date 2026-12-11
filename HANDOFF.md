@@ -3791,3 +3791,13 @@ Branch codex/app-audit-dec10 in the canvas-code-sync worktree, based on Desktop 
 - Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 524/524 on branch, 538/538+ on merged `main` (main also carries sessionSteps suites).
 - Remaining gaps: Workbench visual pass (icons, keyboard, narrow widths), Rust host payloads for EBS/GCP disk-type pickers, registry-module palette (backend), IAM-variant curation (generated-only by design).
 - Next action: packaged-build smoke of provider switching + deploy pre-flight in the hosted app.
+
+## Editable Forms Expansion — handoff complete, merged to main (11 December 2026)
+
+- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`) is fully merged to `main` and fast-forward synced. Merge chain on `main`: audit fixes `c64d2efd15f6`, Batch 2 + comparison `fd6dc1b59875`, form layout refinement `df539a023edf`, block help links `b9780fa839d3`, schema recapture + provider workflow `6f41c075040e`, chore untrack `e3d631600e23`.
+- **Catalogue:** 110 curated resources (48 azurerm / 35 aws / 27 google) with A1 metadata, official-docs tutorial links on every AWS/GCP resource, complete ref chains (0 broken), disk/EBS/compute chains fixed. Generated catalogue recaptured at azurerm **5.16.0** (1,115), aws **6.75.0** (1,775), google **8.12.0** (1,423) = 4,313 types; icon seed + provider-intelligence records regenerated.
+- **Forms:** Basics → Connections → Recommended → Advanced → Blocks → Terraform & source → Presentation; inline risk guidance; tier-aware hints; region picker for GCP zone resources; VMSS live SKUs; catalogue-loading state. Latent unreachable Recommended/Advanced bug fixed.
+- **Provider workflow:** palette follows canvas selection; per-architecture `defaultRegions` (undoable `setDefaultRegion`); mixed-provider top-bar badge; Deploy pre-flight checklist with Deploy gated on local errors.
+- **Checks (newly verified 11 Dec 2026):** Studio `tsc --noEmit` clean; `pnpm test` 540/540 on merged `main` (before this docs-only entry).
+- **Remaining gaps (unchanged):** Workbench visual pass (icons, keyboard, narrow widths); Rust host payloads for EBS/GCP disk-type pickers; registry-module palette (backend); IAM-variant curation (generated-only by design); next provider recapture when registry latest advances beyond 5.16.0/6.75.0/8.12.0.
+- **Next action:** packaged-build smoke of provider switching, form layout, and deploy pre-flight in the hosted app; then delete this branch.
