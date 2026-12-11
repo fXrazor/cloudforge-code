@@ -3771,33 +3771,3 @@ Verified with installed Windows executable d103960eea01 and the candidate extens
 ## 10 December 2026 app audit
 Branch codex/app-audit-dec10 in the canvas-code-sync worktree, based on Desktop c8be90cda1e6 and Backend adfe6d5126e4. Fixed Restore Center flush waiting, independent Terraform save queue progress, and Studio duplicate Terraform addresses. See [app audit handoff](docs/cloudforge/app-audit-2026-12-10.md) for file ownership, red/green evidence, test results, and the Windows validation backlog. Next test the two races and Problems using the regular installed app after a new package is available.
 
-## Editable Forms Expansion A1-A4 + catalogue audit fixes + form layout refinement — 11 December 2026
-
-- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`), merged to `main`: audit fixes `c64d2efd15f6`, provider comparison + curated Batch 2 `fd6dc1b59875`, form layout refinement `df539a023edf`. Specs: `spec/SPEC-catalogue-audit-fixes.md`, `spec/SPEC-form-layout-refinement.md`; evidence: `CLOUD-AUDIT-REPORT.md`, `docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md`, `docs/cloudforge/HANDOFF-editable-forms-expansion.md`.
-- Curated catalogue: **110 resources** (48 azurerm / 35 aws / 27 google) with 9-field A1 metadata on top-level attrs, official-docs tutorial links on every AWS/GCP resource, complete ref chains (0 broken), disk/EBS/compute chains fixed. Generated catalogue (4,271 types) remains the full-schema source via `ensureTypes()`.
-- Form layout: Basics (placement, region, required progress, required-block anchors) → Connections → Recommended → Advanced → Blocks → Terraform & source → Presentation. `riskGuidance` inline; descriptions inline only for Essential. Fixed latent bug where Recommended/Advanced sections were unreachable after the tier IIFE return.
-- Cross-region diagnostics (Azure container location, GCP zone vs subnet region) with tests; GCP zone resources get a Region picker; VMSS `sku` uses live Azure VM offerings.
-- Block/nested help links: all 72 block definitions now carry `helpUrl`, plumbed through `BlockDefinition` and rendered as a docs link in block summaries.
-- Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 538/538 on merged `main`.
-- Remaining gaps: provider schema recapture at latest registry versions (azurerm 5.16.0 / aws 6.75.0 / google 8.12.0; pipeline needs `Z:\CLOUDLAB FORGE 3.0` source + terraform binary, both present), per-architecture default-region UI, Rust host payloads for EBS/GCP disk-type pickers, Workbench visual pass (icons, keyboard, narrow widths).
-- Next action: run the schema recapture + import pipeline against `Z:\CLOUDLAB FORGE 3.0`, then re-run `PROVIDER-COVERAGE-COMPARISON.md` generation and the Studio test suite.
-
-## Provider schema recapture + provider-switching/deployment workflow — 11 December 2026
-
-- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`), merged to `main` after the entry above. Specs: `spec/SPEC-provider-switching-workflow.md`.
-- **Schema recapture done:** generated catalogues regenerated at azurerm **5.16.0** (1,115 resources), aws **6.75.0** (1,775), google **8.12.0** (1,423) — 4,313 total, via `capture-provider-schemas.mjs` (terraform 1.15.8) + `import-provider-forms.mjs --source Z:\CLOUDLAB FORGE 3.0`. Icon seed regenerated; 42 `unreviewed` provider-intelligence records added for new types; provider pins in `catalog/index.ts` updated; `fieldImpact` pins extended to the new versions. Comparison regenerated in `docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md`.
-- **Provider workflow:** palette follows canvas selection; per-architecture `defaultRegions` (model field + `setDefaultRegion` undoable action + `defaultRegionFor` helper) used at all placement sites and editable from the palette provider popover; mixed-provider badge in the top bar (`architectureProviders` helper).
-- **Deployment pre-flight:** DeployPanel shows workspace/engine/local-checks readiness from the same findings App computes; Deploy is disabled while local errors exist (host native confirmation unchanged).
-- Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 524/524 on branch, 538/538+ on merged `main` (main also carries sessionSteps suites).
-- Remaining gaps: Workbench visual pass (icons, keyboard, narrow widths), Rust host payloads for EBS/GCP disk-type pickers, registry-module palette (backend), IAM-variant curation (generated-only by design).
-- Next action: packaged-build smoke of provider switching + deploy pre-flight in the hosted app.
-
-## Editable Forms Expansion — handoff complete, merged to main (11 December 2026)
-
-- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`) is fully merged to `main` and fast-forward synced. Merge chain on `main`: audit fixes `c64d2efd15f6`, Batch 2 + comparison `fd6dc1b59875`, form layout refinement `df539a023edf`, block help links `b9780fa839d3`, schema recapture + provider workflow `6f41c075040e`, chore untrack `e3d631600e23`.
-- **Catalogue:** 110 curated resources (48 azurerm / 35 aws / 27 google) with A1 metadata, official-docs tutorial links on every AWS/GCP resource, complete ref chains (0 broken), disk/EBS/compute chains fixed. Generated catalogue recaptured at azurerm **5.16.0** (1,115), aws **6.75.0** (1,775), google **8.12.0** (1,423) = 4,313 types; icon seed + provider-intelligence records regenerated.
-- **Forms:** Basics → Connections → Recommended → Advanced → Blocks → Terraform & source → Presentation; inline risk guidance; tier-aware hints; region picker for GCP zone resources; VMSS live SKUs; catalogue-loading state. Latent unreachable Recommended/Advanced bug fixed.
-- **Provider workflow:** palette follows canvas selection; per-architecture `defaultRegions` (undoable `setDefaultRegion`); mixed-provider top-bar badge; Deploy pre-flight checklist with Deploy gated on local errors.
-- **Checks (newly verified 11 Dec 2026):** Studio `tsc --noEmit` clean; `pnpm test` 540/540 on merged `main` (before this docs-only entry).
-- **Remaining gaps (unchanged):** Workbench visual pass (icons, keyboard, narrow widths); Rust host payloads for EBS/GCP disk-type pickers; registry-module palette (backend); IAM-variant curation (generated-only by design); next provider recapture when registry latest advances beyond 5.16.0/6.75.0/8.12.0.
-- **Next action:** packaged-build smoke of provider switching, form layout, and deploy pre-flight in the hosted app; then delete this branch.

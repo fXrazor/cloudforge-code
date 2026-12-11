@@ -65,16 +65,12 @@ export const googleResources: ResourceDef[] = [
       { name: "target_tags", type: "list", description: "Instances with these tags.", sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_firewall#target_tags", provider: "google"},
       {
         name: "allow",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_firewall#allow",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         repeat: true,
         description: "Allowed traffic.",
         children: [
-          { name: "protocol", type: "string", required: true, options: ["tcp", "udp", "icmp", "all"], description: "Protocol.", default: "tcp", sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_firewall#protocol", provider: "google"},
-          { name: "ports", type: "list", description: "Ports.", default: ["443"], sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_firewall#ports", provider: "google"},
+          { name: "protocol", type: "string", required: true, options: ["tcp", "udp", "icmp", "all"], description: "Protocol.", default: "tcp", sourceProvenance: "curated", verificationDate: "2026-12-01" },
+          { name: "ports", type: "list", description: "Ports.", default: ["443"], sourceProvenance: "curated", verificationDate: "2026-12-01" },
         ],
       },
     ],
@@ -99,59 +95,39 @@ export const googleResources: ResourceDef[] = [
       { name: "tags", type: "list", description: "Network tags used by firewall rules.", sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#tags", provider: "google"},
       {
         name: "boot_disk",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#boot_disk",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         required: true,
         description: "Boot disk.",
         children: [
           {
             name: "initialize_params",
-            helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#initialize_params",
-            provider: "google",
-            sourceProvenance: "curated",
-            verificationDate: "2026-12-11",
             type: "block",
             description: "Disk image and size.",
             children: [
-              { name: "image", type: "string", description: "Image.", default: "debian-cloud/debian-12", refTypes: ["google_compute_image"], sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#image", provider: "google"},
-              { name: "size", type: "number", description: "Size in GB.", default: 20, sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#size", provider: "google"},
+              { name: "image", type: "string", description: "Image.", default: "debian-cloud/debian-12", refTypes: ["google_compute_image"], sourceProvenance: "curated", verificationDate: "2026-12-01" },
+              { name: "size", type: "number", description: "Size in GB.", default: 20, sourceProvenance: "curated", verificationDate: "2026-12-01" },
             ],
           },
         ],
       },
       {
         name: "network_interface",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#network_interface",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         required: true,
         description: "Network card.",
         children: [
-          { name: "network", type: "string", description: "Network.", refTypes: [NET], sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#network", provider: "google"},
-          { name: "subnetwork", type: "string", description: "Subnetwork.", refTypes: [SUBNET], sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#subnetwork", provider: "google"},
+          { name: "network", type: "string", description: "Network.", refTypes: [NET], sourceProvenance: "curated", verificationDate: "2026-12-01" },
+          { name: "subnetwork", type: "string", description: "Subnetwork.", refTypes: [SUBNET], sourceProvenance: "curated", verificationDate: "2026-12-01" },
         ],
       },
       {
         name: "shielded_instance_config",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#shielded_instance_config",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         description: "Shielded VM options.",
         children: [{ name: "enable_secure_boot", type: "bool", description: "Secure boot.", default: true, helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#enable_secure_boot", riskGuidance: "Secure boot ensures only trusted software runs at boot time.", sensitivity: "high", sourceProvenance: "curated", verificationDate: "2026-12-01", provider: "google" }],
       },
       {
         name: "attached_disk",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#attached_disk",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         repeat: true,
         description: "Additional persistent disks.",
@@ -160,7 +136,7 @@ export const googleResources: ResourceDef[] = [
           { name: "device_name", type: "string", description: "Device name on the instance.", placeholder: "/dev/sdb", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#device_name", sourceProvenance: "curated", verificationDate: "2026-12-01", provider: "google" },
           { name: "mode", type: "string", options: ["READ_ONLY", "READ_WRITE"], description: "Access mode.", default: "READ_WRITE", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#mode", riskGuidance: "READ_ONLY prevents data modification; useful for shared disks.", sensitivity: "medium", sourceProvenance: "curated", verificationDate: "2026-12-01", provider: "google" },
           { name: "auto_delete", type: "bool", description: "Auto-delete disk when instance is deleted.", default: false, helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#auto_delete", riskGuidance: "Setting to true deletes the disk with the instance; data loss is permanent.", sensitivity: "high", sourceProvenance: "curated", verificationDate: "2026-12-01", provider: "google" },
-          { name: "disk_encryption_key", type: "block", description: "Customer-supplied encryption key.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#disk_encryption_key", provider: "google", sourceProvenance: "curated", verificationDate: "2026-12-11", children: [
+          { name: "disk_encryption_key", type: "block", description: "Customer-supplied encryption key.", children: [
             { name: "raw_key", type: "string", description: "Base64-encoded AES-256 key.", sensitive: true, helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#raw_key", sensitivity: "high", sourceProvenance: "curated", verificationDate: "2026-12-01", provider: "google" },
             { name: "kms_key_name", type: "string", description: "KMS key name.", refTypes: ["google_kms_crypto_key"], helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance#kms_key_name", sensitivity: "high", sourceProvenance: "curated", verificationDate: "2026-12-01", provider: "google" },
           ]},
@@ -212,16 +188,12 @@ export const googleResources: ResourceDef[] = [
       { name: "deletion_protection", type: "bool", description: "Prevent accidental deletion.", default: true, riskGuidance: "Disabling deletion protection allows the database to be destroyed accidentally.", sensitivity: "high", sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/sql_database_instance#deletion_protection", provider: "google"},
       {
         name: "settings",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/sql_database_instance#settings",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         required: true,
         description: "Machine settings.",
         children: [
           { name: "tier", type: "string", required: true, description: "Machine tier. The allowed values come from the provider, not a fixed list.", default: "db-f1-micro", placeholder: "db-f1-micro", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/sql_database_instance#tier", riskGuidance: "Resizing may require a restart and can fail if the tier is unavailable.", sensitivity: "medium", sourceProvenance: "curated", verificationDate: "2026-12-01" },
-          { name: "availability_type", type: "string", options: ["ZONAL", "REGIONAL"], description: "REGIONAL adds a standby.", default: "ZONAL", sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/sql_database_instance#availability_type", provider: "google"},
+          { name: "availability_type", type: "string", options: ["ZONAL", "REGIONAL"], description: "REGIONAL adds a standby.", default: "ZONAL", sourceProvenance: "curated", verificationDate: "2026-12-01" },
         ],
       },
     ],
@@ -272,20 +244,12 @@ export const googleResources: ResourceDef[] = [
       { name: "ingress", type: "string", options: ["INGRESS_TRAFFIC_ALL", "INGRESS_TRAFFIC_INTERNAL_ONLY", "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"], description: "Who can call it.", default: "INGRESS_TRAFFIC_INTERNAL_ONLY", riskGuidance: "INGRESS_TRAFFIC_ALL makes the service publicly reachable; prefer internal unless it must be public.", sensitivity: "high", sourceProvenance: "curated", verificationDate: "2026-12-01" , helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_run_v2_service#ingress", provider: "google"},
       {
         name: "template",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_run_v2_service#template",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         required: true,
         description: "Revision template.",
         children: [
           {
             name: "containers",
-            helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_run_v2_service#containers",
-            provider: "google",
-            sourceProvenance: "curated",
-            verificationDate: "2026-12-11",
             type: "block",
             required: true,
             description: "Container to run.",
@@ -499,10 +463,6 @@ export const googleResources: ResourceDef[] = [
       { name: "labels", type: "map", description: "Labels for the key.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/kms_crypto_key#labels", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       {
         name: "version_template",
-        helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/kms_crypto_key#version_template",
-        provider: "google",
-        sourceProvenance: "curated",
-        verificationDate: "2026-12-11",
         type: "block",
         description: "Template for new key versions.",
         children: [
@@ -553,16 +513,16 @@ export const googleResources: ResourceDef[] = [
       { name: "region", type: "string", description: "Region for regional templates.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#region", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       { name: "description", type: "string", description: "Description.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#description", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       { name: "project", type: "string", description: "Project id; empty uses the provider's project.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#project", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
-      { name: "disk", type: "block", repeat: true, required: true, description: "Disks for instances from this template.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#disk", provider: "google", sourceProvenance: "curated", verificationDate: "2026-12-11", children: [
+      { name: "disk", type: "block", repeat: true, required: true, description: "Disks for instances from this template.", children: [
         { name: "source_image", type: "string", description: "Image to build the disk from.", refTypes: ["google_compute_image"], helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#source_image", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
         { name: "auto_delete", type: "bool", description: "Delete disk with the instance.", default: true, helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#auto_delete", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
         { name: "boot", type: "bool", description: "Boot disk.", default: true, helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#boot", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       ]},
-      { name: "network_interface", type: "block", repeat: true, description: "Network interfaces.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#network_interface", provider: "google", sourceProvenance: "curated", verificationDate: "2026-12-11", children: [
+      { name: "network_interface", type: "block", repeat: true, description: "Network interfaces.", children: [
         { name: "network", type: "string", description: "Network.", refTypes: [NET], helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#network", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
         { name: "subnetwork", type: "string", description: "Subnetwork.", refTypes: [SUBNET], helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#subnetwork", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       ]},
-      { name: "service_account", type: "block", description: "Service account for instances.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#service_account", provider: "google", sourceProvenance: "curated", verificationDate: "2026-12-11", children: [
+      { name: "service_account", type: "block", description: "Service account for instances.", children: [
         { name: "email", type: "string", description: "Service account email.", refTypes: ["google_service_account"], refAttr: "email", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#email", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
         { name: "scopes", type: "list", required: true, description: "OAuth scopes.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance_template#scopes", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       ]},
@@ -634,7 +594,7 @@ export const googleResources: ResourceDef[] = [
       { name: "port_name", type: "string", description: "Named port of backend groups.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_backend_service#port_name", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       { name: "health_checks", type: "list", description: "Health check self-links.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_backend_service#health_checks", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       { name: "enable_cdn", type: "bool", description: "Enable Cloud CDN.", default: false, helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_backend_service#enable_cdn", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
-      { name: "backend", type: "block", repeat: true, description: "Backend groups.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_backend_service#backend", provider: "google", sourceProvenance: "curated", verificationDate: "2026-12-11", children: [
+      { name: "backend", type: "block", repeat: true, description: "Backend groups.", children: [
         { name: "group", type: "string", required: true, description: "Instance group self-link.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_backend_service#group", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
         { name: "balancing_mode", type: "string", description: "Balancing mode, for example UTILIZATION.", helpUrl: "https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_backend_service#balancing_mode", sourceProvenance: "curated", verificationDate: "2026-12-11", provider: "google" },
       ]},

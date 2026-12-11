@@ -322,14 +322,13 @@ test('node form findings derive from current nested block values and clear with 
 });
 
 test('nested schema preserves required flags, recursive cardinality and typed defaults', () => {
-	const blocks = blockDefinitions([{ name: 'pool', type: 'block', required: true, repeat: true, description: 'Pool', helpUrl: 'https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/pool#pool', children: [
+	const blocks = blockDefinitions([{ name: 'pool', type: 'block', required: true, repeat: true, description: 'Pool', children: [
 		{ name: 'enabled', type: 'bool', default: false, description: 'Enabled' },
 		{ name: 'size', type: 'number', default: 0, description: 'Size' },
 		{ name: 'optional', type: 'string', description: 'Optional' },
 		{ name: 'child', type: 'block', description: 'Child', children: [] }
 	] }]);
 	assert.equal(blocks[0].required, true); assert.equal(blocks[0].max, Infinity);
-	assert.equal(blocks[0].helpUrl, 'https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/pool#pool');
 	assert.deepEqual(blocks[0].fields, { enabled: 'false', size: '0' });
 	assert.equal(blocks[0].children[0].max, 1);
 	assert.deepEqual(blocks[0].children[0].fields, {});
