@@ -397,6 +397,8 @@ export function Studio() {
 	useEffect(()=>{if(!message){return;}const timer=setTimeout(()=>setMessage(''),5000);return()=>clearTimeout(timer);},[message]);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
+	// The latest view-state send that has not gone out yet (see the view-state effect).
+	const pendingViewStateRef = useRef<(() => void) | null>(null);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
 	useEffect(() => {
@@ -1269,7 +1271,8 @@ export function Studio() {
 		if (!hostBridge.isHosted || !hostSnapshot) {
 			return;
 		}
-		const timer = setTimeout(() => {
+		const send = () => {
+			pendingViewStateRef.current = null;
 			hostBridge.post({
 				type: 'viewState',
 				state: buildHostViewState({
@@ -1284,9 +1287,33 @@ export function Studio() {
 					graph: serialiseGraphPresentation(graphPresentation),
 				}),
 			});
-		}, 350);
+		};
+		// The send is kept so a window that hides, reloads or closes can flush it at once (see the effect below).
+		pendingViewStateRef.current = send;
+		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
 	}, [hostBridge, hostSnapshot, architecture, mode, theme, selectedId, workspaceOpen, inspectorOpen, libraryOpen, graphPresentation]);
+
+	// Send a pending debounced view state at once when the webview hides, reloads or closes, so the last move is kept.
+	useEffect(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		const flush = () => {
+			const send = pendingViewStateRef.current;
+			if (send) {
+				send();
+			}
+		};
+		window.addEventListener('pagehide', flush);
+		window.addEventListener('beforeunload', flush);
+		document.addEventListener('visibilitychange', flush);
+		return () => {
+			window.removeEventListener('pagehide', flush);
+			window.removeEventListener('beforeunload', flush);
+			document.removeEventListener('visibilitychange', flush);
+		};
+	}, [hostBridge]);
 
 	const inspectModulePath = useCallback((modulePath: readonly string[]) => {
 		if (!hostBridge.isHosted || !hostSnapshot || modulePath.length === 0) {
