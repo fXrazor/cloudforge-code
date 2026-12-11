@@ -608,11 +608,12 @@ export class RestoreCenterPanel {
 		if (!target.ok) { return { error: target.message }; }
 		const headId = history.value.headRevisionId;
 		const [result, head] = await Promise.all([
-			this.service.plan(ref, revisionId, scope, files, headId),
+			scope === 'files' && files.length === 0 ? undefined : this.service.plan(ref, revisionId, scope, files, headId),
 			headId ? this.service.revision(ref, headId) : undefined,
 		]);
-		if (!result.ok) { return { error: result.message }; }
 		const choices = [...new Set([...target.value.files, ...(head?.ok ? head.value.files : [])].map(file => file.name))].sort();
+		if (!result) { return { choices }; }
+		if (!result.ok) { return { error: result.message, choices }; }
 		return { plan: { ...result.value, sentence: describePlan(result.value) }, choices };
 	}
 
