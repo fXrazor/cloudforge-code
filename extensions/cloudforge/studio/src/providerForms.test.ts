@@ -46,7 +46,7 @@ test('all provider documentation paths reach the shared form, including hosted p
 	await ensureTypes(definitions.map(definition => definition.type));
 	assert.equal(JSON.stringify(history), before, 'metadata must not mutate Architecture or undo/Modified state');
 	assert.equal(terraformCode(history.present, 'vmss').replace(/^#.*\n/gm, ''), beforeCode.replace(/^#.*\n/gm, ''), 'metadata must not invent a provider location or change Terraform arguments');
-	assert.equal(definitions.length, 4271);
+	assert.equal(definitions.length, 4313);
 	for (const definition of definitions) {
 		const resource = probe(definition.type);
 		const actual = new Set([...editableFields(resource).map(field => field.name), ...blockPaths(additionalBlocks(resource))]);
