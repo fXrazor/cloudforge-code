@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { listedRegion } from './regionMatch.ts';
-import { Code2, Trash2 } from 'lucide-react';
+import { Code2, ExternalLink, Trash2 } from 'lucide-react';
 import { useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -1241,7 +1241,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 				const required = !!definition && blocks.filter(item => item.type === block.type).length <= requiredBlockCount(definition);
 				const removeTitle = required ? label + ' is required by the provider' : 'Remove ' + label;
 				return <details key={block.id} className="nested-block" data-block-type={block.type} open>
-					<summary>{label}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<button type="button" className="block-remove-icon" aria-label={'Remove ' + label} title={removeTitle} disabled={required} onClick={event => { event.preventDefault(); event.stopPropagation(); onChange(blocks.filter(item => item.id !== block.id)); }}><Trash2 size={13} aria-hidden="true"/></button><span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
+					<summary>{label}{definition?.helpUrl && <a href={definition.helpUrl} target="_blank" rel="noopener noreferrer" aria-label={'Provider documentation for ' + label} title="Provider documentation" onClick={event => event.stopPropagation()}><ExternalLink size={12}/></a>}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<button type="button" className="block-remove-icon" aria-label={'Remove ' + label} title={removeTitle} disabled={required} onClick={event => { event.preventDefault(); event.stopPropagation(); onChange(blocks.filter(item => item.id !== block.id)); }}><Trash2 size={13} aria-hidden="true"/></button><span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
 					<div className="nested-block-body">
 						{blockHints[block.type] ? <p className="field-help block-hint">{blockHints[block.type]}</p> : definition?.description && <p className="field-help">{definition.description}</p>}
 						{!definition && <p className="field-help">Schema unavailable. Existing values are preserved; review against your provider version.</p>}
