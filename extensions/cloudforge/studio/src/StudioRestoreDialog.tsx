@@ -43,9 +43,7 @@ export function StudioRestoreDialog({ bridge, revisionId, onClose }: { bridge: S
 		setPlan(undefined);
 		setError('');
 		requestId.current = ++nextRequestId;
-		if (scope !== 'files' || selectedFiles.length) {
-			bridge.post({ type: 'requestStudioRestore', requestId: requestId.current, revisionId, scope, files: selectedFiles });
-		}
+		bridge.post({ type: 'requestStudioRestore', requestId: requestId.current, revisionId, scope, files: selectedFiles });
 	}, [bridge, revisionId, scope, selectedFiles, attempt]);
 	return <dialog ref={dialog} className="draft-save-dialog studio-restore-dialog" aria-labelledby="studio-restore-heading" onCancel={event => { event.preventDefault(); if (!applying) { onClose(); } }}>
 		<h2 id="studio-restore-heading">{plan ? `Restore ${plan.targetLabel}` : 'Restore revision'}</h2>
