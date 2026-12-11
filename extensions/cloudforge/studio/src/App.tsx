@@ -2244,7 +2244,7 @@ export function Studio() {
 					onSaveAsTemplate: () => hostBridge.post({ type: 'runHostAction', action: 'saveAsTemplate' }),
 				} : undefined} />
 			<div className="studio-body">
-				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} selectedProvider={selected?.provider} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
+				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} selectedProvider={selected?.provider} cloudRegions={hostCloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
 					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen} onClose={() => setLibraryOpen(false)}
