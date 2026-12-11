@@ -109,6 +109,8 @@ export interface Architecture {
 	 * it. Absent on legacy states, which are treated conservatively as user-arranged.
 	 */
 	layoutOrigin?: 'template' | 'user';
+	/** Region new resources start in, per provider (display label, e.g. "UK South"). Absent = provider fallback. */
+	defaultRegions?: Partial<Record<Provider, string>>;
 	variables?: VariableDefinition[];
 	/** Root module outputs, read from and written to the files. */
 	outputs?: OutputDefinition[];
@@ -217,6 +219,7 @@ export type Edit =
 	| { type: 'saveOutput'; output: OutputDefinition }
 	| { type: 'deleteOutput'; id: string }
 	| { type: 'renameArchitecture'; name: string }
+	| { type: 'setDefaultRegion'; provider: Provider; region?: string }
 	| { type: 'resolveSourceConflicts'; conflicts: readonly SourceFieldConflict[] }
 	| { type: 'connect'; source: string; target: string };
 
@@ -463,6 +466,13 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 			return architecture.outputs?.some(output => output.id === action.id) ? { ...architecture, outputs: architecture.outputs.filter(output => output.id !== action.id) } : architecture;
 		case 'renameArchitecture':
 			return { ...architecture, name: action.name };
+		case 'setDefaultRegion': {
+			const current = architecture.defaultRegions?.[action.provider];
+			if ((action.region ?? undefined) === current) { return architecture; }
+			const defaultRegions = { ...architecture.defaultRegions };
+			if (action.region) { defaultRegions[action.provider] = action.region; } else { delete defaultRegions[action.provider]; }
+			return { ...architecture, defaultRegions };
+		}
 		case 'update':
 			if (!architecture.resources.some(resource => resource.id === action.id && Object.entries(action.patch).some(([key, value]) => resource[key as keyof Resource] !== value))) { return architecture; }
 			return {

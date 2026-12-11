@@ -1,6 +1,6 @@
 # Spec Delta: Provider Switching & Deployment-Ready Workflow — V1
 
-Status: proposed — awaiting human approval before code (11 Dec 2026)
+Status: implemented 11 Dec 2026 (approved; deploy gated on local errors; palette always follows selection)
 Base: `spec/capability-map.md` modules `configuration-view`, `schema-input-expansion`
 Related: `SPEC-catalogue-audit-fixes.md` (deferred item F: per-architecture default region), `SPEC-form-layout-refinement.md`
 

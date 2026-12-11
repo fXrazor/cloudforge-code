@@ -3709,3 +3709,13 @@ Verified with installed Windows executable d103960eea01 and the candidate extens
 - Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 538/538 on merged `main`.
 - Remaining gaps: provider schema recapture at latest registry versions (azurerm 5.16.0 / aws 6.75.0 / google 8.12.0; pipeline needs `Z:\CLOUDLAB FORGE 3.0` source + terraform binary, both present), per-architecture default-region UI, Rust host payloads for EBS/GCP disk-type pickers, Workbench visual pass (icons, keyboard, narrow widths).
 - Next action: run the schema recapture + import pipeline against `Z:\CLOUDLAB FORGE 3.0`, then re-run `PROVIDER-COVERAGE-COMPARISON.md` generation and the Studio test suite.
+
+## Provider schema recapture + provider-switching/deployment workflow — 11 December 2026
+
+- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`), merged to `main` after the entry above. Specs: `spec/SPEC-provider-switching-workflow.md`.
+- **Schema recapture done:** generated catalogues regenerated at azurerm **5.16.0** (1,115 resources), aws **6.75.0** (1,775), google **8.12.0** (1,423) — 4,313 total, via `capture-provider-schemas.mjs` (terraform 1.15.8) + `import-provider-forms.mjs --source Z:\CLOUDLAB FORGE 3.0`. Icon seed regenerated; 42 `unreviewed` provider-intelligence records added for new types; provider pins in `catalog/index.ts` updated; `fieldImpact` pins extended to the new versions. Comparison regenerated in `docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md`.
+- **Provider workflow:** palette follows canvas selection; per-architecture `defaultRegions` (model field + `setDefaultRegion` undoable action + `defaultRegionFor` helper) used at all placement sites and editable from the palette provider popover; mixed-provider badge in the top bar (`architectureProviders` helper).
+- **Deployment pre-flight:** DeployPanel shows workspace/engine/local-checks readiness from the same findings App computes; Deploy is disabled while local errors exist (host native confirmation unchanged).
+- Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 524/524 on branch, 538/538+ on merged `main` (main also carries sessionSteps suites).
+- Remaining gaps: Workbench visual pass (icons, keyboard, narrow widths), Rust host payloads for EBS/GCP disk-type pickers, registry-module palette (backend), IAM-variant curation (generated-only by design).
+- Next action: packaged-build smoke of provider switching + deploy pre-flight in the hosted app.
