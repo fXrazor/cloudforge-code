@@ -874,7 +874,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'viewState'; readonly state: HostViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
-	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
+	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true }
 	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'saveAsNewArchitecture'; readonly files: readonly { readonly fileName: string; readonly contents: string }[]; readonly layout: unknown }

@@ -2547,7 +2547,7 @@ export function activate(context: ExtensionContext): void {
 			return { handled: true };
 		},
 		onCancelValidation: cancelServiceValidation,
-		async onPreviewDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, removeAddresses, renames, baseContents) {
+		async onPreviewDraftSave(workspaceId, architectureId, expectedSourceRevision, fileName, contents, removeAddresses, renames, baseContents, focusedOnly) {
 			const dirtyError = dirtyBufferSaveError(workspaceId, architectureId, [fileName]);
 			if (dirtyError) {
 				return { ok: false, error: dirtyError };
@@ -2562,7 +2562,7 @@ export function activate(context: ExtensionContext): void {
 				...(baseContents !== undefined ? { baseContents } : {}),
 			}));
 			let result = focused.result;
-			if (!result.ok && (result.error.code === 'UNSUPPORTED_FORMAT' || result.error.code === 'INVALID_PARAMS')) {
+			if (!focusedOnly && !result.ok && (result.error.code === 'UNSUPPORTED_FORMAT' || result.error.code === 'INVALID_PARAMS')) {
 				result = await callService<unknown>('previewDraftSave', { ...focused.target, expectedSourceRevision, fileName, contents });
 			}
 			if (!result.ok) {

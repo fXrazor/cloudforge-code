@@ -112,7 +112,8 @@ export interface CanvasPanelHost {
 		contents: string,
 		removeAddresses?: readonly string[],
 		renames?: readonly { readonly from: string; readonly to: string }[],
-		baseContents?: string
+		baseContents?: string,
+		focusedOnly?: true
 	): Promise<{ readonly ok: true; readonly preview: DraftSavePreviewResult } | { readonly ok: false; readonly error: DraftSaveError }>;
 	onApplyDraftSave?(
 		workspaceId: string,
@@ -939,7 +940,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 					message.contents,
 					message.removeAddresses,
 					message.renames,
-					message.baseContents
+					message.baseContents,
+					message.focusedOnly
 				);
 				if (!this.isSameArchitecture(graph)) {
 					return;

@@ -1436,7 +1436,7 @@ export function Studio() {
 		setSaveError(null);
 		setSaveDialogOpen(true);
 		setSaving(true);
-		hostBridge.post({ type: 'requestDraftSavePreview', fileName: payload.fileName, contents: payload.contents, removeAddresses: payload.removeAddresses, renames: payload.renames, baseContents: payload.baseContents });
+		hostBridge.post({ type: 'requestDraftSavePreview', ...payload });
 	}, [hostBridge, architecture, selectedId, hostSnapshot, hostBaseline]);
 
 	const liveEditBatch = useRef<{ before: Architecture; scopeKey: string; timer?: ReturnType<typeof setTimeout> } | null>(null);
@@ -1460,7 +1460,7 @@ export function Studio() {
 			dirtyFiles: live.dirtyFiles,
 			invalidFiles: live.invalidFiles.map(entry => entry.relativePath),
 		};
-		let payload: ReturnType<typeof buildDraftSavePayload> | undefined;
+		let payload: (ReturnType<typeof buildDraftSavePayload> & { focusedOnly?: true }) | undefined;
 		const current = architectureRef.current;
 		const declarations = sourceValuesRef.current?.variables;
 		const next = beginAutoSave(state, request => {
@@ -1468,9 +1468,13 @@ export function Studio() {
 			const draft = request.architecture ?? current;
 			const edit = declarations && hostBaseline ? variableTerraformEdits(hostBaseline, draft, declarations).get(request.fileName) : undefined;
 			const resourcesUseFile = projectSourceFiles(draft).includes(request.fileName) || !!hostBaseline && projectSourceFiles(hostBaseline).includes(request.fileName);
-			const normal = (edit || request.variableFile) && !resourcesUseFile ? { fileName: request.fileName, contents: '', baseContents: '', removeAddresses: [], renames: [] }
+			const variablesOnly = (edit || request.variableFile) && (!resourcesUseFile || !!hostBaseline && (
+				terraformCode(draft, undefined, request.fileName) === terraformCode(hostBaseline, undefined, request.fileName)
+				|| formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && draft.resources.some(item => item.id === issue.resourceId && resourceSourceFile(item) === request.fileName))
+			));
+			const normal = variablesOnly ? { fileName: request.fileName, contents: '', baseContents: '', removeAddresses: [], renames: [] }
 				: buildDraftSavePayload(draft, request.fileName, request.resourceId, hostSnapshot, hostBaseline);
-			payload = edit ? { ...normal, contents: [normal.contents, ...edit.contents].filter(Boolean).join('\n\n'), baseContents: [normal.baseContents, ...edit.base].filter(Boolean).join('\n\n'), removeAddresses: [...normal.removeAddresses, ...edit.removeAddresses] } : normal;
+			payload = edit ? { ...normal, focusedOnly: true, contents: [normal.contents, ...edit.contents].filter(Boolean).join('\n\n'), baseContents: [normal.baseContents, ...edit.base].filter(Boolean).join('\n\n'), removeAddresses: [...normal.removeAddresses, ...edit.removeAddresses] } : normal;
 			return payload.contents;
 		}, request => (!request.variableFile || !!declarations) && !shouldBlockAutoSaveApply({ ...blockedFiles, fileName: request.fileName }));
 		if (!payload || !next.active) { return; }
@@ -1516,7 +1520,7 @@ export function Studio() {
 				for (const fileName of files) {
 					if (!editedVariables?.has(fileName) && terraformCode(current, undefined, fileName) === terraformCode(batch.before, undefined, fileName)) { continue; }
 					const ids = new Set(current.resources.filter(item => resourceSourceFile(item) === fileName).map(item => item.id));
-					if (formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId))) {
+					if (!editedVariables?.has(fileName) && formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId))) {
 						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, detail: 'Your edit is in the canvas draft. Resolve field errors to resume.' });
 						continue;
 					}
