@@ -1,5 +1,25 @@
 # CloudForge Code OSS handoff
 
+## VM Disk Chain Fix Across All Providers — 11 December 2026
+
+Branch `fXrazor/particle-2` (pushed to origin). Fixes the complete VM → disk → snapshot → image → encryption chain for Azure, AWS, and Google Cloud in the curated catalogue (`extensions/cloudforge/studio/src/cloudlab-core/catalog/`).
+
+**Azure** (`azure.ts`):
+- `azurerm_linux_virtual_machine`: `os_disk` gains `managed_disk_id` (→ `azurerm_managed_disk`), `disk_encryption_set_id` (→ `azurerm_disk_encryption_set`), `source_image_id` (→ `azurerm_image`); new repeatable `data_disk` block with `managed_disk_id`, `disk_encryption_set_id`, `source_snapshot_id`
+- New resources: `azurerm_managed_disk` (refs to snapshot/image/encryption set), `azurerm_snapshot` (ref to managed disk), `azurerm_image` (ref to VM), `azurerm_disk_encryption_set` (ref to Key Vault key)
+
+**AWS** (`aws.ts`):
+- `aws_instance`: new required `root_block_device` with `kms_key_id` (→ `aws_kms_key`), `snapshot_id` (→ `aws_ebs_snapshot`); new repeatable `ebs_block_device` with same refs
+- New resources: `aws_ebs_volume` (refs to snapshot/encryption key), `aws_ebs_snapshot` (ref to volume), `aws_ami` (ref to instance), `aws_kms_key`
+
+**Google Cloud** (`google.ts`):
+- `google_compute_instance`: `boot_disk.initialize_params` gains `source_image` (→ `google_compute_image`), `source_snapshot` (→ `google_compute_snapshot`), `disk_encryption_key.kms_key_self_link` (→ `google_kms_crypto_key`); new repeatable `attached_disk` with `source` (→ `google_compute_disk`)
+- New resources: `google_compute_disk` (refs to snapshot/image/encryption key), `google_compute_snapshot` (ref to disk), `google_compute_image` (ref to disk), `google_kms_crypto_key` (ref to key ring), `google_kms_key_ring`
+
+All attributes include full 10-field metadata (`refTypes`, `refAttr`, `refInferred`, etc.) matching the NIC pattern. Validation: `pnpm check` clean, 318/318 Studio tests pass. Icon search in resource sidebar also delivered (separate commit).
+
+---
+
 ## Template Library: official online catalogue in the desktop — Claude, 1 December 2026
 
 Merged 1 Dec (cloudforge-code #23 with cloudforge-backend #11). The desktop now:
