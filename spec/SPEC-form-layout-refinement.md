@@ -1,6 +1,6 @@
 # Spec Delta: Form Layout Refinement — V1
 
-Status: proposed — awaiting human approval before any code (per spec-driven gate and user instruction, 11 Dec 2026)
+Status: implemented 11 Dec 2026 (approved by user; Connections as own section, Essential-only inline hints). Found during implementation: the tier IIFE returned only Essential — Recommended/Advanced JSX after the return was unreachable; the fragment rewrite fixes that.
 Base: `spec/capability-map.md` modules `configuration-view` + `schema-block-editor`
 Evidence: current source (below) + `docs/cloudforge/terraform-workspace/specifications/ui-audit.md`
 

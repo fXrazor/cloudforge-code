@@ -53,6 +53,29 @@ export const FORM_TIER_LABEL: Readonly<Record<FormTier, string>> = {
 	technical: 'Technical Inspection',
 };
 
+/** Whether a section starts open: essential always; others when they contain errors, or configured values. */
+export function sectionOpenState(tier: FormTier, state: { readonly hasErrors: boolean; readonly hasConfigured: boolean }): boolean {
+	if (tier === 'essential' || state.hasErrors) { return true; }
+	return tier === 'technical' ? false : state.hasConfigured;
+}
+
+/** Required-field completion over the fields a form actually shows. */
+export function requiredProgress(fields: readonly { readonly required?: boolean; readonly value: string }[]): { readonly done: number; readonly total: number } {
+	let done = 0;
+	let total = 0;
+	for (const field of fields) {
+		if (!field.required) { continue; }
+		total++;
+		if (field.value.trim()) { done++; }
+	}
+	return { done, total };
+}
+
+/** A field belongs in Connections when the catalog says it may reference another resource. */
+export function isConnectionField(meta: { readonly refTypes?: readonly string[] } | undefined): boolean {
+	return !!meta?.refTypes?.length;
+}
+
 /** Group already-ordered entries into tiers, preserving their relative order within each tier. */
 export function groupFieldsByTier<T>(entries: readonly { readonly tier: FormTier; readonly value: T }[]): Readonly<Record<FormTier, readonly T[]>> {
 	const out: Record<FormTier, T[]> = { essential: [], recommended: [], advanced: [], technical: [] };
