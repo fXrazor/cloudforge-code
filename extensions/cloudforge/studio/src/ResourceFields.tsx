@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { listedRegion } from './regionMatch.ts';
 import { Code2, Trash2 } from 'lucide-react';
-import { useState, type Dispatch } from 'react';
+import { useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
@@ -39,7 +39,7 @@ import { AWS_AZ_RESOURCE_TYPES, GCP_ZONE_RESOURCE_TYPES, awsAzsStatusNotice, azu
 import { awsVpcsNotice, azureResourceGroupsNotice, filterAwsVpcs, filterAzureResourceGroups, filterGcpNetworks, gcpNetworksNotice } from './inventoryOfferings.ts';
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
-import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
+import { catalogRevision, getDef, indexedVersion, providerIndexLoaded, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
 import { classifyFieldTier, groupFieldsByTier, type FormTier } from './formTiers.ts';
@@ -187,10 +187,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
-	const vmLocation = isAzureVmType(typeName) ? normalizeAzureLocation(resource.region) : '';
+	useSyncExternalStore(subscribeCatalog, catalogRevision);
+	const catalogueLoaded = providerIndexLoaded(resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : 'aws');
+	const isAzureVmss = typeName.endsWith('_virtual_machine_scale_set');
+	const vmLocation = isAzureVmType(typeName) || isAzureVmss ? normalizeAzureLocation(resource.settings.location || resource.region) : '';
 	const vmOfferingState = vmLocation && azureVmOfferings ? azureVmOfferings.byLocation[vmLocation] : undefined;
 	const vmOfferingPayload = vmOfferingState?.data ?? undefined;
-	const selectedVmSize = (resource.settings.size ?? resource.settings.Size ?? '').trim();
+	const selectedVmSize = (resource.settings.size ?? resource.settings.Size ?? resource.settings.sku ?? '').trim();
 	const selectedVmZone = (resource.settings.zone ?? resource.settings.Zone ?? '').trim();
 	const matchedVmSku = vmOfferingPayload?.status === 'ok' && selectedVmSize
 		? vmOfferingPayload.skus.find(sku => sku.name.toLowerCase() === selectedVmSize.toLowerCase())
@@ -217,7 +220,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   const address = addressHint(architecture, resource, path);
   const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
   const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} {...binding({kind:'setting',name})} />;
-  if (path === 'size' && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
+  if (((path === 'size' && isAzureVmType(typeName)) || (path === 'sku' && isAzureVmss)) && azureVmOfferings && vmLocation) {
    const filteredSkus = vmOfferingPayload?.status === 'ok' ? filterAzureVmSkus(vmOfferingPayload.skus, skuQuery, !hideRestrictedSkus, 50) : [];
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
@@ -825,8 +828,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				return <details className="form-section" open>
 					<summary>Essential Parameters</summary>
 					<div className="form-section-body">
-						{regionAttribute(resource)&&<SchemaField name="Region" value={listedRegion(resource.region, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
-						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
+						{(regionAttribute(resource) || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name="Region" value={listedRegion(resource.region, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...(regionAttribute(resource) ? binding({kind:'region'}) : {})}/>}
+						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.' : 'Loading documented provider fields… Existing source is preserved.'}</p>}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
 						{pool.length > 0 && <details className="nested-block" open>
 							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
