@@ -60,3 +60,17 @@ Follow surrounding code: pure helpers in `*.ts`, UI in `*.tsx`, no new dependenc
 - Block-parent `helpUrl`s (62) — nested anchor correctness needs generated-doc mapping.
 - Workbench visual verification (J) — needs running app.
 - Registry module palette — backend work.
+
+## V2 — Registry comparison + curated Batch 2 (11 Dec 2026)
+
+Status: implemented 11 Dec 2026 (user request: massive Terraform comparison + continue implementing resources/types/variations).
+
+**Comparison method:** Terraform Registry API latest versions (azurerm 5.16.0, aws 6.75.0, google 8.12.0) vs local generated schema captures (5.14.0 / 6.73.0 / 8.10.0, 4,271 resources) vs curated catalogue. Full report: `docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md`.
+
+**Key architectural fact:** the generated catalogue already implements every captured resource as a form (`providerForms.test.ts` proves all generated paths reach the form). Hand-curating all 4,271 types would duplicate the generator and drift. Curation therefore targets types with live code paths only.
+
+**Batch 2 (35 types):** every type referenced by CloudForge code (diagnostics separate-rules, inline-rule conversion, live offerings, fixtures, knowledge rules) that lacked a curated definition — 14 Azure, 12 AWS, 9 GCP, listed in the comparison doc. modelled on generated schema attrs (non-readOnly, core fields), with `refTypes` only to curated types.
+
+**Success criteria:** broken curated `refTypes` = 0; `parents`/`inherit`/`refAttr` valid; `pnpm test` + `pnpm check` pass.
+
+**Deferred:** schema recapture at latest registry versions (pipeline run, not hand edits); IAM `*_iam_binding/member/policy` variant curation; policy-document family curation.
