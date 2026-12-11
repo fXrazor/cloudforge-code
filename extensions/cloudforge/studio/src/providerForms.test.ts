@@ -37,7 +37,8 @@ test('all provider documentation paths reach the shared form, including hosted p
 	const requests: string[] = [];
 	setCatalogReader(async file => { requests.push(file); return json('../assets/provider-forms/' + file); });
 	const curated = structuredClone(getDef('azurerm_kubernetes_cluster'));
-	const graph = { workspaceId: 'ws', architectureId: 'arch', architectureName: 'Test', sourceRevision: 'a'.repeat(64), status: 'complete' as const, edges: [], diagnostics: [], nodes: [{ id: 'vmss', kind: 'resource', resourceType: vmssType, name: 'example', label: 'VM scale set', hasSource: true }] };
+	const placeholderType = 'azurerm_orchestrated_virtual_machine_scale_set';
+	const graph = { workspaceId: 'ws', architectureId: 'arch', architectureName: 'Test', sourceRevision: 'a'.repeat(64), status: 'complete' as const, edges: [], diagnostics: [], nodes: [{ id: 'vmss', kind: 'resource', resourceType: placeholderType, name: 'example', label: 'Orchestrated VM scale set', hasSource: true }] };
 	const history = createHistory(projectGraphSnapshotToArchitecture(graph).architecture);
 	const before = JSON.stringify(history);
 	const beforeCode = terraformCode(history.present, 'vmss');
@@ -51,7 +52,9 @@ test('all provider documentation paths reach the shared form, including hosted p
 		const actual = new Set([...editableFields(resource).map(field => field.name), ...blockPaths(additionalBlocks(resource))]);
 		for (const path of paths(definition.attributes)) { assert.ok(actual.has(path), definition.type + '.' + path); }
 	}
-	const fields = editableFields(history.present.resources[0]);
+	const placeholderFields = editableFields(history.present.resources[0]);
+	for (const name of ['sku_name', 'resource_group_name', 'instances', 'tags', 'zones']) { assert.ok(placeholderFields.some(field => field.name === name), name); }
+	const fields = editableFields(probe(vmssType));
 	for (const name of ['sku', 'admin_username', 'resource_group_name', 'instances', 'tags', 'zones']) { assert.ok(fields.some(field => field.name === name), name); }
 	const nic = additionalBlocks(probe(vmssType)).find(block => block.type === 'network_interface')!;
 	assert.ok(nic.required);
@@ -66,7 +69,7 @@ test('all provider documentation paths reach the shared form, including hosted p
 	assert.ok(additionalBlocks(probe('aws_route53domains_domain')).find(block => block.type === 'tech_contact')?.attributes?.some(attribute => attribute.name === 'email'), 'shared contact documentation remains a nested form rather than a string');
 	assert.deepEqual(getDef('azurerm_kubernetes_cluster')?.inherit, curated?.inherit, 'document loading preserves reviewed inheritance');
 	assert.deepEqual(getDef('azurerm_kubernetes_cluster')?.parents, curated?.parents, 'document loading preserves reviewed placement');
-	assert.deepEqual(getDef(vmssType)?.inherit, [], 'inferred documentation relationships cannot create semantic references');
+	assert.deepEqual(getDef(placeholderType)?.inherit, [], 'inferred documentation relationships cannot create semantic references');
 	const requestCount = requests.length;
 	await ensureTypes(definitions.map(definition => definition.type));
 	assert.equal(requests.length, requestCount, 'loaded definitions are cached');
@@ -124,8 +127,10 @@ test('each provider form payload matches its documented provenance digest and pr
 	assert.equal(provenance.providers.aws.declaredVersionTagAvailable, false, 'missing version evidence cannot become a verified schema');
 });
 
-test('resource Terraform adds ordinary fields to forms and preserves dynamic blocks in the same undo history', async () => {
+test('resource Terraform adds ordinary fields to forms and preserves dynamic blocks in the same undo history', async t => {
 	await ensureTypes([vmssType]);
+	// Two separate code applies, a while apart (quick live typing on one resource joins into one step).
+	t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
 	const resource = { ...probe(vmssType), settings: { sku: 'Standard_D4_v5' } };
 	const architecture = { name: 'Test', resources: [resource], items: [], connections: [] };
 	const source = terraformCode(architecture, resource.id);
@@ -138,6 +143,19 @@ test('resource Terraform adds ordinary fields to forms and preserves dynamic blo
 	let history = historyReducer(createHistory(architecture), { type: 'applyResourceCode', resources });
 	assert.equal(history.past.length, 1);
 	assert.match(terraformCode(history.present, resource.id), /dynamic "network_interface"/);
+	assert.match(additionalTerraformItems(history.present.resources[0])[0].preview!, /for_each = var\.interfaces/);
+	const updatedCode = terraformCode(history.present, resource.id)
+		.replace('var.interfaces', 'var.updated_interfaces')
+		.replace('name = network_interface.value.name', 'name = network_interface.value.name\n      settings = { api_key = "test-value", enabled = true }');
+	const updated = applyTerraformDraft(history.present, updatedCode, resource.id, { allowAdditional: true });
+	t.mock.timers.tick(10_000);
+	history = historyReducer(history, { type: 'applyResourceCode', resources: updated });
+	const preview = additionalTerraformItems(history.present.resources[0])[0].preview!;
+	assert.match(preview, /for_each = var\.updated_interfaces/);
+	assert.match(preview, /api_key = "\[Sensitive value omitted\]", enabled = true/);
+	assert.match(terraformCode(history.present, resource.id), /api_key = "test-value"/);
+	history = historyReducer(history, { type: 'undo' });
+	assert.match(additionalTerraformItems(history.present.resources[0])[0].preview!, /for_each = var\.interfaces/);
 	history = historyReducer(history, { type: 'update', id: resource.id, patch: { settings: { ...resources[0].settings, sku: 'Standard_D8_v5' } } });
 	assert.match(terraformCode(history.present, resource.id), /dynamic "network_interface"/);
 	history = historyReducer(history, { type: 'undo' });

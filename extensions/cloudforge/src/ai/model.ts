@@ -353,6 +353,39 @@ export interface NormalizedChatMessage {
 	readonly toolCalls?: readonly { readonly id: string; readonly name: string; readonly argumentsJson: string }[];
 }
 
+const REDACTION_RULES: readonly [RegExp, string][] = [
+	[/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
+	[/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
+	[/\b(AccountKey|SharedAccessKey)=([^;\s"'`]+)/gi, '$1=[REDACTED]'],
+	[/([?&]sig=)([^&\s"'`]+)/gi, '$1[REDACTED]'],
+	[/\b(?:ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[REDACTED_GITHUB_TOKEN]'],
+	[/\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_API_KEY]'],
+	[/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[REDACTED_SLACK_TOKEN]'],
+	[/(\b[a-z][a-z0-9+.-]*:\/\/)([^/\s:@"'`]+):([^/\s@"'`]+)@/gi, '$1[REDACTED]@'],
+	[/\b([A-Za-z0-9_.-]*(?:password|passwd|secret|token))(["']?[ \t]*[:=][ \t]*)(["'])([^"'\r\n]{4,})\3/gi, '$1$2$3[REDACTED]$3']
+];
+
+export function redactSensitiveText(text: string): string {
+	let result = text;
+	for (const [pattern, replacement] of REDACTION_RULES) {
+		result = result.replace(pattern, replacement);
+	}
+	return result;
+}
+
+export function redactNormalizedMessages(messages: readonly NormalizedChatMessage[]): NormalizedChatMessage[] {
+	return messages.map(msg => ({
+		...msg,
+		text: redactSensitiveText(msg.text),
+		...(msg.toolCalls ? {
+			toolCalls: msg.toolCalls.map(tc => ({
+				...tc,
+				argumentsJson: redactSensitiveText(tc.argumentsJson)
+			}))
+		} : {})
+	}));
+}
+
 export interface NormalizedToolDef {
 	readonly name: string;
 	readonly description: string;

@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 375.625 375.625">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="38 35 300 306">
   <title>CloudForge</title>
   <g id="forge-mark" fill="currentColor" transform="translate(-54.1875 -93.4375)">
-    <polygon id="top" points="132,131 389,131 370.5,217 199,217 180.5,303 95,303"/>
-    <polygon id="middle" points="232.5,260 318.5,260 300,345.5 214,345.5"/>
-    <polygon id="bottom" points="128.5,345.5 214,345.5 195.5,431.5 110,431.5"/>
+    <polygon points="132,131 389,131 370.5,217 199,217 180.5,303 95,303"/>
+    <polygon points="232.5,260 318.5,260 300,345.5 214,345.5"/>
+    <polygon points="128.5,345.5 214,345.5 195.5,431.5 110,431.5"/>
   </g>
 </svg>

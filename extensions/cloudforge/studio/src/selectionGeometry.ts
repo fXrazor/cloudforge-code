@@ -8,6 +8,19 @@ import { resourceDescendants } from './resourceHierarchy.ts';
 
 export type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'horizontal' | 'vertical' | 'tidy' | 'flip-h' | 'flip-v';
 export type ElementSize = { width: number; height: number };
+type ScreenRect = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>;
+
+/** Empty frame interiors are canvas space. Only the header and outline are selectable. */
+export function marqueeHitsContainer(start: Position, end: Position, outline: ScreenRect, header?: ScreenRect): boolean {
+	const left = Math.min(start.x, end.x);
+	const right = Math.max(start.x, end.x);
+	const top = Math.min(start.y, end.y);
+	const bottom = Math.max(start.y, end.y);
+	const overlaps = (box: ScreenRect, pad = 0) => right >= box.left - pad && left <= box.right + pad && bottom >= box.top - pad && top <= box.bottom + pad;
+	if (header && overlaps(header)) { return true; }
+	const stroke = 4;
+	return overlaps(outline, stroke) && (left <= outline.left + stroke || right >= outline.right - stroke || top <= outline.top + stroke || bottom >= outline.bottom - stroke);
+}
 export type SelectionUnitBox = { members: string[]; x: number; y: number; width: number; height: number };
 export type SpacingHandle = { id: string; axis: 'x' | 'y'; x: number; y: number; length: number; index: number; gap: number };
 export type SpacingLayout = {

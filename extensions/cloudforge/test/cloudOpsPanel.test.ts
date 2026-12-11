@@ -1,0 +1,119 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+	buildCloudOpsPanelHtml,
+	buildInventoryDataBlock,
+	formatCheckedAge,
+	formatCloudStatusBar,
+	parseAwsComputeQuotasPayload,
+	parseAwsVpcsPayload,
+	parseAzureComputeQuotasPayload,
+	parseAzureResourceGroupsPayload,
+	parseCloudOpsMessage,
+	parseGcpComputeQuotasPayload,
+	parseGcpNetworksPayload,
+} from '../src/cloudOpsPanel.ts';
+
+test('parseAzureComputeQuotasPayload and parseAwsComputeQuotasPayload validate and cap safely', () => {
+	const az = parseAzureComputeQuotasPayload({
+		status: 'ok',
+		location: 'UKSouth',
+		refreshedAt: '2026-12-08T10:15:00Z',
+		truncated: false,
+		quotas: [{ name: 'cores', localizedName: 'Total Regional vCPUs', currentValue: 8, limit: 10 }, { bad: true }],
+	}, 'uksouth');
+	assert.ok(az);
+	assert.equal(az.quotas.length, 1);
+	assert.equal(az.quotas[0].currentValue, 8);
+
+	const aws = parseAwsComputeQuotasPayload({
+		status: 'ok',
+		region: 'US-East-1',
+		refreshedAt: '2026-12-08T10:15:00Z',
+		truncated: false,
+		quotas: [{ name: 'Running On-Demand Standard instances', code: 'L-1216C47A', value: 64, unit: 'None', adjustable: true }],
+	}, 'us-east-1');
+	assert.ok(aws);
+	assert.equal(aws.quotas[0].value, 64);
+});
+
+test('parseCloudOpsMessage validates locations/regions strictly and formatCloudStatusBar summarizes sign-in', () => {
+	assert.deepEqual(parseCloudOpsMessage({ type: 'checkAzureQuotas', location: 'UKSouth' }), { type: 'checkAzureQuotas', location: 'uksouth' });
+	assert.equal(parseCloudOpsMessage({ type: 'checkAzureQuotas', location: 'uksouth;calc' }), undefined);
+	assert.deepEqual(parseCloudOpsMessage({ type: 'checkAwsQuotas', region: 'US-East-1' }), { type: 'checkAwsQuotas', region: 'us-east-1' });
+	assert.equal(parseCloudOpsMessage({ type: 'checkAwsQuotas', region: 'useast1' }), undefined);
+	assert.deepEqual(parseCloudOpsMessage({ type: 'openTerminal', provider: 'azure' }), { type: 'openTerminal', provider: 'azure' });
+	assert.equal(parseCloudOpsMessage({ type: 'openTerminal', provider: 'oracle' }), undefined);
+
+	const status = formatCloudStatusBar({
+		projectOpen: true,
+		connections: [{ provider: 'azure', signIn: 'az', cliFound: true, linked: true, keyStored: false, aliases: [] }],
+		signInChecks: {
+			azure: { provider: 'azure', status: 'ok', detail: 'Signed in', targetName: 'Prod Sub' },
+			aws: { provider: 'aws', status: 'notSignedIn', detail: 'Sign in required' },
+		},
+	});
+	assert.equal(status.text, '$(shield) PROD · Azure ✓ · AWS !');
+	assert.equal(status.isProduction, true);
+	assert.match(status.tooltip, /Prod Sub/);
+	assert.match(status.tooltip, /Production cloud account linked/);
+
+	const html = buildCloudOpsPanelHtml({
+		projectOpen: true,
+		projectName: 'Demo',
+		terminalEnabled: true,
+		connections: [{ provider: 'azure', signIn: 'az', cliFound: true, linked: true, keyStored: false, aliases: [] }],
+		signInChecks: { azure: { provider: 'azure', status: 'ok', detail: 'ok', targetName: 'Prod Sub' } },
+		checking: [],
+		defaultAzureLocation: 'uksouth',
+		defaultAwsRegion: 'us-east-1',
+	}, 'nonce123');
+	assert.match(html, /CloudForge Cloud Operations/);
+	assert.match(html, /Signed in/);
+	assert.match(html, /never exported to terminals/);
+
+	// V7 inventory & GCP quota parsers and message validators
+	assert.deepEqual(parseCloudOpsMessage({ type: 'checkGcpQuotas', location: 'US-Central1' }), { type: 'checkGcpQuotas', location: 'us-central1' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'listAzureResourceGroups' }), { type: 'listAzureResourceGroups' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'listAwsVpcs', region: 'US-East-1' }), { type: 'listAwsVpcs', region: 'us-east-1' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'listGcpNetworks' }), { type: 'listGcpNetworks' });
+	assert.equal(parseCloudOpsMessage({ type: 'listAwsVpcs', region: 'us-east-1;calc' }), undefined);
+
+	const gq = parseGcpComputeQuotasPayload({ status: 'ok', location: 'us-central1', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, quotas: [{ metric: 'CPUS', usage: 4, limit: 24 }] }, 'us-central1');
+	assert.equal(gq?.quotas[0].metric, 'CPUS');
+	const rgs = parseAzureResourceGroupsPayload({ status: 'ok', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, groups: [{ name: 'rg-prod', location: 'uksouth', state: 'Succeeded' }] });
+	assert.equal(rgs?.groups[0].name, 'rg-prod');
+	const vpcs = parseAwsVpcsPayload({ status: 'ok', region: 'us-east-1', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, vpcs: [{ vpcId: 'vpc-123', cidrBlock: '10.0.0.0/16', isDefault: false, name: 'prod' }] }, 'us-east-1');
+	assert.equal(vpcs?.vpcs[0].vpcId, 'vpc-123');
+	const nets = parseGcpNetworksPayload({ status: 'ok', refreshedAt: '2026-12-08T10:20:00Z', truncated: false, networks: [{ name: 'default', autoCreateSubnetworks: true, routingMode: 'REGIONAL' }] });
+	assert.equal(nets?.networks[0].name, 'default');
+
+	// V8 copyText & copyDataBlock validation and Terraform data source formatting
+	assert.deepEqual(parseCloudOpsMessage({ type: 'copyText', text: 'rg-prod', label: 'Resource group name' }), { type: 'copyText', text: 'rg-prod', label: 'Resource group name' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'awsVpc', id: 'vpc-06cb33361dbe8e585' }), { type: 'copyDataBlock', kind: 'awsVpc', id: 'vpc-06cb33361dbe8e585' });
+	assert.equal(parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'awsVpc', id: 'vpc-123"; whoami' }), undefined);
+	assert.match(buildInventoryDataBlock('azureRg', 'rg-prod'), /data "azurerm_resource_group" "rg_prod"/);
+	assert.match(buildInventoryDataBlock('awsVpc', 'vpc-06cb33361dbe8e585'), /data "aws_vpc" "vpc_06cb33361dbe8e585"/);
+	assert.match(buildInventoryDataBlock('gcpNetwork', 'default'), /data "google_compute_network" "default"/);
+
+	// Freshness and "Used here" chip
+	assert.equal(formatCheckedAge(1000, 1020), 'just now');
+	assert.equal(formatCheckedAge(1000, 1300), '5m ago');
+	assert.equal(formatCheckedAge(1000, 8200), '2h ago');
+	const usedHtml = buildCloudOpsPanelHtml({
+		projectOpen: true,
+		terminalEnabled: true,
+		usedProviders: ['azure'],
+		signInChecks: { azure: { provider: 'azure', status: 'ok', detail: 'ok', checkedAt: 1000 } },
+		checking: [],
+		defaultAzureLocation: 'uksouth',
+		defaultAwsRegion: 'us-east-1',
+		nowSec: 1240,
+	}, 'nonce456');
+	assert.match(usedHtml, /Used here/);
+	assert.match(usedHtml, /Checked 4m ago/);
+});

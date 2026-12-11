@@ -4,15 +4,17 @@
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Search } from 'lucide-react';
-import { libraryIconPath, loadIconLibrary, searchIcons, type IconLibraryIndex, type LibraryIcon } from './iconLibrary.ts';
+import { iconLibraryReady, libraryIconPath, loadIconLibrary, searchIcons, type IconLibraryIndex, type LibraryIcon } from './iconLibrary.ts';
 
 const PAGE = 120;
 
 /** Loads the library index once and filters it; shared by the sidebar section and the Replace icon picker. */
 export function useIconLibrary() {
-	const [library, setLibrary] = useState<IconLibraryIndex>();
+	const [library, setLibrary] = useState<IconLibraryIndex | undefined>(iconLibraryReady);
 	const [error, setError] = useState('');
 	useEffect(() => {
+		const ready = iconLibraryReady();
+		if (ready) { setLibrary(ready); return undefined; }
 		let active = true;
 		loadIconLibrary().then(value => { if (active) { setLibrary(value); } }, failure => { if (active) { setError(String(failure.message)); } });
 		return () => { active = false; };

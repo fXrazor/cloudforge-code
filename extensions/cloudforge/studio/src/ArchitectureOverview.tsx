@@ -5,9 +5,12 @@ import { resourceDefinition } from './fixture.ts';
 import { fieldExpression, fieldDefinition } from './fieldBindings.ts';
 import { isSensitiveProperty } from './variables.ts';
 
+const pageSize = 50;
+
 /** CloudLab Forge overview markup adapted to the shared Studio architecture model. */
 export function ArchitectureOverview({ architecture, onSelect }: { architecture: Architecture; onSelect: (id: string) => void }) {
  const [query, setQuery] = useState('');
+ const [limit, setLimit] = useState(pageSize);
  const needle = query.trim().toLowerCase();
  const resourceNameById = useMemo(
   () => new Map(architecture.resources.map(item => [item.id, item.name])),
@@ -32,9 +35,9 @@ export function ArchitectureOverview({ architecture, onSelect }: { architecture:
  );
  return <div className="architecture-overview">
   <div className="overview-heading"><div><h2>Architecture</h2><span className="muted">Select a resource to configure it</span></div><span className="shell-count">{architecture.resources.length}</span></div>
-  <label className="overview-search"><input aria-label="Find a resource in this architecture" placeholder="Find in architecture…" value={query} onChange={event => setQuery(event.target.value)} /></label>
+  <label className="overview-search"><input aria-label="Find a resource in this architecture" placeholder="Find in architecture…" value={query} onChange={event => { setQuery(event.target.value); setLimit(pageSize); }} /></label>
   {!resources.length && <p className="overview-empty">No matching resources.</p>}
-  {resources.map(resource => {
+  {resources.slice(0, limit).map(resource => {
    const definition = resourceDefinition(resource);
    const parent = (resource.parentId ? resourceNameById.get(resource.parentId) : undefined) ?? frameTextByMemberId.get(resource.id);
    const rows = [['Name', fieldExpression(resource,{kind:'name'},architecture.variables,architecture)??resource.name], ['Region', fieldExpression(resource,{kind:'region'},architecture.variables,architecture)??resource.region], ...Object.entries(resource.settings).map(([name,value])=>[name,fieldExpression(resource,{kind:'setting',name},architecture.variables,architecture)??value])].slice(0,6);
@@ -46,5 +49,6 @@ export function ArchitectureOverview({ architecture, onSelect }: { architecture:
     {parent && <div className="summary-parent"><span>Inside</span><span>{parent}</span></div>}
    </article>;
   })}
+  {resources.length > limit && <button type="button" className="quiet-button" onClick={() => setLimit(current => current + pageSize)}>Show more ({limit} of {resources.length})</button>}
  </div>;
 }

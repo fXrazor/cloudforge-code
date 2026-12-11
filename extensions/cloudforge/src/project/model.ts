@@ -139,6 +139,49 @@ export function isSafeFolderName(value: unknown): value is string {
 		&& !/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00B9\u00B2\u00B3])$/i.test(stem);
 }
 
+/**
+ * Folder name under `architectures/` from a `readArchitecture` `sourceRoot`.
+ * The service reports `["architectures", folder]` for a local architecture. Anything else,
+ * including a linked repository root, is not a folder this desktop may join onto the project.
+ */
+export function localArchitectureFolder(sourceRoot: unknown): string | undefined {
+	if (!Array.isArray(sourceRoot) || sourceRoot.length !== 2 || sourceRoot[0] !== 'architectures' || !isSafeFolderName(sourceRoot[1])) {
+		return undefined;
+	}
+	return sourceRoot[1];
+}
+
+/** Display name stored in `cloudforge.architecture.json`. Other fields are ignored. */
+export function architectureMarkerName(value: unknown): string | undefined {
+	if (!isRecord(value) || value.formatVersion !== 1 || !isSafeFolderName(value.name)) {
+		return undefined;
+	}
+	return value.name;
+}
+
+export interface ArchitectureFolderMarker {
+	readonly folder: string;
+	readonly markerName: string | undefined;
+}
+
+/**
+ * Picks the `architectures/` child whose marker name is the architecture's display name.
+ * Rename moves the folder onto that name. This still finds a folder an older rename left
+ * behind, until the service moves it. The folder from `readArchitecture` wins when its
+ * marker matches. Several matches and no preferred folder return undefined rather than guessing.
+ */
+export function matchingArchitectureFolder(
+	displayName: string,
+	preferredFolder: string | undefined,
+	candidates: readonly ArchitectureFolderMarker[],
+): string | undefined {
+	const matches = candidates.filter(item => isSafeFolderName(item.folder) && item.markerName === displayName);
+	if (preferredFolder && matches.some(item => item.folder === preferredFolder)) {
+		return preferredFolder;
+	}
+	return matches.length === 1 ? matches[0].folder : undefined;
+}
+
 function parseRepository(value: unknown): ProjectRepository | undefined {
 	if (!isRecord(value) || !isOpaqueId(value.repositoryId) || !isText(value.displayName) || (value.location !== 'project' && value.location !== 'external')) {
 		return undefined;
@@ -445,6 +488,41 @@ export function findingSummary(finding: Finding): string {
 }
 
 /**
+ * The service gives a project new architecture ids each time it reconnects. Finds `id` from the
+ * previous load in the new one: by id, or else by its name when exactly one architecture has it.
+ */
+export function carryArchitectureId(
+	previous: readonly { readonly architectureId: string; readonly displayName: string }[],
+	next: readonly { readonly architectureId: string; readonly displayName: string }[],
+	id: string | undefined,
+): string | undefined {
+	if (!id || next.some(item => item.architectureId === id)) {
+		return id;
+	}
+	const name = previous.find(item => item.architectureId === id)?.displayName;
+	const matches = next.filter(item => item.displayName === name);
+	return matches.length === 1 ? matches[0].architectureId : undefined;
+}
+
+/**
+ * The architecture "Add to current" writes into. The canvas the user is looking at wins when it
+ * belongs to this project. Otherwise the architecture the project last opened is used.
+ */
+export function linkedArchitectureId(
+	architectures: readonly { readonly architectureId: string }[],
+	rememberedId: string | undefined,
+	openCanvasId: string | undefined,
+): string | undefined {
+	if (openCanvasId && architectures.some(item => item.architectureId === openCanvasId)) {
+		return openCanvasId;
+	}
+	if (rememberedId && architectures.some(item => item.architectureId === rememberedId)) {
+		return rememberedId;
+	}
+	return undefined;
+}
+
+/**
  * Picks which architecture to open automatically when a CloudForge project connects.
  * Considers only architectures whose backing repository (if linked) is `available`, preferring
  * the previously opened architecture by display name before falling back to the first available.
@@ -517,4 +595,102 @@ export function describeImportCopies(reports: readonly ImportCopyReport[]): { re
 	return outside.length
 		? { info, warning: `Module sources in ${outside.slice(0, 3).join(', ')}${outside.length > 3 ? ` and ${outside.length - 3} more` : ''} point outside the copied folder, so those modules are missing. Copy them into the architecture or use a registry or Git source.` }
 		: { info };
+}
+
+export interface ArchitectureDiagnosticCounts {
+	readonly errors: number;
+	readonly warnings: number;
+}
+
+export interface ArchitectureMarker {
+	readonly icon: 'circle-filled' | 'warning' | 'type-hierarchy';
+	readonly color?: 'problemsErrorIcon.foreground' | 'problemsWarningIcon.foreground' | 'charts.purple';
+	readonly description?: string;
+	readonly tooltip: string;
+}
+
+/**
+ * Pure presentation descriptor for an architecture row in Project panels.
+ * Errors always surface a red dot (`circle-filled` + `problemsErrorIcon.foreground`) even when
+ * active, keeping errors visibly distinct from warnings.
+ */
+export function describeArchitectureMarker(
+	counts: ArchitectureDiagnosticCounts | undefined,
+	active: boolean,
+	readable: boolean,
+	displayName: string,
+): ArchitectureMarker {
+	if (!readable) {
+		return {
+			icon: 'type-hierarchy',
+			description: 'unavailable',
+			tooltip: `${displayName} (unavailable)`,
+		};
+	}
+
+	const errors = counts?.errors ?? 0;
+	const warnings = counts?.warnings ?? 0;
+	const countParts: string[] = [];
+	if (errors > 0) {
+		countParts.push(`${errors} ${errors === 1 ? 'error' : 'errors'}`);
+	}
+	if (warnings > 0) {
+		countParts.push(`${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`);
+	}
+
+	const descParts: string[] = [];
+	if (active) {
+		descParts.push('active');
+	}
+	descParts.push(...countParts);
+	const description = descParts.length > 0 ? descParts.join(' · ') : undefined;
+
+	if (errors > 0) {
+		return {
+			icon: 'circle-filled',
+			color: 'problemsErrorIcon.foreground',
+			description,
+			tooltip: `${displayName}${active ? ' (active)' : ''} · ${countParts.join(' · ')}`,
+		};
+	}
+
+	if (warnings > 0) {
+		return {
+			icon: 'warning',
+			color: 'problemsWarningIcon.foreground',
+			description,
+			tooltip: `${displayName}${active ? ' (active)' : ''} · ${countParts.join(' · ')}`,
+		};
+	}
+
+	return {
+		icon: 'type-hierarchy',
+		...(active ? { color: 'charts.purple' as const } : {}),
+		description,
+		tooltip: active ? `${displayName} (active architecture)` : displayName,
+	};
+}
+
+/**
+ * One tree-row description: the marker (active, errors, warnings), up to two providers, then last edit.
+ * Further providers are counted so a long list does not push the row off the panel.
+ */
+export function architectureBoardDescription(
+	markerDescription: string | undefined,
+	providers: readonly string[],
+	edited: string | undefined,
+): string | undefined {
+	const parts: string[] = [];
+	if (markerDescription) {
+		parts.push(markerDescription);
+	}
+	if (providers.length > 0) {
+		const shown = providers.slice(0, 2);
+		const extra = providers.length - shown.length;
+		parts.push(extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', '));
+	}
+	if (edited) {
+		parts.push(`edited ${edited}`);
+	}
+	return parts.length > 0 ? parts.join(' · ') : undefined;
 }

@@ -27,6 +27,7 @@ import { resolveDrawingTypography } from './drawingTextFit.ts';
 import { inheritedReferences, resourcePlacement, resourceDimensions, resourceDescendants } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { projectTerraform } from './terraformProjection.ts';
+import { nodeBlock } from './cloudlab-core/terraform.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
 import { parseVariableInput, variableInputIssue } from './variableInputs.ts';
 
@@ -356,7 +357,7 @@ test('semantic edits and resource positions share one history across both render
 	assert.equal(renamed.present.resources[0].name, 'renamed-network');
 	assert.deepEqual(renamed.present.resources[0].positions.visual, {x:900,y:10});
 	assert.deepEqual(renamed.present.resources[0].positions.technical, renamed.present.resources[0].positions.visual);
-	assert.deepEqual(historyReducer(renamed, { type: 'undo' }), { ...moved, future: [renamed.present] });
+	assert.deepEqual(historyReducer(renamed, { type: 'undo' }), { ...moved, future: [renamed.present], steps: { past: moved.steps!.past, future: renamed.steps!.past.slice(-1) } });
 	assert.deepEqual(historyReducer(historyReducer(renamed, { type: 'undo' }), { type: 'redo' }).present, renamed.present);
 	assert.equal(initial.present.resources[0].name, 'vnet-production');
 });
@@ -386,7 +387,10 @@ test('connections reject dangling, self and duplicate links without adding histo
 
 test('draft name findings are derived from current edits and clear after correction', () => {
 	const initial = createHistory(sampleArchitecture());
-	const duplicate = historyReducer(initial, { type: 'update', id: 'subnet', patch: { name: 'VNET-PRODUCTION' } });
+	const repeatedName = historyReducer(initial, { type: 'update', id: 'subnet', patch: { name: 'vnet-production' } });
+	assert.deepEqual(checkDraft(repeatedName.present), []);
+	const original = initial.present.resources[0];
+	const duplicate = { present: { ...initial.present, resources: [...initial.present.resources, { ...original, id: 'duplicate' }] } };
 	assert.equal(checkDraft(duplicate.present).length, 1);
 	assert.deepEqual(checkDraft(initial.present), []);
 });
@@ -503,6 +507,42 @@ test('Terraform code scopes to main or the selected resource using the source ge
  assert.ok(main.includes('resource "azurerm_kubernetes_cluster"'));
  assert.ok(selected.includes('address_space'));
  assert.ok(!selected.includes('resource "azurerm_kubernetes_cluster"'));
+});
+
+test('one Azure region input binds selected resource locations and preserves their containers', () => {
+	const sample = sampleArchitecture();
+	const architecture = { ...sample, resources: sample.resources.map(resource => resource.id === 'network' ? { ...resource, settings: { ...resource.settings, location: 'northeurope' } } : resource) };
+	const initial = createHistory(architecture);
+	const variable = { id: 'primary-region', name: 'primary_region', type: 'string' as const, description: 'Azure deployment region.', sensitive: false, defaultValue: 'uksouth' };
+	const result = historyReducer(initial, { type: 'saveVariable', variable, azureRegionTargets: ['network', 'storage'] });
+	assert.equal(result.past.length, 1);
+	for (const id of ['network', 'storage']) {
+		assert.match(terraformCode(result.present, id), /location\s*=\s*var\.primary_region/);
+		assert.match(terraformCode(result.present, id), /resource_group_name\s*=\s*azurerm_resource_group\./);
+		assert.equal(result.present.resources.find(resource => resource.id === id)?.parentId, 'resource-group');
+	}
+	assert.equal(variableUses(result.present).get('primary_region')?.size, 2);
+	assert.equal(historyReducer(result, { type: 'undo' }).present, initial.present);
+	assert.equal(historyReducer(initial, { type: 'saveVariable', variable, azureRegionTargets: ['network', 'subnet'] }), initial);
+});
+
+test('the resource-only HCL matches full projection for inherited references, explicit references, and dependencies', () => {
+	const sample = sampleArchitecture();
+	const architecture = {
+		...sample,
+		resources: sample.resources.map(resource => resource.id === 'vm' ? {
+			...resource,
+			resourceRefs: { [bindingKey({ kind: 'setting', name: 'network_interface_ids' })]: { refs: [{ resourceId: 'nic', attribute: 'id' }] } },
+			meta: { dependsOn: ['monitor'] },
+		} : resource),
+	};
+	const { project } = projectTerraform(architecture);
+	for (const node of project.nodes) {
+		assert.equal(terraformCode(architecture, node.id), nodeBlock(project, node));
+	}
+	const vm = terraformCode(architecture, 'vm');
+	assert.match(vm, /azurerm_network_interface\.nic-application\.id/);
+	assert.match(vm, /depends_on = \[azurerm_log_analytics_workspace\.log-production\]/);
 });
 
 test('supported resource HCL applies atomically and keeps the Terraform identifier stable', () => {
@@ -670,7 +710,7 @@ test('local diagnostics link nested required fields, CIDR containment, overlaps 
  assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='vm'&&item.path==='os_disk'&&item.severity==='error'));
  assert.ok(!architectureDiagnostics(architecture).some(item=>item.resourceId==='vm'&&item.path==='resource_group_name'));
  const subnet=architecture.resources.find(resource=>resource.id==='subnet')!; subnet.settings['Address prefix']='192.168.0.0/24';
- assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='subnet'&&item.message.includes('inside its parent')));
+ assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='subnet'&&item.message.includes('outside the network')));
  subnet.settings['Address prefix']='999.2.3.4/24';
  assert.ok(architectureDiagnostics(architecture).some(item=>item.resourceId==='subnet'&&item.message.includes('valid IPv4')));
  subnet.parentId='missing';
@@ -1008,4 +1048,58 @@ test('addConnectedItem preserves non-default dragged sourcePort with matching op
 	const undone = historyReducer(next, { type: 'undo' });
 	assert.equal(undone.present.items.length, 1);
 	assert.equal(undone.present.connections.length, 0);
+});
+
+test('moving a frame respects a locked descendant of a member container', () => {
+	const architecture = sampleArchitecture();
+	const drawItem = (id: string, x: number): BoardItem => ({ id, kind: 'note', text: id, width: 120, height: 80, positions: { visual: { x, y: 0 }, technical: { x, y: 0 } }, members: [] });
+	const before = {
+		...architecture,
+		resources: architecture.resources.map(resource => resource.id === 'vm' ? { ...resource, canvasLocked: true } : resource),
+		items: [{ ...drawItem('frame', 0), kind: 'frame' as const, members: ['network', 'note'] }, drawItem('note', 20)],
+	};
+	const moved = applyCanvasCommand(before, { kind: 'move', mode: 'visual', positions: { frame: { x: 100, y: 100 } } });
+	assert.equal(moved.items.find(item => item.id === 'note')!.positions.visual.x, 120);
+	assert.deepEqual(moved.resources, before.resources);
+});
+
+test('duplicate redirects explicit Terraform dependencies only when their targets were copied', () => {
+	const architecture = sampleArchitecture();
+	const vm = architecture.resources.find(resource => resource.id === 'vm')!;
+	vm.meta = { dependsOn: ['nic', 'network'] };
+	const fragment = selectionFragment(architecture, ['vm', 'nic']);
+	const copied = applyCanvasCommand(architecture, { kind: 'duplicate', fragment, idMap: { vm: 'vm-copy', nic: 'nic-copy' }, offset: 20 });
+	assert.deepEqual(copied.resources.find(resource => resource.id === 'vm-copy')?.meta?.dependsOn, ['nic-copy', 'network']);
+	assert.deepEqual(vm.meta.dependsOn, ['nic', 'network']);
+	const vmCopyHcl = terraformCode(copied, 'vm-copy');
+	assert.match(vmCopyHcl, /azurerm_network_interface\.nic-application_copy/);
+	assert.match(vmCopyHcl, /azurerm_virtual_network\.vnet-production/);
+});
+
+test('duplicating preserves the form association of additional Terraform inside nested blocks', () => {
+	const architecture = sampleArchitecture();
+	const vm = architecture.resources.find(resource => resource.id === 'vm')!;
+	vm.blocks = [{ id: 'outer', type: 'outer', values: {}, blocks: [{ id: 'inner', type: 'inner', values: {}, blocks: [] }] }];
+	vm.terraformExtras = {
+		attrs: {},
+		blocks: [{
+			type: 'outer',
+			labels: [],
+			resourceBlockId: 'outer',
+			body: {
+				attrs: {},
+				blocks: [{ type: 'inner', labels: [], resourceBlockId: 'inner', body: { attrs: { setting: 'preserved' }, blocks: [] } }],
+			},
+		}],
+	};
+	const fragment = selectionFragment(architecture, ['vm']);
+	const result = applyCanvasCommand(architecture, { kind: 'duplicate', fragment, idMap: { vm: 'copy' }, offset: 20 });
+	const copy = result.resources.find(resource => resource.id === 'copy')!;
+	const outer = copy.terraformExtras!.blocks[0];
+	assert.equal(outer.resourceBlockId, copy.blocks[0].id);
+	assert.equal(outer.body.blocks[0].resourceBlockId, copy.blocks[0].blocks[0].id);
+	assert.deepEqual(outer.body.blocks[0].body.attrs, { setting: 'preserved' });
+	assert.equal(vm.terraformExtras.blocks[0].resourceBlockId, 'outer');
+	assert.match(terraformCode(result, 'copy'), /setting\s*=\s*"preserved"/);
+	assert.match(terraformCode(result, 'vm'), /setting\s*=\s*"preserved"/);
 });

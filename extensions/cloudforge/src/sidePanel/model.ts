@@ -309,7 +309,7 @@ export function signInLabel(status: SignInStatus): string {
 		case 'expired': return 'Sign-in expired';
 		case 'noProfile': return 'Profile missing';
 		case 'cliMissing': return 'CLI not found';
-		case 'timedOut': return 'No answer';
+		case 'timedOut': return 'Sign-in timed out';
 		default: return 'Check failed';
 	}
 }
@@ -328,7 +328,10 @@ export function providerLabel(provider: CloudProvider): string {
 /** One line that says which target a linked connection points at. */
 export function describeConnection(connection: CloudConnection): string {
 	if (!connection.linked || !connection.binding) {
-		return connection.cliFound ? 'Not linked' : `Not linked · ${connection.signIn} not found`;
+		const cli = connection.signIn || providerLabel(connection.provider);
+		return connection.cliFound
+			? `Not linked · ${cli} ready to link`
+			: `Not linked · ${cli} not found — install it to link`;
 	}
 	const b = connection.binding;
 	const label = b.label ? `${b.label} · ` : '';
@@ -392,8 +395,16 @@ export function stateDrift(state: StateSummary, declared: readonly string[]): { 
 // Terraform state, cloud connections) with buttons that post back to the extension. Values come
 // only from redacted service summaries.
 
+export interface ProjectArchitectureStatus {
+	readonly architectureId: string;
+	readonly name: string;
+	readonly active: boolean;
+	readonly diagnostics?: { readonly errors: number; readonly warnings: number };
+}
+
 export interface StatusPageInput {
 	readonly projectName?: string;
+	readonly architectures?: readonly ProjectArchitectureStatus[];
 	readonly architectureName?: string;
 	readonly sourceRevision?: string;
 	readonly resourceCount: number;
@@ -413,19 +424,25 @@ export interface StatusPageInput {
 /** Messages the page may post; the extension accepts nothing else. */
 export type StatusPageMessage =
 	| { readonly type: 'openCanvas' }
+	| { readonly type: 'openArchitecture'; readonly architectureId: string }
 	| { readonly type: 'validate' }
 	| { readonly type: 'refresh' }
 	| { readonly type: 'linkConnection'; readonly provider: CloudProvider }
 	| { readonly type: 'storeKey'; readonly provider: CloudProvider }
 	| { readonly type: 'checkSignIn'; readonly provider: CloudProvider }
+	| { readonly type: 'installCli'; readonly provider: CloudProvider }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: CloudProvider };
 
 export function parseStatusPageMessage(value: unknown): StatusPageMessage | undefined {
 	if (typeof value !== 'object' || value === null) {
 		return undefined;
 	}
-	const message = value as { type?: unknown; provider?: unknown };
+	const message = value as { type?: unknown; provider?: unknown; architectureId?: unknown };
 	switch (message.type) {
+		case 'openArchitecture':
+			return typeof message.architectureId === 'string' && /^[a-zA-Z0-9_-]{1,256}$/.test(message.architectureId)
+				? { type: 'openArchitecture', architectureId: message.architectureId }
+				: undefined;
 		case 'openCanvas':
 		case 'validate':
 		case 'refresh':
@@ -435,6 +452,7 @@ export function parseStatusPageMessage(value: unknown): StatusPageMessage | unde
 		case 'linkConnection':
 		case 'storeKey':
 		case 'checkSignIn':
+		case 'installCli':
 			return message.provider === 'azure' || message.provider === 'aws' || message.provider === 'google'
 				? { type: message.type, provider: message.provider }
 				: undefined;
@@ -461,15 +479,29 @@ function list(items: readonly string[], empty: string, limit = 40): string {
 }
 
 export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource: string): string {
+	const project = input.architectures ? card('Project architectures', input.architectures.length ? `<ul class="connections">${input.architectures.map(row => {
+		const errors = row.diagnostics?.errors ?? 0;
+		const warnings = row.diagnostics?.warnings ?? 0;
+		const dotClass = row.diagnostics
+			? (errors > 0 ? 'is-error' : warnings > 0 ? 'is-warning' : 'is-ok')
+			: 'is-pending';
+		const dotTitle = row.diagnostics
+			? (errors > 0 ? `${errors} errors, ${warnings} warnings` : warnings > 0 ? `${warnings} warnings` : 'No errors or warnings')
+			: 'Diagnostics pending';
+		const detail = row.diagnostics
+			? `${row.active ? '' : 'Last read · '}${errors} errors · ${warnings} warnings`
+			: 'Graph diagnostics available after opening';
+		return `<li class="connection"><div><span class="arch-dot ${dotClass}" title="${escapeHtml(dotTitle)}" aria-hidden="true"></span><strong>${escapeHtml(row.name)}</strong>${row.active ? ' <span class="muted">Active</span>' : ''}<div class="muted">${detail}</div></div><div class="actions"><button data-message="openArchitecture" data-architecture="${escapeHtml(row.architectureId)}" aria-label="Open ${escapeHtml(row.name)}">Open</button></div></li>`;
+	}).join('')}</ul>` : '<p class="muted">This project has no architectures yet.</p>') : '';
 	const architecture = input.architectureName
-		? card('Architecture', `
+		? card('Active architecture', `
 			<dl>
 				<dt>Name</dt><dd>${escapeHtml(input.architectureName)}</dd>
 				<dt>Revision</dt><dd><code>${escapeHtml((input.sourceRevision ?? '').slice(0, 12))}</code></dd>
 				<dt>Resources</dt><dd>${input.resourceCount}</dd>
-				<dt>Checks</dt><dd>${input.errorCount} errors · ${input.warningCount} warnings</dd>
+				<dt>Graph diagnostics</dt><dd>${input.errorCount} errors · ${input.warningCount} warnings</dd>
 			</dl>`, '<div class="actions"><button data-message="openCanvas">Open canvas</button><button data-message="validate">Run checks</button></div>')
-		: card('Architecture', '<p class="muted">Open an architecture to see its status.</p>');
+		: card('Active architecture', '<p class="muted">Open an architecture to see its status.</p>');
 
 	let state = '';
 	if (input.stateError) {
@@ -507,8 +539,11 @@ export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource
 			const checkButton = connection.linked
 				? `<button data-message="checkSignIn" data-provider="${connection.provider}"${isChecking ? ' disabled aria-busy="true"' : ''}>${isChecking ? 'Checking…' : 'Check sign-in'}</button>`
 				: '';
+			const installButton = connection.cliFound
+				? ''
+				: `<button data-message="installCli" data-provider="${connection.provider}">Install ${escapeHtml(providerLabel(connection.provider))} CLI</button>`;
 			return `<li class="connection"><div><strong>${escapeHtml(providerLabel(connection.provider))}</strong> <span class="muted">${escapeHtml(describeConnection(connection))}</span>${warn}${checked}</div>
-				<div class="actions"><button data-message="linkConnection" data-provider="${connection.provider}">${connection.linked ? 'Change' : 'Link'}</button>${key}${checkButton}</div></li>`;
+				<div class="actions"><button data-message="linkConnection" data-provider="${connection.provider}">${connection.linked ? 'Change' : 'Link'}</button>${key}${checkButton}${installButton}</div></li>`;
 		}).join('');
 		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Keys you store go to Windows Credential Manager and are never shown again.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
 	}
@@ -533,6 +568,10 @@ ul { margin: 0; padding-left: 18px; font-size: 13px; } .connections { list-style
 .muted { color: var(--vscode-descriptionForeground); font-size: 12px; } code { font-family: var(--vscode-editor-font-family); font-size: 12px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; align-content: flex-start; }
 .check { margin-top: 4px; font-size: 12px; } .check.good { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); } .check.bad { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
+.arch-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: middle; background: var(--vscode-descriptionForeground); opacity: 0.45; }
+.arch-dot.is-error { background: var(--vscode-problemsErrorIcon-foreground, var(--vscode-errorForeground, #e51400)); opacity: 1; }
+.arch-dot.is-warning { background: var(--vscode-problemsWarningIcon-foreground, var(--vscode-editorWarning-foreground, #cca700)); opacity: 1; }
+.arch-dot.is-ok { background: var(--vscode-testing-iconPassed, #388a34); opacity: 0.85; }
 button { font: inherit; font-size: 12px; font-weight: 500; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid transparent; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); } button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 @media (max-width: 760px) { body { padding: 20px; } .grid { grid-template-columns: 1fr; } }
@@ -540,7 +579,7 @@ button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBack
 </head>
 <body>
 <div class="top"><div><h1>${escapeHtml(input.projectName ?? input.architectureName ?? 'CloudForge')}</h1><div class="muted">Project status</div></div><button data-message="refresh">Refresh</button></div>
-<div class="grid">${architecture}${state}${connections}</div>
+<div class="grid">${project}${architecture}${state}${connections}</div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 document.addEventListener('click', event => {
@@ -549,6 +588,8 @@ document.addEventListener('click', event => {
 	const message = { type: button.getAttribute('data-message') };
 	const provider = button.getAttribute('data-provider');
 	if (provider) { message.provider = provider; }
+	const architectureId = button.getAttribute('data-architecture');
+	if (architectureId) { message.architectureId = architectureId; }
 	vscode.postMessage(message);
 });
 </script>
@@ -561,19 +602,9 @@ document.addEventListener('click', event => {
  * linked connection in this project. Order follows CLOUD_PROVIDERS so the request is stable.
  */
 export function planCloudProviders(resourceTypes: readonly (string | null | undefined)[], connections: readonly CloudConnection[]): CloudProvider[] {
-	const used = new Set<CloudProvider>();
-	for (const type of resourceTypes) {
-		if (!type) {
-			continue;
-		}
-		if (type.startsWith('azurerm_') || type.startsWith('azapi_')) {
-			used.add('azure');
-		} else if (type.startsWith('aws_')) {
-			used.add('aws');
-		} else if (type.startsWith('google_')) {
-			used.add('google');
-		}
-	}
+	// Reuse providersInUse so the providers a plan signs in for never drift from the providers the
+	// status view reports (both must count azurerm_, azapi_ and azuread_ as Azure).
+	const used = new Set(providersInUse(resourceTypes));
 	return CLOUD_PROVIDERS.filter(provider => used.has(provider) && connections.some(connection => connection.provider === provider && connection.linked));
 }
 
@@ -777,6 +808,11 @@ export function credentialProblems(check: CredentialCheck): Map<string, Credenti
 		});
 		out.set(finding.file, list);
 	}
+	// Order each file's problems by line (whole-file findings, line 0, first).
+	for (const [file, list] of out) {
+		list.sort((a, b) => a.line - b.line);
+		out.set(file, list);
+	}
 	return out;
 }
 
@@ -857,6 +893,7 @@ export type CloudAccountsMessage =
 	| { readonly type: 'checkSignIn'; readonly provider: CloudProvider; readonly alias: string }
 	| { readonly type: 'copyBlock'; readonly provider: CloudProvider; readonly alias: string }
 	| { readonly type: 'signIn'; readonly provider: CloudProvider; readonly command: SignInCommand }
+	| { readonly type: 'openTerminal'; readonly provider: CloudProvider }
 	| { readonly type: 'installCli'; readonly provider: CloudProvider }
 	| { readonly type: 'storeKey'; readonly provider: CloudProvider }
 	| { readonly type: 'deleteKey'; readonly provider: CloudProvider }
@@ -890,6 +927,7 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 		case 'addAlias':
 		case 'linkManually':
 		case 'installCli':
+		case 'openTerminal':
 			return { type: message.type, provider };
 		case 'storeKey':
 		case 'deleteKey':
@@ -1142,7 +1180,8 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 			rows.push(`<li><div><strong>Application Default Credentials (for Terraform)</strong><div class="muted">What the Google provider uses to plan. Recommended by Google over key files.</div></div>${button('Type gcloud auth application-default login', { message: 'signIn', provider, command: 'gcloudAdc' })}</li>`);
 		}
 		const install = connection && !connection.cliFound ? `<p class="note warn">${escapeHtml(connection.signIn)} was not found. ${button('Install it', { message: 'installCli', provider })}</p>` : '';
-		return `<section class="card"><h2>Sign in</h2><p class="muted">CloudForge types the command into a terminal for you to run. It never sees your password or tokens.</p>${install}<ul class="signin">${rows.join('')}</ul></section>`;
+		const openShell = input.projectOpen ? `<div class="actions">${button(`Open Guarded ${label} Terminal`, { message: 'openTerminal', provider })}</div>` : '';
+		return `<section class="card"><header><h2>Sign in &amp; Cloud CLI</h2>${openShell}</header><p class="muted">CloudForge launches a Guarded Cloud Terminal with your verified external CLI and non-secret project context only. Stored keys are never exported to terminals.</p>${install}<ul class="signin">${rows.join('')}</ul></section>`;
 	})();
 
 	const keys = input.projectOpen && provider !== 'google' && connection?.linked
@@ -1156,6 +1195,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 <li>Provider aliases read their account from variables CloudForge sets only for the plan, so account IDs stay out of your Terraform files.</li>
 <li>A key you choose to store goes to Windows Credential Manager for your Windows user only, and is never shown again.</li>
 <li>The credential check reads your project files on this PC and reports where a secret, key file or unprotected state is, never its value.</li>
+<li>Guarded Cloud Terminals verify the external CLI path (refusing any CLI inside the project folder), never export stored keys, and can be disabled via <code>cloudforge.cloudTerminal.enabled</code>.</li>
 </ul></details>`;
 
 	return `<!DOCTYPE html>

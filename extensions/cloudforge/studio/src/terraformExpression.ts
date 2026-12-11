@@ -13,6 +13,7 @@ import type { VariableDefinition, VariableValue } from './variables.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceDefinition } from './fixture.ts';
 import { fieldLabel } from './fieldLabel.ts';
+import { formatStructuredExpression, parseStructuredExpression } from './structuredExpression.ts';
 
 export type ExpressionPart =
 	| { readonly kind: 'resource'; readonly address: string; readonly attribute?: string; readonly resource?: Resource; readonly data: boolean }
@@ -66,19 +67,17 @@ export function variableCurrentValue(variable: VariableDefinition): VariableValu
  * after apply, so there is no preview.
  */
 export function expressionPreview(expression: string, variables: readonly VariableDefinition[] | undefined): string | undefined {
-	const text = expression.trim();
 	const lookup = (name: string) => { const variable = variables?.find(item => item.name === name); return variable && !variable.sensitive ? plainValue(variableCurrentValue(variable)) : undefined; };
-	const direct = /^var\.([A-Za-z_][\w-]*)$/.exec(text);
-	if (direct) { return lookup(direct[1]); }
-	if (!/^"(?:[^"\\]|\\.)*"$/.test(text)) { return undefined; }
-	let unresolved = false;
-	const value = text.slice(1, -1).replace(/\$\{\s*([^}]*?)\s*\}/g, (_, inner: string) => {
-		const name = /^var\.([A-Za-z_][\w-]*)$/.exec(inner)?.[1];
-		const resolved = name ? lookup(name) : undefined;
-		if (resolved === undefined) { unresolved = true; return ''; }
-		return resolved;
-	});
-	return unresolved || value === text.slice(1, -1) ? undefined : value.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+	const parsed = parseStructuredExpression(expression);
+	if (parsed.kind === 'varRef') { return lookup(parsed.name); }
+	if (parsed.kind !== 'stringTemplate') { return undefined; }
+	let preview = '';
+	for (const segment of parsed.segments) {
+		const value = segment.kind === 'text' ? segment.value : segment.kind === 'var' ? lookup(segment.name) : undefined;
+		if (value === undefined) { return undefined; }
+		preview += value;
+	}
+	return preview;
 }
 
 /** One plain sentence about what the expression does. */
@@ -102,10 +101,26 @@ export function describeExpression(expression: string, parts: readonly Expressio
 	return pieces.length ? 'Uses ' + pieces.join(' and ') + '.' : 'A Terraform expression.';
 }
 
-/** Replaces one resource address with another wherever the expression uses it. */
+/** Replaces a resource address in traversals, leaving quoted literal text alone. */
 export function replaceReference(expression: string, from: string, to: string): string {
+	const parsed = parseStructuredExpression(expression);
+	if (parsed.kind === 'stringTemplate') {
+		const [resourceType, resourceName, ...rest] = to.split('.');
+		if (!resourceType || !resourceName || rest.length) { return expression; }
+		let changed = false;
+		const segments = parsed.segments.map(segment => {
+			if (segment.kind !== 'resourceAttr' || `${segment.resourceType}.${segment.resourceName}` !== from) { return segment; }
+			changed = true;
+			return { ...segment, resourceType, resourceName };
+		});
+		return changed ? formatStructuredExpression({ ...parsed, segments }) : expression;
+	}
+	// Leave general HCL templates, heredocs and comments to the Terraform editor.
+	if (/\$\{|%\{|\/\/|\/\*|<<|#/.test(expression)) { return expression; }
 	const pattern = new RegExp('(?<![\\w.$-])' + from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=[.\\[\\s,)\\]}]|$)', 'g');
-	return expression.replace(pattern, to);
+	const tokens = expression.split(/("(?:[^"\\]|\\.)*")/);
+	if (tokens.some((token, index) => index % 2 === 0 && token.includes('"'))) { return expression; }
+	return tokens.map((token, index) => index % 2 === 0 ? token.replace(pattern, () => to) : token).join('');
 }
 
 /** Resources of the same type that could stand in for this one. */

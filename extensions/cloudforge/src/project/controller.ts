@@ -36,15 +36,20 @@ import {
 	pickProjectWorkspaceEntry,
 	resolveProjectWindowOpenAction,
 	sanitizeRemoteUrl,
+	carryArchitectureId,
+	linkedArchitectureId,
 	selectDefaultArchitecture,
 	suggestArchitectureName,
 	validateCloneUrl,
+	type ArchitectureDiagnosticCounts,
 	type CloneProvider,
 	type ProjectResult
 } from './model';
 import { SecretFindings } from './secretFindings';
 import { callProjectService, projectErrorMessage, showProjectError } from './service';
 import type { TemplateLayoutSeed } from '../templates/libraryPanel';
+import { pendingDraftMatches, type PendingCanvasDraft } from './pendingCanvasDraft';
+import { parseArchitectureSummaries, type ArchitectureSummary } from './gallery';
 
 const PROJECT_MARKER = 'cloudforge.project.json';
 const REPOSITORIES_FOLDER = 'repos';
@@ -56,11 +61,15 @@ const PENDING_CLONE_KEY = 'cloudforge.pendingClone';
 const PENDING_CLONE_LIFETIME_MS = 15 * 60 * 1000;
 /** A project this window just created; the reopened window gives it a first blank architecture. */
 const PENDING_NEW_PROJECT_KEY = 'cloudforge.pendingNewProject';
+/** A canvas drawn before any project existed, carried across the window reload that opens one. */
+const PENDING_CANVAS_DRAFT_KEY = 'cloudforge.pendingCanvasDraft';
+/** Drafts larger than this stay on the canvas; the user saves them into a project opened first. */
+const PENDING_CANVAS_DRAFT_MAX_CHARS = 4 * 1024 * 1024;
 const WORKSPACE_FOLDER_ADD_TIMEOUT_MS = 5000;
 
 /** Shows an architecture's graph in the Stage 1 graph view and Architecture Canvas. */
 export interface GraphHost {
-	show(workspaceId: string, architectureId: string, architectureName?: string): Promise<void>;
+	show(workspaceId: string, architectureId: string, architectureName?: string, openTab?: boolean): Promise<boolean>;
 	openCanvas?(focusMode?: boolean): Promise<void>;
 	validateArchitecture?(): Promise<void>;
 	planArchitecture?(): Promise<void>;
@@ -71,6 +80,11 @@ export interface GraphHost {
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
 	/** An architecture's display name changed: update the canvas title, Studio and side panel. */
 	architectureRenamed?(architectureId: string, name: string): void;
+	/** The architecture the canvas is showing, when one is open. */
+	currentArchitecture?(): { readonly workspaceId: string; readonly architectureId: string } | undefined;
+	/** Last-read error/warning counts for a project architecture (graph + CLI validate). */
+	getArchitectureDiagnostics?(workspaceId: string, architectureId: string): ArchitectureDiagnosticCounts | undefined;
+	readonly onDidChangeDiagnostics?: Event<void>;
 }
 
 interface PendingClone {
@@ -83,6 +97,11 @@ interface PendingNewProject {
 	readonly createdAt: number;
 }
 
+interface CanvasDraft {
+	readonly files: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout: TemplateLayoutSeed;
+}
+
 /**
  * The window's CloudForge project (D2), plus the import (D4), clone (D5), and create flows. One
  * instance per window; the service holds the actual grant and the bridge tracks its IDs.
@@ -91,6 +110,7 @@ export class ProjectController implements Disposable {
 	private project: ProjectResult | undefined;
 	private activeArchitectureIdValue: string | undefined;
 	private connecting: Promise<void> | undefined;
+	private architectureOpening: Promise<unknown> = Promise.resolve();
 	/** Set when the user declined consent; cleared only by an explicit refresh. */
 	private consentDeclined = false;
 	/** Tracks whether this window already auto-opened an architecture on connect. */
@@ -98,10 +118,32 @@ export class ProjectController implements Disposable {
 	private readonly offered = new Set<string>();
 	private readonly changeEmitter = new EventEmitter<void>();
 	readonly onDidChange: Event<void> = this.changeEmitter.event;
+	private readonly diagnosticsSubscription: Disposable | undefined;
+	private summaries: Map<string, ArchitectureSummary> | undefined;
+	private summaryWorkspaceId: string | undefined;
+	private summaryTicket = 0;
 	readonly secrets: SecretFindings;
 
 	constructor(private readonly context: ExtensionContext, private readonly graph: GraphHost) {
 		this.secrets = new SecretFindings(context.workspaceState);
+		this.diagnosticsSubscription = graph.onDidChangeDiagnostics?.(() => this.changeEmitter.fire());
+	}
+
+	architectureDiagnostics(architectureId: string): ArchitectureDiagnosticCounts | undefined {
+		const workspaceId = this.project?.workspaceId;
+		return workspaceId ? this.graph.getArchitectureDiagnostics?.(workspaceId, architectureId) : undefined;
+	}
+
+	/** Read-only `summarizeArchitectures` rows for the open project, once that call has settled. */
+	architectureSummaries(): ReadonlyMap<string, ArchitectureSummary> | undefined {
+		if (!this.project || this.summaryWorkspaceId !== this.project.workspaceId) {
+			return undefined;
+		}
+		return this.summaries;
+	}
+
+	architectureSummary(architectureId: string): ArchitectureSummary | undefined {
+		return this.architectureSummaries()?.get(architectureId);
 	}
 
 	get current(): ProjectResult | undefined {
@@ -110,6 +152,21 @@ export class ProjectController implements Disposable {
 
 	get activeArchitectureId(): string | undefined {
 		return this.activeArchitectureIdValue;
+	}
+
+	/**
+	 * The canvas is already showing this project architecture. Remember it without loading the graph
+	 * again, so Template Library can add into the architecture the user opened the library from.
+	 */
+	rememberOpenArchitecture(architectureId: string): void {
+		const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
+		if (!architecture || this.activeArchitectureIdValue === architecture.architectureId) {
+			return;
+		}
+		this.hasAutoOpenedArchitecture = true;
+		this.activeArchitectureIdValue = architecture.architectureId;
+		void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
+		this.changeEmitter.fire();
 	}
 
 	/** The folder that holds the project marker: the workspace file's folder, or the single folder. */
@@ -173,6 +230,8 @@ export class ProjectController implements Disposable {
 		}
 		if (await this.startNewProject(project)) {
 			project = this.project ?? project;
+		} else if (await this.savePendingCanvasDraft(project)) {
+			project = this.project ?? project;
 		}
 		if (!this.hasAutoOpenedArchitecture) {
 			const lastName = this.context.workspaceState.get<string>(LAST_ARCHITECTURE_NAME_KEY);
@@ -216,22 +275,73 @@ export class ProjectController implements Disposable {
 		void window.showInformationMessage(l10n.t('CloudForge will ask again before reading this project.'));
 	}
 
-	async openArchitecture(architectureId: string): Promise<boolean> {
-		const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
-		if (!this.project || !architecture) {
-			return false;
+	/**
+	 * Deletes one architecture and its stored files as a unit (service `deleteArchitecture`), after a
+	 * confirmation that names exactly what is removed. On success the project reloads, an open canvas
+	 * for it is cleared, and a truthful message is shown; on failure the board is left unchanged.
+	 */
+	async deleteArchitecture(architectureId: string): Promise<void> {
+		const project = this.project;
+		const architecture = project?.architectures.find(item => item.architectureId === architectureId);
+		if (!project || !architecture) {
+			return;
 		}
-		this.hasAutoOpenedArchitecture = true;
-		this.activeArchitectureIdValue = architecture.architectureId;
-		void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
-		this.changeEmitter.fire();
-		await this.graph.show(this.project.workspaceId, architecture.architectureId, architecture.displayName);
-		return true;
+		const name = architecture.displayName;
+		const remove = l10n.t('Delete');
+		const choice = await window.showWarningMessage(
+			l10n.t('Delete {0}?', name),
+			{ modal: true, detail: l10n.t('This permanently removes the architecture and all of its Terraform files from this PC. Other architectures are not changed. This cannot be undone.') },
+			remove,
+		);
+		if (choice !== remove) {
+			return;
+		}
+		const result = await callProjectService('deleteArchitecture', { workspaceId: project.workspaceId, architectureId });
+		if (!result.ok) {
+			if (result.code === 'STALE_SOURCE') {
+				await this.refresh();
+			}
+			showProjectError(result.code);
+			return;
+		}
+		// Clear an open canvas for the deleted architecture before the project reloads.
+		const open = this.graph.currentArchitecture?.();
+		if (open && open.workspaceId === project.workspaceId && open.architectureId === architectureId) {
+			this.activeArchitectureIdValue = undefined;
+			await this.graph.show(project.workspaceId, project.architectures.find(item => item.architectureId !== architectureId)?.architectureId ?? '', undefined, false).catch(() => false);
+		}
+		this.accept(result.value);
+		void window.showInformationMessage(l10n.t('Deleted {0}.', name));
+	}
+
+	openArchitecture(architectureId: string, openTab = true): Promise<boolean> {
+		const workspaceId = this.project?.workspaceId;
+		const show = this.architectureOpening.then(async () => {
+			const architecture = this.project?.architectures.find(item => item.architectureId === architectureId);
+			if (!workspaceId || workspaceId !== this.project?.workspaceId || !architecture) {
+				return false;
+			}
+			this.hasAutoOpenedArchitecture = true;
+			this.activeArchitectureIdValue = architecture.architectureId;
+			try {
+				if (!await this.graph.show(workspaceId, architecture.architectureId, architecture.displayName, openTab)) {
+					this.activeArchitectureIdValue = undefined;
+					return false;
+				}
+				void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
+				return true;
+			} finally {
+				this.changeEmitter.fire();
+			}
+		});
+		this.architectureOpening = show.catch(() => undefined);
+		return show;
 	}
 
 	/**
-	 * Renames an architecture's display name in the project (Rust `renameArchitecture`). The folder
-	 * and Terraform files stay put; the Projects view, status, canvas title and Studio all update.
+	 * Renames an architecture in the project (Rust `renameArchitecture`). A local architecture's
+	 * folder under `architectures/` moves with the name, so the Explorer matches CloudForge.
+	 * Files inside the folder stay put. A linked repository folder is not moved.
 	 * Without `name` it asks with an input box. Without `architectureId` it renames the active one.
 	 */
 	async renameArchitecture(architectureId?: string, name?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
@@ -257,7 +367,7 @@ export class ProjectController implements Disposable {
 		if (next === undefined) {
 			next = await window.showInputBox({
 				title: l10n.t('Rename Architecture'),
-				prompt: l10n.t('The new name shows everywhere in this project. Its folder and Terraform files are not moved.'),
+				prompt: l10n.t('The new name shows everywhere in this project, including its folder in the Explorer. Files inside the folder stay where they are.'),
 				value: architecture.displayName,
 				valueSelection: [0, architecture.displayName.length],
 				validateInput: validate,
@@ -301,7 +411,7 @@ export class ProjectController implements Disposable {
 	/** Opens an architecture and immediately reveals (or focuses full-screen) its Studio Canvas. */
 	async openArchitectureCanvas(architectureId: string, focusMode = false): Promise<void> {
 		const opened = await this.openArchitecture(architectureId);
-		if (opened) {
+		if (opened && this.activeArchitectureIdValue === architectureId) {
 			await this.graph.openCanvas?.(focusMode);
 		}
 	}
@@ -578,8 +688,11 @@ export class ProjectController implements Disposable {
 			if (architecture) {
 				void this.context.workspaceState.update(LAST_ARCHITECTURE_NAME_KEY, architecture.displayName);
 			}
-			this.changeEmitter.fire();
-			await this.graph.show(updated.workspaceId, first, architecture?.displayName);
+			try {
+				await this.graph.show(updated.workspaceId, first, architecture?.displayName);
+			} finally {
+				this.changeEmitter.fire();
+			}
 		}
 	}
 
@@ -689,9 +802,47 @@ export class ProjectController implements Disposable {
 
 	/** Opens an existing CloudForge project folder or `.code-workspace` file in a new independent window. */
 	async openProjectInNewWindow(): Promise<boolean> {
+		const target = await this.pickProjectToOpen(l10n.t('Open CloudForge Project in New Window'), l10n.t('Open in New Window'));
+		if (!target) {
+			return false;
+		}
+		await commands.executeCommand('vscode.openFolder', target, { forceNewWindow: true });
+		return true;
+	}
+
+	/**
+	 * Save on a canvas drawn with no project open: one step that creates or opens the project in
+	 * this window and saves the drawing into it as its first (or a new) architecture.
+	 */
+	private async saveCanvasIntoProject(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed): Promise<boolean> {
+		type Choice = 'create' | 'open';
+		const picked = await window.showQuickPick<QuickPickItem & { readonly choice: Choice }>([
+			{ label: `$(new-folder) ${l10n.t('Save in a new project')}`, description: l10n.t('Pick a name and folder; your drawing becomes its first architecture'), choice: 'create' },
+			{ label: `$(folder-opened) ${l10n.t('Save in an existing project')}`, description: l10n.t('Add your drawing to a project as a new architecture'), choice: 'open' },
+		], { title: l10n.t('Save your architecture'), placeHolder: l10n.t('Where should CloudForge save this drawing?') });
+		if (!picked) {
+			return false;
+		}
+		if (picked.choice === 'create') {
+			return this.createProject(false, { files, layout });
+		}
+		const target = await this.pickProjectToOpen(l10n.t('Save in an existing CloudForge project'), l10n.t('Save Here'));
+		if (!target) {
+			return false;
+		}
+		if (!await this.storePendingCanvasDraft(files, layout)) {
+			void window.showWarningMessage(l10n.t('This drawing is too large to carry into another project. Open the project first, then draw or paste it there.'));
+			return false;
+		}
+		await commands.executeCommand('vscode.openFolder', target, { forceNewWindow: false });
+		return true;
+	}
+
+	/** Asks for a project folder or `.code-workspace` file; returns the workspace file when the folder has one. */
+	private async pickProjectToOpen(title: string, openLabel: string): Promise<Uri | undefined> {
 		const picked = await window.showOpenDialog({
-			title: l10n.t('Open CloudForge Project in New Window'),
-			openLabel: l10n.t('Open in New Window'),
+			title,
+			openLabel,
 			canSelectFiles: true,
 			canSelectFolders: true,
 			canSelectMany: false,
@@ -699,29 +850,26 @@ export class ProjectController implements Disposable {
 		});
 		const target = picked?.[0];
 		if (!target || target.scheme !== 'file') {
-			return false;
+			return undefined;
 		}
-		let openTarget = target;
 		try {
 			const stat = await workspace.fs.stat(target);
 			if (stat.type === FileType.Directory) {
-				const entries = await workspace.fs.readDirectory(target);
-				const workspaceFile = pickProjectWorkspaceEntry(entries, FileType.File);
+				const workspaceFile = pickProjectWorkspaceEntry(await workspace.fs.readDirectory(target), FileType.File);
 				if (workspaceFile) {
-					openTarget = Uri.joinPath(target, workspaceFile);
+					return Uri.joinPath(target, workspaceFile);
 				}
 			}
 		} catch {
 			// Fall back to opening the picked URI directly.
 		}
-		await commands.executeCommand('vscode.openFolder', openTarget, { forceNewWindow: true });
-		return true;
+		return target;
 	}
 
 	/** Creates a project in a folder the user picks (the broker opens the picker) and opens it. */
-	async createProject(explicitNewWindow?: boolean): Promise<boolean> {
+	async createProject(explicitNewWindow?: boolean, draft?: CanvasDraft): Promise<boolean> {
 		const name = await window.showInputBox({
-			title: l10n.t('Create a CloudForge project'),
+			title: draft ? l10n.t('Save Your Drawing in a New CloudForge Project') : l10n.t('Create a CloudForge project'),
 			prompt: l10n.t('Project name. You will choose the folder to create it in next.'),
 			validateInput: value => isValidArchitectureName(value.trim()) ? undefined : l10n.t('Use a valid Windows folder name.')
 		});
@@ -741,6 +889,9 @@ export class ProjectController implements Disposable {
 		const forceNewWindow = await this.chooseForceNewWindow(l10n.t('Open {0}', created.folderName), explicitNewWindow);
 		if (forceNewWindow === undefined) {
 			return false;
+		}
+		if (draft && !await this.storePendingCanvasDraft(draft.files, draft.layout, created.workspaceFile)) {
+			void window.showWarningMessage(l10n.t('This drawing is too large to carry into the new project. The project opens empty; draw or paste it there.'));
 		}
 		const pending: PendingNewProject = { workspaceFile: created.workspaceFile, createdAt: Date.now() };
 		await this.context.globalState.update(PENDING_NEW_PROJECT_KEY, pending);
@@ -778,7 +929,60 @@ export class ProjectController implements Disposable {
 		}
 		const name = isValidArchitectureName(project.displayName) ? project.displayName : 'main';
 		this.hasAutoOpenedArchitecture = true;
-		await this.createArchitectureInService(project.workspaceId, name);
+		const draft = await this.takePendingCanvasDraft();
+		await this.createArchitectureInService(project.workspaceId, name, draft?.files, undefined, draft ? architectureId => {
+			this.graph.seedTemplateLayout?.(architectureId, draft.layout);
+		} : undefined);
+		return true;
+	}
+
+	/** Reads and clears a canvas draft waiting for this project, if there is one. */
+	private async takePendingCanvasDraft(): Promise<PendingCanvasDraft | undefined> {
+		const stored = this.context.globalState.get<unknown>(PENDING_CANVAS_DRAFT_KEY);
+		if (stored === undefined) {
+			return undefined;
+		}
+		const now = Date.now();
+		if (!pendingDraftMatches(stored, workspace.workspaceFile?.fsPath, now, PENDING_CLONE_LIFETIME_MS, uri => Uri.parse(uri).fsPath)) {
+			const createdAt = (stored as { createdAt?: unknown } | null)?.createdAt;
+			// Leave another window's fresh draft alone; drop broken or expired ones.
+			if (typeof createdAt !== 'number' || now - createdAt >= PENDING_CLONE_LIFETIME_MS) {
+				await this.context.globalState.update(PENDING_CANVAS_DRAFT_KEY, undefined);
+			}
+			return undefined;
+		}
+		await this.context.globalState.update(PENDING_CANVAS_DRAFT_KEY, undefined);
+		return stored;
+	}
+
+	/**
+	 * An existing project opened to receive a canvas draft: asks for the architecture name and
+	 * creates it from the draft. A new project takes its draft in `startNewProject` instead.
+	 */
+	private async savePendingCanvasDraft(project: ProjectResult): Promise<boolean> {
+		const draft = await this.takePendingCanvasDraft();
+		if (!draft) {
+			return false;
+		}
+		const name = await this.promptArchitectureName(project);
+		if (name === undefined) {
+			void window.showInformationMessage(l10n.t('Your drawing was not saved into {0}. Draw it again or save it from a template.', project.displayName));
+			return false;
+		}
+		this.hasAutoOpenedArchitecture = true;
+		const created = await this.createArchitectureInService(project.workspaceId, name, draft.files, undefined, architectureId => {
+			this.graph.seedTemplateLayout?.(architectureId, draft.layout);
+		});
+		return created !== undefined;
+	}
+
+	/** Keeps the drawing across the reload that opens a project in this window. */
+	private async storePendingCanvasDraft(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed, workspaceFile?: string): Promise<boolean> {
+		const draft: PendingCanvasDraft = { files, layout, createdAt: Date.now(), ...(workspaceFile ? { workspaceFile } : {}) };
+		if (JSON.stringify(draft).length > PENDING_CANVAS_DRAFT_MAX_CHARS) {
+			return false;
+		}
+		await this.context.globalState.update(PENDING_CANVAS_DRAFT_KEY, draft);
 		return true;
 	}
 
@@ -808,6 +1012,39 @@ export class ProjectController implements Disposable {
 			shouldAdopt = picked.adopt;
 		}
 
+		const name = await this.promptArchitectureName(project);
+		if (name === undefined) {
+			return;
+		}
+		// The Rust service owns the write: it publishes the folder, marker, and starter files
+		// atomically, and when adopting, moves the root files in and removes the originals.
+		await this.createArchitectureInService(project.workspaceId, name, undefined, shouldAdopt && rootFiles.length > 0 ? rootFiles : undefined);
+	}
+
+	/**
+	 * Save on a canvas with no architecture open: creates `architectures/<name>/` from what was drawn,
+	 * keeps its layout and opens it, instead of failing and sending the user to the Projects view.
+	 */
+	async createArchitectureFromCanvas(files: readonly { readonly fileName: string; readonly contents: string }[], layout: TemplateLayoutSeed): Promise<boolean> {
+		const project = this.project;
+		if (!project || !this.projectFolder()) {
+			return this.saveCanvasIntoProject(files, layout);
+		}
+		const name = await this.promptArchitectureName(project);
+		if (name === undefined) {
+			return false;
+		}
+		const created = await this.createArchitectureInService(project.workspaceId, name, files, undefined, architectureId => {
+			this.graph.seedTemplateLayout?.(architectureId, layout);
+		});
+		if (!created) {
+			return false;
+		}
+		await this.graph.openCanvas?.(false);
+		return true;
+	}
+
+	private async promptArchitectureName(project: ProjectResult): Promise<string | undefined> {
 		const existingNames = new Set(project.architectures.map(a => a.displayName.toLowerCase()));
 		const defaultName = existingNames.has(project.displayName.toLowerCase()) ? 'main' : project.displayName;
 		const rawName = await window.showInputBox({
@@ -825,13 +1062,7 @@ export class ProjectController implements Disposable {
 				return undefined;
 			}
 		});
-		if (rawName === undefined) {
-			return;
-		}
-		const name = rawName.trim();
-		// The Rust service owns the write: it publishes the folder, marker, and starter files
-		// atomically, and when adopting, moves the root files in and removes the originals.
-		await this.createArchitectureInService(project.workspaceId, name, undefined, shouldAdopt && rootFiles.length > 0 ? rootFiles : undefined);
+		return rawName?.trim();
 	}
 
 	/**
@@ -1182,15 +1413,49 @@ export class ProjectController implements Disposable {
 	}
 
 	private setProject(project: ProjectResult | undefined): void {
+		const previous = this.project?.architectures ?? [];
+		const previousWorkspaceId = this.project?.workspaceId;
 		this.project = project;
-		if (!project || (this.activeArchitectureIdValue && !project.architectures.some(arch => arch.architectureId === this.activeArchitectureIdValue))) {
+		if (!project) {
 			this.activeArchitectureIdValue = undefined;
+			this.summaries = undefined;
+			this.summaryWorkspaceId = undefined;
+			this.summaryTicket++;
+		} else {
+			if (project.workspaceId !== previousWorkspaceId) {
+				this.summaries = undefined;
+				this.summaryWorkspaceId = undefined;
+			}
+			const open = this.graph.currentArchitecture?.();
+			const openId = open && open.workspaceId === project.workspaceId ? open.architectureId : undefined;
+			// A project refresh used to forget the open architecture. Keep the canvas the user is on,
+			// following it by name when the reload gave the architectures new ids.
+			const remembered = carryArchitectureId(previous, project.architectures, this.activeArchitectureIdValue);
+			this.activeArchitectureIdValue = linkedArchitectureId(project.architectures, remembered, openId);
 		}
 		void commands.executeCommand('setContext', 'cloudforge.projectOpen', !!project);
 		this.changeEmitter.fire();
+		if (project) {
+			this.scheduleSummaries(project.workspaceId);
+		}
+	}
+
+	/** Loads provider, counts and last-edit for every architecture. A later project wins. */
+	private scheduleSummaries(workspaceId: string): void {
+		const ticket = ++this.summaryTicket;
+		void callProjectService('summarizeArchitectures', { workspaceId }).then(result => {
+			if (ticket !== this.summaryTicket || this.project?.workspaceId !== workspaceId) {
+				return;
+			}
+			const parsed = result.ok ? parseArchitectureSummaries(result.value, workspaceId) : undefined;
+			this.summaries = parsed ?? new Map();
+			this.summaryWorkspaceId = workspaceId;
+			this.changeEmitter.fire();
+		});
 	}
 
 	dispose(): void {
+		this.diagnosticsSubscription?.dispose();
 		this.changeEmitter.dispose();
 		this.secrets.dispose();
 	}

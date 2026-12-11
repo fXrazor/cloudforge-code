@@ -8,10 +8,12 @@ import { elementEndpoint, endpointKey, normaliseArchitectureConnections, type Ar
 export type { DesignEndpoint } from './connectionEndpoints.ts';
 import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvasOperations.ts';
 import { createRekeyer } from './resourceIdentity.ts';
-import { bindingKey, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
-import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
+import { bindingKey, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
+import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
+import { describeEdit } from './stepLabels.ts';
+import { applyConflictResolutions, type SourceFieldConflict } from './sourceConflicts.ts';
 import { followResourceChanges } from './outputs.ts';
 import type { TerraformExtraBody } from './additionalTerraform.ts';
 import { pruneTerraformExtras } from './additionalTerraform.ts';
@@ -33,6 +35,7 @@ export interface Resource {
 	parentId?: string;
 	/** Visual containment override. Undefined follows inheritance; null explicitly means canvas. */
 	visualParentId?: string | null;
+	/** A sized resource can act as a visual container even without Terraform inheritance rules. */
 	containerSize?: { width: number; height: number };
 	inheritanceOverrides?: string[];
 	canvasLocked?: boolean;
@@ -58,6 +61,8 @@ export interface Resource {
 	/** Terraform meta-arguments: count, for_each, depends_on and lifecycle. */
 	meta?: ResourceMeta;
 	positions: Record<DesignMode, Position>;
+	/** True if this resource originates from a live Terraform source (hosted graph). */
+	hasSource?: boolean;
 }
 
 /**
@@ -98,6 +103,13 @@ export interface Architecture {
 	groups?: { id: string; label: string; members: string[] }[];
 	layerOrder?: string[];
 	name: string;
+	/**
+	 * How the current resource arrangement came to be (Q21). `'template'` means a template/import
+	 * laid the resources out and a defective saved layout may be auto-repaired on reopen;
+	 * `'user'` means the person arranged the canvas, so geometry alone never justifies reordering
+	 * it. Absent on legacy states, which are treated conservatively as user-arranged.
+	 */
+	layoutOrigin?: 'template' | 'user';
 	variables?: VariableDefinition[];
 	/** Root module outputs, read from and written to the files. */
 	outputs?: OutputDefinition[];
@@ -165,6 +177,34 @@ export interface History {
 	past: Architecture[];
 	present: Architecture;
 	future: Architecture[];
+	/**
+	 * What each undo step did, for the session step list. `steps.past[i]` is the edit from
+	 * `past[i]` to the next state; `steps.future[i]` is the edit that produces `future[i]`.
+	 * Optional so plain snapshot histories still work; missing names show as "Edited the canvas".
+	 */
+	steps?: { past: HistoryStepMeta[]; future: HistoryStepMeta[] };
+}
+
+export interface HistoryStepMeta {
+	readonly label: string;
+	readonly at: number;
+	/** Steps with the same key a moment apart join into one (live code typing is one step, not one per pause). */
+	readonly key?: string;
+}
+
+/** Live code edits to the same resources within this long of each other are one step. */
+export const LIVE_EDIT_JOIN_MS = 3000;
+
+const UNNAMED_STEP: HistoryStepMeta = { label: 'Edited the canvas', at: 0 };
+
+/** Keeps step names lined up with the snapshots after a rebase or an older history. */
+function alignSteps(steps: History['steps'], past: number, future: number): { past: HistoryStepMeta[]; future: HistoryStepMeta[] } {
+	const before = steps?.past ?? [];
+	const after = steps?.future ?? [];
+	return {
+		past: before.length >= past ? before.slice(before.length - past) : [...Array(past - before.length).fill(UNNAMED_STEP), ...before],
+		future: after.length >= future ? after.slice(0, future) : [...after, ...Array(future - after.length).fill(UNNAMED_STEP)],
+	};
 }
 
 export type Edit =
@@ -190,7 +230,7 @@ export type Edit =
 	/** Merge an imported project bundle: elements, connectors, groups, layer order and new variables, as one undo step. */
 	| { type: 'mergeArchitecture'; architecture: Architecture }
 	/** Swap in a precomputed architecture (bundle layout restore) as one undo step. */
-	| { type: 'applyContent'; architecture: Architecture }
+	| { type: 'applyContent'; architecture: Architecture; label?: string }
 	| { type: 'delete'; id: string }
 	| { type: 'addItem'; item: BoardItem }
 	/** Drop a connector on empty canvas: create the drawing there and link to it, as one undo step. */
@@ -201,16 +241,19 @@ export type Edit =
 	| { type: 'deleteItem'; id: string }
 	| { type: 'importVariables'; variables: VariableDefinition[]; override: boolean }
 	| { type: 'addVariables'; variables: VariableDefinition[] }
-	| { type: 'saveVariable'; variable: VariableDefinition }
+	| { type: 'saveVariable'; variable: VariableDefinition; azureRegionTargets?: readonly string[] }
 	| { type: 'deleteVariable'; id: string }
 	| { type: 'saveOutput'; output: OutputDefinition }
 	| { type: 'deleteOutput'; id: string }
 	| { type: 'renameArchitecture'; name: string }
+	| { type: 'resolveSourceConflicts'; conflicts: readonly SourceFieldConflict[] }
 	| { type: 'connect'; source: string; target: string };
 
 export type Action = Edit | { type: 'undo' } | { type: 'redo' } | { type: 'replace'; architecture: Architecture }
+	/** Session step list: go to the state after step `index` (0 = before any step), undoing or redoing as needed. */
+	| { type: 'jumpTo'; index: number }
 	/** A live refresh of the same architecture: keeps undo/redo, rebased onto the refreshed state. */
-	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string> };
+	| { type: 'rebase'; architecture: Architecture; base?: Architecture; rekey?: ReadonlyMap<string, string>; preserveConflicts?: boolean };
 
 export function createHistory(architecture: ArchitectureInput): History {
 	return { past: [], present: normaliseArchitectureConnections(architecture), future: [] };
@@ -414,7 +457,22 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 			if (variableError(action.variable, variables)) { return architecture; }
 			const previous = variables.find(variable => variable.id === action.variable.id);
 			if (previous && previous.name !== action.variable.name && variableUses(architecture).has(previous.name)) { return architecture; }
-			return { ...architecture, variables: previous ? variables.map(variable => variable.id === previous.id ? action.variable : variable) : [...variables, action.variable] };
+			const next = { ...architecture, variables: previous ? variables.map(variable => variable.id === previous.id ? action.variable : variable) : [...variables, action.variable] };
+			if (!action.azureRegionTargets?.length) { return next; }
+			if (action.variable.type !== 'string' || action.variable.sensitive) { return architecture; }
+			const targets = new Set(action.azureRegionTargets);
+			if (next.resources.filter(resource => targets.has(resource.id) && acceptsAzureRegionInput(resource)).length !== targets.size) { return architecture; }
+			return { ...next, resources: next.resources.map(resource => {
+				if (!targets.has(resource.id)) { return resource; }
+				const key = bindingKey({ kind: 'region' });
+				const resourceRefs = { ...resource.resourceRefs };
+				delete resourceRefs[key];
+				return {
+					...resource, resourceRefs,
+					fieldBindings: { ...resource.fieldBindings, [key]: { variableId: action.variable.id } },
+					inheritanceOverrides: [...new Set([...resource.inheritanceOverrides ?? [], 'location'])],
+				};
+			}) };
 		}
 		case 'deleteVariable': {
 			const variable = architecture.variables?.find(variable => variable.id === action.id);
@@ -486,6 +544,8 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 		case 'moveItem': {
 			return applyCanvasCommand(architecture, { kind: 'move', mode: action.mode, positions: { [action.id]: action.position } });
 		}
+		case 'resolveSourceConflicts':
+			return applyConflictResolutions(architecture, action.conflicts);
 		case 'connect':
 			if (!canConnect(architecture, action.source, action.target)) {
 				return architecture;
@@ -509,14 +569,29 @@ export function historyReducer(history: History, action: Action): History {
 		// Ids the service renumbered are renamed through the whole history first, so undo stays on the right resource.
 		const rekey = createRekeyer(action.rekey ?? new Map());
 		const renamed = action.rekey?.size ? { ...history, past: history.past.map(rekey), present: rekey(history.present), future: history.future.map(rekey) } : history;
-		return rebaseHistory(renamed, normaliseArchitectureConnections(action.architecture), action.base && normaliseArchitectureConnections(rekey(action.base)));
+		const rebased = rebaseHistory(
+			renamed,
+			normaliseArchitectureConnections(action.architecture),
+			action.base && normaliseArchitectureConnections(rekey(action.base)),
+			action.preserveConflicts ? { preserveConflicts: true } : undefined,
+		);
+		return { ...rebased, steps: alignSteps(history.steps, rebased.past.length, rebased.future.length) };
 	}
+	if (action.type === 'jumpTo') {
+		const target = Math.max(0, Math.min(Math.trunc(action.index), history.past.length + history.future.length));
+		let moved = history;
+		while (moved.past.length > target) { moved = historyReducer(moved, { type: 'undo' }); }
+		while (moved.past.length < target) { moved = historyReducer(moved, { type: 'redo' }); }
+		return moved;
+	}
+	const steps = alignSteps(history.steps, history.past.length, history.future.length);
 	if (action.type === 'undo') {
 		const previous = history.past.at(-1);
 		return previous ? {
 			past: history.past.slice(0, -1),
 			present: previous,
-			future: [history.present, ...history.future]
+			future: [history.present, ...history.future],
+			steps: { past: steps.past.slice(0, -1), future: [steps.past.at(-1)!, ...steps.future] },
 		} : history;
 	}
 	if (action.type === 'redo') {
@@ -524,14 +599,23 @@ export function historyReducer(history: History, action: Action): History {
 		return next ? {
 			past: [...history.past, history.present],
 			present: next,
-			future: history.future.slice(1)
+			future: history.future.slice(1),
+			steps: { past: [...steps.past, steps.future[0]], future: steps.future.slice(1) },
 		} : history;
 	}
 	const next = followResourceChanges(history.present, editArchitecture(history.present, action));
 	if (next === history.present) {
 		return history;
 	}
-	return { past: [...history.past.slice(-99), history.present], present: next, future: [] };
+	const now = Date.now();
+	const key = action.type === 'applyResourceCode' ? 'code:' + action.resources.map(resource => resource.id).sort().join(',') : undefined;
+	const last = steps.past.at(-1);
+	if (key && last?.key === key && now - last.at <= LIVE_EDIT_JOIN_MS && history.past.length > 0) {
+		// Same resources still being typed: the step keeps its "before" state and moves its end forward.
+		return { ...history, present: next, future: [], steps: { past: [...steps.past.slice(0, -1), { ...last, at: now }], future: [] } };
+	}
+	const meta: HistoryStepMeta = { label: describeEdit(action, history.present), at: now, ...(key ? { key } : {}) };
+	return { past: [...history.past.slice(-99), history.present], present: next, future: [], steps: { past: [...steps.past.slice(-99), meta], future: [] } };
 }
 
 export interface Finding {
@@ -542,14 +626,15 @@ export interface Finding {
 /** Local draft checks only. Provider, source and cloud validation belong to Rust. */
 export function checkDraft(architecture: Architecture): Finding[] {
 	const findings: Finding[] = [];
-	const names = new Set<string>();
+	const addresses = new Set<string>();
 	for (const resource of architecture.resources) {
+		const address = resourceAddress(resource);
 		if (!resource.name.trim()) {
 			findings.push({ resourceId: resource.id, message: 'Enter a resource name.' });
-		} else if (names.has(resource.name.trim().toLowerCase())) {
-			findings.push({ resourceId: resource.id, message: 'Use a unique name in this sample architecture.' });
+		} else if (addresses.has(address)) {
+			findings.push({ resourceId: resource.id, message: 'Use a unique Terraform address for this declaration.' });
 		}
-		names.add(resource.name.trim().toLowerCase());
+		addresses.add(address);
 	}
 	return findings;
 }

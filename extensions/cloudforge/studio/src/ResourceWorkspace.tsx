@@ -3,15 +3,15 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { endpointElementId, type DesignEndpoint } from './connectionEndpoints.ts';
-import { useEffect, useRef, useState, type CSSProperties, type Dispatch } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowLeft, Code2, PanelRight, Variable, X, SlidersHorizontal, CircleCheck, TriangleAlert, Layers, ChevronRight, CircleHelp, FileCode2 } from 'lucide-react';
 import type { Action, Architecture, Resource } from './model.ts';
 import { providerNames, resourceDefinition } from './fixture.ts';
-import { ResourceFields, type ResourceModuleInspectionProps } from './ResourceFields.tsx';
+import { ResourceFields, type AwsAzOfferingsProps, type AwsEksOfferingsProps, type AwsInstanceTypeOfferingsProps, type AwsRdsOfferingsProps, type AzureAksOfferingsProps, type AzureDiskOfferingsProps, type AzurePostgresOfferingsProps, type AzureStorageOfferingsProps, type AzureVmImageOfferingsProps, type AzureVmOfferingsProps, type GcpGkeOfferingsProps, type GcpMachineTypeOfferingsProps, type GcpSqlOfferingsProps, type GcpZoneOfferingsProps, type LiveInventoryOfferingsProps, type ResourceModuleInspectionProps } from './ResourceFields.tsx';
 import { CodePanel } from './CodePanel.tsx';
 import { VariablePanel } from './VariablePanel.tsx';
-import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
+import type { Diagnostic } from './diagnostics.ts';
 import { visualParentId } from './resourceHierarchy.ts';
 import { RelationshipContext } from './RelationshipContext.tsx';
 import { focusResourceField } from './IssuesPanel.tsx';
@@ -20,13 +20,21 @@ import type { LiveSchemaMap } from './liveSchema.ts';
 import type { HostCloudRegionsPayload } from './webviewBridge.ts';
 import type { RevealCode } from './CodeEditor.tsx';
 import type { ResourceDraft, SchemaPreview } from './resourceDraft.ts';
+import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
+import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
+import type { VariableProvenanceSummary } from './variableProvenance.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
-export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, moduleInspection, hostDiagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview }: {
-	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; open: boolean;
+export function ResourceWorkspace({ resource, architecture, dispatch, formDispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, onAutoApply, saveFeedback, onOpenTerraform }: {
+	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; formDispatch: Dispatch<Action>; open: boolean;
 	onClose: () => void; onNavigate: (id: string) => void;
-	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; moduleInspection?: ResourceModuleInspectionProps; hostDiagnostics?: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
+	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; diagnostics: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
 	schemaPreview?: SchemaPreview | null; onRequestSchemaPreview?: (resourceId: string, draft: ResourceDraft) => void;
+	guidance?: NextStepGuidance; onGuidanceAction?: (action: GuidanceAction) => void;
+	variableProvenance?: VariableProvenanceSummary;
+	onAutoApply?: (architecture: Architecture, fileName: string, resourceId?: string) => void;
+	saveFeedback?: ReactNode;
+	onOpenTerraform?: (fileName: string) => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
@@ -49,10 +57,25 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 	const metadata = resourceDefinition(resource);
 	const incoming = architecture.connections.filter(link => !link.origin && endpointElementId(link.target) === resource.id);
 	const outgoing = architecture.connections.filter(link => !link.origin && endpointElementId(link.source) === resource.id);
-	const issues = [
-		...(hostDiagnostics ?? []).filter(item => item.resourceId === resource.id),
-		...architectureDiagnostics(architecture, liveSchemas).filter(item => item.resourceId === resource.id),
-	];
+	const issues = diagnostics.filter(item => item.resourceId === resource.id);
+	const errorIssues = issues.filter(item => item.severity === 'error');
+	const warningIssues = issues.filter(item => item.severity === 'warning');
+	function handleResourceGuidanceAction(action: GuidanceAction) {
+		if (action.kind === 'focus-parameters') {
+			setMobileTab('parameters');
+			requestAnimationFrame(() => focusResourceField(dialog.current?.querySelector('.workspace-parameters') ?? null, action.fieldPath));
+			return;
+		}
+		if (action.kind === 'focus-code') {
+			configureTerraform();
+			return;
+		}
+		if (action.kind === 'open-source' && onOpenSource) {
+			onOpenSource();
+			return;
+		}
+		onGuidanceAction?.(action);
+	}
 	const children = architecture.resources.filter(item => visualParentId(item) === resource.id);
 	const boundIds = new Set(Object.values(resource.fieldBindings ?? {}).map(binding => binding.variableId));
 	function linkedElement(endpoint: DesignEndpoint | string) {
@@ -76,7 +99,18 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 		<header className="workspace-header">
 			<button type="button" className="quiet-button workspace-back" onClick={onClose}><ArrowLeft size={16} /><span>Back to canvas</span></button>
 			<div className="workspace-identity"><img src={'./assets/' + metadata.icon} alt="" /><div><h2 id="resource-workspace-title">{resource.label || resource.name}</h2><span>{providerNames[resource.provider]} · {metadata.label}</span></div></div>
-			<button className={'workspace-check-summary' + (issues.length ? ' has-findings' : '')} onClick={() => showContext('checks')} aria-label="Review local resource checks">{issues.length ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}<span>{issues.length ? issues.length + ' to review' : 'Local checks clear'}</span></button>
+			<button className={'workspace-check-summary' + (errorIssues.length ? ' has-errors' : warningIssues.length ? ' has-findings' : '')} onClick={() => showContext('checks')} aria-label="Review local resource checks">
+				{errorIssues.length || warningIssues.length ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
+				<span>
+					{errorIssues.length && warningIssues.length
+						? `${errorIssues.length} ${errorIssues.length === 1 ? 'error' : 'errors'} · ${warningIssues.length} ${warningIssues.length === 1 ? 'warning' : 'warnings'}`
+						: errorIssues.length
+							? `${errorIssues.length} ${errorIssues.length === 1 ? 'error' : 'errors'}`
+							: warningIssues.length
+								? `${warningIssues.length} ${warningIssues.length === 1 ? 'warning' : 'warnings'}`
+								: 'Local checks clear'}
+				</span>
+			</button>
 			<div className="workspace-layout-actions">
 				{hasSource && onOpenSource && <button type="button" title="Open Terraform source in editor" aria-label="Open Terraform source" onClick={onOpenSource}><FileCode2 size={16} /></button>}
 				<button type="button" title={codeOpen ? 'Hide Terraform pane' : 'Show Terraform pane'} aria-label="Toggle Terraform pane" aria-pressed={codeOpen} onClick={() => setCodeOpen(value => !value)}><Code2 size={16} /></button>
@@ -84,13 +118,14 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 			</div>
 			<button type="button" className="workspace-close" aria-label="Close resource details" title="Close resource details (Escape)" onClick={onClose}><X size={18} /></button>
 		</header>
+		{saveFeedback}
 		<p className="sr-only" id="resource-workspace-description">Edit this resource's Terraform and parameters. Close with Escape, the close button, or the background. Closing preserves edits and unapplied code.</p>
 		<div className="workspace-mobile-tabs" role="group" aria-label="Node details view">{['code', 'parameters', 'context'].map(tab => <button key={tab} aria-pressed={mobileTab === tab} onClick={() => { setMobileTab(tab); if (tab === 'code') { setCodeOpen(true); } if (tab === 'context') { setContextOpen(true); } }}>{tab === 'code' ? 'Terraform' : tab === 'parameters' ? 'Parameters' : 'Context'}</button>)}</div>
 		<div className="workspace-columns">
-			<section className="workspace-code" aria-label="Node Terraform pane"><CodePanel resource={resource} architecture={architecture} dispatch={dispatch} compact hidden={!open || !codeOpen} hasSource={hasSource} onOpenSource={onOpenSource} onSaveFile={onSaveFile} liveSchema={liveSchemas?.[metadata.type]} schemaPreview={schemaPreview} onRequestSchemaPreview={onRequestSchemaPreview} reveal={reveal}/><PaneResizeHandle side="workspace-code" width={codeWidth} minimum={280} onCommit={setCodeWidth} /></section>
+			<section className="workspace-code" aria-label="Node Terraform pane"><CodePanel resource={resource} architecture={architecture} dispatch={dispatch} compact hidden={!open || !codeOpen} hasSource={hasSource} onOpenSource={onOpenSource} onSaveFile={onSaveFile} liveSchema={liveSchemas?.[metadata.type]} schemaPreview={schemaPreview} onRequestSchemaPreview={onRequestSchemaPreview} reveal={reveal} onAutoApply={onAutoApply}/><PaneResizeHandle side="workspace-code" width={codeWidth} minimum={280} onCommit={setCodeWidth} /></section>
 			<section className="workspace-parameters" aria-label="Node parameters">
-				<div className="workspace-pane-heading"><SlidersHorizontal size={17} /><div><h3>Parameters</h3><p>Changes update this resource and its Terraform draft.</p></div></div>
-				<ResourceFields resource={resource} architecture={architecture} dispatch={dispatch} compactMetadata liveSchemas={liveSchemas} cloudRegions={cloudRegions} moduleInspection={moduleInspection} hasSource={hasSource} onOpenSource={onOpenSource} onRevealResource={onNavigate} onConfigureTerraform={configureTerraform} onManageVariables={() => { showContext('variables'); requestAnimationFrame(() => variablesTab.current?.focus()); }} />
+				<div className="workspace-pane-heading"><SlidersHorizontal size={17} /><div><h3>Parameters</h3><p>Changes update this resource and its Terraform draft. Save uses the guarded file review.</p></div><button type="button" className="quiet-button" onClick={() => configureTerraform()}><Code2 size={14} aria-hidden="true" />Review Terraform</button></div>
+				<ResourceFields resource={resource} architecture={architecture} dispatch={formDispatch} compactMetadata liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={azureVmOfferings} azureAksOfferings={azureAksOfferings} azureDiskOfferings={azureDiskOfferings} azureVmImageOfferings={azureVmImageOfferings} awsInstanceTypeOfferings={awsInstanceTypeOfferings} awsEksOfferings={awsEksOfferings} gcpMachineTypeOfferings={gcpMachineTypeOfferings} gcpGkeOfferings={gcpGkeOfferings} azurePostgresOfferings={azurePostgresOfferings} awsRdsOfferings={awsRdsOfferings} gcpSqlOfferings={gcpSqlOfferings} azureStorageOfferings={azureStorageOfferings} awsAzOfferings={awsAzOfferings} gcpZoneOfferings={gcpZoneOfferings} liveInventoryOfferings={liveInventoryOfferings} moduleInspection={moduleInspection} hasSource={hasSource} onOpenSource={onOpenSource} onRevealResource={onNavigate} onConfigureTerraform={configureTerraform} onManageVariables={() => { showContext('variables'); requestAnimationFrame(() => variablesTab.current?.focus()); }} />
 			</section>
 			<aside className="workspace-context" aria-label="Node context"><Tabs.Root className="workspace-context-root" value={contextTab} onValueChange={setContextTab}>
 				<Tabs.List className="workspace-context-tabs" aria-label="Node context tabs"><Tabs.Trigger value="links">Connections</Tabs.Trigger><Tabs.Trigger value="variables" ref={variablesTab}>Variables</Tabs.Trigger><Tabs.Trigger value="checks">Checks{issues.length ? <span className="workspace-tab-count">{issues.length}</span> : null}</Tabs.Trigger></Tabs.List>
@@ -101,10 +136,11 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 					{!!boundIds.size && <section className="workspace-context-section"><h3>Bound inputs</h3>{architecture.variables?.filter(variable => boundIds.has(variable.id)).map(variable => <button className="bound-input" key={variable.id} onClick={() => showContext('variables')}><Variable size={14} /><span>{variable.name}</span><small>{variable.type}</small><ChevronRight size={13} /></button>)}</section>}
 					<details className="workspace-context-guide"><summary><CircleHelp size={14} />Understand connections</summary><p>A container can supply values such as location to its children. A variable supplies a reusable input. Design links help explain your diagram.</p></details>
 				</Tabs.Content>
-				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={dispatch} code={false} /></Tabs.Content>
+				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={formDispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} provenance={variableProvenance} onOpenTerraform={onOpenTerraform} /></Tabs.Content>
 				<Tabs.Content value="checks">
+					{guidance && <NextStepGuidanceCard guidance={guidance} onAction={handleResourceGuidanceAction} />}
 					<h3>Local configuration checks</h3>
-					{issues.length ? <ul className="workspace-issues">{issues.map(issue => <li key={issue.id}><button className="workspace-issue-link" onClick={() => { setMobileTab('parameters'); requestAnimationFrame(() => focusResourceField(dialog.current?.querySelector('.workspace-parameters') ?? null, issue.path)); }}><TriangleAlert size={14} /><span>{issue.message}</span><ChevronRight size={13} /></button></li>)}</ul> : <p className="local-check-clear"><CircleCheck size={17} />No issues found by local checks.</p>}
+					{issues.length ? <ul className="workspace-issues">{issues.map(issue => <li key={issue.id} className={'is-' + issue.severity}><button className="workspace-issue-link" onClick={() => { setMobileTab('parameters'); requestAnimationFrame(() => focusResourceField(dialog.current?.querySelector('.workspace-parameters') ?? null, issue.path)); }}><TriangleAlert size={14} /><span>{issue.message}</span><ChevronRight size={13} /></button></li>)}</ul> : <p className="local-check-clear"><CircleCheck size={17} />No issues found by local checks.</p>}
 					<p className="context-boundary">These checks use the resource catalogue. Terraform and cloud provider validation have not run.</p>
 					<details className="workspace-context-guide"><summary>Cost estimate</summary><p>Not estimated. A pricing service is not connected.</p></details>
 				</Tabs.Content>

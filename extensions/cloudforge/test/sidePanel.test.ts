@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
 	cloudAccountPickItems, parseCloudAccountList, buildStatusHtml, describeConnection, describeSignInCheck, describeState, escapeHtml, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage, planCloudProviders, providersInUse, signInLabel, stateDrift,
@@ -48,7 +50,9 @@ test('cloud connections show masked targets and which providers an architecture 
 	});
 	assert.equal(rows?.length, 2);
 	assert.equal(describeConnection(rows![0]), 'Prod · subscription …eeee');
-	assert.equal(describeConnection(rows![1]), 'Not linked · AWS CLI not found');
+	assert.equal(describeConnection(rows![1]), 'Not linked · AWS CLI not found — install it to link');
+	// A present CLI that is not linked yet reads as ready to link.
+	assert.equal(describeConnection({ provider: 'aws', signIn: 'AWS CLI', cliFound: true, linked: false, keyStored: false, aliases: [] }), 'Not linked · AWS CLI ready to link');
 	assert.deepEqual(providersInUse(['aws_vpc', 'azurerm_subnet', null, 'random_id']), ['azure', 'aws']);
 });
 
@@ -70,6 +74,46 @@ test('the status page escapes text and accepts only known messages', () => {
 	assert.equal(parseStatusPageMessage({ type: 'runShell' }), undefined);
 });
 
+test('project overview distinguishes active, previously read, and unread architecture diagnostics', () => {
+	const html = buildStatusHtml({
+		projectName: 'Platform', architectureName: 'Hub', resourceCount: 4, errorCount: 0, warningCount: 1, declaredAddresses: [], providersInUse: [],
+		architectures: [
+			{ architectureId: 'arch-hub', name: 'Hub', active: true, diagnostics: { errors: 0, warnings: 1 } },
+			{ architectureId: 'arch-test', name: 'Test', active: false, diagnostics: { errors: 2, warnings: 3 } },
+			{ architectureId: 'arch-prod', name: 'Prod & DR', active: false },
+		],
+	}, 'nonce', 'vscode-resource:');
+	assert.match(html, /Project architectures/);
+	assert.match(html, /Hub<\/strong> <span class="muted">Active<\/span>/);
+	assert.match(html, /class="arch-dot is-warning"[^>]*><\/span><strong>Hub/);
+	assert.match(html, /class="arch-dot is-error"[^>]*><\/span><strong>Test/);
+	assert.match(html, /Test<\/strong><div class="muted">Last read · 2 errors · 3 warnings/);
+	assert.match(html, /class="arch-dot is-pending"[^>]*><\/span><strong>Prod &amp; DR/);
+	assert.match(html, /Prod &amp; DR<\/strong><div class="muted">Graph diagnostics available after opening/);
+	assert.match(html, /data-architecture="arch-prod" aria-label="Open Prod &amp; DR"/);
+	assert.deepEqual(parseStatusPageMessage({ type: 'openArchitecture', architectureId: 'arch-prod' }), { type: 'openArchitecture', architectureId: 'arch-prod' });
+	assert.equal(parseStatusPageMessage({ type: 'openArchitecture', architectureId: '../arch-prod' }), undefined);
+});
+
+test('the status page offers an install-CLI link when a provider CLI is missing', () => {
+	const connections = parseCloudConnections({ connections: [
+		{ provider: 'azure', signIn: 'Azure CLI', cliFound: false, linked: false, keyStored: false },
+		{ provider: 'aws', signIn: 'AWS CLI', cliFound: true, linked: false, keyStored: false },
+	] })!;
+	const html = buildStatusHtml({
+		resourceCount: 0, errorCount: 0, warningCount: 0, declaredAddresses: [], providersInUse: ['azure', 'aws'],
+		connections,
+	}, 'nonce', 'vscode-resource:');
+	// Only the provider whose CLI is missing gets an Install button.
+	assert.match(html, /data-message="installCli" data-provider="azure"/);
+	assert.match(html, /Install Azure CLI/);
+	assert.doesNotMatch(html, /data-message="installCli" data-provider="aws"/);
+	// The message is parsed strictly, like the other provider-scoped messages.
+	assert.deepEqual(parseStatusPageMessage({ type: 'installCli', provider: 'google' }), { type: 'installCli', provider: 'google' });
+	assert.equal(parseStatusPageMessage({ type: 'installCli', provider: 'oracle' }), undefined);
+	assert.equal(parseStatusPageMessage({ type: 'installCli' }), undefined);
+});
+
 test('sign-in checks are parsed strictly and shown without secrets', () => {
 	assert.equal(parseSignInCheck({ provider: 'azure', status: 'weird', detail: 'x' }), undefined);
 	assert.equal(parseSignInCheck({ provider: 'oracle', status: 'ok', detail: 'x' }), undefined);
@@ -78,6 +122,7 @@ test('sign-in checks are parsed strictly and shown without secrets', () => {
 	assert.equal(describeSignInCheck(ok!), 'Signed in as d…@contoso.com · Prod');
 	const expired = parseSignInCheck({ provider: 'aws', status: 'expired', detail: 'Run aws sso login for this profile.' })!;
 	assert.equal(signInLabel(expired.status), 'Sign-in expired');
+	assert.equal(signInLabel('timedOut'), 'Sign-in timed out');
 	assert.deepEqual(parseStatusPageMessage({ type: 'checkSignIn', provider: 'aws' }), { type: 'checkSignIn', provider: 'aws' });
 	assert.equal(parseStatusPageMessage({ type: 'checkSignIn', provider: 'az login' }), undefined);
 
@@ -143,4 +188,29 @@ test('plans use linked cloud accounts only for providers the graph uses', () => 
 	assert.deepStrictEqual(planCloudProviders(['google_compute_network', 'azapi_resource'], connections), ['azure', 'google']);
 	assert.deepStrictEqual(planCloudProviders(['aws_vpc'], connections), []);
 	assert.deepStrictEqual(planCloudProviders([], connections), []);
+	// azuread_* counts as Azure for planning, matching providersInUse (the status view).
+	assert.deepStrictEqual(planCloudProviders(['azuread_user', 'azuread_group'], connections), ['azure']);
+	assert.deepStrictEqual(providersInUse(['azuread_user']), ['azure']);
+});
+
+test('each cloud provider has an activity-bar icon that opens its account', () => {
+	const root = join(import.meta.dirname, '..');
+	const contribution = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+		contributes: {
+			viewsContainers: { activitybar: { id: string; icon: string }[] };
+			views: Record<string, { id: string }[]>;
+		};
+	};
+	const containers = contribution.contributes.viewsContainers.activitybar;
+	for (const [id, icon] of [
+		['cloudforge-account-azure', 'resources/cloud/azure-activitybar.svg'],
+		['cloudforge-account-aws', 'resources/cloud/aws.svg'],
+		['cloudforge-account-google', 'resources/cloud/google.svg'],
+	] as const) {
+		const container = containers.find(item => item.id === id);
+		assert.equal(container?.icon, icon);
+		assert.equal(existsSync(join(root, icon)), true);
+		const viewId = id.replace('cloudforge-account-', 'cloudforge.account.');
+		assert.equal(contribution.contributes.views[id]?.[0]?.id, viewId);
+	}
 });

@@ -49,6 +49,57 @@ export interface HostGraphSnapshot {
 	readonly diagnostics: readonly HostDiagnosticSummary[];
 }
 
+export type StudioRestoreScope = 'full' | 'code' | 'canvas' | 'files';
+
+export interface StudioRestorePlan {
+	readonly planToken: string;
+	readonly targetLabel: string;
+	readonly sentence: string;
+	readonly blocked: boolean;
+	readonly fileOperations: readonly { name: string; op: 'create' | 'replace' | 'delete'; addedLines: number; removedLines: number }[];
+	readonly resourceChanges: readonly { address: string; change: string }[];
+	readonly findings: readonly { severity: string; message: string; address?: string; file?: string }[];
+}
+
+export interface HostLiveBufferFileState {
+	readonly relativePath: string;
+	readonly kind: 'hcl' | 'tfvars' | 'lockfile';
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly dirty: boolean;
+	readonly parseStatus: 'valid' | 'invalid' | 'metadataOnly' | 'childModuleOnly';
+	readonly projectedInRootGraph: boolean;
+	readonly redacted: boolean;
+}
+
+export interface HostLiveBufferDiagnostic {
+	readonly code: string;
+	readonly severity: string;
+	readonly message: string;
+	readonly origin: 'ephemeralBuffer' | 'diskBaseline';
+	readonly documentVersion?: number;
+	readonly file?: string;
+	readonly line?: number;
+}
+
+export interface HostLiveProjectionPayload {
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly diskSourceRevision: string;
+	readonly ephemeralSnapshotKey?: string;
+	readonly generation: number;
+	readonly status: 'saved' | 'live' | 'partial' | 'invalid' | 'stale' | 'unavailable';
+	readonly incomplete: boolean;
+	readonly hasDirtyBuffers: boolean;
+	readonly dirtyFiles: readonly string[];
+	readonly omittedFiles: readonly { readonly relativePath: string; readonly reason: string }[];
+	readonly fileStates: readonly HostLiveBufferFileState[];
+	readonly diagnostics: readonly HostLiveBufferDiagnostic[];
+	readonly graph?: HostGraphSnapshot;
+	readonly resourceValues?: unknown;
+	readonly reason?: string;
+}
+
 export interface HostPoint {
 	readonly x: number;
 	readonly y: number;
@@ -79,10 +130,12 @@ export interface HostViewState {
 	readonly sampleContext: unknown;
 	/** Technical Graph presentation and graph-only pins; never merged into nodePositions. */
 	readonly graph?: HostGraphViewState;
-	/** Per-resource icon choices, which Terraform does not record. The host keeps well-formed entries only. */
+	/** Per-resource appearance and visual containment. The host keeps well-formed entries only. */
 	readonly appearance?: Readonly<Record<string, HostResourceAppearance>>;
 	/** Resource id → Terraform address when this state was written, so renumbered ids can be followed. */
 	readonly addresses?: Readonly<Record<string, string>>;
+	/** Q21: how the saved arrangement came to be; only `'template'` may be auto-repaired on reopen. */
+	readonly layoutOrigin?: 'template' | 'user';
 }
 
 export interface HostResourceAppearance {
@@ -90,6 +143,8 @@ export interface HostResourceAppearance {
 	readonly iconSize?: number;
 	readonly iconKind?: string;
 	readonly override?: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly icon: string; readonly label: string };
+	readonly visualParent?: string | null;
+	readonly containerSize?: { readonly width: number; readonly height: number };
 }
 
 export interface HostGraphViewState {
@@ -122,6 +177,286 @@ export interface HostCloudRegionsPayload {
 	readonly stale: boolean;
 	readonly isFallback: boolean;
 	readonly regions: readonly HostCloudRegion[];
+}
+
+export interface HostAzureVmSkuInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly tier?: string;
+	readonly vCpus?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictedZones?: readonly string[];
+	readonly restrictionReason?: string;
+}
+
+export type HostAzureVmSizesStatus = 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+
+export interface HostAzureVmSizesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzureVmSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureAksVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly isPreview: boolean;
+	readonly isLts: boolean;
+}
+
+export interface HostAzureAksVersionsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly HostAzureAksVersionInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureDiskSkuInfo {
+	readonly name: string;
+	readonly tier?: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface HostAzureDiskSkusPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzureDiskSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureVmImageInfo {
+	readonly alias?: string;
+	readonly publisher: string;
+	readonly offer: string;
+	readonly sku: string;
+	readonly version: string;
+}
+
+export interface HostAzureVmImagesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly images: readonly HostAzureVmImageInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsInstanceTypeInfo {
+	readonly name: string;
+	readonly family?: string;
+	readonly zones: readonly string[];
+}
+
+export interface HostAwsInstanceTypesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly instanceTypes: readonly HostAwsInstanceTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsEksVersionInfo {
+	readonly version: string;
+	readonly status?: string;
+	readonly isDefault: boolean;
+	readonly defaultPlatformVersion?: string;
+}
+
+export interface HostAwsEksVersionsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly HostAwsEksVersionInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpMachineTypeInfo {
+	readonly name: string;
+	readonly guestCpus?: number;
+	readonly memoryMb?: number;
+	readonly isSharedCpu: boolean;
+	readonly description?: string;
+}
+
+export interface HostGcpMachineTypesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly machineTypes: readonly HostGcpMachineTypeInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpGkeVersionInfo {
+	readonly version: string;
+	readonly isDefault: boolean;
+	readonly channel?: string;
+}
+
+export interface HostGcpGkeVersionsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly versions: readonly HostGcpGkeVersionInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzurePostgresSkuInfo {
+	readonly skuName: string;
+	readonly tier: string;
+	readonly vCores?: number;
+	readonly memoryGb?: number;
+	readonly zones: readonly string[];
+	readonly zoneRedundantHa: boolean;
+}
+
+export interface HostAzurePostgresSkusPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzurePostgresSkuInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsRdsInstanceClassInfo {
+	readonly name: string;
+	readonly multiAz: boolean;
+}
+
+export interface HostAwsRdsOfferingsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly engine: string;
+	readonly refreshedAt: string;
+	readonly instanceClasses: readonly HostAwsRdsInstanceClassInfo[];
+	readonly versions: readonly string[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpSqlTierInfo {
+	readonly name: string;
+	readonly ramBytes?: number;
+	readonly diskQuotaBytes?: number;
+}
+
+export interface HostGcpSqlTiersPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly tiers: readonly HostGcpSqlTierInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureStorageSkuInfo {
+	readonly name: string;
+	readonly tier: string;
+	readonly kind: string;
+	readonly replication: string;
+	readonly zones: readonly string[];
+	readonly restricted: boolean;
+	readonly restrictionReason?: string;
+}
+
+export interface HostAzureStorageSkusPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly skus: readonly HostAzureStorageSkuInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsAvailabilityZoneInfo {
+	readonly zoneName: string;
+	readonly zoneId?: string;
+	readonly zoneType?: string;
+	readonly state?: string;
+}
+
+export interface HostAwsAvailabilityZonesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly HostAwsAvailabilityZoneInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpZoneInfo {
+	readonly name: string;
+	readonly status?: string;
+}
+
+export interface HostGcpZonesPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly location: string;
+	readonly refreshedAt: string;
+	readonly zones: readonly HostGcpZoneInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAzureResourceGroupInfo {
+	readonly name: string;
+	readonly location: string;
+	readonly state?: string;
+}
+
+export interface HostAzureResourceGroupsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly groups: readonly HostAzureResourceGroupInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostAwsVpcInfo {
+	readonly vpcId: string;
+	readonly cidrBlock?: string;
+	readonly isDefault: boolean;
+	readonly state?: string;
+	readonly name?: string;
+}
+
+export interface HostAwsVpcsPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly region: string;
+	readonly refreshedAt: string;
+	readonly vpcs: readonly HostAwsVpcInfo[];
+	readonly truncated: boolean;
+}
+
+export interface HostGcpNetworkInfo {
+	readonly name: string;
+	readonly autoCreateSubnetworks: boolean;
+	readonly routingMode?: string;
+}
+
+export interface HostGcpNetworksPayload {
+	readonly status: HostAzureVmSizesStatus;
+	readonly detail?: string;
+	readonly refreshedAt: string;
+	readonly networks: readonly HostGcpNetworkInfo[];
+	readonly truncated: boolean;
 }
 
 export interface HostProviderDependency {
@@ -406,11 +741,44 @@ export interface HostEngineInitOfflineReport {
 	readonly summary: string;
 }
 
+/** One saved copy of a .tf file from the recovery history. */
+export interface RecoveryHistoryItem {
+	readonly snapshotId: string;
+	readonly createdAt: number;
+	readonly fileName: string;
+	readonly bytes: number;
+	readonly sha256: string;
+}
+
+/** One Timeline step for the inspector History tab. File names only. No file contents. */
+export interface RecoveryHistoryStep {
+	readonly id: string;
+	readonly at: number;
+	readonly label: string;
+	readonly detail: string;
+	readonly added?: readonly string[];
+	readonly changed?: readonly string[];
+	/** Short tag beside the label (Snapshot, AI, Restore, Checkpoint, Import, Layout). */
+	readonly tag?: string;
+}
+
+export interface RecoveryHistoryScope {
+	readonly kind: 'architecture' | 'file';
+	readonly title: string;
+	readonly fileName?: string;
+	readonly restore: string;
+	/** `revisions`: Restore Center revisions; the step action opens a restore plan. */
+	readonly source?: 'revisions' | 'operations';
+}
+
 export type HostInboundMessage =
-	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null }
+	| { readonly type: 'jumpToStep'; readonly index: number }
+	| { readonly type: 'openSessionPin'; readonly id: string }
+	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
+	| { readonly type: 'graph'; readonly graph: HostGraphSnapshot; readonly viewState?: Partial<HostViewState>; readonly notice?: HostNotice | null; readonly historyCheckpoint?: boolean }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
-	| { readonly type: 'empty'; readonly message: string; readonly start?: HostStartContext }
+	| { readonly type: 'empty'; readonly message: string; readonly start?: HostStartContext; readonly clear?: boolean }
 	| { readonly type: 'validationRunUpdate'; readonly run: HostValidationRun }
 	| { readonly type: 'draftSavePreview'; readonly result: { readonly ok: true; readonly preview: HostDraftSavePreview } | { readonly ok: false; readonly error: HostDraftSaveError } }
 	| { readonly type: 'draftSaveApplied'; readonly result: { readonly ok: true; readonly applied: HostDraftSaveApplied } | { readonly ok: false; readonly error: HostDraftSaveError } }
@@ -420,9 +788,28 @@ export type HostInboundMessage =
 	| { readonly type: 'catalogueSnapshots'; readonly snapshots: readonly HostCatalogueSnapshot[] }
 	| { readonly type: 'liveSchema'; readonly typeName: string; readonly schema: HostFormSchema | null }
 	| { readonly type: 'resourceValues'; readonly sourceRevision: string; readonly values: unknown }
+	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
+	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly steps?: readonly RecoveryHistoryStep[]; readonly scope?: RecoveryHistoryScope; readonly message?: string }
 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
+	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
+	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
+	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
+	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
+	| { readonly type: 'awsInstanceTypes'; readonly data: HostAwsInstanceTypesPayload }
+	| { readonly type: 'awsEksVersions'; readonly data: HostAwsEksVersionsPayload }
+	| { readonly type: 'gcpMachineTypes'; readonly data: HostGcpMachineTypesPayload }
+	| { readonly type: 'gcpGkeVersions'; readonly data: HostGcpGkeVersionsPayload }
+	| { readonly type: 'azurePostgresSkus'; readonly data: HostAzurePostgresSkusPayload }
+	| { readonly type: 'awsRdsOfferings'; readonly data: HostAwsRdsOfferingsPayload }
+	| { readonly type: 'gcpSqlTiers'; readonly data: HostGcpSqlTiersPayload }
+	| { readonly type: 'azureStorageSkus'; readonly data: HostAzureStorageSkusPayload }
+	| { readonly type: 'awsAvailabilityZones'; readonly data: HostAwsAvailabilityZonesPayload }
+	| { readonly type: 'gcpZones'; readonly data: HostGcpZonesPayload }
+	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
+	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
+	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -435,6 +822,9 @@ export type HostInboundMessage =
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'openExport' }
 	| { readonly type: 'openTemplates' }
+	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
+	| { readonly type: 'studioRestorePlan'; readonly requestId: number; readonly result: { readonly plan?: StudioRestorePlan; readonly choices?: readonly string[]; readonly error?: string } }
+	| { readonly type: 'studioRestoreApplied'; readonly requestId: number; readonly ok: boolean }
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'requestTemplateLayout'; readonly requestId: string; readonly addresses?: readonly string[] }
@@ -456,16 +846,27 @@ export interface HostStartContext {
 	readonly moreArchitectures: number;
 }
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
+	| { readonly type: 'requestRecoveryHistory' }
+	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
+	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
+	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
+	| { readonly type: 'requestStudioRestore'; readonly requestId: number; readonly revisionId: string; readonly scope: StudioRestoreScope; readonly files: readonly string[] }
+	| { readonly type: 'applyStudioRestore'; readonly requestId: number; readonly planToken: string }
+	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }
+	| { readonly type: 'saveActivity'; readonly active: boolean }
+	| { readonly type: 'sessionSteps'; readonly steps: readonly { readonly index: number; readonly label: string; readonly at: number; readonly state: 'done' | 'current' | 'undone' }[]; readonly pins: readonly { readonly id: string; readonly label: string; readonly at: number }[] }
+	| { readonly type: 'canvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly recovered?: true }
+	| { readonly type: 'canvasChecks'; readonly findings: readonly { readonly resourceId: string; readonly severity: 'error' | 'warning'; readonly message: string }[] }
 	| { readonly type: 'renderResourceDraft'; readonly resourceId: string; readonly draft: ResourceDraft }
 	| { readonly type: 'openSourceLocation'; readonly sourceRevision: string; readonly fileName: string; readonly line?: number; readonly column?: number }
 	| { readonly type: 'refresh' }
@@ -473,13 +874,31 @@ export type HostOutboundMessage =
 	| { readonly type: 'viewState'; readonly state: HostViewState }
 	| { readonly type: 'requestValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string }
 	| { readonly type: 'cancelValidation' }
-	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }
-	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string }
+	| { readonly type: 'requestDraftSavePreview'; readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string; readonly focusedOnly?: true }
+	| { readonly type: 'applyDraftSave'; readonly fileName: string; readonly contents: string; readonly previewToken: string; readonly auto?: true }
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
+	| { readonly type: 'saveAsNewArchitecture'; readonly files: readonly { readonly fileName: string; readonly contents: string }[]; readonly layout: unknown }
 	| { readonly type: 'requestSaveAllPreview'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[] }
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsInstanceTypes'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsEksVersions'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpMachineTypes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpGkeVersions'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzurePostgresSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsRdsOfferings'; readonly region: string; readonly engine: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpSqlTiers'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureStorageSkus'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsAvailabilityZones'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpZones'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureResourceGroups'; readonly refresh?: boolean }
+	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
+	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }

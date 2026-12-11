@@ -8,15 +8,21 @@ import { FileCode2, FilePlus2, Save, ShieldCheck, TriangleAlert, X } from 'lucid
 import type { HostDraftSaveError, HostSaveAllPreview } from './webviewBridge.ts';
 import type { ProjectFileAddition } from './projectFiles.ts';
 import { describeMerge, describeSaveFinding } from './draftSaveMerge.ts';
+import type { ChangeReviewSummary } from './changeReview.ts';
+import { ChangeReviewProvenance } from './ChangeReviewProvenance.tsx';
 
 export interface SaveAllDialogProps {
 	readonly open: boolean;
 	/** The files the canvas changed, in the order they were sent (project files are listed separately). */
 	readonly fileNames: readonly string[];
+	/** Files exceeding the 16-file guarded batch limit that remain pending for a follow-up Save batch. */
+	readonly deferredFileNames?: readonly string[];
 	readonly busy: boolean;
 	readonly preview: HostSaveAllPreview | null;
 	readonly error: HostDraftSaveError | null;
+	readonly review?: ChangeReviewSummary;
 	readonly onRefreshPreview: () => void;
+	readonly onReviewConflicts?: () => void;
 	/** Opens the single-file save for one file, for a closer look or a different target. */
 	readonly onReviewFile: (fileName: string) => void;
 	readonly onApply: () => void;
@@ -34,7 +40,7 @@ const blockLabel = (key: string) => key === 'terraform' ? 'terraform block' : ke
  * on disk (focused, three-way) and holds the results under one preview token; Apply writes them
  * all, or none if the source changed meanwhile.
  */
-export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefreshPreview, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
+export function SaveAllDialog({ open, fileNames, deferredFileNames = [], busy, preview, error, review, onRefreshPreview, onReviewConflicts, onReviewFile, onApply, onClose, projectFiles = [], includeProjectFiles = false, onToggleProjectFiles }: SaveAllDialogProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
 
@@ -66,6 +72,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 
 	const changed = preview?.files.filter(file => file.changed) ?? [];
 	const canvasFileCount = fileNames.length;
+	const nothingOnDisk = !!preview && changed.length === 0;
 	const findings = preview?.files.reduce((count, file) => count + file.findings.length, 0) ?? 0;
 
 	return (
@@ -94,7 +101,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 			<header className="draft-save-header">
 				<div>
 					<h2 id="save-all-title">Save canvas changes</h2>
-					<p>{canvasFileCount ? `${canvasFileCount} Terraform file${canvasFileCount === 1 ? '' : 's'} changed on the canvas. ` : ''}Each file is merged into the file on disk; comments and fields the canvas does not show are kept.</p>
+					<p>{nothingOnDisk ? 'These files already match the canvas. Nothing will be written.' : <>{canvasFileCount ? `${canvasFileCount} Terraform file${canvasFileCount === 1 ? '' : 's'} changed on the canvas. ` : ''}Each file is merged into the file on disk; comments and fields the canvas does not show are kept.</>}</p>
 				</div>
 				<button type="button" className="quiet-button" aria-label="Close save preview" onClick={onClose}>
 					<X size={16} />
@@ -117,6 +124,22 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 							))}
 						</ul>
 					</section>
+				)}
+				{review && (
+					<ChangeReviewProvenance
+						review={review}
+						onRefreshPreview={onRefreshPreview}
+						onReviewConflicts={onReviewConflicts}
+					/>
+				)}
+				{deferredFileNames.length > 0 && (
+					<div className="draft-save-alert" role="status">
+						<TriangleAlert size={15} />
+						<div>
+							<strong>{deferredFileNames.length} additional {deferredFileNames.length === 1 ? 'file remains' : 'files remain'} for the next Save batch</strong>
+							<span>CloudForge previews up to 16 files per guarded batch. Pending after this save: {deferredFileNames.join(', ')}.</span>
+						</div>
+					</div>
 				)}
 				{error && (
 					<div className="draft-save-alert is-error" role="alert">
@@ -168,7 +191,7 @@ export function SaveAllDialog({ open, fileNames, busy, preview, error, onRefresh
 			<footer className="draft-save-footer">
 				<button type="button" className="quiet-button" disabled={busy} onClick={onRefreshPreview}>Preview again</button>
 				<button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
-				<button type="button" className="primary-button" disabled={busy || !preview || changed.length === 0} onClick={onApply}>
+				<button type="button" className="primary-button" disabled={busy || !preview || changed.length === 0 || (review !== undefined && !review.readiness.canSave)} onClick={onApply}>
 					<Save size={14} />
 					<span>{busy ? 'Saving…' : `Save ${changed.length} file${changed.length === 1 ? '' : 's'}`}</span>
 				</button>

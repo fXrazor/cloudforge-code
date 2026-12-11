@@ -14,7 +14,7 @@ import { parseLibraryMessage, parseTemplateDrop, templateKey } from '../src/temp
 import type { TemplateSummary } from '../src/templates/model.ts';
 import { DEFAULT_WHY_REQUIRED, guideFor } from '../src/templates/parameterGuide.ts';
 import { hclString, parameterFields, renderTfvars, suggestTemplateDraftName, validateParameter, validateParameters } from '../src/templates/parameters.ts';
-import { buildTemplateDiagram, referencedAddresses, shortLabel, templateVariables } from '../src/templates/preview.ts';
+import { buildTemplateDiagram, providerOfType, referencedAddresses, shortLabel, templateVariables } from '../src/templates/preview.ts';
 import { sectionTemplates, templateDescription } from '../src/templates/sections.ts';
 
 const HUB_SPOKE = [
@@ -238,6 +238,18 @@ test('short labels come from the curated table, then the catalogue, then the typ
 	assert.equal(shortLabel('google_dns_managed_zone'), 'Dns managed zone');
 });
 
+test('provider type recognises azuread_* as Azure, like the other providers', () => {
+	assert.equal(providerOfType('azuread_user'), 'azure');
+	assert.equal(providerOfType('azuread_group_member'), 'azure');
+	assert.equal(providerOfType('azurerm_resource_group'), 'azure');
+	assert.equal(providerOfType('azapi_resource'), 'azure');
+	assert.equal(providerOfType('aws_vpc'), 'aws');
+	assert.equal(providerOfType('google_compute_network'), 'gcp');
+	assert.equal(providerOfType('random_id'), 'other');
+	// azuread_ is stripped for the short label, like the other provider prefixes.
+	assert.equal(shortLabel('azuread_user'), 'User');
+});
+
 test('wizard fields follow parameters.schema.json when present and skip ids and secrets', () => {
 	const variables = templateVariables([{
 		fileName: 'variables.tf', contents: `variable "prefix" {
@@ -357,6 +369,9 @@ test('blank draft values preserve defaults and leave a planning reminder for req
 
 test('webview messages are validated before the extension acts on them', () => {
 	assert.deepEqual(parseLibraryMessage({ type: 'ready' }), { type: 'ready' });
+	assert.deepEqual(parseLibraryMessage({ type: 'openFolder' }), { type: 'openFolder' });
+	assert.deepEqual(parseLibraryMessage({ type: 'download', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'download', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
+	assert.deepEqual(parseLibraryMessage({ type: 'downloadOnline', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'downloadOnline', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
 	assert.deepEqual(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' }), { type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: '1.0.0' });
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: '../etc', version: '1.0.0' }), undefined);
 	assert.equal(parseLibraryMessage({ type: 'details', templateId: 'cloudforge.azure.hub-spoke', version: 'latest' }), undefined);
@@ -430,4 +445,28 @@ test('Templates view sections: featured built-ins, My Library and downloads', ()
 	assert.deepEqual(sectionTemplates(list, 'mine').map(t => t.id), ['a.three']);
 	assert.deepEqual(sectionTemplates(list, 'downloaded').map(t => t.id), ['a.four']);
 	assert.equal(templateDescription(summary('a.x', 'builtin', { providers: ['aws', 'gcp'], resourceCount: 9 })), 'AWS + Google Cloud · 9');
+});
+
+test('template wizard CSS prevents flex-shrink input height collapse inside scrolling modal body', async () => {
+	const { readFileSync } = await import('node:fs');
+	const css = readFileSync(new URL('../resources/templates/library.css', import.meta.url), 'utf8');
+	assert.match(css, /\.m-body\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/);
+	assert.match(css, /\.field\s+\.input,\s*\.field\s+select\.input\s*\{[^}]*height:\s*32px[^}]*min-height:\s*32px[^}]*flex-shrink:\s*0/);
+	assert.match(css, /\.m-confirm-close\s*\{/);
+});
+
+test('template wizard guards accidental backdrop click, close button, and Escape when progress exists', async () => {
+	const { readFileSync } = await import('node:fs');
+	const js = readFileSync(new URL('../resources/templates/library.js', import.meta.url), 'utf8');
+	assert.match(js, /function modalHasProgress\(\)/);
+	assert.match(js, /function requestCloseModal\(\)/);
+	assert.match(js, /function confirmCloseBarHtml\(\)/);
+	assert.match(js, /if \(d\.scrim !== undefined\)\s*\{\s*if \(e\.target === el\)\s*\{\s*requestCloseModal\(\);/);
+	assert.match(js, /if \(d\.closeModal !== undefined\)\s*\{\s*requestCloseModal\(\);/);
+	assert.match(js, /data-keep-modal/);
+	assert.match(js, /data-discard-modal/);
+	const closestMatch = js.match(/e\.target\.closest\('([^']+)'\)/);
+	assert.ok(closestMatch, 'delegated click handler must use e.target.closest(...)');
+	assert.match(closestMatch[1], /\[data-keep-modal\]/, 'Keep editing button must be in delegated click selector');
+	assert.match(closestMatch[1], /\[data-discard-modal\]/, 'Discard & close button must be in delegated click selector');
 });

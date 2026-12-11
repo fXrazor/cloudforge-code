@@ -160,3 +160,84 @@ test('NSG checks: unique priority per direction, and inline rules are not mixed 
 	assert.ok(findings.some(item => /d: priority must be a whole number from 100 to 4096/.test(item.message)));
 	assert.ok(findings.some(item => item.severity === 'warning' && /separate rule resource \(extra\)/.test(item.message)));
 });
+
+test('NSG checks: separate rule resources, port/address exclusivity, public admin exposure, and association rules', async () => {
+	const { securityRuleFindings } = await import('./diagnostics.ts');
+	const { bindingKey } = await import('./fieldBindings.ts');
+	const base = (id: string, type: string, extra: Partial<Resource> = {}): Resource => ({
+		id,
+		kind: 'generic',
+		provider: 'azure',
+		catalogue: { type, label: type, service: 'Network', category: 'Security', icon: '', fields: [] },
+		name: id,
+		region: 'uksouth',
+		settings: {},
+		blocks: [],
+		positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } },
+		...extra,
+	});
+	const nsg = base('nsg-app', NSG);
+	const ruleA = base('rule-ssh', 'azurerm_network_security_rule', {
+		settings: {
+			name: 'allow-ssh',
+			priority: '110',
+			direction: 'Inbound',
+			access: 'Allow',
+			protocol: 'Tcp',
+			source_address_prefix: '*',
+			destination_port_range: '22',
+			destination_port_ranges: '["22","2222"]',
+		},
+		resourceRefs: { [bindingKey({ kind: 'setting', name: 'network_security_group_name' })]: { refs: [{ resourceId: 'nsg-app', attribute: 'name' }] } },
+	});
+	const ruleB = base('rule-dup', 'azurerm_network_security_rule', {
+		settings: {
+			name: 'allow-ssh',
+			priority: '110',
+			direction: 'Inbound',
+			access: 'Allow',
+			protocol: 'Tcp',
+			source_address_prefix: '10.0.0.0/8',
+			destination_port_range: '443',
+		},
+		resourceRefs: { [bindingKey({ kind: 'setting', name: 'network_security_group_name' })]: { refs: [{ resourceId: 'nsg-app', attribute: 'name' }] } },
+	});
+	const subnet = base('snet-app', 'azurerm_subnet', { kind: 'subnet', name: 'snet-app' });
+	const fwSubnet = base('snet-fw', 'azurerm_subnet', { kind: 'subnet', name: 'AzureFirewallSubnet' });
+	const assoc1 = base('assoc-1', 'azurerm_subnet_network_security_group_association', {
+		resourceRefs: {
+			[bindingKey({ kind: 'setting', name: 'subnet_id' })]: { refs: [{ resourceId: 'snet-app', attribute: 'id' }] },
+			[bindingKey({ kind: 'setting', name: 'network_security_group_id' })]: { refs: [{ resourceId: 'nsg-app', attribute: 'id' }] },
+		},
+	});
+	const assoc2 = base('assoc-2', 'azurerm_subnet_network_security_group_association', {
+		resourceRefs: {
+			[bindingKey({ kind: 'setting', name: 'subnet_id' })]: { refs: [{ resourceId: 'snet-app', attribute: 'id' }] },
+			[bindingKey({ kind: 'setting', name: 'network_security_group_id' })]: { refs: [{ resourceId: 'nsg-app', attribute: 'id' }] },
+		},
+	});
+	const fwAssoc = base('assoc-fw', 'azurerm_subnet_network_security_group_association', {
+		resourceRefs: {
+			[bindingKey({ kind: 'setting', name: 'subnet_id' })]: { refs: [{ resourceId: 'snet-fw', attribute: 'id' }] },
+			[bindingKey({ kind: 'setting', name: 'network_security_group_id' })]: { refs: [{ resourceId: 'nsg-app', attribute: 'id' }] },
+		},
+	});
+	const orphanNsg = base('nsg-orphan', NSG, {
+		blocks: [{ id: 'r1', type: 'security_rule', values: { name: 'allow-https', priority: '200', direction: 'Inbound', access: 'Allow', destination_port_range: '443', source_address_prefix: '10.0.0.0/8' }, blocks: [] }],
+	});
+
+	const findings = securityRuleFindings({ name: 'a', resources: [nsg, ruleA, ruleB, subnet, fwSubnet, assoc1, assoc2, fwAssoc, orphanNsg], items: [], connections: [] });
+	// Separate rule duplicate priority & duplicate rule name.
+	assert.ok(findings.some(item => item.severity === 'error' && /Priority 110/.test(item.message)));
+	assert.ok(findings.some(item => item.severity === 'error' && /Duplicate rule name "allow-ssh"/.test(item.message)));
+	// Pick-one exclusivity on destination_port_range vs destination_port_ranges.
+	assert.ok(findings.some(item => item.resourceId === 'rule-ssh' && item.severity === 'error' && /destination_port_range.*destination_port_ranges/.test(item.message)));
+	// Public exposure warning for Inbound Allow port 22 from *.
+	assert.ok(findings.some(item => item.resourceId === 'rule-ssh' && item.severity === 'warning' && /22/.test(item.message)));
+	// Duplicate subnet NSG association error.
+	assert.ok(findings.some(item => item.severity === 'error' && /only one.*NSG.*per subnet/i.test(item.message)));
+	// Forbidden NSG association on AzureFirewallSubnet.
+	assert.ok(findings.some(item => item.resourceId === 'assoc-fw' && item.severity === 'error' && /AzureFirewallSubnet/.test(item.message)));
+	// Orphan NSG with rules warns that it is unassociated.
+	assert.ok(findings.some(item => item.resourceId === 'nsg-orphan' && item.severity === 'warning' && /not associated/i.test(item.message)));
+});

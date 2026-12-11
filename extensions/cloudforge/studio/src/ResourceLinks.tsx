@@ -7,7 +7,7 @@ import { Link2, Plus } from 'lucide-react';
 import type { Architecture, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { catalogRevision, ensureTypes, loadProviderIndex, subscribeCatalog, type ProviderId } from './cloudlab-core/catalog/index.ts';
-import { associationCandidates, associationExists, associationOptions, associationTargets, incomingLinks, type AssociationOption } from './resourceLinks.ts';
+import { associationCandidates, associationConflictReason, associationExists, associationOptions, associationTargets, incomingLinks, type AssociationOption } from './resourceLinks.ts';
 import { fieldLabel } from './fieldLabel.ts';
 
 const providerIds: Record<Resource['provider'], ProviderId> = { azure: 'azurerm', aws: 'aws', gcp: 'google' };
@@ -44,16 +44,19 @@ export function ResourceLinks({ resource, architecture, onReveal, onCreateAssoci
 					<span className="meta-label">Associate with</span>
 					{!options.length && <p className="field-help">{candidates.length ? 'Loading association types…' : 'The provider has no association resource for this type.'}</p>}
 					{options.map(option => {
-						const targets = associationTargets(architecture, resource, option).filter(target => !associationExists(architecture, resource, option, target));
+						const selfConflict = associationConflictReason(architecture, resource, option);
+						const allTargets = associationTargets(architecture, resource, option);
+						const targets = selfConflict ? [] : allTargets.filter(target => !associationExists(architecture, resource, option, target) && !associationConflictReason(architecture, resource, option, target));
 						const chosen = targets.find(target => target.id === picked[option.type]) ?? targets[0];
 						const done = !option.other && associationExists(architecture, resource, option);
+						const blockedHint = selfConflict ?? (allTargets.length > 0 && targets.length === 0 ? 'All matching targets are already associated or incompatible.' : undefined);
 						return <div className="links-option" key={option.type}>
 							<div><strong>{option.label}</strong><code>{option.type}</code>{option.description && <small>{option.description}</small>}</div>
 							<div className="links-option-action">
 								{option.other && (targets.length
 									? <select aria-label={'Target for ' + option.label} value={chosen?.id ?? ''} onChange={event => setPicked(previous => ({ ...previous, [option.type]: event.target.value }))}>{targets.map(target => <option key={target.id} value={target.id}>{name(target)}</option>)}</select>
-									: <small className="field-help">Add a {fieldLabel(option.other.refTypes[0].replace(/^(azurerm|aws|google)_/, ''))} to the canvas first.</small>)}
-								<button type="button" className="quiet-button" disabled={done || (!!option.other && !chosen)} onClick={() => onCreateAssociation(resource, option, option.other ? chosen : undefined)}><Plus size={13} aria-hidden="true" />{done ? 'Added' : 'Create'}</button>
+									: <small className="field-help">{blockedHint ?? ('Add a ' + fieldLabel(option.other.refTypes[0].replace(/^(azurerm|aws|google)_/, '')) + ' to the canvas first.')}</small>)}
+								<button type="button" className="quiet-button" disabled={done || !!selfConflict || (!!option.other && !chosen)} onClick={() => onCreateAssociation(resource, option, option.other ? chosen : undefined)}><Plus size={13} aria-hidden="true" />{done ? 'Added' : 'Create'}</button>
 							</div>
 						</div>;
 					})}

@@ -16,6 +16,11 @@ import {
 	parseInspection,
 	parseProjectResult,
 	repositoryFolderName,
+	architectureMarkerName,
+	carryArchitectureId,
+	linkedArchitectureId,
+	localArchitectureFolder,
+	matchingArchitectureFolder,
 	selectDefaultArchitecture,
 	suggestArchitectureName,
 	validateCloneUrl,
@@ -168,6 +173,71 @@ test('git install results are typed', () => {
 	assert.deepEqual(parseGitInstall({ status: 'wingetMissing' }), { status: 'wingetMissing' });
 	assert.equal(parseGitInstall({ status: 'installed', gitVersion: 'rm -rf' }), undefined);
 	assert.equal(parseGitInstall({ status: 'done' }), undefined);
+});
+
+test('local architecture folder comes from sourceRoot and ignores other roots', () => {
+	assert.equal(localArchitectureFolder(['architectures', 'one']), 'one');
+	assert.equal(localArchitectureFolder(['architectures', 'ProjectTest22']), 'ProjectTest22');
+	assert.equal(localArchitectureFolder(['aws']), undefined);
+	assert.equal(localArchitectureFolder(['architectures', '..']), undefined);
+	assert.equal(localArchitectureFolder(['architectures', 'one', 'extra']), undefined);
+	assert.equal(localArchitectureFolder('architectures/one'), undefined);
+});
+
+test('architecture marker name is the formatVersion 1 name field', () => {
+	assert.equal(architectureMarkerName({ formatVersion: 1, name: 'ProjectTest22' }), 'ProjectTest22');
+	assert.equal(architectureMarkerName({ formatVersion: 1, name: 'ProjectTest22', extra: true }), 'ProjectTest22');
+	assert.equal(architectureMarkerName({ formatVersion: 2, name: 'ProjectTest22' }), undefined);
+	assert.equal(architectureMarkerName({ formatVersion: 1, name: '..' }), undefined);
+	assert.equal(architectureMarkerName({ name: 'ProjectTest22' }), undefined);
+	assert.equal(architectureMarkerName(null), undefined);
+});
+
+test('matchingArchitectureFolder uses the marker name, not the display name as a path', () => {
+	const renamed = [
+		{ folder: 'sandbox', markerName: 'ProjectTest22' },
+		{ folder: 'other', markerName: 'Other' },
+	];
+	assert.equal(matchingArchitectureFolder('ProjectTest22', 'sandbox', renamed), 'sandbox');
+	assert.equal(matchingArchitectureFolder('ProjectTest22', undefined, renamed), 'sandbox');
+	assert.equal(matchingArchitectureFolder('ProjectTest22', 'missing', renamed), 'sandbox');
+	assert.equal(matchingArchitectureFolder('ProjectTest22', undefined, [
+		{ folder: 'ProjectTest22', markerName: 'ProjectTest22' },
+	]), 'ProjectTest22');
+	assert.equal(matchingArchitectureFolder('ProjectTest22', 'decoy', [
+		{ folder: 'decoy', markerName: 'Something else' },
+		{ folder: 'sandbox', markerName: 'ProjectTest22' },
+	]), 'sandbox');
+	assert.equal(matchingArchitectureFolder('ProjectTest22', undefined, [
+		{ folder: 'a', markerName: 'ProjectTest22' },
+		{ folder: 'b', markerName: 'ProjectTest22' },
+	]), undefined);
+	assert.equal(matchingArchitectureFolder('ProjectTest22', '..', [
+		{ folder: '..', markerName: 'ProjectTest22' },
+	]), undefined);
+	assert.equal(matchingArchitectureFolder('ProjectTest22', 'sandbox', []), undefined);
+});
+
+test('linkedArchitectureId prefers the open canvas, then the architecture the project remembers', () => {
+	const architectures = [{ architectureId: 'a' }, { architectureId: 'b' }];
+	assert.equal(linkedArchitectureId(architectures, 'a', 'b'), 'b');
+	assert.equal(linkedArchitectureId(architectures, 'a', undefined), 'a');
+	assert.equal(linkedArchitectureId(architectures, undefined, 'b'), 'b');
+	assert.equal(linkedArchitectureId(architectures, 'missing', 'b'), 'b');
+	assert.equal(linkedArchitectureId(architectures, 'gone', 'also-gone'), undefined);
+	assert.equal(linkedArchitectureId([], 'a', 'b'), undefined);
+});
+
+test('carryArchitectureId follows an architecture to its new id by name after a reconnect', () => {
+	const before = [{ architectureId: 'w1-architecture-1', displayName: 'Hub' }, { architectureId: 'w1-architecture-2', displayName: 'Spoke' }];
+	const after = [{ architectureId: 'w2-architecture-1', displayName: 'Hub' }, { architectureId: 'w2-architecture-2', displayName: 'Spoke' }];
+	assert.deepEqual([
+		carryArchitectureId(before, after, 'w1-architecture-2'),
+		carryArchitectureId(after, after, 'w2-architecture-1'),
+		carryArchitectureId(before, after, undefined),
+		carryArchitectureId(before, after, 'unknown'),
+		carryArchitectureId(before, [...after, { architectureId: 'w2-architecture-3', displayName: 'Spoke' }], 'w1-architecture-2'),
+	], ['w2-architecture-2', 'w2-architecture-1', undefined, undefined, undefined]);
 });
 
 test('selectDefaultArchitecture prefers remembered available architecture and skips unavailable repos', () => {

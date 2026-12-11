@@ -47,6 +47,31 @@ export const LAYOUT = {
 	foldWidth: 1100,
 } as const;
 
+/** True when a resource's saved canvas position violates its container or overlaps a sibling. */
+export function hasLayoutViolations(architecture: Architecture): boolean {
+	type Bounds = { left: number; top: number; right: number; bottom: number };
+	const bounds = new Map(architecture.resources.map(resource => {
+		const { x, y } = resource.positions.visual;
+		const icon = resourceIconSize(resource);
+		const size = isResourceContainer(resource) ? resource.containerSize ?? { width: 440, height: 300 } : undefined;
+		const width = size?.width ?? Math.max(140, icon);
+		const left = size ? x : x + (icon - width) / 2;
+		return [resource.id, { left, top: y, right: left + width, bottom: y + (size?.height ?? icon + 40) }];
+	}));
+	const siblings = new Map<string | undefined, Bounds[]>();
+	for (const resource of architecture.resources) {
+		const parentId = visualAncestors(architecture, resource)[0]?.id;
+		const box = bounds.get(resource.id)!;
+		const parent = parentId ? bounds.get(parentId) : undefined;
+		if (parent && (box.left < parent.left || box.right > parent.right || box.top < parent.top + 40 || box.bottom > parent.bottom)) { return true; }
+		const group = siblings.get(parentId) ?? [];
+		if (group.some(other => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom)) { return true; }
+		group.push(box);
+		siblings.set(parentId, group);
+	}
+	return false;
+}
+
 /** `[before, after]`: `after` uses `before` (Terraform reference) or a drawn line runs from before to after. */
 export type LayoutPair = readonly [string, string];
 
@@ -112,7 +137,7 @@ export function suggestVisualContainers(architecture: Architecture, pairs: reado
 		const chains = ids.map(id => chain(id));
 		return chains[0]?.find(candidate => chains.every(item => item.includes(candidate)));
 	};
-	const leaves = architecture.resources.filter(resource => !isResourceContainer(resource) && movable(resource));
+	const leaves = architecture.resources.filter(resource => !isResourceContainer(resource) && !typeOf(resource).startsWith('kubernetes_') && resource.visualParentId !== null && movable(resource));
 	const top = (id: string) => chain(id).at(-1);
 	// 1. Network attachment: subnets referenced directly. A loose resource (no resource group of its
 	// own) moves only when everything it uses sits under the same top container: a firewall rule that

@@ -16,6 +16,10 @@ import {
 	parsePortableBundleExport,
 	parseProviderUpgradeApply,
 	parseProviderUpgradePreview,
+	parseRecoverySnapshots,
+	parseRecoverySourceRevision,
+	parseRestoreSnapshotApply,
+	parseRestoreSnapshotPreview,
 	parseUpgradeJournalRecovery
 } from '../src/project/architectureWorkflows.ts';
 
@@ -182,4 +186,47 @@ test('Stage 8C provider upgrade preview, apply, and journal recovery parsers & M
 	assert.ok(recovery);
 	assert.equal(recovery.recovered, true);
 	assert.deepEqual(recovery.restoredFiles, ['versions.tf']);
+});
+
+test('Stage 16 recovery parsers keep well-formed snapshots and reject malformed previews and results', () => {
+	const id = '0123456789abcdef0123456789abcdef';
+	const listed = parseRecoverySnapshots({
+		workspaceId: 'ws', architectureId: 'arch', truncated: false,
+		snapshots: [
+			{ snapshotId: id, createdAt: '1733400000000', fileName: 'main.tf', bytes: 42, sha256: REV_A },
+			{ snapshotId: id, createdAt: '1733400000001', fileName: 'app.tf.json', bytes: 4, sha256: REV_A },
+			{ snapshotId: id, createdAt: '1733400000002', fileName: 'notes.tofu', bytes: 4, sha256: REV_A },
+			{ snapshotId: '../main.tf', createdAt: '1733400000000', fileName: 'main.tf', bytes: 42, sha256: REV_A },
+			{ snapshotId: id, createdAt: 'yesterday', fileName: 'main.tf', bytes: 42, sha256: REV_A },
+			{ snapshotId: id, createdAt: '1733400000000', fileName: 'terraform.tfstate', bytes: 42, sha256: REV_A },
+			{ snapshotId: id, createdAt: '1733400000000', fileName: '../secret.tf', bytes: 42, sha256: REV_A }
+		]
+	});
+	const preview = { sourceRevision: REV_A, snapshotId: id, fileName: 'main.tf', created: false, beforeSha256: null, afterSha256: REV_B, addedLines: 3, removedLines: 1, findings: [], previewToken: 'restore-abc' };
+	assert.deepEqual({
+		listed,
+		notAList: parseRecoverySnapshots({ snapshots: 'none' }),
+		preview: parseRestoreSnapshotPreview(preview),
+		previewWithoutToken: parseRestoreSnapshotPreview({ ...preview, previewToken: '' }),
+		applied: parseRestoreSnapshotApply({ fileName: 'main.tf', created: false, newSourceRevision: REV_B, bytesWritten: 10, recoverySnapshotId: id }),
+		appliedWithoutUndo: parseRestoreSnapshotApply({ fileName: 'main.tf', created: true, newSourceRevision: REV_B, recoverySnapshotId: null }),
+		appliedBadRevision: parseRestoreSnapshotApply({ fileName: 'main.tf', created: false, newSourceRevision: 'x' })
+	}, {
+		listed: [
+			{ snapshotId: id, createdAt: 1733400000000, fileName: 'main.tf', bytes: 42, sha256: REV_A },
+			{ snapshotId: id, createdAt: 1733400000001, fileName: 'app.tf.json', bytes: 4, sha256: REV_A },
+			{ snapshotId: id, createdAt: 1733400000002, fileName: 'notes.tofu', bytes: 4, sha256: REV_A },
+		],
+		notAList: undefined,
+		preview: { sourceRevision: REV_A, snapshotId: id, fileName: 'main.tf', created: false, addedLines: 3, removedLines: 1, previewToken: 'restore-abc' },
+		previewWithoutToken: undefined,
+		applied: { fileName: 'main.tf', created: false, newSourceRevision: REV_B, recoverySnapshotId: id },
+		appliedWithoutUndo: { fileName: 'main.tf', created: true, newSourceRevision: REV_B },
+		appliedBadRevision: undefined
+	});
+	assert.equal(parseRecoverySourceRevision({ sourceRevision: REV_A, snapshots: [] }), REV_A);
+	assert.equal(parseRecoverySourceRevision({ snapshots: [] }), undefined);
+	const withText = parseRestoreSnapshotPreview({ ...preview, restoredContents: '# keep\r\n' });
+	assert.equal(withText?.restoredContents, '# keep\r\n');
+	assert.equal(parseRestoreSnapshotPreview({ ...preview, restoredContents: 'a\u0000b' }), undefined);
 });

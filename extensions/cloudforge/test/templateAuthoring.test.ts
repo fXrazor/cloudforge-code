@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { highestVersion, localTemplateId, nextVersion, normaliseTags, prepareTemplateFiles, sanitiseTerraform } from '../src/templates/authoring.ts';
+import { highestVersion, localTemplateId, nextVersion, normaliseTags, prepareTemplateFiles, sanitiseTerraform, sortVersionsDesc, templateVersionHistory } from '../src/templates/authoring.ts';
 
 const MAIN = `terraform {
   required_providers {
@@ -98,4 +98,19 @@ test('ids, versions and tags', () => {
 	assert.equal(nextVersion('1.2.3-beta.1', 'major'), '2.0.0');
 	assert.equal(highestVersion(['1.2.0', '1.10.0', '1.9.9']), '1.10.0');
 	assert.deepEqual(normaliseTags('Lab, AZ-104 , lab,  work stuff'), ['lab', 'az-104', 'work-stuff']);
+});
+
+test('versions sort newest-first and group by template id for a Versions view', () => {
+	assert.deepEqual(sortVersionsDesc(['1.2.0', '1.10.0', '1.9.9', '2.0.0-rc.1']), ['2.0.0-rc.1', '1.10.0', '1.9.9', '1.2.0']);
+	assert.equal(highestVersion([]), undefined);
+
+	const history = templateVersionHistory([
+		{ id: 'mine.hub', version: '1.0.0' },
+		{ id: 'mine.net', version: '0.2.0' },
+		{ id: 'mine.hub', version: '1.2.0' },
+		{ id: 'mine.hub', version: '1.10.0' },
+	]);
+	assert.deepEqual([...history.keys()], ['mine.hub', 'mine.net']);
+	assert.deepEqual(history.get('mine.hub')!.map(t => t.version), ['1.10.0', '1.2.0', '1.0.0']);
+	assert.deepEqual(history.get('mine.net')!.map(t => t.version), ['0.2.0']);
 });

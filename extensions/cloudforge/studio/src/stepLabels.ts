@@ -1,0 +1,137 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// Plain names for canvas undo steps, for the session step list (a Photoshop-style History).
+
+import type { Architecture, Edit, History, HistoryStepMeta } from './model.ts';
+
+const ITEM_NAMES: Record<string, string> = { frame: 'frame', note: 'sticky note', text: 'text', shape: 'shape', ink: 'drawing', icon: 'icon' };
+
+function nameOf(architecture: Architecture, id: string): string {
+	const resource = architecture.resources.find(item => item.id === id);
+	if (resource) {
+		return resource.label || resource.name || 'resource';
+	}
+	const item = architecture.items.find(entry => entry.id === id);
+	if (item) {
+		const text = item.text?.trim().split(/\s+/).slice(0, 4).join(' ');
+		return text ? `${ITEM_NAMES[item.kind] ?? 'item'} “${text.length > 28 ? text.slice(0, 27) + '…' : text}”` : ITEM_NAMES[item.kind] ?? 'item';
+	}
+	return 'item';
+}
+
+function many(architecture: Architecture, ids: readonly string[], verb: string): string {
+	return ids.length === 1 ? `${verb} ${nameOf(architecture, ids[0])}` : `${verb} ${ids.length} items`;
+}
+
+/** What one edit did, in a few words. `before` is the canvas just before the edit. */
+export function describeEdit(action: Edit, before: Architecture): string {
+	switch (action.type) {
+		case 'move': case 'moveItem': return `Moved ${nameOf(before, action.id)}`;
+		case 'placeResource': return `Placed ${nameOf(before, action.id)}`;
+		case 'resizeContainer': case 'resizeResource': case 'resizeItem': return `Resized ${nameOf(before, action.id)}`;
+		case 'add': return `Added ${action.resource.label || action.resource.name || 'resource'}`;
+		case 'insert': case 'mergeArchitecture': return `Added ${action.architecture.resources.length + action.architecture.items.length} items`;
+		case 'applyContent': return action.label ?? 'Applied a layout';
+		case 'delete': case 'deleteItem': return `Deleted ${nameOf(before, action.id)}`;
+		case 'addItem': case 'addConnectedItem': return `Added ${ITEM_NAMES[action.item.kind] ?? 'item'}`;
+		case 'updateItem': return action.patch.text !== undefined ? `Edited text of ${nameOf(before, action.id)}` : `Styled ${nameOf(before, action.id)}`;
+		case 'update': return action.patch.name !== undefined || action.patch.label !== undefined ? `Renamed ${nameOf(before, action.id)}` : `Changed settings of ${nameOf(before, action.id)}`;
+		case 'applyResourceCode': return action.resources.length === 1 ? `Edited code of ${nameOf(before, action.resources[0].id)}` : `Edited code of ${action.resources.length} resources`;
+		case 'connect': case 'connectEndpoints': return 'Connected two items';
+		case 'updateConnection': case 'styleDependency': return 'Styled a connector';
+		case 'reverseConnection': return 'Reversed a connector';
+		case 'reconnectConnection': return 'Reconnected a connector';
+		case 'deleteConnection': return 'Deleted a connector';
+		case 'useInheritance': case 'bindVariable': case 'setListEntries': case 'bindResourceRef': return `Changed a field of ${nameOf(before, action.id)}`;
+		case 'importVariables': case 'addVariables': case 'saveVariable': case 'deleteVariable': return 'Changed variables';
+		case 'saveOutput': case 'deleteOutput': return 'Changed outputs';
+		case 'renameArchitecture': return `Renamed architecture to ${action.name}`;
+		case 'resolveSourceConflicts': return 'Resolved conflicts';
+		case 'canvas': {
+			const command = action.command;
+			switch (command.kind) {
+				case 'move': return many(before, Object.keys(command.positions), 'Moved');
+				case 'style': return many(before, command.ids, 'Styled');
+				case 'lock': return many(before, command.ids, command.locked ? 'Locked' : 'Unlocked');
+				case 'delete': return many(before, command.ids, 'Deleted');
+				case 'group': return many(before, command.ids, 'Grouped');
+				case 'ungroup': return many(before, command.ids, 'Ungrouped');
+				case 'arrange': return many(before, command.ids, command.direction === 'front' || command.direction === 'forward' ? 'Brought forward' : 'Sent back');
+				case 'duplicate': return `Duplicated ${command.fragment.resources.length + command.fragment.items.length} items`;
+				case 'resize': return many(before, command.ids, 'Resized');
+				case 'rotate': return many(before, command.ids, 'Rotated');
+				case 'frameSelection': return `Framed ${command.ids.length} items`;
+				case 'fitFrame': return `Fitted ${nameOf(before, command.id)}`;
+				case 'convertItem': return many(before, command.ids, 'Changed type of');
+				case 'spawnConnected': return 'Added a connected item';
+				case 'addItems': return `Added ${command.items.length} items`;
+				case 'layout': return 'Arranged the diagram';
+			}
+		}
+	}
+	return 'Edited the canvas';
+}
+
+export interface SessionStepRow {
+	/** The state this row stands for: the canvas right after this step (0 is the start of the session). */
+	readonly index: number;
+	readonly label: string;
+	readonly at: number;
+	/** `current`: the canvas now. `done`: before now, click to go back. `undone`: undone, click to redo up to it. */
+	readonly state: 'done' | 'current' | 'undone';
+}
+
+/** The canvas right after step `index` (0 is the start of the session), or undefined when out of range. */
+export function architectureAt(history: Pick<History, 'past' | 'present' | 'future'>, index: number): Architecture | undefined {
+	const past = history.past.length;
+	if (index < 0 || index > past + history.future.length) {
+		return undefined;
+	}
+	return index < past ? history.past[index] : index === past ? history.present : history.future[index - past - 1];
+}
+
+/** A Photoshop-style snapshot of the canvas this session: click it to bring the canvas back to it. */
+export interface SessionPin {
+	readonly id: string;
+	readonly label: string;
+	readonly at: number;
+	readonly architecture: Architecture;
+}
+
+export const MAX_SESSION_PINS = 20;
+
+/** Pins the canvas right after step `index`. Same step twice is one pin; the oldest pin goes past the limit. */
+export function pinStep(pins: readonly SessionPin[], history: Pick<History, 'past' | 'present' | 'future' | 'steps'>, index: number, now = Date.now()): readonly SessionPin[] {
+	const architecture = architectureAt(history, index);
+	if (!architecture || pins.some(pin => pin.architecture === architecture)) {
+		return pins;
+	}
+	const row = sessionStepRows(history).find(item => item.index === index);
+	const pin: SessionPin = { id: `pin-${now}-${index}`, label: row?.label ?? 'Canvas', at: now, architecture };
+	return [pin, ...pins].slice(0, MAX_SESSION_PINS);
+}
+
+/** The session step list, newest first, ending with "Start of session". */
+export function sessionStepRows(history: Pick<History, 'past' | 'future' | 'steps'>): SessionStepRow[] {
+	const past = history.past.length;
+	const future = history.future.length;
+	const named = (list: readonly HistoryStepMeta[] | undefined, at: number, count: number, fromEnd: boolean) => {
+		const source = list ?? [];
+		const offset = fromEnd ? source.length - count : 0;
+		return source[offset + at] ?? { label: 'Edited the canvas', at: 0 };
+	};
+	const rows: SessionStepRow[] = [];
+	for (let j = future - 1; j >= 0; j--) {
+		const meta = named(history.steps?.future, j, future, false);
+		rows.push({ index: past + j + 1, label: meta.label, at: meta.at, state: 'undone' });
+	}
+	for (let i = past - 1; i >= 0; i--) {
+		const meta = named(history.steps?.past, i, past, true);
+		rows.push({ index: i + 1, label: meta.label, at: meta.at, state: i === past - 1 ? 'current' : 'done' });
+	}
+	rows.push({ index: 0, label: 'Start of session', at: 0, state: past === 0 ? 'current' : 'done' });
+	return rows;
+}

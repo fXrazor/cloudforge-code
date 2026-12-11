@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isArchitectureSourceName, planTemplateImport, setVariableDefault } from '../src/templates/importPlan.ts';
+import { isArchitectureSourceName, planTemplateImport, setVariableDefault, templateDraftFiles } from '../src/templates/importPlan.ts';
 
 const EXISTING = [
 	{
@@ -141,6 +141,29 @@ test('import planner reuses matching variables, renames colliding resources and 
 	assert.match(added, /address_prefixes\s*=\s*\["10\.0\.2\.0\/24"\]/);
 });
 
+test('fresh template drafts consolidate root HCL and keep override and parameter files intact', () => {
+	const files = templateDraftFiles([
+		{ fileName: 'template-vnet.tf', contents: '# Network\nresource "azurerm_virtual_network" "hub" {}\n' },
+		{ fileName: 'outputs.tf', contents: 'output "name" { value = azurerm_virtual_network.hub.name }\n' },
+		{ fileName: 'config_override.tf', contents: '# Terraform loads overrides separately\n' },
+		{ fileName: 'terraform.tfvars', contents: 'location = "uksouth"\n' },
+		{ fileName: 'modules/vnet/main.tf', contents: '# Child module\n' },
+	]);
+	assert.deepEqual(files.map(file => file.fileName), ['main.tf', 'config_override.tf', 'terraform.tfvars', 'modules/vnet/main.tf']);
+	assert.match(files[0].contents, /# Network[\s\S]*output "name"/);
+	assert.equal(files[2].contents, 'location = "uksouth"\n');
+});
+
+test('add to an empty or scaffold-only architecture uses main.tf', () => {
+	for (const existing of [[], [{ fileName: 'versions.tf', contents: 'terraform { required_version = ">= 1.0" }' }]]) {
+		const result = planTemplateImport({
+			architectureName: 'new', templateId: 'test.network', templateName: 'Network', templateVersion: '1', existing,
+			template: [{ fileName: 'template-network.tf', contents: 'resource "azurerm_virtual_network" "hub" {}' }],
+		});
+		assert.equal(result.files[0].fileName, 'main.tf');
+	}
+});
+
 test('import planner keeps free names and does not invent remaps', () => {
 	const result = planTemplateImport({
 		architectureName: 'empty',
@@ -202,6 +225,36 @@ test('import planner picks a free file name when the preferred template file alr
 		template: [{ fileName: 'main.tf', contents: 'resource "azurerm_resource_group" "rg" { name = "rg" }\n' }],
 	});
 	assert.equal(result.files[0].fileName, 'template-azure-basic-vnet-2.tf');
+});
+
+test('import planner writes entered values for new variables into a new auto.tfvars file', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub-network',
+		templateId: 'cloudforge.azure.secure-spoke',
+		templateName: 'Azure Secure Spoke',
+		templateVersion: '2.0.0',
+		existing: EXISTING,
+		template: TEMPLATE,
+		parameterFileContents: 'spoke_cidr = "10.8.0.0/16"\n',
+	});
+	const vars = result.files.find(file => file.fileName.endsWith('.auto.tfvars'));
+	assert.equal(vars?.fileName, 'template-azure-secure-spoke.auto.tfvars');
+	assert.match(vars?.contents ?? '', /spoke_cidr = "10\.8\.0\.0\/16"/);
+	assert.match(result.summary, /template-azure-secure-spoke\.auto\.tfvars/);
+	assert.equal(isArchitectureSourceName(vars!.fileName), true);
+});
+
+test('a second add keeps the auto.tfvars suffix Terraform loads on its own', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub',
+		templateId: 'cloudforge.azure.basic-vnet',
+		templateName: 'Basic VNet',
+		templateVersion: '1.1.0',
+		existing: [{ fileName: 'template-azure-basic-vnet.auto.tfvars', contents: 'prefix = "hub"\n' }],
+		template: [{ fileName: 'main.tf', contents: 'resource "azurerm_resource_group" "rg" { name = "rg" }\n' }],
+		parameterFileContents: 'prefix = "spoke"\n',
+	});
+	assert.equal(result.files.find(file => file.fileName.endsWith('.auto.tfvars'))?.fileName, 'template-azure-basic-vnet-2.auto.tfvars');
 });
 
 test('architecture source names are terraform files and not state, locks or nested paths', () => {

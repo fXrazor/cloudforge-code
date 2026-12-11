@@ -8,12 +8,35 @@ import { resourceDefinition } from './fixture.ts';
 
 export type FieldImpact = { kind: 'replacement' | 'restart'; source: string; docsUrl?: string };
 
+/**
+ * Resolve a field's description by exact path, searching top-level attributes AND nested block
+ * attributes (Q13). A nested attribute such as `ingress.http_tokens` lives on its block, not on
+ * `schema.attributes`, so a flat lookup would miss it and read an unrelated description. An exact
+ * `path`/`name` match wins; a block attribute is only used when its full path matches `field`.
+ */
+export function resolveFieldDescription(schema: HostFormSchema | undefined, field: string): string {
+	if (!schema) {
+		return '';
+	}
+	const top = schema.attributes.find(attribute => attribute.path === field || attribute.name === field);
+	if (top) {
+		return top.description;
+	}
+	for (const block of schema.blocks) {
+		const nested = block.attributes.find(attribute => attribute.path === field || attribute.name === field);
+		if (nested) {
+			return nested.description;
+		}
+	}
+	return '';
+}
+
 /** Guidance is advisory. Only a plan against the actual state can confirm an operation. */
 export function fieldImpact(resource: Resource, path: string[], schema?: HostFormSchema): FieldImpact | undefined {
 	if (schema?.kind === 'dataSource') { return undefined; }
 	const field = path.filter(part => !/^\d+$/.test(part)).join('.');
-	const description = schema?.attributes.find(attribute => attribute.path === field || attribute.name === field)?.description
-		?? resource.catalogue?.fields.find(attribute => attribute.name === field)?.description ?? '';
+	const description = resolveFieldDescription(schema, field)
+		|| (resource.catalogue?.fields.find(attribute => attribute.name === field)?.description ?? '');
 	const version = schema?.providerVersion ?? resource.catalogue?.providerVersion;
 	const source = schema ? 'Workspace schema · ' + schema.providerVersion : version ? 'Catalogue guidance · ' + version : undefined;
 	// Avoid unrelated words such as auto_replace_on_failure or replacement environment.

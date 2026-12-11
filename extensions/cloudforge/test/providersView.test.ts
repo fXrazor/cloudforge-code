@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BROWSE_GROUPS, buildProvidersModel, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderLibraryMessage, parseProviderVersions, projectNextAction, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
+import { BROWSE_GROUPS, OPENTOFU_REGISTRY_HOST, PROVIDER_ARTIFACT_TAXONOMY, TERRAFORM_REGISTRY_HOST, browseGroupsForRegistry, buildProvidersModel, classifyVersionConstraintFit, compareVersionsDesc, isProviderAddress, newestMatchingVersion, parseProviderLibraryMessage, parseProviderVersions, projectNextAction, providerGuidance, registryDisplayName, registryHostOf, registryPageUrl, shortProviderName, versionMatchesConstraint } from '../src/providers/model.ts';
 import type { CanvasDependencyReport } from '../src/canvas/protocol.ts';
 
 const AZ = 'registry.terraform.io/hashicorp/azurerm';
@@ -132,4 +132,72 @@ test('unlocked project rows carry their constraint', () => {
 	const model = buildProvidersModel({ report, packages: [], snapshots: [] });
 	assert.equal(model.project[0].status, 'unlocked');
 	assert.equal(model.project[0].constraint, '~> 5.0');
+});
+
+test('registry host helpers identify Terraform, OpenTofu, and custom registries', () => {
+	assert.equal(TERRAFORM_REGISTRY_HOST, 'registry.terraform.io');
+	assert.equal(OPENTOFU_REGISTRY_HOST, 'registry.opentofu.org');
+	assert.equal(registryHostOf('registry.terraform.io/hashicorp/azurerm'), 'registry.terraform.io');
+	assert.equal(registryHostOf('registry.opentofu.org/hashicorp/azurerm'), 'registry.opentofu.org');
+	assert.equal(registryHostOf('registry.example.internal/acme/widget'), 'registry.example.internal');
+	assert.equal(registryHostOf('hashicorp/azurerm'), undefined);
+	assert.equal(registryDisplayName('registry.terraform.io/hashicorp/azurerm'), 'Terraform Registry');
+	assert.equal(registryDisplayName('registry.opentofu.org/hashicorp/azurerm'), 'OpenTofu Registry');
+	assert.equal(registryDisplayName('registry.opentofu.org'), 'OpenTofu Registry');
+	assert.equal(registryDisplayName('registry.example.internal/acme/widget'), 'registry.example.internal');
+});
+
+test('curated browse groups project cleanly for both Terraform and OpenTofu registries', () => {
+	const tfGroups = browseGroupsForRegistry(TERRAFORM_REGISTRY_HOST);
+	const tofuGroups = browseGroupsForRegistry(OPENTOFU_REGISTRY_HOST);
+	const tfAddresses = tfGroups.flatMap(group => group.providers.map(provider => provider.address));
+	const tofuAddresses = tofuGroups.flatMap(group => group.providers.map(provider => provider.address));
+	assert.equal(tfAddresses.length, 18);
+	assert.equal(tofuAddresses.length, 18);
+	assert.equal(new Set(tfAddresses).size, tfAddresses.length);
+	assert.equal(new Set(tofuAddresses).size, tofuAddresses.length);
+	assert.ok(tfAddresses.every(address => address.startsWith('registry.terraform.io/') && isProviderAddress(address) && address === address.toLowerCase()));
+	assert.ok(tofuAddresses.every(address => address.startsWith('registry.opentofu.org/') && isProviderAddress(address) && address === address.toLowerCase()));
+	assert.ok(tofuGroups.every(group => group.providers.every(provider => (provider.purpose ?? '').length > 10)));
+});
+
+test('provider guidance distinguishes AzureRM, AzAPI, and Microsoft Entra ID boundaries without fabricating unknown providers', () => {
+	const azurerm = providerGuidance('registry.terraform.io/hashicorp/azurerm');
+	const azapi = providerGuidance('registry.opentofu.org/azure/azapi');
+	const azuread = providerGuidance('registry.opentofu.org/hashicorp/azuread');
+	assert.ok(azurerm?.purpose && azapi?.purpose && azuread?.purpose);
+	assert.notEqual(azurerm.purpose, azuread.purpose);
+	assert.notEqual(azapi.purpose, azuread.purpose);
+	assert.match(azuread.studioSupportNote ?? '', /visual.*form|HCL/i);
+	assert.equal(providerGuidance('registry.opentofu.org/acme/unknown-widget'), undefined);
+});
+
+test('version constraint fit distinguishes matching, outside, and unconstrained releases', () => {
+	assert.equal(classifyVersionConstraintFit('5.14.2', '~> 5.14'), 'fits');
+	assert.equal(classifyVersionConstraintFit('6.0.0', '~> 5.14'), 'outside');
+	assert.equal(classifyVersionConstraintFit('5.14.2', undefined), 'none');
+	assert.equal(classifyVersionConstraintFit('5.14.2', '   '), 'none');
+	assert.equal(classifyVersionConstraintFit('4.0.0-beta1', '>= 3.0'), 'outside');
+});
+
+test('browseOther message strictly validates optional registry host', () => {
+	assert.deepEqual(parseProviderLibraryMessage({ type: 'browseOther' }), { type: 'browseOther' });
+	assert.deepEqual(parseProviderLibraryMessage({ type: 'browseOther', registry: 'registry.opentofu.org' }), { type: 'browseOther', registry: 'registry.opentofu.org' });
+	assert.deepEqual(parseProviderLibraryMessage({ type: 'browseOther', registry: 'REGISTRY.TERRAFORM.IO' }), { type: 'browseOther', registry: 'registry.terraform.io' });
+	assert.equal(parseProviderLibraryMessage({ type: 'browseOther', registry: 'evil.example' }), undefined);
+	assert.equal(parseProviderLibraryMessage({ type: 'browseOther', registry: 'https://registry.opentofu.org' }), undefined);
+});
+
+test('artifact taxonomy separates providers, schemas, modules, and templates', () => {
+	assert.deepEqual(PROVIDER_ARTIFACT_TAXONOMY.map(item => item.id), ['provider', 'schema', 'module', 'template']);
+	assert.ok(PROVIDER_ARTIFACT_TAXONOMY.every(item => item.label.length > 0 && item.summary.length > 10 && item.boundary.length > 10));
+});
+
+test('registryPageUrl maps Terraform and OpenTofu providers to their official public pages', () => {
+	assert.equal(registryPageUrl('registry.terraform.io/hashicorp/azurerm', '5.14.0'), 'https://registry.terraform.io/providers/hashicorp/azurerm/5.14.0');
+	assert.equal(registryPageUrl('registry.terraform.io/hashicorp/azurerm'), 'https://registry.terraform.io/providers/hashicorp/azurerm/latest');
+	assert.equal(registryPageUrl('registry.opentofu.org/hashicorp/azurerm', '5.14.0'), 'https://search.opentofu.org/provider/hashicorp/azurerm/v5.14.0');
+	assert.equal(registryPageUrl('registry.opentofu.org/hashicorp/azurerm'), 'https://search.opentofu.org/provider/hashicorp/azurerm');
+	assert.equal(registryPageUrl('registry.opentofu.org/hashicorp/azurerm', '../bad'), 'https://search.opentofu.org/provider/hashicorp/azurerm');
+	assert.equal(registryPageUrl('registry.example.internal/acme/widget', '1.0.0'), undefined);
 });

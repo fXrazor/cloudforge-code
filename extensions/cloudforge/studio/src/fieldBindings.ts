@@ -68,7 +68,15 @@ export function findResourceBlock(blocks: ResourceBlock[], id: string): Resource
 
 export function regionAttribute(resource: Resource): 'location' | 'region' | undefined {
 	const fields = getDef(resourceDefinition(resource).type)?.attributes ?? resource.catalogue?.fields ?? [];
-	return fields.some(field=>field.name==='location') ? 'location' : fields.some(field=>field.name==='region') ? 'region' : undefined;
+	const writable = (name: string) => fields.some(field => field.name === name && !(field as { readOnly?: boolean }).readOnly);
+	return writable('location') ? 'location' : writable('region') ? 'region' : undefined;
+}
+
+export function acceptsAzureRegionInput(resource: Resource): boolean {
+	const type = resourceDefinition(resource).type;
+	if (resource.provider !== 'azure' || !type.startsWith('azurerm_') || Object.hasOwn(resource.terraformExtras?.attrs ?? {}, 'location')) { return false; }
+	const field = (getDef(type)?.attributes ?? resource.catalogue?.fields)?.find(item => item.name === 'location');
+	return field?.type === 'string' && !('readOnly' in field && field.readOnly);
 }
 
 export function canBindField(resource: Resource, target: FieldTarget): boolean {
@@ -87,7 +95,7 @@ export function fieldDefinition(resource: Resource, target: FieldTarget, liveSch
 		: curatedAttrs;
 	const lookup = (attributes: AttrDef[], path: string[]): AttrDef | undefined => { const field = attributes.find(item => item.name === path[0]); return path.length > 1 ? lookup(field?.children ?? [], path.slice(1)) : field; };
 	if (target.kind === 'name' || target.kind === 'region') { return { name: target.kind, type: 'string', description: '' }; }
-	if (target.kind === 'setting') { const field = lookup(attrs, resource.catalogue ? [target.name] : fieldPath(target.name)); const descriptor = resource.catalogue?.fields.find(field => field.name === target.name); return withInferredReferenceTypes(typeName, field ?? (!live && descriptor ? { ...descriptor, description: descriptor.description ?? '' } : undefined)); }
+	if (target.kind === 'setting') { const field = resource.catalogue ? lookup(attrs, [target.name]) ?? lookup(attrs, fieldPath(target.name)) : lookup(attrs, fieldPath(target.name)); const descriptor = resource.catalogue?.fields.find(field => field.name === target.name); return withInferredReferenceTypes(typeName, field ?? (!live && descriptor ? { ...descriptor, description: descriptor.description ?? '' } : undefined)); }
 	const visit = (blocks: ResourceBlock[], attributes: AttrDef[]): AttrDef | undefined => {
 		for (const block of blocks) { const definition = attributes.find(item => item.name === block.type); if (block.id === target.blockId) { return withInferredReferenceTypes(typeName, lookup(definition?.children ?? [], fieldPath(target.name))); } const found = visit(block.blocks, definition?.children ?? []); if (found) { return found; } }
 		return undefined;
@@ -145,42 +153,47 @@ export function fieldExpression(resource: Resource, target: FieldTarget, variabl
 	return variableBindingExpression(variable, binding);
 }
 
-export function wouldCreateReferenceCycle(architecture: Architecture, consumerId: string, providerId: string): boolean {
-	if (consumerId === providerId) { return true; }
-	const upstreamOf = new Map<string, string[]>();
-	const addDep = (consumer: string, upstream: string) => {
-		const list = upstreamOf.get(consumer) ?? [];
-		if (!list.includes(upstream)) { list.push(upstream); upstreamOf.set(consumer, list); }
+/** Adding a dependency on any downstream resource would close a reference cycle. */
+function cyclicReferenceTargets(architecture: Architecture, consumerId: string): ReadonlySet<string> {
+	const dependents = new Map<string, string[]>();
+	const addDependency = (upstream: string, consumer: string) => {
+		const list = dependents.get(upstream);
+		if (list) { list.push(consumer); } else { dependents.set(upstream, [consumer]); }
 	};
-	for (const res of architecture.resources) {
-		for (const inh of inheritedReferences(architecture, res)) { addDep(res.id, inh.source.id); }
-		for (const refBind of Object.values(res.resourceRefs ?? {})) {
-			for (const entry of refBind.refs) { addDep(res.id, entry.resourceId); }
+	for (const resource of architecture.resources) {
+		for (const inherited of inheritedReferences(architecture, resource)) {
+			addDependency(inherited.source.id, resource.id);
+		}
+		for (const binding of Object.values(resource.resourceRefs ?? {})) {
+			for (const entry of binding.refs) { addDependency(entry.resourceId, resource.id); }
 		}
 	}
-	// Adding edge consumerId -> providerId creates a cycle iff consumerId is reachable upstream from providerId.
-	const visited = new Set<string>([providerId]);
-	const stack = [providerId];
-	while (stack.length > 0) {
-		const cur = stack.pop()!;
-		for (const next of upstreamOf.get(cur) ?? []) {
-			if (next === consumerId) { return true; }
-			if (!visited.has(next)) { visited.add(next); stack.push(next); }
+	const visited = new Set<string>([consumerId]);
+	const pending = [consumerId];
+	while (pending.length > 0) {
+		for (const next of dependents.get(pending.pop()!) ?? []) {
+			if (!visited.has(next)) { visited.add(next); pending.push(next); }
 		}
 	}
-	return false;
+	return visited;
+}
+
+export function wouldCreateReferenceCycle(architecture: Architecture, consumerId: string, providerId: string): boolean {
+	return consumerId === providerId || cyclicReferenceTargets(architecture, consumerId).has(providerId);
 }
 
 export function eligibleReferenceTargets(architecture: Architecture, resource: Resource, definition?: AttrDef, liveSchemas?: LiveSchemaMap): ResourceRefCandidate[] {
 	if (!definition?.refTypes?.length || isSensitiveProperty(definition.name, definition.sensitive)) { return []; }
 	const attribute = definition.refAttr ?? 'id';
+	let cyclic: ReadonlySet<string> | undefined;
 	return architecture.resources
 		.filter(candidate => {
 			if (candidate.id === resource.id || candidate.kind === 'module' || candidate.provider !== resource.provider) { return false; }
 			const candidateType = resourceDefinition(candidate).type;
 			if (!definition.refTypes!.includes(candidateType)) { return false; }
 			if (!referenceableAttribute(candidateType, attribute, definition, liveSchemas)) { return false; }
-			return !wouldCreateReferenceCycle(architecture, resource.id, candidate.id);
+			cyclic ??= cyclicReferenceTargets(architecture, resource.id);
+			return !cyclic.has(candidate.id);
 		})
 		.map(candidate => {
 			const inUseBy = exclusiveReferenceHolder(architecture, resource, definition.name, candidate);

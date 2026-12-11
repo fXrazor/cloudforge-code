@@ -65,6 +65,35 @@ test('visual placement rejects cross-provider and cyclic targets, clears root in
 	assert.equal(h, locked, 'container deletion cannot remove a locked owned child');
 });
 
+test('canvas placement resolves imported visual resource groups for Terraform inheritance and rejects nested groups', () => {
+	const base = sampleArchitecture();
+	const group = base.resources.find(resource => resource.id === 'resource-group')!;
+	const otherGroup = { ...group, id: 'another-group', name: 'another-group', terraformName: 'another_group' };
+	const architecture = {
+		...base,
+		resources: [
+			...base.resources.map(resource => {
+				if (resource.id === 'network') { return { ...resource, parentId: undefined, visualParentId: group.id }; }
+				if (resource.id === 'vm') { return { ...resource, parentId: undefined, visualParentId: null }; }
+				return resource;
+			}),
+			otherGroup,
+		],
+	};
+	let history = createHistory(architecture);
+	const rejected = historyReducer(history, { type: 'placeResource', id: otherGroup.id, visualParentId: group.id, mode: 'visual' });
+	assert.equal(rejected, history);
+	assert.match(visualResourcePlacement(architecture, otherGroup, group.id).reason, /resource groups cannot be nested/i);
+	assert.equal(historyReducer(history, { type: 'placeResource', id: otherGroup.id, parentId: group.id, mode: 'visual' }), history);
+
+	history = historyReducer(history, { type: 'placeResource', id: 'vm', visualParentId: 'network', mode: 'visual' });
+	const placedVm = history.present.resources.find(resource => resource.id === 'vm')!;
+	assert.equal(placedVm.visualParentId, 'network');
+	assert.equal(placedVm.parentId, group.id);
+	assert.match(terraformCode(history.present, 'vm'), /resource_group_name\s*=\s*azurerm_resource_group\.rg-production\.name/);
+	assert.ok(inheritedReferences(history.present, placedVm).every(reference => reference.source.id !== 'network'));
+});
+
 test('graphic changes preserve Terraform identity and export selection rejects arbitrary paths', () => {
 	let h = createHistory(sampleArchitecture()); const before = terraformCode(h.present);
 	h = historyReducer(h, { type: 'update', id: 'vm', patch: { iconOverride: { icon: 'catalog-icons/aws/aws-ec2.svg', provider: 'aws', label: 'EC2' } } });

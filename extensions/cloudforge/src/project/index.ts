@@ -28,6 +28,12 @@ function extractArchitectureId(arg: unknown): string | undefined {
 	if (typeof arg === 'string') {
 		return arg;
 	}
+	// Context menu passes the TreeItem; TreeItem has an optional `id` property we set to the architecture ID.
+	const treeItemId = (arg as { id?: unknown } | undefined)?.id;
+	if (typeof treeItemId === 'string') {
+		return treeItemId;
+	}
+	// Gallery and some commands pass ArchitectureNodeArg.
 	const nested = (arg as ArchitectureNodeArg | undefined)?.architecture?.architectureId;
 	return typeof nested === 'string' ? nested : undefined;
 }
@@ -36,7 +42,7 @@ function extractArchitectureId(arg: unknown): string | undefined {
 export function activateProjects(context: ExtensionContext, graph: GraphHost): ProjectController {
 	const controller = new ProjectController(context, graph);
 	const view = new ProjectsViewProvider(controller);
-	const gallery = new ProjectGalleryPanel(controller);
+	const gallery = new ProjectGalleryPanel(controller, context.extensionUri);
 	const projectTree = { treeDataProvider: view, dragAndDropController: view };
 	context.subscriptions.push(controller, view, gallery, window.createTreeView('cloudforge.projects', projectTree), window.createTreeView('cloudforge.panel.projects', projectTree));
 
@@ -55,6 +61,10 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 		commands.registerCommand('cloudforge.resetIgnoredImports', () => controller.resetIgnoredImports()),
 		commands.registerCommand('cloudforge.installGit', () => ensureGit()),
 		commands.registerCommand('cloudforge.renameArchitecture', (arg?: unknown) => controller.renameArchitecture(extractArchitectureId(arg))),
+		commands.registerCommand('cloudforge.deleteArchitecture', (arg?: unknown) => {
+			const id = extractArchitectureId(arg);
+			return id ? controller.deleteArchitecture(id) : undefined;
+		}),
 		commands.registerCommand('cloudforge.openArchitecture', (arg?: unknown) => {
 			const id = extractArchitectureId(arg);
 			return id ? controller.openArchitecture(id) : undefined;

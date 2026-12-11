@@ -76,6 +76,20 @@
 	background-color: var(--vscode-activityBar-foreground) !important;
 }
 
+/* Restore is masked like every view container icon; paint it the canvas tab violet (#8B5CF6) in every state.
+   Idle is slightly dimmed so the checked view still stands out. */
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item:hover .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item:focus .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.active .action-label.uri-icon[class*="activity-cloudforge-restore-"],
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .action-label.uri-icon[class*="activity-cloudforge-restore-"] {
+	background-color: #8B5CF6 !important;
+}
+
+.monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item:not(.checked):not(:hover):not(:focus) .action-label.uri-icon[class*="activity-cloudforge-restore-"] {
+	opacity: 0.85;
+}
+
 .monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .active-item-indicator:before,
 .monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item:focus .active-item-indicator:before {
 	content: "";

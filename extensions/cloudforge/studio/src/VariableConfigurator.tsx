@@ -20,11 +20,12 @@ function ValueControl({id,label,text,type,sensitive,onChange,issue,helpId,onBlur
 }
 
 /** Presentation only. VariablePanel retains the draft across code/context view changes. */
-export function VariableConfigurator({variable,variables,isNew,useCount,onChange,defaultSet,valueSet,defaultText,valueText,onDefaultSet,onValueSet,onDefaultText,onValueText,error,onSave,onCancel,onDelete}:{
-	variable:VariableDefinition;variables:VariableDefinition[];isNew:boolean;useCount:number;onChange:(variable:VariableDefinition)=>void;
+export function VariableConfigurator({variable,variables,isNew,usedBy,onChange,defaultSet,valueSet,defaultText,valueText,onDefaultSet,onValueSet,onDefaultText,onValueText,error,onSave,onCancel,onDelete}:{
+	variable:VariableDefinition;variables:VariableDefinition[];isNew:boolean;usedBy: readonly { id: string; label: string }[];onChange:(variable:VariableDefinition)=>void;
 	defaultSet:boolean;valueSet:boolean;defaultText:string;valueText:string;onDefaultSet:(value:boolean)=>void;onValueSet:(value:boolean)=>void;onDefaultText:(value:string)=>void;onValueText:(value:string)=>void;
 	error:string;onSave:()=>void;onCancel:()=>void;onDelete:()=>void;
 }) {
+	const useCount = usedBy.length;
 	const id=useId();const form=useRef<HTMLFormElement>(null);const [touched,setTouched]=useState<Record<string,boolean>>({});
 	const nameIssue=variableError({...variable,name:variable.name.trim(),defaultValue:undefined,value:undefined},variables);
 	const defaultIssue=defaultSet?variableInputIssue(defaultText,variable.type):undefined;
@@ -39,13 +40,16 @@ export function VariableConfigurator({variable,variables,isNew,useCount,onChange
 		const issue=showIssue(kind,fallback?defaultIssue:valueIssue);const label=fallback?'Default value':'Value for this architecture';
 		return <section className="variable-value-section" aria-labelledby={id+'-'+kind+'-heading'}>
 			<div className="variable-value-heading"><h3 id={id+'-'+kind+'-heading'}>{label}</h3><label className="variable-enable"><input type="checkbox" checked={enabled} onChange={event=>(fallback?onDefaultSet:onValueSet)(event.target.checked)} aria-label={fallback?'Set default value':'Set architecture value'}/>{fallback?'Use a default':'Override default'}</label></div>
-			<p className="configurator-help">{fallback?'Fallback used when no value is assigned.':'An assigned value takes precedence over the default.'}</p>
+			<p className="configurator-help">{fallback?'Fallback in the Terraform variable declaration.':'Studio preview override. Use a Terraform variable-values file to set runtime values.'}</p>
 			{enabled?<><label className="sr-only" htmlFor={id+'-'+kind}>{label}</label><ValueControl id={id+'-'+kind} label={fallback?'Variable default value':'Variable value'} text={text} type={variable.type} sensitive={variable.sensitive} onChange={fallback?onDefaultText:onValueText} issue={issue} helpId={id+'-type-help '+id+'-'+kind+'-help'} onBlur={()=>setTouched(value=>({...value,[kind]:true}))}/><p className={issue?'configurator-error':'sr-only'} id={id+'-'+kind+'-help'}>{issue??''}</p></>:<p className="variable-unset">{fallback?'No default set.':'No architecture override.'}</p>}
 		</section>;
 	}
 	return <form ref={form} className="variables-panel variable-configurator" noValidate onSubmit={event=>{event.preventDefault();onSave();}}>
 		<header className="configurator-heading"><button type="button" className="configurator-back" aria-label="Back to variables" title="Back to variables" onClick={onCancel}><ArrowLeft size={17}/></button><div><h2>{isNew?'Create variable':'Edit variable'}</h2><p>{isNew?'Define an input you can reuse in resource fields.':useCount?`Used by ${useCount} ${useCount===1?'resource':'resources'}.`:'Available to resource fields in this architecture.'}</p></div>{!isNew && <button type="button" className="configurator-delete" aria-label="Delete variable" disabled={useCount > 0} title={useCount ? 'Remove resource references before deleting this input' : 'Delete variable · Undo restores it'} onClick={onDelete}><Trash2 size={16}/></button>}</header>
 		<div className="configurator-body">
+			{useCount > 0 && <details className="variable-usage-guide"><summary>Resources using this input ({useCount})</summary>
+				<ul className="configurator-help variable-resource-uses" aria-label="Resources using this input" tabIndex={0}>{usedBy.map(resource => <li key={resource.id}>{resource.label}</li>)}</ul>
+			</details>}
 			<div className="configurator-field"><label htmlFor={id+'-name'}>Name <span className="field-required">*</span></label><input id={id+'-name'} autoFocus required aria-label="Variable name" autoComplete="off" placeholder="deployment_region" value={variable.name} aria-invalid={!!showIssue('name',nameIssue)} aria-describedby={id+'-name-help'} onBlur={()=>setTouched(value=>({...value,name:true}))} onChange={event=>onChange({...variable,name:event.target.value})}/><p id={id+'-name-help'} className={showIssue('name',nameIssue)?'configurator-error':'configurator-help'}>{showIssue('name',nameIssue)??'Use letters, numbers, underscores or hyphens. Start with a letter or underscore.'}</p></div>
 			<div className="configurator-field"><span className="configurator-label">Scope</span><div className="variable-scope-summary"><Layers size={15}/><strong>Architecture</strong><span>Current scope</span></div><p className="configurator-help">Resources in this architecture can use this input.</p></div>
 			<div className="configurator-field"><label htmlFor={id+'-description'}>Description <span className="optional-label">Optional</span></label><textarea id={id+'-description'} aria-label="Variable description" placeholder="Explain what this input controls, for example the Azure region for application resources." rows={3} value={variable.description} onChange={event=>onChange({...variable,description:event.target.value})}/></div>

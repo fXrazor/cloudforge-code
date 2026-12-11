@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react';
 import type { Architecture, DesignMode } from './model.ts';
 import { exportPresentation } from './exportPresentation.ts';
-import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2, LayoutTemplate } from 'lucide-react';
+import { Download, PanelLeft, PanelRight, Pencil, Waypoints, Moon, Sun, Undo2, Redo2, Menu, RefreshCw, ShieldCheck, Save, Maximize2, Minimize2, LayoutTemplate, Rocket } from 'lucide-react';
 import type { HostNotice } from './webviewBridge.ts';
+import type { LiveProjectionState } from './liveProjectionState.ts';
+import { formatLiveProjectionPillSuffix } from './liveProjectionState.ts';
 import { ArchitectureNameField } from './ArchitectureNameField.tsx';
 
 export interface TopbarHostProps {
@@ -10,6 +12,7 @@ export interface TopbarHostProps {
 	readonly sourceRevision?: string;
 	readonly status?: 'complete' | 'partial';
 	readonly notice?: HostNotice | null;
+	readonly liveProjection?: LiveProjectionState;
 	readonly isDirty: boolean;
 	/** Project files (versions, providers...) Save would add; shows Save even without canvas edits. */
 	readonly missingProjectFiles?: number;
@@ -30,35 +33,47 @@ export interface TopbarHostProps {
 	readonly onSaveAsTemplate?: () => void;
 }
 
-export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onToggleLibrary, onToggleInspector, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, host }: {
+export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTechnical, onExport, onExportBundle, onImportBundle, onToggleLibrary, onToggleInspector, revisions, onUndo, onRedo, canRedo, theme, onTheme, libraryOpen, inspectorOpen, errors, warnings, onIssues, onDeployPanel, host }: {
  mode: DesignMode; onMode: (mode: DesignMode) => void; architecture: Architecture; name: string;
  onRename: (name: string) => Promise<string | undefined>; onTechnical: () => void; onExport: () => void;
  onExportBundle?: () => void; onImportBundle?: (file: File) => void;
  onToggleLibrary: () => void; onToggleInspector: () => void; revisions: number;
  onUndo: () => void; onRedo: () => void; canRedo: boolean;
  theme: 'light' | 'dark'; onTheme: () => void;
- libraryOpen:boolean; inspectorOpen:boolean; errors:number; warnings:number; onIssues:()=>void;
+ libraryOpen:boolean; inspectorOpen:boolean; errors:number; warnings:number; onIssues:(filter?: 'all' | 'error' | 'warning')=>void; onDeployPanel?: () => void;
  host?: TopbarHostProps;
 }) {
  const [environment, setEnvironment] = useState('Development');
  const bundleInput = useRef<HTMLInputElement>(null);
  const closeMenus = (target: Element) => { const menu = target.closest('details'); if (menu) { (menu as HTMLDetailsElement).open = false; } };
+ const liveSuffix = host?.liveProjection ? formatLiveProjectionPillSuffix(host.liveProjection) : undefined;
+ const liveStatus = host?.liveProjection?.status;
  const revisionLabel = host?.isHosted
-  ? (host.sourceRevision ? 'rev ' + host.sourceRevision.slice(0, 8) : 'No architecture open') + (host.sourceRevision && host.isDirty ? ' · Modified' : host.status === 'partial' ? ' · Partial' : '')
+  ? (host.sourceRevision ? 'rev ' + host.sourceRevision.slice(0, 8) : 'No architecture open') + (host.sourceRevision && host.isDirty ? ' · Modified' : host.status === 'partial' ? ' · Partial' : '') + (host.sourceRevision && liveSuffix ? ' · ' + liveSuffix : '')
   : 'Sample draft';
+ const pillClass = 'shell-preview'
+  + (host?.isHosted ? ' is-hosted' : '')
+  + (host?.isDirty ? ' is-dirty' : '')
+  + (liveStatus === 'live' || liveStatus === 'partial' ? ' is-live' : '')
+  + (liveStatus === 'invalid-stale' || liveStatus === 'stale' || liveStatus === 'unavailable' ? ' is-stale' : '');
+ const dirtySummaryTitle = host?.liveProjection?.dirtyFiles.length
+  ? 'Unsaved buffers: ' + host.liveProjection.dirtyFiles.join(', ')
+  : undefined;
+ const pillTitle = [host?.notice?.message, dirtySummaryTitle, host?.sourceRevision ? 'Source revision ' + host.sourceRevision : undefined].filter(Boolean).join(' · ') || undefined;
  return <header className="cloudlab-topbar">
   <div className="workspace-brand"><img src="./assets/cloudforge.png" alt="" /><strong>CloudForge</strong><small>Studio</small></div>
   <span className="shell-breadcrumb">Platform <span>›</span></span>
   <select aria-label="Environment label" value={environment} onChange={event => setEnvironment(event.target.value)}><option>Development</option><option>Test</option><option>Production</option></select>
   <span className="shell-breadcrumb">›</span><ArchitectureNameField name={name} onCommit={onRename} />
   <span className="shell-count">{architecture.resources.length} in design</span>
-  <span className={'shell-preview' + (host?.isHosted ? ' is-hosted' : '') + (host?.isDirty ? ' is-dirty' : '')} title={host?.notice?.message ?? (host?.sourceRevision ? 'Source revision ' + host.sourceRevision : undefined)}>{revisionLabel}</span>
-  <div className="shell-diagnostics" aria-label={host?.isHosted ? 'Checks and validation' : 'Local checks'}><button className={errors?'has-errors':'checks-clear'} onClick={onIssues} title={host?.isHosted ? 'Review validation and local checks' : 'Review local checks; Terraform validation has not run'}>{errors?errors+(errors===1?' error':' errors'):(host?.isHosted ? 'No errors' : 'No local errors')}</button>{!!warnings&&<button className="has-warnings" onClick={onIssues}>{warnings} {warnings===1?'warning':'warnings'}</button>}</div>
+  <span className={pillClass} title={pillTitle}>{revisionLabel}</span>
+  <div className="shell-diagnostics" aria-label={host?.isHosted ? 'Checks and validation' : 'Local checks'}><button className={errors?'has-errors':'checks-clear'} onClick={() => onIssues(errors ? 'error' : 'all')} title={host?.isHosted ? 'Review errors from validation and local checks' : 'Review local errors; Terraform validation has not run'}>{errors?errors+(errors===1?' error':' errors'):(host?.isHosted ? 'No errors' : 'No local errors')}</button>{!!warnings&&<button className="has-warnings" onClick={() => onIssues('warning')} title="Review warnings separately from errors">{warnings} {warnings===1?'warning':'warnings'}</button>}</div>
   <div className="shell-actions">
    {host?.isHosted && <button aria-label="Refresh from workspace" title="Refresh from workspace" onClick={host.onRefresh}><RefreshCw size={15} /></button>}
    {host?.isHosted && <button aria-label="Validate architecture" title={host.sourceRevision ? 'Validate architecture with CloudForge service' : 'Open an architecture in CloudForge Project to validate'} disabled={host.validating || !host.sourceRevision} onClick={host.onValidate}><ShieldCheck size={15} /></button>}
    {host?.isHosted && host.sourceRevision && (host.isDirty || !!host.missingProjectFiles) && <button className="shell-save-button" aria-label="Preview and save Terraform draft" title={host.isDirty ? 'Preview and save Terraform draft' : 'Add the missing project files (versions, providers, variables, outputs)'} disabled={host.saving} onClick={host.onSaveDraft}><Save size={14} /><span>{host.saving ? 'Previewing…' : 'Save'}</span></button>}
    {host?.isHosted && host.onToggleFocusMode && <button className={host.focusMode ? 'shell-focus-button is-active' : 'shell-focus-button'} aria-label={host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'} title={host.focusMode ? 'Exit Canvas Focus Mode (Ctrl+Alt+F)' : 'Focus Canvas — full-screen workspace (Ctrl+Alt+F)'} aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? <><Minimize2 size={14} /><span>Exit Focus</span></> : <Maximize2 size={15} />}</button>}
+   {host?.isHosted && onDeployPanel && <button aria-label="Deploy" title="Deploy: preview plan, deploy or destroy" onClick={onDeployPanel}><Rocket size={15} /></button>}
    <button aria-label="Undo" disabled={!revisions} onClick={onUndo}><Undo2 /></button>
    <button aria-label="Redo" disabled={!canRedo} onClick={onRedo}><Redo2 /></button>
    {host?.isHosted && host.sourceRevision && host.onInsertTemplate && <button aria-label="Insert template" title="Insert a template into this architecture: pick one in the Template Library, then Add to this architecture" onClick={host.onInsertTemplate}><LayoutTemplate size={15} /></button>}
@@ -89,7 +104,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
    {host?.onOrganiseFiles && <button onClick={host.onOrganiseFiles}>Organise Terraform files…</button>}
    {host?.isHosted && host.onToggleFocusMode && <button aria-pressed={!!host.focusMode} onClick={host.onToggleFocusMode}>{host.focusMode ? 'Exit Canvas Focus Mode' : 'Focus Canvas (Full Screen)'}</button>}
    <button disabled={!revisions} onClick={onUndo}>Undo</button><button disabled={!canRedo} onClick={onRedo}>Redo</button>
-   <button aria-expanded={libraryOpen} onClick={onToggleLibrary}>{libraryOpen?'Hide':'Show'} resource library</button><button aria-expanded={inspectorOpen} onClick={onToggleInspector}>{inspectorOpen?'Hide':'Show'} resource inspector</button><button onClick={onIssues}>Local checks · {errors} errors · {warnings} warnings</button>
+   <button aria-expanded={libraryOpen} onClick={onToggleLibrary}>{libraryOpen?'Hide':'Show'} resource library</button><button aria-expanded={inspectorOpen} onClick={onToggleInspector}>{inspectorOpen?'Hide':'Show'} resource inspector</button><button onClick={() => onIssues('all')}>Local checks · {errors} errors · {warnings} warnings</button>
    <button onClick={() => onMode('visual')}>Architecture view</button><button onClick={onTechnical}>Configuration view</button>
    <button onClick={onTheme}>Switch to {theme === 'dark' ? 'light' : 'dark'} theme</button>
    {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button onClick={host.onExportPortableBundle}>Export portable Terraform bundle…</button>}

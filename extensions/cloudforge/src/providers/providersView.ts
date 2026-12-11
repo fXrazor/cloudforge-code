@@ -3,18 +3,40 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// Providers view: an Extensions-style side bar for Terraform/OpenTofu providers. "In this project"
-// lists what the open architecture needs and the next step for each; "Downloaded" lists the local
-// offline mirror and imported schemas. Every action delegates to existing service-backed commands,
-// so downloads, extraction and removal stay behind the Rust service boundary.
+// Providers views: shared controller and four focused TreeDataProviders under the Providers
+// Activity Bar container ("In This Architecture", "Downloaded", "Terraform Registry", and
+// "OpenTofu Registry"). Every download, extraction, and removal stays behind the Rust service.
 
-import { EventEmitter, l10n, MarkdownString, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, type Event, type TreeDataProvider } from 'vscode';
+import { EventEmitter, l10n, MarkdownString, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState, Uri, type Event, type ExtensionContext, type TreeDataProvider } from 'vscode';
 import { formatMirrorBytes } from '../providerMirror/model';
-import { BROWSE_GROUPS, LOCAL_PLATFORM, projectNextAction, projectStatusLabel, shortProviderName, type BrowseGroup, type BrowseProvider, type InstalledProviderRow, type InstalledVersionRow, type ProjectProviderRow, type ProvidersModel } from './model';
+import {
+	BROWSE_GROUPS,
+	LOCAL_PLATFORM,
+	OPENTOFU_REGISTRY_HOST,
+	TERRAFORM_REGISTRY_HOST,
+	browseGroupsForRegistry,
+	classifyVersionConstraintFit,
+	projectNextAction,
+	projectStatusLabel,
+	providerGuidance,
+	registryDisplayName,
+	registryHostOf,
+	providerMarkFile,
+	registryPageUrl,
+	shortProviderName,
+	type BrowseGroup,
+	type BrowseProvider,
+	type InstalledProviderRow,
+	type InstalledVersionRow,
+	type KnownRegistryHost,
+	type ProjectProviderRow,
+	type ProvidersModel,
+} from './model';
+
+export type ProvidersSectionKind = 'project' | 'installed' | 'terraformRegistry' | 'opentofuRegistry';
 
 export type ProvidersNode =
-	| { readonly type: 'section'; readonly section: 'project' | 'installed' | 'browse' }
-	| { readonly type: 'browseGroup'; readonly id: string; readonly label: string; readonly providers: readonly BrowseProvider[] }
+	| { readonly type: 'browseGroup'; readonly registry: KnownRegistryHost; readonly id: string; readonly label: string; readonly providers: readonly BrowseProvider[] }
 	| { readonly type: 'browseProvider'; readonly provider: BrowseProvider }
 	| { readonly type: 'browseVersion'; readonly address: string; readonly version: string; readonly latest: boolean }
 	| { readonly type: 'project'; readonly row: ProjectProviderRow }
@@ -22,7 +44,7 @@ export type ProvidersNode =
 	| { readonly type: 'version'; readonly row: InstalledVersionRow }
 	| { readonly type: 'message'; readonly text: string; readonly icon?: string; readonly command?: { readonly id: string; readonly title: string; readonly arguments?: readonly unknown[] } };
 
-export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
+export class ProvidersViewProvider {
 	private readonly changeEmitter = new EventEmitter<ProvidersNode | undefined>();
 	readonly onDidChangeTreeData: Event<ProvidersNode | undefined> = this.changeEmitter.event;
 	private readonly modelEmitter = new EventEmitter<ProvidersModel | undefined>();
@@ -32,26 +54,65 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 	private failed = false;
 
 	private readonly versions = new Map<string, { readonly versions: readonly string[]; readonly stale: boolean } | null>();
-	private readonly extraBrowse: BrowseProvider[] = [];
+	private readonly extraBrowseByHost = new Map<KnownRegistryHost, BrowseProvider[]>([
+		[TERRAFORM_REGISTRY_HOST, []],
+		[OPENTOFU_REGISTRY_HOST, []],
+	]);
 
 	constructor(
 		private readonly load: () => Promise<ProvidersModel | undefined>,
 		private readonly loadVersions: (address: string, refresh: boolean) => Promise<{ readonly versions: readonly string[]; readonly stale: boolean } | undefined>,
+		private readonly context?: ExtensionContext,
 	) { }
 
-	/** Adds a provider typed by the user to Browse for this session. */
+	/** Official provider mark for a registry address (Terraform vs OpenTofu), so downloads don't get mixed up. */
+	private providerMark(address: string): ThemeIcon | Uri {
+		if (!this.context) {
+			return new ThemeIcon('package');
+		}
+		return Uri.joinPath(this.context.extensionUri, 'resources', 'providers', providerMarkFile(address) + '.svg');
+	}
+
+	/** Creates a focused VS Code TreeDataProvider for one split view under `cloudforge-providers`. */
+	sectionProvider(section: ProvidersSectionKind): TreeDataProvider<ProvidersNode> {
+		return {
+			onDidChangeTreeData: this.onDidChangeTreeData,
+			getChildren: element => this.getChildrenForSection(section, element),
+			getTreeItem: element => this.getTreeItem(element),
+		};
+	}
+
+	/** Adds a provider typed by the user to the matching registry browse list for this session. */
 	addBrowseProvider(address: string): void {
 		const lower = address.toLowerCase();
-		if (!BROWSE_GROUPS.some(group => group.providers.some(item => item.address === lower)) && !this.extraBrowse.some(item => item.address === lower)) {
-			this.extraBrowse.push({ address: lower, label: shortProviderName(lower), description: lower.split('/')[0] });
+		const host: KnownRegistryHost = registryHostOf(lower) === OPENTOFU_REGISTRY_HOST ? OPENTOFU_REGISTRY_HOST : TERRAFORM_REGISTRY_HOST;
+		const curated = browseGroupsForRegistry(host);
+		const extra = this.extraBrowseByHost.get(host)!;
+		if (!curated.some(group => group.providers.some(item => item.address === lower)) && !extra.some(item => item.address === lower)) {
+			const guidance = providerGuidance(lower);
+			extra.push({
+				address: lower,
+				label: guidance?.label ?? shortProviderName(lower),
+				description: shortProviderName(lower),
+				...(guidance?.purpose ? { purpose: guidance.purpose } : {}),
+				...(guidance?.studioSupportNote ? { studioSupportNote: guidance.studioSupportNote } : {}),
+			});
 		}
 		this.changeEmitter.fire(undefined);
 	}
 
+	/** Browse groups for a specific built-in public registry, plus any user-added addresses for that registry. */
+	browseGroupsFor(host: KnownRegistryHost): readonly BrowseGroup[] {
+		const base = browseGroupsForRegistry(host);
+		const extra = this.extraBrowseByHost.get(host) ?? [];
+		return extra.length
+			? [...base, { id: 'added', label: l10n.t('Added'), providers: [...extra] }]
+			: base;
+	}
+
+	/** Legacy getter retained for Terraform Registry callers. */
 	get browseGroups(): readonly BrowseGroup[] {
-		return this.extraBrowse.length
-			? [...BROWSE_GROUPS, { id: 'added', label: l10n.t('Added'), providers: [...this.extraBrowse] }]
-			: BROWSE_GROUPS;
+		return this.browseGroupsFor(TERRAFORM_REGISTRY_HOST);
 	}
 
 	/** Forgets cached version lists so the next expand asks the registry again. */
@@ -86,40 +147,41 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 		return this.loading;
 	}
 
-	async getChildren(element?: ProvidersNode): Promise<ProvidersNode[]> {
+	private async getChildrenForSection(section: ProvidersSectionKind, element?: ProvidersNode): Promise<ProvidersNode[]> {
 		if (!this.model && !this.failed) {
 			await this.refresh();
 		}
 		const model = this.model;
 		if (!element) {
+			if (section === 'terraformRegistry' || section === 'opentofuRegistry') {
+				const registry: KnownRegistryHost = section === 'opentofuRegistry' ? OPENTOFU_REGISTRY_HOST : TERRAFORM_REGISTRY_HOST;
+				const groups: ProvidersNode[] = this.browseGroupsFor(registry).map(group => ({ type: 'browseGroup', registry, ...group }));
+				groups.push({
+					type: 'message',
+					text: l10n.t('Another provider…'),
+					icon: 'add',
+					command: { id: 'cloudforge.providers.browseOther', title: l10n.t('Another provider…'), arguments: [registry] },
+				});
+				return groups;
+			}
 			if (!model) {
 				return [{ type: 'message', text: l10n.t('The CloudForge service is not available. Open a CloudForge project to manage providers.'), icon: 'warning' }];
 			}
-			return [{ type: 'section', section: 'project' }, { type: 'section', section: 'installed' }, { type: 'section', section: 'browse' }];
-		}
-		if (!model) {
-			return [];
+			if (section === 'project') {
+				if (!model.hasArchitecture) {
+					return [{ type: 'message', text: l10n.t('Open an architecture to see the providers it needs.'), icon: 'info' }];
+				}
+				if (!model.project.length) {
+					return [{ type: 'message', text: l10n.t('This architecture declares no providers.'), icon: 'info' }];
+				}
+				return model.project.map(row => ({ type: 'project', row }));
+			}
+			if (!model.installed.length) {
+				return [{ type: 'message', text: l10n.t('Nothing downloaded yet. Download a provider version to work offline.'), icon: 'cloud-download', command: { id: 'cloudforge.providers.download', title: l10n.t('Download Provider…') } }];
+			}
+			return model.installed.map(row => ({ type: 'provider', row }));
 		}
 		switch (element.type) {
-			case 'section':
-				if (element.section === 'browse') {
-					const groups: ProvidersNode[] = this.browseGroups.map(group => ({ type: 'browseGroup', ...group }));
-					groups.push({ type: 'message', text: l10n.t('Another provider…'), icon: 'add', command: { id: 'cloudforge.providers.browseOther', title: l10n.t('Another provider…') } });
-					return groups;
-				}
-				if (element.section === 'project') {
-					if (!model.hasArchitecture) {
-						return [{ type: 'message', text: l10n.t('Open an architecture to see the providers it needs.'), icon: 'info' }];
-					}
-					if (!model.project.length) {
-						return [{ type: 'message', text: l10n.t('This architecture declares no providers.'), icon: 'info' }];
-					}
-					return model.project.map(row => ({ type: 'project', row }));
-				}
-				if (!model.installed.length) {
-					return [{ type: 'message', text: l10n.t('Nothing downloaded yet. Download a provider version to work offline.'), icon: 'cloud-download', command: { id: 'cloudforge.providers.download', title: l10n.t('Download Provider…') } }];
-				}
-				return model.installed.map(row => ({ type: 'provider', row }));
 			case 'provider':
 				return element.row.versions.map(row => ({ type: 'version', row }));
 			case 'browseGroup':
@@ -127,7 +189,7 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 			case 'browseProvider': {
 				const loaded = await this.versionsFor(element.provider.address);
 				if (!loaded || !loaded.versions.length) {
-					return [{ type: 'message', text: l10n.t('Could not reach the registry. Check the connection, then refresh.'), icon: 'warning' }];
+					return [{ type: 'message', text: l10n.t('Could not reach {0}. Check the connection, then refresh.', registryDisplayName(element.provider.address)), icon: 'warning' }];
 				}
 				const nodes: ProvidersNode[] = loaded.versions.slice(0, 30).map((version, index) => ({ type: 'browseVersion', address: element.provider.address, version, latest: index === 0 }));
 				if (loaded.stale) {
@@ -145,34 +207,12 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 
 	getTreeItem(element: ProvidersNode): TreeItem {
 		switch (element.type) {
-			case 'section': {
-				const model = this.model;
-				const project = element.section === 'project';
-				if (element.section === 'browse') {
-					const browse = new TreeItem(l10n.t('Browse Registry'), TreeItemCollapsibleState.Collapsed);
-					browse.id = 'section:browse';
-					browse.contextValue = 'providersSectionBrowse';
-					browse.description = l10n.t('pick any version');
-					return browse;
-				}
-				const item = new TreeItem(project ? l10n.t('In This Project') : l10n.t('Downloaded'), TreeItemCollapsibleState.Expanded);
-				item.id = 'section:' + element.section;
-				item.contextValue = project ? 'providersSectionProject' : 'providersSectionInstalled';
-				if (project && model?.hasArchitecture) {
-					item.description = model.attentionCount
-						? l10n.t('{0} need attention', model.attentionCount)
-						: model.project.length ? l10n.t('all ready') : '';
-				} else if (!project && model) {
-					const versions = model.installed.reduce((sum, row) => sum + row.versions.length, 0);
-					item.description = versions ? l10n.t('{0} versions', versions) : '';
-				}
-				return item;
-			}
 			case 'project': {
 				const row = element.row;
 				const item = new TreeItem(row.display, TreeItemCollapsibleState.None);
 				item.id = 'project:' + (row.address ?? row.display);
-				item.description = (row.version ? row.version + ' · ' : row.constraint ? row.constraint + ' · ' : '') + projectStatusLabel(row);
+				const hostTag = row.address && registryHostOf(row.address) !== TERRAFORM_REGISTRY_HOST ? registryDisplayName(row.address) + ' · ' : '';
+				item.description = hostTag + (row.version ? row.version + ' · ' : row.constraint ? row.constraint + ' · ' : '') + projectStatusLabel(row);
 				item.iconPath = projectIcon(row);
 				const next = projectNextAction(row);
 				item.contextValue = 'providerProject' + (next ? '.' + next : '') + (row.address ? '.registry' : '');
@@ -186,9 +226,10 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 				const row = element.row;
 				const item = new TreeItem(row.display, TreeItemCollapsibleState.Collapsed);
 				item.id = 'provider:' + row.address;
-				item.description = row.address.split('/')[0];
-				item.iconPath = new ThemeIcon('package');
+				item.description = registryDisplayName(row.address);
+				item.iconPath = this.providerMark(row.address);
 				item.contextValue = 'providerInstalled.registry';
+				item.tooltip = installedProviderTooltip(row);
 				return item;
 			}
 			case 'version': {
@@ -209,7 +250,7 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 			}
 			case 'browseGroup': {
 				const item = new TreeItem(element.label, TreeItemCollapsibleState.Collapsed);
-				item.id = 'browse-group:' + element.id;
+				item.id = `browse-group:${element.registry}:${element.id}`;
 				item.description = String(element.providers.length);
 				item.contextValue = 'providersBrowseGroup';
 				return item;
@@ -221,19 +262,22 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 				const installed = this.model?.installed.find(row => row.address === provider.address);
 				const used = this.model?.project.find(row => row.address === provider.address);
 				item.description = provider.description + (installed ? ' · ' + l10n.t('{0} downloaded', installed.versions.length) : '') + (used?.version ? ' · ' + l10n.t('project uses {0}', used.version) : '');
-				item.iconPath = new ThemeIcon(installed ? 'package' : 'cloud');
+				item.iconPath = this.providerMark(provider.address);
 				item.contextValue = 'providerBrowse.registry';
-				item.tooltip = provider.address;
+				item.tooltip = browseProviderTooltip(provider);
 				return item;
 			}
 			case 'browseVersion': {
 				const installed = this.model?.installed.find(row => row.address === element.address)?.versions.find(row => row.version === element.version);
-				const used = this.model?.project.some(row => row.address === element.address && row.version === element.version);
+				const projectRow = this.model?.project.find(row => row.address === element.address);
+				const used = projectRow?.version === element.version;
+				const fit = classifyVersionConstraintFit(element.version, projectRow?.constraint);
 				const item = new TreeItem(element.version, TreeItemCollapsibleState.None);
 				item.id = 'browse-version:' + element.address + '@' + element.version;
 				item.description = [
-					...(element.latest ? [l10n.t('latest')] : []),
+					...(element.latest ? [l10n.t('latest listed')] : []),
 					...(used ? [l10n.t('used by this project')] : []),
+					...(fit === 'fits' ? [l10n.t('fits constraint')] : fit === 'outside' ? [l10n.t('outside constraint')] : []),
 					...(installed ? [installed.hasSchema ? l10n.t('downloaded · schema ready') : l10n.t('downloaded')] : []),
 				].join(' · ');
 				item.iconPath = new ThemeIcon(installed?.hasSchema ? 'pass-filled' : installed ? 'package' : 'circle-large-outline', installed?.hasSchema ? new ThemeColor('testing.iconPassed') : undefined);
@@ -253,6 +297,9 @@ export class ProvidersViewProvider implements TreeDataProvider<ProvidersNode> {
 	}
 }
 
+// Re-export helpers retained for existing callers.
+export { BROWSE_GROUPS, registryPageUrl };
+
 function projectIcon(row: ProjectProviderRow): ThemeIcon {
 	switch (row.status) {
 		case 'ready': return new ThemeIcon('pass-filled', new ThemeColor('testing.iconPassed'));
@@ -264,7 +311,11 @@ function projectIcon(row: ProjectProviderRow): ThemeIcon {
 }
 
 function projectTooltip(row: ProjectProviderRow): MarkdownString {
-	const lines = [`**${row.display}**${row.version ? ' ' + row.version : ''}`, '', projectStatusLabel(row)];
+	const lines = [`**${row.display}**${row.version ? ' ' + row.version : ''}`];
+	if (row.address) {
+		lines.push('', `${registryDisplayName(row.address)} · \`${row.address}\``);
+	}
+	lines.push('', projectStatusLabel(row));
 	switch (row.status) {
 		case 'ready':
 			lines.push('', l10n.t('Studio forms and the resource library use this exact provider version.'));
@@ -287,21 +338,32 @@ function projectTooltip(row: ProjectProviderRow): MarkdownString {
 	if (row.otherSchemaVersion) {
 		lines.push('', l10n.t('Another schema is downloaded for {0}: {1}.', shortProviderName(row.address ?? row.display), row.otherSchemaVersion));
 	}
+	const guidance = row.address ? providerGuidance(row.address) : undefined;
+	if (guidance?.studioSupportNote) {
+		lines.push('', guidance.studioSupportNote);
+	}
 	return new MarkdownString(lines.join('\n'));
 }
 
-/** Public registry page for a provider (and version), for "Show in Registry". */
-export function registryPageUrl(address: string, version?: string): string | undefined {
-	const [host, namespace, type] = address.split('/');
-	if (!namespace || !type || !/^[a-z0-9_-]+$/i.test(namespace) || !/^[a-z0-9_-]+$/i.test(type)) {
-		return undefined;
+function installedProviderTooltip(row: InstalledProviderRow): MarkdownString {
+	const lines = [`**${row.display}**`, '', `${registryDisplayName(row.address)} · \`${row.address}\``];
+	const guidance = providerGuidance(row.address);
+	if (guidance?.purpose) {
+		lines.push('', guidance.purpose);
 	}
-	const safeVersion = version && /^[A-Za-z0-9._+-]+$/.test(version) ? version : undefined;
-	if (host === 'registry.terraform.io') {
-		return `https://registry.terraform.io/providers/${namespace}/${type}/${safeVersion ?? 'latest'}`;
+	if (guidance?.studioSupportNote) {
+		lines.push('', guidance.studioSupportNote);
 	}
-	if (host === 'registry.opentofu.org') {
-		return `https://search.opentofu.org/provider/${namespace}/${type}${safeVersion ? '/v' + safeVersion : ''}`;
+	return new MarkdownString(lines.join('\n'));
+}
+
+function browseProviderTooltip(provider: BrowseProvider): MarkdownString {
+	const lines = [`**${provider.label}**`, '', `${registryDisplayName(provider.address)} · \`${provider.address}\``];
+	if (provider.purpose) {
+		lines.push('', provider.purpose);
 	}
-	return undefined;
+	if (provider.studioSupportNote) {
+		lines.push('', provider.studioSupportNote);
+	}
+	return new MarkdownString(lines.join('\n'));
 }

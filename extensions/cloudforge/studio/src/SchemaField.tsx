@@ -1,12 +1,12 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { LiteralFields } from './LiteralFields.tsx';
 import { ListEntries } from './ListEntries.tsx';
 import type { AttrDef } from './cloudlab-core/catalog/index.ts';
 import { fieldIssue } from './formDefinition.ts';
-import { CircleHelp, CornerDownRight, Link2, TriangleAlert, Variable, X, Code2 } from 'lucide-react';
+import { CircleHelp, CornerDownRight, ExternalLink, Link2, TriangleAlert, Variable, X, Code2, Unlink } from 'lucide-react';
 import type { FieldImpact } from './fieldImpact.ts';
 import { resourceRefBindingIssue, variableBindingIssue, variablePreview, type ListEntry, type ResourceRefBinding, type ResourceRefCandidate, type ResourceRefEntry, type VariableBinding } from './fieldBindings.ts';
-import { isSensitiveProperty, type VariableDefinition } from './variables.ts';
+import { isSensitiveExpression, isSensitiveProperty, type VariableDefinition } from './variables.ts';
 import { VariablePicker } from './VariablePicker.tsx';
 import { ResourceReferencePicker } from './ResourceReferencePicker.tsx';
 import { ContextPopover } from './ContextPopover.tsx';
@@ -15,6 +15,7 @@ import { fieldLabel } from './fieldLabel.ts';
 import { resourceAddress, type InheritedReference } from './resourceHierarchy.ts';
 import { resourceDefinition } from './fixture.ts';
 import type { Architecture, Resource } from './model.ts';
+import { fieldHelpLinks } from './fieldHelp.ts';
 
 export type FieldInheritance = { reference?: InheritedReference; available?: InheritedReference; onInherit: (enabled:boolean)=>void; onReveal?: (id:string)=>void };
 export type FieldList = { binding?: ResourceRefBinding; candidates: ResourceRefCandidate[]; issue?: string; onChange: (items: ListEntry[] | null) => void };
@@ -27,11 +28,13 @@ export type FieldResourceReference = {
 	onReveal?: (id: string) => void;
 };
 /** Literal, input, typed resource reference and inherited modes share the same field in both resource editors. */
-export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, inheritance, resourceReference, list, path, impact, terraform }: {
+export function SchemaField({ name, value, definition, onChange, onUnset, variables = [], binding, onBind, onManageVariables, inheritance, resourceReference, list, path, impact, terraform, hint, compactHint }: {
 	name:string; value:string; definition?:AttrDef; onChange:(value:string)=>void; variables?:VariableDefinition[]; binding?:VariableBinding;
 	onBind?:(variableId?:string,path?:string[])=>void; onManageVariables?:()=>void; inheritance?:FieldInheritance; resourceReference?:FieldResourceReference; path?:string; impact?:FieldImpact;
-	terraform?: { expression: string; onConfigure?: () => void } & Omit<ConfiguredValueProps, 'expression'>;
-	onUnset?: () => void; list?: FieldList;
+	terraform?: { expression: string; onConfigure?: () => void; onUnlink?: () => void } & Omit<ConfiguredValueProps, 'expression'>;
+	onUnset?: () => void; list?: FieldList; hint?: { text: string; suggestion?: string; onUse?: (value: string) => void };
+	/** Non-essential fields hide the always-on description (it stays in the help popover); risk guidance always shows inline. */
+	compactHint?: boolean;
 }) {
 	const id = useId(); const reference = inheritance?.reference;
 	const shape = definition?.literalShape;
@@ -42,7 +45,15 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	const refBinding = !mixed && resourceReference?.binding?.refs.length ? resourceReference.binding : undefined;
 	const literalEntries = (() => { if (!scalarList) { return undefined; } if (!value.trim()) { return []; } try { const parsed = JSON.parse(value); return Array.isArray(parsed) && parsed.every(item => typeof item === 'string' || typeof item === 'number') ? parsed.map(item => ({ kind: 'value' as const, value: String(item) })) : undefined; } catch { return undefined; } })();
 	const entries = mixed ?? literalEntries;
-	const canReference = !!resourceReference && !!definition?.refTypes?.length && !isSensitiveProperty(name, definition.sensitive) && (!definition.refInferred || resourceReference.candidates.length > 0 || !!resourceReference.binding?.refs.length);
+	const sensitive = isSensitiveProperty(definition?.name ?? name, definition?.sensitive) || isSensitiveProperty(name, definition?.sensitive);
+	const [sensitiveDraft, setSensitiveDraft] = useState<string | null>(null);
+	const suggestedVarName = (path ?? definition?.name ?? name).toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z_]+/, '') || 'secret';
+	const sensitiveDisplay = sensitiveDraft ?? (isSensitiveExpression(value) ? value : '');
+	const links = fieldHelpLinks(definition);
+	const sensitiveError = sensitive && sensitiveDraft !== null && sensitiveDraft.trim() !== '' && !isSensitiveExpression(sensitiveDraft)
+		? 'Use a Terraform reference (var.<name>, data.*, local.*, or azurerm_key_vault_secret.*). Plaintext secrets are not stored.'
+		: undefined;
+	const canReference = !!resourceReference && !!definition?.refTypes?.length && !sensitive && (!definition.refInferred || resourceReference.candidates.length > 0 || !!resourceReference.binding?.refs.length);
 	const issue = terraform ? undefined : reference
 		? undefined
 		: mixed ? list?.issue
@@ -50,16 +61,17 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 			? resourceRefBindingIssue(refBinding, resourceReference?.architecture, resourceReference!.resource!, definition)
 			: binding
 				? variableBindingIssue(binding,variables,definition)
-				: fieldIssue(value,definition);
+				: sensitiveError ?? fieldIssue(value,definition);
 	const variable = variables.find(item=>item.id===binding?.variableId);
 	const isToggle = definition?.type==='bool' && !definition.options?.length && (!value || value==='true' || value==='false');
 	const fixed = () => { inheritance?.onInherit(false); onBind?.(undefined); if (!mixed) { resourceReference?.onSelect(undefined); } };
 	const props = {id,value,'aria-invalid':!!issue,'aria-required':!!definition?.required,'aria-describedby':id+'-help',onChange:(event:React.ChangeEvent<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>)=>onChange(event.target.value)};
+	const hintNode = hint && <p className="field-help address-hint">{hint.text}{hint.suggestion && hint.onUse && <> <button type="button" className="quiet-button" onClick={() => hint.onUse?.(hint.suggestion!)}>Use {hint.suggestion}</button></>}</p>;
 	return <div className="schema-field" data-field-path={path??name}>
 		<div className="schema-field-heading">
 			<div className="field-label-help">
 			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>{fieldLabel(name)}{definition?.required&&<span className="field-required" aria-hidden="true"> *</span>}</label>
-			{definition?.description && <ContextPopover compact label={'Help for '+fieldLabel(name)} icon={<CircleHelp size={13}/>} description="Field type and guidance from the current resource definition."><p className="field-help">{definition.description}</p><p className="field-help"><code>{name}</code> · {definition.required?'Required':'Optional'} · {definition.type}{definition.refTypes?.length?' · May reference '+definition.refTypes.join(', '):''}</p>{definition.cidr&&<p className="field-help">Use a CIDR range, such as 10.20.1.0/24. A subnet range must fit inside its parent network.</p>}</ContextPopover>}
+			{definition?.description && <ContextPopover compact label={'Help for '+fieldLabel(name)} icon={<CircleHelp size={13}/>} description="Field type and guidance from the current resource definition."><p className="field-help">{definition.description}</p><p className="field-help"><code>{name}</code> · {definition.required?'Required':'Optional'} · {definition.type}{definition.refTypes?.length?' · May reference '+definition.refTypes.join(', '):''}</p>{definition.cidr&&<p className="field-help">Use a CIDR range, such as 10.20.1.0/24. A subnet range must fit inside its parent network.</p>}{definition.riskGuidance&&<p className="field-help field-help-risk"><TriangleAlert size={13} aria-hidden="true"/>{definition.riskGuidance}</p>}{(() => { const links = fieldHelpLinks(definition); return <>{links.docs&&<p className="field-help"><a href={links.docs} target="_blank" rel="noopener noreferrer">Provider documentation</a></p>}{links.tutorial&&<p className="field-help"><a href={links.tutorial} target="_blank" rel="noopener noreferrer">Tutorial</a></p>}</>; })()}</ContextPopover>}{links.docs && <a href={links.docs} target="_blank" rel="noopener noreferrer" aria-label={'Provider documentation for ' + fieldLabel(name)} title="Provider documentation"><ExternalLink size={13}/></a>}
 			</div>
 			{onBind && !terraform ? <div className="field-value-mode" role="group" aria-label={name+' value mode'}>
 				<button aria-pressed={!binding&&!reference&&!refBinding} onClick={fixed}>Value</button>
@@ -67,7 +79,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 				<VariablePicker onManageVariables={onManageVariables} sensitiveField={isSensitiveProperty(name,definition?.sensitive)} name={name} variables={variables} selectedId={binding?.variableId} selectedPath={binding?.path} definition={definition} onSelect={onBind}/>
 			</div>:<span className="schema-field-type">{definition?.type??'value'}</span>}
 		</div>
-		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><strong>Configured in Terraform</strong><ConfiguredValue {...terraform}/><code>{terraform.expression}</code>{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}</div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
+		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><strong>Configured in Terraform</strong><ConfiguredValue {...terraform} isName={definition?.name === 'name'}/><code>{terraform.expression}</code>{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}{terraform.onUnlink && <UnlinkTerraform expression={terraform.expression} onUnlink={terraform.onUnlink}/>}</div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
 			<span className="inheritance-label"><CornerDownRight size={13}/>Inherited from container</span>
 			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{reference.source.label||reference.source.name}</strong><span>{reference.attribute}</span></button>
 			<code>{reference.expression}</code><button className="inheritance-override" onClick={fixed}>Use own value</button>
@@ -89,9 +101,22 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 		: entries && list ? <ListEntries id={id} labelId={id+'-label'} name={name} entries={entries} element={{type: shape?.element?.kind === 'number' ? 'number' : 'string'}} variables={variables} candidates={list.candidates} onChange={items => list.onChange(items)} onUnset={onUnset ?? (() => list.onChange([]))}/>
 		: definition?.literalShape && ['object','list','set','map','tuple'].includes(definition.literalShape.kind) ? <LiteralFields value={value} shape={definition.literalShape} name={name} id={id} labelId={id+'-label'} onChange={onChange} onUnset={onUnset}/>
 		: definition?.type==='list'||definition?.type==='map'||definition?.type==='json' ? <textarea {...props} rows={2} spellCheck={false}/>
-		: <input {...props} type={isSensitiveProperty(name,definition?.sensitive)?'password':'text'} inputMode={definition?.type==='number'?'decimal':undefined} placeholder={definition?.placeholder}/>}
+		: sensitive ? <div className="sensitive-ref-input"><input id={id} type="text" value={sensitiveDisplay} aria-invalid={!!issue} aria-required={!!definition?.required} aria-describedby={id+'-help'} placeholder={'var.'+suggestedVarName} spellCheck={false} onChange={event=>{const next=event.target.value;const trimmed=next.trim();if(!trimmed){setSensitiveDraft(null);onChange('');}else if(isSensitiveExpression(trimmed)){setSensitiveDraft(null);onChange(trimmed);}else{setSensitiveDraft(next);}}}/><button type="button" className="quiet-button" onClick={()=>{setSensitiveDraft(null);onChange('var.'+suggestedVarName);}}>Use sensitive variable (<code>var.{suggestedVarName}</code>)</button></div>
+		: <input {...props} type="text" inputMode={definition?.type==='number'?'decimal':undefined} placeholder={definition?.placeholder}/>}
 		{!reference&&inheritance?.available&&<button className="restore-inheritance" onClick={()=>inheritance.onInherit(true)}>Use inherited {inheritance.available.source.name}.{inheritance.available.attribute}</button>}
-		<div id={id+'-help'} className={issue?'schema-field-error':'field-help'}>{issue??definition?.description}</div>
+		<div id={id+'-help'} className={issue?'schema-field-error':'field-help'}>{issue ?? (definition?.riskGuidance || compactHint ? '' : definition?.description)}</div>
+		{definition?.riskGuidance && !reference && !terraform && <p className="field-help field-help-risk"><TriangleAlert size={13} aria-hidden="true"/> {definition.riskGuidance}</p>}
 		{impact && <div className="field-impact" role="note"><TriangleAlert size={15}/><div><strong>{impact.kind === 'replacement' ? 'May replace an existing resource' : 'May stop the instance to update'}</strong><p>{impact.kind === 'replacement' ? 'Changing this argument can require a new resource. Review the plan for affected dependencies.' : 'Review allow_stopping_for_update and the instance status before changing this argument.'}</p>{impact.docsUrl ? <a href={impact.docsUrl} target="_blank" rel="noreferrer">{impact.source}</a> : <small>{impact.source}</small>}</div></div>}
+		{hintNode}
+	</div>;
+}
+
+/** Hands a field back to the form: removes its Terraform expression from the draft only. */
+function UnlinkTerraform({ expression, onUnlink }: { expression: string; onUnlink: () => void }) {
+	const [asking, setAsking] = useState(false);
+	if (!asking) { return <button type="button" className="code-action terraform-unlink" onClick={() => setAsking(true)}><Unlink size={14} aria-hidden="true"/>Set value in form instead</button>; }
+	return <div className="terraform-unlink-confirm" role="alertdialog" aria-label="Set value in form instead">
+		<p className="field-help">This removes <code>{expression}</code> from the field so you can set a value, variable or resource reference here. Live sync writes the change when the field is valid.</p>
+		<div className="terraform-unlink-actions"><button type="button" className="code-action" onClick={() => { setAsking(false); onUnlink(); }}>Remove expression</button><button type="button" className="code-action" onClick={() => setAsking(false)}>Cancel</button></div>
 	</div>;
 }

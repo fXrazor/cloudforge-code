@@ -15,12 +15,21 @@ type SpacingSnap = { delta: number; pairs: [Span, Span][]; shifted: Span };
 export function spacingSnap(moving: Span, targets: Span[], threshold: number): SpacingSnap | undefined {
 	const end = (span: Span) => span.start + span.size;
 	const row = targets.filter(span => span.cross < moving.cross + moving.crossSize && span.cross + span.crossSize > moving.cross).sort((a, b) => a.start - b.start);
-	const before = row.filter(span => end(span) <= moving.start).sort((a, b) => end(b) - end(a))[0];
-	const after = row.filter(span => span.start >= end(moving)).sort((a, b) => a.start - b.start)[0];
+	let before: Span | undefined;
+	for (const span of row) {
+		if (end(span) <= moving.start && (!before || end(span) > end(before))) { before = span; }
+	}
+	const after = row.find(span => span.start >= end(moving));
 	const gaps: [Span, Span][] = [];
-	for (let index = 1; index < row.length; index++) {
-		const previous = row.slice(0, index).filter(span => end(span) <= row[index].start).sort((a, b) => end(b) - end(a))[0];
-		if (previous && row[index].start - end(previous) > 0) { gaps.push([previous, row[index]]); }
+	// Valid boxes have positive sizes, so an end at or before this start belongs to an earlier span.
+	// For matching ends, visit the earliest row entry last to keep the original tie order.
+	const byEnd = row.map((span, index) => ({ span, index, end: end(span) }))
+		.sort((a, b) => a.end - b.end || b.index - a.index);
+	let cursor = 0;
+	for (const span of row) {
+		while (cursor < byEnd.length && byEnd[cursor].end <= span.start) { cursor++; }
+		const previous = byEnd[cursor - 1];
+		if (previous && previous.end < span.start) { gaps.push([previous.span, span]); }
 	}
 	let best: SpacingSnap | undefined;
 	const offer = (start: number, pairs: (shifted: Span) => [Span, Span][]) => {

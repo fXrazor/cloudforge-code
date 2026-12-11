@@ -1,0 +1,33 @@
+# Capability Map: Low-Code Infrastructure Configuration
+
+**Status:** Approved by the user on 1 December 2026; amended to include the editable snippet library on the same date.
+**Scope decision:** First release focuses on resource values and nested blocks. First-class data-source and provider-settings forms remain a later expansion.
+
+## Objective
+
+Let non-specialist users safely edit common and complex Terraform configuration through schema-aware forms, typed references, and guided expression recipes, while preserving advanced HCL and keeping Terraform/OpenTofu authoritative for execution semantics.
+
+## Approved approach
+
+Extend the existing Studio model and source-preserving workflow in stages. The detailed configuration view is a projection of the existing architecture and shares its semantic undo history; it is not a second editable architecture. Guided recipes remain editable after save by retaining recipe identity and arguments alongside emitted HCL. If external HCL no longer matches a recipe, preserve it and fall back to Advanced HCL.
+
+Do not build a general visual HCL IDE for the first release. Do not rely on snippets alone as the primary editor.
+
+## Modules
+
+| Module id | Responsibility | Depends on |
+|---|---|---|
+| `typed-value-model` | Represent literals, unset values, variable/resource references, recipe-backed expressions, and unsupported source values in the existing architecture model. Preserve identity, provenance, redaction, undo, and import compatibility. | — |
+| `source-roundtrip` | Hydrate supported values from Terraform, render edits, preserve unmodeled source, reconcile source revisions, and report parser/merge/engine-validation results explicitly. | `typed-value-model` |
+| `schema-block-editor` | Edit recursive provider-schema blocks and object/list members through typed controls; provide reusable, schema-valid block recipes and enforce cardinality. | `typed-value-model`, `source-roundtrip` |
+| `expression-recipes` | Provide contextual, typed recipes for common expressions using selected resources, variables, literals, and approved functions; retain recipe metadata and emitted HCL. Include the approved hybrid snippet library: searchable offline catalog, compatibility metadata, preview, typed value/block insertion, and advanced HCL insertion into the selected resource's revision-checked editor draft. | `typed-value-model`, `source-roundtrip`, `schema-block-editor` |
+| `configuration-view` | Provide progressive, plain-language configuration editing, summaries, previews, review, and an Advanced HCL route over the same architecture and undo history. | `source-roundtrip`, `schema-block-editor`, `expression-recipes` |
+| `schema-input-expansion` | Add first-class data-source and provider-settings forms using the stable model, schema, and configuration-view contracts. | `typed-value-model`, `source-roundtrip`, `configuration-view` |
+| `catalogue-hardening` | Close audit findings in the curated catalogue: complete ref targets, metadata/help links, honest enums, cross-region diagnostics, region/zone pickers. Delta spec: `SPEC-catalogue-audit-fixes.md`. | `schema-block-editor`, `configuration-view` |
+| `form-layout-refinement` | Reorder the resource form to task hierarchy (Basics → Connections → Recommended → Blocks → Advanced → Terraform/source → Presentation), tier-aware hints, inline risk guidance, section open-state from errors/configured values. Delta spec: `SPEC-form-layout-refinement.md`. | `configuration-view`, `schema-block-editor` |
+
+**Build order:** `typed-value-model` → `source-roundtrip` → `schema-block-editor` → `expression-recipes` → `configuration-view` → `schema-input-expansion`.
+
+The Code desktop owns the configuration UX and canonical TypeScript architecture. The Backend owns guarded HCL parsing/saving and provider/engine validation. Cross-repository work must use separate worktrees and the canonical service protocol. No capability may evaluate user expressions or serialize credentials into architecture/HCL.
+
+The [editable configuration snippet library design](DESIGN-editable-configuration-snippets.md) is approved. It specifies a built-in offline catalog, editing after insertion, explicit non-destructive conflict handling, schema/source provenance, and no personal snippet saving or online marketplace in V1. This is part of `expression-recipes`, not a new service or separately editable architecture.

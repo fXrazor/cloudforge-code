@@ -10,7 +10,7 @@
  * Dragging, layout, pins, expansion, lens, routes and selection live in GraphPresentation and can
  * never move, reparent, resize, create or delete project elements, or enter project Undo.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
 	Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, Handle, MiniMap, Position as HandlePosition, ReactFlow,
 	getBezierPath, getSmoothStepPath, getStraightPath, useViewport,
@@ -20,15 +20,16 @@ import { Activity, Eye, GitBranch, Boxes, Layers, LayoutGrid, ShieldAlert, Alert
 import type { Action, Architecture, DesignMode } from './model.ts';
 import type { FileResourceValues } from './resourceValues.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
-import { applyWaves, graphLenses, graphOverlays, layerLabels, lensEdges, matchesQuery, neighbourhood, projectTechnicalGraph, traceNode, type NodeOverlay, type PlanAction, type GraphCategory, type GraphEdge, type GraphNode, type GraphPort, type GraphInput, type TechnicalGraphSnapshot } from './technicalGraph.ts';
+import { applyWaves, downstreamCounts, graphLenses, graphOverlays, indexGraphEdges, layerLabels, lensEdges, matchesQuery, neighbourhood, projectTechnicalGraph, traceNode, traceNodeFromIndex, type NodeOverlay, type PlanAction, type GraphCategory, type GraphEdge, type GraphNode, type GraphPort, type GraphInput, type TechnicalGraphSnapshot } from './technicalGraph.ts';
 import { inputSize, layoutTechnicalGraph, placeInputs, treeConnector, treeLinkPath, treeParents, visiblePortCount, type GraphLane } from './technicalGraphLayout.ts';
 import { graphEditAllowed, type GraphPresentation, type GraphPresentationAction, type RouteStyle } from './graphPresentation.ts';
 import { relationshipNames } from './infrastructureRelationships.ts';
 import { bundledGraphSvg, graphIcons, networkGraphSvg, technicalGraphSvg } from './technicalGraphExport.ts';
-import { bundleLayout } from './technicalGraphBundle.ts';
+import { bundleLabelText, bundleLayout } from './technicalGraphBundle.ts';
 import { createForceSimulation, forceSettings, hullPath, nodeRadii, orientForce, settleForce, tickForce, type ForceNode, type ForceSimulation, type NetworkOptions } from './technicalGraphForce.ts';
 import { shortestSnapshotPath, snapshotTroubleshootingFindings } from './technicalGraphPatterns.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
+import { nodeRelationshipEvidenceList, sanitizeEvidenceExpression, summarizeEdgeProvenance } from './graphProvenance.ts';
 
 type TracedDependencyPath = NonNullable<ReturnType<typeof shortestSnapshotPath>>;
 
@@ -41,6 +42,11 @@ type LaneNode = Node<LaneData, 'lane'>;
 type GraphFlowNode = CardNode | LaneNode | GhostNode;
 type EdgeData = { edge?: GraphEdge; tree?: boolean; input?: boolean; /** Precomputed path (tree connectors). */ d?: string; route: RouteStyle; state: 'normal' | 'trace' | 'dim' | 'selected'; animate: boolean; label: string };
 type GraphFlowEdge = Edge<EdgeData, 'graph'>;
+
+function graphFallbackIcon(provider: string) {
+	const icon = provider === 'aws' ? 'catalog-icons/aws/aws-management-console.svg' : provider === 'gcp' ? 'catalog-icons/gcp/gcp-cloud-generic.svg' : 'catalog-icons/azure/azure-all-resources.svg';
+	return './assets/' + icon;
+}
 
 export const categoryNames: Record<GraphCategory, string> = relationshipNames;
 const graphLayouts = [
@@ -69,7 +75,11 @@ const GraphCard = memo(function GraphCard({ data, selected }: NodeProps<CardNode
 		<Handle type="source" id="out-left" position={HandlePosition.Left} className="tg-handle" isConnectable={false} />
 		<Handle type="source" id="out-right" position={HandlePosition.Right} className="tg-handle" isConnectable={false} />
 		<div className="tg-card-head">
-			<img src={'./assets/' + node.icon} alt="" className="tg-icon" />
+			<img key={node.provider + ':' + node.icon} src={'./assets/' + node.icon} alt="" className="tg-icon" onError={event => {
+				const image = event.currentTarget;
+				if (image.dataset.fallback) { image.hidden = true; return; }
+				image.dataset.fallback = 'true'; image.src = graphFallbackIcon(node.provider);
+			}} />
 			<div className="tg-card-title">
 				{editing
 					? <input className="tg-rename nodrag nopan" aria-label={'Rename ' + node.label} autoFocus value={draft} onChange={event => setDraft(event.target.value)}
@@ -194,6 +204,14 @@ export interface TechnicalGraphProps {
 	viewports?: RefObject<Partial<Record<DesignMode, Viewport>>>;
 	/** Receives a portable SVG of the graph as currently shown; the host decides where it goes. */
 	onExportImage?: (svg: string, format: 'svg' | 'png') => void;
+	/** Last saved host source revision, for honest provenance freshness cues (presentation-only). */
+	sourceRevision?: string;
+	/** True when Studio has unsaved canvas edits relative to the last saved host revision (presentation-only). */
+	draftModified?: boolean;
+	/** Active Stage 14 ephemeral snapshot key when projecting unsaved editor buffers (presentation-only). */
+	ephemeralSnapshotKey?: string;
+	/** Active live editor-buffer projection freshness state (presentation-only). */
+	liveBufferState?: 'live' | 'partial' | 'invalid-stale' | 'stale';
 }
 
 /** Refuse any action that could move or restructure the project. */
@@ -202,9 +220,12 @@ export function dispatchGraphEdit(onEdit: (action: Action) => void, action: Acti
 	onEdit(action); return true;
 }
 
-export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage }: TechnicalGraphProps) {
+export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileValues, theme, presentation, onPresentation, selectedId, onSelect, onOpenDetails, onEdit, onInit, viewports, diagnostics = [], plan, onOpenSource, hasSource = {}, moduleInspections, onInspectModule, onExportImage, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState }: TechnicalGraphProps) {
 	const snapshot: TechnicalGraphSnapshot = useMemo(() => projectTechnicalGraph(architecture, fileValues), [architecture, fileValues]);
+	const nodesById = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node])), [snapshot.nodes]);
 	const [zoom, setZoom] = useState(1);
+	const [miniMapOverride, setMiniMapOverride] = useState<boolean>();
+	const showMiniMap = miniMapOverride ?? (snapshot.nodes.length > 40 && snapshot.nodes.length <= 400);
 	const [query, setQuery] = useState('');
 	const [hoverNode, setHoverNode] = useState('');
 	const [hoverEdge, setHoverEdge] = useState('');
@@ -221,29 +242,41 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	// React Flow unmounts in the bundled view; drop its instance so effects never use a stale one.
 	useEffect(() => { if (bundled) { setFlow(undefined); } }, [bundled]);
 	const visibleEdges = useMemo(() => lensEdges(snapshot, presentation.lens, presentation.showMembership), [snapshot, presentation.lens, presentation.showMembership]);
+	const visibleAdjacency = useMemo(() => indexGraphEdges(visibleEdges), [visibleEdges]);
 	const expanded = useMemo(() => new Set(presentation.expanded), [presentation.expanded]);
 	const collapsedSet = useMemo(() => new Set(presentation.collapsed), [presentation.collapsed]);
 	// Descendant counts for the tree's fold toggles (configured ownership only).
 	const treeDescendants = useMemo(() => {
+		if (presentation.layout !== 'tree') { return {}; }
 		const parents = treeParents(snapshot.nodes); const count: Record<string, number> = {};
 		for (const node of snapshot.nodes) { let parent = parents.get(node.id); while (parent) { count[parent] = (count[parent] ?? 0) + 1; parent = parents.get(parent); } }
 		return count;
-	}, [snapshot.nodes]);
+	}, [presentation.layout, snapshot.nodes]);
 	const toggleTree = useCallback((id: string) => onPresentation({ type: 'toggleCollapsed', id }), [onPresentation]);
-	const focusSet = useMemo(() => presentation.focus && snapshot.nodes.some(node => node.id === presentation.focus!.id) ? neighbourhood(visibleEdges, presentation.focus.id, presentation.focus.depth) : undefined, [presentation.focus, snapshot, visibleEdges]);
+	const focusSet = useMemo(() => presentation.focus && nodesById.has(presentation.focus.id) ? neighbourhood(visibleEdges, presentation.focus.id, presentation.focus.depth) : undefined, [presentation.focus, nodesById, visibleEdges]);
 	// Scope spotlight: the chosen scope and everything it owns stay in colour; the rest greys out.
-	const spotlight = useMemo(() => presentation.spotlight && snapshot.nodes.some(node => node.id === presentation.spotlight) ? new Set(snapshot.nodes.filter(node => node.id === presentation.spotlight || node.scopePath.includes(presentation.spotlight!)).map(node => node.id)) : undefined, [presentation.spotlight, snapshot]);
-	const scopeChoices = useMemo(() => snapshot.nodes.filter(node => node.isScope && node.scopePath.length <= 1).sort((a, b) => (a.scopePath[0] ?? a.id).localeCompare(b.scopePath[0] ?? b.id) || a.scopePath.length - b.scopePath.length || a.label.localeCompare(b.label)).map(node => ({ id: node.id, label: (node.scopePath.length ? '\u2003' : '') + node.label + ' · ' + node.typeLabel, members: snapshot.nodes.filter(item => item.scopePath.includes(node.id)).length })), [snapshot]);
+	const spotlight = useMemo(() => presentation.spotlight && nodesById.has(presentation.spotlight) ? new Set(snapshot.nodes.filter(node => node.id === presentation.spotlight || node.scopePath.includes(presentation.spotlight!)).map(node => node.id)) : undefined, [presentation.spotlight, nodesById, snapshot.nodes]);
+	const scopeChoices = useMemo(() => {
+		const memberCounts = new Map<string, number>();
+		for (const node of snapshot.nodes) {
+			for (const scope of node.scopePath) { memberCounts.set(scope, (memberCounts.get(scope) ?? 0) + 1); }
+		}
+		return snapshot.nodes.filter(node => node.isScope && node.scopePath.length <= 1)
+			.sort((a, b) => (a.scopePath[0] ?? a.id).localeCompare(b.scopePath[0] ?? b.id) || a.scopePath.length - b.scopePath.length || a.label.localeCompare(b.label))
+			.map(node => ({ id: node.id, label: (node.scopePath.length ? '\u2003' : '') + node.label + ' · ' + node.typeLabel, members: memberCounts.get(node.id) ?? 0 }));
+	}, [snapshot.nodes]);
 	useEffect(() => { if (spotlight && flow) { void flow.fitView({ nodes: [...spotlight].map(id => ({ id })), padding: 0.12, maxZoom: 1, duration: 280 }); } }, [spotlight, flow]);
 	const layout = useMemo(() => layoutTechnicalGraph(snapshot, { layout: presentation.layout, expanded, compact: false, pins: presentation.pins, edges: visibleEdges, visible: focusSet, spacing: presentation.spacing, height: presentation.height, collapsed: collapsedSet }), [collapsedSet, snapshot, presentation.layout, expanded, presentation.pins, visibleEdges, focusSet, presentation.spacing, presentation.height]);
 	const inputLayout = useMemo(() => presentation.showInputs && presentation.layout !== 'tree' ? placeInputs(snapshot.inputs.map(input => ({ ...input, consumers: input.consumers.filter(consumer => layout.positions[consumer.resourceId]) })), layout) : { positions: {} as Record<string, { x: number; y: number }> }, [presentation.showInputs, presentation.layout, snapshot.inputs, layout]);
-	const impact = useMemo(() => Object.fromEntries(snapshot.nodes.map(node => [node.id, traceNode(visibleEdges.filter(edge => edge.ordering), node.id).downstream.size])), [snapshot, visibleEdges]);
+	const impact = useMemo(() => presentation.overlay === 'impact'
+		? downstreamCounts(visibleEdges.filter(edge => edge.ordering), snapshot.nodes.map(node => node.id))
+		: {}, [presentation.overlay, snapshot.nodes, visibleEdges]);
 	const badgeFor = useCallback((node: GraphNode): CardData['badge'] => {
 		if (presentation.overlay === 'plan') {
 			const change = overlays.byNode[node.id]?.plan;
 			if (!plan) { return undefined; }
 			const affected = overlays.byNode[node.id]?.affectedBy;
-			const affectedTitle = affected?.length ? ' · depends on planned replace/destroy of ' + affected.map(id => snapshot.nodes.find(item => item.id === id)?.label ?? id).slice(0, 4).join(', ') : '';
+			const affectedTitle = affected?.length ? ' · depends on planned replace/destroy of ' + affected.slice(0, 4).map(id => nodesById.get(id)?.label ?? id).join(', ') : '';
 			const inside = overlays.byNode[node.id]?.inside;
 			if (inside && (!change || change.action === 'noOp')) { const parts = [inside.create && '+' + inside.create, inside.update && '~' + inside.update, inside.replace && '±' + inside.replace, inside.delete && '−' + inside.delete].filter(Boolean); return { kind: 'plan', text: 'module ' + parts.join(' '), tone: inside.delete ? 'delete' : inside.replace ? 'replace' : inside.update ? 'update' : 'create', title: 'Planned inside this module: ' + inside.create + ' create, ' + inside.update + ' update, ' + inside.replace + ' replace, ' + inside.delete + ' destroy' + (plan.stale ? ' · plan is older than this draft' : '') }; }
 			if (!change || change.action === 'noOp') { return affected?.length ? { kind: 'plan', text: '⚠ affected', tone: 'affected', title: 'No planned change of its own' + affectedTitle + '. Check that its references survive.' } : { kind: 'plan', text: 'no change', tone: 'muted', title: 'Not in the latest plan, or no changes planned' }; }
@@ -253,9 +286,9 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		if (presentation.overlay === 'order') { const wave = waves[node.id]; return wave === undefined ? { kind: 'order', text: 'cycle', tone: 'delete', title: 'In a reference cycle; Terraform cannot order it' } : { kind: 'order', text: 'wave ' + (wave + 1), tone: 'order', title: 'Longest prerequisite chain before this resource. Resources in the same wave can be created in parallel; destroy runs in reverse.' }; }
 		if (presentation.overlay === 'impact') { const count = impact[node.id] ?? 0; return { kind: 'impact', text: count ? 'used by ' + count : 'leaf', tone: count >= 8 ? 'replace' : count >= 3 ? 'update' : 'muted', title: 'Configured resources downstream of this one. Not an outage or replacement prediction.' }; }
 		return undefined;
-	}, [presentation.overlay, overlays, plan, waves, impact, snapshot.nodes]);
-	const selectedNode = snapshot.nodes.find(node => node.id === selectedId);
-	const trace = useMemo(() => selectedNode ? traceNode(visibleEdges, selectedNode.id) : undefined, [visibleEdges, selectedNode]);
+	}, [presentation.overlay, overlays, plan, waves, impact, nodesById]);
+	const selectedNode = nodesById.get(selectedId);
+	const trace = useMemo(() => selectedNode ? traceNodeFromIndex(visibleAdjacency, selectedNode.id) : undefined, [visibleAdjacency, selectedNode]);
 	const selectedEdge = snapshot.edges.find(edge => edge.id === selectedEdgeId);
 	useEffect(() => { if (selectedEdgeId && !selectedEdge) { setSelectedEdgeId(''); } }, [selectedEdgeId, selectedEdge]);
 	const [pathTargetId, setPathTargetId] = useState('');
@@ -316,7 +349,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		const cardIds = new Set(Object.keys(layout.positions));
 		const visiblePort = (edge: GraphEdge) => {
 			if (compact) { return 'in'; }
-			const node = snapshot.nodes.find(item => item.id === edge.target); if (!node) { return 'in'; }
+			const node = nodesById.get(edge.target); if (!node) { return 'in'; }
 			const { shown } = visiblePortCount(node, expanded.has(node.id));
 			return node.ports.slice(0, shown).some(port => port.id === edge.targetPort) ? edge.targetPort : 'in';
 		};
@@ -341,9 +374,9 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 				: hoverNode && !selectedNode ? (hovered ? 'trace' : 'dim')
 				: pathEdges ? (pathEdges.has(edge.id) ? 'trace' : 'dim')
 				: !trace ? 'normal' : trace.edges.has(edge.id) ? 'trace' : 'dim';
-			const sourceLabel = snapshot.nodes.find(node => node.id === edge.source)?.label ?? edge.source;
+			const sourceLabel = nodesById.get(edge.source)?.label ?? edge.source;
 			return { id: edge.id, type: 'graph', source: edge.source, target: edge.target, sourceHandle, targetHandle, selectable: true, deletable: false, focusable: true, className: spotlight && !(spotlight.has(edge.source) && spotlight.has(edge.target)) ? 'is-outside' : undefined,
-				ariaLabel: categoryNames[edge.category] + ' from ' + (snapshot.nodes.find(node => node.id === edge.source)?.label ?? edge.source) + ' to ' + (snapshot.nodes.find(node => node.id === edge.target)?.label ?? edge.target),
+				ariaLabel: categoryNames[edge.category] + ' from ' + sourceLabel + ' to ' + (nodesById.get(edge.target)?.label ?? edge.target),
 				markerEnd: { type: 'arrowclosed' as never, width: targetHandle === 'in' || targetHandle.startsWith('in-') ? 16 : 11, height: targetHandle === 'in' || targetHandle.startsWith('in-') ? 16 : 11, color: 'var(--tg-edge-' + edge.category + ')' },
 				data: { edge, route: presentation.route, state, animate: !reducedMotion && (!!trace || !!pathEdges) && (state === 'trace' || edge.id === selectedEdgeId), label: sourceLabel + ' → ' + [...new Set(edge.evidence.map(item => item.field))].join(', ') + ' · ' + categoryNames[edge.category] } };
 		});
@@ -366,19 +399,22 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			}
 		}
 		return graphEdges;
-	}, [inputLayout, visibleEdges, layout, snapshot, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
+	}, [inputLayout, visibleEdges, layout, snapshot, nodesById, compact, expanded, selectedEdgeId, trace, pathEdges, presentation.route, presentation.layout, reducedMotion, selectedId, hoverNode, hoverEdge, selectedNode, spotlight]);
 
 	const bounds = useRef<HTMLDivElement>(null);
-	const lastFit = useRef('');
+	const lastFit = useRef<{ flow: ReactFlowInstance<GraphFlowNode, GraphFlowEdge>; key: string } | undefined>(undefined);
 	useEffect(() => {
-		// Refit when the layout kind or the set of resources changes, not on every edit or pin.
+		// Refit when the layout kind, the resources, or (in the parentage tree) which branches are open changes.
+		// Opening or closing a branch reflows the whole tree, so the view follows that new shape.
 		if (!flow || bundled) { return; }
-		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + snapshot.nodes.map(node => node.id).join(',');
-		if (lastFit.current === key) { return; }
-		const first = !lastFit.current; lastFit.current = key;
+		const branches = presentation.layout === 'tree' ? presentation.collapsed.join('\n') : '';
+		const key = presentation.layout + ':' + presentation.spacing + ':' + presentation.height + ':' + (presentation.focus ? presentation.focus.id + '/' + presentation.focus.depth : '') + ':' + branches + ':' + snapshot.nodes.map(node => node.id).join(',');
+		if (lastFit.current?.flow === flow && lastFit.current.key === key) { return; }
+		const first = !lastFit.current;
 		const saved = first ? viewports?.current?.technical : undefined;
-		requestAnimationFrame(() => { if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
-	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, snapshot.nodes, viewports]);
+		const frame = requestAnimationFrame(() => { lastFit.current = { flow, key }; if (saved) { void flow.setViewport(saved); } else { void flow.fitView({ padding: fitPadding, maxZoom: 1, duration: first ? 0 : 280 }); } });
+		return () => cancelAnimationFrame(frame);
+	}, [bundled, flow, presentation.layout, presentation.spacing, presentation.height, presentation.focus, presentation.collapsed, snapshot.nodes, viewports]);
 
 	const [cycleCursor, setCycleCursor] = useState(0);
 	const cycleNodeIds = useMemo(() => [...new Set(snapshot.cycles.flat())], [snapshot.cycles]);
@@ -455,7 +491,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			minZoom={0.08} maxZoom={2.5} proOptions={{ hideAttribution: true }} onlyRenderVisibleElements={snapshot.nodes.length > 300}>
 			<LaneRuler lanes={[...(inputLayout.lane ? [inputLayout.lane] : []), ...layout.lanes.filter(lane => lane.kind === 'layer')]} />
 			<Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--grid-pattern)" bgColor="var(--canvas)" />
-			{snapshot.nodes.length > 40 && <MiniMap pannable zoomable nodeColor={node => node.type === 'lane' ? 'transparent' : 'var(--tg-mini)'} />}
+			{showMiniMap && <MiniMap pannable zoomable nodeColor={node => node.type === 'lane' ? 'transparent' : 'var(--tg-mini)'} />}
 		</ReactFlow>}
 		{presentation.layout === 'force' && <div className="tg-spread-float"><SpreadDial value={presentation.network.spread} onChange={spread => onPresentation({ type: 'set', patch: { network: { ...presentation.network, spread } } })} /></div>}
 		<div className="tg-toolbar tg-rail" role="toolbar" aria-label="Technical graph view options" aria-orientation="vertical">
@@ -484,6 +520,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 					<label>Detail<select aria-label="Card detail" value={presentation.density} onChange={event => onPresentation({ type: 'set', patch: { density: event.target.value as GraphPresentation['density'] } })}>
 				<option value="auto">Auto</option><option value="detailed">Detailed</option><option value="compact">Compact</option></select></label>
 					</>}
+					{!bundled && <button className="tg-text-button" aria-pressed={showMiniMap} onClick={() => setMiniMapOverride(!showMiniMap)}>Minimap</button>}
 					<button className="tg-text-button" aria-pressed={presentation.showMembership} title="Show resource group membership as lines (otherwise shown on each card)" onClick={() => onPresentation({ type: 'set', patch: { showMembership: !presentation.showMembership } })}>Membership</button>
 					<button className="tg-text-button" aria-pressed={presentation.showInputs} disabled={!snapshot.inputs.length} title={snapshot.inputs.length ? 'Show variables, locals and data sources as ghost cards above the graph' : 'No var., local. or data. references in this draft'} onClick={() => onPresentation({ type: 'set', patch: { showInputs: !presentation.showInputs } })}>Inputs{snapshot.inputs.length ? ' (' + snapshot.inputs.length + ')' : ''}</button>
 					{onExportImage && <div className="tg-export-row"><span>Save image</span><button className="tg-text-button" disabled={exporting} onClick={() => void exportImage('svg')}>SVG</button><button className="tg-text-button" disabled={exporting} onClick={() => void exportImage('png')}>PNG</button></div>}
@@ -504,28 +541,81 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 		</div>}
 		{(selectedEdge || selectedNode) && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
 			focused={!!selectedNode && presentation.focus?.id === selectedNode.id} onFocus={id => onPresentation({ type: 'set', patch: { focus: presentation.focus?.id === id ? undefined : { id, depth: 2 } } })}
-			onOpenSource={selectedNode && hasSource[selectedNode.id] ? onOpenSource : undefined}
+			onOpenSource={onOpenSource} hasSource={hasSource}
+			sourceRevision={sourceRevision} draftModified={draftModified} ephemeralSnapshotKey={ephemeralSnapshotKey} liveBufferState={liveBufferState} includeMembership={presentation.showMembership}
 			moduleInspections={moduleInspections} onInspectModule={onInspectModule}
 			pathTargetId={pathTargetId} onPathTarget={setPathTargetId} tracedPath={tracedPath}
-			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); onSelect(''); }} />}
+			onEdit={onOpenDetails} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onSelectEdge={setSelectedEdgeId} onClose={() => { setSelectedEdgeId(''); setPathTargetId(''); onSelect(''); }} />}
 		{presentation.overlay === 'plan' && <div className="tg-banner tg-banner-info" role="status">{!plan ? 'No plan yet. Run Plan from Issues to see create, update, replace and destroy actions.' : (plan.stale ? 'Plan is older than this draft; actions may have changed. ' : 'Latest plan. ') + (overlays.unmatchedPlan ? overlays.unmatchedPlan + ' planned change' + (overlays.unmatchedPlan === 1 ? '' : 's') + ' are in modules or resources not drawn here.' : '')}</div>}
 		{snapshot.cycles.length > 0 && <div className="tg-banner" role="status"><AlertTriangle size={14} /><span>{snapshot.cycles.length} configured reference cycle{snapshot.cycles.length === 1 ? '' : 's'} — Terraform cannot order {cycleNodeIds.length} resources.</span>{cycleNodeIds.length > 0 && <button type="button" className="tg-link" onClick={() => { const id = cycleNodeIds[cycleCursor % cycleNodeIds.length]; setCycleCursor(value => value + 1); jumpToGraphNode(id); }}>Inspect cycle</button>}</div>}
 	</main>;
 });
 
-function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onClose: () => void }) {
+const WHY_WIDTH_KEY = 'cloudforge.technicalGraph.detailsWidth';
+const WHY_MIN_WIDTH = 280;
+const WHY_MAX_WIDTH = 640;
+/** Wider on large screens, where a 320 px card cut long Terraform addresses off. */
+const WHY_DEFAULT_WIDTH = typeof window !== 'undefined' && window.innerWidth >= 1600 ? 400 : 340;
+
+function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus, onOpenSource, hasSource, sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState, includeMembership, moduleInspections, onInspectModule, pathTargetId, onPathTarget, tracedPath, onEdit, onSelect, onSelectEdge, onClose }: { snapshot: TechnicalGraphSnapshot; edge?: GraphEdge; node?: GraphNode; trace?: ReturnType<typeof traceNode>; overlay?: NodeOverlay; wave?: number; focused: boolean; onFocus: (id: string) => void; onOpenSource?: (id: string) => void; hasSource: Readonly<Record<string, boolean>>; sourceRevision?: string; draftModified?: boolean; ephemeralSnapshotKey?: string; liveBufferState?: 'live' | 'partial' | 'invalid-stale' | 'stale'; includeMembership: boolean; moduleInspections?: Readonly<Record<string, GraphModuleInspectionEntry>>; onInspectModule?: (modulePath: readonly string[]) => void; pathTargetId: string; onPathTarget: (id: string) => void; tracedPath?: { direction: 'downstream' | 'upstream'; path: TracedDependencyPath }; onEdit: (id: string) => void; onSelect: (id: string) => void; onSelectEdge: (edgeId: string) => void; onClose: () => void }) {
+	// The card can be widened or narrowed by dragging its left edge; the width is remembered per browser.
+	const [panelWidth, setPanelWidth] = useState<number>(() => {
+		try { const saved = Number(localStorage.getItem(WHY_WIDTH_KEY)); return saved >= WHY_MIN_WIDTH && saved <= WHY_MAX_WIDTH ? saved : WHY_DEFAULT_WIDTH; } catch { return WHY_DEFAULT_WIDTH; }
+	});
+	const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+		event.preventDefault();
+		const startX = event.clientX;
+		const startWidth = panelWidth;
+		let latest = startWidth;
+		const move = (moveEvent: PointerEvent) => { latest = Math.round(Math.min(WHY_MAX_WIDTH, Math.max(WHY_MIN_WIDTH, startWidth + startX - moveEvent.clientX))); setPanelWidth(latest); };
+		const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); try { localStorage.setItem(WHY_WIDTH_KEY, String(latest)); } catch { /* storage unavailable */ } };
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	};
+	const nudgeWidth = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		const step = event.key === 'ArrowLeft' ? 24 : event.key === 'ArrowRight' ? -24 : 0;
+		if (!step) { return; }
+		event.preventDefault();
+		const next = Math.min(WHY_MAX_WIDTH, Math.max(WHY_MIN_WIDTH, panelWidth + step));
+		setPanelWidth(next);
+		try { localStorage.setItem(WHY_WIDTH_KEY, String(next)); } catch { /* storage unavailable */ }
+	};
+	const resizeHandle = <div className="tg-why-resize" role="separator" aria-orientation="vertical" aria-label="Resize details" aria-valuemin={WHY_MIN_WIDTH} aria-valuemax={WHY_MAX_WIDTH} aria-valuenow={panelWidth} tabIndex={0} onPointerDown={startResize} onKeyDown={nudgeWidth} />;
+	const panelStyle = { '--tg-why-width': panelWidth + 'px' } as CSSProperties;
 	const [modulePath, setModulePath] = useState<readonly string[]>(() => node?.module ? [node.name] : []);
 	useEffect(() => { setModulePath(node?.module ? [node.name] : []); }, [node?.id, node?.name, node?.module]);
 	const label = (id: string) => snapshot.nodes.find(item => item.id === id)?.label ?? id;
 	if (edge) {
-		return <aside className="tg-why" aria-label="Why this relationship exists">
-			<header><span className={'tg-why-kind tg-cat-' + edge.category}>{categoryNames[edge.category]}</span><button className="tg-icon-button" aria-label="Close" onClick={onClose}>×</button></header>
-			<p className="tg-why-path"><button onClick={() => onSelect(edge.source)}>{label(edge.source)}</button><span>→</span><button onClick={() => onSelect(edge.target)}>{label(edge.target)}</button></p>
-			<p className="tg-why-facet">{edge.ordering ? 'Creates Terraform ordering: the prerequisite is created first.' : 'No ordering facet.'} {edge.confidence === 'configured' ? 'From configured fields in this draft.' : edge.confidence === 'source-graph' ? 'From the Terraform source graph.' : 'Edge kind not classified.'}</p>
-			{edge.evidence.map(item => <div key={item.field + (item.expression ?? '')} className="tg-why-evidence"><code>{item.field}</code>{item.expression && <code className="tg-why-expr">{item.expression}</code>}<p>{item.meaning}</p><small>{item.origin === 'service' ? 'Source graph' : item.origin === 'inherited' ? 'Inherited from configured parent' : 'Explicit binding'}{item.sourceKey ? ' · ' + item.sourceKey : ''}</small></div>)}
+		const summary = summarizeEdgeProvenance(edge, { sourceRevision, draftModified, ephemeralSnapshotKey, liveBufferState });
+		const canOpenConsumerSource = !!onOpenSource && !!hasSource[edge.target];
+		return <aside className="tg-why" aria-label="Why this relationship exists" style={panelStyle}>
+			{resizeHandle}
+			<header>
+				<div className="tg-why-edge-head">
+					<span className={'tg-why-kind tg-cat-' + edge.category}>{categoryNames[edge.category]}</span>
+					<span className={'tg-why-provenance tg-prov-' + summary.provenanceClass}>{summary.provenanceLabel}</span>
+				</div>
+				<button className="tg-icon-button" aria-label="Close" onClick={onClose}>×</button>
+			</header>
+			<p className="tg-why-path"><button type="button" onClick={() => onSelect(edge.source)}>{label(edge.source)}</button><span>→</span><button type="button" onClick={() => onSelect(edge.target)}>{label(edge.target)}</button></p>
+			<p className={'tg-why-freshness tg-fresh-' + summary.freshness}>{summary.freshnessNote}</p>
+			<p className="tg-why-facet">{edge.ordering ? 'Creates Terraform ordering: the prerequisite is created first.' : 'No ordering facet.'}</p>
+			<div className="tg-why-actions">
+				<button type="button" onClick={() => onEdit(edge.target)}><Pencil size={13} />Edit consumer</button>
+				{canOpenConsumerSource && <button type="button" onClick={() => onOpenSource!(edge.target)}><FileCode2 size={13} />Source</button>}
+			</div>
+			{summary.evidence.map((item, index) => <div key={item.field + ':' + item.origin + ':' + index} className="tg-why-evidence">
+				<code>{item.field}</code>
+				{item.expression && <code className={'tg-why-expr' + (item.redacted ? ' is-redacted' : '')}>{item.expression}</code>}
+				<p>{item.meaning}</p>
+				<small>{item.originLabel}{item.sourceKey ? ' · ' + item.sourceKey : ''}</small>
+			</div>)}
+			<p className="tg-why-boundary">{summary.boundaryNote}</p>
 		</aside>;
 	}
 	if (!node) { return null; }
+	const relationshipEvidence = nodeRelationshipEvidenceList(snapshot, node.id, { includeMembership });
+	const canOpenNodeSource = !!onOpenSource && !!hasSource[node.id];
 	const activeModulePath = node.module ? (modulePath.length > 0 ? modulePath : [node.name]) : [];
 	const activeModuleKey = activeModulePath.join('.');
 	const activeModuleState = activeModuleKey ? moduleInspections?.[activeModuleKey] : undefined;
@@ -544,7 +634,8 @@ function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus
 	const nodeCycle = snapshot.cycles.find(cycle => cycle.includes(node.id));
 	const directUses = [...new Set(snapshot.edges.filter(item => item.target === node.id && !item.membership).map(item => item.source))];
 	const directUsedBy = [...new Set(snapshot.edges.filter(item => item.source === node.id && !item.membership).map(item => item.target))];
-	return <aside className="tg-why" aria-label={'Relationships of ' + node.label}>
+	return <aside className="tg-why" aria-label={'Relationships of ' + node.label} style={panelStyle}>
+		{resizeHandle}
 		<header><div><strong>{node.label}</strong><code>{node.address}</code></div><button className="tg-icon-button" aria-label="Close" onClick={onClose}>×</button></header>
 		<dl>
 			<dt>Role</dt><dd>{layerLabels[node.layer]}{scope ? ' · in ' + scope : ''}</dd>
@@ -560,7 +651,7 @@ function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus
 		<div className="tg-why-actions">
 			<button onClick={() => onFocus(node.id)} aria-pressed={focused}><Crosshair size={13} />{focused ? 'Show all' : 'Focus 2 hops'}</button>
 			<button onClick={() => onEdit(node.id)}><Pencil size={13} />Edit</button>
-			{onOpenSource && <button onClick={() => onOpenSource(node.id)}><FileCode2 size={13} />Source</button>}
+			{canOpenNodeSource && <button onClick={() => onOpenSource!(node.id)}><FileCode2 size={13} />Source</button>}
 		</div>
 		{snapshot.nodes.length > 1 && <details className="tg-why-pathfind" key={node.id}>
 			<summary>Trace path to…{tracedPath ? ` (${tracedPath.path.length} hop${tracedPath.path.length === 1 ? '' : 's'})` : ''}</summary>
@@ -576,22 +667,62 @@ function WhyPanel({ snapshot, edge, node, trace, overlay, wave, focused, onFocus
 				{tracedPath && <>
 					<p className="tg-muted">{tracedPath.path.length} hop{tracedPath.path.length === 1 ? '' : 's'} · {tracedPath.direction === 'downstream' ? label(node.id) + ' → ' + label(pathTargetId) : label(pathTargetId) + ' → ' + label(node.id)}</p>
 					<ol className="tg-why-pathfind-hops" aria-label="Shortest dependency path">
-						{tracedPath.path.hops.map(hop => <li key={hop.edgeId}>
-							<div className="tg-why-pathfind-step">
-								<button type="button" className="tg-link" onClick={() => onSelect(hop.fromId)}>{label(hop.fromId)}</button>
-								<span>→</span>
-								<button type="button" className="tg-link" onClick={() => onSelect(hop.toId)}>{label(hop.toId)}</button>
-							</div>
-							<div className="tg-why-pathfind-meta">
-								<code>{hop.primaryField}</code>
-								<span className={'tg-why-kind tg-cat-' + hop.category}>{categoryNames[hop.category]}</span>
-								{hop.expression && <code className="tg-why-expr">{hop.expression}</code>}
-							</div>
-						</li>)}
+						{tracedPath.path.hops.map(hop => {
+							const sanitized = sanitizeEvidenceExpression(hop.primaryField, hop.expression);
+							return <li key={hop.edgeId}>
+								<div className="tg-why-pathfind-step">
+									<button type="button" className="tg-link" onClick={() => onSelect(hop.fromId)}>{label(hop.fromId)}</button>
+									<span>→</span>
+									<button type="button" className="tg-link" onClick={() => onSelect(hop.toId)}>{label(hop.toId)}</button>
+								</div>
+								<div className="tg-why-pathfind-meta">
+									<code>{hop.primaryField}</code>
+									<span className={'tg-why-kind tg-cat-' + hop.category}>{categoryNames[hop.category]}</span>
+									{sanitized.text && <code className={'tg-why-expr' + (sanitized.redacted ? ' is-redacted' : '')}>{sanitized.text}</code>}
+								</div>
+							</li>;
+						})}
 					</ol>
 				</>}
 			</div>
 		</details>}
+		<details className="tg-why-edges" key={'edges-' + node.id}>
+			<summary>Relationship evidence ({relationshipEvidence.total})</summary>
+			<div className="tg-why-edges-body">
+				{relationshipEvidence.total === 0 ? (
+					<p className="tg-muted">No evidenced relationships in this view{!includeMembership ? ' (enable Membership in View options to include resource-group scope links)' : ''}.</p>
+				) : <>
+					{relationshipEvidence.uses.length > 0 && <div className="tg-why-edge-group">
+						<strong>Uses ({relationshipEvidence.uses.length})</strong>
+						<ul>
+							{relationshipEvidence.uses.map(item => <li key={item.edgeId}>
+								<button type="button" className="tg-why-edge-btn" onClick={() => onSelectEdge(item.edgeId)}>
+									<span className="tg-why-edge-peer">{item.peerLabel}</span>
+									<span className="tg-why-edge-meta">
+										<code>{item.primaryField}</code>
+										<span className={'tg-why-provenance tg-prov-' + item.provenanceClass}>{item.provenanceLabel}</span>
+									</span>
+								</button>
+							</li>)}
+						</ul>
+					</div>}
+					{relationshipEvidence.usedBy.length > 0 && <div className="tg-why-edge-group">
+						<strong>Used by ({relationshipEvidence.usedBy.length})</strong>
+						<ul>
+							{relationshipEvidence.usedBy.map(item => <li key={item.edgeId}>
+								<button type="button" className="tg-why-edge-btn" onClick={() => onSelectEdge(item.edgeId)}>
+									<span className="tg-why-edge-peer">{item.peerLabel}</span>
+									<span className="tg-why-edge-meta">
+										<code>{item.primaryField}</code>
+										<span className={'tg-why-provenance tg-prov-' + item.provenanceClass}>{item.provenanceLabel}</span>
+									</span>
+								</button>
+							</li>)}
+						</ul>
+					</div>}
+				</>}
+			</div>
+		</details>
 		{node.module && onInspectModule && <div className="tg-why-module" aria-label="Module inspection">
 			<div className="tg-why-pattern-head">
 				<strong>Module drill-down</strong>
@@ -670,7 +801,7 @@ function BundledGraph({ spotlight, snapshot, edges, visible, selectedId, pathTar
 	const focus = hover || selectedId;
 	const activePath = !hover && pathNodes && pathEdges ? { nodes: pathNodes, edges: pathEdges, flow: pathDirection === 'upstream' ? ' is-uses' : ' is-used-by' } : undefined;
 	const related = useMemo(() => new Set(bundle.paths.flatMap(path => path.source === focus ? [path.target] : path.target === focus ? [path.source] : [])), [bundle, focus]);
-	const margin = 190; const size = (bundle.radius + margin) * 2;
+	const { frame } = bundle; const size = (bundle.radius + frame.margin) * 2;
 	const arc = (start: number, end: number, r: number) => { const a = start - 0.02; const b = end + 0.02; const [x0, y0] = [Math.cos(a - Math.PI / 2) * r, Math.sin(a - Math.PI / 2) * r]; const [x1, y1] = [Math.cos(b - Math.PI / 2) * r, Math.sin(b - Math.PI / 2) * r]; return `M ${x0} ${y0} A ${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${x1} ${y1}`; };
 	return <div className="tg-bundle" aria-label="Bundled relationship view"
 		onWheel={event => { const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1; setView(current => ({ ...current, scale: Math.min(4, Math.max(0.4, current.scale * factor)) })); }}
@@ -679,9 +810,9 @@ function BundledGraph({ spotlight, snapshot, edges, visible, selectedId, pathTar
 		onPointerUp={() => { drag.current = null; }}>
 		<svg viewBox={`${-size / 2} ${-size / 2} ${size} ${size}`} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} onClick={event => { if (event.target === event.currentTarget) { onSelect(''); } }}>
 			{bundle.groups.map(group => <g key={group.layer} className={'tg-bundle-group tg-layer-' + group.layer}>
-				<path d={arc(group.start, group.end, bundle.radius + 150)} />
+				<path d={arc(group.start, group.end, frame.ringRadius)} />
 				<text><textPath href={'#tg-arc-' + group.layer} startOffset="50%" textAnchor="middle">{group.label}</textPath></text>
-				<path id={'tg-arc-' + group.layer} d={arc(Math.min(group.start, (group.start + group.end) / 2 - 0.3), Math.max(group.end, (group.start + group.end) / 2 + 0.3), bundle.radius + 162)} fill="none" stroke="none" />
+				<path id={'tg-arc-' + group.layer} d={arc(Math.min(group.start, (group.start + group.end) / 2 - 0.3), Math.max(group.end, (group.start + group.end) / 2 + 0.3), frame.ringLabelRadius)} fill="none" stroke="none" />
 			</g>)}
 			<g className="tg-bundle-paths">
 				{bundle.paths.map(path => {
@@ -693,11 +824,11 @@ function BundledGraph({ spotlight, snapshot, edges, visible, selectedId, pathTar
 				const degrees = leaf.angle * 180 / Math.PI - 90; const flip = leaf.angle > Math.PI;
 				const state = activePath ? (leaf.id === selectedId || leaf.id === pathTargetId ? ' is-focus' : activePath.nodes.has(leaf.id) ? ' is-related' : ' is-dim') : !focus ? '' : leaf.id === focus ? ' is-focus' : related.has(leaf.id) ? ' is-related' : ' is-dim';
 				const match = !query.trim() || leaf.label.toLowerCase().includes(query.trim().toLowerCase());
-				return <g key={leaf.id} className={'tg-bundle-leaf tg-layer-' + leaf.layer + state + (match ? '' : ' is-unmatched') + (spotlight && !spotlight.has(leaf.id) ? ' is-outside' : '') + (leaf.id === selectedId ? ' is-selected' : '')} transform={`rotate(${degrees}) translate(${bundle.radius + 8},0)${flip ? ' rotate(180)' : ''}`}
+				return <g key={leaf.id} className={'tg-bundle-leaf tg-layer-' + leaf.layer + state + (match ? '' : ' is-unmatched') + (spotlight && !spotlight.has(leaf.id) ? ' is-outside' : '') + (leaf.id === selectedId ? ' is-selected' : '')} transform={`rotate(${degrees}) translate(${bundle.radius + frame.leafOffset},0)${flip ? ' rotate(180)' : ''}`}
 					role="button" tabIndex={0} aria-label={leaf.label} onMouseEnter={() => setHover(leaf.id)} onMouseLeave={() => setHover('')}
 					onClick={event => { event.stopPropagation(); onSelect(leaf.id); }} onDoubleClick={() => onOpenDetails(leaf.id)} onKeyDown={event => { if (event.key === 'Enter') { onSelect(leaf.id); } }}>
 					<circle cx={flip ? 4 : -4} r={3.5} />
-					<text x={flip ? -4 : 4} dy="0.32em" textAnchor={flip ? 'end' : 'start'}>{leaf.label.length > 26 ? leaf.label.slice(0, 25) + '…' : leaf.label}</text>
+					<text x={flip ? -frame.labelInset : frame.labelInset} dy="0.32em" textAnchor={flip ? 'end' : 'start'}>{bundleLabelText(leaf.label)}</text>
 				</g>;
 			})}
 		</svg>
@@ -860,7 +991,11 @@ function ForceGraph({ spotlight, onSpotlight, snapshot, edges, membership, visib
 					{node.exposure && node.exposure.kind !== 'behind-entry' && <circle r={r + 7} className="tg-force-exposed" />}
 					<circle r={r + 4} className="tg-force-halo" />
 					<circle r={r} className="tg-force-disc" />
-					<image href={'./assets/' + node.icon} x={-icon / 2} y={-icon / 2} width={icon} height={icon} />
+					<image key={node.provider + ':' + node.icon} href={'./assets/' + node.icon} x={-icon / 2} y={-icon / 2} width={icon} height={icon} onError={event => {
+						const image = event.currentTarget;
+						if (image.getAttribute('data-fallback')) { image.setAttribute('visibility', 'hidden'); return; }
+						image.setAttribute('data-fallback', 'true'); image.setAttribute('href', graphFallbackIcon(node.provider));
+					}} />
 					{issues > 0 && <g transform={`translate(${r * 0.72} ${-r * 0.72})`} className={overlay?.errors ? 'tg-force-issue is-error' : 'tg-force-issue'}><circle r={7.5} /><text dy="0.35em" textAnchor="middle">{issues > 9 ? '9+' : issues}</text></g>}
 					{showLabel(node.id, r) && <text y={r + 15} textAnchor="middle" className="tg-force-label" style={{ fontSize: Math.min(15, 11.5 + (r - base) * 0.12) + 'px' }}>{node.label.length > 24 ? node.label.slice(0, 23) + '…' : node.label}</text>}
 				</g>;

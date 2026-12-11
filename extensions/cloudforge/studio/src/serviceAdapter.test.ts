@@ -8,15 +8,16 @@ import { createHistory, historyReducer } from './model.ts';
 import { liveSchemaAttributes, liveSchemaBlocks, liveSchemaOutputs, type HostFormSchema } from './liveSchema.ts';
 import { additionalBlocks, editableFields } from './formDefinition.ts';
 import { architectureDiagnostics, isStaleDiagnostic } from './diagnostics.ts';
-import { sourceChanges, buildDraftSavePayload, changedFilePayloads, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
+import { sourceChanges, buildDraftSavePayload, changedFilePayloads, planSaveAllBatch, SAVE_ALL_BATCH_LIMIT, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
 import { projectResourceFiles, terraformCode, terraformCode as codeFor } from './terraformProjection.ts';
 import { describeMerge } from './draftSaveMerge.ts';
 import { buildResourceDraft, parseSchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues } from './resourceValues.ts';
 import { resourceDefinition, sampleArchitecture as schemaSample } from './fixture.ts';
-import { recordCatalogueIcons } from './catalogue.ts';
+import { catalogueIconFor, recordCatalogueIcons } from './catalogue.ts';
 import type { Architecture } from './model.ts';
-import { explicitResourceReferences, inheritedDependencies } from './resourceHierarchy.ts';
+import { explicitResourceReferences, inheritedDependencies, isResourceContainer, visualAncestors } from './resourceHierarchy.ts';
+import { resourceIconSize } from './resourceGeometry.ts';
 import type { HostCloudRegionsPayload, HostEngineValidateReport, HostGraphSnapshot, HostValidationRun } from './webviewBridge.ts';
 
 const SAMPLE_LIVE_SCHEMA: HostFormSchema = {
@@ -295,6 +296,23 @@ test('buildHostViewState serializes positions, mode, theme, selection, and viewp
 	assert.equal(typeof state.nodePositions.visual?.['rg-1']?.x, 'number');
 });
 
+test('host view state reopens a mixed drawing/resource frame after the graph renumbers its resource', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws', architectureId: 'arch', architectureName: 'Workload',
+		status: 'complete', sourceRevision: '1'.repeat(64), edges: [], diagnostics: [],
+		nodes: [{ id: 'old', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'main', label: 'main', hasSource: true }],
+	};
+	const { architecture } = projectGraphSnapshotToArchitecture(snapshot);
+	const geometry = { positions: { visual: { x: 10, y: 20 }, technical: { x: 0, y: 0 } }, width: 100, height: 80 };
+	architecture.items = [
+		{ ...geometry, id: 'frame', kind: 'frame', text: 'Workload', members: ['old', 'note'] },
+		{ ...geometry, id: 'note', kind: 'note', text: 'Review', members: [] },
+	];
+	const viewState = buildHostViewState({ architecture, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false, viewports: {} });
+	const reopened = projectGraphSnapshotToArchitecture({ ...snapshot, nodes: [{ ...snapshot.nodes[0], id: 'new' }] }, { viewState });
+	assert.deepEqual(reopened.architecture.items.find(item => item.id === 'frame')?.members, ['new', 'note']);
+});
+
 test('resolveProviderRegions merges live Rust Stage 6 cloudRegions with fallback defaults', () => {
 	const azurePayload: HostCloudRegionsPayload = {
 		provider: 'azure',
@@ -419,6 +437,48 @@ test('save payloads carry the load-time canvas text so the service applies only 
 	assert.equal(buildDraftSavePayload(baseline, 'main.tf', 'network', null, baseline).baseContents, undefined);
 });
 
+test('TF-02: single-file save of an emptied project file never dumps unrelated files, while an explicit new file exports the single-file configuration', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-tf02',
+		architectureId: 'arch-tf02',
+		architectureName: 'Split',
+		sourceRevision: 'a'.repeat(64),
+		status: 'complete',
+		nodes: [
+			{ id: 'rg-1', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'rg_hub', label: 'rg_hub', hasSource: true, sourceFile: 'a.tf' },
+			{ id: 'vnet-1', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'vnet_hub', label: 'vnet_hub', hasSource: true, sourceFile: 'b.tf' },
+		],
+		edges: [],
+		diagnostics: [],
+	};
+	const baseline = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	// Move the last declaration out of a.tf into b.tf while b.tf contains vnet_hub.
+	const moved = {
+		...baseline,
+		resources: baseline.resources.map(r => r.id === 'rg-1' ? { ...r, sourceFile: 'b.tf' } : r),
+	};
+	const emptiedPayload = buildDraftSavePayload(moved, 'a.tf', undefined, snapshot, baseline);
+	assert.equal(emptiedPayload.fileName, 'a.tf');
+	assert.equal(emptiedPayload.contents, '', 'emptied a.tf must not dump b.tf resources');
+	assert.doesNotMatch(emptiedPayload.contents, /azurerm_virtual_network/);
+	assert.match(emptiedPayload.baseContents ?? '', /azurerm_resource_group/);
+
+	// Deleting the last declaration from a.tf also produces empty contents + removeAddresses for a.tf only.
+	const deleted = {
+		...baseline,
+		resources: baseline.resources.filter(r => r.id !== 'rg-1'),
+	};
+	const deletedPayload = buildDraftSavePayload(deleted, 'a.tf', undefined, snapshot, baseline);
+	assert.equal(deletedPayload.contents, '');
+	assert.deepEqual(deletedPayload.removeAddresses, ['azurerm_resource_group.rg_hub']);
+
+	// An explicitly chosen brand-new filename on a single-file architecture remains usable for creating a new file.
+	const singleFile = schemaSample();
+	const newFilePayload = buildDraftSavePayload(singleFile, 'brand-new.tf', undefined, null, null);
+	assert.equal(newFilePayload.fileName, 'brand-new.tf');
+	assert.match(newFilePayload.contents, /azurerm_virtual_network/);
+});
+
 test('save all sends only the files the canvas changed, including a file emptied by a move', () => {
 	const baseline = schemaSample();
 	const files = projectResourceFiles(baseline);
@@ -435,6 +495,54 @@ test('save all sends only the files the canvas changed, including a file emptied
 	const added = both.find(payload => payload.fileName === 'network.tf')!;
 	assert.equal(added.baseContents, '');
 	assert.match(added.contents, /azurerm_virtual_network/);
+});
+
+test('TF-03: changedFilePayloads returns all >16 changed files and planSaveAllBatch identifies deferred files beyond the 16-file batch limit', () => {
+	const baseline = schemaSample();
+	const template = baseline.resources[0];
+	const addedResources = Array.from({ length: 18 }, (_, index) => ({
+		...template,
+		id: `extra-${index + 1}`,
+		name: `extra-${index + 1}`,
+		terraformName: `extra_${index + 1}`,
+		sourceFile: `file${String(index + 1).padStart(2, '0')}.tf`,
+	}));
+	const manyFiles = { ...baseline, resources: [...baseline.resources, ...addedResources] };
+	const payloads = changedFilePayloads(manyFiles, null, baseline);
+	assert.equal(payloads.length, 18, 'changedFilePayloads must not silently truncate past 16 files');
+
+	const batch = planSaveAllBatch(payloads, []);
+	assert.equal(batch.batchFiles.length, SAVE_ALL_BATCH_LIMIT);
+	assert.deepEqual(batch.deferredFileNames, ['file17.tf', 'file18.tf']);
+
+	// 16 changed files plus 2 missing project files (1 merging into an existing file, 1 creating versions.tf -> 17 total)
+	const sixteenPayloads = payloads.slice(0, 16);
+	const withProjectFiles = planSaveAllBatch(sixteenPayloads, [
+		{ fileName: 'FILE01.TF', contents: '# merged into file01.tf\n' },
+		{ fileName: 'versions.tf', contents: 'terraform {}\n' },
+	]);
+	assert.equal(withProjectFiles.batchFiles.length, 16);
+	assert.match(withProjectFiles.batchFiles[0].contents, /# merged into file01\.tf/);
+	assert.deepEqual(withProjectFiles.deferredFileNames, ['versions.tf']);
+});
+
+test('a save preview that changes no file already matches disk', () => {
+	assert.equal(savePreviewMatchesDisk(null), false);
+	assert.equal(savePreviewMatchesDisk({ files: [] }), false);
+	assert.equal(savePreviewMatchesDisk({ files: [{ changed: false }, { changed: false }] }), true);
+	assert.equal(savePreviewMatchesDisk({ files: [{ changed: false }, { changed: true }] }), false);
+});
+
+test('an empty save adopts a replaced canvas that still generates the same Terraform', () => {
+	const checked = schemaSample();
+	const replaced = { ...checked, resources: checked.resources.map(resource => ({ ...resource })) };
+	assert.notEqual(replaced, checked);
+	assert.equal(changedFilePayloads(replaced, null, checked).length, 0);
+	assert.equal(baselineAfterEmptySavePreview(replaced, checked, null), replaced);
+	assert.equal(baselineAfterEmptySavePreview(checked, checked, null), checked);
+	const edited = { ...checked, resources: checked.resources.map(resource => resource.id === 'network' ? { ...resource, name: resource.name + '-x' } : resource) };
+	assert.equal(baselineAfterEmptySavePreview(edited, checked, null), null);
+	assert.equal(baselineAfterEmptySavePreview(replaced, null, null), null);
 });
 
 test('the canvas takes literal values from the files and keeps its own for expressions and secrets', () => {
@@ -495,6 +603,23 @@ test('a refresh is projected from the file baseline plus resources that exist on
 	assert.equal(previous.resources[0].name, baseline.resources[0].name, 'file baseline wins for known resources');
 	assert.equal(previous.resources.at(-1)?.id, 'canvas-only');
 	assert.equal(refreshPrevious(null, edited), edited);
+});
+
+test('saving a canvas with no architecture open sends every file it would write', () => {
+	const drawn = schemaSample();
+	const files = newArchitectureFiles(drawn);
+	assert.deepEqual(files.map(file => [file.fileName, file.contents === terraformCode(drawn, undefined, file.fileName) && file.contents.length > 0]), files.map(file => [file.fileName, true]));
+	assert.equal(files[0].fileName, 'main.tf');
+});
+
+test('a reconnect that gives the same architecture new ids keeps the canvas (template layout no longer re-arranged on save)', () => {
+	const shown = { workspaceId: 'ws-1', architectureName: 'web-app' };
+	assert.deepEqual([
+		continuesArchitecture(shown, { workspaceId: 'ws-2', architectureName: 'web-app' }),
+		continuesArchitecture(shown, { workspaceId: 'ws-2', architectureName: 'other' }),
+		continuesArchitecture(shown, { workspaceId: 'ws-1', architectureName: 'web-app' }),
+		continuesArchitecture(null, { workspaceId: 'ws-2', architectureName: 'web-app' }),
+	], [true, false, false, false]);
 });
 
 test('after a save the saved files take the canvas version in the next baseline', () => {
@@ -652,6 +777,27 @@ test('terraformCode does not throw when a generic resource has a spaced setting 
 	assert.match(hcl, /resource "azurerm_virtual_machine" "vm_1"/);
 });
 
+test('a type in the bundled icon map is projected with that icon and does not stay on the neutral fallback', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-seed', architectureId: 'arch-seed', architectureName: 'Seed', sourceRevision: '8'.repeat(64), status: 'complete', edges: [], diagnostics: [],
+		nodes: [
+			{ id: 'vault', kind: 'resource', resourceType: 'azurerm_key_vault', name: 'vault', label: 'vault', hasSource: true },
+			{ id: 'key', kind: 'resource', resourceType: 'aws_kms_key', name: 'key', label: 'key', hasSource: true },
+		],
+	};
+	const resources = projectGraphSnapshotToArchitecture(snapshot).architecture.resources;
+	const vault = resources.find(resource => resource.id === 'vault')!;
+	const key = resources.find(resource => resource.id === 'key')!;
+	assert.equal(catalogueIconFor('azurerm_key_vault'), 'catalog-icons/azure/azure-key-vaults.svg');
+	assert.equal(catalogueIconFor('aws_kms_key'), 'catalog-icons/aws/aws-key-management-service.svg');
+	assert.equal(vault.catalogue?.icon, catalogueIconFor('azurerm_key_vault'));
+	assert.equal(key.catalogue?.icon, catalogueIconFor('aws_kms_key'));
+	assert.notEqual(vault.catalogue?.iconMatch, 'fallback');
+	assert.notEqual(key.catalogue?.iconMatch, 'fallback');
+	assert.equal(resourceDefinition(vault).icon, vault.catalogue?.icon);
+	assert.equal(resourceDefinition(key).icon, key.catalogue?.icon);
+});
+
 test('uncatalogued resources keep their Library icon through reload, and placeholders pick up the catalogue icon', async () => {
 	const { registerCatalogueIcons } = await import('./coreIcons.ts');
 	const { withCatalogueIcons } = await import('./catalogue.ts');
@@ -674,6 +820,9 @@ test('uncatalogued resources keep their Library icon through reload, and placeho
 		registerCatalogueIcons([{ type: 'azurerm_kubernetes_cluster', icon: 'catalog-icons/azure/azure-kubernetes-services.svg' }]);
 		assert.equal(withCatalogueIcons(reloaded).resources.find(resource => resource.id === 'aks')?.catalogue?.icon, 'catalog-icons/azure/azure-kubernetes-services.svg');
 	}
+	const staleIcon = { ...reloaded, resources: reloaded.resources.map(resource => resource.id === vm.id ? { ...resource, catalogue: { ...resource.catalogue!, icon: 'catalog-icons/azure/removed-virtual-machine.svg' } } : resource) };
+	registerCatalogueIcons([{ type: 'azurerm_virtual_machine', icon: 'catalog-icons/azure/azure-virtual-machine.svg' }]);
+	assert.equal(withCatalogueIcons(staleIcon).resources.find(resource => resource.id === vm.id)?.catalogue?.icon, 'catalog-icons/azure/azure-virtual-machine.svg', 'current catalogue metadata repairs a stale saved icon path');
 	assert.equal(withCatalogueIcons(withCatalogueIcons(reloaded)), withCatalogueIcons(reloaded), 'idempotent');
 
 	// Reopening the project (no previous model in memory) restores icon choices from the saved view state.
@@ -733,7 +882,7 @@ test('a resource placed from the palette keeps its icon, place and links after i
 		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '2'.repeat(64), status: 'complete',
 		nodes: [
 			{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'hub_rg', label: 'hub_rg', hasSource: true },
-			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_virtual_network_peering', name: 'peer_1', label: 'peer_1', hasSource: true },
+			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_unknown_resource', name: 'peer_1', label: 'peer_1', hasSource: true },
 			{ id: 'node-3', kind: 'resource', resourceType: 'azurerm_virtual_machine', name: 'vm_1', label: 'vm_1', hasSource: true },
 		],
 		edges: [],
@@ -758,7 +907,7 @@ test('a resource placed from the palette keeps its icon, place and links after i
 	assert.equal(peering.catalogue?.iconMatch, 'fallback');
 	assert.notEqual(peering.catalogue?.icon, 'azure-resource-groups.svg');
 	assert.equal(peering.catalogue?.icon, FALLBACK_ICONS.azure);
-	recordCatalogueIcons([{ type: 'azurerm_virtual_network_peering', icon: 'catalog-icons/azure/azure-virtual-networks.svg' }]);
+	recordCatalogueIcons([{ type: 'azurerm_unknown_resource', icon: 'catalog-icons/azure/azure-virtual-networks.svg' }]);
 	assert.equal(resourceDefinition(peering).icon, 'catalog-icons/azure/azure-virtual-networks.svg');
 });
 
@@ -797,6 +946,279 @@ test('node ids that shift after a save do not swap one resource for another', ()
 	assert.deepEqual(renamed.architecture.resources[0]?.positions.visual, { x: 10, y: 10 });
 });
 
+test('a template added to an open architecture sits beside the icons already on the canvas', () => {
+	const at = (x: number, y: number) => ({ visual: { x, y }, technical: { x, y } });
+	const names = ['sa_a', 'sa_b', 'sa_c', 'sa_d'];
+	const opened = projectGraphSnapshotToArchitecture({
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '4'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: names.map(name => ({ id: name, kind: 'resource' as const, resourceType: 'azurerm_storage_account', name, label: name, hasSource: true })),
+	}).architecture;
+	// Design mode draws these as a tight icon cluster. A card-width row would still walk every one.
+	const packed: Architecture = {
+		...opened,
+		resources: opened.resources.map((resource, index) => ({
+			...resource,
+			positions: at(80 + (index % 2) * 160, 90 + Math.floor(index / 2) * 150),
+		})),
+	};
+	const added = projectGraphSnapshotToArchitecture({
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '5'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: [
+			...names.map(name => ({ id: name, kind: 'resource' as const, resourceType: 'azurerm_storage_account', name, label: name, hasSource: true })),
+			{ id: 'sa_new', kind: 'resource' as const, resourceType: 'azurerm_storage_account', name: 'sa_new', label: 'sa_new', hasSource: true },
+		],
+	}, { previousArchitecture: packed }).architecture;
+	for (const name of names) {
+		const before = packed.resources.find(resource => resource.id === name)!;
+		const after = added.resources.find(resource => resource.id === name)!;
+		assert.deepEqual(after.positions.visual, before.positions.visual, name + ' stays where the canvas had it');
+	}
+	const fresh = added.resources.find(resource => resource.id === 'sa_new')!;
+	const right = Math.max(...packed.resources.map(resource => resource.positions.visual.x + resourceIconSize(resource)));
+	const top = Math.min(...packed.resources.map(resource => resource.positions.visual.y));
+	const gap = fresh.positions.visual.x - right;
+	assert.ok(gap > 40 && gap < 400, 'new template is ' + gap + 'px to the right of the existing icons');
+	assert.ok(Math.abs(fresh.positions.visual.y - top) < 80, 'new template lines up with the top of the existing diagram');
+});
+
+test('a template resource nested in an existing container sits next to that container\'s icons', () => {
+	const at = (x: number, y: number) => ({ visual: { x, y }, technical: { x, y } });
+	const base = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Hub', sourceRevision: '6'.repeat(64), status: 'complete' as const, diagnostics: [],
+		nodes: [
+			{ id: 'rg-1', kind: 'resource' as const, resourceType: 'azurerm_resource_group', name: 'rg_hub', label: 'rg_hub', hasSource: true },
+			{ id: 'sa-1', kind: 'resource' as const, resourceType: 'azurerm_storage_account', name: 'sa_app', label: 'sa_app', hasSource: true },
+		],
+		edges: [{ fromId: 'sa-1', toId: 'rg-1', kind: 'reference' as const }],
+	};
+	const opened = projectGraphSnapshotToArchitecture(base).architecture;
+	const placed: Architecture = {
+		...opened,
+		resources: opened.resources.map(resource => resource.id === 'rg-1'
+			? { ...resource, positions: at(500, 200), containerSize: { width: 420, height: 320 } }
+			: { ...resource, positions: at(560, 300) }),
+	};
+	const added = projectGraphSnapshotToArchitecture({
+		...base,
+		sourceRevision: '7'.repeat(64),
+		nodes: [...base.nodes, { id: 'sa-2', kind: 'resource' as const, resourceType: 'azurerm_storage_account', name: 'sa_new', label: 'sa_new', hasSource: true }],
+		edges: [...base.edges, { fromId: 'sa-2', toId: 'rg-1', kind: 'reference' as const }],
+	}, { previousArchitecture: placed }).architecture;
+	const kept = added.resources.find(resource => resource.id === 'sa-1')!;
+	const fresh = added.resources.find(resource => resource.id === 'sa-2')!;
+	const group = added.resources.find(resource => resource.id === 'rg-1')!;
+	assert.equal(fresh.visualParentId, 'rg-1');
+	assert.deepEqual(kept.positions.visual, { x: 560, y: 300 });
+	assert.equal(group.positions.visual.x, 500);
+	assert.equal(group.positions.visual.y, 200);
+	const gap = fresh.positions.visual.x - (kept.positions.visual.x + resourceIconSize(kept));
+	assert.ok(gap > 40 && gap < 400, 'nested template resource is ' + gap + 'px from the icon already in the container');
+	assert.ok(Math.abs(fresh.positions.visual.y - kept.positions.visual.y) < 80);
+});
+
+test('saved visual boxes and parent overrides reload by address after graph ids change', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Policy', sourceRevision: '9'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: [
+			{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_firewall_policy', name: 'hub', label: 'hub', hasSource: true },
+			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_firewall_policy_rule_collection_group', name: 'rules', label: 'rules', hasSource: true },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const architecture: Architecture = { ...original, resources: [
+		{ ...original.resources[0], visualParentId: null, containerSize: { width: 400, height: 300 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } },
+		{ ...original.resources[1], visualParentId: 'node-1', positions: { visual: { x: 100, y: 100 }, technical: { x: 100, y: 100 } } },
+	] };
+	const viewState = buildHostViewState({ architecture, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const restored = projectGraphSnapshotToArchitecture({ ...snapshot, nodes: snapshot.nodes.map((node, i) => ({ ...node, id: 'new-' + i })) }, { viewState }).architecture;
+	assert.deepEqual(restored.resources[0].containerSize, { width: 400, height: 300 });
+	assert.equal(restored.resources[0].visualParentId, null);
+	assert.equal(restored.resources[1].visualParentId, 'new-0');
+	assert.equal(restored.resources[1].parentId, undefined);
+	assert.equal(visualAncestors(restored, restored.resources[1])[0]?.id, 'new-0');
+	assert.deepEqual(restored.resources[1].positions, architecture.resources[1].positions);
+});
+
+test('a subnet nested by its Terraform parent stays in its VNet after reopen without reference edges', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-1', architectureId: 'arch-1', architectureName: 'Net', sourceRevision: '7'.repeat(64), status: 'complete', diagnostics: [], edges: [],
+		nodes: [
+			{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'rg', label: 'rg', hasSource: true },
+			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'vnet', label: 'vnet', hasSource: true },
+			{ id: 'node-3', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const architecture: Architecture = { ...original, resources: [
+		{ ...original.resources[0], containerSize: { width: 700, height: 500 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } },
+		{ ...original.resources[1], parentId: 'node-1', containerSize: { width: 500, height: 300 }, positions: { visual: { x: 40, y: 60 }, technical: { x: 40, y: 60 } } },
+		{ ...original.resources[2], parentId: 'node-2', positions: { visual: { x: 80, y: 120 }, technical: { x: 80, y: 120 } } },
+	] };
+	const viewState = buildHostViewState({ architecture, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const restored = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+	const byName = new Map(restored.resources.map(resource => [resource.name, resource]));
+	assert.equal(visualAncestors(restored, byName.get('app')!)[0]?.id, 'node-2');
+	assert.equal(visualAncestors(restored, byName.get('vnet')!)[0]?.id, 'node-1');
+});
+
+test('reopening a template-origin layout repairs broken VNet and subnet containment once', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-layout', architectureId: 'arch-layout', architectureName: 'Legacy layout', sourceRevision: '8'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'rg', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'main', label: 'main', hasSource: true },
+			{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'main', label: 'main', hasSource: true },
+			{ id: 'subnet', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+			{ id: 'vm', kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'app', label: 'app', hasSource: true },
+		],
+		edges: [
+			{ fromId: 'vnet', toId: 'rg', kind: 'reference' },
+			{ fromId: 'subnet', toId: 'vnet', kind: 'reference' },
+			{ fromId: 'vm', toId: 'subnet', kind: 'reference' },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const positions = [{ x: 0, y: 0 }, { x: 50, y: 40 }, { x: 100, y: 80 }, { x: 900, y: 700 }];
+	const stale = {
+		...original,
+		// Q21: only a template-origin saved layout is eligible for auto-repair on reopen.
+		layoutOrigin: 'template' as const,
+		resources: original.resources.map((resource, index) => ({
+			...resource,
+			positions: { visual: positions[index], technical: positions[index] },
+			...(index < 3 ? { containerSize: { width: 220, height: 160 } } : {}),
+			...(resource.id === 'vm' ? { visualParentId: 'rg' } : {}),
+		})),
+	};
+	const viewState = buildHostViewState({ architecture: stale, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const restored = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+	assert.equal(restored.resources.find(resource => resource.id === 'vm')?.visualParentId, 'subnet');
+	assert.ok(restored.resources.find(resource => resource.id === 'subnet')!.containerSize!.height > 160, 'subnet container is resized around its repaired workload');
+	assert.ok(restored.resources.find(resource => resource.id === 'vnet')!.containerSize!.height > 160, 'VNet container is resized around its repaired subnet');
+	const repairedState = buildHostViewState({ architecture: restored, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+	const reopened = projectGraphSnapshotToArchitecture(snapshot, { viewState: repairedState }).architecture;
+	assert.deepEqual(reopened.resources.map(resource => resource.positions), restored.resources.map(resource => resource.positions), 'a repaired layout stays stable on the next reopen');
+	for (const savedDrawing of [
+		{ frames: [{ id: 'frame', title: 'Workload', x: 800, y: 600, width: 400, height: 300 }] },
+		{ annotations: [{ id: 'note', text: 'Review this workload', x: 900, y: 800 }] },
+	]) {
+		const annotated = projectGraphSnapshotToArchitecture(snapshot, { viewState: { ...viewState, ...savedDrawing } }).architecture;
+		assert.deepEqual(annotated.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3], 'saved drawing coordinates must not be detached from their resources by automatic layout');
+	}
+	const partial = projectGraphSnapshotToArchitecture({ ...snapshot, status: 'partial' }, { viewState }).architecture;
+	assert.deepEqual(partial.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3], 'an incomplete graph cannot justify replacing saved positions');
+});
+
+test('Q21: reopening a user-arranged or unmarked layout never auto-reorders it', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-layout', architectureId: 'arch-layout', architectureName: 'User layout', sourceRevision: '9'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'rg', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'main', label: 'main', hasSource: true },
+			{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'main', label: 'main', hasSource: true },
+			{ id: 'subnet', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+			{ id: 'vm', kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'app', label: 'app', hasSource: true },
+		],
+		edges: [
+			{ fromId: 'vnet', toId: 'rg', kind: 'reference' },
+			{ fromId: 'subnet', toId: 'vnet', kind: 'reference' },
+			{ fromId: 'vm', toId: 'subnet', kind: 'reference' },
+		],
+	};
+	const original = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const positions = [{ x: 0, y: 0 }, { x: 50, y: 40 }, { x: 100, y: 80 }, { x: 900, y: 700 }];
+	for (const layoutOrigin of ['user', undefined] as const) {
+		const arranged: Architecture = {
+			...original,
+			...(layoutOrigin ? { layoutOrigin } : {}),
+			resources: original.resources.map((resource, index) => ({
+				...resource,
+				positions: { visual: positions[index], technical: positions[index] },
+				...(index < 3 ? { containerSize: { width: 220, height: 160 } } : {}),
+				...(resource.id === 'vm' ? { visualParentId: 'rg' } : {}),
+			})),
+		};
+		const viewState = buildHostViewState({ architecture: arranged, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+		const restored = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+		assert.equal(restored.resources.find(resource => resource.id === 'vm')?.visualParentId, 'rg', `layoutOrigin=${layoutOrigin} is not repaired`);
+		assert.deepEqual(restored.resources.find(resource => resource.id === 'vm')!.positions.visual, positions[3], `layoutOrigin=${layoutOrigin} keeps its saved position`);
+	}
+});
+
+test('Kubernetes namespace boxes follow metadata and stay within the same provider configuration', () => {
+	const definitions = [
+		['ns', 'kubernetes_namespace_v1', 'apps'], ['other', 'kubernetes_namespace', 'apps'],
+		['deploy', 'kubernetes_deployment_v1', 'api'], ['service', 'kubernetes_service_v1', 'api'],
+		['config', 'kubernetes_config_map_v1', 'config'], ['cluster-role', 'kubernetes_cluster_role_binding_v1', 'admin'],
+		['unrelated', 'kubernetes_deployment_v1', 'other'], ['mismatch', 'kubernetes_service_v1', 'mismatch'],
+	];
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'w', architectureId: 'a', architectureName: 'Kubernetes', sourceRevision: '3'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: definitions.map(([id, resourceType, name]) => ({ id, resourceType, name, kind: 'resource', label: name, hasSource: true })),
+		edges: ['deploy', 'cluster-role', 'unrelated', 'mismatch'].map(fromId => ({ fromId, toId: 'ns', kind: 'reference' })),
+	};
+	const initial = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	assert.ok(isResourceContainer(initial.resources[0]));
+	assert.ok(isResourceContainer(initial.resources[1]));
+	assert.equal(initial.resources.find(resource => resource.id === 'unrelated')?.visualParentId, undefined);
+	const literal = (value: string) => ({ kind: 'literal' as const, value });
+	const expression = (text: string) => ({ kind: 'expression' as const, text });
+	const values = parseResourceValues({ sourceRevision: snapshot.sourceRevision, resources: [
+		{ address: 'kubernetes_namespace_v1.apps', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { name: literal('apps') } }] },
+		{ address: 'kubernetes_namespace.apps', file: 'main.tf', attributes: { provider: expression('kubernetes.secondary') }, blocks: [{ name: 'metadata', attributes: { name: literal('apps') } }] },
+		{ address: 'kubernetes_deployment_v1.api', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: expression('kubernetes_namespace_v1.apps.metadata[0].name') } }] },
+		{ address: 'kubernetes_service_v1.api', file: 'main.tf', attributes: { provider: expression('kubernetes.secondary') }, blocks: [{ name: 'metadata', attributes: { namespace: literal('apps') } }] },
+		{ address: 'kubernetes_config_map_v1.config', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: literal('apps') } }] },
+		{ address: 'kubernetes_cluster_role_binding_v1.admin', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: literal('apps') } }] },
+		{ address: 'kubernetes_deployment_v1.other', file: 'main.tf', blocks: [{ name: 'metadata', attributes: { namespace: literal('other') } }] },
+		{ address: 'kubernetes_service_v1.mismatch', file: 'main.tf', attributes: { provider: expression('kubernetes.secondary') }, blocks: [{ name: 'metadata', attributes: { namespace: expression('kubernetes_namespace_v1.apps.metadata.0.name') } }] },
+	] })!.resources;
+	const placed = hydrateResourceValues(initial, snapshot, values);
+	const resource = (id: string) => placed.resources.find(item => item.id === id)!;
+	assert.equal(resource('deploy').visualParentId, 'ns');
+	assert.equal(resource('service').visualParentId, 'other');
+	assert.equal(resource('config').visualParentId, 'ns');
+	assert.equal(resource('deploy').parentId, undefined);
+	for (const id of ['cluster-role', 'unrelated', 'mismatch']) { assert.equal(resource(id).visualParentId, undefined, id); }
+	const box = resource('ns');
+	const child = resource('deploy');
+	assert.ok(child.positions.visual.x >= box.positions.visual.x);
+	assert.ok(child.positions.visual.y + 48 <= box.positions.visual.y + box.containerSize!.height);
+	const explicit = { ...initial, resources: initial.resources.map(item => item.id === 'deploy' ? { ...item, visualParentId: null } : item) };
+	assert.equal(hydrateResourceValues(explicit, snapshot, values).resources.find(item => item.id === 'deploy')?.visualParentId, null);
+});
+
 test('the first resources of a new architecture go into main.tf, not a file named after it', () => {
 	assert.equal(defaultTargetTfFile({ name: 'projectone', resources: [], items: [], connections: [] }), 'main.tf');
+});
+
+test('Q: a subnet whose VNet parent id went stale after reload is re-nested, not dropped to top level', () => {
+	// The subnet was inside the VNet, but a reload renumbered the VNet's opaque id and the saved
+	// appearance still points at the old one. Edge-based detection cannot help (the vnet link is a
+	// literal name). The schema makes the VNet the subnet's authoritative container, so recovery
+	// re-nests it instead of leaving it outside.
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-contain', architectureId: 'arch-contain', architectureName: 'Contain',
+		sourceRevision: 'c'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'hub', label: 'hub', hasSource: true },
+			{ id: 'subnet', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app', hasSource: true },
+		],
+		edges: [], // no reference edge: the subnet's vnet link is a literal name
+	};
+	// The saved view state places the subnet in the VNet, but under the VNet's OLD id 'vnet-old'.
+	const staleViewState = buildHostViewState({
+		architecture: {
+			name: 'Contain', resources: [
+				{ ...projectGraphSnapshotToArchitecture(snapshot).architecture.resources[0], id: 'vnet-old', visualParentId: null, containerSize: { width: 400, height: 300 }, positions: { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } } },
+				{ ...projectGraphSnapshotToArchitecture(snapshot).architecture.resources[1], visualParentId: 'vnet-old', positions: { visual: { x: 100, y: 100 }, technical: { x: 100, y: 100 } } },
+			], items: [], connections: [],
+		},
+		mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false,
+	});
+	const projected = projectGraphSnapshotToArchitecture(snapshot, { viewState: staleViewState }).architecture;
+	const subnet = projected.resources.find(resource => resource.id === 'subnet')!;
+	const vnet = projected.resources.find(resource => resource.id === 'vnet')!;
+	assert.equal(subnet.visualParentId, 'vnet', 'the schema-authoritative VNet container recovers the subnet');
+	assert.equal(visualAncestors(projected, subnet)[0]?.id, 'vnet');
+	assert.ok(subnet.positions.visual.x >= vnet.positions.visual.x, 'subnet x is within the VNet box');
+	assert.ok(subnet.positions.visual.y >= vnet.positions.visual.y, 'subnet y is within the VNet box');
 });

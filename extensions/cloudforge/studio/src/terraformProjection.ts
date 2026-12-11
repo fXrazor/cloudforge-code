@@ -3,17 +3,17 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { isSensitiveProperty } from './variables.ts';
+import { isSensitiveExpression, isSensitiveProperty } from './variables.ts';
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition, providerRegions } from './fixture.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
-import { emptyProject, isExpr, isRef, type ArchNode, type Project, type Value } from './cloudlab-core/model.ts';
+import { collectRefs, emptyProject, isExpr, isRef, type ArchNode, type Project, type Value } from './cloudlab-core/model.ts';
 import { generate, nodeBlock } from './cloudlab-core/terraform.ts';
 import { blockToConfig, parseHcl, type HclBlock } from './cloudlab-core/hcl.ts';
 import { bindingKey, boundVariable, variableBindingExpression, regionAttribute, fieldAliases as aliases, type FieldTarget, listEntryExpression } from './fieldBindings.ts';
-import { inheritedReferences } from './resourceHierarchy.ts';
+import { inheritedReferences, resourceAncestors, resourceById } from './resourceHierarchy.ts';
 import { attributeSyntaxAsBlocks, includeAdditionalTerraform, resourceFromTerraform } from './additionalTerraform.ts';
-import { liveSchemaDefinitionTree, type HostFormSchema } from './liveSchema.ts';
+import { liveSchemaDefinitionTree, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import { outputFiles, outputsText } from './outputs.ts';
 
 type Binding = { path: string[]; target: 'name' | 'region' | 'setting' | 'block'; key: string; blockId?: string; original: string };
@@ -62,7 +62,11 @@ function valueFor(text: string, attr?: Pick<AttrDef, 'type'>): Value {
 	if (attr?.type === 'bool') { if (['true', 'Enabled'].includes(text)) { return true; } if (['false', 'Disabled'].includes(text)) { return false; } }
 	// A rule list kept from before its attribute became a block still writes as blocks.
 	if (attr?.type === 'block') { try { const parsed = JSON.parse(text) as Value; if (parsed && typeof parsed === 'object') { return parsed; } } catch { /* not JSON: written as text */ } }
-	if (attr?.type === 'list' || attr?.type === 'map' || attr?.type === 'json') { try { return JSON.parse(text) as Value; } catch { return attr.type === 'list' ? [text] : text; } }
+	if (attr?.type === 'list') {
+		// An empty form entry ("Entry 1" left blank) is not a value: Terraform rejects "" in address and ID lists.
+		try { const parsed = JSON.parse(text) as Value; if (Array.isArray(parsed)) { const kept = parsed.filter(item => item !== ''); return kept.length || !parsed.length ? kept : ''; } return parsed; } catch { return [text]; }
+	}
+	if (attr?.type === 'map' || attr?.type === 'json') { try { return JSON.parse(text) as Value; } catch { return text; } }
 	return text;
 }
 
@@ -91,12 +95,23 @@ function metaExtra(meta: Resource['meta']): ArchNode['extra'] {
 	};
 }
 
+function projectionNode(resource: Resource): ArchNode {
+	return {
+		id: resource.id, kind: resource.kind === 'module' ? 'module' : 'resource', type: resourceDefinition(resource).type,
+		parentId: resource.parentId,
+		name: resource.terraformName ?? identifier(resource.name), label: resource.name, x: resource.positions.visual.x, y: resource.positions.visual.y,
+		w: 112, h: 92, config: {}, optional: [], file: resourceSourceFile(resource), extra: metaExtra(resource.meta), outputs: [], hiddenRefs: [],
+	};
+}
+
 /** Compute the legacy generator's input; never keep a second editable Project store. */
-export function projectTerraform(architecture: Architecture): Projected {
+export function projectTerraform(architecture: Architecture, selected?: Resource, liveSchemas?: LiveSchemaMap): Projected {
 	const project = emptyProject(architecture.name); project.id = 'studio-projection';
 	const bindings = new Map<string, Binding[]>();
-	for (const resource of architecture.resources) {
-		const metadata = resourceDefinition(resource); const def = getDef(metadata.type); const list: Binding[] = [];
+	for (const resource of selected ? [selected] : architecture.resources) {
+		const node = projectionNode(resource); const def = getDef(node.type); const list: Binding[] = [];
+		const liveSchema = node.type ? liveSchemas?.[node.type] : undefined;
+		const liveAttrs = liveSchema ? liveSchemaDefinitionTree(liveSchema, def?.attributes) : undefined;
 		const resolve = (target: FieldTarget, fallback: Value, attr?: Pick<AttrDef, 'type'>): Value => {
 			const key = bindingKey(target);
 			const refBind = resource.resourceRefs?.[key];
@@ -113,22 +128,25 @@ export function projectTerraform(architecture: Architecture): Projected {
 			const binding = resource.fieldBindings?.[key]; const variable = binding && boundVariable(architecture, resource, target);
 			return binding ? { $expr: variable ? variableBindingExpression(variable, binding) : 'var.unresolved_input' } : fallback;
 		};
-		const node: ArchNode = { id: resource.id, kind: resource.kind === 'module' ? 'module' : 'resource', type: metadata.type,
-			parentId:resource.parentId,
-			name: resource.terraformName ?? identifier(resource.name), label: resource.name, x: resource.positions.visual.x, y: resource.positions.visual.y,
-			w: 112, h: 92, config: {}, optional: [], file: resourceSourceFile(resource), extra: metaExtra(resource.meta), outputs: [], hiddenRefs: [] };
 		if (resource.kind === 'module') { node.moduleId = 'custom'; node.module = { source: resource.settings.Source ?? '', version: resource.settings.Version === 'Unpinned' ? '' : resource.settings.Version ?? '', inputs: {} }; }
 		else {
-			if (!def || def.attributes.some(attr => attr.name === 'name')) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
+			if (def ? def.attributes.some(attr => attr.name === 'name' && !attr.readOnly) : !resource.catalogue?.fields.length || resource.catalogue.fields.some(field => field.name === 'name')) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
 			const regionField = regionAttribute(resource);
-			if (regionField && (resource.region.trim() || resource.fieldBindings?.[bindingKey({ kind: 'region' })])) { node.config[regionField] = resolve({ kind: 'region' }, regionCode(resource.region)); list.push({ path: [regionField], target: 'region', key: regionField, original: resource.region }); }
+			if (regionField && (resource.region.trim() || resource.fieldBindings?.[bindingKey({ kind: 'region' })])) { const fixed = def?.attributes.find(attr => attr.name === regionField)?.options; node.config[regionField] = resolve({ kind: 'region' }, fixed?.length === 1 ? fixed[0] : regionCode(resource.region)); list.push({ path: [regionField], target: 'region', key: regionField, original: resource.region }); }
 			for (const [key, text] of Object.entries(resource.settings)) {
 				const mapped = resource.catalogue && /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key)
 					? key
 					: (aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'));
+				if (mapped === regionField && resource.fieldBindings?.[bindingKey({ kind: 'region' })]) { continue; }
 				const path = mapped.split('.');
-				const attr = attribute(def?.attributes, path) ?? resource.catalogue?.fields.find(field => field.name === key);
-				set(node.config, path, resolve({ kind: 'setting', name: key }, isSensitiveProperty(key, attr?.sensitive) ? { $expr: 'var.' + node.name + '_' + path.join('_') } : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type }));
+				const liveAttr = liveAttrs ? attribute(liveAttrs, path) : undefined;
+				const attr = liveAttr ?? attribute(def?.attributes, path) ?? resource.catalogue?.fields.find(field => field.name === key);
+				const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive);
+				const sensitiveFallback = isSensitiveExpression(text) ? { $expr: text.trim() } : { $expr: 'var.' + node.name + '_' + path.join('_') };
+				const resolved = resolve({ kind: 'setting', name: key }, sensitive ? sensitiveFallback : valueFor(text, attr && { type: attr.type }), attr && { type: attr.type });
+				// A blank field is unset, not "": Terraform rejects empty names, IDs and SKUs (Form Build Terraform).
+				if (resolved === '') { continue; }
+				set(node.config, path, resolved);
 				list.push({ path, target: 'setting', key, original: text });
 			}
 			const blocks = (items: ResourceBlock[], config: Record<string, Value>, prefix: string[]) => {
@@ -136,7 +154,7 @@ export function projectTerraform(architecture: Architecture): Projected {
 					const entries = items.filter(block => block.type === type); const repeat = attribute(def?.attributes, [...prefix, type])?.repeat ?? entries.length > 1;
 					const values = entries.map((block, index) => {
 						const path = [...prefix, type, ...(repeat ? [String(index)] : [])]; const value: Record<string, Value> = {};
-						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const attr = attribute(def?.attributes, [...path, field]); value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, isSensitiveProperty(key, attr?.sensitive) ? { $expr: 'var.' + node.name + '_' + [...path, field].join('_') } : valueFor(text, attr), attr); list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
+						for (const [key, text] of Object.entries(block.values)) { const field = aliases[key] ?? key.toLowerCase().replace(/\s+/g, '_'); const liveAttr = liveAttrs ? attribute(liveAttrs, [...path, field]) : undefined; const attr = liveAttr ?? attribute(def?.attributes, [...path, field]); const sensitive = isSensitiveProperty(key, attr?.sensitive || liveAttr?.sensitive); const sensitiveFallback = isSensitiveExpression(text) ? { $expr: text.trim() } : { $expr: 'var.' + node.name + '_' + [...path, field].join('_') }; value[field] = resolve({ kind: 'block', blockId: block.id, name: key }, sensitive ? sensitiveFallback : valueFor(text, attr), attr); if (value[field] === '') { delete value[field]; continue; } list.push({ path: [...path, field], target: 'block', blockId: block.id, key, original: text }); }
 						blocks(block.blocks, value, path); return value;
 					}); config[type] = repeat ? values : values[0];
 				}
@@ -152,14 +170,24 @@ export function projectTerraform(architecture: Architecture): Projected {
 		for (const reference of inheritedReferences(architecture,resource)) { inherit(node.config,reference.path,{$ref:reference.source.id,attr:reference.attribute,inherited:true}); }
 		project.nodes.push(node); bindings.set(resource.id, list);
 	}
+	if (selected) {
+		// HCL only needs the addresses of linked resources and the selected node's ancestry.
+		const node = project.nodes[0];
+		const linked = new Set([...collectRefs(node).map(({ ref }) => ref.$ref), ...node.extra.depends_on, ...resourceAncestors(architecture, selected).map(resource => resource.id)]);
+		linked.delete(selected.id);
+		for (const id of linked) {
+			const resource = resourceById(architecture, id);
+			if (resource) { project.nodes.push(projectionNode(resource)); }
+		}
+	}
 	return { project, bindings };
 }
 
-export function terraformCode(architecture: Architecture, resourceId?: string, fileName?: string): string {
-	const { project } = projectTerraform(architecture);
-	const node = project.nodes.find(node => node.id === resourceId);
-	if (node) {
-		return includeAdditionalTerraform(nodeBlock(project, node), architecture.resources.filter(resource => resource.id === node.id));
+export function terraformCode(architecture: Architecture, resourceId?: string, fileName?: string, liveSchemas?: LiveSchemaMap): string {
+	const selected = resourceById(architecture, resourceId);
+	const { project } = projectTerraform(architecture, selected, liveSchemas);
+	if (selected) {
+		return includeAdditionalTerraform(nodeBlock(project, project.nodes[0]), [selected]);
 	}
 	const files = generate(project).files;
 	if (fileName) {
@@ -189,7 +217,8 @@ function leafPaths(value: Value, path: string[] = []): string[][] {
 
 /** Reject edits we cannot represent rather than silently losing unsupported HCL. */
 export function applyTerraformDraft(architecture: Architecture, code: string, resourceId?: string, options?: { allowAdditional?: boolean; schema?: HostFormSchema }): Resource[] {
-	const { project, bindings } = projectTerraform(architecture); const before = terraformCode(architecture, resourceId);
+	const liveSchemas = options?.schema ? { [options.schema.typeName]: options.schema } : undefined;
+	const { project, bindings } = projectTerraform(architecture, undefined, liveSchemas); const before = terraformCode(architecture, resourceId, undefined, liveSchemas);
 	const originalComments = new Set(before.split('\n').filter(line => line.trim().startsWith('#')).map(line => line.trim()));
 	if (code.includes('/*') || code.split('\n').some(line => /^\s*(#|\/\/)/.test(line) && !originalComments.has(line.trim())) || /\S\s+(#|\/\/)/.test(code)) { throw new Error('Keep new comments in native source files. This preview cannot preserve custom source comments; your draft is retained.'); }
 	const file = parseHcl(code); const expected = resourceId ? project.nodes.filter(node => node.id === resourceId) : project.nodes;
@@ -204,7 +233,7 @@ export function applyTerraformDraft(architecture: Architecture, code: string, re
 		if (options?.allowAdditional && resourceId) {
 			const resource = architecture.resources.find(resource => resource.id === node.id)!;
 			const next = resourceFromTerraform(resource, block, parseHcl(before).blocks[0], options.schema, architecture);
-			const projected = parseHcl(terraformCode({ ...architecture, resources: architecture.resources.map(resource => resource.id === next.id ? next : resource) }, next.id)).blocks[0];
+			const projected = parseHcl(terraformCode({ ...architecture, resources: architecture.resources.map(resource => resource.id === next.id ? next : resource) }, next.id, undefined, liveSchemas)).blocks[0];
 			const normalize = (value: unknown): unknown => Array.isArray(value) ? value.map(normalize) : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key, child]) => [key, normalize(child)])) : value;
 			const semanticBlock = (value: HclBlock): unknown => ({ type: value.type, labels: value.labels, attrs: normalize(value.attrs), blocks: [...value.blocks].sort((left, right) => left.type.localeCompare(right.type)).map(semanticBlock) });
 			if (JSON.stringify(semanticBlock(projected)) !== JSON.stringify(semanticBlock(withoutDefaultLifecycle(attributeSyntaxAsBlocks(block, options.schema ? liveSchemaDefinitionTree(options.schema, getDef(node.type)?.attributes) : getDef(node.type)?.attributes ?? []))))) { throw new Error('This Terraform cannot be preserved exactly in the resource model. The unapplied draft is retained.'); }

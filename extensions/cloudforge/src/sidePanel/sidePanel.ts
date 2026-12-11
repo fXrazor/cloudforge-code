@@ -14,11 +14,12 @@ import {
 	type Disposable, type Event, type ExtensionContext, type TreeDataProvider, type WebviewPanel,
 } from 'vscode';
 import {
-	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, credentialProblems, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck, describeState,
+	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, credentialProblems, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck,
 	parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
 	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
-	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type SignInCheck, type StateSummary,
+	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type SignInCheck, type StateSummary,
 } from './model';
+import { shouldReloadStale, staleReloadKey, staleUserMessage } from '../canvas/staleRefresh';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
 
@@ -41,15 +42,27 @@ export interface SidePanelHost {
 	callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>>;
 	getGraph(): SidePanelGraph | undefined;
 	readonly onDidChangeGraph: Event<unknown>;
+	/** The open canvas's own checks for an architecture, counted with the service diagnostics as the canvas does. */
+	canvasChecks?(architectureId: string): { readonly errors: number; readonly warnings: number } | undefined;
+	readonly onDidChangeCanvasChecks?: Event<void>;
 	architectureName(): string | undefined;
 	projectName(): string | undefined;
+	projectArchitectures(): readonly { readonly architectureId: string; readonly displayName: string }[];
 	/** Workspace of the open project when no architecture graph is loaded yet. */
 	projectWorkspaceId(): string | undefined;
 	readonly onDidChangeProject: Event<void>;
 	openNodeSource(graph: SidePanelGraph, nodeId: string): Promise<unknown>;
+	/** Reloads the open architecture after the files moved. Does not replace canvas undo. */
+	reloadArchitecture?(workspaceId: string, architectureId: string): Promise<void>;
 	/** The cloud service icon for a Terraform resource type, when its catalogue has loaded. */
 	resourceIcon?(resourceType: string): Uri | undefined;
 	readonly onDidChangeResourceIcons?: Event<void>;
+	/** Notifies the extension host when cloud connections or sign-in state change so session caches invalidate. */
+	onCloudConnectionsChanged?(provider?: CloudProvider): void;
+	/** Pushes a completed SignInCheck to the extension host so the Status Bar & Bottom Panel stay in sync. */
+	onSignInChecked?(provider: CloudProvider, check: SignInCheck): void;
+	/** Opens an opt-in Guarded Cloud CLI terminal verified by Rust `prepareCloudTerminal`. */
+	openCloudTerminal?(provider: CloudProvider, intent: 'shell' | 'signIn', overrideCommand?: string): Promise<void>;
 }
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -61,8 +74,13 @@ function nodeAddress(node: SidePanelGraphNode): string | undefined {
 	return node.kind === 'data' ? `data.${node.resourceType}.${node.name}` : `${node.resourceType}.${node.name}`;
 }
 
-function countSeverity(graph: SidePanelGraph | undefined, severity: 'error' | 'warning'): number {
-	return graph?.diagnostics.filter(item => item.severity.toLowerCase().startsWith(severity === 'error' ? 'error' : 'warn')).length ?? 0;
+function countSeverity(graph: SidePanelGraph | undefined, severity: 'error' | 'warning', host?: Pick<SidePanelHost, 'canvasChecks'>): number {
+	if (!graph) {
+		return 0;
+	}
+	const canvas = host?.canvasChecks?.(graph.architectureId);
+	return graph.diagnostics.filter(item => item.severity.toLowerCase().startsWith(severity === 'error' ? 'error' : 'warn')).length
+		+ (severity === 'error' ? canvas?.errors ?? 0 : canvas?.warnings ?? 0);
 }
 
 /** The loaded summaries for the active workspace and architecture. */
@@ -81,8 +99,15 @@ class SidePanelData implements Disposable {
 	private loading: Promise<void> | undefined;
 	private again = false;
 	private loadedWorkspaceId: string | undefined;
+	/** Revision already reloaded after a stale state summary. */
+	private staleReloadKey: string | undefined;
 
 	constructor(private readonly host: SidePanelHost) { }
+
+	clearArchitectureState(): void {
+		this.state = undefined;
+		this.stateError = undefined;
+	}
 
 	workspaceId(): string | undefined {
 		return this.host.getGraph()?.workspaceId ?? this.host.projectWorkspaceId();
@@ -111,6 +136,7 @@ class SidePanelData implements Disposable {
 		} else if (changed) {
 			delete this.signInChecks[changed];
 		}
+		this.host.onCloudConnectionsChanged?.(changed);
 		this.changeEmitter.fire();
 	}
 
@@ -131,7 +157,9 @@ class SidePanelData implements Disposable {
 					this.aliasChecks[key] = check;
 				} else {
 					this.signInChecks[provider] = check;
+					this.host.onSignInChecked?.(provider, check);
 				}
+				this.host.onCloudConnectionsChanged?.(provider);
 			}
 			return check ? { ok: true, check } : { ok: false, error: result.ok ? 'UNREADABLE' : result.error.code };
 		} finally {
@@ -167,17 +195,25 @@ class SidePanelData implements Disposable {
 				? this.host.callService<unknown>('listCloudConnections', { workspaceId })
 				: Promise.resolve(undefined),
 		]);
-		if (stateResult) {
+		const current = this.host.getGraph();
+		if (stateResult && graph && current?.workspaceId === graph.workspaceId && current.architectureId === graph.architectureId && current.sourceRevision === graph.sourceRevision) {
 			if (stateResult.ok) {
 				this.state = parseStateSummary(stateResult.value);
 				this.stateError = this.state ? undefined : l10n.t('The state summary was not readable.');
+			} else if (stateResult.error.code === 'STALE_SOURCE') {
+				const reload = shouldReloadStale(this.staleReloadKey, graph.workspaceId, graph.architectureId, graph.sourceRevision);
+				if (reload) {
+					this.staleReloadKey = staleReloadKey(graph.workspaceId, graph.architectureId, graph.sourceRevision);
+					await this.host.reloadArchitecture?.(graph.workspaceId, graph.architectureId);
+				}
+				this.stateError = l10n.t(staleUserMessage(reload));
 			} else {
-				this.stateError = stateResult.error.code === 'STALE_SOURCE'
-					? l10n.t('The files changed. Refresh to read the state again.')
-					: l10n.t('The state summary is not available ({0}).', stateResult.error.code);
+				this.stateError = l10n.t('The state summary is not available ({0}).', stateResult.error.code);
 			}
 		}
-		this.connections = connResult?.ok ? parseCloudConnections(connResult.value) : undefined;
+		if (this.workspaceId() === workspaceId) {
+			this.connections = connResult?.ok ? parseCloudConnections(connResult.value) : undefined;
+		}
 		this.changeEmitter.fire();
 	}
 
@@ -270,6 +306,25 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 	const data = new SidePanelData(host);
 	let statusPanel: WebviewPanel | undefined;
 	let accountsPanel: WebviewPanel | undefined;
+	let diagnosticsWorkspace: string | undefined;
+	const lastDiagnostics = new Map<string, NonNullable<ProjectArchitectureStatus['diagnostics']>>();
+	const projectArchitectures = (): ProjectArchitectureStatus[] => {
+		const workspaceId = host.projectWorkspaceId();
+		if (diagnosticsWorkspace !== workspaceId) {
+			diagnosticsWorkspace = workspaceId;
+			lastDiagnostics.clear();
+		}
+		const graph = host.getGraph();
+		if (graph && graph.workspaceId === workspaceId) {
+			lastDiagnostics.set(graph.architectureId, { errors: countSeverity(graph, 'error', host), warnings: countSeverity(graph, 'warning', host) });
+		}
+		return host.projectArchitectures().map(item => ({
+			architectureId: item.architectureId,
+			name: item.displayName,
+			active: graph?.workspaceId === workspaceId && graph?.architectureId === item.architectureId,
+			diagnostics: lastDiagnostics.get(item.architectureId),
+		}));
+	};
 	// Provider marks (Devicon, MIT; see studio/NOTICES.md). AWS has a white wordmark for dark themes.
 	const logoRoot = Uri.joinPath(context.extensionUri, 'resources', 'cloud');
 	const logoFile = (file: string) => Uri.joinPath(logoRoot, file);
@@ -295,44 +350,43 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		];
 		const project = host.projectName();
 		if (project) {
-			nodes.push(leaf('status.project', l10n.t('Project'), { description: project, icon: 'folder-library' }));
+			const architectures = projectArchitectures();
+			nodes.push(group('status.project', project, () => architectures.map(row => {
+				const errors = row.diagnostics?.errors ?? 0;
+				const warnings = row.diagnostics?.warnings ?? 0;
+				const icon = errors > 0 ? 'circle-filled' : warnings > 0 ? 'warning' : row.active ? 'record' : 'type-hierarchy';
+				const color = errors > 0 ? 'problemsErrorIcon.foreground' : warnings > 0 ? 'problemsWarningIcon.foreground' : row.active ? 'charts.purple' : undefined;
+				const description = row.active
+					? (errors > 0 || warnings > 0
+						? l10n.t('Active · {0} errors · {1} warnings', errors, warnings)
+						: l10n.t('Active'))
+					: row.diagnostics
+						? l10n.t('Last read · {0} errors · {1} warnings', errors, warnings)
+						: l10n.t('Diagnostics pending');
+				return leaf(`status.project.${row.architectureId}`, row.name, {
+					icon,
+					color,
+					description,
+					command: { command: 'cloudforge.openArchitectureCanvas', title: l10n.t('Open Architecture Canvas'), arguments: [row.architectureId] },
+				});
+			}), { description: l10n.t('{0} architectures', architectures.length), icon: 'folder-library' }));
 		}
 		if (!graph) {
 			nodes.push(leaf('status.none', l10n.t('No architecture open'), { icon: 'circle-slash', command: { command: 'cloudforge.openWorkspace', title: l10n.t('Open Workspace') } }));
 			return nodes;
 		}
-		const errors = countSeverity(graph, 'error');
-		const warnings = countSeverity(graph, 'warning');
+		const errors = countSeverity(graph, 'error', host);
+		const warnings = countSeverity(graph, 'warning', host);
 		nodes.push(
-			leaf('status.architecture', l10n.t('Architecture'), { description: `${host.architectureName() ?? ''} · rev ${graph.sourceRevision.slice(0, 8)}`, icon: 'type-hierarchy', command: { command: 'cloudforge.openCanvas', title: l10n.t('Open Canvas') } }),
-			leaf('status.resources', l10n.t('Resources'), { description: String(graph.nodes.length), icon: 'symbol-class' }),
-			leaf('status.checks', l10n.t('Checks'), {
+			leaf('status.architecture', l10n.t('Active architecture'), { description: host.architectureName(), icon: 'type-hierarchy', command: { command: 'cloudforge.openCanvas', title: l10n.t('Open Canvas') } }),
+			leaf('status.resources', l10n.t('Active resources'), { description: String(graph.nodes.filter(node => node.kind === 'resource').length), icon: 'symbol-class' }),
+			leaf('status.checks', l10n.t('Active graph diagnostics'), {
 				description: l10n.t('{0} errors · {1} warnings', errors, warnings),
 				icon: errors ? 'error' : warnings ? 'warning' : 'pass',
 				color: errors ? 'problemsErrorIcon.foreground' : warnings ? 'problemsWarningIcon.foreground' : 'testing.iconPassed',
 				command: { command: 'workbench.actions.view.problems', title: l10n.t('Show Problems') },
 			}),
 		);
-		if (data.state) {
-			nodes.push(leaf('status.state', l10n.t('State'), { description: describeState(data.state), icon: 'database', command: { command: 'cloudforge.state.focus', title: l10n.t('Show Terraform State') } }));
-		} else if (data.stateError) {
-			nodes.push(leaf('status.state', l10n.t('State'), { description: data.stateError, icon: 'database' }));
-		}
-		const used = providersInUse(graph.nodes.map(node => node.resourceType));
-		for (const connection of data.connections ?? []) {
-			if (!used.includes(connection.provider)) {
-				continue;
-			}
-			const check = connection.linked ? data.signInChecks[connection.provider] : undefined;
-			nodes.push(leaf(`status.connection.${connection.provider}`, providerLabel(connection.provider), {
-				description: check ? `${describeConnection(connection)} · ${signInLabel(check.status)}` : describeConnection(connection),
-				iconUri: providerLogo(connection.provider),
-				tooltip: connection.linked
-					? l10n.t('{0} is linked to this project. Plans can run against it after a sign-in check.', providerLabel(connection.provider))
-					: l10n.t('This architecture uses {0}. Link an account so plans can run against it.', providerLabel(connection.provider)),
-				command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [connection.provider] },
-			}));
-		}
 		return nodes;
 	};
 
@@ -439,12 +493,40 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				tooltip: [
 					l10n.t('Sign-in: {0}{1}', connection.signIn, connection.cliFound ? '' : l10n.t(' (not found in its standard install location)')),
 					connection.linked ? describeConnection(connection) : l10n.t('Not linked to this project'),
+					connection.cliFound ? '' : l10n.t('Install the {0} CLI: {1}', providerLabel(connection.provider), CLI_INSTALL_URLS[connection.provider]),
 					connection.keyStored ? l10n.t('A key is stored in Windows Credential Manager.') : '',
 					check ? `${describeSignInCheck(check)}${check.status === 'ok' ? '' : `\n${check.detail}`}` : connection.linked ? l10n.t('Use Check Cloud Sign-In to compare your CLI sign-in with this link.') : '',
 				].filter(Boolean).join('\n'),
 				contextValue: `cloudforge.connection.${connection.provider}.${connection.linked ? 'linked' : 'unlinked'}${connection.keyStored ? '.key' : ''}`,
 				command: { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [connection.provider] },
 			});
+		})];
+	};
+
+	/** One activity-bar entry per provider. The row opens that provider on the Cloud Accounts page. */
+	const accountShortcut = (provider: CloudProvider): PanelNode[] => {
+		const open = { command: 'cloudforge.openCloudAccounts', title: l10n.t('Open Cloud Accounts'), arguments: [provider] };
+		if (!data.workspaceId()) {
+			return [leaf(`account.${provider}.none`, l10n.t('Open a project to link {0}', providerLabel(provider)), { icon: 'info', command: open })];
+		}
+		if (!data.connections) {
+			return [leaf(`account.${provider}.loading`, l10n.t('Loading…'), { icon: 'loading~spin' })];
+		}
+		const connection = data.connections.find(item => item.provider === provider);
+		if (!connection) {
+			return [leaf(`account.${provider}.missing`, l10n.t('{0} is not available', providerLabel(provider)), { icon: 'warning', command: open })];
+		}
+		const check = connection.linked ? data.signInChecks[provider] : undefined;
+		const checking = data.checking.has(provider);
+		const state = checking ? l10n.t('checking sign-in…') : check ? signInLabel(check.status) : '';
+		return [leaf(`connections.${provider}`, providerLabel(provider), {
+			description: [describeConnection(connection), state].filter(Boolean).join(' · '),
+			iconUri: providerLogo(provider),
+			tooltip: connection.linked
+				? l10n.t('{0} is linked to this project. Open Cloud Accounts to change the link.', providerLabel(provider))
+				: l10n.t('Link {0} so plans can run against your account.', providerLabel(provider)),
+			contextValue: `cloudforge.connection.${provider}.${connection.linked ? 'linked' : 'unlinked'}${connection.keyStored ? '.key' : ''}`,
+			command: open,
 		})];
 	};
 
@@ -459,11 +541,12 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		const graph = host.getGraph();
 		statusPanel.webview.html = buildStatusHtml({
 			projectName: host.projectName(),
+			architectures: host.projectWorkspaceId() ? projectArchitectures() : undefined,
 			architectureName: graph ? host.architectureName() : undefined,
 			sourceRevision: graph?.sourceRevision,
-			resourceCount: graph?.nodes.length ?? 0,
-			errorCount: countSeverity(graph, 'error'),
-			warningCount: countSeverity(graph, 'warning'),
+			resourceCount: graph?.nodes.filter(node => node.kind === 'resource').length ?? 0,
+			errorCount: countSeverity(graph, 'error', host),
+			warningCount: countSeverity(graph, 'warning', host),
 			declaredAddresses: graph?.nodes.map(nodeAddress).filter((address): address is string => !!address) ?? [],
 			providersInUse: providersInUse(graph?.nodes.map(node => node.resourceType) ?? []),
 			state: data.state,
@@ -553,56 +636,60 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		}
 		const picked = account === 'manual' ? undefined : account;
 		if (provider === 'azure') {
-			let cloud: string | undefined;
-			let tenantId: string | undefined;
-			let subscriptionId: string | undefined;
 			if (picked?.provider === 'azure') {
-				({ cloud, tenantId, subscriptionId } = picked);
+				// 1-click link from live CLI list: auto-populate label from subscription name, no extra modal prompts.
+				const label = (existing.label || picked.name.slice(0, 128)).trim();
+				binding = { cloud: picked.cloud, tenantId: picked.tenantId, subscriptionId: picked.subscriptionId, ...(label ? { label } : {}) };
 			} else {
-				cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
-				tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
-				subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				const cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
+				const tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				const subscriptionId = tenantId && await ask(title, l10n.t('Subscription ID'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				if (!cloud || !tenantId || !subscriptionId) {
+					return;
+				}
+				// An alias reads its account through provider block variables; a stored key never reaches it.
+				const clientId = alias ? '' : await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
+				if (clientId === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { cloud, tenantId, subscriptionId, ...(clientId ? { clientId } : {}), ...(label ? { label } : {}) };
 			}
-			if (!cloud || !tenantId || !subscriptionId) {
-				return;
-			}
-			// An alias reads its account through provider block variables; a stored key never reaches it.
-			const clientId = alias ? '' : await ask(title, l10n.t('Service principal client ID (optional; leave empty to use your Azure CLI sign-in)'), { optional: true, validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
-			if (clientId === undefined) {
-				return;
-			}
-			const label = await ask(title, l10n.t('Label (optional, for example Production)'), { value: existing.label ?? (picked?.provider === 'azure' ? picked.name.slice(0, 128) : undefined), optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { cloud, tenantId, subscriptionId, ...(clientId ? { clientId } : {}), ...(label ? { label } : {}) };
 		} else if (provider === 'aws') {
-			const profile = picked?.provider === 'aws'
-				? picked.profile
-				: await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
-			const region = profile && await ask(title, l10n.t('Default region (optional, for example eu-west-2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) });
-			if (!profile || region === undefined) {
-				return;
+			if (picked?.provider === 'aws') {
+				binding = { profile: picked.profile, ...(existing.region ? { region: existing.region } : {}), ...(existing.label ? { label: existing.label } : {}) };
+			} else {
+				const profile = await ask(title, l10n.t('AWS CLI profile (from aws configure or aws configure sso)'), { value: existing.profile ?? 'default', validate: name => /^[A-Za-z0-9_.-]{1,64}$/.test(name) });
+				const region = profile && await ask(title, l10n.t('Default region (optional, for example eu-west-2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) });
+				if (!profile || region === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { profile, ...(region ? { region } : {}), ...(label ? { label } : {}) };
 			}
-			const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { profile, ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		} else {
-			const projectId = picked?.provider === 'google'
-				? picked.projectId
-				: await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
-			const configuration = projectId && await ask(title, l10n.t('gcloud configuration (optional)'), { value: existing.configuration, optional: true, validate: name => /^[A-Za-z0-9_-]{1,64}$/.test(name) });
-			const region = configuration !== undefined && projectId ? await ask(title, l10n.t('Default region (optional, for example europe-west2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) }) : undefined;
-			if (!projectId || configuration === undefined || region === undefined) {
-				return;
+			if (picked?.provider === 'google') {
+				const label = (existing.label || picked.name?.slice(0, 128) || '').trim();
+				binding = { projectId: picked.projectId, ...(existing.configuration ? { configuration: existing.configuration } : {}), ...(existing.region ? { region: existing.region } : {}), ...(label ? { label } : {}) };
+			} else {
+				const projectId = await ask(title, l10n.t('Google Cloud project ID (sign in first with gcloud auth application-default login)'), { value: existing.projectId, validate: id => /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), invalid: l10n.t('Use the project ID, not its name.') });
+				const configuration = projectId && await ask(title, l10n.t('gcloud configuration (optional)'), { value: existing.configuration, optional: true, validate: name => /^[A-Za-z0-9_-]{1,64}$/.test(name) });
+				const region = configuration !== undefined && projectId ? await ask(title, l10n.t('Default region (optional, for example europe-west2)'), { value: existing.region, optional: true, validate: name => /^[a-z0-9-]{2,32}$/.test(name) }) : undefined;
+				if (!projectId || configuration === undefined || region === undefined) {
+					return;
+				}
+				const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
+				if (label === undefined) {
+					return;
+				}
+				binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
 			}
-			const label = await ask(title, l10n.t('Label (optional)'), { value: existing.label, optional: true });
-			if (label === undefined) {
-				return;
-			}
-			binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
 		}
 		const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider, binding, ...(alias ? { alias } : {}) });
 		if (!result.ok) {
@@ -723,7 +810,15 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				void window.showInformationMessage(l10n.t('Run this in a terminal: {0}', command));
 				return;
 			}
-			// Typed, not run: the person reads it and presses Enter. Sign-in stays with the CLI.
+			if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
+				void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by cloudforge.cloudTerminal.enabled. Run in your own terminal: {0}', command));
+				return;
+			}
+			if (host.openCloudTerminal) {
+				await host.openCloudTerminal(provider, 'signIn', command);
+				return;
+			}
+			// Fallback only when host terminal launcher is not wired.
 			const terminal = window.terminals.find(item => item.name === 'CloudForge sign-in') ?? window.createTerminal({ name: 'CloudForge sign-in' });
 			terminal.show();
 			terminal.sendText(command, false);
@@ -743,11 +838,17 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			const message = parseStatusPageMessage(raw);
 			switch (message?.type) {
 				case 'openCanvas': void commands.executeCommand('cloudforge.openCanvas'); break;
+				case 'openArchitecture':
+					if (host.projectArchitectures().some(item => item.architectureId === message.architectureId)) {
+						void commands.executeCommand('cloudforge.openArchitectureCanvas', message.architectureId);
+					}
+					break;
 				case 'validate': void commands.executeCommand('cloudforge.validateArchitecture'); break;
 				case 'refresh': void data.refresh(); break;
 				case 'linkConnection': void linkConnection(message.provider); break;
 				case 'storeKey': void storeKey(message.provider); break;
 				case 'checkSignIn': void checkSignIn(message.provider); break;
+				case 'installCli': void env.openExternal(Uri.parse(CLI_INSTALL_URLS[message.provider])); break;
 				case 'openCloudAccounts': void openAccounts(message.provider); break;
 			}
 		});
@@ -907,12 +1008,19 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		renderAccounts();
 	};
 
-	const typeInTerminal = (command: string) => {
+	const typeInTerminal = async (provider: CloudProvider, command: string) => {
 		if (!workspace.isTrusted) {
 			void window.showInformationMessage(l10n.t('Run this in a terminal: {0}', command));
 			return;
 		}
-		// Typed, not run: the person reads it and presses Enter. Sign-in stays with the CLI.
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('cloudTerminal.enabled', true)) {
+			void window.showInformationMessage(l10n.t('CloudForge Guarded Cloud Terminals are disabled by cloudforge.cloudTerminal.enabled. Run in your own terminal: {0}', command));
+			return;
+		}
+		if (host.openCloudTerminal) {
+			await host.openCloudTerminal(provider, 'signIn', command);
+			return;
+		}
 		const terminal = window.terminals.find(item => item.name === 'CloudForge sign-in') ?? window.createTerminal({ name: 'CloudForge sign-in' });
 		terminal.show();
 		terminal.sendText(command, false);
@@ -1030,7 +1138,13 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 				if (message.command === 'awsSsoLogin' && profile && /^[A-Za-z0-9_.-]{1,64}$/.test(profile)) {
 					command += ` --profile ${profile}`;
 				}
-				typeInTerminal(command);
+				await typeInTerminal(message.provider, command);
+				return;
+			}
+			case 'openTerminal': {
+				if (host.openCloudTerminal) {
+					await host.openCloudTerminal(message.provider, 'shell');
+				}
 				return;
 			}
 			case 'installCli':
@@ -1074,6 +1188,20 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		void loadCredentialCheck();
 	};
 
+	// Activity-bar marks for Azure, AWS and Google. A click after startup opens that provider's account page.
+	// The first moments are ignored so restoring the last sidebar does not open the page on its own.
+	const accountShortcutReadyAt = Date.now() + 2000;
+	const accountViews = CLOUD_PROVIDERS.map(provider => {
+		const tree = new PanelTree(data, () => accountShortcut(provider));
+		const view = window.createTreeView(`cloudforge.account.${provider}`, { treeDataProvider: tree });
+		const visibility = view.onDidChangeVisibility(event => {
+			if (event.visible && Date.now() >= accountShortcutReadyAt) {
+				void openAccounts(provider);
+			}
+		});
+		return { tree, view, visibility };
+	});
+
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const scheduleRefresh = () => {
 		clearTimeout(timer);
@@ -1082,12 +1210,25 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 
 	context.subscriptions.push(
 		data, statusTree, stateTree, connectionTree,
+		...accountViews.flatMap(entry => [entry.tree, entry.view, entry.visibility]),
 		window.registerTreeDataProvider('cloudforge.status', statusTree),
 		window.registerTreeDataProvider('cloudforge.state', stateTree),
 		window.registerTreeDataProvider('cloudforge.connections', connectionTree),
 		data.onDidChange(renderStatusPanel),
 		data.onDidChange(renderAccounts),
-		host.onDidChangeGraph(scheduleRefresh),
+		host.onDidChangeGraph(() => {
+			projectArchitectures();
+			data.clearArchitectureState();
+			statusTree.redraw();
+			stateTree.redraw();
+			renderStatusPanel();
+			scheduleRefresh();
+		}),
+		...(host.onDidChangeCanvasChecks ? [host.onDidChangeCanvasChecks(() => {
+			projectArchitectures();
+			statusTree.redraw();
+			renderStatusPanel();
+		})] : []),
 		host.onDidChangeGraph(() => { if (accountsPanel) { void loadDeclaredAliases().then(renderAccounts); } }),
 		host.onDidChangeGraph(scheduleCredentialCheck),
 		// .tfvars, .gitignore and key files are not part of the graph; a save of one checks again.

@@ -71,9 +71,10 @@ const fabrikamWindow: FakeWindow = {
 	resolved: resolved(fabrikamWorkspace, [URI.file('D:\\Work\\Fabrikam'), URI.file('D:\\Work\\fabrikam-network')])
 };
 
-function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[] } = {}) {
+function createBroker(windows: readonly FakeWindow[], options: { readonly reply?: Reply; readonly picked?: readonly string[]; readonly confirm?: boolean | readonly { readonly response: number; readonly checkboxChecked: boolean }[] } = {}) {
 	const services = new Map<number, FakeService>();
 	const dialogs: electron.OpenDialogOptions[] = [];
+	const messageBoxes: electron.MessageBoxOptions[] = [];
 	const pending = [...windows];
 	const broker = new CloudForgeServiceBroker(
 		'C:\\app',
@@ -94,6 +95,13 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 			showOpenDialog: async dialogOptions => {
 				dialogs.push(dialogOptions);
 				return options.picked ? { canceled: false, filePaths: [...options.picked] } : { canceled: true, filePaths: [] };
+			},
+			showMessageBox: async boxOptions => {
+				messageBoxes.push(boxOptions);
+				if (Array.isArray(options.confirm)) {
+					return options.confirm[messageBoxes.length - 1] ?? { response: 0, checkboxChecked: false };
+				}
+				return { response: options.confirm ? 1 : 0, checkboxChecked: options.confirm === true };
 			}
 		},
 		() => {
@@ -105,7 +113,7 @@ function createBroker(windows: readonly FakeWindow[], options: { readonly reply?
 	);
 	const call = (windowId: number, method: string, params: unknown) => broker.call<CloudForgeCallResult>(`window:${windowId}`, method, params);
 	const callsByWindow = () => Object.fromEntries([...services].map(([id, service]) => [id, service.calls]));
-	return { broker, call, callsByWindow, dialogs };
+	return { broker, call, callsByWindow, dialogs, messageBoxes };
 }
 
 suite('CloudForgeServiceChannel', () => {
@@ -227,6 +235,39 @@ suite('CloudForgeServiceChannel', () => {
 			{ workspaceId, name: 'Network', files: Array.from({ length: 17 }, (_, index) => ({ fileName: `f${index}.tf`, contents: '' })) },
 		];
 		assert.deepStrictEqual(rejected.map(params => validateCloudForgeServiceParams('createArchitecture', params)), rejected.map(() => undefined));
+	});
+
+	test('validates Restore Center history calls and drops anything the service would refuse', () => {
+		const scope = { workspaceId: 'workspace-1', architectureId: 'architecture-1' };
+		const revision = '0123456789abcdef0123456789abcdef';
+		assert.deepStrictEqual(validateCloudForgeServiceParams('getArchitectureHistory', { ...scope, limit: 400 }), { ...scope, limit: 400 });
+		assert.strictEqual(validateCloudForgeServiceParams('getArchitectureHistory', { ...scope, limit: 5000 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('getArchitectureHistory', { ...scope, rootPath: process.cwd() }), undefined);
+		assert.ok(validateCloudForgeServiceParams('readHistoryFile', { ...scope, revisionId: revision, fileName: 'network.tf' }));
+		assert.ok(validateCloudForgeServiceParams('readHistoryFile', { ...scope, revisionId: revision, fileName: 'main.tf.json' }));
+		for (const fileName of ['terraform.tfstate', '..\\escape.tf', 'secrets.tfvars', 'C:\\x.tf']) {
+			assert.strictEqual(validateCloudForgeServiceParams('readHistoryFile', { ...scope, revisionId: revision, fileName }), undefined, fileName);
+		}
+		assert.strictEqual(validateCloudForgeServiceParams('getHistoryRevision', { ...scope, revisionId: '../../etc' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('compareHistoryRevisions', { ...scope, from: revision, to: 'working' }));
+		assert.deepStrictEqual(
+			validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'ai', operation: 'ai-change', label: 'Added a firewall', agent: { source: 'Learn', task: 'firewall' }, subsystems: ['code'], maxRevisions: 500 }),
+			{ ...scope, origin: 'ai', operation: 'ai-change', label: 'Added a firewall', agent: { source: 'Learn', task: 'firewall' }, subsystems: ['code'], maxRevisions: 500 }
+		);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'ai', agent: { source: 'Learn', apiKey: 'sk-123' } }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'user', subsystems: ['cloud'] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'user', maxRevisions: 5 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'user', canvas: 'x'.repeat(1536 * 1024 + 1) }), undefined);
+		assert.ok(validateCloudForgeServiceParams('planHistoryRestore', { ...scope, revisionId: revision, scope: 'files', files: ['a.tf'], expectedHeadRevisionId: revision }));
+		assert.strictEqual(validateCloudForgeServiceParams('planHistoryRestore', { ...scope, revisionId: revision, scope: 'state' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('planHistoryRestore', { ...scope, revisionId: revision, scope: 'files', files: ['terraform.tfstate'] }), undefined);
+		assert.ok(validateCloudForgeServiceParams('applyHistoryRestore', { ...scope, planToken: `hist-${revision}` }));
+		assert.strictEqual(validateCloudForgeServiceParams('applyHistoryRestore', { ...scope, planToken: 'hist-guess' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('recoverHistoryRestore', { ...scope, mode: 'rollback' }));
+		assert.strictEqual(validateCloudForgeServiceParams('recoverHistoryRestore', { ...scope, mode: 'apply' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('nameHistoryRevision', { ...scope, revisionId: revision, name: null }));
+		assert.deepStrictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', scope), scope);
+		assert.strictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', { ...scope, repair: true }), undefined);
 	});
 
 	test('accepts summarizeArchitectures with only the workspace id', () => {
@@ -381,6 +422,68 @@ suite('CloudForgeServiceChannel', () => {
 		await broker.stop();
 	});
 
+	test('forwards catalogue calls and gives refresh and one download a longer limit', async () => {
+		const { broker, call, callsByWindow } = createBroker([contosoWindow]);
+		const coordinate = { templateId: 'example.team.net', version: '1.0.0' };
+		const refreshed = await call(1, 'refreshTemplateCatalogue', {});
+		const listed = await call(1, 'listOnlineTemplatePackages', { limit: 200 });
+		const downloaded = await call(1, 'downloadOnlineTemplatePackage', coordinate);
+		const removed = await call(1, 'removeOnlineTemplatePackage', coordinate);
+		const rejected = await call(1, 'downloadOnlineTemplatePackage', { ...coordinate, url: 'https://evil' });
+		assert.deepStrictEqual([refreshed, listed, downloaded, removed].map(result => result.ok), [true, true, true, true]);
+		assert.deepStrictEqual(rejected.ok ? 'ok' : rejected.error.code, 'INVALID_PARAMS');
+		assert.deepStrictEqual(callsByWindow(), {
+			1: [
+				{ method: 'refreshTemplateCatalogue', params: {}, timeoutMs: 15 * 60 * 1000 },
+				{ method: 'listOnlineTemplatePackages', params: { limit: 200 } },
+				{ method: 'downloadOnlineTemplatePackage', params: coordinate, timeoutMs: 90 * 1000 },
+				{ method: 'removeOnlineTemplatePackage', params: coordinate },
+			]
+		});
+		await broker.stop();
+	});
+
+	test('keeps the deployment confirmation token in Electron main and asks natively before deploying', async () => {
+		const architectureId = `${workspaceId}-architecture-1`;
+		const deploymentId = 'a'.repeat(32);
+		const revision = 'b'.repeat(64);
+		const token = 'c'.repeat(32);
+		const reply: Reply = method => method === 'prepareDeployment'
+			? { status: 'ready', deploymentId, confirmationToken: token, destroy: false, summary: { create: 1, update: 0, replace: 0, delete: 0 }, resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }], cloudTargets: [{ provider: 'azure', targetName: 'Dev subscription', signedInAs: 'dev@example.com' }] }
+			: { deploymentId, state: 'running', destroy: false };
+		const declined = createBroker([contosoWindow], { reply });
+		const prepared = await declined.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, cloudProviders: ['azure'] });
+		assert.ok(prepared.ok && !JSON.stringify(prepared.value).includes(token));
+		assert.strictEqual(validateCloudForgeServiceParams('startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, confirmationToken: token }), undefined);
+		const cancelled = await declined.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, cloudProviders: ['azure'] });
+		assert.deepStrictEqual(cancelled.ok ? 'ok' : cancelled.error.code, 'CANCELLED');
+		assert.deepStrictEqual(declined.callsByWindow()[1].map(call => call.method), ['prepareDeployment']);
+		assert.match(String(declined.messageBoxes[0].detail), /azure: Dev subscription, signed in as dev@example.com/);
+		const replay = await declined.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.deepStrictEqual(replay.ok ? 'ok' : replay.error.code, 'INVALID_STATE');
+		await declined.broker.stop();
+
+		const confirmed = createBroker([contosoWindow], { reply, confirm: true });
+		await confirmed.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+		const started = await confirmed.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.ok(started.ok);
+		assert.deepStrictEqual(confirmed.callsByWindow()[1][1], {
+			method: 'startDeployment',
+			params: { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId, confirmationToken: token },
+			timeoutMs: 2 * 60 * 1000
+		});
+		await confirmed.broker.stop();
+
+		// Deploy pressed without the box ticked asks again with a reminder, then proceeds once ticked.
+		const unticked = createBroker([contosoWindow], { reply, confirm: [{ response: 1, checkboxChecked: false }, { response: 1, checkboxChecked: true }] });
+		await unticked.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+		const retried = await unticked.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.ok(retried.ok);
+		assert.strictEqual(unticked.messageBoxes.length, 2);
+		assert.match(String(unticked.messageBoxes[1].detail), /^Tick the box below to confirm/);
+		await unticked.broker.stop();
+	});
+
 	test('returns fixed messages for Stage 2 service errors', async () => {
 		const codes = ['CONSENT_REQUIRED', 'ALREADY_EXISTS', 'INVALID_PARAMS', 'STALE_SOURCE', 'NOT_A_KNOWN_CODE'];
 		const results: CloudForgeCallResult[] = [];
@@ -472,6 +575,9 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', binding: { profile: { nested: true } } }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', key: { a: 'b' } }), undefined);
 		assert.ok(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'azure', key: { clientSecret: 'abcdefgh' } }));
+		assert.ok(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'google', key: { serviceAccountJson: 'x'.repeat(16 * 1024) } }));
+		assert.strictEqual(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'google', key: { serviceAccountJson: 'x'.repeat(16 * 1024 + 1) } }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', binding: { profile: 'x'.repeat(513) } }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'google', keyOnly: true }), { workspaceId, provider: 'google', keyOnly: true });
 		assert.strictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'google', binding: {} }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'azure' }), { workspaceId, provider: 'azure' });
@@ -809,6 +915,21 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listTemplateSources', {}), {});
 		assert.strictEqual(validateCloudForgeServiceParams('listTemplateSources', { url: 'https://evil' }), undefined);
 
+		assert.deepStrictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', { url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', {}), {});
+		assert.deepStrictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { offset: 0, limit: 200 }), { offset: 0, limit: 200 });
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { limit: 0 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { limit: 201 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { query: 'hub' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listOnlineTemplatePackages', { url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0' }), { templateId: 'example.team.net', version: '1.0.0' });
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: '..', version: '1.0.0' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('downloadOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0', url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('removeOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0' }), { templateId: 'example.team.net', version: '1.0.0' });
+		assert.strictEqual(validateCloudForgeServiceParams('removeOnlineTemplatePackage', { templateId: 'example.team.net', version: '1.0.0', path: 'C:/x' }), undefined);
+
 		assert.deepStrictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', {}), {});
 		assert.deepStrictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', { replace: true, acceptHighRisk: false }), { replace: true, acceptHighRisk: false });
 		assert.strictEqual(validateCloudForgeServiceParams('importTemplatePackageFile', { archivePath: 'C:\\x.zip' }), undefined);
@@ -1074,6 +1195,23 @@ suite('CloudForgeServiceChannel', () => {
 		}), undefined);
 	});
 
+	test('validates Stage 16 recovery snapshot list, preview and apply', () => {
+		const scope = { workspaceId: 'ws-1', architectureId: 'arch-1' };
+		const preview = { ...scope, expectedSourceRevision: 'a'.repeat(64), snapshotId: '0123456789abcdef0123456789abcdef' };
+		const apply = { ...preview, previewToken: 'restore-0123' };
+		assert.deepStrictEqual([
+			validateCloudForgeServiceParams('listRecoverySnapshots', scope),
+			validateCloudForgeServiceParams('listRecoverySnapshots', { ...scope, limit: 5 }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', preview),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...preview, snapshotId: '../main.tf' }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...preview, previewToken: 'restore-0123' }),
+			validateCloudForgeServiceParams('previewRestoreSnapshot', { ...scope, snapshotId: preview.snapshotId }),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', apply),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', preview),
+			validateCloudForgeServiceParams('applyRestoreSnapshot', { ...apply, contents: 'resource "a" "b" {}' })
+		], [scope, undefined, preview, undefined, undefined, undefined, apply, undefined, undefined]);
+	});
+
 	test('validates listProviderVersions, downloadProviderPackage, and runEngineInitOffline createLockFile parity', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listProviderVersions', {
 			address: 'registry.opentofu.org/hashicorp/azurerm',
@@ -1196,5 +1334,78 @@ suite('CloudForgeServiceChannel', () => {
 			onDestroy.dispose();
 		}
 		assert.strictEqual(created[1].stopped, true);
+	});
+
+	test('validates Stage 14 projectEphemeralSnapshot overlays and enforces redaction, relative paths, and batch caps', () => {
+		const validDiskRev = 'a'.repeat(64);
+		const validClientKey = 'b'.repeat(64);
+		const validPayload = {
+			workspaceId,
+			architectureId: `${workspaceId}-architecture-1`,
+			expectedDiskSourceRevision: validDiskRev,
+			generation: 3,
+			clientSnapshotKey: validClientKey,
+			incomplete: true,
+			omittedFiles: [{ relativePath: 'big.tf', reason: 'oversized' }],
+			buffers: [
+				{
+					relativePath: 'main.tf',
+					kind: 'hcl',
+					documentVersion: 4,
+					dirty: true,
+					redacted: false,
+					text: 'resource "azurerm_resource_group" "rg" {}',
+				},
+				{
+					relativePath: 'prod.tfvars',
+					kind: 'tfvars',
+					documentVersion: 2,
+					dirty: true,
+					redacted: true,
+				},
+				{
+					relativePath: '.terraform.lock.hcl',
+					kind: 'lockfile',
+					documentVersion: 1,
+					dirty: false,
+					redacted: false,
+				},
+			],
+		};
+		assert.deepStrictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', validPayload), validPayload);
+
+		// Reject unredacted .tfvars or text on .tfvars
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'prod.tfvars', kind: 'tfvars', documentVersion: 1, dirty: true, redacted: false, text: 'secret = "x"' }],
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'prod.tfvars', kind: 'tfvars', documentVersion: 1, dirty: true, redacted: true, text: 'secret = "x"' }],
+		}), undefined);
+
+		// Reject path traversal and backslash paths
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: '../outside.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: '' }],
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'modules\\net\\main.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: '' }],
+		}), undefined);
+
+		// Reject generation < 1, unknown fields, and oversized batch payload (> 1,900,000 bytes)
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			generation: 0,
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			extraField: true,
+		}), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('projectEphemeralSnapshot', {
+			...validPayload,
+			buffers: [{ relativePath: 'huge.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: 'x'.repeat(1_900_001) }],
+		}), undefined);
 	});
 });

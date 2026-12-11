@@ -7,6 +7,8 @@ import { useEffect, useRef } from 'react';
 import { ShieldCheck, TriangleAlert, X, Save } from 'lucide-react';
 import type { HostDraftSaveError, HostDraftSaveMerge, HostDraftSavePreview } from './webviewBridge.ts';
 import { describeMerge, describeSaveFinding } from './draftSaveMerge.ts';
+import type { ChangeReviewSummary } from './changeReview.ts';
+import { ChangeReviewProvenance } from './ChangeReviewProvenance.tsx';
 
 export interface DraftSaveDialogProps {
 	readonly open: boolean;
@@ -16,9 +18,11 @@ export interface DraftSaveDialogProps {
 	readonly busy: boolean;
 	readonly preview: HostDraftSavePreview | null;
 	readonly error: HostDraftSaveError | null;
+	readonly review?: ChangeReviewSummary;
 	readonly onFileNameChange: (fileName: string) => void;
 	readonly onSelectProjectFile?: (fileName: string) => void;
 	readonly onRefreshPreview: () => void;
+	readonly onReviewConflicts?: () => void;
 	readonly onApply: () => void;
 	readonly onClose: () => void;
 }
@@ -35,9 +39,11 @@ export function DraftSaveDialog({
 	busy,
 	preview,
 	error,
+	review,
 	onFileNameChange,
 	onSelectProjectFile,
 	onRefreshPreview,
+	onReviewConflicts,
 	onApply,
 	onClose,
 }: DraftSaveDialogProps) {
@@ -136,6 +142,14 @@ export function DraftSaveDialog({
 					</div>
 				</label>
 
+				{review && (
+					<ChangeReviewProvenance
+						review={review}
+						onRefreshPreview={onRefreshPreview}
+						onReviewConflicts={onReviewConflicts}
+					/>
+				)}
+
 				{error && (
 					<div className="draft-save-alert is-error" role="alert">
 						<TriangleAlert size={15} />
@@ -167,8 +181,11 @@ export function DraftSaveDialog({
 					</div>
 				)}
 
-				<details className="draft-save-hcl" open={!preview?.merge}>
-					<summary>{preview?.merge ? 'Canvas Terraform (merged into the file, not written as is)' : 'Generated Terraform'} ({contents.split('\n').length} lines)</summary>
+				<details className="draft-save-hcl" open={!preview?.merge && !review?.hasSensitiveChanges}>
+					<summary>
+						{preview?.merge ? 'Canvas Terraform (merged into the file, not written as is)' : 'Generated Terraform'} ({contents.split('\n').length} lines)
+						{review?.hasSensitiveChanges ? ' · Contains sensitive fields — review before expanding' : ''}
+					</summary>
 					<pre><code>{contents}</code></pre>
 				</details>
 			</div>
@@ -177,7 +194,7 @@ export function DraftSaveDialog({
 				<button
 					type="button"
 					className="primary-button"
-					disabled={busy || !preview || preview.fileName !== fileName}
+					disabled={busy || !preview || preview.fileName !== fileName || (review !== undefined && !review.readiness.canSave)}
 					onClick={onApply}
 				>
 					<Save size={14} />

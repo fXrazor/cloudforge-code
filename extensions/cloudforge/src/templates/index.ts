@@ -6,14 +6,14 @@
 // Template Library wiring: the shared store, the Templates view, the library page and commands.
 
 import { existsSync } from 'node:fs';
-import { commands, l10n, Uri, window, workspace, type Event, type ExtensionContext } from 'vscode';
+import { commands, env, l10n, Uri, window, workspace, type Event, type ExtensionContext } from 'vscode';
 import { loadIconCatalogue } from './iconCatalogue';
 import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo, type TemplateLayoutSeed } from './libraryPanel';
 import { createTemplateClient, isTemplateId, isTemplateVersion, type CatalogueAutoRefresh, type CatalogueRefreshReport, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
 import { TemplatesViewProvider, type TemplatesNode } from './templatesView';
-import { editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, saveSelectionAsTemplate, type MyLibraryHost } from './myLibrary';
+import { downloadTemplatePackage, editTemplateDetails, exportTemplatePackage, saveArchitectureAsTemplate, saveSelectionAsTemplate, type MyLibraryHost } from './myLibrary';
 
 export interface TemplatesHost {
 	readonly callService: ServiceCall;
@@ -27,6 +27,10 @@ export interface TemplatesHost {
 	readCanvasLayout?(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined>;
 	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
+	/** Offers to lay out a just-imported file's resources on that architecture's canvas. */
+	organiseImportedFile?(architectureId: string, fileName: string): void;
+	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
+	activeArchitectureFolder?(): string | undefined;
 }
 
 const MAX_SELECTION = 2000;
@@ -56,6 +60,10 @@ function templateArgs(first: unknown, second: unknown): { templateId: string; ve
 	if (typeof first === 'object' && first !== null && (first as TemplatesNode).kind === 'template') {
 		const template = (first as Extract<TemplatesNode, { kind: 'template' }>).template;
 		return { templateId: template.id, version: template.version };
+	}
+	if (typeof first === 'object' && first !== null && (first as TemplatesNode).kind === 'available') {
+		const pack = (first as Extract<TemplatesNode, { kind: 'available' }>).pack;
+		return { templateId: pack.templateId, version: pack.version };
 	}
 	if (isTemplateId(first)) {
 		return { templateId: first, ...(isTemplateVersion(second) ? { version: second } : {}) };
@@ -157,6 +165,8 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		applyNewArchitectureFiles: (sourceRevision, files) => host.applyNewArchitectureFiles(sourceRevision, files),
 		isValidArchitectureName: name => host.isValidArchitectureName(name),
 		...(host.seedTemplateLayout ? { seedTemplateLayout: host.seedTemplateLayout } : {}),
+		...(host.organiseImportedFile ? { organiseImportedFile: host.organiseImportedFile } : {}),
+		...(host.activeArchitectureFolder ? { activeArchitectureFolder: () => host.activeArchitectureFolder!() } : {}),
 		assetsRoot,
 	});
 	const myLibrary: MyLibraryHost = {
@@ -174,12 +184,14 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 	context.subscriptions.push(store, panel, window.createTreeView('cloudforge.templates', { treeDataProvider: view, dragAndDropController: view, showCollapseAll: true }));
 
 	context.subscriptions.push(
-		commands.registerCommand('cloudforge.openTemplateLibrary', () => panel.show()),
+		commands.registerCommand('cloudforge.openTemplateLibrary', (target?: unknown) => panel.show(undefined, target === 'architecture' ? 'architecture' : 'new')),
+		commands.registerCommand('cloudforge.templates.openFolder', () => env.openExternal(context.globalStorageUri)),
 		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
 			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),
 		commands.registerCommand('cloudforge.templates.refresh', async () => {
 			await store.load(true);
 			reportRefresh(await store.refreshOnline(true), autoRefresh());
+			await store.loadOnline(true);
 		}),
 		commands.registerCommand('cloudforge.templates.importFile', () => importTemplate(client, store, panel)),
 		commands.registerCommand('cloudforge.templates.openTemplate', (first: unknown, second: unknown) => {
@@ -217,31 +229,67 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 				await exportTemplatePackage(myLibrary, template);
 			}
 		}),
+		commands.registerCommand('cloudforge.templates.download', async (first: unknown, second: unknown) => {
+			await store.load();
+			const template = templateFor(first, second);
+			if (template) {
+				await downloadTemplatePackage(myLibrary, template);
+			}
+		}),
+		commands.registerCommand('cloudforge.templates.fetchOnline', async (first: unknown, second: unknown) => {
+			const args = templateArgs(first, second);
+			if (!args?.version) {
+				return;
+			}
+			const result = await store.downloadOnline(args.templateId, args.version);
+			if (!result.ok) {
+				void window.showErrorMessage(result.message);
+				return;
+			}
+			if (!result.value.downloaded) {
+				void window.showWarningMessage(result.value.message);
+				return;
+			}
+			const name = store.find(args.templateId, args.version)?.name ?? args.templateId;
+			void window.showInformationMessage(l10n.t('Downloaded {0}. It is in Downloaded.', name));
+		}),
 		commands.registerCommand('cloudforge.templates.remove', async (first: unknown, second: unknown) => {
 			const args = templateArgs(first, second);
 			const template = args && store.find(args.templateId, args.version);
 			if (!template) {
 				return;
 			}
-			if (template.source !== 'local') {
+			if (template.source === 'builtin') {
 				void window.showInformationMessage(l10n.t('Built-in templates cannot be removed.'));
 				return;
 			}
+			const downloaded = template.source === 'remote';
 			const remove = l10n.t('Remove');
-			const choice = await window.showWarningMessage(l10n.t('Remove {0} {1} from My Library?', template.name, template.version), {
+			const choice = await window.showWarningMessage(downloaded
+				? l10n.t('Remove {0} {1} from Downloaded?', template.name, template.version)
+				: l10n.t('Remove {0} {1} from My Library?', template.name, template.version), {
 				modal: true,
-				detail: l10n.t('Only the stored package is removed. Architectures created from it are not changed.'),
+				detail: downloaded
+					? l10n.t('Only the downloaded copy on this PC is removed. You can download it again from the catalogue. Architectures created from it are not changed.')
+					: l10n.t('Only the stored package is removed. Architectures created from it are not changed.'),
 			}, remove);
 			if (choice !== remove) {
 				return;
 			}
-			const result = await client.remove(template.id, template.version);
+			const result = downloaded
+				? await client.removeOnline(template.id, template.version)
+				: await client.remove(template.id, template.version);
 			if (!result.ok) {
 				void window.showErrorMessage(result.message);
 				return;
 			}
 			await store.load(true);
-			void window.showInformationMessage(l10n.t('Removed {0} {1} from My Library.', template.name, template.version));
+			if (downloaded) {
+				await store.loadOnline(true);
+			}
+			void window.showInformationMessage(downloaded
+				? l10n.t('Removed {0} {1} from Downloaded.', template.name, template.version)
+				: l10n.t('Removed {0} {1} from My Library.', template.name, template.version));
 		}),
 	);
 	return panel;

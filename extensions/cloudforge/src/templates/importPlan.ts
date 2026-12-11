@@ -18,6 +18,14 @@ export interface HclFile {
 	readonly contents: string;
 }
 
+/** Assemble a new root module without renaming overrides, JSON, or variable-value files. */
+export function templateDraftFiles(files: readonly HclFile[]): HclFile[] {
+	const rootSource = (name: string) => /^[^./\\][^/\\]*\.tf$/i.test(name) && !/(?:^|_)override\.tf$/i.test(name);
+	const sources = files.filter(file => rootSource(file.fileName));
+	if (!sources.length) { return [...files]; }
+	return [{ fileName: 'main.tf', contents: sources.map(file => file.contents.replace(/^\uFEFF/, '')).join('\n\n') }, ...files.filter(file => !rootSource(file.fileName))];
+}
+
 export interface AddressRemap {
 	readonly from: string;
 	readonly to: string;
@@ -54,6 +62,8 @@ export interface ImportPlanInput {
 	 * declares keeps its own value.
 	 */
 	readonly defaults?: Readonly<Record<string, string>>;
+	/** terraform.tfvars body for variables this add introduces. Omitted for variables the architecture already has. */
+	readonly parameterFileContents?: string;
 }
 
 export interface ImportPlan {
@@ -230,6 +240,22 @@ function uniqueFileName(taken: Set<string>, preferred: string): string {
 		n++;
 	}
 	const next = `${stem}-${n}${ext}`;
+	taken.add(next.toLowerCase());
+	return next;
+}
+
+/** `*.auto.tfvars` is loaded by Terraform on its own. A clash must keep that suffix. */
+function uniqueAutoTfvarsName(taken: Set<string>, stem: string): string {
+	const preferred = `${stem}.auto.tfvars`;
+	if (!taken.has(preferred.toLowerCase())) {
+		taken.add(preferred.toLowerCase());
+		return preferred;
+	}
+	let n = 2;
+	while (taken.has(`${stem}-${n}.auto.tfvars`.toLowerCase())) {
+		n++;
+	}
+	const next = `${stem}-${n}.auto.tfvars`;
 	taken.add(next.toLowerCase());
 	return next;
 }
@@ -528,15 +554,25 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 	}).filter(Boolean);
 
 	const files: HclFile[] = [];
+	let parameterFileName: string | undefined;
 	if (rewritten.length) {
 		const slug = templateFileSlug(input.templateId);
-		const fileName = uniqueFileName(new Set(existing.fileNames), `template-${slug}.tf`);
+		const takenNames = new Set(existing.fileNames);
+		const onlyScaffold = input.existing.every(file => /^(?:providers|versions)\.tf$/i.test(file.fileName)
+			&& scanTerraformBlocks(file.contents, file.fileName).every(block => DROPPED.has(block.kind)));
+		const fileName = uniqueFileName(takenNames, onlyScaffold ? 'main.tf' : `template-${slug}.tf`);
 		const header = `# Added from ${input.templateName} (${input.templateId} ${input.templateVersion}). CloudForge did not run Terraform.\n\n`;
 		files.push({ fileName, contents: header + rewritten.join('\n\n') + '\n' });
+		const parameterFile = input.parameterFileContents?.trim();
+		if (parameterFile) {
+			parameterFileName = uniqueAutoTfvarsName(takenNames, `template-${slug}`);
+			files.push({ fileName: parameterFileName, contents: parameterFile.endsWith('\n') ? parameterFile : parameterFile + '\n' });
+		}
 	}
 
+	const resourceFiles = files.filter(file => !file.fileName.endsWith('.auto.tfvars'));
 	const summaryParts = [
-		`${addedResources} resource${addedResources === 1 ? '' : 's'} in ${files.map(file => file.fileName).join(', ') || 'no files'}`,
+		`${addedResources} resource${addedResources === 1 ? '' : 's'} in ${resourceFiles.map(file => file.fileName).join(', ') || 'no files'}`,
 	];
 	const addedVars = variables.filter(item => item.action !== 'reuse').length;
 	if (addedVars) {
@@ -551,6 +587,9 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 	}
 	if (cidrConflicts.length) {
 		summaryParts.push(`${cidrConflicts.length} address-range overlap${cidrConflicts.length === 1 ? '' : 's'} adjusted`);
+	}
+	if (parameterFileName) {
+		summaryParts.push(`values in ${parameterFileName}`);
 	}
 
 	return {

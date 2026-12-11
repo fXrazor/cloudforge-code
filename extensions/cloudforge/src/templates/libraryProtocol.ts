@@ -9,8 +9,8 @@
 import { isTemplateId, isTemplateVersion } from './model.ts';
 
 export type LibraryMessage =
-	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' }
-	| { readonly type: 'details' | 'compatibility' | 'remove' | 'exportPackage' | 'newVersion' | 'editDetails'; readonly templateId: string; readonly version: string }
+	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' | 'openFolder' }
+	| { readonly type: 'details' | 'compatibility' | 'remove' | 'exportPackage' | 'download' | 'downloadOnline' | 'newVersion' | 'editDetails'; readonly templateId: string; readonly version: string }
 	| { readonly type: 'validate' | 'planAdd' | 'applyAdd'; readonly templateId: string; readonly version: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'create'; readonly templateId: string; readonly version: string; readonly name: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'openFile'; readonly templateId: string; readonly version: string; readonly fileName: string }
@@ -61,7 +61,7 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 		return undefined;
 	}
 	switch (value.type) {
-		case 'ready': case 'refresh': case 'importFile': case 'createFromArchitecture':
+		case 'ready': case 'refresh': case 'importFile': case 'createFromArchitecture': case 'openFolder':
 			return { type: value.type };
 		case 'copy':
 			return typeof value.text === 'string' && value.text.length > 0 && value.text.length <= 512 ? { type: 'copy', text: value.text } : undefined;
@@ -72,7 +72,7 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 	const templateId = value.templateId;
 	const version = value.version;
 	switch (value.type) {
-		case 'details': case 'compatibility': case 'remove': case 'exportPackage': case 'newVersion': case 'editDetails':
+		case 'details': case 'compatibility': case 'remove': case 'exportPackage': case 'download': case 'downloadOnline': case 'newVersion': case 'editDetails':
 			return { type: value.type, templateId, version };
 		case 'validate': case 'planAdd': case 'applyAdd': {
 			const values = parseValues(value.values);

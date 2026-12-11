@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
+import { buildDraftSavePayload, projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
 import { describeExpression, expressionFunctions, expressionParts, expressionPreview, replaceReference, sameTypeResources } from './terraformExpression.ts';
-import { withExtraFieldValue, extraFieldValue } from './additionalTerraform.ts';
-import type { Architecture } from './model.ts';
+import { withExtraFieldValue, withoutExtraFieldValue, extraFieldValue } from './additionalTerraform.ts';
+import { createHistory, historyReducer, type Architecture } from './model.ts';
+import { editableNameSuffix, parseStructuredExpression } from './structuredExpression.ts';
 import type { VariableDefinition } from './variables.ts';
 
 const node = (type: string, name: string) => ({ id: type + '.' + name, kind: 'resource', resourceType: type, name, label: name, hasSource: true });
@@ -26,6 +27,7 @@ test('a Terraform-configured value is explained in form terms', () => {
 	assert.deepEqual(expressionParts(template, architecture).map(part => part.kind), ['variable']);
 	assert.equal(describeExpression(template, expressionParts(template, architecture)), 'Text built from variable prefix.');
 	assert.equal(expressionPreview(template, architecture.variables), 'cloudforge-gateway');
+	assert.equal(expressionPreview('"${var.prefix}-%%{raw}-$${var.token}"', architecture.variables), 'cloudforge-%{raw}-${var.token}');
 	assert.equal(expressionPreview('var.prefix', architecture.variables), 'cloudforge');
 	// Sensitive, unknown and resource-dependent values have no preview.
 	assert.equal(expressionPreview('"${var.token}-x"', architecture.variables), undefined);
@@ -38,9 +40,30 @@ test('a Terraform-configured value is explained in form terms', () => {
 	assert.deepEqual(expressionParts(mixed, architecture).map(part => part.kind === 'resource' ? part.address : part.kind + ':' + part.name), ['local:tags', 'data.azurerm_client_config.current', 'azurerm_network_interface.a']);
 });
 
+test('the form suffix edit sent to live sync keeps the Terraform address and the shared prefix', () => {
+	const expression = '"${var.prefix}-edge"';
+	const resource = {
+		...architecture.resources.find(item => item.name === 'edge')!,
+		sourceFile: 'network.tf',
+		terraformExtras: { attrs: { name: { $expr: expression } }, blocks: [] },
+	};
+	const baseline = { ...architecture, resources: [resource] };
+	const edited = editableNameSuffix(expression, parseStructuredExpression(expression))!.replace('-ingress');
+	const extras = withExtraFieldValue(resource, { kind: 'name' }, edited)!;
+	const next = historyReducer(createHistory(baseline), { type: 'update', id: resource.id, patch: { terraformExtras: extras } }).present;
+	const payload = buildDraftSavePayload(next, 'network.tf', undefined, null, baseline);
+	assert.match(payload.contents, /resource "azurerm_network_security_group" "edge"/);
+	assert.match(payload.baseContents!, /name\s*= "\$\{var\.prefix\}-edge"/);
+	assert.match(payload.contents, /name\s*= "\$\{var\.prefix\}-ingress"/);
+});
+
 test('using another resource rewrites only that reference, and the field keeps its Terraform value', () => {
 	assert.equal(replaceReference('azurerm_network_security_group.spoke.id', 'azurerm_network_security_group.spoke', 'azurerm_network_security_group.edge'), 'azurerm_network_security_group.edge.id');
 	assert.equal(replaceReference('[azurerm_network_security_group.spoke.id, azurerm_network_security_group.spoke2.id]', 'azurerm_network_security_group.spoke', 'azurerm_network_security_group.edge'), '[azurerm_network_security_group.edge.id, azurerm_network_security_group.spoke2.id]');
+	assert.equal(replaceReference('[azurerm_network_security_group.spoke.id, "azurerm_network_security_group.spoke.id"]', 'azurerm_network_security_group.spoke', 'azurerm_network_security_group.edge'), '[azurerm_network_security_group.edge.id, "azurerm_network_security_group.spoke.id"]');
+	assert.equal(replaceReference('"${azurerm_network_security_group.spoke.id} azurerm_network_security_group.spoke.id"', 'azurerm_network_security_group.spoke', 'azurerm_network_security_group.edge'), '"${azurerm_network_security_group.edge.id} azurerm_network_security_group.spoke.id"');
+	const complex = '"${lower(azurerm_network_security_group.spoke.name)}"';
+	assert.equal(replaceReference(complex, 'azurerm_network_security_group.spoke', 'azurerm_network_security_group.edge'), complex);
 	const nsg = architecture.resources.find(resource => resource.name === 'spoke')!;
 	assert.deepEqual(sameTypeResources(architecture, nsg, nsg).map(resource => resource.name), ['edge']);
 	const association = { ...architecture.resources.find(resource => resource.name === 'workload' && resource.id.includes('association'))!, terraformExtras: { attrs: { network_security_group_id: { $expr: 'azurerm_network_security_group.spoke.id' } }, blocks: [] } };
@@ -48,4 +71,15 @@ test('using another resource rewrites only that reference, and the field keeps i
 	const next = withExtraFieldValue(association, target, 'azurerm_network_security_group.edge.id')!;
 	assert.deepEqual(extraFieldValue({ ...association, terraformExtras: next }, target), { $expr: 'azurerm_network_security_group.edge.id' });
 	assert.equal(withExtraFieldValue({ ...association, terraformExtras: undefined }, target, 'x'), undefined);
+});
+
+test('setting a value in the form instead removes only that field from the preserved Terraform', () => {
+	const association = { ...architecture.resources.find(resource => resource.name === 'workload' && resource.id.includes('association'))!, terraformExtras: { attrs: { network_security_group_id: { $expr: 'azurerm_network_security_group.spoke.id' }, subnet_id: { $expr: 'azurerm_subnet.workload.id' } }, blocks: [] } };
+	const target = { kind: 'setting' as const, name: 'network_security_group_id' };
+	const next = withoutExtraFieldValue(association, target)!;
+	assert.equal(extraFieldValue({ ...association, terraformExtras: next }, target), undefined);
+	assert.deepEqual(next.attrs, { subnet_id: { $expr: 'azurerm_subnet.workload.id' } });
+	// The last preserved field leaves nothing behind; a field that was never in Terraform is untouched.
+	assert.equal(withoutExtraFieldValue({ ...association, terraformExtras: { attrs: { network_security_group_id: { $expr: 'x' } }, blocks: [] } }, target), null);
+	assert.equal(withoutExtraFieldValue({ ...association, terraformExtras: undefined }, target), undefined);
 });

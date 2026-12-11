@@ -29,6 +29,15 @@ test('equal spacing works vertically and ignores elements outside the column', (
 	assert.equal(snap?.delta, -5);
 });
 
+test('overlapping spans with matching ends keep the first gap marker in row order', () => {
+	const first = { start: 0, size: 80, cross: 0, crossSize: 40 };
+	const overlapping = { start: 40, size: 40, cross: 0, crossSize: 40 };
+	const next = { start: 130, size: 60, cross: 0, crossSize: 40 };
+	const snap = spacingSnap({ start: 242, size: 40, cross: 0, crossSize: 40 }, [overlapping, next, first], 6);
+	assert.equal(snap?.delta, -2);
+	assert.deepEqual(snap?.pairs[1], [first, next]);
+});
+
 test('a closer edge alignment wins over equal spacing', () => {
 	// m's left edge is 1 px from c's left edge (alignment) and 4 px from equal spacing.
 	const result = alignmentGuides([box('a', 0, 0), box('b', 150, 0), box('c', 305, 300), box('m', 304, 0)], ['m'], 1);

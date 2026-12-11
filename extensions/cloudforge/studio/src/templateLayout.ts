@@ -14,6 +14,8 @@ import type { Architecture, BoardItem, DesignConnection, Position, Resource } fr
 import { elementEndpoint, endpointElementId } from './connectionEndpoints.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 import { resourceIconSize } from './resourceGeometry.ts';
+import { arrangeArchitecture, hasLayoutViolations, LAYOUT } from './autoLayout.ts';
+import { isResourceContainer, visualResourcePlacement } from './resourceHierarchy.ts';
 
 export const TEMPLATE_LAYOUT_VERSION = '1.0.0';
 const MAX_RESOURCES = 2000;
@@ -263,7 +265,8 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 			missing.push(address);
 		}
 	}
-	const placedIds = new Set([...target.values()].map(resource => resource.id));
+	const addressById = new Map([...target].map(([address, resource]) => [resource.id, address]));
+	const placedIds = new Set(addressById.keys());
 
 	let visualOffset: Position = { x: 0, y: 0 };
 	let technicalOffset: Position = { x: 0, y: 0 };
@@ -282,18 +285,28 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 	const moveVisual = (position: Position): Position => ({ x: round(position.x + visualOffset.x), y: round(position.y + visualOffset.y) });
 	const moveTechnical = (position: Position): Position => ({ x: round(position.x + technicalOffset.x), y: round(position.y + technicalOffset.y) });
 
-	const idOfAddress = (address: string) => target.get(address)?.id;
-	const resources = current.resources.map(resource => {
-		if (!placedIds.has(resource.id)) {
+	const idOfAddress = (address: string) => target.get(address)?.id ?? byAddress.get(address)?.id;
+	const parentIds = new Set<string>();
+	for (const [address, resource] of target) {
+		const parentAddress = layout.resources[address].visualParent;
+		const parent = typeof parentAddress === 'string' ? target.get(parentAddress) : undefined;
+		if (parent && parent.id !== resource.id && parent.provider === resource.provider) {
+			parentIds.add(parent.id);
+		}
+	}
+	let resources = current.resources.map(resource => {
+		const address = addressById.get(resource.id);
+		if (!address) {
 			return resource;
 		}
-		const address = [...target.entries()].find(([, value]) => value.id === resource.id)![0];
 		const entry = layout.resources[address];
 		const visual = entry.position ? moveVisual(entry.position) : resource.positions.visual;
 		const technical = entry.technicalPosition ? moveTechnical(entry.technicalPosition) : entry.position ? moveTechnical(entry.position) : resource.positions.technical;
 		const next: Resource = { ...resource, positions: { visual, technical } };
 		if (entry.containerSize) {
 			next.containerSize = { ...entry.containerSize };
+		} else if (parentIds.has(resource.id) && !isResourceContainer(resource)) {
+			next.containerSize = { width: LAYOUT.emptyWidth, height: LAYOUT.emptyHeight };
 		}
 		if (entry.label) {
 			next.label = entry.label;
@@ -311,6 +324,22 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 		}
 		return next;
 	});
+
+	const projected = { ...current, resources };
+	resources = resources.map((resource, index) => placedIds.has(resource.id) && resource.visualParentId && !visualResourcePlacement(projected, resource, resource.visualParentId).ok
+		? { ...resource, visualParentId: current.resources[index].visualParentId }
+		: resource);
+
+	// Authored drawings can deliberately overlap resources. Keep their relative coordinates.
+	const template = { ...current, resources: resources.filter(resource => placedIds.has(resource.id)), items: [] };
+	if (!layout.items?.length && hasLayoutViolations(template)) {
+		const arranged = arrangeArchitecture(template, { origin: visualOffset });
+		const positions = new Map(arranged.resources.map(resource => [resource.id, resource]));
+		resources = resources.map(resource => {
+			const placed = positions.get(resource.id);
+			return placed ? { ...resource, containerSize: placed.containerSize, positions: { ...resource.positions, visual: placed.positions.visual } } : resource;
+		});
+	}
 
 	const itemIds = new Map<string, string>();
 	const taken = new Set([...current.resources.map(resource => resource.id), ...current.items.map(item => item.id)]);
@@ -357,6 +386,8 @@ export function applyTemplateLayout(current: Architecture, layout: TemplateLayou
 			resources,
 			items: [...current.items, ...items],
 			connections,
+			// Q21: a template laid these resources out, so a defective saved layout may be repaired on reopen.
+			layoutOrigin: 'template',
 			...(groups.length ? { groups } : {}),
 		},
 		placed: placedIds.size,

@@ -12,7 +12,7 @@ export const providers: Record<ProviderId, ProviderInfo> = {
     label: "Azure",
     source: "hashicorp/azurerm",
     defaultConstraint: "~> 5.12",
-    verifiedAgainst: "v5.13.0 (local repository terraform-provider-azurerm)",
+    verifiedAgainst: "v5.14.0 (generated schema capture, assets/provider-forms/azurerm)",
     repo: "terraform-provider-azurerm",
     docsDir: "website/docs/r",
   },
@@ -21,7 +21,7 @@ export const providers: Record<ProviderId, ProviderInfo> = {
     label: "AWS",
     source: "hashicorp/aws",
     defaultConstraint: "~> 6.70",
-    verifiedAgainst: "v6.73.1 (local repository terraform-provider-aws)",
+    verifiedAgainst: "v6.73.0 schema capture (declared v6.73.1; version tag unavailable per provenance.json)",
     repo: "terraform-provider-aws",
     docsDir: "website/docs/r",
   },
@@ -53,6 +53,7 @@ const kubernetesResources: ResourceDef[] = [
     category: "Containers",
     displayName: "Namespace",
     icon: "azure/azure-kubernetes-fleet-manager.svg",
+    container: true,
     parents: [],
     attributes: [
       {
@@ -74,6 +75,7 @@ const kubernetesResources: ResourceDef[] = [
     docPath: "",
   },
 ];
+kubernetesResources.push({ ...kubernetesResources[0], type: "kubernetes_namespace_v1", docPath: "docs/resources/namespace_v1.md" });
 
 export const resources: ResourceDef[] = [
   ...azureResources,
@@ -138,6 +140,11 @@ let reader: CatalogReader = async (path) => {
   if (!response.ok) throw new Error(`Catalogue file ${path} could not be loaded (${response.status}).`);
   return response.json();
 };
+/** Adds provider rules learnt outside the schema (allowed values, value formats) to loaded definitions. */
+let attributeEnhancer: (type: string, attributes: AttrDef[]) => AttrDef[] = (_type, attributes) => attributes;
+export const setAttributeEnhancer = (enhance: (type: string, attributes: AttrDef[]) => AttrDef[]) => { attributeEnhancer = enhance; };
+/** Re-apply the enhancer to loaded definitions after its rules changed (Form Build Terraform --learn-rules). */
+export function refreshEnhancedDefinitions(): void { for (const [type, def] of generated) { generated.set(type, { ...def, attributes: attributeEnhancer(type, def.attributes) }); } changed(); }
 export const setCatalogReader = (r: CatalogReader) => {
   reader = r;
 };
@@ -220,7 +227,7 @@ export async function ensureTypes(types: Iterable<string | undefined>): Promise<
             const data = (await reader(`${key}.json`)) as { resources: ResourceDef[] };
             for (const def of data.resources) {
               const curated = byType.get(def.type);
-              generated.set(def.type, { ...curated, ...def, attributes: promoteAttributeBlocks(def.type, def.attributes, curated?.attributes), ...(curated ? { parents: curated.parents, inherit: curated.inherit, container: curated.container } : {}), generated: true });
+              generated.set(def.type, { ...curated, ...def, attributes: attributeEnhancer(def.type, promoteAttributeBlocks(def.type, def.attributes, curated?.attributes)), ...(curated ? { parents: curated.parents, inherit: curated.inherit, container: curated.container } : {}), generated: true });
               const form = formSchemas.get(def.type);
               if (form) formSchemas.set(def.type, { ...generated.get(def.type)!, attributes: form.attributes });
             }

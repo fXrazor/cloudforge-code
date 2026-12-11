@@ -6,9 +6,10 @@ import { Fragment, memo, useEffect, useMemo, useState, useRef, useSyncExternalSt
 import * as Tabs from '@radix-ui/react-tabs';
 import type { Architecture, Provider, ResourceKind, BoardItem, CatalogueEntry } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
+import { retiredMessage } from './providerRules.ts';
 import { ProviderMark } from './ProviderMark.tsx';
 import type { LiveSchemaMap } from './liveSchema.ts';
-import { loadCatalogue, groupServices, technologySections, serviceOnlyEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
+import { catalogueReady, loadCatalogue, groupServices, technologySections, serviceOnlyEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
 import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, MapPin, Images } from 'lucide-react';
@@ -39,21 +40,30 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   setLocalTab(value);
   onTabChange?.(value);
  };
- const [snapshot,setSnapshot] = useState<CatalogueSnapshot>();
+ const [snapshot,setSnapshot] = useState<CatalogueSnapshot | undefined>(() => catalogueReady(provider));
+ const [shownProvider, setShownProvider] = useState(provider);
  const [failure,setFailure] = useState('');
+ if (provider !== shownProvider) {
+  setShownProvider(provider);
+  setSnapshot(catalogueReady(provider));
+  setFailure('');
+ }
  const [serviceKey,setServiceKey] = useState('');
  const [favourites,setFavourites] = useState<string[]>([]);
  const [recent,setRecent] = useState<string[]>([]);
  const [limit,setLimit] = useState(80);
  const [iconIndex,setIconIndex] = useState<IconLibraryIndex>();
  useEffect(() => {
-  let active = true; setFailure(''); setSnapshot(undefined); setServiceKey(''); setLimit(80);
+  let active = true; setFailure(''); setServiceKey(''); setLimit(80);
+  const ready = catalogueReady(provider);
+  if (ready) { setSnapshot(ready); return undefined; }
   loadCatalogue(provider).then(value => { if (active) { setSnapshot(value); } }, error => { if (active) { setFailure(error.message); } });
   return () => { active = false; };
  },[provider]);
  const serviceTypesVersion = useSyncExternalStore(subscribeServiceTypes, serviceTypesSnapshot);
  // Types from an imported provider schema that the bundled catalogue does not list yet.
- const entries = useMemo(() => snapshot ? [...snapshot.entries, ...serviceOnlyEntries(provider, snapshot.entries)] : [], [snapshot, provider, serviceTypesVersion]);
+ // Retired resource types are hidden from the palette (Dale, 6 Dec 2026); existing ones still open with a warning.
+ const entries = useMemo(() => snapshot ? [...snapshot.entries, ...serviceOnlyEntries(provider, snapshot.entries)].filter(entry => retiredMessage(entry.type) === undefined) : [], [snapshot, provider, serviceTypesVersion]);
  const services = useMemo(()=>groupServices(entries),[entries]);
  const needle = search.trim().toLowerCase();
  // The vendored icon index is large; load it on the first search that could use it, never at startup.

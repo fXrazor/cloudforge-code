@@ -10,11 +10,13 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, Disposable, env, l10n, Uri, ViewColumn, window, workspace, type Event, type ExtensionContext, type WebviewPanel } from 'vscode';
-import { pageImportPlan, planTemplateImport, type ImportPlan } from './importPlan';
+import { pageImportPlan, planTemplateImport, templateDraftFiles, type ImportPlan } from './importPlan';
 import { buildLibraryHtml } from './libraryHtml';
 import { parseLibraryMessage, templateKey, type LibraryMessage } from './libraryProtocol';
-import { describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
+import { availableOnlinePackages, catalogueIndexNeedsReload, describeProviderFit, type TemplateClient, type TemplateFinding, type TemplateSummary } from './model';
 import { parameterDefaults, renderTfvars, suggestTemplateDraftName, validateParameters } from './parameters';
+import { describeTrivySummary, sortTrivyFindings, summariseTrivy } from './trivyScan.ts';
+import { scanWithTrivy } from './trivyRunner.ts';
 import type { TemplateStore, TemplateView } from './store';
 
 export interface LibraryProjectInfo {
@@ -61,6 +63,9 @@ export interface TemplateLibraryHost {
 	isValidArchitectureName(name: string): boolean;
 	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
 	seedTemplateLayout?(architectureId: string, seed: TemplateLayoutSeed): void;
+	organiseImportedFile?(architectureId: string, fileName: string): void;
+	/** The open local architecture's folder on disk, for an advisory Trivy scan after adding. */
+	activeArchitectureFolder?(): string | undefined;
 	/** Studio assets folder (icons, provider marks, fonts), when the build has one. */
 	readonly assetsRoot: Uri | undefined;
 }
@@ -83,9 +88,12 @@ export class TemplateLibraryPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
 	private pendingFocus: LibraryFocus | undefined;
+	private addHere = false;
 	private previewRun = 0;
 	private creating = false;
 	private adding = false;
+	/** Catalogue downloads already sent, so a second click does not start another one. */
+	private readonly onlineDownloads = new Set<string>();
 	/** The plan the page was just shown. Apply refuses a different re-plan. */
 	private reviewedAdd: { readonly key: string; readonly sourceRevision: string; readonly stamp: string } | undefined;
 	private readonly subscriptions: Disposable[] = [];
@@ -99,9 +107,15 @@ export class TemplateLibraryPanel implements Disposable {
 		}));
 	}
 
-	show(focus?: LibraryFocus): void {
+	/**
+	 * Opens the library. `architecture` (from an architecture's canvas) makes its main buttons add the
+	 * template to the open architecture; `new` (the sidebar and everywhere else) makes them create one.
+	 */
+	show(focus?: LibraryFocus, target: 'architecture' | 'new' = 'new'): void {
+		this.addHere = target === 'architecture';
 		if (this.panel) {
 			this.panel.reveal();
+			this.postProject();
 			if (focus) {
 				this.focus(focus);
 			}
@@ -114,6 +128,7 @@ export class TemplateLibraryPanel implements Disposable {
 			retainContextWhenHidden: false,
 			localResourceRoots: roots,
 		});
+		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'templates', 'templates-mark-purple.svg');
 		this.panel = panel;
 		this.ready = false;
 		this.pendingFocus = focus;
@@ -160,6 +175,7 @@ export class TemplateLibraryPanel implements Disposable {
 			name: project.name,
 			architectures: project.architectures.map(item => item.displayName),
 			...(active ? { activeName: active.displayName } : {}),
+			...(active && this.addHere ? { addHere: true } : {}),
 		};
 	}
 
@@ -171,7 +187,13 @@ export class TemplateLibraryPanel implements Disposable {
 
 	private postList(): void {
 		const page = this.host.store.current;
-		const online = { online: this.host.store.online ?? null, refreshing: this.host.store.isRefreshing };
+		const available = availableOnlinePackages(this.host.store.onlinePackages);
+		const online = {
+			online: this.host.store.online ?? null,
+			refreshing: this.host.store.isRefreshing,
+			catalogue: available.packages,
+			catalogueTotal: available.total,
+		};
 		void this.post(page ? { type: 'list', page, ...online } : { type: 'list', error: this.host.store.error ?? l10n.t('The CloudForge service did not answer.'), ...online });
 		if (page) {
 			void this.postPreviews(page.templates);
@@ -210,12 +232,19 @@ export class TemplateLibraryPanel implements Disposable {
 					await this.host.store.load();
 				}
 				// The daily check runs in the background; the list updates if it brings anything new.
-				void this.host.store.refreshOnline();
+				// The shelf reads the verified index already on disk, without waiting for that check.
+				void this.host.store.loadOnline();
+				void this.host.store.refreshOnline().then(report => {
+					if (catalogueIndexNeedsReload(report)) {
+						void this.host.store.loadOnline(true);
+					}
+				});
 				return;
 			}
 			case 'refresh': {
 				await this.host.store.load(true);
 				const report = await this.host.store.refreshOnline(true);
+				await this.host.store.loadOnline(true);
 				if (report?.state === 'failed' || report?.failed.length) {
 					await this.post({ type: 'toast', kind: 'warn', message: report.message });
 				} else if (report?.state === 'updated') {
@@ -252,6 +281,9 @@ export class TemplateLibraryPanel implements Disposable {
 			case 'importFile':
 				await commands.executeCommand('cloudforge.templates.importFile');
 				return;
+			case 'openFolder':
+				await commands.executeCommand('cloudforge.templates.openFolder');
+				return;
 			case 'remove':
 				await commands.executeCommand('cloudforge.templates.remove', message.templateId, message.version);
 				return;
@@ -274,12 +306,42 @@ export class TemplateLibraryPanel implements Disposable {
 			case 'exportPackage':
 				await commands.executeCommand('cloudforge.templates.exportPackage', message.templateId, message.version);
 				return;
+			case 'download':
+				await commands.executeCommand('cloudforge.templates.download', message.templateId, message.version);
+				return;
+			case 'downloadOnline':
+				await this.downloadCataloguePackage(message.templateId, message.version);
+				return;
 			case 'newVersion':
 				await commands.executeCommand('cloudforge.templates.newVersion', message.templateId, message.version);
 				return;
 			case 'editDetails':
 				await commands.executeCommand('cloudforge.templates.editDetails', message.templateId, message.version);
 				return;
+		}
+	}
+
+	/** Q09: one official package from the verified catalogue index. The page cannot open it until this finishes. */
+	private async downloadCataloguePackage(templateId: string, version: string): Promise<void> {
+		const key = templateKey(templateId, version);
+		if (this.onlineDownloads.has(key)) {
+			return;
+		}
+		this.onlineDownloads.add(key);
+		try {
+			const result = await this.host.store.downloadOnline(templateId, version);
+			if (!result.ok) {
+				await this.post({ type: 'toast', kind: 'err', message: result.message });
+				return;
+			}
+			if (!result.value.downloaded) {
+				await this.post({ type: 'toast', kind: 'warn', message: result.value.message });
+				return;
+			}
+			const name = this.host.store.find(templateId, version)?.name ?? templateId;
+			await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Downloaded {0}. It is in Downloaded.', name) });
+		} finally {
+			this.onlineDownloads.delete(key);
 		}
 	}
 
@@ -353,13 +415,74 @@ export class TemplateLibraryPanel implements Disposable {
 					placement: 'beside',
 				});
 			}
-			await this.post(applied.ok
-				? { type: 'added', key, message: l10n.t('{0} Nothing was run.', built.plan.summary) }
-				: { type: 'addFailed', key, message: applied.message });
+			if (!applied.ok) {
+				await this.post({ type: 'addFailed', key, message: applied.message });
+				return;
+			}
+			// The canvas is already showing the architecture. Close this page so it is what is on screen.
+			this.panel?.dispose();
+			const importedFile = built.plan.files.find(file => file.fileName.endsWith('.tf'));
+			const message = l10n.t('{0} Nothing was run.', built.plan.summary);
+			if (importedFile && built.architectureId && built.plan.addedResources > 1 && this.host.organiseImportedFile) {
+				const architectureId = built.architectureId;
+				const organise = l10n.t('Organise Terraform files…');
+				void window.showInformationMessage(message, organise).then(choice => {
+					if (choice === organise) { this.host.organiseImportedFile?.(architectureId, importedFile.fileName); }
+				});
+			} else {
+				void window.showInformationMessage(message);
+			}
+			// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
+			const folder = this.host.activeArchitectureFolder?.();
+			if (folder) {
+				void this.scanAfterAdd(folder, built.templateName);
+			}
 		} catch {
 			await this.post({ type: 'addFailed', key, message: l10n.t('CloudForge could not add this template. Open the architecture and try again.') });
 		} finally {
 			this.adding = false;
+		}
+	}
+
+	private trivyHintShown = false;
+
+	/** Advisory Trivy scan after a template is added. Never blocks; quiet when Trivy is absent. */
+	private async scanAfterAdd(folder: string, name: string): Promise<void> {
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('templates.trivy', true)) {
+			return;
+		}
+		const result = await scanWithTrivy(folder);
+		if (result.status === 'unavailable') {
+			// Trivy is optional; nudge once per session, then stay quiet.
+			if (!this.trivyHintShown) {
+				this.trivyHintShown = true;
+				const install = l10n.t('Install Trivy');
+				const choice = await window.showInformationMessage(
+					l10n.t('Trivy is not installed, so the code scan was skipped. Install it to scan templates as you add them.'),
+					install,
+				);
+				if (choice === install) {
+					void env.openExternal(Uri.parse('https://trivy.dev'));
+				}
+			}
+			return;
+		}
+		if (result.status !== 'ok' || !result.findings.length) {
+			return;
+		}
+		const summary = summariseTrivy(result.findings);
+		const lines = sortTrivyFindings(result.findings).slice(0, 25).map(finding =>
+			`${finding.severity} ${finding.id} · ${finding.file}${finding.line ? ':' + finding.line : ''} — ${finding.title}`);
+		if (result.truncated) {
+			lines.push(l10n.t('… and more (report truncated).'));
+		}
+		const details = l10n.t('Show details');
+		const choice = await window.showWarningMessage(
+			l10n.t('Trivy found {0} in {1}. Nothing was blocked; review before you plan.', describeTrivySummary(summary), name),
+			details,
+		);
+		if (choice === details) {
+			void window.showInformationMessage(lines.join('\n'), { modal: true });
 		}
 	}
 
@@ -455,7 +578,7 @@ export class TemplateLibraryPanel implements Disposable {
 			await fail(l10n.t('Some parameters need attention.'), errors);
 			return;
 		}
-		const files = details.terraformFiles.map(file => ({ fileName: file.fileName, contents: file.contents }));
+		const files = templateDraftFiles(details.terraformFiles);
 		const tfvars = renderTfvars(details.summary, fields, values);
 		if (tfvars && !files.some(file => file.fileName.toLowerCase() === 'terraform.tfvars')) {
 			files.push({ fileName: 'terraform.tfvars', contents: tfvars });
@@ -466,7 +589,8 @@ export class TemplateLibraryPanel implements Disposable {
 			await fail(l10n.t('CloudForge could not create {0}. Nothing was written.', name));
 			return;
 		}
-		await this.post({ type: 'created', key: templateKey(templateId, version), message: l10n.t('Created {0} from {1}.', name, details.summary.name) });
+		// Creating already opened the canvas and told the user. Close this page so the canvas is in front.
+		this.panel?.dispose();
 	}
 
 	dispose(): void {

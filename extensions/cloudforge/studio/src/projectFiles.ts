@@ -16,7 +16,8 @@ import { resourceDefinition } from './fixture.ts';
 import { classifyResourceType, type InfrastructureLayer } from './providerKnowledge.ts';
 import { projectTerraform } from './terraformProjection.ts';
 import { generate } from './cloudlab-core/terraform.ts';
-import type { VariableDefinition } from './variables.ts';
+import { variableDeclarations, type VariableDefinition } from './variables.ts';
+import type { FileVariable } from './resourceValues.ts';
 
 const TF_FILE = /^[A-Za-z0-9._-]+\.tf$/i;
 
@@ -140,6 +141,31 @@ export function variableBlock(variable: VariableDefinition): string {
 	if (variable.sensitive) { lines.push('  sensitive   = true'); }
 	lines.push('}');
 	return lines.join('\n');
+}
+
+/** Focused source edits for literal root declarations, using their original owning file. */
+export function variableTerraformEdits(before: Architecture, after: Architecture, source: readonly FileVariable[]) {
+	const fileByName = new Map(source.map(variable => [variable.name, variable]));
+	const old = new Map((before.variables ?? []).map(variable => [variable.id, variable]));
+	const next = new Map((after.variables ?? []).map(variable => [variable.id, variable]));
+	const files = new Map<string, { base: string[]; contents: string[]; removeAddresses: string[] }>();
+	for (const id of new Set([...old.keys(), ...next.keys()])) {
+		const previous = old.get(id);
+		const current = next.get(id);
+		const owner = fileByName.get(previous?.name ?? current!.name);
+		if (owner?.sensitive || owner?.ephemeral || (owner?.default && owner.default.kind !== 'literal') || previous?.sensitive || (current?.sensitive && current.defaultValue !== undefined)) { continue; }
+		const fileName = owner?.file ?? 'variables.tf';
+		if (!TF_FILE.test(fileName) || fileName.startsWith('.') || (current && owner && (!previous || current.name !== previous.name))) { continue; }
+		const base = previous ? variableDeclarations([previous]) : '';
+		const contents = current ? variableDeclarations([current]) : '';
+		if (base === contents || (!current && !owner)) { continue; }
+		const edit = files.get(fileName) ?? { base: [], contents: [], removeAddresses: [] };
+		if (base) { edit.base.push(base); }
+		if (contents) { edit.contents.push(contents); }
+		if (!current && previous) { edit.removeAddresses.push(`variable.${previous.name}`); }
+		files.set(fileName, edit);
+	}
+	return files;
 }
 
 /** Variables a generated provider block reads, by provider. */

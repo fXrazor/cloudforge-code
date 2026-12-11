@@ -36,12 +36,25 @@ const libraryPathPattern = /^icon-library\/thesvg\/[a-z0-9][a-z0-9-]*\.svg$/;
 export function isLibraryIconPath(path: unknown): path is string { return typeof path === 'string' && libraryPathPattern.test(path); }
 
 let index: Promise<IconLibraryIndex> | undefined;
+let readyIndex: IconLibraryIndex | undefined;
 export function loadIconLibrary(): Promise<IconLibraryIndex> {
 	index ??= fetch('./assets/icon-library/index.json').then(async response => {
 		if (!response.ok) { throw new Error('The icon library could not be loaded.'); }
-		return await response.json() as IconLibraryIndex;
+		const value = await response.json() as IconLibraryIndex;
+		readyIndex = value;
+		return value;
 	}).catch(error => { index = undefined; throw error; });
 	return index;
+}
+
+/** The icon library index, once it has been read. */
+export function iconLibraryReady(): IconLibraryIndex | undefined { return readyIndex; }
+
+/** Read the local icon index after the first paint. The canvas does not wait. */
+export function warmIconLibrary(): void {
+	const run = () => { void loadIconLibrary().catch(() => undefined); };
+	if (typeof requestIdleCallback === 'function') { requestIdleCallback(run); return; }
+	setTimeout(run, 0);
 }
 
 export interface IconFilter { readonly query?: string; readonly collection?: string; readonly category?: string }

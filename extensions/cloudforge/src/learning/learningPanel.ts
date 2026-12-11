@@ -6,6 +6,7 @@
 // Stage 12B: CloudForge Learning Studio, Baked-in Skills (12), Starter Blueprints (5),
 // Pending Proposal Review (with guarded Stage 10D batch save handoff), and Scoped MCP Agents.
 
+import { checkpointBeforeChange, noteHistoryIntent } from '../history/intents';
 import { randomBytes } from 'node:crypto';
 import {
 	commands,
@@ -24,6 +25,7 @@ import {
 	type TreeDataProvider,
 	type WebviewPanel
 } from 'vscode';
+import { staleUserMessage } from '../canvas/staleRefresh';
 import { registerCloudForgeMcpProvider } from './mcpProvider';
 import { registerCloudForgeChatParticipant } from './chatParticipant';
 import { detectCursorResourceAddress, registerLearningEditorProviders } from './editorNotes';
@@ -484,14 +486,27 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 			action: 'markAccepted'
 		});
 		if (!accepted.ok) {
-			const msg = accepted.error.code === 'STALE_SOURCE'
-				? l10n.t('The Terraform source changed while reviewing this proposal. Refresh the architecture before applying.')
-				: l10n.t('Could not accept proposal ({0}).', accepted.error.code);
-			void window.showErrorMessage(msg);
+			if (accepted.error.code === 'STALE_SOURCE') {
+				await host.reloadActiveArchitecture();
+				void window.showWarningMessage(l10n.t(staleUserMessage(true)));
+			} else {
+				void window.showErrorMessage(l10n.t('Could not accept proposal ({0}).', accepted.error.code));
+			}
 			await store.refresh();
 			renderPanel();
 			return;
 		}
+		// Restore Center: a checkpoint first, then the AI change as one attributable revision.
+		const historyRef = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		await checkpointBeforeChange(historyRef, l10n.t('Before AI proposal "{0}"', proposal.title));
+		noteHistoryIntent(historyRef, {
+			origin: 'ai',
+			operation: 'ai',
+			authoring: 'generated',
+			label: l10n.t('AI proposal: {0}', proposal.title),
+			description: proposal.summary.slice(0, 600),
+			agent: { source: (proposal.origin || 'agent').slice(0, 80), task: proposal.title.slice(0, 160), outcome: 'applied' },
+		});
 		const applied = await host.callService<unknown>('applyFocusedSaveBatch', {
 			workspaceId: graph.workspaceId,
 			architectureId: graph.architectureId,

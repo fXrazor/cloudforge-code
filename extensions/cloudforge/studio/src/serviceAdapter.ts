@@ -24,10 +24,12 @@ import type { Architecture, DesignConnection, Position, Provider, Resource, Reso
 import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
-import { arrangeArchitecture } from './autoLayout.ts';
+import { arrangeArchitecture, hasLayoutViolations, layoutPairs, LAYOUT, suggestVisualContainers } from './autoLayout.ts';
+import { resourceIconSize } from './resourceGeometry.ts';
 import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { projectSourceFiles, resourceSourceFile, terraformCode } from './terraformProjection.ts';
 import { outputSourceFile } from './outputs.ts';
+import { restoreDrawingItems, serializeDrawingItems } from './drawingItems.ts';
 import type {
 	HostCloudRegionsPayload,
 	HostEngineValidateReport,
@@ -179,7 +181,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 					...(attr.options ? { options: [...attr.options] } : {}),
 					...(attr.sensitive ? { sensitive: true } : {}),
 				})),
-		}
+			}
 		: undefined;
 
 	const defaultSettings = isModule
@@ -217,6 +219,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(preserved?.visualParentId !== undefined ? { visualParentId: preserved.visualParentId } : {}),
 		...(preserved?.canvasLocked ? { canvasLocked: true } : {}),
 		positions,
+		hasSource: node.hasSource,
 	};
 }
 
@@ -240,7 +243,9 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 		return false;
 	}
 	const parentType = resourceDefinition(parent).type;
-	const childDef = getDef(resourceDefinition(child).type);
+	const childType = resourceDefinition(child).type;
+	if (childType.startsWith('kubernetes_')) { return false; } // Namespace membership uses source metadata.
+	const childDef = getDef(childType);
 	if (child.kind === 'module') {
 		return parentType === 'azurerm_resource_group' || parentType === 'aws_resourcegroups_group' || parentType === 'google_project';
 	}
@@ -250,129 +255,153 @@ function canDirectlyContain(parent: Resource, child: Resource): boolean {
 	return childDef.parents.includes(parentType);
 }
 
-function layoutNewResources(resources: Resource[], preservedIds: ReadonlySet<string>): void {
-	const childrenByParent = new Map<string | undefined, Resource[]>();
-	for (const resource of resources) {
-		const list = childrenByParent.get(visualParentId(resource)) ?? [];
-		list.push(resource);
-		childrenByParent.set(visualParentId(resource), list);
+interface CanvasBounds { left: number; top: number; right: number; bottom: number }
+
+/** Icon, label, and container rect actually drawn for a resource. */
+function resourceCanvasBounds(resource: Resource): CanvasBounds {
+	const { x, y } = resource.positions.visual;
+	if (isResourceContainer(resource)) {
+		const width = resource.containerSize?.width ?? LAYOUT.minContainerWidth;
+		const height = resource.containerSize?.height ?? LAYOUT.emptyHeight;
+		return { left: x, top: y, right: x + width, bottom: y + height };
 	}
+	const icon = resourceIconSize(resource);
+	const labelWidth = Math.max(LAYOUT.cellWidth, icon + 108);
+	const left = x + icon / 2 - labelWidth / 2;
+	return { left, top: y - LAYOUT.iconTop, right: left + labelWidth, bottom: y + icon + LAYOUT.labelHeight };
+}
 
-	const LEAF_W = 256;
-	const LEAF_H = 324;
-	const PAD_X = 36;
-	const PAD_TOP = 80;
-	const PAD_BOTTOM = 36;
-	const GAP_X = 32;
-	const GAP_Y = 32;
-
-	type Box = { width: number; height: number };
-
-	const shiftSubtree = (rootId: string, dx: number, dy: number, visited = new Set<string>()) => {
-		if (visited.has(rootId)) {
+function unionBounds(resources: readonly Resource[], items: Architecture['items'] = []): CanvasBounds | undefined {
+	let bounds: CanvasBounds | undefined;
+	const include = (left: number, top: number, right: number, bottom: number) => {
+		if (![left, top, right, bottom].every(Number.isFinite)) {
 			return;
 		}
-		visited.add(rootId);
-		for (const child of childrenByParent.get(rootId) ?? []) {
-			if (visited.has(child.id)) {
-				continue;
-			}
-			if (!preservedIds.has(child.id)) {
-				child.positions = {
-					visual: { x: child.positions.visual.x + dx, y: child.positions.visual.y + dy },
-					technical: { x: child.positions.technical.x + dx, y: child.positions.technical.y + dy },
-				};
-			}
-			shiftSubtree(child.id, dx, dy, visited);
-		}
+		bounds = bounds
+			? { left: Math.min(bounds.left, left), top: Math.min(bounds.top, top), right: Math.max(bounds.right, right), bottom: Math.max(bounds.bottom, bottom) }
+			: { left, top, right, bottom };
 	};
-
-	// Bottom-up deterministic layout so containers measure their actual nested subtrees
-	// before sibling placement, preventing sibling cards from overlapping expanded containers.
-	const layoutSubtree = (resource: Resource, visited = new Set<string>()): Box => {
-		const container = isResourceContainer(resource);
-		if (!container || visited.has(resource.id)) {
-			return { width: LEAF_W, height: LEAF_H };
-		}
-		const seen = new Set(visited);
-		seen.add(resource.id);
-		const children = (childrenByParent.get(resource.id) ?? []).filter(child => !seen.has(child.id)).slice().sort((a, b) => {
-			const containerDelta = Number(isResourceContainer(b)) - Number(isResourceContainer(a));
-			return containerDelta !== 0 ? containerDelta : a.name.localeCompare(b.name);
-		});
-		if (!children.length) {
-			const w = resource.containerSize?.width ?? 360;
-			const h = resource.containerSize?.height ?? 240;
-			if (!preservedIds.has(resource.id) && !resource.containerSize) {
-				resource.containerSize = { width: w, height: h };
-			}
-			return { width: w, height: h };
-		}
-
-		// Measure every child subtree first (each child starts at local origin 0,0).
-		const measured = children.map(child => ({ child, box: layoutSubtree(child, seen) }));
-		const maxRowWidth = Math.max(920, ...measured.map(m => m.box.width));
-		let cursorX = PAD_X;
-		let cursorY = PAD_TOP;
-		let rowHeight = 0;
-		let contentRight = PAD_X;
-		let contentBottom = PAD_TOP;
-
-		for (const { child, box } of measured) {
-			if (cursorX > PAD_X && cursorX + box.width > maxRowWidth) {
-				cursorX = PAD_X;
-				cursorY += rowHeight + GAP_Y;
-				rowHeight = 0;
-			}
-			if (!preservedIds.has(child.id)) {
-				const dx = cursorX - child.positions.visual.x;
-				const dy = cursorY - child.positions.visual.y;
-				child.positions = {
-					visual: { x: cursorX, y: cursorY },
-					technical: { x: cursorX, y: cursorY },
-				};
-				shiftSubtree(child.id, dx, dy);
-			}
-			contentRight = Math.max(contentRight, cursorX + box.width);
-			contentBottom = Math.max(contentBottom, cursorY + box.height);
-			cursorX += box.width + GAP_X;
-			rowHeight = Math.max(rowHeight, box.height);
-		}
-
-		const width = Math.max(360, contentRight + PAD_X);
-		const height = Math.max(240, contentBottom + PAD_BOTTOM);
-		if (!preservedIds.has(resource.id)) {
-			resource.positions = { visual: { x: 0, y: 0 }, technical: { x: 0, y: 0 } };
-			resource.containerSize = { width, height };
-		}
-		return { width, height };
-	};
-
-	const roots = (childrenByParent.get(undefined) ?? []).slice().sort((a, b) => {
-		const containerDelta = Number(isResourceContainer(b)) - Number(isResourceContainer(a));
-		return containerDelta !== 0 ? containerDelta : a.name.localeCompare(b.name);
-	});
-	const measuredRoots = roots.map(root => ({ root, box: layoutSubtree(root) }));
-	let rootX = 60;
-	let rootY = 60;
-	let rowH = 0;
-	const maxCanvasRow = 1400;
-
-	for (const { root, box } of measuredRoots) {
-		if (rootX > 60 && rootX + box.width > maxCanvasRow) {
-			rootX = 60;
-			rootY += rowH + 56;
-			rowH = 0;
-		}
-		if (!preservedIds.has(root.id)) {
-			const dx = rootX - root.positions.visual.x;
-			const dy = rootY - root.positions.visual.y;
-			root.positions = { visual: { x: rootX, y: rootY }, technical: { x: rootX, y: rootY } };
-			shiftSubtree(root.id, dx, dy);
-		}
-		rootX += box.width + 56;
-		rowH = Math.max(rowH, box.height);
+	for (const resource of resources) {
+		const box = resourceCanvasBounds(resource);
+		include(box.left, box.top, box.right, box.bottom);
 	}
+	for (const item of items) {
+		const { x, y } = item.positions.visual;
+		include(x, y, x + item.width, y + item.height);
+	}
+	return bounds;
+}
+
+function visuallyInside(resource: Resource, containerId: string, byId: ReadonlyMap<string, Resource>): boolean {
+	const seen = new Set<string>();
+	let parent = visualParentId(resource);
+	while (parent && !seen.has(parent)) {
+		if (parent === containerId) {
+			return true;
+		}
+		seen.add(parent);
+		const item = byId.get(parent);
+		if (!item) {
+			return false;
+		}
+		parent = visualParentId(item);
+	}
+	return false;
+}
+
+/** Lay the new resources out at icon scale, then move that cluster onto `target` (its top-left). */
+function placeNewCluster(architecture: Architecture, members: readonly Resource[], target: { x: number; y: number }): void {
+	if (!members.length) {
+		return;
+	}
+	const ids = new Set(members.map(resource => resource.id));
+	const arranged = arrangeArchitecture({
+		...architecture,
+		resources: members.map(resource => structuredClone(resource)),
+		items: [],
+	}, { origin: { x: 0, y: 0 }, refineContainers: false }).resources;
+	const box = unionBounds(arranged);
+	if (!box) {
+		return;
+	}
+	const dx = target.x - box.left;
+	const dy = target.y - box.top;
+	const laid = new Map(arranged.map(resource => [resource.id, resource]));
+	for (const resource of architecture.resources) {
+		const next = laid.get(resource.id);
+		if (!next || !ids.has(resource.id)) {
+			continue;
+		}
+		const x = Math.round(next.positions.visual.x + dx);
+		const y = Math.round(next.positions.visual.y + dy);
+		resource.positions = { visual: { x, y }, technical: { x, y } };
+		if (isResourceContainer(next) && next.containerSize) {
+			resource.containerSize = { ...next.containerSize };
+		}
+	}
+}
+
+/**
+ * Place resources added since the last refresh.
+ * Reads where the open diagram actually sits and puts the new cluster just to its right,
+ * at the same icon spacing as a newly opened architecture. Existing positions stay put.
+ * A new resource drawn inside an existing container sits beside that container's current icons.
+ */
+export function layoutNewResources(architecture: Architecture, preservedIds: ReadonlySet<string>): void {
+	const newcomers = architecture.resources.filter(resource => !preservedIds.has(resource.id));
+	if (!newcomers.length) {
+		return;
+	}
+	const byId = new Map(architecture.resources.map(resource => [resource.id, resource]));
+	const preserved = architecture.resources.filter(resource => preservedIds.has(resource.id));
+	const attached = new Map<string, Resource[]>();
+	const free: Resource[] = [];
+	for (const resource of newcomers) {
+		const seen = new Set<string>();
+		let parent = visualParentId(resource);
+		let containerId: string | undefined;
+		while (parent && !seen.has(parent)) {
+			seen.add(parent);
+			const container = byId.get(parent);
+			if (preservedIds.has(parent) && container && isResourceContainer(container)) {
+				containerId = parent;
+				break;
+			}
+			if (!container) {
+				break;
+			}
+			parent = visualParentId(container);
+		}
+		if (!containerId) {
+			free.push(resource);
+			continue;
+		}
+		const list = attached.get(containerId) ?? [];
+		list.push(resource);
+		attached.set(containerId, list);
+	}
+
+	for (const [containerId, members] of attached) {
+		const container = byId.get(containerId);
+		if (!container) {
+			free.push(...members);
+			continue;
+		}
+		const content = unionBounds(preserved.filter(resource => visuallyInside(resource, containerId, byId)));
+		const target = content
+			? { x: content.right + LAYOUT.columnGap, y: content.top }
+			: { x: container.positions.visual.x + LAYOUT.padX, y: container.positions.visual.y + LAYOUT.padTop };
+		placeNewCluster(architecture, members, target);
+	}
+
+	if (!free.length) {
+		return;
+	}
+	const freeIds = new Set(free.map(resource => resource.id));
+	const occupied = unionBounds(architecture.resources.filter(resource => !freeIds.has(resource.id)), architecture.items);
+	placeNewCluster(architecture, free, occupied
+		? { x: occupied.right + LAYOUT.columnGap, y: occupied.top }
+		: { x: 60, y: 60 });
 }
 
 /** Connections projected from service graph edges use `source->target`; user drawing links never do. */
@@ -556,6 +585,7 @@ export function projectGraphSnapshotToArchitecture(
 	// resource to its current id and never hand one resource's position to the block that now has its old id.
 	const savedAddresses = options.viewState?.addresses;
 	const savedIdByAddress = new Map(Object.entries(savedAddresses ?? {}).map(([id, address]) => [address, id]));
+	const idByAddress = new Map(snapshot.nodes.map(node => [nodeAddress(node), node.id]));
 	const savedId = (node: HostNodeSummary): string | undefined => {
 		if (!savedAddresses) { return node.id; }
 		const address = nodeAddress(node);
@@ -587,7 +617,7 @@ export function projectGraphSnapshotToArchitecture(
 			resource.positions = { visual: { ...savedPos }, technical: { ...savedPos } };
 		}
 		const look = !previous && viewId !== undefined ? options.viewState?.appearance?.[viewId] : undefined;
-		return look ? withAppearance(resource, look) : resource;
+		return look ? withAppearance(resource, look, idByAddress) : resource;
 	});
 
 	const byId = new Map(resources.map(resource => [resource.id, resource]));
@@ -635,6 +665,22 @@ export function projectGraphSnapshotToArchitecture(
 		}
 		return clone;
 	});
+	// Q20: on a close/reopen there is no in-memory previous architecture, so drawings come from the
+	// persisted view state. Follow each saved member id to its current resource id via the saved
+	// addresses; members that no longer resolve to a current resource are dropped by the restorer.
+	const restoredItems = options.previousArchitecture ? [] : restoreDrawingItems(
+		options.viewState,
+		member => {
+			const address = savedAddresses?.[member];
+			if (address) {
+				const current = idByAddress.get(address);
+				if (current) { return current; }
+			}
+			return byId.has(member) ? member : undefined;
+		},
+		validResourceIds,
+	);
+	const drawingItems = restoredItems.length ? restoredItems : remappedItems;
 
 	// Assign the most specific compatible container first (e.g. Subnet > VNet > Resource Group),
 	// verifying cycle safety via `resourcePlacement`.
@@ -645,8 +691,11 @@ export function projectGraphSnapshotToArchitecture(
 		name: (options.preferSnapshotName && snapshot.architectureName) || (options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture')),
 		variables: options.previousArchitecture?.variables ? structuredClone(options.previousArchitecture.variables) : [],
 		...(options.previousArchitecture?.outputs ? { outputs: structuredClone(options.previousArchitecture.outputs) } : {}),
+		// Q21: carry the arrangement origin across a refresh (previous architecture) or a reopen (view state).
+		...(options.previousArchitecture?.layoutOrigin ? { layoutOrigin: options.previousArchitecture.layoutOrigin }
+			: options.viewState?.layoutOrigin ? { layoutOrigin: options.viewState.layoutOrigin } : {}),
 		resources,
-		items: remappedItems,
+		items: drawingItems,
 		connections: [],
 	};
 
@@ -748,8 +797,25 @@ export function projectGraphSnapshotToArchitecture(
 	if (preservedIds.size === 0 && resources.length > 0) {
 		architecture = fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true, origin: { x: 60, y: 60 } }));
 	} else {
-		layoutNewResources(resources, preservedIds);
-		architecture = fitResourceContainers(assembled);
+		if (preservedIds.size < resources.length) {
+			const suggestions = suggestVisualContainers(assembled, layoutPairs(assembled), resource => !preservedIds.has(resource.id) && !resource.canvasLocked);
+			for (const [id, parent] of suggestions) {
+				byId.get(id)!.visualParentId = parent;
+			}
+			if (suggestions.size) { forgetResourceIndex(resources); }
+		}
+		layoutNewResources(assembled, preservedIds);
+		// Saved overlays are not projected into assembled.items on reopen. Their coordinates
+		// and partial graph results must not trigger automatic rearrangement of a saved canvas.
+		// Q21: only a template-origin saved layout may be auto-repaired; a user-arranged or
+		// legacy (unmarked) canvas is never reordered on geometry alone.
+		const canRepairSavedLayout = !options.previousArchitecture && preservedIds.size > 0
+			&& snapshot.status === 'complete' && assembled.items.length === 0
+			&& options.viewState?.layoutOrigin === 'template'
+			&& !options.viewState?.frames?.length && !options.viewState?.annotations?.length;
+		architecture = canRepairSavedLayout && hasLayoutViolations(assembled)
+			? fitResourceContainers(arrangeArchitecture(assembled, { refineContainers: true }))
+			: fitResourceContainers(assembled);
 	}
 
 	return {
@@ -940,8 +1006,14 @@ function withOutputRenames(changes: SourceChanges, architecture: Architecture, b
 	return renames.length ? { ...changes, renames: [...changes.renames, ...renames] } : changes;
 }
 
-function baselineContents(baseline: Architecture, fileName: string): string {
-	return projectSourceFiles(baseline).includes(fileName) ? terraformCode(baseline, undefined, fileName) : terraformCode(baseline);
+function baselineContents(baseline: Architecture, fileName: string, knownProjectFiles: ReadonlySet<string>): string {
+	if (projectSourceFiles(baseline).includes(fileName)) {
+		return terraformCode(baseline, undefined, fileName);
+	}
+	if (knownProjectFiles.has(fileName) || projectSourceFiles(baseline).length > 1) {
+		return '';
+	}
+	return terraformCode(baseline);
 }
 
 export function buildDraftSavePayload(
@@ -955,17 +1027,34 @@ export function buildDraftSavePayload(
 		? fileName
 		: defaultTargetTfFile(architecture, selectedResourceId);
 	const files = projectSourceFiles(architecture);
+	const knownProjectFiles = new Set<string>([
+		...(baseline ? projectSourceFiles(baseline) : []),
+		...(snapshot?.nodes.map(node => node.sourceFile).filter((name): name is string => typeof name === 'string' && name.length > 0) ?? []),
+	]);
+	// TF-02: if `safeName` previously held declarations on disk/baseline and was emptied by a move
+	// or delete (or if the architecture already spans multiple `.tf` files), emit empty contents for
+	// `safeName` instead of dumping the whole architecture into it. Keep the whole-architecture
+	// fallback only when exporting a single-file draft into an explicitly chosen brand-new filename.
 	const contents = files.includes(safeName)
 		? terraformCode(architecture, undefined, safeName)
-		: terraformCode(architecture);
+		: (knownProjectFiles.has(safeName) || files.length > 1 ? '' : terraformCode(architecture));
 	return {
 		fileName: safeName,
 		contents,
 		...withOutputRenames(sourceChanges(architecture, snapshot, safeName), architecture, baseline, safeName),
 		// What the canvas generated for this file when it loaded it: the service then applies only
 		// what changed since, so canvas defaults never overwrite values in the file.
-		...(baseline && baseline !== architecture ? { baseContents: baselineContents(baseline, safeName) } : {}),
+		...(baseline && baseline !== architecture ? { baseContents: baselineContents(baseline, safeName, knownProjectFiles) } : {}),
 	};
+}
+
+/**
+ * True when `next` is the architecture already on the canvas under new ids: the service mints a
+ * new workspace id, and so new architecture ids, each time it reconnects to the project (for
+ * example after a template writes its files), and the canvas then keeps its layout and edits.
+ */
+export function continuesArchitecture(previous: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureName'> | null, next: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureName'>): boolean {
+	return !!previous && previous.workspaceId !== next.workspaceId && previous.architectureName === next.architectureName;
 }
 
 /**
@@ -1021,6 +1110,24 @@ export type DraftSavePayload = ReturnType<typeof buildDraftSavePayload>;
  * blocks the canvas no longer generates. Without a baseline nothing can be compared and the
  * result is empty; the single-file save handles that case.
  */
+/** Every Terraform file of a canvas drawn before any architecture was open, to create one from it. */
+export function newArchitectureFiles(architecture: Architecture): { fileName: string; contents: string }[] {
+	return projectSourceFiles(architecture)
+		.filter(fileName => /^[A-Za-z0-9._-]+\.tf$/i.test(fileName) && !fileName.startsWith('.'))
+		.slice(0, 16)
+		.map(fileName => ({ fileName, contents: terraformCode(architecture, undefined, fileName) }));
+}
+
+export const SAVE_ALL_BATCH_LIMIT = 16;
+
+export interface SaveAllBatchEntry {
+	readonly fileName: string;
+	readonly contents: string;
+	readonly removeAddresses?: readonly string[];
+	readonly renames?: readonly { readonly from: string; readonly to: string }[];
+	readonly baseContents?: string;
+}
+
 export function changedFilePayloads(
 	architecture: Architecture,
 	snapshot?: HostGraphSnapshot | null,
@@ -1042,37 +1149,113 @@ export function changedFilePayloads(
 		}
 		payloads.push({ fileName, contents, ...changes, baseContents });
 	}
-	return payloads.slice(0, 16);
+	return payloads;
+}
+
+/**
+ * TF-03: Partition all changed canvas payloads plus optional missing project-file additions into
+ * the 16-file guarded RPC batch (`batchFiles`) and any overflow (`deferredFileNames`) so no file
+ * is ever silently omitted before confirmation or after apply.
+ */
+export function planSaveAllBatch(
+	payloads: readonly DraftSavePayload[],
+	additions: readonly { readonly fileName: string; readonly contents: string }[],
+	limit: number = SAVE_ALL_BATCH_LIMIT,
+): {
+	readonly allFiles: readonly SaveAllBatchEntry[];
+	readonly batchFiles: readonly SaveAllBatchEntry[];
+	readonly deferredFileNames: readonly string[];
+} {
+	const files: SaveAllBatchEntry[] = payloads.map(payload => ({
+		fileName: payload.fileName,
+		contents: payload.contents,
+		...(payload.removeAddresses.length ? { removeAddresses: payload.removeAddresses } : {}),
+		...(payload.renames.length ? { renames: payload.renames } : {}),
+		...(payload.baseContents !== undefined ? { baseContents: payload.baseContents } : {}),
+	}));
+	for (const addition of additions) {
+		const index = files.findIndex(file => file.fileName.toLowerCase() === addition.fileName.toLowerCase());
+		if (index >= 0) {
+			files[index] = { ...files[index], contents: files[index].contents.trimEnd() + '\n\n' + addition.contents };
+		} else {
+			files.push({ fileName: addition.fileName, contents: addition.contents });
+		}
+	}
+	return {
+		allFiles: files,
+		batchFiles: files.slice(0, limit),
+		deferredFileNames: files.slice(limit).map(file => file.fileName),
+	};
+}
+
+/** The guarded merge would write nothing: every checked file already matches disk. */
+export function savePreviewMatchesDisk(preview: { readonly files: readonly { readonly changed: boolean }[] } | null | undefined): boolean {
+	return !!preview && preview.files.length > 0 && preview.files.every(file => !file.changed);
+}
+
+/**
+ * A save-all preview that writes nothing can still leave Organise blocked. Catalogue icons
+ * and a template layout replace the canvas object after the preview starts, so the object
+ * that was checked is no longer the one on screen. Adopt the present canvas when it still
+ * generates the same Terraform as that check. An edit during the preview keeps the old baseline.
+ */
+export function baselineAfterEmptySavePreview(
+	present: Architecture,
+	checked: Architecture | null | undefined,
+	snapshot?: HostGraphSnapshot | null,
+): Architecture | null {
+	if (!checked) {
+		return null;
+	}
+	if (present === checked) {
+		return present;
+	}
+	if (changedFilePayloads(present, snapshot, checked).length !== 0) {
+		return null;
+	}
+	if (changedFilePayloads(checked, snapshot, present).length !== 0) {
+		return null;
+	}
+	return present;
 }
 
 /**
  * Serialize Studio's presentation state (mode, theme, selection, inspector, viewports, and
  * node positions) into the canonical `CanvasViewState` contract persisted by `CloudForgeCanvasPanel`.
  */
-/** Icon choices Terraform does not record (the Library icon, Replace icon, icon size), keyed by resource id. */
-function appearance(architecture: Architecture): Record<string, HostResourceAppearance> | undefined {
+/** Resource presentation choices Terraform does not record, keyed by resource id. */
+function appearance(architecture: Architecture, addresses: Readonly<Record<string, string>>): Record<string, HostResourceAppearance> | undefined {
 	const out: Record<string, HostResourceAppearance> = {};
-	for (const resource of architecture.resources.slice(0, 512)) {
+	for (const resource of architecture.resources.slice(0, 2048)) {
 		const icon = resource.catalogue?.icon && !resource.catalogue.icon.endsWith('azure-resource-groups.svg') ? resource.catalogue.icon : undefined;
+		// Save the box the resource is shown in, including one it follows from its Terraform parent:
+		// that parent is not rebuilt on reopen when the source holds no reference edge to it.
+		const parent = resource.visualParentId === undefined ? resource.parentId : resource.visualParentId;
+		const visualParent = typeof parent === 'string' ? addresses[parent] : parent;
 		const entry: HostResourceAppearance = {
 			...(icon ? { icon } : {}),
 			...(resource.iconSize ? { iconSize: resource.iconSize } : {}),
 			...(resource.iconKind ? { iconKind: resource.iconKind } : {}),
 			...(resource.iconOverride ? { override: { ...resource.iconOverride } } : {}),
+			...(visualParent !== undefined ? { visualParent } : {}),
+			...(resource.containerSize ? { containerSize: { ...resource.containerSize } } : {}),
 		};
 		if (Object.keys(entry).length) { out[resource.id] = entry; }
 	}
 	return Object.keys(out).length ? out : undefined;
 }
 
-/** Re-applies saved icon choices to a resource rebuilt from the Terraform graph. */
-function withAppearance(resource: Resource, look: HostResourceAppearance): Resource {
+/** Re-applies presentation choices to a resource rebuilt from the Terraform graph. */
+function withAppearance(resource: Resource, look: HostResourceAppearance, idByAddress: ReadonlyMap<string | undefined, string>): Resource {
+	const visualParentId = typeof look.visualParent === 'string' ? idByAddress.get(look.visualParent) : look.visualParent;
 	return {
 		...resource,
 		...(look.icon && resource.catalogue ? { catalogue: { ...resource.catalogue, icon: look.icon } } : {}),
 		...(look.iconSize ? { iconSize: look.iconSize } : {}),
 		...(look.iconKind && Object.hasOwn(resourceTypes, look.iconKind) ? { iconKind: look.iconKind as ResourceKind } : {}),
 		...(look.override ? { iconOverride: { ...look.override } } : {}),
+		...(visualParentId !== undefined ? { visualParentId } : {}),
+		...(look.containerSize ? { containerSize: { ...look.containerSize } } : {}),
 	};
 }
 
@@ -1090,7 +1273,7 @@ export function buildHostViewState(params: {
 }): HostViewState {
 	const visualPositions: Record<string, HostPoint> = {};
 	const technicalPositions: Record<string, HostPoint> = {};
-	for (const resource of params.architecture.resources.slice(0, 512)) {
+	for (const resource of params.architecture.resources.slice(0, 2048)) {
 		if (Number.isFinite(resource.positions.visual.x) && Number.isFinite(resource.positions.visual.y)) {
 			visualPositions[resource.id] = {
 				x: Math.round(resource.positions.visual.x),
@@ -1113,6 +1296,9 @@ export function buildHostViewState(params: {
 		}
 	}
 
+	const addresses = resourceAddresses(params.architecture);
+	const resourceAppearance = appearance(params.architecture, addresses);
+	const drawings = serializeDrawingItems(params.architecture.items);
 	return {
 		mode: params.mode,
 		theme: params.theme,
@@ -1125,8 +1311,8 @@ export function buildHostViewState(params: {
 		viewports,
 		hiddenLayers: [],
 		snapToGrid: true,
-		frames: [],
-		annotations: [],
+		frames: drawings.frames,
+		annotations: drawings.annotations,
 		nodePositions: {
 			...(Object.keys(visualPositions).length ? { visual: visualPositions } : {}),
 			...(Object.keys(technicalPositions).length ? { technical: technicalPositions } : {}),
@@ -1134,8 +1320,9 @@ export function buildHostViewState(params: {
 		checkpoints: [],
 		sampleContext: null,
 		...(params.graph ? { graph: params.graph } : {}),
-		...(appearance(params.architecture) ? { appearance: appearance(params.architecture) } : {}),
-		addresses: resourceAddresses(params.architecture),
+		...(resourceAppearance ? { appearance: resourceAppearance } : {}),
+		addresses,
+		...(params.architecture.layoutOrigin ? { layoutOrigin: params.architecture.layoutOrigin } : {}),
 	};
 }
 
