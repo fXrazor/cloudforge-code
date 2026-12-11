@@ -1384,20 +1384,22 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .source-conflict-footer { flex-wrap: wrap; gap: 8px; }
 
 /* Bounded structured Terraform expression builder inside ConfiguredValue. */
-.expression-builder-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.expression-builder-toggle { justify-self: start; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
-.expression-builder { border-top: 1px solid var(--border); padding-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.expression-builder-toggle { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+.expression-builder { border-top: 1px solid var(--border); padding-top: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.expression-builder-help { margin: 0; font-size: 11px; line-height: 1.45; color: var(--muted); }
 .expression-builder-modes, .expression-builder-add-row, .expression-builder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .expression-builder-modes button[aria-pressed='true'] { background: var(--input); border-color: var(--accent); color: var(--accent-ink, var(--accent)); }
 .expression-builder-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .expression-builder-row label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 11px; }
 .expression-builder-row select, .expression-builder-row input, .expression-name-suffix input { width: 100%; min-width: 0; }
 .expression-builder-segments { display: grid; gap: 6px; }
-.expression-segment-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 5px 8px; padding-block: 4px 8px; border-bottom: 1px solid var(--border); }
-.expression-segment-label { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
+.expression-segment-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.expression-segment-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.expression-segment-label { font-size: 11px; font-weight: 600; color: var(--muted); }
+.expression-segment-remove { display: inline-flex; align-items: center; padding: 2px 4px; }
 .expression-segment-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr)); gap: 5px 8px; }
 .expression-segment-row input, .expression-segment-row select { width: 100%; min-width: 0; font-size: 11px; min-height: 26px; padding: 3px 6px; }
-.expression-builder-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; font-size: 11px; color: var(--muted); }
+.expression-builder-preview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; font-size: 11px; color: var(--muted); }
 .expression-builder-preview code, .expression-name-suffix code, .expression-segment-row code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .expression-name-suffix { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .expression-name-suffix p { margin: 0; color: var(--muted); }

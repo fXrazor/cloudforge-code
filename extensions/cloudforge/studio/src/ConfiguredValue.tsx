@@ -126,6 +126,24 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 	const draftError = editing ? validateStructuredExpression(draft) : undefined;
 	const draftFormatted = editing && !draftError ? formatStructuredExpression(draft) : undefined;
 	const draftPreview = draftFormatted ? expressionPreview(draftFormatted, architecture.variables) : undefined;
+	// One plain-language helper per builder mode, in the low-code "formula" style: what it reads, when it changes.
+	const modeHelp = {
+		varRef: 'A value owned by Variables — change it once, every field using it follows.',
+		resourceAttrRef: 'A live attribute of another resource, so this field follows when that resource changes.',
+		stringTemplate: 'Text joined from literal pieces and values, e.g. "${var.prefix}-vnet".',
+	} as const;
+	const builderToggle = onChange && parsed.kind !== 'unsupported' ? <button
+		type="button"
+		className="quiet-button expression-builder-toggle"
+		aria-expanded={editing}
+		onClick={() => {
+			if (!editing) { setDraft(parsed); }
+			setEditing(value => !value);
+		}}
+	>
+		<SlidersHorizontal size={13} aria-hidden="true" />
+		<span>{editing ? 'Hide expression builder' : 'Edit expression'}</span>
+	</button> : null;
 
 	const dependencies = parts.length > 0 && <ul className="configured-parts" aria-label="What this value uses">
 			{parts.map(part => {
@@ -172,30 +190,19 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 			})}
 		</ul>;
 	return <div className="configured-value">
-		{suffix && onChange ? <NameSuffix key={expression} suffix={suffix} onChange={onChange} /> : <p className="configured-summary">{describeExpression(expression, parts)}</p>}
-		{preview !== undefined && <p className="configured-preview">Value: <strong>{preview || 'Empty text'}</strong></p>}
+		{suffix && onChange ? <><NameSuffix key={expression} suffix={suffix} onChange={onChange} />{builderToggle && <div className="configured-head-actions">{builderToggle}</div>}</> : <div className="configured-head">
+			<p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
+			{builderToggle}
+		</div>}
 		{suffix && dependencies ? <details className="expression-dependencies"><summary>Expression references</summary>{dependencies}</details> : dependencies}
-		{onChange && parsed.kind !== 'unsupported' && (
-			<div className="expression-builder-wrap">
-				<button
-					type="button"
-					className="quiet-button expression-builder-toggle"
-					aria-expanded={editing}
-					onClick={() => {
-						if (!editing) { setDraft(parsed); }
-						setEditing(value => !value);
-					}}
-				>
-					<SlidersHorizontal size={13} aria-hidden="true" />
-					<span>{editing ? 'Hide expression builder' : 'Edit expression'}</span>
-				</button>
-				{editing && (
+		{onChange && parsed.kind !== 'unsupported' && editing && (
 					<div className="expression-builder" role="region" aria-label="Structured Terraform expression builder">
 						<div className="expression-builder-modes" role="group" aria-label="Expression form">
-							<button type="button" className="quiet-button" aria-pressed={draft.kind === 'varRef'} onClick={() => switchMode('varRef')}>Variable</button>
-							<button type="button" className="quiet-button" aria-pressed={draft.kind === 'resourceAttrRef'} onClick={() => switchMode('resourceAttrRef')}>Resource attribute</button>
-							<button type="button" className="quiet-button" aria-pressed={draft.kind === 'stringTemplate'} onClick={() => switchMode('stringTemplate')}>Text template</button>
+							<button type="button" className="quiet-button" title={modeHelp.varRef} aria-pressed={draft.kind === 'varRef'} onClick={() => switchMode('varRef')}>Variable</button>
+							<button type="button" className="quiet-button" title={modeHelp.resourceAttrRef} aria-pressed={draft.kind === 'resourceAttrRef'} onClick={() => switchMode('resourceAttrRef')}>Resource attribute</button>
+							<button type="button" className="quiet-button" title={modeHelp.stringTemplate} aria-pressed={draft.kind === 'stringTemplate'} onClick={() => switchMode('stringTemplate')}>Text template</button>
 						</div>
+						{draft.kind !== 'unsupported' && <p className="expression-builder-help">{modeHelp[draft.kind]}</p>}
 						{draft.kind === 'varRef' && (
 							<div className="expression-builder-row">
 								<label>
@@ -240,7 +247,10 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 							<div className="expression-builder-segments">
 								{draft.segments.map((segment, index) => (
 									<div key={index} className="expression-segment-row">
-										<span className="expression-segment-label">{segment.kind === 'text' ? 'Text' : segment.kind === 'var' ? 'Variable' : segment.kind === 'local' ? 'Local value' : 'Resource attribute'}</span>
+										<div className="expression-segment-head">
+											<span className="expression-segment-label">{segment.kind === 'text' ? 'Text' : segment.kind === 'var' ? 'Variable' : segment.kind === 'local' ? 'Local value' : 'Resource attribute'}</span>
+											<button type="button" className="quiet-button expression-segment-remove" aria-label={`Remove segment ${index + 1}`} title={`Remove segment ${index + 1}`} onClick={() => removeSegment(index)}><Trash2 size={12} aria-hidden="true" /></button>
+										</div>
 										<div className="expression-segment-controls">
 											{segment.kind === 'text' && (
 												<input aria-label={`Text segment ${index + 1}`} value={segment.value} placeholder="Literal text (e.g. -prod)" spellCheck={false} onChange={event => updateSegment(index, { kind: 'text', value: event.target.value })} />
@@ -278,7 +288,6 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 											)}
 											{segment.kind === 'local' && <code>local.{segment.name}</code>}
 										</div>
-										<button type="button" className="quiet-button" aria-label={`Remove segment ${index + 1}`} onClick={() => removeSegment(index)}><Trash2 size={12} aria-hidden="true" /></button>
 									</div>
 								))}
 								<div className="expression-builder-add-row">
@@ -313,8 +322,6 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 							</button>
 						</div>
 					</div>
-				)}
-			</div>
 		)}
 		{parsed.kind === 'unsupported' && (
 			<p className="field-help expression-raw-note">Complex Terraform expression — preserved verbatim; edit in the Terraform pane.</p>

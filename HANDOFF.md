@@ -3801,3 +3801,11 @@ Branch codex/app-audit-dec10 in the canvas-code-sync worktree, based on Desktop 
 - **Checks (newly verified 11 Dec 2026):** Studio `tsc --noEmit` clean; `pnpm test` 540/540 on merged `main` (before this docs-only entry).
 - **Remaining gaps (unchanged):** Workbench visual pass (icons, keyboard, narrow widths); Rust host payloads for EBS/GCP disk-type pickers; registry-module palette (backend); IAM-variant curation (generated-only by design); next provider recapture when registry latest advances beyond 5.16.0/6.75.0/8.12.0.
 - **Next action:** packaged-build smoke of provider switching, form layout, and deploy pre-flight in the hosted app; then delete this branch.
+
+## Expression editor compact cards — 11 December 2026
+
+- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`), merged to `main`.
+- Completed Terraform expressions now render as a small card: head row (label + raw-expression chip), one-line summary with the resolved value inline and the Edit-expression toggle on the same row, referenced resources/variables as small grid cards, and one actions row with **Edit in Terraform** and **Set value in form instead** side by side (previously stacked full-width rows; the raw expression was its own full-width row). No expression logic, bindings, or describeExpression wording changed.
+- Builder (expanded on demand only, low-code formula style): per-mode helper line — Variable ("change it once, every field using it follows"), Resource attribute ("live attribute… follows when that resource changes"), Text template ("text joined from literal pieces and values") — also as button tooltips; template segments are small cards (label + remove in a header row, controls below); HCL and preview share one baseline row.
+- Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 540/540; server render of a hydrated-style NSG reference field confirmed head/summary/actions order, both code actions inside the actions row, and the builder hidden by default.
+- Remaining gap: packaged-build visual check at narrow inspector widths (raw-expression chip truncates with full text in its title tooltip).
