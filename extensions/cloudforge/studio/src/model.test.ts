@@ -12,7 +12,7 @@ import { shapeDefinitions } from './shapes.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHistory, historyReducer, checkDraft } from './model.ts';
-import { sampleArchitecture } from './fixture.ts';
+import { architectureProviders, defaultRegionFor, sampleArchitecture } from './fixture.ts';
 import { additionalBlocks, blockDefinitions, fieldIssue, resourceFormIssues } from './formDefinition.ts';
 import { connectionDash, connectionPath } from './connectionGeometry.ts';
 import { canConnect, connectionAnchor, connectableElements } from './designConnections.ts';
@@ -1103,4 +1103,20 @@ test('duplicating preserves the form association of additional Terraform inside 
 	assert.equal(vm.terraformExtras.blocks[0].resourceBlockId, 'outer');
 	assert.match(terraformCode(result, 'copy'), /setting\s*=\s*"preserved"/);
 	assert.match(terraformCode(result, 'vm'), /setting\s*=\s*"preserved"/);
+});
+
+test('default regions: architecture default wins, fallback otherwise, providers summarised', () => {
+	const architecture = sampleArchitecture();
+	assert.deepEqual(architectureProviders(architecture), ['azure']);
+	assert.equal(defaultRegionFor(architecture, 'azure'), 'UK South');
+	assert.equal(defaultRegionFor(architecture, 'aws'), 'eu-west-2');
+	let history = historyReducer(createHistory(architecture), { type: 'setDefaultRegion', provider: 'azure', region: 'West Europe' });
+	assert.equal(history.present.defaultRegions?.azure, 'West Europe');
+	assert.equal(defaultRegionFor(history.present, 'azure'), 'West Europe');
+	assert.equal(historyReducer(history, { type: 'setDefaultRegion', provider: 'azure', region: 'West Europe' }), history);
+	history = historyReducer(history, { type: 'setDefaultRegion', provider: 'azure' });
+	assert.equal(history.present.defaultRegions?.azure, undefined);
+	assert.deepEqual(historyReducer(history, { type: 'undo' }).present.defaultRegions, { azure: 'West Europe' });
+	const mixed = { ...architecture, resources: [...architecture.resources, { ...architecture.resources[0], id: 'aws-vpc', provider: 'aws' as const }] };
+	assert.deepEqual(architectureProviders(mixed), ['azure', 'aws']);
 });

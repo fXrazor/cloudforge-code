@@ -42,6 +42,9 @@ export interface IssuesHostContext {
 	readonly onDeploy?: () => void;
 	/** Starts the guarded destroy, confirmed the same way. */
 	readonly onDestroy?: () => void;
+	/** Local deterministic check counts (Studio findings), for deploy pre-flight. */
+	readonly localErrors?: number;
+	readonly localWarnings?: number;
 }
 
 const sourceBadgeLabel: Record<NonNullable<Diagnostic['source']>, string> = {

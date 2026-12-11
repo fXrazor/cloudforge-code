@@ -19,8 +19,18 @@ export function DeployPanel({ host }: { host?: IssuesHostContext }) {
 	const engineName = host.availableEngine ? engineLabel(host.availableEngine) : undefined;
 	return <section className="issues-panel deploy-panel"><h2>Deploy</h2>
 		<p className="field-help">{deployIntro(host.availableEngine, host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []))}</p>
+		<details className="workspace-readiness-card" open>
+			<summary>Pre-flight<span>{(host.localErrors ?? 0) > 0 ? host.localErrors + ' errors' : 'Ready'}</span></summary>
+			<div className="workspace-readiness-body">
+				<ul className="readiness-list">
+					<li><code>Workspace</code><span>{host.hasWorkspace ? 'Linked' : 'Not linked — open this architecture in a CloudForge Project'}</span></li>
+					<li><code>Engine</code><span>{host.availableEngine ? engineLabel(host.availableEngine) + ' available' : 'No Terraform/OpenTofu engine detected'}</span></li>
+					<li><code>Local checks</code><span>{(host.localErrors ?? 0) > 0 ? host.localErrors + ' errors — fix before deploying' : (host.localWarnings ?? 0) > 0 ? host.localWarnings + ' warnings' : 'Clear'}</span></li>
+				</ul>
+			</div>
+		</details>
 		{host.availableEngine && <div className="issues-host-actions deploy-primary-actions">
-			{host.onDeploy && <button type="button" className="primary-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Plan with the linked account, review, then confirm to deploy' : 'Open an architecture in CloudForge Project to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
+			{host.onDeploy && <button type="button" className="primary-button" disabled={hostBusy || !host.hasWorkspace || (host.localErrors ?? 0) > 0} title={!host.hasWorkspace ? 'Open an architecture in CloudForge Project to deploy' : (host.localErrors ?? 0) > 0 ? 'Fix local check errors before deploying' : 'Plan with the linked account, review, then confirm to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
 			{host.onDestroy && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Plan a destroy of everything in this architecture's state, review, then confirm" onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
 			{host.availableEngine && host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
 		</div>}

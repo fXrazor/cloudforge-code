@@ -5,7 +5,7 @@ import type { ShapeId } from './shapes.ts';
 import { Fragment, memo, useEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import type { Architecture, Provider, ResourceKind, BoardItem, CatalogueEntry } from './model.ts';
-import { resourceDefinition } from './fixture.ts';
+import { providerRegions, resourceDefinition } from './fixture.ts';
 import { retiredMessage } from './providerRules.ts';
 import { ProviderMark } from './ProviderMark.tsx';
 import type { LiveSchemaMap } from './liveSchema.ts';
@@ -16,7 +16,7 @@ import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLe
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
-export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy }: {
+export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, selectedProvider, onDefaultRegion }: {
  onAddPolicy?: (template: PolicyTemplate) => void;
  shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
@@ -28,6 +28,9 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  onOpenTemplates?: () => void;
  tab?: 'resources' | 'templates'; onTabChange?: (tab: 'resources' | 'templates') => void;
  liveSchemas?: LiveSchemaMap;
+ /** Provider of the canvas selection: the palette follows it so related types are one click away. */
+ selectedProvider?: Provider;
+ onDefaultRegion?: (provider: Provider, region: string) => void;
 }) {
  const shapesButton = useRef<HTMLButtonElement>(null);
  const iconsButton = useRef<HTMLButtonElement>(null);
@@ -60,6 +63,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   loadCatalogue(provider).then(value => { if (active) { setSnapshot(value); } }, error => { if (active) { setFailure(error.message); } });
   return () => { active = false; };
  },[provider]);
+ useEffect(() => { if (selectedProvider) { setProvider(selectedProvider); } }, [selectedProvider]);
  const serviceTypesVersion = useSyncExternalStore(subscribeServiceTypes, serviceTypesSnapshot);
  // Types from an imported provider schema that the bundled catalogue does not list yet.
  // Retired resource types are hidden from the palette (Dale, 6 Dec 2026); existing ones still open with a warning.
@@ -108,7 +112,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   {resizeHandle}
   <Tabs.List className="lab-tabs library-title" aria-label="Resource sidebar"><Tabs.Trigger value="resources">Resources</Tabs.Trigger>{onOpenTemplates && <button type="button" className="lib-templates-link" onClick={onOpenTemplates} title="Start from a graded, ready-to-deploy architecture in the Template Library">Templates<ExternalLink size={12} aria-hidden="true"/></button>}<span className="spacer"/><span className="lib-count">{entries.length.toLocaleString()} types</span><button aria-label="Close resource library" onClick={onClose}><PanelLeftClose size={15}/></button></Tabs.List>
   <div className="cat-head">
-   <div className="lib-provider"><ProviderMark provider={provider}/><select aria-label="Cloud provider" value={provider} onChange={event=>{setProvider(event.target.value as Provider);onSearch('');}}><option value="azure">Microsoft Azure</option><option value="aws">Amazon Web Services</option><option value="gcp">Google Cloud</option></select><details className="provider-schema"><summary aria-label="Provider version and schema">{snapshot ? 'v'+snapshot.version : '…'}<ChevronDown size={12}/></summary><div><strong>Catalogue snapshot</strong><p>{snapshot ? snapshot.source+' '+snapshot.version : 'Loading…'}</p><strong>Workspace form schemas</strong><p>{activeSchemas.length ? activeSchemas.length+' types · '+activeVersions.join(', ') : 'No live schema loaded for this provider.'}</p><p>Forms use workspace schemas when available. Changing the catalogue provider does not change your Terraform provider version.</p></div></details></div>
+   <div className="lib-provider"><ProviderMark provider={provider}/><select aria-label="Cloud provider" value={provider} onChange={event=>{setProvider(event.target.value as Provider);onSearch('');}}><option value="azure">Microsoft Azure</option><option value="aws">Amazon Web Services</option><option value="gcp">Google Cloud</option></select><details className="provider-schema"><summary aria-label="Provider version and schema">{snapshot ? 'v'+snapshot.version : '…'}<ChevronDown size={12}/></summary><div><strong>Catalogue snapshot</strong><p>{snapshot ? snapshot.source+' '+snapshot.version : 'Loading…'}</p><strong>Workspace form schemas</strong><p>{activeSchemas.length ? activeSchemas.length+' types · '+activeVersions.join(', ') : 'No live schema loaded for this provider.'}</p><strong>Default region for new resources</strong><p><select aria-label="Default region for new resources" value={architecture.defaultRegions?.[provider] ?? providerRegions[provider][0]} onChange={event => onDefaultRegion?.(provider, event.target.value)}>{providerRegions[provider].map(region => <option key={region} value={region}>{region}</option>)}</select></p><p>Forms use workspace schemas when available. Changing the catalogue provider does not change your Terraform provider version.</p></div></details></div>
    <label className="lab-search"><Search size={14}/><input aria-label="Search resource library" placeholder="Search resources and icons" value={search} onChange={event=>{onSearch(event.target.value);setServiceKey('');setLimit(80);}}/></label>
    <span className="lib-docs faint">{snapshot ? snapshot.source+' · catalogue snapshot v'+snapshot.version : 'Loading provider catalogue…'}</span>
   </div>

@@ -34,6 +34,17 @@ export const providerRegions: Record<Provider, string[]> = {
 	gcp: ['europe-west2', 'europe-west1', 'us-central1', 'us-east1']
 };
 
+/** Providers actually present in an architecture, in display order. */
+export function architectureProviders(architecture: Architecture): Provider[] {
+	const present = new Set(architecture.resources.map(resource => resource.provider));
+	return (Object.keys(providerRegions) as Provider[]).filter(provider => present.has(provider));
+}
+
+/** Region a new resource starts in: the architecture's chosen default, else the provider fallback. */
+export function defaultRegionFor(architecture: Architecture, provider: Provider): string {
+	return architecture.defaultRegions?.[provider] ?? providerRegions[provider][0];
+}
+
 const alternateResources: Record<Exclude<Provider, 'azure'>, Record<ResourceKind, [string, string, string]>> = {
 	aws: {
  generic: ['Provider resource', 'resource', 'aws-vpc.svg'],		module: ['Terraform module', 'module', 'aws-cloudformation.svg'],
