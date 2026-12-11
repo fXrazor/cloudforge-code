@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyFieldTier, groupFieldsByTier, FORM_TIER_ORDER, FORM_TIER_LABEL } from './formTiers.ts';
+import { classifyFieldTier, groupFieldsByTier, isConnectionField, requiredProgress, sectionOpenState, FORM_TIER_ORDER, FORM_TIER_LABEL } from './formTiers.ts';
 
 test('classifyFieldTier: read-only/computed → technical', () => {
 	assert.equal(classifyFieldTier({ readOnly: true }), 'technical');
@@ -46,6 +46,30 @@ test('groupFieldsByTier preserves order within a tier and never drops a field', 
 	assert.deepEqual(grouped.technical, ['e']);
 	const total = FORM_TIER_ORDER.reduce((n, tier) => n + grouped[tier].length, 0);
 	assert.equal(total, 5, 'no field is dropped');
+});
+
+test('sectionOpenState: essential and error sections open; configured optional sections open; empty technical stays closed', () => {
+	assert.equal(sectionOpenState('essential', { hasErrors: false, hasConfigured: false }), true);
+	assert.equal(sectionOpenState('advanced', { hasErrors: true, hasConfigured: false }), true);
+	assert.equal(sectionOpenState('recommended', { hasErrors: false, hasConfigured: true }), true);
+	assert.equal(sectionOpenState('advanced', { hasErrors: false, hasConfigured: true }), true);
+	assert.equal(sectionOpenState('advanced', { hasErrors: false, hasConfigured: false }), false);
+	assert.equal(sectionOpenState('technical', { hasErrors: false, hasConfigured: true }), false);
+	assert.equal(sectionOpenState('technical', { hasErrors: true, hasConfigured: false }), true);
+});
+
+test('requiredProgress counts only required fields with values', () => {
+	assert.deepEqual(requiredProgress([
+		{ required: true, value: 'x' }, { required: true, value: ' ' }, { value: 'y' }, { required: true, value: '' },
+	]), { done: 1, total: 3 });
+	assert.deepEqual(requiredProgress([]), { done: 0, total: 0 });
+});
+
+test('isConnectionField follows refTypes', () => {
+	assert.equal(isConnectionField({ refTypes: ['azurerm_subnet'] }), true);
+	assert.equal(isConnectionField({ refTypes: [] }), false);
+	assert.equal(isConnectionField({}), false);
+	assert.equal(isConnectionField(undefined), false);
 });
 
 test('every tier has a non-empty display label', () => {

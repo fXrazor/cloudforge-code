@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { listedRegion } from './regionMatch.ts';
-import { Code2, Trash2 } from 'lucide-react';
+import { Code2, ExternalLink, Trash2 } from 'lucide-react';
 import { useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -42,7 +42,7 @@ import { fieldImpact } from './fieldImpact.ts';
 import { catalogRevision, getDef, indexedVersion, providerIndexLoaded, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
-import { classifyFieldTier, groupFieldsByTier, type FormTier } from './formTiers.ts';
+import { classifyFieldTier, groupFieldsByTier, isConnectionField, requiredProgress, sectionOpenState, type FormTier } from './formTiers.ts';
 import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, terraformValueText, withExtraFieldValue, withoutExtraFieldValue } from './additionalTerraform.ts';
 import { isSensitiveExpression, isSensitiveProperty, type VariableDefinition } from './variables.ts';
 
@@ -219,7 +219,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   if (!resource.catalogue && definition?.type === 'bool' && ['Enabled','Disabled'].includes(value)) { display = value === 'Enabled' ? 'true' : 'false'; }
   const address = addressHint(architecture, resource, path);
   const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
-  const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} {...binding({kind:'setting',name})} />;
+  const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} compactHint={!primaryParameters[typeName]?.includes(path) && classifyFieldTier(baseDefinition) !== 'essential'} {...binding({kind:'setting',name})} />;
   if (((path === 'size' && isAzureVmType(typeName)) || (path === 'sku' && isAzureVmss)) && azureVmOfferings && vmLocation) {
    const filteredSkus = vmOfferingPayload?.status === 'ok' ? filterAzureVmSkus(vmOfferingPayload.skus, skuQuery, !hideRestrictedSkus, 50) : [];
    return <div key={name} className="vm-size-field-wrap">
@@ -798,60 +798,48 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			<div className="resource-primary-name">
 				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name the cloud gives this resource (Terraform name = "..."). While the resource is not yet saved, its Terraform identifier follows this name.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
 			</div>
-			<details className="form-section">
-				<summary>Graphics</summary>
-				<div className="form-section-body">
-					<ResourceIconPicker resource={resource} dispatch={dispatch}/>
-					<label>Canvas label (optional)<input value={resource.label ?? ''} placeholder={resource.name} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value } })} /></label>
-					{!isResourceContainer(resource)&&<label>Icon size<input aria-label="Resource icon size" type="number" min={24} max={160} step={4} disabled={resource.canvasLocked} value={resource.iconSize ?? 48} onChange={event => { const iconSize = Number(event.target.value); if (iconSize >= 24 && iconSize <= 160) { dispatch({ type: 'resizeResource', id: resource.id, position: resource.positions.visual, iconSize }); } }}/></label>}
-				</div>
-			</details>
-			<details className="form-section" open={!compactMetadata}>
-				<summary>Metadata<span className="schema-type">{resourceDefinition(resource).type}</span></summary>
-				<div className="form-section-body">
-					<label>Project Terraform file
-						<div className="source-file-row">
-							<input readOnly value={(resource.sourceFile ?? 'main.tf') + (resource.sourceLine ? ':' + resource.sourceLine : '')} />
-							{hasSource && onOpenSource && <button type="button" className="quiet-button source-file-open" title={'Open ' + (resource.sourceFile ?? 'main.tf') + ' in Code OSS editor'} onClick={onOpenSource}>Open</button>}
-						</div>
-					</label>
-					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label>
-					<label>Visual container<select aria-label="Visual resource container" value={visualParentId(resource)??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,visualParentId:event.target.value||null,mode:'visual'})}><option value="">Canvas</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=><option key={parent.id} value={parent.id} disabled={!visualResourcePlacement(architecture,resource,parent.id).ok}>{parent.name} · {resourceDefinition(parent).label}</option>)}</select></label><p className="field-help">Visual grouping can differ from inheritance. Resource references determine network attachments.</p></>}
-					<details className="form-section form-subsection-advanced">
-						<summary>Advanced: Terraform identifier</summary>
-						<div className="form-section-body">
-							<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
-						</div>
-					</details>
-					<details className="field-change-guide"><summary>Before changing existing infrastructure</summary><p>Provider rules and the current state determine whether a change updates, restarts or replaces a resource. Review a Terraform plan before applying. The diagram does not evaluate replacement impact.</p><a href="https://developer.hashicorp.com/terraform/cli/commands/plan" target="_blank" rel="noreferrer">Understand Terraform plans</a></details>
-				</div>
-			</details>
 			{(() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
 				const tierOf = (name: string): FormTier => primaryParameters[typeName]?.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')) ? 'essential' : classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
-				const grouped = groupFieldsByTier(ordered.map(([name, value]) => ({ tier: tierOf(name), value: { name, value } })));
+				const defOf = (name: string) => fieldDefinition(resource, { kind: 'setting', name }, liveSchemas);
+				const connections = ordered.filter(([name]) => isConnectionField(defOf(name)));
+				const grouped = groupFieldsByTier(ordered.filter(([name]) => !isConnectionField(defOf(name))).map(([name, value]) => ({ tier: tierOf(name), value: { name, value } })));
 				const pool = settings.filter(([name]) => poolFields.includes(name));
 				const hasAny = ordered.length > 0 || pool.length > 0;
-				return <details className="form-section" open>
-					<summary>Essential Parameters</summary>
+				const progress = requiredProgress(ordered.map(([name, value]) => ({ required: defOf(name)?.required, value })));
+				const sectionState = (entries: readonly (readonly [string, string])[]) => ({ hasErrors: entries.some(([name, value]) => fieldIssue(value, defOf(name)) != null), hasConfigured: entries.some(([, value]) => value.trim().length > 0) });
+				const requiredBlocks = additionalBlocks(resource, liveSchemas).filter(definition => definition.required && !resource.blocks.some(block => block.type === definition.type));
+				const scrollToBlocks = () => document.querySelector('.nested-blocks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+				return <>
+				<details className="form-section" open>
+					<summary>Basics{progress.total > 0 && <span className="schema-type">Required {progress.done} of {progress.total}</span>}</summary>
 					<div className="form-section-body">
+					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label>
+					<label>Visual container<select aria-label="Visual resource container" value={visualParentId(resource)??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,visualParentId:event.target.value||null,mode:'visual'})}><option value="">Canvas</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=><option key={parent.id} value={parent.id} disabled={!visualResourcePlacement(architecture,resource,parent.id).ok}>{parent.name} · {resourceDefinition(parent).label}</option>)}</select></label><p className="field-help">Visual grouping can differ from inheritance. Resource references determine network attachments.</p></>}
 						{(regionAttribute(resource) || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name="Region" value={listedRegion(resource.region, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...(regionAttribute(resource) ? binding({kind:'region'}) : {})}/>}
 						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.' : 'Loading documented provider fields… Existing source is preserved.'}</p>}
+						{progress.total > 0 && <p className="field-help" role="status">Required fields: {progress.done} of {progress.total} complete.</p>}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
 						{pool.length > 0 && <details className="nested-block" open>
 							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
 							<div className="nested-block-body">{pool.map(([name, value]) => field(name, value))}</div>
 						</details>}
+						{requiredBlocks.map(definition => <button key={definition.type} type="button" className="quiet-button" onClick={scrollToBlocks}>{fieldLabel(definition.type)} — required block, add below</button>)}
 					</div>
 				</details>
-				{grouped.recommended.length > 0 && <details className="form-section" open>
+				{connections.length > 0 && <details className="form-section" open={sectionOpenState('recommended', sectionState(connections))}>
+					<summary>Connections &amp; references<span className="schema-type">{connections.length}</span></summary>
+					<div className="form-section-body">{connections.map(([name, value]) => field(name, value))}</div>
+				</details>}
+				{grouped.recommended.length > 0 && <details className="form-section" open={sectionOpenState('recommended', sectionState(grouped.recommended.map(entry => [entry.name, entry.value] as const)))}>
 					<summary>Recommended Configuration<span className="schema-type">{grouped.recommended.length}</span></summary>
 					<div className="form-section-body">{grouped.recommended.map(({ name, value }) => field(name, value))}</div>
 				</details>}
-				{grouped.advanced.length > 0 && <details className="form-section">
+				{grouped.advanced.length > 0 && <details className="form-section" open={sectionOpenState('advanced', sectionState(grouped.advanced.map(entry => [entry.name, entry.value] as const)))}>
 					<summary>Advanced Configuration<span className="schema-type">{grouped.advanced.length}</span></summary>
 					<div className="form-section-body">{grouped.advanced.map(({ name, value }) => field(name, value))}</div>
 				</details>}
+				</>;
 			})()}
 			{resource.kind === 'module' && moduleInspection && (
 				<details className="form-section module-inspection-section" open>
@@ -932,10 +920,36 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					{formEvidence?.exampleHcl && <details className="provider-example"><summary>Provider documentation example</summary><p className="field-help">Captured from the recorded provider documentation and parsed locally. This example has not been executed or adapted to your resource; its compatibility with the selected schema has not been established.</p><pre>{formEvidence.exampleHcl}</pre></details>}
 				</div>
 			</details>}
+			<details className="form-section">
+				<summary>Terraform &amp; source<span className="schema-type">{resourceDefinition(resource).type}</span></summary>
+				<div className="form-section-body">
+					<label>Project Terraform file
+						<div className="source-file-row">
+							<input readOnly value={(resource.sourceFile ?? 'main.tf') + (resource.sourceLine ? ':' + resource.sourceLine : '')} />
+							{hasSource && onOpenSource && <button type="button" className="quiet-button source-file-open" title={'Open ' + (resource.sourceFile ?? 'main.tf') + ' in Code OSS editor'} onClick={onOpenSource}>Open</button>}
+						</div>
+					</label>
+					<details className="form-section form-subsection-advanced">
+						<summary>Advanced: Terraform identifier</summary>
+						<div className="form-section-body">
+							<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
+						</div>
+					</details>
+					<details className="field-change-guide"><summary>Before changing existing infrastructure</summary><p>Provider rules and the current state determine whether a change updates, restarts or replaces a resource. Review a Terraform plan before applying. The diagram does not evaluate replacement impact.</p><a href="https://developer.hashicorp.com/terraform/cli/commands/plan" target="_blank" rel="noreferrer">Understand Terraform plans</a></details>
+				</div>
+			</details>
    {!liveSchema && formEvidence && <details className="form-coverage form-coverage-gaps"><summary>{formEvidence.unmappedArgumentNames.length || !formEvidence.argumentSectionRecognized ? 'Documentation differences from captured schema' : 'Documentation source and version'}</summary><p>{formEvidence.matchesDeclaredVersionTag ? 'Documentation matches the declared catalogue version.' : 'Documentation version applicability is unverified. Import the matching provider schema before relying on these fields.'}</p>{formEvidence.url && <a href={formEvidence.url} target="_blank" rel="noreferrer">Open recorded provider documentation</a>}{formEvidence.unmappedArgumentNames.length > 0 && <ul>{formEvidence.unmappedArgumentNames.map(name => <li key={name}><code>{name}</code> · absent from this captured provider schema</li>)}</ul>}</details>}
    {liveSchema?.coverage && (coverageGaps.length === 0
     ? <p className="form-coverage">No reported editable paths need a code-only editor · {liveSchema.coverage.paths} schema paths{liveSchema.coverage.readOnly ? ', ' + liveSchema.coverage.readOnly + ' read-only outputs' : ''}.</p>
     : <details className="form-coverage form-coverage-gaps"><summary>Schema details unavailable for {coverageGaps.length} {coverageGaps.length === 1 ? 'path' : 'paths'}</summary><p>Import the matching provider schema to establish the field types and nesting. These paths are not verified as code-only configuration.</p><ul>{coverageGaps.map(gap => <li key={gap.path}><code>{gap.path}</code> {gap.reason}</li>)}</ul></details>)}
+			<details className="form-section">
+				<summary>Presentation</summary>
+				<div className="form-section-body">
+					<ResourceIconPicker resource={resource} dispatch={dispatch}/>
+					<label>Canvas label (optional)<input value={resource.label ?? ''} placeholder={resource.name} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value } })} /></label>
+					{!isResourceContainer(resource)&&<label>Icon size<input aria-label="Resource icon size" type="number" min={24} max={160} step={4} disabled={resource.canvasLocked} value={resource.iconSize ?? 48} onChange={event => { const iconSize = Number(event.target.value); if (iconSize >= 24 && iconSize <= 160) { dispatch({ type: 'resizeResource', id: resource.id, position: resource.positions.visual, iconSize }); } }}/></label>}
+				</div>
+			</details>
 		</div>
 	);
 }
@@ -1227,7 +1241,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 				const required = !!definition && blocks.filter(item => item.type === block.type).length <= requiredBlockCount(definition);
 				const removeTitle = required ? label + ' is required by the provider' : 'Remove ' + label;
 				return <details key={block.id} className="nested-block" data-block-type={block.type} open>
-					<summary>{label}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<button type="button" className="block-remove-icon" aria-label={'Remove ' + label} title={removeTitle} disabled={required} onClick={event => { event.preventDefault(); event.stopPropagation(); onChange(blocks.filter(item => item.id !== block.id)); }}><Trash2 size={13} aria-hidden="true"/></button><span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
+					<summary><button type="button" className="block-remove-icon" aria-label={'Remove ' + label} title={removeTitle} disabled={required} onClick={event => { event.preventDefault(); event.stopPropagation(); onChange(blocks.filter(item => item.id !== block.id)); }}><Trash2 size={13} aria-hidden="true"/></button>{label}{definition?.helpUrl && <a href={definition.helpUrl} target="_blank" rel="noopener noreferrer" aria-label={'Provider documentation for ' + label} title="Provider documentation" onClick={event => event.stopPropagation()}><ExternalLink size={12}/></a>}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
 					<div className="nested-block-body">
 						{blockHints[block.type] ? <p className="field-help block-hint">{blockHints[block.type]}</p> : definition?.description && <p className="field-help">{definition.description}</p>}
 						{!definition && <p className="field-help">Schema unavailable. Existing values are preserved; review against your provider version.</p>}

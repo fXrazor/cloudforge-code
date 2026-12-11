@@ -19,7 +19,7 @@ import {
 } from './model.ts';
 import { largeEstateArchitecture } from './largeEstateFixture.ts';
 import { fitResourceContainers } from './resourceHierarchy.ts';
-import { blankArchitecture, defaultRegionFor, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
+import { blankArchitecture, defaultRegionFor, placementRegionFor, providerRegions, resourceDefinition, sampleArchitecture } from './fixture.ts';
 import { StartScreen } from './StartScreen.tsx';
 import { clearStartCanvasDraft, hasStartCanvasContent, loadStartCanvasDraft, saveStartCanvasDraft } from './startCanvasDraft.ts';
 import type { CanvasNode } from './ResourceNode.tsx';
@@ -2071,7 +2071,7 @@ export function Studio() {
 		const resource:Resource = {
 			id, kind, provider, name: 'new-' + kind + '-' + (resourceCount + 1),
 			...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind, provider }) } : {}),
-			region: defaultRegionFor(architecture, provider), settings: { ...definition.defaults },
+			region: placementRegionFor(architecture, provider, parentId), settings: { ...definition.defaults },
 			blocks: [],
 			positions: { visual: placed, technical: placed }
 		};
@@ -2090,7 +2090,7 @@ export function Studio() {
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
   const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]).concat(Object.entries(initialSettings ?? {})));
-  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:initialName?.trim() || (entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4)), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:defaultRegionFor(architecture, provider), settings, blocks:[], ...(initialResourceRefs ? { resourceRefs: initialResourceRefs } : {}), ...(initialFieldBindings ? { fieldBindings: initialFieldBindings } : {}), positions:{visual:placed,technical:placed} };
+  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:initialName?.trim() || (entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4)), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:placementRegionFor(architecture, provider, parentId), settings, blocks:[], ...(initialResourceRefs ? { resourceRefs: initialResourceRefs } : {}), ...(initialFieldBindings ? { fieldBindings: initialFieldBindings } : {}), positions:{visual:placed,technical:placed} };
   resource.blocks=requiredBlockInstances(additionalBlocks(resource));
   const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
