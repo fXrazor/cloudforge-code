@@ -2390,7 +2390,7 @@ export function activate(context: ExtensionContext): void {
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
 	const heldBackups = new Set<string>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
-	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
+	const canvas = new CloudForgeCanvasTabs(context, {
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
 			if (heldBackups.has(key)) {
@@ -4982,12 +4982,12 @@ export function activate(context: ExtensionContext): void {
 		path: document.uri.scheme === 'file' ? document.uri.fsPath : '',
 		dirty: document.isDirty,
 	})));
-	const workingState = (ref: ArchitectureRef): { unsavedFiles: ReturnType<typeof unsavedFilesOf>; canvasUnsaved: boolean; recording: boolean } => ({
+	const workingState = (ref: ArchitectureRef) => ({
 		unsavedFiles: unsavedFilesOf(ref.architectureId),
 		canvasUnsaved: canvas.hasUnsavedChangesFor(ref),
 		recording: changeRecorder.isPending(ref),
 	});
-	const restorePanel: RestoreCenterPanel = new RestoreCenterPanel(context, revisionService, changeRecorder, historyDiff, {
+	const restorePanel = new RestoreCenterPanel(context, revisionService, changeRecorder, historyDiff, {
 		project: historyProject,
 		workingState,
 		openFile: async (ref, fileName) => {
