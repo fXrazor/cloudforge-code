@@ -37,6 +37,49 @@ export function isStaleDiagnostic(finding:Diagnostic, architecture:Architecture,
 }
 const ranges = addressRanges;
 
+const regionKeyOf = (value?: string): string => (value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** A resource's effective location: its own setting, then the nearest container's, then its region label. */
+export function effectiveLocation(architecture: Architecture, resource: Resource): string {
+	const seen = new Set<string>();
+	let current: Resource | undefined = resource;
+	while (current && !seen.has(current.id)) {
+		seen.add(current.id);
+		const value = current.settings.location || current.settings.region;
+		if (value) { return value; }
+		current = current.parentId ? architecture.resources.find(item => item.id === current!.parentId) : undefined;
+	}
+	return resource.region ?? '';
+}
+
+/**
+ * Cross-region mismatches a container hierarchy would otherwise hide: an Azure child whose
+ * explicit location differs from its container's, and a GCP instance whose zone is outside
+ * its parent subnetwork's region. Inherited locations never warn (they cannot differ).
+ */
+export function regionMismatchFindings(architecture: Architecture): { resourceId: string; path: string; message: string }[] {
+	const findings: { resourceId: string; path: string; message: string }[] = [];
+	for (const resource of architecture.resources) {
+		const parent = resource.parentId ? architecture.resources.find(item => item.id === resource.parentId) : undefined;
+		if (!parent) { continue; }
+		if (resource.provider === 'azure' && resource.settings.location) {
+			const parentLocation = effectiveLocation(architecture, parent);
+			if (parentLocation && regionKeyOf(parentLocation) !== regionKeyOf(resource.settings.location)) {
+				findings.push({ resourceId: resource.id, path: 'location', message: `Location ${resource.settings.location} differs from parent ${parent.name} location ${parentLocation}. Resources in a container must share its region.` });
+			}
+			continue;
+		}
+		if (resourceDefinition(resource).type === 'google_compute_instance' && resource.settings.zone) {
+			const zoneRegion = resource.settings.zone.replace(/-[a-z]$/, '');
+			const subnetRegion = parent.settings.region;
+			if (subnetRegion && zoneRegion !== subnetRegion) {
+				findings.push({ resourceId: resource.id, path: 'zone', message: `Zone ${resource.settings.zone} is not in subnetwork region ${subnetRegion}. The instance zone must be inside the subnetwork's region.` });
+			}
+		}
+	}
+	return findings;
+}
+
 /** Deterministic local feedback; this never represents a Terraform/provider validation run. */
 export function architectureDiagnostics(architecture:Architecture, liveSchemas?: LiveSchemaMap):Diagnostic[] {
 	const out:Diagnostic[]=[]; const add=(resourceId:string,severity:Diagnostic['severity'],message:string,path?:string)=>out.push({id:[resourceId,path??'',severity,message].join(':'),resourceId,severity,message,path,source:'local'});
@@ -73,6 +116,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			for(const item of ranges(resource,architecture)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet range '+item.value+' is outside the network\'s address space ('+ranges(parent!,architecture).map(entry=>entry.value).join(', ')+'). Use a range inside it.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
 		}
 	}
+	for(const finding of regionMismatchFindings(architecture)){add(finding.resourceId,'warning',finding.message,finding.path);}
 	for(const finding of addressFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of providerFormFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of securityRuleFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}

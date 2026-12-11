@@ -23,6 +23,7 @@ Do not build a general visual HCL IDE for the first release. Do not rely on snip
 | `expression-recipes` | Provide contextual, typed recipes for common expressions using selected resources, variables, literals, and approved functions; retain recipe metadata and emitted HCL. Include the approved hybrid snippet library: searchable offline catalog, compatibility metadata, preview, typed value/block insertion, and advanced HCL insertion into the selected resource's revision-checked editor draft. | `typed-value-model`, `source-roundtrip`, `schema-block-editor` |
 | `configuration-view` | Provide progressive, plain-language configuration editing, summaries, previews, review, and an Advanced HCL route over the same architecture and undo history. | `source-roundtrip`, `schema-block-editor`, `expression-recipes` |
 | `schema-input-expansion` | Add first-class data-source and provider-settings forms using the stable model, schema, and configuration-view contracts. | `typed-value-model`, `source-roundtrip`, `configuration-view` |
+| `catalogue-hardening` | Close audit findings in the curated catalogue: complete ref targets, metadata/help links, honest enums, cross-region diagnostics, region/zone pickers. Delta spec: `SPEC-catalogue-audit-fixes.md`. | `schema-block-editor`, `configuration-view` |
 
 **Build order:** `typed-value-model` → `source-roundtrip` → `schema-block-editor` → `expression-recipes` → `configuration-view` → `schema-input-expansion`.
 
