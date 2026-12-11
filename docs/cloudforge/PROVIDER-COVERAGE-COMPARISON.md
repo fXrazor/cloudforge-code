@@ -7,9 +7,9 @@
 
 | Provider | Captured schema | Latest registry | Generated resources | Curated | Curated % |
 |---|---|---|---|---|---|
-| azurerm | 5.14.0 | 5.16.0 | 1109 | 34 | 3.1% |
-| aws | 6.73.0 | 6.75.0 | 1766 | 23 | 1.3% |
-| google | 8.10.0 | 8.12.0 | 1396 | 18 | 1.3% |
+| azurerm | 5.16.0 | 5.16.0 | 1115 | 48 | 4.3% |
+| aws | 6.75.0 | 6.75.0 | 1775 | 35 | 2.0% |
+| google | 8.12.0 | 8.12.0 | 1423 | 27 | 1.9% |
 
 **Reading this correctly:** "Curated" is the lite, hand-reviewed tier (placement, inheritance, refs, guidance). The **generated** catalogue (4,271 resources) is what actually fills every form after ensureTypes() loads it — providerForms.test.ts proves every generated non-readOnly path reaches the form. So "not curated" ≠ "not in CloudForge". What is genuinely missing everywhere:
 
@@ -25,7 +25,7 @@
 | API Management | 0 | 54 |
 | Data Factory | 0 | 51 |
 | Messaging | 0 | 49 |
-| Database | 0 | 44 |
+| Database | 3 | 44 |
 | Compute | 9 | 35 |
 | App Service (Web Apps) | 0 | 33 |
 | Sentinel | 0 | 32 |
@@ -33,21 +33,21 @@
 | Automation | 0 | 28 |
 | Storage | 1 | 27 |
 | CosmosDB (DocumentDB) | 0 | 25 |
-| Container | 1 | 23 |
+| Container | 2 | 23 |
 | Stream Analytics | 0 | 23 |
 | Recovery Services | 0 | 22 |
 | Synapse | 0 | 22 |
-| Monitor | 0 | 19 |
+| Monitor | 1 | 19 |
+| DataProtection | 0 | 18 |
 | IoT Hub | 0 | 18 |
 | Network Manager | 0 | 18 |
-| DataProtection | 0 | 17 |
 | CDN | 0 | 16 |
 | Log Analytics | 1 | 16 |
 | Logic App | 0 | 16 |
-| Policy | 0 | 16 |
+| Policy | 1 | 16 |
 | Gateway | 3 | 15 |
 | Bot | 0 | 15 |
-| Key Vault | 2 | 14 |
+| Key Vault | 3 | 14 |
 | Palo Alto | 0 | 14 |
 | Security Center | 0 | 13 |
 | Machine Learning | 0 | 13 |
@@ -55,7 +55,7 @@
 | Cognitive Services | 0 | 12 |
 | Data Explorer | 0 | 12 |
 | VPN | 1 | 11 |
-| Network Security | 2 | 10 |
+| Network Security | 4 | 10 |
 | Dev Center | 0 | 10 |
 | DNS | 1 | 10 |
 | Container Apps | 0 | 9 |
@@ -63,20 +63,21 @@
 | Private DNS | 1 | 9 |
 | Application Insights | 0 | 8 |
 | ExpressRoute | 0 | 8 |
-| Authorization | 0 | 8 |
-| Firewall | 0 | 8 |
+| Authorization | 2 | 8 |
+| Firewall | 1 | 8 |
 | Load Balancer | 1 | 8 |
 | Azure Stack HCI | 0 | 8 |
 | Desktop Virtualization | 0 | 8 |
 | Cost Management | 0 | 7 |
 | Dev Test | 0 | 7 |
-| Routing | 1 | 7 |
+| Routing | 3 | 7 |
 | System Center Virtual Machine Manager | 0 | 7 |
 | Data Share | 0 | 6 |
 | Healthcare | 0 | 6 |
 | Template | 0 | 6 |
 | Private DNS Resolver | 0 | 6 |
 | Storage Mover | 0 | 6 |
+| Other | 0 | 5 |
 | Communication | 0 | 5 |
 | IP Addresses | 1 | 5 |
 | Digital Twins | 0 | 5 |
@@ -153,18 +154,18 @@
 ### aws
 | Service | Curated | Generated |
 |---|---:|---:|
-| VPC (Virtual Private Cloud) | 7 | 68 |
+| VPC (Virtual Private Cloud) | 12 | 68 |
 | SageMaker AI | 0 | 39 |
-| IAM (Identity & Access Management) | 1 | 35 |
-| EC2 (Elastic Compute Cloud) | 3 | 30 |
-| RDS (Relational Database) | 1 | 30 |
+| IAM (Identity & Access Management) | 2 | 35 |
+| EC2 (Elastic Compute Cloud) | 4 | 30 |
+| RDS (Relational Database) | 2 | 30 |
 | API Gateway | 0 | 26 |
 | QuickSight | 0 | 26 |
 | S3 (Simple Storage) | 1 | 26 |
 | Redshift | 0 | 25 |
 | Transit Gateway | 0 | 23 |
 | Lightsail | 0 | 23 |
-| CloudFront | 0 | 22 |
+| CloudFront | 1 | 22 |
 | Bedrock AgentCore | 0 | 21 |
 | Glue | 0 | 21 |
 | Network Manager | 0 | 21 |
@@ -190,6 +191,7 @@
 | Service Catalog | 0 | 13 |
 | Transfer Family | 0 | 13 |
 | WAF Classic Regional | 0 | 13 |
+| Other | 0 | 12 |
 | AppSync | 0 | 12 |
 | Bedrock | 0 | 12 |
 | FSx | 0 | 12 |
@@ -202,8 +204,9 @@
 | DMS (Database Migration) | 0 | 11 |
 | EBS (EC2) | 3 | 11 |
 | ECS (Elastic Container) | 0 | 11 |
+| End User Messaging SMS | 0 | 11 |
 | DynamoDB | 0 | 10 |
-| ECR (Elastic Container Registry) | 0 | 10 |
+| ECR (Elastic Container Registry) | 1 | 10 |
 | ElastiCache | 0 | 10 |
 | Lake Formation | 0 | 10 |
 | Managed Streaming for Kafka | 0 | 10 |
@@ -223,7 +226,6 @@
 | Network Firewall | 0 | 9 |
 | CloudWatch Observability Admin | 0 | 9 |
 | Organizations | 0 | 9 |
-| End User Messaging SMS | 0 | 9 |
 | AMP (Managed Prometheus) | 0 | 9 |
 | VPC IPAM (IP Address Manager) | 0 | 9 |
 | WAF | 0 | 9 |
@@ -249,7 +251,6 @@
 | Redshift Serverless | 0 | 7 |
 | Resilience Hub V2 | 0 | 7 |
 | S3 Tables | 0 | 7 |
-| Other | 0 | 6 |
 | Athena | 0 | 6 |
 | CodeBuild | 0 | 6 |
 | Device Farm | 0 | 6 |
@@ -259,7 +260,7 @@
 | Lex V2 Models | 0 | 6 |
 | Location | 0 | 6 |
 | Network Security Manager | 0 | 6 |
-| SNS (Simple Notification) | 0 | 6 |
+| SNS (Simple Notification) | 1 | 6 |
 | Verified Access | 0 | 6 |
 | X-Ray | 0 | 6 |
 | ACM PCA (Certificate Manager Private Certificate Authority) | 0 | 5 |
@@ -271,7 +272,7 @@
 | SES Mail Manager | 0 | 5 |
 | Elemental MediaLive | 0 | 5 |
 | S3 Files | 0 | 5 |
-| Secrets Manager | 0 | 5 |
+| Secrets Manager | 1 | 5 |
 | Security Lake | 0 | 5 |
 | Cloud Map | 0 | 5 |
 | Verified Permissions | 0 | 5 |
@@ -312,6 +313,7 @@
 | Cognito Identity | 0 | 3 |
 | Control Tower | 0 | 3 |
 | DynamoDB Accelerator (DAX) | 0 | 3 |
+| DevOps Agent | 0 | 3 |
 | FIS (Fault Injection Simulator) | 0 | 3 |
 | FMS (Firewall Manager) | 0 | 3 |
 | SSO Identity Store | 0 | 3 |
@@ -348,7 +350,6 @@
 | Cost Optimization Hub | 0 | 2 |
 | Connect Customer Profiles | 0 | 2 |
 | Data Pipeline | 0 | 2 |
-| DevOps Agent | 0 | 2 |
 | Directory Service Data | 0 | 2 |
 | ECR Public | 0 | 2 |
 | Elastic Transcoder | 0 | 2 |
@@ -419,22 +420,22 @@
 ### google
 | Service | Curated | Generated |
 |---|---:|---:|
-| Compute Engine | 4 | 76 |
+| Compute Engine | 5 | 76 |
 | Identity-Aware Proxy | 0 | 56 |
 | Dataplex | 0 | 46 |
-| Other | 0 | 44 |
-| Load Balancing | 0 | 43 |
+| Other | 2 | 44 |
+| Load Balancing | 4 | 43 |
 | Apigee | 0 | 42 |
-| Vertex AI | 0 | 33 |
-| VPC Network | 3 | 32 |
+| Vertex AI | 0 | 34 |
+| VPC Network | 5 | 32 |
 | Network Security | 0 | 29 |
 | Network Services | 0 | 28 |
 | Chronicle | 0 | 25 |
 | Firewall | 1 | 22 |
 | Cloud Healthcare | 0 | 22 |
 | Cloud (Stackdriver) Logging | 0 | 22 |
+| Discovery Engine | 0 | 20 |
 | Cloud IAM | 0 | 20 |
-| Discovery Engine | 0 | 19 |
 | Gemini for Google Cloud | 0 | 19 |
 | Cloud Storage | 1 | 19 |
 | Data Catalog | 0 | 18 |
@@ -454,8 +455,8 @@
 | Security Command Center (SCC) v2 API | 0 | 14 |
 | Oracle Database | 0 | 13 |
 | BigLake Hive Metastore | 0 | 12 |
+| Dialogflow | 0 | 12 |
 | Cloud Key Management Service | 2 | 12 |
-| Dialogflow | 0 | 11 |
 | Cloud (Stackdriver) Monitoring | 0 | 11 |
 | Google Cloud NetApp Volumes | 0 | 11 |
 | Secret Manager | 0 | 11 |
@@ -467,26 +468,27 @@
 | Certificate Authority Service | 0 | 10 |
 | Secure Source Manager | 0 | 10 |
 | Customer Engagement Suite | 0 | 9 |
+| Dataform | 0 | 9 |
 | Cloud DNS | 1 | 9 |
 | Service Directory | 0 | 9 |
 | Tags | 0 | 9 |
 | Cloud VMware Engine | 0 | 9 |
 | Cloud Workstations | 0 | 9 |
 | App Engine | 0 | 8 |
+| Backup and DR Service | 0 | 8 |
 | BeyondCorp | 0 | 8 |
 | Contact Center AI Insights | 0 | 8 |
 | Firebase App Check | 0 | 8 |
 | Identity Platform | 0 | 8 |
+| API Hub | 0 | 7 |
 | Colab Enterprise | 0 | 7 |
 | Cloud Endpoints | 0 | 7 |
 | Firestore | 0 | 7 |
-| API Hub | 0 | 6 |
+| App Lifecycle Manager (SaaS Runtime) | 0 | 7 |
 | Artifact Registry | 0 | 6 |
-| Backup and DR Service | 0 | 6 |
 | Certificate Manager | 0 | 6 |
 | Container Registry | 0 | 6 |
 | Data Loss Prevention | 0 | 6 |
-| Dataform | 0 | 6 |
 | Anthos On-Prem | 0 | 6 |
 | Managed Kafka | 0 | 6 |
 | Observability | 0 | 6 |
@@ -495,9 +497,12 @@
 | BigQuery Reservation | 0 | 5 |
 | Cloud Billing | 0 | 5 |
 | Binary Authorization | 0 | 5 |
+| Cloud Identity | 0 | 5 |
 | Cloud Run | 0 | 5 |
 | Cloud Build v2 | 0 | 5 |
+| Application Design Center | 0 | 5 |
 | Firebase App Hosting | 0 | 5 |
+| Memorystore (Redis) | 0 | 5 |
 | Resource Manager | 0 | 5 |
 | Agent Identity | 0 | 4 |
 | AlloyDB | 0 | 4 |
@@ -513,7 +518,6 @@
 | Gemini Data Analytics | 0 | 4 |
 | Network Management | 0 | 4 |
 | Parameter Manager | 0 | 4 |
-| Memorystore (Redis) | 0 | 4 |
 | Security Command Center Management (SCC) | 0 | 4 |
 | Cloud Source Repositories | 0 | 4 |
 | Vertex AI Workbench | 0 | 4 |
@@ -522,6 +526,7 @@
 | Cloud Build | 0 | 3 |
 | ContainerAzure | 0 | 3 |
 | DatabaseMigrationService | 0 | 3 |
+| Dataflow | 0 | 3 |
 | Dataproc on GDC | 0 | 3 |
 | Datastream | 0 | 3 |
 | Google Distributed Cloud Edge | 0 | 3 |
@@ -536,12 +541,11 @@
 | Managed Microsoft Active Directory | 0 | 2 |
 | Agent Registry | 0 | 2 |
 | BigQuery Data Transfer | 0 | 2 |
-| Cloud Identity | 0 | 2 |
 | Cloud Quotas | 0 | 2 |
 | Managed Service for Apache Airflow | 0 | 2 |
 | ContainerAws | 0 | 2 |
 | Kubernetes (Container) Engine | 1 | 2 |
-| Dataflow | 0 | 2 |
+| Data Lineage | 0 | 2 |
 | Document AI Warehouse | 0 | 2 |
 | Firebaserules | 0 | 2 |
 | Application Integration | 0 | 2 |
@@ -566,7 +570,6 @@
 | Cloud Composer | 0 | 1 |
 | Infrastructure Manager | 0 | 1 |
 | ContainerAttached | 0 | 1 |
-| Data Lineage | 0 | 1 |
 | DataPipeline | 0 | 1 |
 | Cloud Deployment Manager | 0 | 1 |
 | Essential Contacts | 0 | 1 |
@@ -607,6 +610,6 @@ Remaining referenced-but-not-curated (policy-document family aws_*_policy, IAM b
 - GCP machine types, GKE versions, SQL tiers, zones: live pickers (gcpOfferings.ts).
 - Remaining free-text variation fields (EBS volume type, GCP disk type, Lambda runtime) have no host payload yet — backend work, listed in the audit §7.6.
 
-## Next capture
+## Recapture (done 11 Dec 2026)
 
-Recapture generated schemas at azurerm 5.16.0 / aws 6.75.0 / google 8.12.0 via the existing provider-index pipeline, then re-run this comparison; types appearing since capture are the only true "not in CloudForge anywhere" resource gap.
+Generated schemas recaptured at azurerm **5.16.0** (1,115 resources, +6), aws **6.75.0** (1,775, +9), google **8.12.0** (1,423, +27) via `scripts/capture-provider-schemas.mjs` + `scripts/import-provider-forms.mjs --source Z:\CLOUDLAB FORGE 3.0`. New catalogue icon seed regenerated; 42 `unreviewed` provider-intelligence records added for the new types. Documentation evidence remains at the local provider-repo revisions (supplementary by design). Next recapture when registry latest advances again.

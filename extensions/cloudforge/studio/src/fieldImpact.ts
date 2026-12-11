@@ -46,13 +46,13 @@ export function fieldImpact(resource: Resource, path: string[], schema?: HostFor
 	const type = resourceDefinition(resource).type;
 	// Explicit provider documentation, pinned to the bundled snapshot versions. Never carry these
 	// rules into another live provider version without matching evidence.
-	if (type === 'azurerm_resource_group' && (!version || version === '5.14.0') && ['name', 'location'].includes(field)) {
-		return { kind: 'replacement', source: 'Provider docs · AzureRM 5.14.0', docsUrl: 'https://registry.terraform.io/providers/hashicorp/azurerm/5.14.0/docs/resources/resource_group' };
+	if (type === 'azurerm_resource_group' && (!version || version === '5.16.0') && ['name', 'location'].includes(field)) {
+		return { kind: 'replacement', source: 'Provider docs · AzureRM 5.16.0', docsUrl: 'https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/resource_group' };
 	}
-	if (type === 'google_compute_instance' && (!version || version === '8.10.0')) {
-		const docsUrl = 'https://registry.terraform.io/providers/hashicorp/google/8.10.0/docs/resources/compute_instance';
-		if (['name', 'hostname', 'metadata_startup_script', 'resource_policies'].includes(field)) { return { kind: 'replacement', source: 'Provider docs · Google 8.10.0', docsUrl }; }
-		if (['machine_type', 'min_cpu_platform', 'service_account'].includes(field)) { return { kind: 'restart', source: 'Provider docs · Google 8.10.0', docsUrl }; }
+	if (type === 'google_compute_instance' && (!version || version === '8.12.0')) {
+		const docsUrl = 'https://registry.terraform.io/providers/hashicorp/google/8.12.0/docs/resources/compute_instance';
+		if (['name', 'hostname', 'metadata_startup_script', 'resource_policies'].includes(field)) { return { kind: 'replacement', source: 'Provider docs · Google 8.12.0', docsUrl }; }
+		if (['machine_type', 'min_cpu_platform', 'service_account'].includes(field)) { return { kind: 'restart', source: 'Provider docs · Google 8.12.0', docsUrl }; }
 	}
 	return undefined;
 }

@@ -218,7 +218,7 @@ export function detectTechnicalGraphPatterns(
 			memberNodeIds: [...memberSet].sort(),
 			roles,
 			evidenceSummary: `Evidenced AWS VPC with ${parts.join(', ')} connected via explicit references.`,
-			caveat: 'AWS research docs are not version-matched to catalogue 6.73.1; verify route tables, NACLs, and security groups in live schema/plan.',
+			caveat: 'AWS research docs are not version-matched to catalogue 6.75.0; verify route tables, NACLs, and security groups in live schema/plan.',
 		});
 	}
 
