@@ -7,16 +7,16 @@
 ---
 ## 1. Executive Summary
 
-**Current Resource Count:** 66 total across 3 providers  
+**Current Resource Count:** 71 curated total across 3 providers (corrected 11 Dec 2026 — see Addendum §7)  
 **Target Count (per HANDOFF):** 58 (21 Azure + 20 AWS + 17 GCP)  
-**Status:** ✅ **Exceeds targets by 8 resources**  
+**Status:** ✅ **Exceeds targets**  
 
 **Key Findings:**
-- Azure catalog: **29 resources** (target: 21) — 8 over target
-- AWS catalog: **20 resources** (target: 20) — on target
-- GCP catalog: **17 resources** (target: 17) — on target
-- All 66 resources carry the **9 A1 metadata fields** (`helpUrl`, `tutorialUrl`, `riskGuidance`, `provider`, `versionApplicability`, `sensitivity`, `sourceProvenance`, `verificationDate`, `placeholder`)
-- **452/453 tests pass** (1 pre-existing failure unrelated to changes)
+- Azure catalog: **32 resources** (target: 21)
+- AWS catalog: **22 resources** (target: 20)
+- GCP catalog: **17 resources** (target: 17)
+- The 9 A1 metadata fields exist on the type but are **not** present on every attribute — measured coverage in §7.2
+- **518/518 tests pass** (11 Dec 2026)
 - **TypeScript**: `tsc --noEmit` clean
 
 ---
@@ -311,3 +311,96 @@ async function auditProviderResources(provider: ProviderId): Promise<CoverageRep
 4. Publish documentation site
 
 All changes are merged to `main` and ready for production use.
+
+---
+
+## 7. Addendum — 11 December 2026 re-audit (evidence-based corrections)
+
+Re-measured with a script over the curated catalogue (652 flattened attributes incl.
+children) on current `main`. **Several claims above are wrong and are corrected here.**
+
+### 7.1 Corrections to the original report
+
+| Claim (Dec 7) | Measured (Dec 11) |
+|---|---|
+| 66 curated resources (29/20/17) | **71 curated** (32 azurerm / 22 aws / 17 google) |
+| 452/453 tests pass | **518/518 pass** (`pnpm test`, 11 Dec 2026) |
+| "9 A1 fields on every attribute" | **False** — see §7.2 |
+| Generated catalogue "~200/~150/~100 modules" | **4,271 generated resources**: azurerm 1,109 (schema 5.14.0), aws 1,766 (6.73.0), google 1,396 (8.10.0); 211k+ editable paths per provenance.json |
+
+### 7.2 Metadata coverage — the real gaps (652 attrs)
+
+| Field | Present | Missing | Worst area |
+|---|---|---|---|
+| `helpUrl` | 320 (49.1%) | 332 | azurerm ref-only fields (`resource_group_name`, `location` on originals); 4 google resources have **zero** helpUrl (`google_compute_firewall`, `google_container_cluster`, `google_cloud_run_v2_service`, `google_pubsub_topic`); `aws_route_table_association` zero |
+| `tutorialUrl` | **7 (1.1%)** | 645 | All 7 are `learn.microsoft.com`. **AWS: 0/22 resources, GCP: 0/17 resources** have any official-docs link |
+| `riskGuidance` | 163 (25.0%) | 489 | Original resources; only set where author judged risk |
+| `provider` | 184 (28.2%) | 468 | Only on newer/added resources (~all azurerm additions), absent on originals |
+| `versionApplicability` | 5 (0.8%) | 647 | Only `disk_size_gb` fields |
+| `sensitivity` | 181 (27.8%) | 471 | — |
+| `sourceProvenance` / `verificationDate` | 590 (90.5%) | 62 | The 62 missing are almost all **block parents** (`os_disk`, `ip_configuration`, `security_rule`, …) |
+| `placeholder` | 82 (12.6%) | 570 | Only `name`-style fields |
+
+All 320 `helpUrl`s point at `registry.terraform.io` (good). Zero AWS (`docs.aws.amazon.com`) or GCP (`cloud.google.com`) tutorial links exist — this is the "question-mark → official docs" gap.
+
+### 7.3 Reference-chain findings (new)
+
+| # | Finding | Severity |
+|---|---|---|
+| F1 | 7 `refTypes` point at types **not in the curated catalogue**: `azurerm_application_security_group`, `azurerm_key_vault_key` ×2, `aws_kms_key` ×3, `google_kms_crypto_key`. All 4 exist in the generated catalogue, so canvas references work only after the generated palette loads them; a curated-only workflow cannot create the target. **Fix: curate these 4 types** (cheap, closes the KMS/app-SG chains in all 3 providers). | Medium |
+| F2 | `parents`, `inherit`, `refAttr`→`exported`: **0 broken** — verified clean. | ✅ |
+| F3 | `dataArgs` on aws_vpc/aws_subnet/aws_security_group use `"id"`, aws_instance `"instance_id"`, aws_db_instance `"db_instance_identifier"` — not resource attributes, but plausible data-source lookup keys. Generated catalogue emits `dataArgs: []` for everything, so there is no machine check. **Verify against provider docs; add a test that curated dataArgs ⊆ generated data-source schema once the generator emits them.** | Low |
+| F4 | Incomplete hardcoded enums: `storage_account_type` options on VM os_disk/data_disk, VMSS and `azurerm_managed_disk` list only `Standard_LRS/StandardSSD_LRS/Premium_LRS` — missing `StandardSSD_ZRS`, `Premium_ZRS`, `UltraSSD_LRS`. The select now *restricts* users below provider capability (live disk-SKU offerings override it when hosted). Same audit needed for `azurerm_lb.sku`, gateway SKU lists. | Medium |
+
+### 7.4 Curated vs generated catalogue (architecture finding)
+
+- Curated (71) is a **lite pre-load subset**; `getDef()` prefers formSchemas → generated → curated, and loading the generated catalogue merges curated `parents`/`inherit`/`container` back in (`index.ts`). `providerForms.test.ts` proves every generated non-readOnly path reaches the form after load.
+- **First-paint gap:** before `ensureTypes()` completes, curated forms are sparse (e.g. AKS curated 19 paths vs 323 generated; App Gateway 33 vs 279; `google_container_cluster` 6 vs 822). The form already shows a "Documented fields are not available yet…" hint — but there is no loading-vs-loaded distinction in the audit. Improvement: skeleton/loading state keyed on `providerIndexLoaded()` instead of hint text.
+- **Version skew to fix:** `index.ts` claims azurerm verifiedAgainst `v5.13.0` with constraint `~> 5.12`, but the generated schema captured is **5.14.0**. AWS: constraint `~> 6.70`, verifiedAgainst `v6.73.1`, but schema capture is **6.73.0** and `declaredVersionTagAvailable: false` in provenance — the AWS "verified" claim is weaker than the other two and should be labelled as such.
+
+### 7.5 Region/location handling (today's actual behaviour, not Brainboard)
+
+What exists on `main` now (post-dates the first audit):
+- **Region picker exists**: `ResourceFields.tsx:828` renders a Region `SchemaField` when `regionAttribute()` finds a writable `location`/`region` attr (`fieldBindings.ts:69`). Options = live `cloudRegions` payload merged over 4-entry fallbacks in `fixture.ts:31-35` (`resolveProviderRegions`, `serviceAdapter.ts:1330`). Stored values are display labels (`UK South`), normalised by `regionMatch.ts`/`regionCode`.
+- **New resources default to `providerRegions[provider][0]`** (`App.tsx` palette creation) — i.e. every new resource starts in UK South / eu-west-2 / europe-west2 regardless of project/account default. No per-architecture or per-account default region setting was found.
+- **GCP gap**: `regionAttribute()` only checks `location`/`region`, never `zone`. `google_compute_instance`/`google_compute_disk` (zone-only) get **no Region picker**; the zone field is plain text plus a live-zones button (`GCP_ZONE_RESOURCE_TYPES` = instance, disk, template). `resource.region` (a GCP *region*) and `settings.zone` (a *zone*) are conflated in offerings lookups (`resource.settings.zone || resource.region`, `ResourceFields.tsx:391,427,652`).
+- **AWS gap**: curated resources mostly have no region attr; the picker appears only after the generated catalogue loads the provider-v6 per-resource `region` argument. `availability_zone` is free text except live AZ offerings for 4 types (`AWS_AZ_RESOURCE_TYPES`: subnet, ebs_volume, instance, db_instance).
+- **No cross-region validation anywhere**: grep for same/different-region diagnostics = 0. `providerKnowledge.ts` contains text constraints ("Instance zone and subnetwork region must be compatible") but nothing enforces them. Implementable checks: subnet↔VNet location, NIC/subnet↔VM location, GCP disk zone↔instance zone, EBS volume AZ↔instance/subnet AZ.
+- **No visual region grouping** on canvas (no Brainboard-style region containers/badges); region is only the form field + `Resource.region` string.
+
+### 7.6 Live-offerings (Cloud SDK) coverage matrix — gaps
+
+Live pickers exist (`ResourceFields.tsx`): Azure VM sizes/images/zones, AKS versions, managed-disk SKUs, storage SKUs, Postgres flexible (type not curated); AWS EC2 types, EKS versions, RDS class/engine, AZs, VPC inventory; GCP machine types, GKE versions, SQL tiers, zones, networks inventory.
+
+Gaps vs curated catalogue:
+- Azure **VMSS `sku`** (Linux+Windows) has no live offerings (only `azurerm_linux/windows_virtual_machine` in `AZURE_VM_RESOURCE_TYPES`); `azurerm_mssql_database` (legacy fixture default) is not curated at all.
+- AWS: no live pickers for EBS volume `type`/`iops`, Lambda `runtime`/`memory_size`, `aws_launch_template` is referenced by offerings code but not curated.
+- GCP: no live picker for `google_compute_disk.type`; `google_compute_instance_template` referenced in offerings code but not curated.
+
+### 7.7 Documentation links in the UI
+
+- `SchemaField.tsx:71` renders the help popover (CircleHelp icon) **only when `definition.description` is present** — true for all curated attrs today, but generated-only fields rely on generated descriptions.
+- Links render inside the popover via `fieldHelpLinks()` (`fieldHelp.ts:32`, https-only). Tutorial link label is generic "Tutorial" — with only 7 tutorialUrls (all Azure), the AWS/GCP experience is docs-popover-only.
+
+### 7.8 Icons
+
+11 curated `icon` filenames do not literally exist under `assets/catalog-icons/` (e.g. `azure/azure-snapshots.svg` vs bundled `azure-disks-snapshots.svg`; `gcp/gcp-cloud-key-management.svg` vs `gcp-key-management-service.svg`). Resolution falls back through `catalogueIconSeed`/`coreIcons`, so this is a *verify-visually-in-Workbench* item, not a proven break.
+
+### 7.9 Modules
+
+No curated module catalogue exists (`ModuleDef` type only). Modules are source references inspected at runtime by the Rust host (Stage 7 UI in `ResourceFields.tsx`) — registry-module browsing is not integrated. Improvement path: backend registry search → module palette entry → existing inspection flow (do not hand-curate module schemas).
+
+### 7.10 Prioritised improvement list (additions to §5)
+
+| # | Item | Effort | Why |
+|---|---|---|---|
+| A | Curate 4 missing ref targets (`azurerm_key_vault_key`, `azurerm_application_security_group`, `aws_kms_key`, `google_kms_crypto_key`) | S | Closes all 7 broken curated chains (F1) |
+| B | Metadata sweep #2: `helpUrl` on all ref-only/`location` fields + 62 block parents; `tutorialUrl` for AWS/GCP top resources (`docs.aws.amazon.com`, `cloud.google.com`) | M | §7.2 — the "question mark" links users asked for |
+| C | Fix incomplete `options` enums (`storage_account_type` et al.) or drop options where live offerings own the list | S | F4 — curated selects currently forbid valid values offline |
+| D | Cross-region diagnostics (subnet↔VNet, disk↔instance zone, EBS AZ↔instance AZ) in `diagnostics.ts`/`providerRules` | M | §7.5 — text constraints exist, enforcement doesn't |
+| E | GCP: include `zone` in `regionAttribute()` (region→zone two-step picker) | M | §7.5 — zone-only resources have no Region picker |
+| F | Per-architecture/account default region instead of `providerRegions[0]` for new resources | S | §7.5 — every new resource silently starts UK-first |
+| G | Version-skew cleanup in `index.ts` (azurerm 5.13→5.14; label AWS verified-claim weaker) | S | §7.4 |
+| H | Loading-vs-loaded form state for pre-`ensureTypes` curated forms | M | §7.4 |
+| I | Live offerings: VMSS sku, EBS volume type, GCP disk type | M | §7.6 |
+| J | Workbench visual pass: icon fallbacks (§7.8), help-popover check on AWS/GCP fields | S | Needs running app |
