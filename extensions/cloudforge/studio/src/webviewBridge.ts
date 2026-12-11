@@ -49,6 +49,18 @@ export interface HostGraphSnapshot {
 	readonly diagnostics: readonly HostDiagnosticSummary[];
 }
 
+export type StudioRestoreScope = 'full' | 'code' | 'canvas' | 'files';
+
+export interface StudioRestorePlan {
+	readonly planToken: string;
+	readonly targetLabel: string;
+	readonly sentence: string;
+	readonly blocked: boolean;
+	readonly fileOperations: readonly { name: string; op: 'create' | 'replace' | 'delete'; addedLines: number; removedLines: number }[];
+	readonly resourceChanges: readonly { address: string; change: string }[];
+	readonly findings: readonly { severity: string; message: string; address?: string; file?: string }[];
+}
+
 export interface HostLiveBufferFileState {
 	readonly relativePath: string;
 	readonly kind: 'hcl' | 'tfvars' | 'lockfile';
@@ -811,6 +823,8 @@ export type HostInboundMessage =
 	| { readonly type: 'openExport' }
 	| { readonly type: 'openTemplates' }
 	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
+	| { readonly type: 'studioRestorePlan'; readonly requestId: number; readonly result: { readonly plan?: StudioRestorePlan; readonly choices?: readonly string[]; readonly error?: string } }
+	| { readonly type: 'studioRestoreApplied'; readonly requestId: number; readonly ok: boolean }
 	| { readonly type: 'exportResult'; readonly ok: boolean; readonly message: string }
 	| { readonly type: 'applyBundleLayout'; readonly architecture: unknown }
 	| { readonly type: 'requestTemplateLayout'; readonly requestId: string; readonly addresses?: readonly string[] }
@@ -841,6 +855,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
+	| { readonly type: 'requestStudioRestore'; readonly requestId: number; readonly revisionId: string; readonly scope: StudioRestoreScope; readonly files: readonly string[] }
+	| { readonly type: 'applyStudioRestore'; readonly requestId: number; readonly planToken: string }
 	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }

@@ -6,10 +6,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHcl } from './cloudlab-core/hcl.ts';
 import { sampleArchitecture } from './fixture.ts';
-import { missingProjectFiles, newResourceFile, parseScaffoldInventory, variableBlock } from './projectFiles.ts';
+import { missingProjectFiles, newResourceFile, parseScaffoldInventory, variableBlock, variableTerraformEdits } from './projectFiles.ts';
 import type { Architecture } from './model.ts';
 
 const blank = { files: ['main.tf'], blocks: [], requiredProviders: [], hasBackend: false, unparsed: [] };
+
+test('live variable saves use the declaring file and preserve source-only and preview values', () => {
+	const variable = { id: 'prefix', name: 'prefix', type: 'string' as const, description: '', sensitive: false, defaultValue: 'app' };
+	const protectedVar = { ...variable, id: 'computed', name: 'computed' };
+	const before = { ...sampleArchitecture(), variables: [variable, protectedVar] };
+	const after = { ...before, variables: [{ ...variable, defaultValue: '${literal}' }, { ...protectedVar, defaultValue: 'edit' }, { ...variable, id: 'fresh', name: 'fresh', value: 'preview only' }] };
+	const source = [{ name: 'prefix', file: 'main.tf', sensitive: false }, { name: 'computed', file: 'main.tf', sensitive: false, default: { kind: 'expression' as const, text: 'local.value' } }];
+	const edits = variableTerraformEdits(before, after, source);
+	assert.deepEqual([...edits.keys()], ['main.tf', 'variables.tf']);
+	assert.match(edits.get('main.tf')!.base.join(''), /default = "app"/);
+	assert.match(edits.get('main.tf')!.contents.join(''), /default = "\$\$\{literal\}"/);
+	assert.doesNotMatch(edits.get('main.tf')!.contents.join(''), /computed/);
+	assert.doesNotMatch(edits.get('variables.tf')!.contents.join(''), /preview only/);
+});
 
 test('a project with only resources is offered versions, providers, variables and outputs', () => {
 	const architecture: Architecture = { ...sampleArchitecture(), variables: [{ id: 'v1', name: 'space', type: 'list(string)', description: 'Ranges', sensitive: false, defaultValue: ['10.0.0.0/16'] }] };

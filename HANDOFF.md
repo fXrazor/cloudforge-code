@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Studio restore, variables and container hit targets — 11 December 2026
+
+Desktop worktree `canvas-code-sync`, branch `codex/app-audit-dec10`, was based on `aa24a6f745fe` before the follow-up fixes. Studio owns the restore modal, variable entry points, and canvas hit targets. The desktop history host owns guarded restore planning and application. See [verification and remaining native checks](docs/cloudforge/app-audit-2026-12-10.md#studio-restore-variables-and-nested-selection).
+
 ## Studio save status, session steps and template imports — 10 December 2026
 
 Desktop branch `codex/app-audit-dec10` in the canvas-code-sync worktree, based on `de63c9e2e14c`. Studio owns live-save feedback and the session list. The desktop extension owns template file planning and routes the post-import Organise action to the existing Studio dialog. See the [audit and remaining Windows checks](docs/cloudforge/app-audit-2026-12-10.md#studio-live-save-session-steps-and-template-imports).

@@ -105,7 +105,7 @@ export function HistoryPanel({ state, live, onRefresh, onUndo, onOpenFile, onOpe
 				{revisions ? <ol>
 					<li>Pick a step in the list. Its time and changed files show at the bottom of this panel.</li>
 					<li>Click a file to compare that step with the file on disk. Comparing never changes anything.</li>
-					<li>Choose <strong>Restore…</strong> at the bottom. The Restore Center shows the plan: everything, code only, chosen files or canvas only, and exactly what will change. Nothing is written yet.</li>
+					<li>Choose <strong>Restore…</strong> at the bottom. Review the plan in Studio and choose everything, code only, chosen files or canvas only.</li>
 					<li>Confirm the plan. CloudForge first saves your current state as a checkpoint, so <strong>Undo restore</strong> in the Restore Center brings it back.</li>
 					<li>Restore only changes files in this project. It never runs Terraform and does not change what is deployed.</li>
 				</ol> : <ol>

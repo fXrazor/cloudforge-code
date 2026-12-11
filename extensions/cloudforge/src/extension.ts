@@ -2455,6 +2455,8 @@ export function activate(context: ExtensionContext): void {
 		},
 		onOpenSource: openNodeSource,
 		onOpenSourceLocation: openSourceLocation,
+		onPlanStudioRestore: (ref, revisionId, scope, files) => restorePanel.planForStudio(ref, revisionId, scope, files),
+		onApplyStudioRestore: (ref, token) => restorePanel.apply(ref, token),
 		onCompareHistoryFile: async (workspaceId, architectureId, fileName, stepId) => {
 			if (stepId && /^[0-9a-f]{32}$/.test(stepId)) {
 				await commands.executeCommand('cloudforge.restoreCenter.diffRevisionFile', workspaceId, architectureId, stepId, fileName);
@@ -2729,7 +2731,7 @@ export function activate(context: ExtensionContext): void {
 					steps: studioHistorySteps(revisions.value, baseScope.fileName),
 					scope: {
 						...baseScope,
-						restore: l10n.t('Every save, layout change, AI change and template import of this architecture. Restore… opens the Restore Center plan; nothing changes until you confirm, and Terraform never runs.'),
+						restore: l10n.t('Every save, layout change, AI change and template import of this architecture. Restore… previews the plan in Studio. Terraform never runs during a restore.'),
 						source: 'revisions' as const,
 					},
 				};

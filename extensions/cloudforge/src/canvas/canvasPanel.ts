@@ -94,6 +94,8 @@ export interface CanvasPanelHost {
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
 	/** Opens a diff of one saved step, or the current file when the row is not a saved step. Writes nothing. */
 	onCompareHistoryFile?(workspaceId: string, architectureId: string, fileName: string, stepId?: string): Promise<void>;
+	onPlanStudioRestore?(ref: { workspaceId: string; architectureId: string }, revisionId: string, scope: 'full' | 'code' | 'canvas' | 'files', files: readonly string[]): Promise<{ plan?: { planToken: string }; error?: string }>;
+	onApplyStudioRestore?(ref: { workspaceId: string; architectureId: string }, planToken: string): Promise<boolean>;
 	onRefresh(workspaceId: string, architectureId: string): Promise<void>;
 	onRequestValidation?(
 		graph: CanvasGraphSnapshot,
@@ -281,6 +283,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private pendingSelectNodeId: string | undefined;
 	private pendingOpenExport = false;
 	private pendingOpenTemplates = false;
+	private studioRestoreRequest: { requestId: number; workspaceId: string; architectureId: string; planToken?: string } | undefined;
 	private readonly disposables: Disposable[] = [];
 	/** JSON documents opened from a resource argument, by file URI. */
 	private readonly jsonDocuments = new Map<string, { readonly nodeId: string; readonly attribute: string }>();
@@ -1675,6 +1678,26 @@ export class CloudForgeCanvasPanel implements Disposable {
 					return;
 				}
 				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId, graph.architectureId, graph.architectureName);
+				await this.postRecoveryHistory();
+				return;
+			}
+			case 'requestStudioRestore': {
+				const graph = this.graph;
+				if (!graph || !this.host.onPlanStudioRestore) { return; }
+				const request = { requestId: message.requestId, workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+				this.studioRestoreRequest = request;
+				const result = await this.host.onPlanStudioRestore(request, message.revisionId, message.scope, message.files);
+				if (this.studioRestoreRequest !== request || this.graph?.workspaceId !== request.workspaceId || this.graph.architectureId !== request.architectureId) { return; }
+				this.studioRestoreRequest = { ...request, planToken: result.plan?.planToken };
+				this.post({ type: 'studioRestorePlan', requestId: request.requestId, result });
+				return;
+			}
+			case 'applyStudioRestore': {
+				const request = this.studioRestoreRequest;
+				if (!request || request.requestId !== message.requestId || request.planToken !== message.planToken || this.graph?.workspaceId !== request.workspaceId || this.graph.architectureId !== request.architectureId) { return; }
+				this.studioRestoreRequest = undefined;
+				const ok = await this.host.onApplyStudioRestore?.(request, message.planToken) ?? false;
+				this.post({ type: 'studioRestoreApplied', requestId: request.requestId, ok });
 				await this.postRecoveryHistory();
 				return;
 			}

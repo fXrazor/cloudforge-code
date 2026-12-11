@@ -989,6 +989,12 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 /* Infrastructure hierarchy is a model projection, separate from drawing frames. */
 .resource-container { position: relative; width: 100%; height: 100%; border: 1px solid var(--frame-border); border-radius: 8px; background: color-mix(in srgb, var(--canvas) 20%, transparent); text-align: left; }
 .resource-container.is-selected { border-color: var(--accent); }
+.react-flow__node:has(> .resource-container), .react-flow__node:has(> .board-item.frame) { pointer-events: none !important; }
+.resource-container-heading, .board-item.frame .frame-label,
+.resource-container .react-flow__handle, .react-flow__node:has(> .resource-container) .react-flow__resize-control,
+.react-flow__node:has(> .board-item.frame) .react-flow__resize-control { pointer-events: auto; }
+.container-border-hit { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.container-border-hit > rect { pointer-events: stroke; }
 .resource-container-heading { height: 44px; display: flex; align-items: center; gap: 7px; padding: 0 12px; border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; background: var(--surface); font-size: 12px; }
 .resource-container-heading img { width: 22px; height: 22px; }
 .resource-container-heading strong { max-width: 44%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
@@ -1025,7 +1031,13 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 /* The History tab fills the inspector: steps grow, the selected step and its buttons sit at the very bottom. */
 .inspector-content-history { display: flex; flex-direction: column; }
 .inspector-content-history > .history-panel { flex: 1 0 auto; display: flex; flex-direction: column; }
-.history-panel-bottom { position: sticky; bottom: 0; z-index: 2; margin-top: auto; border-top: 1px solid var(--border); background: var(--panel, var(--surface)); }
+.history-panel-bottom { position: sticky; bottom: 0; z-index: 2; margin-top: auto; border-top: 1px solid var(--border); background: var(--panel-solid, var(--surface)); }
+.studio-restore-dialog { overflow-wrap: anywhere; }
+.studio-restore-dialog fieldset { display: grid; gap: 7px; border: 1px solid var(--border); margin: 12px 0; padding: 10px; max-height: 32vh; overflow-y: auto; }
+.studio-restore-dialog fieldset label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; }
+.studio-restore-dialog fieldset label > span { grid-column: 2; color: var(--muted); }
+.studio-restore-dialog .studio-restore-file { margin-left: 18px; }
+.studio-restore-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .history-panel-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 12px; }
 .history-guide ol { margin: 4px 0 0; padding-left: 18px; }
 .history-guide ol li { margin: 3px 0; }

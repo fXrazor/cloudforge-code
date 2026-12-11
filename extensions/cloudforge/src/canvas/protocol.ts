@@ -1244,6 +1244,8 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'openTemplates';
 	}
 	| { readonly type: 'organiseImportedFile'; readonly fileName: string }
+	| { readonly type: 'studioRestorePlan'; readonly requestId: number; readonly result: unknown }
+	| { readonly type: 'studioRestoreApplied'; readonly requestId: number; readonly ok: boolean }
 	| {
 		readonly type: 'exportResult';
 		readonly ok: boolean;
@@ -1304,6 +1306,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'openRestoreCenter'; readonly revisionId?: string }
 	| { readonly type: 'restoreRecoverySnapshot'; readonly snapshotId: string }
 	| { readonly type: 'revertHistoryStep'; readonly stepId: string }
+	| { readonly type: 'requestStudioRestore'; readonly requestId: number; readonly revisionId: string; readonly scope: 'full' | 'code' | 'canvas' | 'files'; readonly files: readonly string[] }
+	| { readonly type: 'applyStudioRestore'; readonly requestId: number; readonly planToken: string }
 	/** Compare one saved step's file with the file on disk. No step id opens the current file. */
 	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: Readonly<Record<string, unknown>> | null }
@@ -1847,6 +1851,16 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return isOpaqueRecoveryId(value.snapshotId) ? { type: 'restoreRecoverySnapshot', snapshotId: value.snapshotId } : undefined;
 		case 'revertHistoryStep':
 			return isHistoryStepId(value.stepId) ? { type: 'revertHistoryStep', stepId: value.stepId } : undefined;
+		case 'requestStudioRestore': {
+			const { requestId, revisionId, scope, files } = value;
+			return typeof requestId === 'number' && Number.isSafeInteger(requestId) && typeof revisionId === 'string' && /^[0-9a-f]{32}$/.test(revisionId)
+				&& (scope === 'full' || scope === 'code' || scope === 'canvas' || scope === 'files')
+				&& Array.isArray(files) && files.length <= 256 && files.every(file => typeof file === 'string' && /^[A-Za-z0-9][A-Za-z0-9._ -]{0,200}\.tf(\.json)?$/i.test(file) && !file.includes('..'))
+				? { type: 'requestStudioRestore', requestId, revisionId, scope, files } : undefined;
+		}
+		case 'applyStudioRestore':
+			return typeof value.requestId === 'number' && Number.isSafeInteger(value.requestId) && typeof value.planToken === 'string' && /^hist-[0-9a-f]{32}$/.test(value.planToken)
+				? { type: 'applyStudioRestore', requestId: value.requestId, planToken: value.planToken } : undefined;
 		case 'compareHistoryFile': {
 			if (!isHistoryCompareFile(value.fileName)) {
 				return undefined;

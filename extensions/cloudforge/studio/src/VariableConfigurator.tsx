@@ -40,7 +40,7 @@ export function VariableConfigurator({variable,variables,isNew,usedBy,onChange,d
 		const issue=showIssue(kind,fallback?defaultIssue:valueIssue);const label=fallback?'Default value':'Value for this architecture';
 		return <section className="variable-value-section" aria-labelledby={id+'-'+kind+'-heading'}>
 			<div className="variable-value-heading"><h3 id={id+'-'+kind+'-heading'}>{label}</h3><label className="variable-enable"><input type="checkbox" checked={enabled} onChange={event=>(fallback?onDefaultSet:onValueSet)(event.target.checked)} aria-label={fallback?'Set default value':'Set architecture value'}/>{fallback?'Use a default':'Override default'}</label></div>
-			<p className="configurator-help">{fallback?'Fallback used when no value is assigned.':'An assigned value takes precedence over the default.'}</p>
+			<p className="configurator-help">{fallback?'Fallback in the Terraform variable declaration.':'Studio preview override. Use a Terraform variable-values file to set runtime values.'}</p>
 			{enabled?<><label className="sr-only" htmlFor={id+'-'+kind}>{label}</label><ValueControl id={id+'-'+kind} label={fallback?'Variable default value':'Variable value'} text={text} type={variable.type} sensitive={variable.sensitive} onChange={fallback?onDefaultText:onValueText} issue={issue} helpId={id+'-type-help '+id+'-'+kind+'-help'} onBlur={()=>setTouched(value=>({...value,[kind]:true}))}/><p className={issue?'configurator-error':'sr-only'} id={id+'-'+kind+'-help'}>{issue??''}</p></>:<p className="variable-unset">{fallback?'No default set.':'No architecture override.'}</p>}
 		</section>;
 	}
