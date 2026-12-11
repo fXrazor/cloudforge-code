@@ -21,13 +21,14 @@ export interface BlockDefinition {
 	children: BlockDefinition[];
 	required?: boolean;
 	description?: string;
+	helpUrl?: string;
 	attributes?: AttrDef[];
 }
 
 export function blockDefinitions(attributes: AttrDef[]): BlockDefinition[] {
 	return attributes.filter(attribute => attribute.type === 'block').map(attribute => ({
 		type: attribute.name, label: attribute.name.replaceAll('_', ' '), max: attribute.maxItems && attribute.maxItems > 0 ? attribute.maxItems : attribute.repeat ? Infinity : 1,
-		required: attribute.required, description: attribute.description, min: attribute.minItems,
+		required: attribute.required, description: attribute.description, helpUrl: attribute.helpUrl, min: attribute.minItems,
 		attributes: attribute.children?.filter(child => child.type !== 'block' && !child.readOnly) ?? [],
 		fields: Object.fromEntries((attribute.children ?? []).filter(child => child.type !== 'block' && child.default !== undefined).map(child => [child.name, typeof child.default === 'string' ? child.default : JSON.stringify(child.default)])),
 		children: blockDefinitions(attribute.children ?? [])
