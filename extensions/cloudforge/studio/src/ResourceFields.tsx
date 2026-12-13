@@ -5,7 +5,8 @@
 import { listedRegion, regionPatch } from './regionMatch.ts';
 import { Code2, ExternalLink, Trash2 } from 'lucide-react';
 import { VmSkuPicker } from './VmSkuPicker.tsx';
-import { useState, useSyncExternalStore, type Dispatch } from 'react';
+import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
+import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
@@ -31,7 +32,7 @@ export type AddChildResourceOptions = {
 };
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
-import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
+import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmPricesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
 import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
@@ -69,6 +70,9 @@ export interface ResourceModuleInspectionProps {
 export interface AzureVmOfferingsProps {
 	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmSizesPayload | null }>>;
 	readonly onLoad: (location: string, refresh?: boolean) => void;
+	/** Public list prices per region; optional so offline Studio keeps working without them. */
+	readonly pricesByLocation?: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmPricesPayload | null }>>;
+	readonly onLoadPrices?: (location: string, refresh?: boolean) => void;
 }
 
 export interface AzureAksOfferingsProps {
@@ -202,6 +206,17 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 		: undefined;
 	const liveVmZones = availableZonesForSku(matchedVmSku);
 	const vmRestrictionWarning = vmSkuRestrictionWarning(vmOfferingPayload, selectedVmSize, selectedVmZone);
+	const vmPriceState = vmLocation && azureVmOfferings?.pricesByLocation ? azureVmOfferings.pricesByLocation[vmLocation] : undefined;
+	const vmPrices = vmPriceState?.data ?? null;
+	const vmOs = vmPriceOs(typeName);
+	const selectedVmPrice = vmSkuPrice(vmPrices, selectedVmSize, vmOs);
+	const loadVmPrices = azureVmOfferings?.onLoadPrices;
+	// List prices are public and need no sign-in, so fetch them once per region as soon as a VM is shown.
+	useEffect(() => {
+		if (vmLocation && loadVmPrices && !vmPriceState) {
+			loadVmPrices(vmLocation);
+		}
+	}, [vmLocation, loadVmPrices, vmPriceState]);
 	function binding(target: FieldTarget) {
 		return fieldState(resource,architecture,target,dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform);
 	}
@@ -231,10 +246,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
        {vmOfferingState?.loading ? 'Loading live SKUs…' : vmOfferingPayload ? 'Refresh live SKUs (' + vmLocation + ')' : 'Load live SKUs (' + vmLocation + ')'}
       </button>
      </div>
+     {selectedVmPrice && <p className="field-help live-sku-selected-price" title={vmPricesNotice(vmPrices, vmOs)}>{selectedVmSize}: about {selectedVmPrice.label} list price ({vmOs === 'windows' ? 'Windows' : 'Linux'}, pay-as-you-go, {vmLocation})</p>}
+     {!selectedVmPrice && vmPrices && selectedVmSize && (vmPrices.status === 'ok' || vmPrices.status === 'partial') && <p className="field-help">No list price found for {selectedVmSize} in {vmLocation}.</p>}
+     {vmPrices && (vmPrices.status === 'unavailable' || vmPrices.status === 'disabled') && <p className="field-help">{vmPricesNotice(vmPrices, vmOs)}{vmPrices.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
      {vmOfferingPayload && <p className="field-help">{vmSizesStatusNotice(vmOfferingPayload)}</p>}
      {vmOfferingPayload?.status === 'ok' && (
-      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} />
+      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} prices={vmPrices} os={vmOs} />
      )}
     </div>
    </div>;

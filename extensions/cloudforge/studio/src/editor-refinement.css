@@ -799,3 +799,6 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .studio .nested-block > summary .block-remove-icon:disabled, .studio .remove-block:disabled { opacity: .4; cursor: not-allowed; }
 .studio .nested-block > summary .block-remove-icon:disabled:hover { color: var(--muted); background: transparent; }
 .studio .nested-block .remove-block.code-action { font-size: 12px; margin-top: 6px; }
+.studio .live-sku-price { flex-shrink: 0; min-width: 72px; text-align: right; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text); }
+.studio .live-sku-price.is-unpriced { color: var(--muted); }
+.studio .live-sku-price-note, .studio .live-sku-selected-price { font-size: 11px; }

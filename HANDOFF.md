@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## VM size list prices in the Studio picker — 13 December 2026
+
+Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `b9dff4b035`). Dale asked for prices beside SKUs when choosing sizes (FinOps audit FO-01–03, regional and SKU-specific rates). Azure VMs first.
+- `extensions/cloudforge/src/pricing/azureRetailPrices.ts`: reads the public Azure Retail Prices API for one region (`serviceName eq 'Virtual Machines'`, `priceType eq 'Consumption'`), all pages up to 25, next links only back to prices.azure.com, drops Spot/Low Priority/non-hourly meters, one Linux and one Windows rate per SKU (primary meter, then lowest). Amounts stay decimal strings. Failure gives `partial` or `unavailable`, never zero prices.
+- Host: `loadAzureVmPrices` in `extension.ts` (in-flight dedupe, 24 h cache in global state keyed by region and currency, nothing in the project). Message `requestAzureVmPrices` → `azureVmPrices` (`protocol.ts`, `canvasPanel.ts`). Settings `cloudforge.pricing.retailPrices` (default on) and `cloudforge.pricing.currency` (USD/GBP/EUR).
+- Studio: `vmPrices.ts` (exact hourly × 730 with BigInt, cheapest-first sort, notice text), `VmSkuPicker.tsx` (price column, Cheapest first, note), `ResourceFields.tsx` (fetches once per region when a VM is shown; price of the chosen size under the field, also without az sign-in; Retry prices).
+- Boundary note: this is a public, unauthenticated catalogue call from the extension host, not the Rust service the FinOps baseline proposes for provider adapters. No credentials, account or project data are involved; only the region and currency leave the machine. Moving it behind a service method is a later protocol change if wanted.
+- Not done yet: AWS and Google Cloud prices (AWS Price List needs signed requests, Google Billing Catalog needs an API key), disks/AKS/other SKUs, and feeding these rates into the plan cost estimate (`planReview.ts` still uses static type-level rates).
+- Checks (Linux container): Studio 549/549, Studio tsc clean, Studio bundle (`node build.ts`) ok; extension 359 pass (1 skipped), extension tsc clean. Not run: a live call to prices.azure.com (blocked here), Windows app.
+
 ## Carry-over from integrate and unmerged branches — 13 December 2026
 
 Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `e42eba9a1f`) and the same name in cloudforge-backend (off `main` `adfe6d5`). Audit of `integrate/2026-12-08`, every branch ahead of `main`, and the local branches and worktrees in `Z:\CloudForge-Code` (Codex's work): everything Codex did locally is already on `main` under other commits. Not yet on `main` and carried here:
