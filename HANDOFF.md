@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Deployment Center (rocket in the activity bar) — 13 December 2026
+
+Branch `claude/project-thread-guyxdz` (cloudforge-code, off `main` `b9dff4b0`). Desktop only; the backend Stage 15 methods (`prepareDeployment`, `startDeployment`, `pollDeployment`) are unchanged. Stage 13 (app-scoped coordinator) is still not implemented; this view is list-first so it can move onto Stage 13's paged operations later.
+
+- New activity bar container `cloudforge-deploy` with Dale's rocket (`resources/deploy/deploy-mark.svg`, viewBox cropped) and webview view `cloudforge.deploy` ("Deployments").
+- Flow split in `extension.ts`: `planDeployment` (refresh plan with locking, kept for review) then `applyReviewedPlan` (native confirm in Electron main, apply, poll every 3 s). The view shows readiness (architecture, canvas saved, editors saved, linked account per cloud), the plan (Create/Update/Replace/Destroy tiles that filter, risk-first operation list with search, plan expiry countdown, destroy/replace warning), live per-resource progress, the result, and run history (last 30 per project in workspace state: counts, duration, engine, account display name; never the signed-in user or outputs). Destroy lives in a collapsed Danger zone.
+- Command Palette Deploy/Destroy and the Studio Deploy tab still run plan + confirm in one go, and now report into the view.
+- Files: `src/deploy/deploymentCenterModel.ts`, `deploymentCenterHtml.ts`, `deploymentCenterView.ts`, `test/deploymentCenter.test.ts`, `package.json`/`package.nls.json`, `extension.ts`.
+- Checks (Linux container): extension `node --test test/*.test.ts` 357 pass, 1 skipped; extension `tsc --noEmit` clean. Not run in the Windows app. Test list: project files `deployment-center/TEST-CHECKLIST.md`.
+- Next: Windows test; then Stage 13 coordinator (shared runs across windows, cursor-paged operations) when approved.
+
 ## Carry-over from integrate and unmerged branches — 13 December 2026
 
 Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `e42eba9a1f`) and the same name in cloudforge-backend (off `main` `adfe6d5`). Audit of `integrate/2026-12-08`, every branch ahead of `main`, and the local branches and worktrees in `Z:\CloudForge-Code` (Codex's work): everything Codex did locally is already on `main` under other commits. Not yet on `main` and carried here:

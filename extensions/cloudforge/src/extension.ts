@@ -97,7 +97,7 @@ import { canvasHistoryDocument, studioHistorySteps } from './history/revisionMod
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providersInUse, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
@@ -177,7 +177,9 @@ import {
 } from './canvas/liveProjection';
 import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
-import { formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, type DeploymentProgress } from './deploy/deployment';
+import { describeTargets, formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, type DeploymentProgress } from './deploy/deployment';
+import { parseRunHistory, readinessChecks, recordRun, runFromProgress, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { createDeploymentCenterView } from './deploy/deploymentCenterView';
 import { scanWithTrivy } from './templates/trivyRunner';
 
 interface WorkspaceArchitecture {
@@ -3303,33 +3305,101 @@ export function activate(context: ExtensionContext): void {
 		canvas.triggerValidation(toCanvasSnapshot(graph, currentArchitectureName), 'architecture');
 	}));
 	/**
-	 * Stage 15 guarded deploy: plan with normal refresh and locking, then a native confirmation
-	 * owned by Electron main that names the account, then apply of exactly that plan. Saving or
-	 * generating Terraform never reaches this path.
+	 * Stage 15 guarded deploy, shown in the Deployment Center (rocket in the activity bar): plan with
+	 * normal refresh and locking, review the plan there, then a native confirmation owned by Electron
+	 * main that names the account, then apply of exactly that plan. Saving or generating Terraform
+	 * never reaches this path. The Command Palette commands run the same steps in one go.
 	 */
-	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean): Promise<void> {
+	const DEPLOY_RUNS_KEY = 'cloudforge.deploy.runs';
+	let deployPhase: DeploymentPhase = 'idle';
+	let deployReviewed: ReviewedPlan | undefined;
+	let deployProgress: DeploymentProgress | undefined;
+	let deployFinished: RunRecord | undefined;
+	let deployNotice: DeploymentCenterState['notice'];
+	let deployAccounts: { linked: string[]; unlinked: string[] } = { linked: [], unlinked: [] };
+	let deployRuns = parseRunHistory(context.workspaceState.get<unknown>(DEPLOY_RUNS_KEY));
+
+	function deployCenterState(): DeploymentCenterState {
+		const graph = provider.getGraph();
+		const checks = readinessChecks({
+			...(graph ? { architectureName: currentArchitectureName } : {}),
+			saveInFlight: graph ? canvas.hasSaveInFlight(graph) : false,
+			canvasUnsaved: graph ? canvas.hasUnsavedChangesFor(graph) : false,
+			editorsUnsaved: graph ? !!dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl') : false,
+			linkedAccounts: deployAccounts.linked,
+			unlinkedClouds: deployAccounts.unlinked,
+		});
+		return {
+			phase: deployPhase,
+			...(graph ? { architectureId: graph.architectureId } : {}),
+			checks,
+			...(deployReviewed ? { reviewed: deployReviewed } : {}),
+			...(deployProgress ? { progress: deployProgress } : {}),
+			...(deployFinished ? { finished: deployFinished } : {}),
+			history: deployRuns,
+			...(deployNotice ? { notice: deployNotice } : {}),
+			now: Date.now(),
+		};
+	}
+
+	let deployCenterRefresh: ReturnType<typeof setTimeout> | undefined;
+	function refreshDeployCenter(): void {
+		if (deployCenterRefresh) { clearTimeout(deployCenterRefresh); }
+		deployCenterRefresh = setTimeout(() => { deployCenterRefresh = undefined; deploymentCenter.update(deployCenterState()); }, 150);
+	}
+
+	/** Account display names for the readiness list (labels and masked ids only, as the service shows them). */
+	async function loadDeployAccounts(): Promise<void> {
+		const graph = provider.getGraph();
+		if (!graph) { deployAccounts = { linked: [], unlinked: [] }; refreshDeployCenter(); return; }
+		const used = providersInUse(graph.nodes.map(node => node.resourceType));
+		const listed = used.length ? await callService<unknown>('listCloudConnections', { workspaceId: graph.workspaceId }) : undefined;
+		const connections = listed?.ok ? parseCloudConnections(listed.value) ?? [] : [];
+		const linked: string[] = [];
+		const unlinked: string[] = [];
+		for (const cloud of used) {
+			const connection = connections.find(item => item.provider === cloud && item.linked);
+			const b = connection?.binding;
+			if (connection && b) {
+				linked.push(`${providerLabel(cloud)}: ${b.label ?? b.subscriptionId ?? b.profile ?? b.projectId ?? 'linked'}`);
+			} else {
+				unlinked.push(providerLabel(cloud));
+			}
+		}
+		deployAccounts = { linked, unlinked };
+		refreshDeployCenter();
+	}
+
+	function setDeployPhase(phase: DeploymentPhase, notice?: DeploymentCenterState['notice']): void {
+		deployPhase = phase;
+		deployNotice = notice;
+		refreshDeployCenter();
+	}
+
+	/** Step 1: plan and keep it for review. Returns the reviewed plan when there is something to apply. */
+	async function planDeployment(graph: ArchitectureGraph, destroy: boolean): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
 		const verb = destroy ? l10n.t('destroy') : l10n.t('deploy');
+		const refuse = (text: string) => { setDeployPhase('idle', { tone: 'warn', text }); void window.showWarningMessage(text); return undefined; };
 		if (canvas.hasSaveInFlight(graph)) {
-			void window.showWarningMessage(l10n.t('Wait for the save to finish before you {0}.', verb));
-			return;
+			return refuse(l10n.t('Wait for the save to finish before you {0}.', verb));
 		}
 		if (canvas.hasUnsavedChangesFor(graph)) {
-			void window.showWarningMessage(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only deploys saved files.', verb));
-			return;
+			return refuse(l10n.t('Save the Studio changes to Terraform before you {0}. CloudForge only deploys saved files.', verb));
 		}
-		const dirty = dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl');
-		if (dirty) {
-			void window.showWarningMessage(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
-			return;
+		if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+			return refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
 		}
+		deployReviewed = undefined;
+		deployProgress = undefined;
+		deployFinished = undefined;
+		setDeployPhase('planning');
 		const cloudProviders = await linkedPlanProviders(graph.workspaceId);
 		const prepared = await window.withProgress(
 			{
-				location: ProgressLocation.Notification,
+				location: { viewId: 'cloudforge.deploy' },
 				title: destroy
 					? l10n.t('CloudForge: Planning destroy for {0}…', currentArchitectureName)
 					: l10n.t('CloudForge: Planning deployment for {0}…', currentArchitectureName),
-				cancellable: false,
 			},
 			() => callService<unknown>('prepareDeployment', {
 				workspaceId: graph.workspaceId,
@@ -3342,38 +3412,58 @@ export function activate(context: ExtensionContext): void {
 		if (!prepared.ok) {
 			const code = prepared.error.code;
 			if (code === 'STALE_SOURCE') {
+				setDeployPhase('idle', { tone: 'warn', text: l10n.t('The Terraform files changed while planning. Plan again.') });
 				await warnAfterStaleReload(graph);
-				return;
+				return undefined;
 			}
-			void window.showErrorMessage(
-				code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
-					: code === 'INVALID_STATE' ? l10n.t('CloudForge could not prepare the deployment. Check that the linked cloud account is signed in, no other deployment is running, and the architecture has no remote backend block (local state only for now).')
-						: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or the plan output was unusable. Initialise providers first.')
-							: code === 'LIMIT_EXCEEDED' ? l10n.t('The deployment plan exceeded its time or output limit.')
-								: l10n.t('CloudForge could not prepare the deployment.')
-			);
-			return;
+			const text = code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
+				: code === 'INVALID_STATE' ? l10n.t('CloudForge could not prepare the deployment. Check that the linked cloud account is signed in, no other deployment is running, and the architecture has no remote backend block (local state only for now).')
+					: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or the plan output was unusable. Initialise providers first.')
+						: code === 'LIMIT_EXCEEDED' ? l10n.t('The deployment plan exceeded its time or output limit.')
+							: l10n.t('CloudForge could not prepare the deployment.');
+			setDeployPhase('idle', { tone: 'error', text });
+			void window.showErrorMessage(text);
+			return undefined;
 		}
 		const plan = parsePreparedDeployment(prepared.value);
 		if (!plan) {
-			void window.showErrorMessage(l10n.t('The CloudForge service returned an invalid deployment plan.'));
-			return;
+			const text = l10n.t('The CloudForge service returned an invalid deployment plan.');
+			setDeployPhase('idle', { tone: 'error', text });
+			void window.showErrorMessage(text);
+			return undefined;
 		}
 		deployOutput.clear();
 		deployOutput.append(formatPreparedDeployment(plan, currentArchitectureName));
-		const openLog = l10n.t('Open Deploy Log');
 		if (plan.status === 'failed') {
 			const first = plan.diagnostics[0]?.summary;
-			const picked = await window.showErrorMessage(first ? l10n.t('The deployment plan failed: {0}', first) : l10n.t('The deployment plan failed. Initialise providers and check the log.'), openLog);
-			if (picked === openLog) { deployOutput.show(true); }
-			return;
+			const text = first ? l10n.t('The deployment plan failed: {0}', first) : l10n.t('The deployment plan failed. Initialise providers and check the log.');
+			deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+			setDeployPhase('idle', { tone: 'error', text });
+			const openLog = l10n.t('Open Deploy Log');
+			void window.showErrorMessage(text, openLog).then(picked => { if (picked === openLog) { deployOutput.show(true); } });
+			return undefined;
 		}
 		if (plan.status === 'noChanges' || !plan.deploymentId) {
-			void window.showInformationMessage(destroy ? l10n.t('Nothing to destroy: the state has no resources.') : l10n.t('Nothing to deploy: the cloud already matches the Terraform.'));
+			const text = destroy ? l10n.t('Nothing to destroy: the state has no resources.') : l10n.t('Nothing to deploy: the cloud already matches the Terraform.');
+			setDeployPhase('idle', { tone: 'info', text });
+			void window.showInformationMessage(text);
+			return undefined;
+		}
+		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+		setDeployPhase('planned');
+		return { reviewed: deployReviewed, cloudProviders };
+	}
+
+	/** Step 2: Electron main shows the native confirmation naming the account; then apply and follow it. */
+	async function applyReviewedPlan(graph: ArchitectureGraph, reviewed: ReviewedPlan, cloudProviders: readonly CloudProvider[]): Promise<void> {
+		const plan = reviewed.plan;
+		const destroy = plan.destroy;
+		if (graph.architectureId !== reviewed.architectureId) {
+			setDeployPhase('idle', { tone: 'warn', text: l10n.t('A different architecture is open now. Plan again.') });
+			deployReviewed = undefined;
 			return;
 		}
-		deployOutput.show(true);
-		// Electron main shows the native confirmation naming the account; cancelling changes nothing.
+		setDeployPhase('confirming');
 		const started = await callService<unknown>('startDeployment', {
 			workspaceId: graph.workspaceId,
 			architectureId: graph.architectureId,
@@ -3385,20 +3475,28 @@ export function activate(context: ExtensionContext): void {
 			const code = started.error.code;
 			if (code === 'CANCELLED') {
 				deployOutput.appendLine(l10n.t('Cancelled. Nothing was changed.'));
-				void window.showInformationMessage(l10n.t('Cancelled. Nothing was changed.'));
+				setDeployPhase('planned', { tone: 'info', text: l10n.t('Cancelled. Nothing was changed.') });
 				return;
 			}
+			deployReviewed = undefined;
 			if (code === 'STALE_SOURCE') {
+				setDeployPhase('idle', { tone: 'warn', text: l10n.t('The Terraform files changed after the plan was reviewed. Plan again.') });
 				await warnAfterStaleReload(graph);
 				return;
 			}
-			void window.showErrorMessage(l10n.t('The reviewed plan is no longer valid (expired, replaced, or the signed-in account changed). Review the plan again.'));
+			const text = l10n.t('The reviewed plan is no longer valid (expired, replaced, or the signed-in account changed). Review the plan again.');
+			setDeployPhase('idle', { tone: 'error', text });
+			void window.showErrorMessage(text);
 			return;
 		}
+		const startedAt = Date.now();
+		deployOutput.show(true);
+		deployProgress = parseDeploymentProgress(started.value);
+		setDeployPhase('running');
 		const final = await window.withProgress(
 			{
 				location: ProgressLocation.Notification,
-				title: destroy ? l10n.t('CloudForge: Destroying {0}', currentArchitectureName) : l10n.t('CloudForge: Deploying {0}', currentArchitectureName),
+				title: destroy ? l10n.t('CloudForge: Destroying {0}', reviewed.architectureName) : l10n.t('CloudForge: Deploying {0}', reviewed.architectureName),
 				cancellable: false,
 			},
 			async progress => {
@@ -3410,6 +3508,8 @@ export function activate(context: ExtensionContext): void {
 					if (!current) {
 						return undefined;
 					}
+					deployProgress = current;
+					refreshDeployCenter();
 					if (current.state !== 'running') {
 						return current;
 					}
@@ -3417,10 +3517,26 @@ export function activate(context: ExtensionContext): void {
 				}
 			}
 		);
-		await presentDeploymentResult(final, destroy);
+		const record = runFromProgress(reviewed, startedAt, describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)), final, Date.now());
+		deployRuns = recordRun(deployRuns, record);
+		void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
+		deployFinished = record;
+		deployReviewed = undefined;
+		if (final) { deployProgress = final; }
+		setDeployPhase('finished');
+		await presentDeploymentResult(final, destroy, reviewed.architectureName);
 	}
 
-	async function presentDeploymentResult(result: DeploymentProgress | undefined, destroy: boolean): Promise<void> {
+	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean): Promise<void> {
+		void commands.executeCommand('cloudforge.deploy.focus');
+		const planned = await planDeployment(graph, destroy);
+		if (planned) {
+			deployOutput.show(true);
+			await applyReviewedPlan(graph, planned.reviewed, planned.cloudProviders);
+		}
+	}
+
+	async function presentDeploymentResult(result: DeploymentProgress | undefined, destroy: boolean, architectureName: string): Promise<void> {
 		const openLog = l10n.t('Open Deploy Log');
 		if (!result) {
 			deployOutput.appendLine(l10n.t('Lost track of the deployment. It may still be running or may have changed resources; check the cloud and plan again before retrying.'));
@@ -3431,7 +3547,7 @@ export function activate(context: ExtensionContext): void {
 		deployOutput.appendLine('');
 		deployOutput.append(formatDeploymentResult(result));
 		const message = result.state === 'succeeded'
-			? (destroy ? l10n.t('Destroyed {0}.', currentArchitectureName) : l10n.t('Deployed {0}.', currentArchitectureName))
+			? (destroy ? l10n.t('Destroyed {0}.', architectureName) : l10n.t('Deployed {0}.', architectureName))
 			: result.state === 'interrupted'
 				? l10n.t('The deployment was interrupted and its outcome is unknown. Review the state and plan again before retrying.')
 				: l10n.t('The deployment failed and some resources may have changed. Plan again before retrying.');
@@ -3439,6 +3555,36 @@ export function activate(context: ExtensionContext): void {
 		const picked = await show(message, openLog);
 		if (picked === openLog) { deployOutput.show(true); }
 	}
+
+	let reviewedProviders: readonly CloudProvider[] = [];
+	const deploymentCenter = createDeploymentCenterView(deployCenterState, action => {
+		const graph = provider.getGraph();
+		if (action === 'log') { deployOutput.show(true); return; }
+		if (action === 'discard') { deployReviewed = undefined; setDeployPhase('idle', { tone: 'info', text: l10n.t('Plan discarded. Nothing was changed.') }); return; }
+		if (!graph) { setDeployPhase('idle', { tone: 'warn', text: l10n.t('Open an architecture first.') }); return; }
+		if (deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') { return; }
+		if (action === 'plan' || action === 'planDestroy') {
+			void planDeployment(graph, action === 'planDestroy').then(planned => { reviewedProviders = planned?.cloudProviders ?? []; });
+		} else if (action === 'confirm' && deployReviewed) {
+			void applyReviewedPlan(graph, deployReviewed, reviewedProviders);
+		}
+	}, () => { void loadDeployAccounts(); });
+	context.subscriptions.push(
+		deploymentCenter,
+		provider.onDidChangeGraph(() => {
+			// A plan belongs to the architecture and source revision it was made for.
+			const graph = provider.getGraph();
+			if (deployReviewed && deployPhase === 'planned' && (!graph || graph.architectureId !== deployReviewed.architectureId)) {
+				deployReviewed = undefined;
+				deployPhase = 'idle';
+			}
+			void loadDeployAccounts();
+		}),
+		workspace.onDidChangeTextDocument(event => { if (/\.tf(\.json)?$/i.test(event.document.fileName)) { refreshDeployCenter(); } }),
+		workspace.onDidSaveTextDocument(() => refreshDeployCenter()),
+		commands.registerCommand('cloudforge.openDeploymentCenter', () => commands.executeCommand('cloudforge.deploy.focus')),
+		commands.registerCommand('cloudforge.deploy.plan', () => { const graph = provider.getGraph(); if (graph) { void planDeployment(graph, false).then(planned => { reviewedProviders = planned?.cloudProviders ?? []; }); } }),
+	);
 
 	context.subscriptions.push(commands.registerCommand('cloudforge.deployArchitecture', async () => {
 		const graph = provider.getGraph();
