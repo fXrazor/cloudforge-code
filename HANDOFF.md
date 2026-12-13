@@ -1,5 +1,38 @@
 # CloudForge Code OSS handoff
 
+## Checkpoint for Claude, Codex and Antigravity — 13 December 2026
+
+Status check only, no code changes. Read this first, then the dated entries below (newest first). Repositories are now `fXrazor/cloudforge-code` (this repo, was `vscode`) and `fXrazor/cloudforge-backend` (was `CloudForge`).
+
+**Where main is**
+- cloudforge-code `main` = `e42eba9a1f` (11 Dec 16:55 UTC, expression editor compact cards). Since the last installer it gained the Editable Forms expansion, provider schema recapture (azurerm 5.16.0 / aws 6.75.0 / google 8.12.0), provider switching + deploy pre-flight, VM disk chain fix, container marquee selection, and the `codex/app-audit-dec10` Restore Center and Studio fixes.
+- cloudforge-backend `main` = `adfe6d5126` (PR #37, Restore Center history store, Stage 17).
+- The `organiseImportedFile` fix (`cdc6f665`, needed for `a279436` to pass tsc) **is on main** as cherry-pick `04201f08`. The copy in `Z:\CFStage\code-a279436\Code` is no longer the only one.
+
+**Installer state**
+- Latest build: 10 Dec ~17:30, SHA-256 `2c54b9d4…8019`, from desktop `a279436` + `cdc6f665`, backend `adfe6d5`. **Not installed.** It predates everything merged on 11 Dec, so a fresh build from `main` (`e42eba9a1f` + backend `adfe6d5`) is the current candidate.
+- Build notes: set `CLOUDFORGE_SERVICE_COMMIT`; use the clean cargo registry `Z:\CFStage\cargo-release-7721181` (default registry has a corrupt `bytes 1.12.2`); keep the PC awake during the build; overwrite `Z:\CFStage\CloudForgeSetup-x64.exe` (no copies).
+
+**Open pull requests**
+- cloudforge-code #70 `claude/project-thread-xbfneh`: Quick sketch + one-page New project setup. Awaiting Windows test (project files `start-flow/TEST-CHECKLIST.md`). 79 commits behind main and **conflicts** with it.
+- cloudforge-code #71 `claude/project-thread-tvkh1z`: Restore Center follow-up (File History, status bar entry, user guide). 49 behind main and **conflicts** with it.
+- cloudforge-code #64 (templates from an unsaved drawing) and #66 (save last canvas move on window close): open, left out of the 8 Dec integration.
+- cloudforge-backend #34 (stable project ids) and #35 (architecture folder name report): open; #31 already merged the id fix, so #34 is likely superseded.
+- Merged, no action: cloudforge-code #41 (Stage 15 deploy), #69 (Restore Center), #72 (particle-2); cloudforge-backend #23 (Stage 15), #31, #37.
+
+**Unmerged branches without a PR**
+- Diagnostic counts: cloudforge-code `claude/project-thread-gqeq3v` (`e675c0477a`, graph diagnostics at their own file/line, on top of `80a7e00` Studio checks in Problems) and cloudforge-backend `claude/project-thread-gqeq3v` (`dabd6f9a2b`, `DUPLICATE_DECLARATION`). Code branch is 69 behind main.
+
+**Decisions waiting for Dale**
+1. Build a new installer from current `main`, or install the 10 Dec `2c54b9d4` build as it is.
+2. Rebase #70 and #71 onto main (both conflict) and merge after Windows test, or close them.
+3. Keep or close cloudforge-code #64, #66 and cloudforge-backend #34, #35.
+4. Open PRs for the `gqeq3v` diagnostic-count branches, or drop them.
+5. KQL support (monaco-kusto in the View/edit dialog): still on hold.
+
+**Windows checks still open**
+- Restore Center checklist (project files `restore-center/TEST-CHECKLIST.md`), start flow (`start-flow/TEST-CHECKLIST.md`), packaged-build smoke of provider switching, form layout and deploy pre-flight, and `cargo test` for the backend (the Rust service does not build on Linux).
+
 ## VM Disk Chain Fix Across All Providers — 11 December 2026
 
 Branch `fXrazor/particle-2` (pushed to origin). Fixes the complete VM → disk → snapshot → image → encryption chain for Azure, AWS, and Google Cloud in the curated catalogue (`extensions/cloudforge/studio/src/cloudlab-core/catalog/`).
