@@ -99,7 +99,7 @@ import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
 import { bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
-import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
+import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsSecretsPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureKeyVaultsPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, parseGcpSecretsPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsSecretsPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureKeyVaultsPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload, type GcpSecretsPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
 import {
 	draftSaveErrorMessage,
@@ -1429,6 +1429,9 @@ export function activate(context: ExtensionContext): void {
 	const cachedAzureComputeQuotas = new TimedCache<AzureComputeQuotasPayload>(LIVE_INVENTORY_TTL_MS);
 	const cachedAwsComputeQuotas = new TimedCache<AwsComputeQuotasPayload>(LIVE_INVENTORY_TTL_MS);
 	const cachedGcpComputeQuotas = new TimedCache<GcpComputeQuotasPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedAzureKeyVaults = new TimedCache<AzureKeyVaultsPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedAwsSecrets = new TimedCache<AwsSecretsPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedGcpSecrets = new TimedCache<GcpSecretsPayload>(LIVE_INVENTORY_TTL_MS);
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
 		const normalized = location.trim().toLowerCase();
@@ -1700,6 +1703,44 @@ export function activate(context: ExtensionContext): void {
 		}, p => p.status === 'ok');
 	}
 
+	async function loadAzureKeyVaults(workspaceId: string, refresh = false): Promise<AzureKeyVaultsPayload> {
+		return cachedAzureKeyVaults.getOrLoad(workspaceId, refresh, async () => {
+			const res = await callService<unknown>('listAzureKeyVaults', { workspaceId });
+			return (res.ok ? parseAzureKeyVaultsPayload(res.value) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not list Azure Key Vaults.'),
+				items: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
+	}
+
+	async function loadAwsSecrets(workspaceId: string, region: string, refresh = false): Promise<AwsSecretsPayload> {
+		const normalized = region.trim().toLowerCase();
+		return cachedAwsSecrets.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const res = await callService<unknown>('listAwsSecrets', { workspaceId, region: normalized });
+			return (res.ok ? parseAwsSecretsPayload(res.value, normalized) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not list AWS Secrets Manager metadata for this region.'),
+				region: normalized,
+				items: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
+	}
+
+	async function loadGcpSecrets(workspaceId: string, refresh = false): Promise<GcpSecretsPayload> {
+		return cachedGcpSecrets.getOrLoad(workspaceId, refresh, async () => {
+			const res = await callService<unknown>('listGcpSecrets', { workspaceId });
+			return (res.ok ? parseGcpSecretsPayload(res.value) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not list GCP Secret Manager metadata.'),
+				items: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
+	}
+
 	function clearLiveOfferingsCaches(provider?: CloudProvider): void {
 		canvasRef.current?.invalidateOfferings(provider);
 		if (!provider || provider === 'azure') {
@@ -1711,6 +1752,7 @@ export function activate(context: ExtensionContext): void {
 			cachedAzureStorageSkus.clear();
 			cachedAzureResourceGroups.clear();
 			cachedAzureComputeQuotas.clear();
+			cachedAzureKeyVaults.clear();
 		}
 		if (!provider || provider === 'aws') {
 			cachedAwsInstanceTypes.clear();
@@ -1719,6 +1761,7 @@ export function activate(context: ExtensionContext): void {
 			cachedAwsAvailabilityZones.clear();
 			cachedAwsVpcs.clear();
 			cachedAwsComputeQuotas.clear();
+			cachedAwsSecrets.clear();
 		}
 		if (!provider || provider === 'google') {
 			cachedGcpMachineTypes.clear();
@@ -1727,6 +1770,7 @@ export function activate(context: ExtensionContext): void {
 			cachedGcpZones.clear();
 			cachedGcpNetworks.clear();
 			cachedGcpComputeQuotas.clear();
+			cachedGcpSecrets.clear();
 		}
 		canvasRef.current?.clearLiveOfferings();
 	}
@@ -5736,6 +5780,9 @@ export function activate(context: ExtensionContext): void {
 	let cloudOpsAzureRgs: { loading: boolean; data?: AzureResourceGroupsPayload } | undefined;
 	let cloudOpsAwsVpcs: { loading: boolean; data?: AwsVpcsPayload } | undefined;
 	let cloudOpsGcpNetworks: { loading: boolean; data?: GcpNetworksPayload } | undefined;
+	let cloudOpsAzureKeyVaults: { loading: boolean; data?: AzureKeyVaultsPayload } | undefined;
+	let cloudOpsAwsSecrets: { loading: boolean; data?: AwsSecretsPayload } | undefined;
+	let cloudOpsGcpSecrets: { loading: boolean; data?: GcpSecretsPayload } | undefined;
 	let cloudOpsAzureLocation = 'uksouth';
 	let cloudOpsAwsRegion = 'us-east-1';
 	let cloudOpsGcpLocation = 'us-central1';
@@ -5762,6 +5809,9 @@ export function activate(context: ExtensionContext): void {
 			azureResourceGroups: cloudOpsAzureRgs,
 			awsVpcs: cloudOpsAwsVpcs,
 			gcpNetworks: cloudOpsGcpNetworks,
+			azureKeyVaults: cloudOpsAzureKeyVaults,
+			awsSecrets: cloudOpsAwsSecrets,
+			gcpSecrets: cloudOpsGcpSecrets,
 			defaultAzureLocation: cloudOpsAzureLocation,
 			defaultAwsRegion: cloudOpsAwsRegion,
 			defaultGcpLocation: cloudOpsGcpLocation,
@@ -5792,6 +5842,9 @@ export function activate(context: ExtensionContext): void {
 			cloudOpsAzureRgs = undefined;
 			cloudOpsAwsVpcs = undefined;
 			cloudOpsGcpNetworks = undefined;
+			cloudOpsAzureKeyVaults = undefined;
+			cloudOpsAwsSecrets = undefined;
+			cloudOpsGcpSecrets = undefined;
 			renderCloudOps();
 			return;
 		}
@@ -5968,13 +6021,41 @@ export function activate(context: ExtensionContext): void {
 							renderCloudOps();
 							return;
 						}
+						case 'loadAzureKeyVaults': {
+							if (!workspaceId) { return; }
+							cloudOpsAzureKeyVaults = { loading: true, data: cloudOpsAzureKeyVaults?.data };
+							renderCloudOps();
+							const data = await loadAzureKeyVaults(workspaceId);
+							cloudOpsAzureKeyVaults = { loading: false, data };
+							renderCloudOps();
+							return;
+						}
+						case 'loadAwsSecrets': {
+							if (!workspaceId) { return; }
+							cloudOpsAwsRegion = msg.region;
+							cloudOpsAwsSecrets = { loading: true, data: cloudOpsAwsSecrets?.data };
+							renderCloudOps();
+							const data = await loadAwsSecrets(workspaceId, msg.region);
+							cloudOpsAwsSecrets = { loading: false, data };
+							renderCloudOps();
+							return;
+						}
+						case 'loadGcpSecrets': {
+							if (!workspaceId) { return; }
+							cloudOpsGcpSecrets = { loading: true, data: cloudOpsGcpSecrets?.data };
+							renderCloudOps();
+							const data = await loadGcpSecrets(workspaceId);
+							cloudOpsGcpSecrets = { loading: false, data };
+							renderCloudOps();
+							return;
+						}
 						case 'copyText': {
 							await env.clipboard.writeText(msg.text);
 							void window.showInformationMessage(l10n.t('Copied {0}: {1}', msg.label, msg.text));
 							return;
 						}
 						case 'copyDataBlock': {
-							const snippet = buildInventoryDataBlock(msg.kind, msg.id);
+							const snippet = buildInventoryDataBlock(msg.kind, msg.id, msg.secondary);
 							await env.clipboard.writeText(snippet);
 							void window.showInformationMessage(l10n.t('Copied Terraform data block for {0}.', msg.id));
 							return;

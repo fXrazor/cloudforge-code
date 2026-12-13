@@ -33,10 +33,12 @@ type CloudForgeServiceMethod =
 	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'readResourceValues' | 'projectEphemeralSnapshot'
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
 	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
+	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret'
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions'
 	| 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones'
 	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAwsVpcs' | 'listGcpNetworks'
+	| 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets'
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
 	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility'
@@ -300,6 +302,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'previewDraftSave' && method !== 'applyDraftSave' && method !== 'previewFocusedSave' && method !== 'applyFocusedSave' &&
 		method !== 'previewFocusedSaveBatch' && method !== 'applyFocusedSaveBatch' && method !== 'previewBlockMoves' &&
 		method !== 'summarizeState' && method !== 'checkCredentialSafety' && method !== 'listCloudConnections' && method !== 'setCloudConnection' && method !== 'storeCloudKey' && method !== 'removeCloudConnection' && method !== 'checkCloudSignIn' && method !== 'listCloudAccounts' &&
+		method !== 'listProjectSecrets' && method !== 'saveProjectSecret' && method !== 'deleteProjectSecret' &&
 		method !== 'inspectDependencies' && method !== 'readResourceValues' && method !== 'projectEphemeralSnapshot' &&
 		method !== 'listAzureVmSizes' && method !== 'listAzureAksVersions' && method !== 'listAzureDiskSkus' && method !== 'listAzureVmImages' &&
 		method !== 'listAwsInstanceTypes' && method !== 'listAwsEksVersions' && method !== 'listGcpMachineTypes' && method !== 'listGcpGkeVersions' &&
@@ -307,6 +310,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'listAzureStorageSkus' && method !== 'listAwsAvailabilityZones' && method !== 'listGcpZones' &&
 		method !== 'prepareCloudTerminal' && method !== 'listAzureComputeQuotas' && method !== 'listAwsComputeQuotas' && method !== 'listGcpComputeQuotas' &&
 		method !== 'listAzureResourceGroups' && method !== 'listAwsVpcs' && method !== 'listGcpNetworks' &&
+		method !== 'listAzureKeyVaults' && method !== 'listAzureKeyVaultSecrets' && method !== 'listAwsSecrets' && method !== 'listGcpSecrets' &&
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
 		method !== 'runEngineValidate' &&
@@ -405,6 +409,13 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'listAzureResourceGroups':
 		case 'listAwsVpcs':
 		case 'listGcpNetworks':
+		case 'listAzureKeyVaults':
+		case 'listAzureKeyVaultSecrets':
+		case 'listAwsSecrets':
+		case 'listGcpSecrets':
+		case 'listProjectSecrets':
+		case 'saveProjectSecret':
+		case 'deleteProjectSecret':
 			// Workspace-scoped (checked above); Electron main validates the provider and fields.
 			break;
 		case 'getArchitectureHistory':

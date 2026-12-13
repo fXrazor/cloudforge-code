@@ -102,6 +102,49 @@ export interface GcpNetworksPayload {
 	readonly truncated: boolean;
 }
 
+export interface AzureKeyVaultInfo {
+	readonly name: string;
+	readonly resourceGroup: string;
+	readonly location: string;
+	readonly vaultUri: string;
+}
+
+export interface AzureKeyVaultsPayload {
+	readonly status: 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+	readonly detail?: string;
+	readonly items: readonly AzureKeyVaultInfo[];
+	readonly truncated: boolean;
+}
+
+export interface AwsSecretInfo {
+	readonly name: string;
+	readonly arn: string;
+	readonly description?: string;
+}
+
+export interface AwsSecretsPayload {
+	readonly status: 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+	readonly detail?: string;
+	readonly region: string;
+	readonly items: readonly AwsSecretInfo[];
+	readonly truncated: boolean;
+}
+
+export interface GcpSecretInfo {
+	readonly name: string;
+	readonly fullName: string;
+	readonly createTime?: string;
+}
+
+export interface GcpSecretsPayload {
+	readonly status: 'ok' | 'cliMissing' | 'notSignedIn' | 'noAccess' | 'timedOut' | 'failed';
+	readonly detail?: string;
+	readonly items: readonly GcpSecretInfo[];
+	readonly truncated: boolean;
+}
+
+export type InventoryDataBlockKind = 'azureRg' | 'awsVpc' | 'gcpNetwork' | 'azureKeyVault' | 'awsSecret' | 'gcpSecret';
+
 export type CloudOpsPanelMessage =
 	| { readonly type: 'refreshAll' }
 	| { readonly type: 'checkSignIn'; readonly provider: CloudProvider }
@@ -115,8 +158,11 @@ export type CloudOpsPanelMessage =
 	| { readonly type: 'listAzureResourceGroups' }
 	| { readonly type: 'listAwsVpcs'; readonly region: string }
 	| { readonly type: 'listGcpNetworks' }
+	| { readonly type: 'loadAzureKeyVaults' }
+	| { readonly type: 'loadAwsSecrets'; readonly region: string }
+	| { readonly type: 'loadGcpSecrets' }
 	| { readonly type: 'copyText'; readonly text: string; readonly label: string }
-	| { readonly type: 'copyDataBlock'; readonly kind: 'azureRg' | 'awsVpc' | 'gcpNetwork'; readonly id: string };
+	| { readonly type: 'copyDataBlock'; readonly kind: InventoryDataBlockKind; readonly id: string; readonly secondary?: string };
 
 const VALID_STATUSES = new Set(['ok', 'cliMissing', 'notSignedIn', 'noAccess', 'timedOut', 'failed']);
 const VALID_PROVIDERS = new Set<string>(['azure', 'aws', 'google']);
@@ -291,16 +337,91 @@ export function parseGcpNetworksPayload(value: unknown): GcpNetworksPayload | un
 	};
 }
 
+export function parseAzureKeyVaultsPayload(value: unknown): AzureKeyVaultsPayload | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !VALID_STATUSES.has(value.status) || !Array.isArray(value.items)) {
+		return undefined;
+	}
+	const items: AzureKeyVaultInfo[] = [];
+	for (const entry of value.items) {
+		if (items.length >= 200) { break; }
+		if (!isRecord(entry)) { continue; }
+		const name = nonEmpty(entry.name, 64);
+		const resourceGroup = nonEmpty(entry.resourceGroup, 128);
+		const location = nonEmpty(entry.location, 64) ?? '';
+		const vaultUri = nonEmpty(entry.vaultUri, 256) ?? '';
+		if (!name || !resourceGroup) { continue; }
+		items.push({ name, resourceGroup, location, vaultUri });
+	}
+	return {
+		status: value.status as AzureKeyVaultsPayload['status'],
+		...(nonEmpty(value.detail, 256) ? { detail: nonEmpty(value.detail, 256) } : {}),
+		items,
+		truncated: value.truncated === true || value.items.length > 200,
+	};
+}
+
+export function parseAwsSecretsPayload(value: unknown, fallbackRegion: string): AwsSecretsPayload | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !VALID_STATUSES.has(value.status) || !Array.isArray(value.items)) {
+		return undefined;
+	}
+	const region = nonEmpty(value.region, 32)?.toLowerCase() ?? fallbackRegion;
+	const items: AwsSecretInfo[] = [];
+	for (const entry of value.items) {
+		if (items.length >= 200) { break; }
+		if (!isRecord(entry)) { continue; }
+		const name = nonEmpty(entry.name, 256);
+		const arn = nonEmpty(entry.arn, 512) ?? '';
+		if (!name) { continue; }
+		items.push({
+			name,
+			arn,
+			...(nonEmpty(entry.description, 256) ? { description: nonEmpty(entry.description, 256) } : {}),
+		});
+	}
+	return {
+		status: value.status as AwsSecretsPayload['status'],
+		...(nonEmpty(value.detail, 256) ? { detail: nonEmpty(value.detail, 256) } : {}),
+		region,
+		items,
+		truncated: value.truncated === true || value.items.length > 200,
+	};
+}
+
+export function parseGcpSecretsPayload(value: unknown): GcpSecretsPayload | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !VALID_STATUSES.has(value.status) || !Array.isArray(value.items)) {
+		return undefined;
+	}
+	const items: GcpSecretInfo[] = [];
+	for (const entry of value.items) {
+		if (items.length >= 200) { break; }
+		if (!isRecord(entry)) { continue; }
+		const name = nonEmpty(entry.name, 256);
+		const fullName = nonEmpty(entry.fullName, 512) ?? name ?? '';
+		if (!name) { continue; }
+		items.push({
+			name,
+			fullName,
+			...(nonEmpty(entry.createTime, 64) ? { createTime: nonEmpty(entry.createTime, 64) } : {}),
+		});
+	}
+	return {
+		status: value.status as GcpSecretsPayload['status'],
+		...(nonEmpty(value.detail, 256) ? { detail: nonEmpty(value.detail, 256) } : {}),
+		items,
+		truncated: value.truncated === true || value.items.length > 200,
+	};
+}
+
 export function parseCloudOpsMessage(value: unknown): CloudOpsPanelMessage | undefined {
 	if (!isRecord(value) || typeof value.type !== 'string') { return undefined; }
-	if (value.type === 'refreshAll' || value.type === 'listAzureResourceGroups' || value.type === 'listGcpNetworks') {
+	if (value.type === 'refreshAll' || value.type === 'listAzureResourceGroups' || value.type === 'listGcpNetworks' || value.type === 'loadAzureKeyVaults' || value.type === 'loadGcpSecrets') {
 		return { type: value.type };
 	}
 	if (value.type === 'checkAzureQuotas') {
 		const location = typeof value.location === 'string' ? value.location.trim().toLowerCase() : '';
 		return /^[a-z0-9]{2,40}$/.test(location) ? { type: 'checkAzureQuotas', location } : undefined;
 	}
-	if (value.type === 'checkAwsQuotas' || value.type === 'listAwsVpcs') {
+	if (value.type === 'checkAwsQuotas' || value.type === 'listAwsVpcs' || value.type === 'loadAwsSecrets') {
 		const region = typeof value.region === 'string' ? value.region.trim().toLowerCase() : '';
 		return region.length >= 4 && region.length <= 32 && /^[a-z][a-z0-9-]*[a-z0-9]$/.test(region) && region.includes('-') && !region.includes('--')
 			? { type: value.type, region }
@@ -313,15 +434,24 @@ export function parseCloudOpsMessage(value: unknown): CloudOpsPanelMessage | und
 			: undefined;
 	}
 	if (value.type === 'copyText') {
-		const text = nonEmpty(value.text, 128);
+		const text = nonEmpty(value.text, 512);
 		const label = nonEmpty(value.label, 64);
 		return text && label ? { type: 'copyText', text, label } : undefined;
 	}
 	if (value.type === 'copyDataBlock') {
-		const id = nonEmpty(value.id, 128);
-		if (!id || !/^[A-Za-z0-9._-]+$/.test(id)) { return undefined; }
-		if (value.kind === 'azureRg' || value.kind === 'awsVpc' || value.kind === 'gcpNetwork') {
-			return { type: 'copyDataBlock', kind: value.kind, id };
+		const id = nonEmpty(value.id, 256);
+		if (!id) { return undefined; }
+		if (value.kind === 'azureRg' || value.kind === 'awsVpc' || value.kind === 'gcpNetwork' || value.kind === 'gcpSecret') {
+			return /^[A-Za-z0-9._-]+$/.test(id) ? { type: 'copyDataBlock', kind: value.kind, id } : undefined;
+		}
+		if (value.kind === 'awsSecret') {
+			return /^[A-Za-z0-9._/@+=-]+$/.test(id) ? { type: 'copyDataBlock', kind: 'awsSecret', id } : undefined;
+		}
+		if (value.kind === 'azureKeyVault') {
+			const secondary = nonEmpty(value.secondary, 128);
+			return /^[A-Za-z0-9-]+$/.test(id) && secondary && /^[A-Za-z0-9._()-]+$/.test(secondary)
+				? { type: 'copyDataBlock', kind: 'azureKeyVault', id, secondary }
+				: undefined;
 		}
 		return undefined;
 	}
@@ -354,6 +484,9 @@ export interface CloudOpsPanelState {
 	readonly azureResourceGroups?: { readonly loading: boolean; readonly data?: AzureResourceGroupsPayload };
 	readonly awsVpcs?: { readonly loading: boolean; readonly data?: AwsVpcsPayload };
 	readonly gcpNetworks?: { readonly loading: boolean; readonly data?: GcpNetworksPayload };
+	readonly azureKeyVaults?: { readonly loading: boolean; readonly data?: AzureKeyVaultsPayload };
+	readonly awsSecrets?: { readonly loading: boolean; readonly data?: AwsSecretsPayload };
+	readonly gcpSecrets?: { readonly loading: boolean; readonly data?: GcpSecretsPayload };
 	readonly defaultAzureLocation: string;
 	readonly defaultAwsRegion: string;
 	readonly defaultGcpLocation?: string;
@@ -454,8 +587,8 @@ export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpe
 }
 
 /** Formats a clean Terraform `data` source snippet for an existing inventory resource. */
-export function buildInventoryDataBlock(kind: 'azureRg' | 'awsVpc' | 'gcpNetwork', id: string): string {
-	const safeIdent = id.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z]+/, 'existing_') || 'existing';
+export function buildInventoryDataBlock(kind: InventoryDataBlockKind, id: string, secondary?: string): string {
+	const safeIdent = id.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^[^a-z]+/, 'existing_').replace(/_+$/, '') || 'existing';
 	switch (kind) {
 		case 'azureRg':
 			return `data "azurerm_resource_group" "${safeIdent}" {\n  name = "${id}"\n}\n`;
@@ -463,6 +596,12 @@ export function buildInventoryDataBlock(kind: 'azureRg' | 'awsVpc' | 'gcpNetwork
 			return `data "aws_vpc" "${safeIdent}" {\n  id = "${id}"\n}\n`;
 		case 'gcpNetwork':
 			return `data "google_compute_network" "${safeIdent}" {\n  name = "${id}"\n}\n`;
+		case 'azureKeyVault':
+			return `data "azurerm_key_vault" "${safeIdent}" {\n  name                = "${id}"\n  resource_group_name = "${secondary ?? ''}"\n}\n`;
+		case 'awsSecret':
+			return `data "aws_secretsmanager_secret_version" "${safeIdent}" {\n  secret_id = "${id}"\n}\n`;
+		case 'gcpSecret':
+			return `data "google_secret_manager_secret_version" "${safeIdent}" {\n  secret = "${id}"\n}\n`;
 	}
 }
 
@@ -602,6 +741,39 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 			).join('');
 			return `<div class="quota-box"><h3>GCP VPC Networks (${inv.data.networks.length}) · read-only</h3><table><thead><tr><th>Name</th><th>Routing</th><th>Subnets</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 		})(),
+		(() => {
+			const inv = state.azureKeyVaults;
+			if (!inv) { return ''; }
+			if (inv.loading) { return '<p class="muted">Listing Azure Key Vaults…</p>'; }
+			if (!inv.data) { return ''; }
+			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list Azure Key Vaults.')}</p>`; }
+			const rows = inv.data.items.slice(0, 20).map(v =>
+				`<tr><td><code>${escapeHtml(v.name)}</code></td><td><code>${escapeHtml(v.resourceGroup)}</code></td><td>${escapeHtml(v.location)}</td><td><code>${escapeHtml(v.vaultUri)}</code></td><td><button type="button" data-action="copyText" data-text="${escapeHtml(v.name)}" data-label="Key Vault name">Copy</button> <button type="button" data-action="copyDataBlock" data-kind="azureKeyVault" data-id="${escapeHtml(v.name)}" data-secondary="${escapeHtml(v.resourceGroup)}">Copy data</button></td></tr>`
+			).join('');
+			return `<div class="quota-box"><h3>Azure Key Vaults (${inv.data.items.length}) · metadata-only</h3>${rows ? `<table><thead><tr><th>Name</th><th>Resource Group</th><th>Location</th><th>Vault URI</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No Azure Key Vaults found.</p>'}</div>`;
+		})(),
+		(() => {
+			const inv = state.awsSecrets;
+			if (!inv) { return ''; }
+			if (inv.loading) { return '<p class="muted">Listing AWS Secrets Manager metadata…</p>'; }
+			if (!inv.data) { return ''; }
+			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list AWS Secrets.')}</p>`; }
+			const rows = inv.data.items.slice(0, 20).map(s =>
+				`<tr><td><code>${escapeHtml(s.name)}</code></td><td><code>${escapeHtml(s.arn)}</code></td><td>${escapeHtml(s.description ?? '—')}</td><td><button type="button" data-action="copyText" data-text="${escapeHtml(s.name)}" data-label="AWS secret name">Copy</button> <button type="button" data-action="copyDataBlock" data-kind="awsSecret" data-id="${escapeHtml(s.name)}">Copy data</button></td></tr>`
+			).join('');
+			return `<div class="quota-box"><h3>AWS Secrets Manager (${escapeHtml(inv.data.region)}, ${inv.data.items.length}) · metadata-only</h3>${rows ? `<table><thead><tr><th>Name</th><th>ARN</th><th>Description</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No AWS Secrets found in this region.</p>'}</div>`;
+		})(),
+		(() => {
+			const inv = state.gcpSecrets;
+			if (!inv) { return ''; }
+			if (inv.loading) { return '<p class="muted">Listing GCP Secret Manager metadata…</p>'; }
+			if (!inv.data) { return ''; }
+			if (inv.data.status !== 'ok') { return `<p class="warn-text">${escapeHtml(inv.data.detail ?? 'Could not list GCP Secrets.')}</p>`; }
+			const rows = inv.data.items.slice(0, 20).map(s =>
+				`<tr><td><code>${escapeHtml(s.name)}</code></td><td><code>${escapeHtml(s.fullName)}</code></td><td>${escapeHtml(s.createTime ?? '—')}</td><td><button type="button" data-action="copyText" data-text="${escapeHtml(s.name)}" data-label="GCP secret name">Copy</button> <button type="button" data-action="copyDataBlock" data-kind="gcpSecret" data-id="${escapeHtml(s.name)}">Copy data</button></td></tr>`
+			).join('');
+			return `<div class="quota-box"><h3>GCP Secret Manager (${inv.data.items.length}) · metadata-only</h3>${rows ? `<table><thead><tr><th>Name</th><th>Resource</th><th>Created</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">No GCP Secrets found.</p>'}</div>`;
+		})(),
 	].join('');
 
 	return `<!DOCTYPE html>
@@ -660,6 +832,9 @@ tr.high td { color: var(--vscode-editorWarning-foreground, #d29922); font-weight
 	<button type="button" data-action="listAzureResourceGroups"${!state.projectOpen ? ' disabled' : ''}>Azure Resource Groups</button>
 	<button type="button" data-action="listAwsVpcs"${!state.projectOpen ? ' disabled' : ''}>AWS VPCs</button>
 	<button type="button" data-action="listGcpNetworks"${!state.projectOpen ? ' disabled' : ''}>GCP Networks</button>
+	<button type="button" data-action="loadAzureKeyVaults"${!state.projectOpen ? ' disabled' : ''}>Azure Key Vaults</button>
+	<button type="button" data-action="loadAwsSecrets"${!state.projectOpen ? ' disabled' : ''}>AWS Secrets</button>
+	<button type="button" data-action="loadGcpSecrets"${!state.projectOpen ? ' disabled' : ''}>GCP Secrets</button>
 </div>
 ${azQuotasHtml}
 ${awsQuotasHtml}
@@ -675,18 +850,18 @@ document.addEventListener('click', e => {
 	if (action === 'checkAzureQuotas') {
 		const loc = document.getElementById('az-loc')?.value || '';
 		vscode.postMessage({ type: 'checkAzureQuotas', location: loc });
-	} else if (action === 'checkAwsQuotas' || action === 'listAwsVpcs') {
+	} else if (action === 'checkAwsQuotas' || action === 'listAwsVpcs' || action === 'loadAwsSecrets') {
 		const reg = document.getElementById('aws-reg')?.value || '';
 		vscode.postMessage({ type: action, region: reg });
 	} else if (action === 'checkGcpQuotas') {
 		const loc = document.getElementById('gcp-loc')?.value || '';
 		vscode.postMessage({ type: 'checkGcpQuotas', location: loc });
-	} else if (action === 'refreshAll' || action === 'listAzureResourceGroups' || action === 'listGcpNetworks') {
+	} else if (action === 'refreshAll' || action === 'listAzureResourceGroups' || action === 'listGcpNetworks' || action === 'loadAzureKeyVaults' || action === 'loadGcpSecrets') {
 		vscode.postMessage({ type: action });
 	} else if (action === 'copyText') {
 		vscode.postMessage({ type: 'copyText', text: btn.dataset.text || '', label: btn.dataset.label || 'Value' });
 	} else if (action === 'copyDataBlock') {
-		vscode.postMessage({ type: 'copyDataBlock', kind: btn.dataset.kind || '', id: btn.dataset.id || '' });
+		vscode.postMessage({ type: 'copyDataBlock', kind: btn.dataset.kind || '', id: btn.dataset.id || '', ...(btn.dataset.secondary ? { secondary: btn.dataset.secondary } : {}) });
 	} else {
 		vscode.postMessage({ type: action, provider: btn.dataset.provider });
 	}

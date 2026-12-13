@@ -39,8 +39,9 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'readModule',
+	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
+	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
 	'detectEngines', 'runEngineValidate', 'runEnginePlan', 'runEngineFmt',
@@ -943,7 +944,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listAwsEksVersions':
 		case 'listAwsAvailabilityZones':
 		case 'listAwsComputeQuotas':
-		case 'listAwsVpcs': {
+		case 'listAwsVpcs':
+		case 'listAwsSecrets': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'region', 'profile']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -1028,7 +1030,8 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(value.intent !== undefined ? { intent: value.intent } : {}),
 			};
 		}
-		case 'listAzureResourceGroups': {
+		case 'listAzureResourceGroups':
+		case 'listAzureKeyVaults': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -1041,7 +1044,28 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			}
 			return { workspaceId: value.workspaceId, ...(subscriptionId ? { subscriptionId } : {}) };
 		}
-		case 'listGcpNetworks': {
+		case 'listAzureKeyVaultSecrets': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'vaultName', 'subscriptionId']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			if (typeof value.vaultName !== 'string') {
+				return undefined;
+			}
+			const vaultName = value.vaultName.trim();
+			if (vaultName.length < 3 || vaultName.length > 24 || !/^[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/.test(vaultName) || vaultName.includes('--')) {
+				return undefined;
+			}
+			let subscriptionId: string | undefined;
+			if (value.subscriptionId !== undefined) {
+				if (typeof value.subscriptionId !== 'string' || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value.subscriptionId.trim())) {
+					return undefined;
+				}
+				subscriptionId = value.subscriptionId.trim().toLowerCase();
+			}
+			return { workspaceId: value.workspaceId, vaultName, ...(subscriptionId ? { subscriptionId } : {}) };
+		}
+		case 'listGcpNetworks':
+		case 'listGcpSecrets': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'projectId']) || !isOpaqueId(value.workspaceId)) {
 				return undefined;
 			}
@@ -1055,6 +1079,41 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				projectId = trimmed;
 			}
 			return { workspaceId: value.workspaceId, ...(projectId ? { projectId } : {}) };
+		}
+		case 'listProjectSecrets': {
+			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId)
+				? { workspaceId: value.workspaceId }
+				: undefined;
+		}
+		case 'saveProjectSecret': {
+			// Secret value is passed through once to Rust DPAPI storage and never logged.
+			if (!hasOnlyKeys(value, ['workspaceId', 'varName', 'label', 'secretType', 'value']) || !isOpaqueId(value.workspaceId)) {
+				return undefined;
+			}
+			if (typeof value.varName !== 'string' || !/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value.varName) || value.varName.startsWith('TF_VAR_')) {
+				return undefined;
+			}
+			if (typeof value.label !== 'string' || value.label.length < 1 || value.label.length > 120 || /[\u0000-\u001f\u007f]/.test(value.label)) {
+				return undefined;
+			}
+			if (value.secretType !== 'password' && value.secretType !== 'apiKey' && value.secretType !== 'token' && value.secretType !== 'privateKey' && value.secretType !== 'connectionString' && value.secretType !== 'generic') {
+				return undefined;
+			}
+			if (typeof value.value !== 'string' || value.value.length < 1 || value.value.length > 16384 || Buffer.byteLength(value.value, 'utf8') > 16384) {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				varName: value.varName,
+				label: value.label,
+				secretType: value.secretType,
+				value: value.value,
+			};
+		}
+		case 'deleteProjectSecret': {
+			return hasOnlyKeys(value, ['workspaceId', 'secretId']) && isOpaqueId(value.workspaceId) && isOpaqueId(value.secretId)
+				? { workspaceId: value.workspaceId, secretId: value.secretId }
+				: undefined;
 		}
 		case 'setCloudConnection':
 		case 'storeCloudKey':

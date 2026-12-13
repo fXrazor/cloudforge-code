@@ -10,12 +10,15 @@ import {
 	formatCheckedAge,
 	formatCloudStatusBar,
 	parseAwsComputeQuotasPayload,
+	parseAwsSecretsPayload,
 	parseAwsVpcsPayload,
 	parseAzureComputeQuotasPayload,
+	parseAzureKeyVaultsPayload,
 	parseAzureResourceGroupsPayload,
 	parseCloudOpsMessage,
 	parseGcpComputeQuotasPayload,
 	parseGcpNetworksPayload,
+	parseGcpSecretsPayload,
 	pickDefaultCloudAccount,
 } from '../src/cloudOpsPanel.ts';
 
@@ -156,4 +159,94 @@ test('parseCloudOpsMessage validates locations/regions strictly and formatCloudS
 	}, 'nonce789');
 	assert.match(linkHtml, /data-action="linkDefault"/);
 	assert.match(linkHtml, /Link Main Sub/);
+});
+
+test('external cloud secrets metadata parsers, message validation, data blocks, and HTML tables', () => {
+	assert.deepEqual(parseCloudOpsMessage({ type: 'loadAzureKeyVaults' }), { type: 'loadAzureKeyVaults' });
+	assert.deepEqual(parseCloudOpsMessage({ type: 'loadAwsSecrets', region: 'EU-West-2' }), { type: 'loadAwsSecrets', region: 'eu-west-2' });
+	assert.equal(parseCloudOpsMessage({ type: 'loadAwsSecrets', region: 'eu-west-2;calc' }), undefined);
+	assert.deepEqual(parseCloudOpsMessage({ type: 'loadGcpSecrets' }), { type: 'loadGcpSecrets' });
+
+	assert.deepEqual(
+		parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'azureKeyVault', id: 'kv-prod-01', secondary: 'rg-prod' }),
+		{ type: 'copyDataBlock', kind: 'azureKeyVault', id: 'kv-prod-01', secondary: 'rg-prod' },
+	);
+	assert.equal(parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'azureKeyVault', id: 'kv-prod-01' }), undefined);
+	assert.deepEqual(
+		parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'awsSecret', id: 'prod/db/password' }),
+		{ type: 'copyDataBlock', kind: 'awsSecret', id: 'prod/db/password' },
+	);
+	assert.equal(parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'awsSecret', id: 'prod"; whoami' }), undefined);
+	assert.deepEqual(
+		parseCloudOpsMessage({ type: 'copyDataBlock', kind: 'gcpSecret', id: 'api-token' }),
+		{ type: 'copyDataBlock', kind: 'gcpSecret', id: 'api-token' },
+	);
+
+	assert.equal(
+		buildInventoryDataBlock('azureKeyVault', 'kv-prod-01', 'rg-prod'),
+		'data "azurerm_key_vault" "kv_prod_01" {\n  name                = "kv-prod-01"\n  resource_group_name = "rg-prod"\n}\n',
+	);
+	assert.equal(
+		buildInventoryDataBlock('awsSecret', 'prod/db/password'),
+		'data "aws_secretsmanager_secret_version" "prod_db_password" {\n  secret_id = "prod/db/password"\n}\n',
+	);
+	assert.equal(
+		buildInventoryDataBlock('gcpSecret', 'api-token'),
+		'data "google_secret_manager_secret_version" "api_token" {\n  secret = "api-token"\n}\n',
+	);
+
+	const kv = parseAzureKeyVaultsPayload({
+		status: 'ok',
+		truncated: false,
+		items: [
+			{ name: 'kv-prod-01', resourceGroup: 'rg-prod', location: 'uksouth', vaultUri: 'https://kv-prod-01.vault.azure.net/' },
+			{ name: 'bad-missing-rg' },
+		],
+	});
+	assert.ok(kv);
+	assert.equal(kv.items.length, 1);
+	assert.equal(kv.items[0].vaultUri, 'https://kv-prod-01.vault.azure.net/');
+
+	const aws = parseAwsSecretsPayload({
+		status: 'ok',
+		region: 'US-East-1',
+		truncated: false,
+		items: [
+			{ name: 'prod/db/password', arn: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/db/password-AbCdEf', description: 'Primary DB' },
+		],
+	}, 'us-east-1');
+	assert.ok(aws);
+	assert.equal(aws.region, 'us-east-1');
+	assert.equal(aws.items[0].name, 'prod/db/password');
+
+	const gcp = parseGcpSecretsPayload({
+		status: 'ok',
+		truncated: false,
+		items: [
+			{ name: 'api-token', fullName: 'projects/123456/secrets/api-token', createTime: '2026-12-01T12:00:00Z' },
+		],
+	});
+	assert.ok(gcp);
+	assert.equal(gcp.items[0].fullName, 'projects/123456/secrets/api-token');
+
+	const html = buildCloudOpsPanelHtml({
+		projectOpen: true,
+		terminalEnabled: true,
+		signInChecks: {},
+		checking: [],
+		defaultAzureLocation: 'uksouth',
+		defaultAwsRegion: 'us-east-1',
+		azureKeyVaults: { loading: false, data: kv },
+		awsSecrets: { loading: false, data: aws },
+		gcpSecrets: { loading: false, data: gcp },
+	}, 'nonce-secrets');
+	assert.match(html, /data-action="loadAzureKeyVaults"/);
+	assert.match(html, /data-action="loadAwsSecrets"/);
+	assert.match(html, /data-action="loadGcpSecrets"/);
+	assert.match(html, /https:\/\/kv-prod-01\.vault\.azure\.net\//);
+	assert.match(html, /data-kind="azureKeyVault" data-id="kv-prod-01" data-secondary="rg-prod"/);
+	assert.match(html, /arn:aws:secretsmanager:us-east-1:123456789012:secret:prod\/db\/password-AbCdEf/);
+	assert.match(html, /data-kind="awsSecret" data-id="prod\/db\/password"/);
+	assert.match(html, /projects\/123456\/secrets\/api-token/);
+	assert.match(html, /data-kind="gcpSecret" data-id="api-token"/);
 });

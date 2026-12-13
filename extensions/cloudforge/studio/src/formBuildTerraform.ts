@@ -11,6 +11,7 @@ import { terraformCode } from './terraformProjection.ts';
 import { getDef, type AttrDef } from './cloudlab-core/catalog/index.ts';
 import { oneOfRules, unmetOneOf, unmetTogether } from './providerRules.ts';
 import { additionalBlocks, requiredBlockInstances, type BlockDefinition } from './formDefinition.ts';
+import { isSensitiveProperty } from './variables.ts';
 
 export type FormBuildFinding = { type: string; kind: 'blank-written' | 'required-not-flagged' | 'required-not-written' | 'curated-not-required' | 'filled-has-errors' | 'needs-required-block'; field?: string; detail: string };
 
@@ -97,7 +98,7 @@ export function placeholder(field: CatalogueField): string {
 	if (/^policy_data$/.test(field.name)) { return '{"bindings":[]}'; }
 	if ((field.type as string) === 'list' && /policy|secret/.test(field.name)) { return JSON.stringify(['fbt-' + field.name.replaceAll('_', '-')]); }
 	if ((field.type as string) === 'json' || /policy|document|_json$/.test(field.name)) { return JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::111122223333:root' }, Action: 'example:Read', Resource: '*' }] }); }
-	if (/password|secret/.test(field.name)) { return 'Fbt-Placeholder-1!'; }
+	if (isSensitiveProperty(field.name)) { return 'var.fbt_' + field.name; }
 	const text = /^(tenant|subscription|client|object|principal|application)_id$/.test(field.name) ? '00000000-0000-0000-0000-000000000000' : /^account_id$/.test(field.name) && placeholderProvider === 'aws' ? '111122223333' : /_ids?$/.test(field.name) ? (placeholderProvider === 'azure' ? '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fbt/providers/Example/items/fbt' : 'fbt-' + field.name.replaceAll('_', '-')) : /prefix|cidr|address_space/.test(field.name) ? '10.0.1.0/24' : 'fbt-' + field.name.replaceAll('_', '-');
 	return (field.type as string) === 'list' || /_ids$|prefixes$|address_space$/.test(field.name) ? JSON.stringify([text]) : text;
 }
