@@ -22,7 +22,7 @@ test('offers only eligible local folders that contain Terraform source', async (
 		new Set([project, registered, ignored].map(item => item.uri.toString())),
 		async (candidate, include, exclude, maxResults) => {
 			visited.push(candidate);
-			assert.equal(include, '**/*.{tf,tf.json}');
+			assert.equal(include, '**/*.{tf,tf.json,tofu,tofu.json}');
 			assert.equal(exclude, '**/.terraform/**');
 			assert.equal(maxResults, 1);
 			return candidate === terraform ? [{ path: '/project/terraform/main.tf.json' } as unknown as Uri] : [];

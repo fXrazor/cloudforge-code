@@ -29,11 +29,17 @@ export interface IssuesHostContext {
 	readonly validating?: boolean;
 	readonly planning?: boolean;
 	readonly initializingOffline?: boolean;
+	readonly initializingProviders?: boolean;
+	readonly isLinkedRepository?: boolean;
+	readonly varFiles?: readonly string[];
+	readonly selectedVarFile?: string;
+	readonly onSelectVarFile?: (varFile: string | undefined) => void;
 	readonly onRunValidation?: () => void;
 	readonly onRunEngineValidate?: () => void;
 	/** Opens a diagnostic's reported Terraform file and line in the editor. */
 	readonly onOpenLocation?: (finding: Diagnostic) => void;
 	readonly onRunEnginePlan?: () => void;
+	readonly onRunEngineInit?: () => void;
 	readonly onRunEngineInitOffline?: () => void;
 	readonly onFormatArchitecture?: () => void;
 	readonly onExportPortableBundle?: () => void;

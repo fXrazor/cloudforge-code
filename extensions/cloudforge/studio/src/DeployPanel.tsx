@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { Activity, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2 } from 'lucide-react';
+import { Activity, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, CloudDownload } from 'lucide-react';
 import { deployIntro, engineLabel } from './deployCopy.ts';
 import type { IssuesHostContext } from './IssuesPanel.tsx';
 import type { HostDeploymentStage } from './webviewBridge.ts';
@@ -21,25 +21,48 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 	if (!host?.isHosted) {
 		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
 	}
-	const hostBusy = !!(host.validating || host.planning || host.initializingOffline);
+	const hostBusy = !!(host.validating || host.planning || host.initializingOffline || host.initializingProviders);
 	const engineName = host.availableEngine ? engineLabel(host.availableEngine) : undefined;
+	const cliValidateFailed = !!(host.engineReport && !host.engineReport.valid);
+	const deployBlockedByLinkedRepo = !!host.isLinkedRepository;
+	const deployDisabled = hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo || cliValidateFailed;
 	return <section className="issues-panel deploy-panel"><h2>Deploy</h2>
 		<p className="field-help">{deployIntro(host.availableEngine, host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []))}</p>
+		{deployBlockedByLinkedRepo && (
+			<p className="field-help">
+				<strong>Linked repository:</strong> Copy this architecture into your project to deploy.
+			</p>
+		)}
 		<details className="workspace-readiness-card" open>
-			<summary>Pre-flight<span>{(host.localErrors ?? 0) > 0 ? host.localErrors + ' errors' : 'Ready'}</span></summary>
+			<summary>Pre-flight<span>{deployBlockedByLinkedRepo ? 'Copy to project' : cliValidateFailed ? 'Validate failed' : (host.localErrors ?? 0) > 0 ? host.localErrors + ' advisory' : 'Ready'}</span></summary>
 			<div className="workspace-readiness-body">
 				<ul className="readiness-list">
-					<li><code>Workspace</code><span>{host.hasWorkspace ? 'Linked' : 'Not linked — open this architecture in a CloudForge Project'}</span></li>
+					<li><code>Workspace</code><span>{deployBlockedByLinkedRepo ? 'Linked repository — copy this architecture into your project to deploy' : host.hasWorkspace ? 'Linked' : 'Not linked — open this architecture in a CloudForge Project'}</span></li>
 					<li><code>Engine</code><span>{host.availableEngine ? engineLabel(host.availableEngine) + ' available' : 'No Terraform/OpenTofu engine detected'}</span></li>
-					<li><code>Local checks</code><span>{(host.localErrors ?? 0) > 0 ? host.localErrors + ' errors — fix before deploying' : (host.localWarnings ?? 0) > 0 ? host.localWarnings + ' warnings' : 'Clear'}</span></li>
+					<li><code>Checks</code><span>{cliValidateFailed ? 'CLI validate failed — fix errors before deploying' : (host.localErrors ?? 0) > 0 ? host.localErrors + ' local check findings (advisory — review before deploying)' : (host.localWarnings ?? 0) > 0 ? host.localWarnings + ' warnings (advisory)' : 'Clear'}</span></li>
 				</ul>
 			</div>
 		</details>
+		{host.varFiles && host.varFiles.length > 0 && host.onSelectVarFile && (
+			<label className="deploy-varfile-picker">
+				<span>Variable file (.tfvars)</span>
+				<select
+					aria-label="Variable file (.tfvars)"
+					value={host.selectedVarFile ?? ''}
+					disabled={hostBusy}
+					onChange={event => host.onSelectVarFile?.(event.target.value || undefined)}
+				>
+					<option value="">None (default)</option>
+					{host.varFiles.map(file => <option key={file} value={file}>{file}</option>)}
+				</select>
+			</label>
+		)}
 		{host.availableEngine && <div className="issues-host-actions deploy-primary-actions">
-			{host.onDeploy && <button type="button" className="primary-button" disabled={hostBusy || !host.hasWorkspace || (host.localErrors ?? 0) > 0} title={!host.hasWorkspace ? 'Open an architecture in CloudForge Project to deploy' : (host.localErrors ?? 0) > 0 ? 'Fix local check errors before deploying' : 'Plan with the linked account, review, then confirm to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
+			{host.onDeploy && <button type="button" className="primary-button" disabled={deployDisabled} title={!host.hasWorkspace ? 'Open an architecture in CloudForge Project to deploy' : deployBlockedByLinkedRepo ? 'Copy this architecture into your project to deploy' : cliValidateFailed ? 'Fix CLI validation errors before deploying' : 'Plan with the linked account, review, then confirm to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
 			{deployment && onOpenDeploymentCentre && <button type="button" className="quiet-button" title="Open the Deployment Centre for this window's latest deploy or destroy" onClick={onOpenDeploymentCentre}><Activity size={14} /><span>{(deployment.destroy ? 'Destroy: ' : 'Deployment: ') + stageNames[deployment.stage]}</span></button>}
-			{host.onDestroy && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Plan a destroy of everything in this architecture's state, review, then confirm" onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
+			{host.onDestroy && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to destroy' : 'Plan a destroy of everything in this architecture\'s state, review, then confirm'} onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
 			{host.availableEngine && host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
+			{host.availableEngine && host.onRunEngineInit && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to initialize providers' : 'Download required providers from the registry (asks for confirmation first)'} onClick={host.onRunEngineInit}><CloudDownload size={14} /><span>{host.initializingProviders ? 'Initializing…' : 'Init Providers'}</span></button>}
 		</div>}
 		{host?.isHosted && host.enginePlanReport && (
 			<details className="workspace-readiness-card" open>
@@ -145,9 +168,9 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 								</button>
 							)}
 							{host.onExportPortableBundle && (
-								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Export a portable, reproducible Terraform/OpenTofu zip bundle" onClick={host.onExportPortableBundle}>
+								<button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Export a secret-free portable Terraform/OpenTofu ZIP archive, CloudForge Project ZIP, or folder" onClick={host.onExportPortableBundle}>
 									<Package size={14} />
-									<span>Portable bundle…</span>
+									<span>Portable export…</span>
 								</button>
 							)}
 						</div>

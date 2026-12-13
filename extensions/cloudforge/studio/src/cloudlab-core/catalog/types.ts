@@ -52,6 +52,10 @@ export interface AttrDef {
   itemOptions?: string[];
   /** The provider documentation marks this argument deprecated. */
   deprecated?: boolean;
+  /** Write-only (ephemeral) argument: sent on apply and never persisted in Terraform state. */
+  writeOnly?: boolean;
+  /** Optional argument with a provider-assigned default when omitted (optional + computed). */
+  optionalComputed?: boolean;
   /** Help metadata fields — SPEC-editable-forms-expansion.md A1 */
   /** Link to provider documentation for this argument. */
   helpUrl?: string;

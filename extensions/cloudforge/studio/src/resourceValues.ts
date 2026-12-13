@@ -22,6 +22,7 @@ import { variableTypes, type VariableDefinition, type VariableValue } from './va
 import { parseFileOutputs, reconcileFileOutputs, type FileOutput } from './outputs.ts';
 import { layoutNewResources } from './serviceAdapter.ts';
 import { fitResourceContainers, resourceById } from './resourceHierarchy.ts';
+import { liveSchemaDefinitionTree, type LiveSchemaMap } from './liveSchema.ts';
 
 export type FileValue =
 	| { readonly kind: 'literal'; readonly value: unknown }
@@ -378,7 +379,7 @@ const regionCode = (name: string) => name.toLowerCase().replace(/\s/g, '');
  * that the files no longer contain is removed from the baseline (the files are the baseline), so a
  * deletion made in a code editor reaches the canvas, forms and Code view instead of lingering.
  */
-export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[] }, fileOutputs?: readonly FileOutput[]): Architecture {
+export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[] }, fileOutputs?: readonly FileOutput[], liveSchemas?: LiveSchemaMap): Architecture {
 	const reconciled = reconcileFileVariables(architecture.variables, fileVariables, previous?.variables);
 	const outputs = fileOutputs ? reconcileFileOutputs(architecture.outputs, fileOutputs, previous?.outputs) : undefined;
 	const newVariables = variablesFromFiles(reconciled ?? architecture.variables, fileVariables);
@@ -393,7 +394,7 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 			addressById.set(node.id, address);
 		}
 	}
-	const { bindings } = projectTerraform(architecture);
+	const { bindings } = projectTerraform(architecture, undefined, liveSchemas);
 	const idByAddress = new Map([...addressById].map(([id, address]) => [address, id]));
 	let changed = false;
 	const resources = architecture.resources.map(resource => {
@@ -510,7 +511,9 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		// Definitions can arrive after source values. Reconcile the actual source paths once known.
 		// Labelled/dynamic bodies are excluded: this protocol does not carry their labels.
 		if (resource.kind !== 'module') {
-			const definitions = getDef(resourceDefinition(resource).type)?.attributes;
+			const resourceType = resourceDefinition(resource).type;
+			const liveSchema = resourceType ? liveSchemas?.[resourceType] : undefined;
+			const definitions = getDef(resourceType)?.attributes ?? (liveSchema ? liveSchemaDefinitionTree(liveSchema) : undefined);
 			if (definitions) {
 				const existingBindings = bindings.get(resource.id) ?? [];
 				const transfer = (source: Pick<FileResourceValues, 'attributes' | 'blocks'>, fields: readonly AttrDef[], previous: readonly ResourceBlock[], oldExtras: TerraformExtraBody | undefined, blockId?: string): { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } => {

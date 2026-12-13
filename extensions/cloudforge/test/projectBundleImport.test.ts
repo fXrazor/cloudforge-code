@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bundleArchitectureName, readProjectBundle } from '../src/project/projectBundle.ts';
+import { BundleReadError, bundleArchitectureName, readProjectBundle, readTerraformZipArchive } from '../src/project/projectBundle.ts';
 import { buildProjectBundle } from '../studio/src/projectBundle.ts';
 import { sampleArchitecture } from '../studio/src/fixture.ts';
 import { readZip, writeZip } from '../studio/src/zipArchive.ts';
@@ -39,4 +39,53 @@ test('bundle architecture names are folder-safe and unique', () => {
 	assert.equal(bundleArchitectureName('Production network', new Set()), 'production-network');
 	assert.equal(bundleArchitectureName('Production network', new Set(['production-network'])), 'production-network-2');
 	assert.equal(bundleArchitectureName('../..', new Set()), 'imported');
+});
+
+test('readTerraformZipArchive extracts Brainboard-style ZIP with wrapper folder, nested modules, tfvars separation, and skips state/secrets/metadata', async () => {
+	const enc = (s: string) => new TextEncoder().encode(s);
+	const zipBytes = await writeZip([
+		{ path: 'brainboard-prod/main.tf', data: enc('resource "aws_vpc" "main" { cidr_block = "10.0.0.0/16" }\n') },
+		{ path: 'brainboard-prod/modules/vpc/main.tf', data: enc('variable "cidr" {}\n') },
+		{ path: 'brainboard-prod/user_data.tftpl', data: enc('#!/bin/bash\necho hello\n') },
+		{ path: 'brainboard-prod/prod.tfvars', data: enc('env = "prod"\n') },
+		{ path: 'brainboard-prod/terraform.tfstate', data: enc('{"version": 4}\n') },
+		{ path: 'brainboard-prod/.git/config', data: enc('[core]\n') },
+		{ path: 'brainboard-prod/.env', data: enc('SECRET=1\n') },
+		{ path: 'brainboard-prod/brainboard.json', data: enc('{"canvas": true}\n') },
+	]);
+	const parsed = readTerraformZipArchive(zipBytes, 'download.zip');
+	assert.equal(parsed.kind, 'terraform-zip');
+	assert.equal(parsed.suggestedName, 'brainboard-prod');
+	assert.deepEqual(
+		parsed.files.map(f => f.relativePath),
+		['main.tf', 'modules/vpc/main.tf', 'user_data.tftpl']
+	);
+	assert.deepEqual(parsed.tfvarsFiles.map(f => f.relativePath), ['prod.tfvars']);
+	assert.equal(parsed.skippedCount, 4);
+});
+
+test('readTerraformZipArchive recognizes CloudForge project bundles and rejects Zip-Slip or non-Terraform ZIPs', async () => {
+	const built = await buildProjectBundle({ architecture: sampleArchitecture(), source: { mode: 'sample' } });
+	const bundleParsed = readTerraformZipArchive(built.bytes, 'prod.cloudforge.zip');
+	assert.equal(bundleParsed.kind, 'cloudforge-bundle');
+	assert.equal(bundleParsed.bundle.name, 'Production network');
+
+	const enc = (s: string) => new TextEncoder().encode(s);
+	// Patch a valid ZIP's filename bytes (`xx/evil.tf` -> `../evil.tf`) to simulate a malicious Zip-Slip archive.
+	const baseZip = Buffer.from(await writeZip([
+		{ path: 'xx/evil.tf', data: enc('resource "null_resource" "x" {}\n') },
+	]));
+	const marker = Buffer.from('xx/evil.tf', 'utf8');
+	const traversal = Buffer.from('../evil.tf', 'utf8');
+	let offset = baseZip.indexOf(marker);
+	while (offset !== -1) {
+		traversal.copy(baseZip, offset);
+		offset = baseZip.indexOf(marker, offset + traversal.length);
+	}
+	assert.throws(() => readTerraformZipArchive(baseZip, 'evil.zip'), err => err instanceof BundleReadError && /unsafe path/i.test(err.message));
+
+	const noTf = await writeZip([
+		{ path: 'notes/readme.md', data: enc('# hello\n') },
+	]);
+	assert.throws(() => readTerraformZipArchive(noTf, 'docs.zip'), err => err instanceof BundleReadError && /does not contain any Terraform/i.test(err.message));
 });

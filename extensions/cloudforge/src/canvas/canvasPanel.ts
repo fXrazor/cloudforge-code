@@ -200,19 +200,30 @@ export interface CanvasPanelHost {
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string,
-		engine?: 'openTofu' | 'terraform'
+		engine?: 'openTofu' | 'terraform',
+		varFile?: string
 	): Promise<{ readonly ok: true; readonly report: CanvasEnginePlanReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onCheckOfflineMirrorReadiness?(
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string
 	): Promise<CanvasOfflineMirrorReadiness | undefined>;
+	onRunEngineInit?(
+		workspaceId: string,
+		architectureId: string,
+		sourceRevision: string,
+		engine?: 'openTofu' | 'terraform'
+	): Promise<{ readonly ok: true; readonly report: CanvasEngineInitOfflineReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onRunEngineInitOffline?(
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
 	): Promise<{ readonly ok: true; readonly report: CanvasEngineInitOfflineReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
+	onLoadDeployContext?(
+		workspaceId: string,
+		architectureId: string
+	): Promise<{ readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }>;
 	onExportArtifact?(
 		format: ExportFormat,
 		suggestedFileName: string,
@@ -224,7 +235,7 @@ export interface CanvasPanelHost {
 	/** Runs one start-screen button through its fixed command. */
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
 	/** `fromArchitecture` is true when the tab shows a saved architecture, not an unsaved drawing. */
-	onRunHostAction?(action: CanvasHostAction, fromArchitecture: boolean): Promise<void>;
+	onRunHostAction?(action: CanvasHostAction, fromArchitecture: boolean, varFile?: string): Promise<void>;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
 	/** Creates an architecture from a canvas drawn before any architecture was open. */
@@ -404,6 +415,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 			return;
 		}
 		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
+	}
+
+	/** Clears cached live cloud offerings/inventory in the Studio webview after an account switch. */
+	clearLiveOfferings(): void {
+		if (this.panel && this.ready) {
+			this.post({ type: 'clearLiveOfferings' });
+		}
 	}
 
 	/** Re-sends imported-schema palette types, for example after a provider schema import. */
@@ -1585,7 +1603,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 					graph.workspaceId,
 					graph.architectureId,
 					graph.sourceRevision,
-					message.engine
+					message.engine,
+					message.varFile
 				);
 				if (!this.isSameArchitecture(graph)) {
 					return;
@@ -1601,6 +1620,35 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'enginePlanReport', report: outcome.report });
 				} else {
 					this.post({ type: 'enginePlanReport', report: null, error: outcome.message });
+				}
+				return;
+			}
+			case 'requestEngineInit': {
+				const graph = this.graph;
+				if (!graph || !this.host.onRunEngineInit) {
+					this.post({ type: 'engineInitOfflineReport', report: null, error: l10n.t('Provider initialization is not available in this window.') });
+					return;
+				}
+				const outcome = await this.host.onRunEngineInit(
+					graph.workspaceId,
+					graph.architectureId,
+					graph.sourceRevision,
+					message.engine
+				);
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!outcome.ok && outcome.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					if (notice) {
+						this.post({ type: 'engineInitOfflineReport', report: null, error: notice });
+					}
+					return;
+				}
+				if (outcome.ok) {
+					this.post({ type: 'engineInitOfflineReport', report: outcome.report });
+				} else {
+					this.post({ type: 'engineInitOfflineReport', report: null, error: outcome.code === 'CANCELLED' ? undefined : outcome.message });
 				}
 				return;
 			}
@@ -1654,7 +1702,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 			case 'runHostAction': {
-				await this.host.onRunHostAction?.(message.action, !!this.graph);
+				await this.host.onRunHostAction?.(message.action, !!this.graph, message.varFile);
 				return;
 			}
 			case 'templateLayout': {
@@ -1881,6 +1929,14 @@ export class CloudForgeCanvasPanel implements Disposable {
 			void this.host.onCheckOfflineMirrorReadiness(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(report => {
 				if (this.isSameGraph(snapshot)) {
 					this.post({ type: 'offlineMirrorReadiness', report: report ?? null });
+				}
+			}).catch(() => { });
+		}
+		if (this.host.onLoadDeployContext) {
+			const snapshot = this.graph;
+			void this.host.onLoadDeployContext(snapshot.workspaceId, snapshot.architectureId).then(context => {
+				if (this.isSameGraph(snapshot)) {
+					this.post({ type: 'deployContext', varFiles: context.varFiles, isLinkedRepository: context.isLinkedRepository });
 				}
 			}).catch(() => { });
 		}
@@ -2155,6 +2211,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
 	cancelValidation(): void { this.active().cancelValidation(); }
 	refreshCatalogueTypes(): void { this.active().refreshCatalogueTypes(); }
+	clearLiveOfferings(): void {
+		for (const { panel } of this.tabs.values()) { panel.clearLiveOfferings(); }
+		this.start.clearLiveOfferings();
+	}
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
