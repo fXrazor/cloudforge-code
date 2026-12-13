@@ -81,7 +81,7 @@ import type {
 	SaveAllPreviewResult,
 	BlockMove
 } from './protocol';
-import { parseDiagnosticSource } from './protocol';
+import { parseDiagnosticSource } from './protocol.ts';
 import type {
 	FieldAccess,
 	FieldValueType,
