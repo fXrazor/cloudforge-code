@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Studio checkbox alignment — 13 December 2026
+
+Same desktop worktree and base revision as below. CSS only in `editor-refinement.css` and `cloudlab-layout.css`. Shared native choice sizing prevents the inspector and resource workspace text-field rules stretching checkboxes. Browser measurements on representative markup in light and dark at 320, 480 and 900 px confirmed 15 px squares and aligned labels. Built variable configurator checks confirmed three 15 px checkboxes at each width, Space and label toggling. Impeccable reported pre-existing policy status borders. No backend change. Next verify native high-DPI rendering in the paired desktop.
+
+## Studio inputs and form refinement — 13 December 2026
+
+Integration owner Codex. Desktop worktree `C:\Users\dalep\.codex\worktrees\d3f9\CloudForge-Code` on `codex/studio-inputs` based on `c9b96250a97709c3c0ae900e78e718869401578a`. Paired Rust checkout `C:\Users\dalep\.codex\worktrees\inputs-d3f9\CloudForge-Backend` on `codex/studio-inputs` at `9897393a47f38d8a59caf1e5bfd08796d6204bf8`. User approved the [map and five specs](spec/capability-map.md#studio-inputs-and-form-refinement), [plan](tasks/studio-inputs-plan.md), scoped protocol extension and implementation. Existing untracked directories left alone.
+
+Desktop owns Studio forms, selection menu, variable source hydration, public file editor, SSH validation, extension host prompts and file watcher, deployment review, Electron broker and tests. Rust owns guarded input operations, local credentials and deployment invalidation. Pair these changes for any build. See [verification checklist](tasks/studio-inputs-todo.md).
+
+Before integration, checks passed with pinned toolchain, Studio build and type check, 544 Studio tests, extension type check and 347 host tests (one skipped). Bundled Electron validator smoke accepted the six operations and rejected a path escape. Impeccable changed-file scan returned no findings. Browser test used built Studio, a test webview transport and real debug service on disposable roots. Verified declaration creation, refresh without duplicates, external declaration, file load, reviewed update, clean reload and conflicting draft preservation. Checked variable panel widths 320, 480 and 900 px and light/dark renders. The Rust suite passed 382 tests, one ignored, with isolated data. Both local engines reached ready with synthetic protected input and no resource changes. Rotation invalidated the prior review.
+
+Next verify in a full Code OSS window with the paired service, including native dialogs, canvas keyboard placement, 200% zoom and project switching. No package, installer, live deployment or apply. JSON assignments are read-only. Managed deployment includes the selected custom variable file. Architecture bindings are reserved for deployment plans. Complex expressions remain in source. Base IDs are not release hashes.
+
+Integration with current main preserved live schema hydration, region handling, project secrets and custom variable file selection. The deployment review includes the selected file and project bindings. Desktop checks passed with 556 Studio tests and 356 extension tests, one skipped, plus build, both type checks, broker validation and browser round trips with the debug service. Both local engines reached ready using prod.tfvars and a temporary project secret. Run merged Rust tests with isolated service data and one test thread because project secret tests share process environment.
+
 ## Existing Terraform Import, Same-Folder Adoption, Brainboard ZIP, Detection Fidelity, ZIP Export & Guarded Init (Slices 1–5) — 13 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`), paired with `cloudforge-backend` `main`. Protocol `cloudforge-service-v1` version `1` (additive).

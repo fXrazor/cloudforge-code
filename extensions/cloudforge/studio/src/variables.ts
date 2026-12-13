@@ -120,7 +120,7 @@ function finiteJson(value: VariableValue): boolean {
  return value === null || typeof value === 'string' || typeof value === 'boolean';
 }
 
-function hclValue(value: VariableValue): string {
+export function hclValue(value: VariableValue): string {
  if (Array.isArray(value)) { return '[' + value.map(hclValue).join(', ') + ']'; }
  if (value !== null && typeof value === 'object') {
   return '{ ' + Object.entries(value).map(([key, item]) => `${hclValue(key)} = ${hclValue(item)}`).join(', ') + ' }';
@@ -173,6 +173,12 @@ export function importVariableDraft(source: string, current: VariableDefinition[
 	});
 	if (!imported.length) { throw new Error('No variable declarations or assignments were found.'); }
 	if (new Set(imported.map(variable => variable.name)).size !== imported.length) { throw new Error('The import contains duplicate variable names.'); }
+	for (const variable of imported) {
+		if ((isSensitiveProperty(variable.name, variable.sensitive) && (variable.value !== undefined || variable.defaultValue !== undefined))
+			|| /PRIVATE KEY|-----BEGIN/i.test(JSON.stringify([variable.defaultValue, variable.value]))) {
+			throw new Error('Remove protected values before import. Bind secrets in Variables.');
+		}
+	}
 	for (const variable of imported) { const error = variableError(variable, imported); if (error) { throw new Error(error); } }
 	return imported;
 }

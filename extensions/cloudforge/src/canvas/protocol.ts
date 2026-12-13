@@ -1047,6 +1047,7 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 }
 
 export type ExtensionToWebviewMessage =
+	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
 	| { readonly type: 'jumpToStep'; readonly index: number }
@@ -1339,6 +1340,7 @@ export type ExtensionToWebviewMessage =
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
@@ -1941,6 +1943,22 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				return undefined;
 			}
 			return { type: 'renderResourceDraft', resourceId: value.resourceId, draft: draft as Record<string, unknown> };
+		}
+		case 'studioInput': {
+			const { requestId, sourceRevision, name, file, action, revision } = value;
+			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||
+				typeof sourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(sourceRevision) ||
+				typeof name !== 'string' || !/^[a-zA-Z_][\w-]{0,127}$/.test(name)) { return undefined; }
+			const base = { type: 'studioInput' as const, requestId, sourceRevision, name };
+			if (action === 'store' || action === 'forget' || action === 'inventory') {
+				return value.value === undefined ? { ...base, action } : undefined;
+			}
+			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
+			if (action === 'read') { return { ...base, action, file }; }
+			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }
+			if (action === 'clear') { return { ...base, action, file, revision }; }
+			if (action !== 'set' || value.value == null || JSON.stringify(value.value).length > 65536) { return undefined; }
+			return { ...base, action, file, revision, value: value.value };
 		}
 		case 'openSourceLocation': {
 			const position = (raw: unknown) => raw === undefined || (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1);

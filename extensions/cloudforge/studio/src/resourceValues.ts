@@ -379,10 +379,18 @@ const regionCode = (name: string) => name.toLowerCase().replace(/\s/g, '');
  * that the files no longer contain is removed from the baseline (the files are the baseline), so a
  * deletion made in a code editor reaches the canvas, forms and Code view instead of lingering.
  */
-export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[] }, fileOutputs?: readonly FileOutput[], liveSchemas?: LiveSchemaMap): Architecture {
+export function hydrateResourceValues(architecture: Architecture, snapshot: HostGraphSnapshot, values: readonly FileResourceValues[], fileVariables: readonly FileVariable[] = [], previous?: { readonly resources: readonly FileResourceValues[]; readonly variables: readonly FileVariable[]; readonly outputs?: readonly FileOutput[] }, fileOutputs?: readonly FileOutput[], liveSchemas?: LiveSchemaMap, draftVariables?: readonly VariableDefinition[]): Architecture {
 	const reconciled = reconcileFileVariables(architecture.variables, fileVariables, previous?.variables);
 	const outputs = fileOutputs ? reconcileFileOutputs(architecture.outputs, fileOutputs, previous?.outputs) : undefined;
 	const newVariables = variablesFromFiles(reconciled ?? architecture.variables, fileVariables);
+	// A focused save echoes the declaration by name, without the Studio binding id.
+	// Adopt only the id. Values and metadata must still come from the file.
+	if (draftVariables && newVariables.length) {
+		const ids = new Map(draftVariables.map(variable => [variable.name, variable.id]));
+		for (const variable of newVariables) {
+			variable.id = ids.get(variable.name) ?? variable.id;
+		}
+	}
 	const variables = [...(reconciled ?? architecture.variables ?? []), ...newVariables];
 	const previousByAddress = new Map((previous?.resources ?? []).map(item => [item.address, item]));
 	const variableIdByName = new Map(variables.map(item => [item.name, item.id]));

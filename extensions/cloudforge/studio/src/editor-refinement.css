@@ -28,8 +28,36 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .variable-value-section { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 20px; min-width: 0; }
 .variable-value-heading { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .variable-value-heading h3 { font-size: 12px; font-weight: 600; }
+/* Keep native choices compact even inside full-width text fields. The label is the hit target. */
+:is(.studio, .resource-workspace, .save-project-files) label > input:is([type="checkbox"], [type="radio"]),
+.studio .inspector .resource-fields input:is([type="checkbox"], [type="radio"]),
+.resource-workspace .workspace-parameters input:is([type="checkbox"], [type="radio"]) {
+	box-sizing: border-box;
+	flex: none;
+	width: 15px;
+	height: 15px;
+	min-width: 15px;
+	min-height: 15px;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--accent);
+}
+:is(.studio, .resource-workspace) label:has(> input[type="checkbox"]:first-child),
+.studio .inspector .resource-fields label:has(> input[type="checkbox"]:first-child) {
+	display: inline-flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 7px;
+	min-height: 24px;
+	cursor: pointer;
+}
+:is(.studio, .resource-workspace) .meta-arguments label.meta-check:has(> input[type="checkbox"]:first-child),
+.studio .save-project-files label:has(> input[type="checkbox"]) {
+	align-items: flex-start;
+}
+:is(.studio, .resource-workspace) :is(.meta-arguments, .save-project-files) label > input[type="checkbox"] { margin-top: 2px; }
+.studio label:has(> input[type="checkbox"]:disabled) { cursor: default; }
 .variable-enable { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); min-height: 26px; cursor: pointer; }
-.variable-configurator input[type=checkbox] { width: 15px; height: 15px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
 .variable-resource-uses { max-height: 168px; overflow: auto; overflow-wrap: anywhere; margin: 0; padding-inline-start: 20px; }
 .variable-unset { padding: 10px; border: 1px dashed var(--border-strong); border-radius: 5px; color: var(--muted); font-size: 11px; }
 .variable-effective { display: flex; align-items: flex-start; gap: 10px; padding: 12px; background: var(--accent-soft); border-radius: 6px; font-size: 12px; min-width: 0; }
@@ -429,7 +457,6 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .save-all-files > li.is-unchanged { opacity: 0.65; }
 .save-project-files { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .save-project-files > label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
-.save-project-files > label input[type=checkbox] { width: 16px; height: 16px; min-width: 16px; min-height: 0; margin: 2px 0 0; padding: 0; flex: none; }
 .save-project-files > label span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 1.45; }
 .save-project-files > label strong { font-size: 13px; }
 .save-project-files ul { list-style: none; margin: 8px 0 0 24px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
@@ -498,9 +525,7 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .meta-arguments .meta-group legend { padding: 0 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .meta-arguments .meta-choice { display: flex; gap: 14px; flex-wrap: wrap; }
 .meta-arguments .meta-choice label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
-.meta-arguments input[type=radio], .meta-arguments input[type=checkbox] { width: 15px; height: 15px; min-width: 15px; min-height: 0; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }
 .meta-arguments .meta-check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
-.meta-arguments .meta-check input { margin-top: 2px; }
 .meta-arguments .meta-check span { display: grid; gap: 2px; }
 .meta-arguments .meta-check strong, .meta-arguments .meta-label { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
 .meta-arguments .meta-check small { color: var(--muted); font-size: 11px; line-height: 1.4; }
@@ -535,7 +560,6 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .resource-outputs .output-head > svg { color: var(--muted); flex-shrink: 0; }
 .resource-outputs .output-name { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; }
 .resource-outputs .output-sensitive { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; margin: 0; }
-.resource-outputs .output-sensitive input { margin: 0; }
 .resource-outputs .output-remove { border: 0; background: transparent; color: var(--muted); padding: 3px; display: inline-flex; border-radius: 50%; cursor: pointer; }
 .resource-outputs .output-remove:hover { color: var(--text); background: var(--border); }
 .resource-outputs .output-field { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 6px; margin: 0; }

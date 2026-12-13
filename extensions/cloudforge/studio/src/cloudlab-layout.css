@@ -276,13 +276,27 @@
 .variables-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 .variables-panel button { color: var(--text); background: var(--panel-2); border: 1px solid var(--border); padding: 6px; border-radius: 4px; font-size: 11px; cursor: pointer; }
 .variables-panel .muted { margin-top: 12px; }
-.variable-card { margin-top: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel-solid); overflow: hidden; }
+.variable-card { margin-top: 8px; border-top: 1px solid var(--border); container-type: inline-size; }
+.variable-card .variable-scope { white-space: normal; overflow-wrap: anywhere; }
+@container (max-width: 350px) {
+	.variable-card button.variable-open { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 .variable-card .variable-open { width: 100%; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; border: 0; border-radius: 0; padding: 10px; background: transparent; text-align: left; }
 .variable-open strong { overflow-wrap: anywhere; font-size: 12px; }
 .variable-open > span:last-child { grid-column: 1/-1; color: var(--muted); font-size: 11px; display: flex; gap: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .variable-scope { color: var(--accent); background: var(--accent-soft); padding: 2px 4px; border-radius: 3px; font-size: 10px; }
-.variable-card footer { padding: 4px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--muted); }
+.variable-card footer { flex-wrap: wrap; padding: 4px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--muted); }
 .variable-card footer button { border: 0; background: transparent; color: var(--muted); }
+.input-destination { margin: 0 10px 6px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.input-destination summary { cursor: pointer; padding: 5px 0; color: var(--text); }
+.input-destination fieldset { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; border: 0; padding: 6px 0 10px; min-width: 0; }
+.input-destination :is(label, p, pre, output, [role="status"]) { flex: 1 0 100%; margin: 0; min-width: 0; }
+.input-destination :is(select, textarea, pre) { display: block; width: 100%; box-sizing: border-box; padding: 7px; margin-top: 4px; border: 1px solid var(--border); color: var(--text); background: var(--panel-2); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.input-destination textarea { resize: vertical; }
+.input-destination :is(textarea, pre, output) { font-family: var(--vscode-editor-font-family, monospace); }
+.input-destination button { white-space: normal; overflow-wrap: anywhere; }
+.studio .input-destination button.primary-button { background: var(--vscode-button-background, #6140dd); color: var(--vscode-button-foreground, white); padding-inline: 12px; }
+.input-destination button:disabled { opacity: .65; cursor: default; }
 .variable-card footer button:disabled { opacity: .5; cursor: default; }
 .variable-form > label { display: grid; gap: 6px; margin-bottom: 16px; font-size: 12px; }
 .variable-form input:not([type=checkbox]), .variable-form textarea, .variable-form select { width: 100%; min-height: 32px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-2); color: var(--text); font: inherit; }

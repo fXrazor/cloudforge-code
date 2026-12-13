@@ -62,7 +62,8 @@ import {
 	type SaveAllFile,
 	type SaveAllPreviewResult,
 	type ExportFormat,
-	type ExtensionToWebviewMessage
+	type ExtensionToWebviewMessage,
+	type WebviewToExtensionMessage
 } from './protocol';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
@@ -148,6 +149,7 @@ export interface CanvasPanelHost {
 	onLoadCatalogueTypes?(): Promise<readonly CanvasCatalogueTypes[]>;
 	onLoadResourceSchema?(kind: 'resource' | 'dataSource', typeName: string): Promise<FormSchema | null>;
 	/** Attribute values written in the architecture's files (Rust `readResourceValues`). */
+	onStudioInput?(graph: CanvasGraphSnapshot, request: Extract<WebviewToExtensionMessage, { type: 'studioInput' }>): Promise<unknown>;
 	onReadResourceValues?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<unknown>;
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
@@ -1793,6 +1795,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				await this.host.onRestoreRecoverySnapshot(message.snapshotId);
 				await this.postRecoveryHistory();
+				return;
+			}
+			case 'studioInput': {
+				const graph = this.graph;
+				const result = graph && graph.sourceRevision === message.sourceRevision && this.host.onStudioInput
+					? await this.host.onStudioInput(graph, message)
+					: { error: 'Reload Studio and try again.' };
+				if (graph && this.isSameArchitecture(graph)) {
+					this.post({ type: 'studioInputResult', requestId: message.requestId, result });
+				}
 				return;
 			}
 			case 'openSourceLocation': {
