@@ -881,6 +881,31 @@ export function Studio() {
 				case 'cloudRegions':
 					setHostCloudRegions(prev => ({ ...prev, [incoming.data.provider]: incoming.data }));
 					break;
+				case 'invalidateOfferings':
+					if (!incoming.provider || incoming.provider === 'azure') {
+						setAzureVmSizesByLocation({});
+						setAzureAksVersionsByLocation({});
+						setAzureDiskSkusByLocation({});
+						setAzureVmImagesByLocation({});
+						setAzurePostgresSkusByLocation({});
+						setAzureStorageSkusByLocation({});
+						setAzureResourceGroupsState({ loading: false, data: null });
+					}
+					if (!incoming.provider || incoming.provider === 'aws') {
+						setAwsInstanceTypesByRegion({});
+						setAwsEksVersionsByRegion({});
+						setAwsRdsOfferingsByKey({});
+						setAwsAzsByRegion({});
+						setAwsVpcsByRegion({});
+					}
+					if (!incoming.provider || incoming.provider === 'google') {
+						setGcpMachineTypesByLocation({});
+						setGcpGkeVersionsByLocation({});
+						setGcpSqlTiersByLocation({});
+						setGcpZonesByLocation({});
+						setGcpNetworksState({ loading: false, data: null });
+					}
+					break;
 				case 'azureVmSizes':
 					setAzureVmSizesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;

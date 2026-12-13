@@ -1204,6 +1204,8 @@ test('Kubernetes namespace boxes follow metadata and stay within the same provid
 	] })!.resources;
 	const placed = hydrateResourceValues(initial, snapshot, values);
 	const resource = (id: string) => placed.resources.find(item => item.id === id)!;
+	assert.equal(resource('deploy').catalogue?.icon, 'icon-library/thesvg/k8s-deployment.svg');
+	assert.equal(resource('ns').catalogue?.icon, 'icon-library/thesvg/k8s-namespace.svg');
 	assert.equal(resource('deploy').visualParentId, 'ns');
 	assert.equal(resource('service').visualParentId, 'other');
 	assert.equal(resource('config').visualParentId, 'ns');

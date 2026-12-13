@@ -1197,6 +1197,7 @@ export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: strin
 	}
 	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
 	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	if (location !== fallbackLocation.trim().toLowerCase()) { return undefined; }
 	const skus: CanvasAzureVmSkuInfo[] = [];
 	for (const entry of value.skus) {
 		if (skus.length >= 1000) { break; }
@@ -1227,7 +1228,7 @@ export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: strin
 		location,
 		refreshedAt,
 		skus,
-		truncated: value.truncated === true || value.skus.length > 1000,
+		truncated: value.truncated === true || value.skus.length > skus.length,
 	};
 }
 

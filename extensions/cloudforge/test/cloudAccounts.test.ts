@@ -77,6 +77,11 @@ test('the page shows the default and alias links masked, and explains what linki
 		accounts, target: 'west', checks: { 'azure:west': parseSignInCheck({ provider: 'azure', alias: 'west', status: 'ok', detail: '', signedInAs: 'd…@contoso.com' })! }, checking: [],
 		logos: { azure: 'https://x/azure.svg', aws: 'https://x/aws.svg', awsDark: 'https://x/aws-dark.svg', google: 'https://x/google.svg' },
 	};
+	const google = buildCloudAccountsHtml({ ...input, provider: 'google', accounts: undefined, target: '', connections: connections.map(row => row.provider === 'google' ? { ...row, linked: true, keyStored: true } : row) }, 'n', 'c');
+	assert.match(google, /DPAPI/);
+	assert.match(google, /data-message="deleteKey"/);
+	assert.doesNotMatch(google, /data-message="storeKey"/);
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'deleteKey', provider: 'google' }), { type: 'deleteKey', provider: 'google' });
 	const html = buildCloudAccountsHtml(input, 'n0nce', 'vscode-resource:');
 	assert.ok(!html.includes('<script>x</script>'));
 	assert.ok(!html.includes('<b>Prod</b>'));

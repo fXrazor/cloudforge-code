@@ -44,6 +44,7 @@ type EdgeData = { edge?: GraphEdge; tree?: boolean; input?: boolean; /** Precomp
 type GraphFlowEdge = Edge<EdgeData, 'graph'>;
 
 function graphFallbackIcon(provider: string) {
+	if (provider === 'kubernetes') { return './assets/icon-library/thesvg/kubernetes.svg'; }
 	const icon = provider === 'aws' ? 'catalog-icons/aws/aws-management-console.svg' : provider === 'gcp' ? 'catalog-icons/gcp/gcp-cloud-generic.svg' : 'catalog-icons/azure/azure-all-resources.svg';
 	return './assets/' + icon;
 }

@@ -153,7 +153,8 @@ export function parameterFields(schema: unknown, variables: readonly TemplateVar
 		// A description that only repeats the title says nothing; prefer the guide's purpose then.
 		const title = typeof property?.title === 'string' ? property.title as string : humanize(name);
 		const description = authored && authored.toLowerCase() !== title.toLowerCase() ? authored : guide.purpose ?? authored;
-		const help = text('x-cloudforge-help') ?? guide.help;
+		const guidance = text('x-cloudforge-help') ?? guide.help;
+		const help = format === 'region' ? [guidance, 'Check service and SKU availability for the selected region and account before deployment.'].filter(Boolean).join(' ') : guidance;
 		const examples = Array.isArray(property?.examples) ? (property!.examples as unknown[]).filter((item): item is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof item)) : [];
 		const example = examples.length ? String(examples[0]) : guide.example;
 		const isRequired = required.has(name) || variable?.defaultRaw === undefined;
@@ -246,7 +247,7 @@ export function validateParameter(field: ParameterField, text: string): string |
 	if (field.format === 'naming-prefix' && !/^[a-z][a-z0-9-]{0,23}$/.test(value)) {
 		return 'Use up to 24 lowercase letters, digits and hyphens, starting with a letter.';
 	}
-	if (field.format === 'region' && !/^[a-z][a-z0-9-]{1,40}$/.test(value)) {
+	if (field.format === 'region' && !/^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){1,40}$/.test(value)) {
 		return 'Use a region name such as uksouth, eu-west-2 or europe-west2.';
 	}
 	return undefined;

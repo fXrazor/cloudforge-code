@@ -494,7 +494,7 @@ export class IssueReporterController extends Disposable {
 
 		try {
 			// Version info
-			const vscodeVersion = `${product.nameShort} ${!!product.darwinUniversalAssetId ? `${product.version} (Universal)` : product.version} (${product.commit || 'Commit unknown'}, ${product.date || 'Date unknown'})`;
+			const vscodeVersion = `${product.nameShort} ${product.cloudforgeVersion ?? product.version}${product.darwinUniversalAssetId ? ' (Universal)' : ''} (${product.commit || 'Commit unknown'}, ${product.date || 'Date unknown'})`;
 			const systemInfo = await this.processService.getSystemInfo();
 			if (this.wizard !== wizard) {
 				return;

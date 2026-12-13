@@ -1157,6 +1157,7 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'cloudRegions';
 		readonly data: CanvasCloudRegionsPayload;
 	}
+	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;

@@ -188,8 +188,8 @@ export function parseCloudConnections(value: unknown): CloudConnection[] | undef
 	return rows;
 }
 
-export function parseSignInCheck(value: unknown): SignInCheck | undefined {
-	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || !SIGN_IN_STATUSES.includes(value.status as SignInStatus)) {
+export function parseSignInCheck(value: unknown, expectedProvider?: CloudProvider): SignInCheck | undefined {
+	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || (expectedProvider && value.provider !== expectedProvider) || !SIGN_IN_STATUSES.includes(value.status as SignInStatus)) {
 		return undefined;
 	}
 	const signedInAs = text(value.signedInAs, 128);
@@ -233,8 +233,8 @@ function displayName(value: unknown, fallback: string): string {
 }
 
 /** Validates a `listCloudAccounts` result; entries that would not make a valid binding are dropped. */
-export function parseCloudAccountList(value: unknown): CloudAccountList | undefined {
-	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || !ACCOUNT_LIST_STATUSES.includes(value.status as string)) {
+export function parseCloudAccountList(value: unknown, expectedProvider?: CloudProvider): CloudAccountList | undefined {
+	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || (expectedProvider && value.provider !== expectedProvider) || !ACCOUNT_LIST_STATUSES.includes(value.status as string)) {
 		return undefined;
 	}
 	const provider = value.provider as CloudProvider;
@@ -545,7 +545,7 @@ export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource
 			return `<li class="connection"><div><strong>${escapeHtml(providerLabel(connection.provider))}</strong> <span class="muted">${escapeHtml(describeConnection(connection))}</span>${warn}${checked}</div>
 				<div class="actions"><button data-message="linkConnection" data-provider="${connection.provider}">${connection.linked ? 'Change' : 'Link'}</button>${key}${checkButton}${installButton}</div></li>`;
 		}).join('');
-		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Keys you store go to Windows Credential Manager and are never shown again.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
+		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Windows protects saved keys for this user.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
 	}
 
 	return `<!DOCTYPE html>
@@ -929,8 +929,9 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 		case 'installCli':
 		case 'openTerminal':
 			return { type: message.type, provider };
-		case 'storeKey':
 		case 'deleteKey':
+			return { type: message.type, provider };
+		case 'storeKey':
 			return provider === 'google' ? undefined : { type: message.type, provider };
 		case 'chooseFor':
 		case 'unlink':
@@ -1031,7 +1032,7 @@ function logo(input: CloudAccountsPageInput, provider: CloudProvider, size: 'sma
 	return `<img class="logo ${size}" src="${escapeHtml(input.logos[provider])}" alt="">`;
 }
 
-export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: string, cspSource: string): string {
+export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: string, cspSource: string, viewId = 0): string {
 	const provider = input.provider;
 	const label = providerLabel(provider);
 	const connection = input.connections?.find(item => item.provider === provider);
@@ -1184,7 +1185,9 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 		return `<section class="card"><header><h2>Sign in &amp; Cloud CLI</h2>${openShell}</header><p class="muted">CloudForge launches a Guarded Cloud Terminal with your verified external CLI and non-secret project context only. Stored keys are never exported to terminals.</p>${install}<ul class="signin">${rows.join('')}</ul></section>`;
 	})();
 
-	const keys = input.projectOpen && provider !== 'google' && connection?.linked
+	const keys = input.projectOpen && provider === 'google' && connection?.keyStored
+		? `<section class="card"><h2>Stored key</h2><p class="muted">Windows protects the service account key for this user with DPAPI. Deleting it keeps the project link and does not revoke the key in Google Cloud.</p><div class="actions">${button('Delete key', { message: 'deleteKey', provider })}</div></section>`
+		: input.projectOpen && provider !== 'google' && connection?.linked
 		? `<section class="card"><h2>Stored key <span class="tag warn">Not recommended</span></h2><p class="muted">${connection.keyStored ? 'A key is stored for this project in Windows Credential Manager. It is never shown again.' : `No key is stored. CloudForge uses your ${escapeHtml(connection.signIn)} sign-in, which is safer than a long-lived ${provider === 'azure' ? 'client secret' : 'access key'}.`}</p><div class="actions">${button(connection.keyStored ? 'Replace key…' : 'Store a key…', { message: 'storeKey', provider })}${connection.keyStored ? button('Delete key', { message: 'deleteKey', provider }) : ''}</div></section>`
 		: '';
 
@@ -1193,7 +1196,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 <li>CloudForge stores only which account each project uses (subscription, profile or project) in your Windows profile, never in the project folder or its Git repository. IDs are masked on screen.</li>
 <li>Before a plan, CloudForge checks that the CLI is signed in to exactly the linked account. If it is not, nothing runs.</li>
 <li>Provider aliases read their account from variables CloudForge sets only for the plan, so account IDs stay out of your Terraform files.</li>
-<li>A key you choose to store goes to Windows Credential Manager for your Windows user only, and is never shown again.</li>
+<li>Azure and AWS keys use Windows Credential Manager. Google service account keys use Windows DPAPI. Unlinking the default removes its local key. Unlinking an alias removes only that link. Neither action revokes cloud credentials or signs out of the CLI.</li>
 <li>The credential check reads your project files on this PC and reports where a secret, key file or unprotected state is, never its value.</li>
 <li>Guarded Cloud Terminals verify the external CLI path (refusing any CLI inside the project folder), never export stored keys, and can be disabled via <code>cloudforge.cloudTerminal.enabled</code>.</li>
 </ul></details>`;
@@ -1277,7 +1280,7 @@ const vscode = acquireVsCodeApi();
 document.addEventListener('click', event => {
 	const button = event.target instanceof Element ? event.target.closest('button[data-message]') : null;
 	if (!button || button.disabled) { return; }
-	const message = { type: button.dataset.message };
+	const message = { type: button.dataset.message, viewId: ${viewId} };
 	for (const key of ['provider', 'alias', 'index', 'command']) {
 		if (button.dataset[key] !== undefined) { message[key] = button.dataset[key]; }
 	}
