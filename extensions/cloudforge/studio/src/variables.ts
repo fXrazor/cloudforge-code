@@ -18,7 +18,7 @@ export interface VariableDefinition {
 	typeConstraint?: string;
 }
 const reserved = new Set(['source', 'version', 'providers', 'count', 'for_each', 'lifecycle', 'depends_on', 'locals']);
-const NON_SENSITIVE_PROPERTY = /(?:^(?:enable|disable)[_ ]|[_ ](?:enabled|disabled|ttl|id|ids)$|(?:^|[_ ])public[_ ]?key(?:$|[_ ]))/i;
+const NON_SENSITIVE_PROPERTY = /(?:^(?:enable|disable)[_ ]|[_ ](?:enabled|disabled|ttl|id|ids|arn|arns|arn_list|type|version)$|(?:^|[_ ])public[_ ]?key(?:$|[_ ]))/i;
 const SENSITIVE_PROPERTY = /(?:password|passwd|secret|token|private[_ ]?key|access[_ ]?key|api[_ ]?key|connection[_ ]?string|sas[_ ]|passphrase|shared[_ ]?key|raw[_ ]?key|custom[_ ]?data)/i;
 export const isSensitiveProperty = (name: string, declared = false): boolean => declared || (!NON_SENSITIVE_PROPERTY.test(name) && SENSITIVE_PROPERTY.test(name));
 const SENSITIVE_EXPR_PATTERN = /^(?:(?:var|local)\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*|(?:data\.[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*|azurerm_key_vault_secret\.[A-Za-z_][A-Za-z0-9_-]*)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+)$/;

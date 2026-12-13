@@ -30,6 +30,8 @@ export interface HostFormAttribute {
 	readonly description: string;
 	readonly sensitive?: boolean;
 	readonly deprecated?: boolean;
+	readonly writeOnly?: boolean;
+	readonly optionalComputed?: boolean;
 	readonly options?: readonly string[];
 	readonly placeholder?: string;
 }
@@ -39,6 +41,7 @@ export interface HostFormBlockType {
 	readonly path: string;
 	readonly minItems?: number;
 	readonly maxItems?: number;
+	readonly deprecated?: boolean;
 	readonly description: string;
 	readonly attributes: readonly HostFormAttribute[];
 }
@@ -112,6 +115,8 @@ function toAttrDef(attribute: HostFormAttribute, curated?: AttrDef): AttrDef {
 		...(attribute.sensitive || curated?.sensitive ? { sensitive: true } : {}),
 		...(attribute.placeholder ? { placeholder: attribute.placeholder } : curated?.placeholder ? { placeholder: curated.placeholder } : {}),
 		...(attribute.deprecated || curated?.deprecated ? { deprecated: true } : {}),
+		...(attribute.writeOnly || curated?.writeOnly ? { writeOnly: true } : {}),
+		...(attribute.optionalComputed || curated?.optionalComputed ? { optionalComputed: true } : {}),
 	};
 }
 
@@ -216,6 +221,7 @@ export function liveSchemaBlocks(source: HostFormSchema, curatedAttributes: read
 			max,
 			min: block.minItems,
 			required: typeof block.minItems === 'number' && block.minItems > 0,
+			...(block.deprecated || curated?.deprecated ? { deprecated: true } : {}),
 			description: block.description || curated?.description,
 			attributes,
 			fields,
@@ -237,6 +243,7 @@ export function liveSchemaBlocks(source: HostFormSchema, curatedAttributes: read
 export function liveSchemaDefinitionTree(schema: HostFormSchema, curatedAttributes: readonly AttrDef[] = []): AttrDef[] {
 	const convert = (block: BlockDefinition): AttrDef => ({
 		name: block.type, type: 'block', description: block.description ?? '', required: block.required,
+		...(block.deprecated ? { deprecated: true } : {}),
 		repeat: block.max > 1, children: [...block.attributes ?? [], ...block.children.map(convert)],
 	});
 	return [...liveSchemaAttributes(schema, curatedAttributes), ...liveSchemaBlocks(schema, curatedAttributes).map(convert)];

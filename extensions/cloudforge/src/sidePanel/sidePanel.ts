@@ -15,9 +15,9 @@ import {
 } from 'vscode';
 import {
 	aliasProviderBlock, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, credentialProblems, CREDENTIAL_IGNORE_RULES, describeCredentialCheck, parseCredentialCheck, buildStatusHtml, CLI_INSTALL_URLS, cloudAccountPickItems, CLOUD_PROVIDERS, declaredAliases, describeConnection, describeSignInCheck,
-	parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
-	PROVIDER_ALIAS, providerLabel, providersInUse, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
-	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type SignInCheck, type StateSummary,
+	parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseProjectSecrets, parseSignInCheck, parseStateSummary, parseStatusPageMessage,
+	PROJECT_SECRET_TYPES, PROJECT_SECRET_VAR_NAME, PROVIDER_ALIAS, providerLabel, providersInUse, secretTypeLabel, SIGN_IN_COMMANDS, signInLabel, stateDrift, TERRAFORM_PROVIDER,
+	type CloudAccount, type CloudAccountList, type CloudAccountsMessage, type CloudConnection, type CloudProvider, type CredentialCheck, type ProjectArchitectureStatus, type ProjectSecretMeta, type ProjectSecretType, type SignInCheck, type StateSummary,
 } from './model';
 import { shouldReloadStale, staleReloadKey, staleUserMessage } from '../canvas/staleRefresh';
 
@@ -90,6 +90,7 @@ class SidePanelData implements Disposable {
 	state: StateSummary | undefined;
 	stateError: string | undefined;
 	connections: CloudConnection[] | undefined;
+	projectSecrets: ProjectSecretMeta[] | undefined;
 	/** The last sign-in check per provider, kept for this window and this project only. */
 	readonly signInChecks: Partial<Record<CloudProvider, SignInCheck>> = {};
 	/** The last sign-in check per provider alias link, keyed `provider:alias`. */
@@ -175,12 +176,21 @@ class SidePanelData implements Disposable {
 		}
 	}
 
+	async refreshProjectSecrets(workspaceId: string): Promise<void> {
+		if (this.workspaceId() !== workspaceId) { return; }
+		const result = await this.host.callService<unknown>('listProjectSecrets', { workspaceId });
+		if (this.workspaceId() !== workspaceId) { return; }
+		this.projectSecrets = result.ok ? parseProjectSecrets(result.value) : undefined;
+		this.changeEmitter.fire();
+	}
+
 	syncWorkspace(): void {
 		const workspaceId = this.workspaceId();
 		if (workspaceId !== this.loadedWorkspaceId) {
 			this.loadedWorkspaceId = workspaceId;
 			this.connectionRevision++;
 			this.connections = undefined;
+			this.projectSecrets = undefined;
 			this.checking.clear();
 			this.clearArchitectureState();
 			for (const provider of CLOUD_PROVIDERS) {
@@ -200,8 +210,8 @@ class SidePanelData implements Disposable {
 		const revision = this.connectionRevision;
 		this.state = undefined;
 		this.stateError = undefined;
-		// Fetch state summary and cloud connections concurrently to avoid a serial IPC waterfall.
-		const [stateResult, connResult] = await Promise.all([
+		// Fetch state summary, cloud connections, and project secret metadata concurrently to avoid a serial IPC waterfall.
+		const [stateResult, connResult, secretsResult] = await Promise.all([
 			graph
 				? this.host.callService<unknown>('summarizeState', {
 					workspaceId: graph.workspaceId,
@@ -211,6 +221,9 @@ class SidePanelData implements Disposable {
 				: Promise.resolve(undefined),
 			workspaceId
 				? this.host.callService<unknown>('listCloudConnections', { workspaceId })
+				: Promise.resolve(undefined),
+			workspaceId
+				? this.host.callService<unknown>('listProjectSecrets', { workspaceId })
 				: Promise.resolve(undefined),
 		]);
 		const current = this.host.getGraph();
@@ -231,6 +244,9 @@ class SidePanelData implements Disposable {
 		}
 		if (this.workspaceId() === workspaceId && revision === this.connectionRevision) {
 			this.connections = connResult?.ok ? parseCloudConnections(connResult.value) : undefined;
+		}
+		if (this.workspaceId() === workspaceId) {
+			this.projectSecrets = secretsResult?.ok ? parseProjectSecrets(secretsResult.value) : undefined;
 		}
 		this.changeEmitter.fire();
 	}
@@ -913,6 +929,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			logos: { azure: uri('azure.svg'), aws: uri('aws.svg'), awsDark: uri('aws-dark.svg'), google: uri('google.svg') },
 			credentials: currentCredentials(),
 			architectureName: host.architectureName(),
+			projectSecrets: data.projectSecrets,
 		}, randomBytes(16).toString('base64'), webview.cspSource, ++accountsViewId);
 	};
 
@@ -1191,6 +1208,116 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			case 'deleteKey':
 				await removeConnection(message.provider, true);
 				return;
+			case 'addProjectSecret': {
+				if (!workspaceId) { return; }
+				const title = l10n.t('Add Project Secret (Encrypted Local Store)');
+				const varName = await ask(
+					title,
+					l10n.t('Terraform variable name (injected as TF_VAR_<name>, e.g. db_password)'),
+					{
+						validate: name => PROJECT_SECRET_VAR_NAME.test(name) && !name.startsWith('TF_VAR_'),
+						invalid: l10n.t('Start with a letter or _; use letters, digits, _ or - (max 64 chars); do not include the TF_VAR_ prefix.'),
+					},
+				);
+				if (!varName || workspaceId !== data.workspaceId()) { return; }
+				const label = await ask(
+					title,
+					l10n.t('Display label (non-secret description shown in Cloud Accounts, e.g. Primary DB password)'),
+					{
+						value: varName,
+						validate: text => text.length >= 1 && text.length <= 120 && !/[\u0000-\u001f\u007f]/.test(text),
+						invalid: l10n.t('Enter 1 to 120 characters with no control characters.'),
+					},
+				);
+				if (!label || workspaceId !== data.workspaceId()) { return; }
+				const pickedType = await window.showQuickPick(
+					PROJECT_SECRET_TYPES.map(secretType => ({ label: secretTypeLabel(secretType), secretType })),
+					{ title, placeHolder: l10n.t('Choose secret type'), ignoreFocusOut: true },
+				);
+				if (!pickedType || workspaceId !== data.workspaceId()) { return; }
+				let secretValue = await window.showInputBox({
+					title,
+					prompt: l10n.t('Secret value for var.{0}. Encrypted with Windows DPAPI and never shown again.', varName),
+					password: true,
+					ignoreFocusOut: true,
+					validateInput: v => v.length < 1
+						? l10n.t('Required.')
+						: v.length > 16384 || Buffer.byteLength(v, 'utf8') > 16384
+							? l10n.t('Secret value exceeds 16,384 bytes.')
+							: undefined,
+				});
+				if (!secretValue || workspaceId !== data.workspaceId()) { return; }
+				const result = await host.callService<unknown>('saveProjectSecret', {
+					workspaceId,
+					varName,
+					label,
+					secretType: pickedType.secretType as ProjectSecretType,
+					value: secretValue,
+				});
+				secretValue = undefined;
+				if (workspaceId !== data.workspaceId()) { return; }
+				if (!result.ok) {
+					void window.showErrorMessage(l10n.t('CloudForge could not save the secret ({0}).', result.error.code));
+					return;
+				}
+				await data.refreshProjectSecrets(workspaceId);
+				void window.showInformationMessage(l10n.t('Saved encrypted secret for var.{0}.', varName));
+				return;
+			}
+			case 'replaceProjectSecret': {
+				if (!workspaceId) { return; }
+				const existing = data.projectSecrets?.find(item => item.secretId === message.secretId);
+				if (!existing) { return; }
+				let secretValue = await window.showInputBox({
+					title: l10n.t('Replace secret for var.{0}', existing.varName),
+					prompt: l10n.t('New secret value for {0} (var.{1}). Encrypted with Windows DPAPI and never shown again.', existing.label, existing.varName),
+					password: true,
+					ignoreFocusOut: true,
+					validateInput: v => v.length < 1
+						? l10n.t('Required.')
+						: v.length > 16384 || Buffer.byteLength(v, 'utf8') > 16384
+							? l10n.t('Secret value exceeds 16,384 bytes.')
+							: undefined,
+				});
+				if (!secretValue || workspaceId !== data.workspaceId()) { return; }
+				const result = await host.callService<unknown>('saveProjectSecret', {
+					workspaceId,
+					varName: existing.varName,
+					label: existing.label,
+					secretType: existing.secretType,
+					value: secretValue,
+				});
+				secretValue = undefined;
+				if (workspaceId !== data.workspaceId()) { return; }
+				if (!result.ok) {
+					void window.showErrorMessage(l10n.t('CloudForge could not replace the secret ({0}).', result.error.code));
+					return;
+				}
+				await data.refreshProjectSecrets(workspaceId);
+				void window.showInformationMessage(l10n.t('Updated encrypted secret for var.{0}.', existing.varName));
+				return;
+			}
+			case 'deleteProjectSecret': {
+				if (!workspaceId) { return; }
+				const existing = data.projectSecrets?.find(item => item.secretId === message.secretId);
+				if (!existing) { return; }
+				const confirm = l10n.t('Delete Secret');
+				const choice = await window.showWarningMessage(
+					l10n.t('Delete stored secret for var.{0} ({1})? Future Terraform plans and applies will no longer receive TF_VAR_{0} from CloudForge. Your .tf files are unchanged.', existing.varName, existing.label),
+					{ modal: true },
+					confirm,
+				);
+				if (choice !== confirm || workspaceId !== data.workspaceId()) { return; }
+				const result = await host.callService<unknown>('deleteProjectSecret', { workspaceId, secretId: existing.secretId });
+				if (workspaceId !== data.workspaceId()) { return; }
+				if (!result.ok) {
+					void window.showErrorMessage(l10n.t('CloudForge could not delete the secret ({0}).', result.error.code));
+					return;
+				}
+				await data.refreshProjectSecrets(workspaceId);
+				void window.showInformationMessage(l10n.t('Deleted stored secret for var.{0}.', existing.varName));
+				return;
+			}
 		}
 	};
 
@@ -1219,7 +1346,12 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		await loadDeclaredAliases();
 		renderAccounts();
 		if (!data.connections) {
-			void data.refresh();
+			await data.refresh();
+		}
+		const activeProvider = accounts.provider;
+		const activeConnection = data.connections?.find(item => item.provider === activeProvider);
+		if (activeConnection && !activeConnection.linked && activeConnection.cliFound && accounts.lists[activeProvider] === undefined) {
+			void loadAccountList(activeProvider);
 		}
 		void loadCredentialCheck();
 	};

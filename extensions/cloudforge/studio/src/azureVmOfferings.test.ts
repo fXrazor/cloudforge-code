@@ -10,6 +10,7 @@ import {
 	aksVersionsStatusNotice,
 	applyVmImageToBlocks,
 	availableZonesForSku,
+	azureVmSkuFieldName,
 	diskSkuRestrictionWarning,
 	diskSkusStatusNotice,
 	filterAzureVmSkus,
@@ -40,7 +41,14 @@ test('normalizeAzureLocation, isAzureVmType, and formatSkuSpecs work cleanly', (
 	assert.equal(normalizeAzureLocation('eastus2'), 'eastus2');
 	assert.equal(isAzureVmType('azurerm_linux_virtual_machine'), true);
 	assert.equal(isAzureVmType('azurerm_windows_virtual_machine'), true);
+	assert.equal(isAzureVmType('azurerm_linux_virtual_machine_scale_set'), true);
+	assert.equal(isAzureVmType('azurerm_windows_virtual_machine_scale_set'), true);
 	assert.equal(isAzureVmType('aws_instance'), false);
+	assert.equal(azureVmSkuFieldName('azurerm_linux_virtual_machine'), 'size');
+	assert.equal(azureVmSkuFieldName('azurerm_windows_virtual_machine'), 'size');
+	assert.equal(azureVmSkuFieldName('azurerm_linux_virtual_machine_scale_set'), 'sku');
+	assert.equal(azureVmSkuFieldName('azurerm_windows_virtual_machine_scale_set'), 'sku');
+	assert.equal(azureVmSkuFieldName('aws_instance'), undefined);
 	assert.equal(formatSkuSpecs(sampleSkus[0]), '2 vCPU · 4 GB · Zones 1,2,3');
 	assert.equal(formatSkuSpecs(sampleSkus[1]), '2 vCPU · 8 GB · Zones 1,2');
 	assert.deepEqual(availableZonesForSku(sampleSkus[1]), ['1', '2']);

@@ -33,17 +33,19 @@ type CloudForgeServiceMethod =
 	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'readResourceValues' | 'projectEphemeralSnapshot'
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
 	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
+	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret'
 	| 'inspectDependencies' | 'readModule' | 'auditExportReadiness' | 'exportPortableBundle' | 'previewProviderUpgrade' | 'applyProviderUpgrade' | 'recoverUpgradeJournal' | 'runEngineValidate' | 'runEnginePlan' | 'runEngineFmt'
 	| 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions'
 	| 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones'
 	| 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAwsVpcs' | 'listGcpNetworks'
+	| 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets'
 	| 'prepareDeployment' | 'startDeployment' | 'pollDeployment'
-	| 'checkOfflineMirrorReadiness' | 'runEngineInitOffline'
+	| 'checkOfflineMirrorReadiness' | 'runEngineInit' | 'runEngineInitOffline'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal' | 'issueMcpGrant' | 'checkTemplateCompatibility'
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
 	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
 type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage' | 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage';
-type CloudForgeProjectMethod = 'createProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
+type CloudForgeProjectMethod = 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
 
 const catalogueMethods: ReadonlySet<string> = new Set<CloudForgeCatalogueMethod>([
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot', 'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft', 'listCloudRegions', 'diffCatalogueSnapshots', 'detectEngines', 'listMirrorPackages', 'extractProviderSchemaFromMirror', 'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
@@ -58,10 +60,10 @@ const catalogueMethods: ReadonlySet<string> = new Set<CloudForgeCatalogueMethod>
  * only forwards them and tracks the resulting grant.
  */
 const projectMethods: ReadonlySet<string> = new Set<CloudForgeProjectMethod>([
-	'createProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
-	'inspectRepository', 'importRepository', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures', 'installGit'
+	'createProject', 'adoptProject', 'openProject', 'grantProject', 'forgetProjectAccess', 'createWorkspaceFile',
+	'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures', 'installGit'
 ]);
-const scopedProjectMethods: ReadonlySet<string> = new Set<CloudForgeProjectMethod>(['createWorkspaceFile', 'inspectRepository', 'importRepository', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures']);
+const scopedProjectMethods: ReadonlySet<string> = new Set<CloudForgeProjectMethod>(['createWorkspaceFile', 'inspectRepository', 'importRepository', 'importArchitectureFiles', 'removeRepository', 'createArchitecture', 'renameArchitecture', 'summarizeArchitectures']);
 
 interface WorkspaceChoice {
 	readonly workspaceId: string;
@@ -197,7 +199,7 @@ async function callProjectMethod(accessor: ServicesAccessor, method: CloudForgeP
 	// The accessor is valid only until the first await: take the services now.
 	const channel = serviceChannel(accessor);
 	const workspaceContext = accessor.get(IWorkspaceContextService);
-	if (method === 'openProject' || method === 'grantProject') {
+	if (method === 'openProject' || method === 'grantProject' || (method === 'adoptProject' && params.pickFolder !== true)) {
 		// Opening a project revokes the previous grant, as the service does.
 		clearActiveGrant();
 	}
@@ -211,9 +213,18 @@ async function callProjectMethod(accessor: ServicesAccessor, method: CloudForgeP
 		return result;
 	}
 	switch (method) {
+		case 'adoptProject':
+			if (params.pickFolder !== true && isRecord(result.value) && result.value.kind === 'project') {
+				if (!applyProjectResult(workspaceContext, result.value)) {
+					clearActiveGrant();
+					return failure('SERVICE_ERROR', 'The CloudForge service returned an invalid project.');
+				}
+			}
+			break;
 		case 'openProject':
 		case 'grantProject':
 		case 'importRepository':
+		case 'importArchitectureFiles':
 		case 'removeRepository':
 		case 'createArchitecture':
 		case 'renameArchitecture':
@@ -300,6 +311,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'previewDraftSave' && method !== 'applyDraftSave' && method !== 'previewFocusedSave' && method !== 'applyFocusedSave' &&
 		method !== 'previewFocusedSaveBatch' && method !== 'applyFocusedSaveBatch' && method !== 'previewBlockMoves' &&
 		method !== 'summarizeState' && method !== 'checkCredentialSafety' && method !== 'listCloudConnections' && method !== 'setCloudConnection' && method !== 'storeCloudKey' && method !== 'removeCloudConnection' && method !== 'checkCloudSignIn' && method !== 'listCloudAccounts' &&
+		method !== 'listProjectSecrets' && method !== 'saveProjectSecret' && method !== 'deleteProjectSecret' &&
 		method !== 'inspectDependencies' && method !== 'readResourceValues' && method !== 'projectEphemeralSnapshot' &&
 		method !== 'listAzureVmSizes' && method !== 'listAzureAksVersions' && method !== 'listAzureDiskSkus' && method !== 'listAzureVmImages' &&
 		method !== 'listAwsInstanceTypes' && method !== 'listAwsEksVersions' && method !== 'listGcpMachineTypes' && method !== 'listGcpGkeVersions' &&
@@ -307,11 +319,12 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'listAzureStorageSkus' && method !== 'listAwsAvailabilityZones' && method !== 'listGcpZones' &&
 		method !== 'prepareCloudTerminal' && method !== 'listAzureComputeQuotas' && method !== 'listAwsComputeQuotas' && method !== 'listGcpComputeQuotas' &&
 		method !== 'listAzureResourceGroups' && method !== 'listAwsVpcs' && method !== 'listGcpNetworks' &&
+		method !== 'listAzureKeyVaults' && method !== 'listAzureKeyVaultSecrets' && method !== 'listAwsSecrets' && method !== 'listGcpSecrets' &&
 		method !== 'readModule' && method !== 'auditExportReadiness' && method !== 'exportPortableBundle' &&
 		method !== 'previewProviderUpgrade' && method !== 'applyProviderUpgrade' && method !== 'recoverUpgradeJournal' &&
 		method !== 'runEngineValidate' &&
 		method !== 'runEnginePlan' && method !== 'runEngineFmt' &&
-		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInitOffline' &&
+		method !== 'prepareDeployment' && method !== 'startDeployment' && method !== 'pollDeployment' && method !== 'checkOfflineMirrorReadiness' && method !== 'runEngineInit' && method !== 'runEngineInitOffline' &&
 		method !== 'getLearningRecord' && method !== 'saveLearningRecord' && method !== 'submitProposal' &&
 		method !== 'reviewProposal' && method !== 'issueMcpGrant' && method !== 'checkTemplateCompatibility' &&
 		method !== 'listRecoverySnapshots' && method !== 'previewRestoreSnapshot' && method !== 'applyRestoreSnapshot' &&
@@ -351,6 +364,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'runEnginePlan':
 		case 'runEngineFmt':
 		case 'checkOfflineMirrorReadiness':
+		case 'runEngineInit':
 		case 'runEngineInitOffline':
 		case 'getLearningRecord':
 		case 'saveLearningRecord':
@@ -405,6 +419,13 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'listAzureResourceGroups':
 		case 'listAwsVpcs':
 		case 'listGcpNetworks':
+		case 'listAzureKeyVaults':
+		case 'listAzureKeyVaultSecrets':
+		case 'listAwsSecrets':
+		case 'listGcpSecrets':
+		case 'listProjectSecrets':
+		case 'saveProjectSecret':
+		case 'deleteProjectSecret':
 			// Workspace-scoped (checked above); Electron main validates the provider and fields.
 			break;
 		case 'getArchitectureHistory':

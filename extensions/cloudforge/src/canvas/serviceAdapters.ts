@@ -340,6 +340,8 @@ function mapRustAttributes(raw: unknown): FormAttribute[] {
 			description,
 			...(item.sensitive === true ? { sensitive: true } : {}),
 			...(item.deprecated === true ? { deprecated: true } : {}),
+			...(item.writeOnly === true ? { writeOnly: true } : {}),
+			...(item.access === 'optionalComputed' ? { optionalComputed: true } : {}),
 		});
 	}
 	return attrs;
@@ -363,6 +365,7 @@ function mapRustBlocks(raw: unknown, depth = 0): FormBlockType[] {
 			path: item.path,
 			...(isNonNegativeInt(item.minItems) ? { minItems: item.minItems } : {}),
 			...(isNonNegativeInt(item.maxItems) ? { maxItems: item.maxItems } : {}),
+			...(item.deprecated === true || item.block.deprecated === true ? { deprecated: true } : {}),
 			description,
 			attributes,
 		});

@@ -7,6 +7,7 @@
 	"view.resources.welcome": "Open a folder with [CloudForge: Open Workspace](command:cloudforge.openWorkspace) to inspect its resources.",
 	"command.cloneRepository": "Clone into Project…",
 	"command.createProject": "Create Project…",
+	"command.adoptProject": "Set Up Existing Terraform Folder as Project",
 	"command.openProjectInNewWindow": "Open Project in New Window…",
 	"command.createArchitecture": "New Architecture…",
 	"command.switchArchitecture": "Switch Architecture…",

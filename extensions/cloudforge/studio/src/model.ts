@@ -44,6 +44,8 @@ export interface Resource {
 	resourceRefs?: Record<string, ResourceRefBinding>;
 	id: string;
 	kind: ResourceKind;
+	/** Terraform HCL block keyword (`resource` when omitted, `data` for data sources). */
+	blockKind?: 'resource' | 'data';
 	catalogue?: CatalogueEntry;
 	provider: Provider;
 	name: string;

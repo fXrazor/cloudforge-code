@@ -366,6 +366,12 @@
 				"icon": "$(add)"
 			},
 			{
+				"command": "cloudforge.adoptProject",
+				"title": "%command.adoptProject%",
+				"category": "%displayName%",
+				"icon": "$(folder-opened)"
+			},
+			{
 				"command": "cloudforge.openProjectInNewWindow",
 				"title": "%command.openProjectInNewWindow%",
 				"category": "%displayName%",
