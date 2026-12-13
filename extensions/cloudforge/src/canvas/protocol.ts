@@ -9,6 +9,10 @@
 
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
+import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
+
+/** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
+export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
 
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
@@ -1164,6 +1168,10 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasAzureVmSizesPayload;
 	}
 	| {
+		readonly type: 'azureVmPrices';
+		readonly data: CanvasAzureVmPricesPayload;
+	}
+	| {
 		readonly type: 'azureAksVersions';
 		readonly data: CanvasAzureAksVersionsPayload;
 	}
@@ -1381,6 +1389,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
@@ -2130,6 +2139,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'requestModule', modulePath };
 		}
 		case 'requestAzureVmSizes':
+		case 'requestAzureVmPrices':
 		case 'requestAzureAksVersions':
 		case 'requestAzureDiskSkus':
 		case 'requestAzureVmImages':

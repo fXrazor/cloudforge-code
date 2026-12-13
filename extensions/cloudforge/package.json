@@ -48,6 +48,37 @@
 		"configuration": {
 			"title": "%displayName%",
 			"properties": {
+				"cloudforge.pricing.retailPrices": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.retailPrices%"
+				},
+				"cloudforge.pricing.currency": {
+					"type": "string",
+					"enum": [
+						"USD",
+						"GBP",
+						"EUR"
+					],
+					"default": "USD",
+					"markdownDescription": "%config.pricing.currency%"
+				},
+				"cloudforge.pricing.awsRegion": {
+					"type": "string",
+					"default": "us-east-1",
+					"pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+					"markdownDescription": "%config.pricing.awsRegion%"
+				},
+				"cloudforge.pricing.aws": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.aws%"
+				},
+				"cloudforge.pricing.google": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.google%"
+				},
 				"cloudforge.history.maxRevisions": {
 					"type": "integer",
 					"default": 500,
@@ -950,6 +981,23 @@
 				"title": "%command.deploy.openPlanGraph%",
 				"category": "%displayName%",
 				"icon": "$(type-hierarchy)"
+			},
+			{
+				"command": "cloudforge.finops.openDashboard",
+				"title": "%command.finops.openDashboard%",
+				"category": "%displayName%",
+				"icon": "$(graph)"
+			},
+			{
+				"command": "cloudforge.finops.refresh",
+				"title": "%command.finops.refresh%",
+				"category": "%displayName%",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "cloudforge.finops.clearPriceCache",
+				"title": "%command.finops.clearPriceCache%",
+				"category": "%displayName%"
 			}
 		],
 		"languageModelChatProviders": [
@@ -1138,6 +1186,14 @@
 					"name": "%view.deploy%",
 					"type": "webview",
 					"icon": "resources/deploy/deploy-mark.svg"
+				}
+			],
+			"cloudforge-finops": [
+				{
+					"id": "cloudforge.finops",
+					"name": "%view.finops%",
+					"type": "webview",
+					"icon": "resources/finops/finops-mark.svg"
 				}
 			]
 		},
@@ -1642,6 +1698,21 @@
 					"command": "cloudforge.destroyDeployment",
 					"when": "view == cloudforge.deploy",
 					"group": "9_danger@1"
+				},
+				{
+					"command": "cloudforge.finops.openDashboard",
+					"when": "view == cloudforge.finops",
+					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.finops.refresh",
+					"when": "view == cloudforge.finops",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.finops.clearPriceCache",
+					"when": "view == cloudforge.finops",
+					"group": "9_cache@1"
 				}
 			],
 			"view/item/context": [
@@ -1933,6 +2004,11 @@
 					"id": "cloudforge-deploy",
 					"title": "%viewContainer.deploy%",
 					"icon": "resources/deploy/deploy-mark.svg"
+				},
+				{
+					"id": "cloudforge-finops",
+					"title": "%viewContainer.finops%",
+					"icon": "resources/finops/finops-mark.svg"
 				},
 				{
 					"id": "cloudforge-providers",

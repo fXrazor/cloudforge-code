@@ -85,12 +85,14 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasAzureVmPricesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { AZURE_RETAIL_PRICES_SOURCE, fetchAzureVmPrices, normalizePriceCurrency, parseAzureVmPricesPayload } from './pricing/azureRetailPrices';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
 import { HistoryDiffProvider } from './history/historyDiff';
 import { activateHistoryExplorer } from './history/historyExplorer';
+import { activateFinOps } from './finops/view';
 import { checkpointBeforeChange, noteHistoryIntent, registerHistoryIntentHandlers } from './history/intents';
 import { RestoreCenterPanel } from './history/restoreCenterPanel';
 import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './history/revisionModel';
@@ -1385,6 +1387,41 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}, p => p.status === 'ok');
+	}
+
+	/**
+	 * Azure list prices for VM sizes, keyed by `location|currency`. Public catalogue data only (no account,
+	 * no project data), kept in memory and in global state for a day so pickers open without refetching.
+	 */
+	const azureVmPricesInFlight = new Map<string, Promise<CanvasAzureVmPricesPayload>>();
+	const AZURE_VM_PRICES_TTL_MS = 24 * 60 * 60 * 1000;
+	async function loadAzureVmPrices(location: string, refresh = false): Promise<CanvasAzureVmPricesPayload> {
+		const config = workspace.getConfiguration('cloudforge.pricing');
+		const currency = normalizePriceCurrency(config.get<string>('currency', 'USD'));
+		const normalized = location.trim().toLowerCase();
+		if (!config.get<boolean>('retailPrices', true)) {
+			return { status: 'disabled', detail: l10n.t('Price lookups are turned off (cloudforge.pricing.retailPrices).'), location: normalized, currency, retrievedAt: new Date().toISOString(), source: AZURE_RETAIL_PRICES_SOURCE, prices: [] };
+		}
+		const key = `${normalized}|${currency}`;
+		const stateKey = `cloudforge.pricing.azureVm.${key}`;
+		if (!refresh) {
+			const stored = parseAzureVmPricesPayload(context.globalState.get<unknown>(stateKey));
+			if (stored && stored.location === normalized && Date.now() - Date.parse(stored.retrievedAt) < AZURE_VM_PRICES_TTL_MS) {
+				return stored;
+			}
+		}
+		const pending = azureVmPricesInFlight.get(key);
+		if (pending) {
+			return pending;
+		}
+		const run = fetchAzureVmPrices(normalized, currency, (url, init) => fetch(url, init)).then(async payload => {
+			if (payload.status === 'ok') {
+				await context.globalState.update(stateKey, payload);
+			}
+			return payload;
+		}).finally(() => azureVmPricesInFlight.delete(key));
+		azureVmPricesInFlight.set(key, run);
+		return run;
 	}
 
 	/** Session-only in-memory cache of live Azure AKS versions keyed by `workspaceId|location`. Never persisted or sent to AI. */
@@ -2926,6 +2963,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		onLoadCloudRegions: loadCloudRegions,
 		onLoadAzureVmSizes: loadAzureVmSizes,
+		onLoadAzureVmPrices: loadAzureVmPrices,
 		onLoadAzureAksVersions: loadAzureAksVersions,
 		onLoadAzureDiskSkus: loadAzureDiskSkus,
 		onLoadAzureVmImages: loadAzureVmImages,
@@ -3865,6 +3903,24 @@ export function activate(context: ExtensionContext): void {
 		const picked = await show(message, openLog);
 		if (picked === openLog) { deployOutput.show(true); }
 	}
+
+	// FinOps center (cost estimate): reads saved resource values and looks up list prices; never writes.
+	context.subscriptions.push(activateFinOps(context, {
+		current() {
+			const graph = provider.getGraph();
+			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId, sourceRevision: graph.sourceRevision, name: currentArchitectureName } : undefined;
+		},
+		async readResourceValues(workspaceId, architectureId, sourceRevision) {
+			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
+			return result.ok ? result.value : undefined;
+		},
+		async awsProfile(workspaceId) {
+			const listed = await callService<unknown>('listCloudConnections', { workspaceId });
+			const connections = listed.ok ? parseCloudConnections(listed.value) : undefined;
+			return connections?.find(connection => connection.provider === 'aws' && connection.linked)?.binding?.profile;
+		},
+		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
+	}));
 
 	let reviewedProviders: readonly CloudProvider[] = [];
 	function onDeployAction(action: DeploymentCenterAction): void {
