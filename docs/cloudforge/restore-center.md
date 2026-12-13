@@ -305,3 +305,9 @@ When 19d938f is merged with #69, `App.tsx` conflicts only around the CodePanel p
 
 - Cherry-picked f4d47b6 and 19d938f from `claude/merge-editable-forms-final` (Auto/Restricted removed, live code-canvas sync). 0b6741e (CF-SDK-002 security) was left out, as Cloud SDK work stays out of #69; the one line of CodePanel that depended on it (`terraformCode(..., liveSchemas)`) uses the current signature.
 - Studio History tab: two matching section headers, "This session" (steps, pins, Pin button inline) and "Saved" (count), each with one short line of explanation; the two guides are merged into one "How saving and restoring work".
+
+### 11.18 File History, status bar, user guide (10 December 2026, after #69 merged)
+
+- **Open File History** (GitLens): `cloudforge.restoreCenter.fileHistory` on .tf files in the Explorer, editor tab and editor context menus. Opens the Restore Center for the file's architecture with the search set to the file name (one-time `query` in the `state` message) and selects the newest revision that touched it.
+- **History status bar entry** (GitLens shows blame there): bottom left while a canvas is open, "Unsaved", "Adding to history" or "In history" from `historyStatusBar(workingState)`, no service call; click opens the Restore Center.
+- **User guide:** [user-guide/restore-center.md](user-guide/restore-center.md), written for people using CloudForge.
