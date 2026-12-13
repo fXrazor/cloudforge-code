@@ -97,9 +97,9 @@ import { canvasHistoryDocument, studioHistorySteps } from './history/revisionMod
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providersInUse, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+import { bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
-import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
+import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
 import {
 	draftSaveErrorMessage,
@@ -1312,32 +1312,66 @@ export function activate(context: ExtensionContext): void {
 	};
 	const selectedSchemaKey = (kind: string, typeName: string) => selectedSchemaKeys.get(`${schemaContext()}:${kind}:${typeName}`);
 	const cachedCloudRegions = new Map<'azure' | 'aws' | 'google', CanvasCloudRegionsPayload | null>();
+	/** Session-only TTL cache with in-flight promise coalescing so concurrent requests share one CLI call. */
+	class TimedCache<T> {
+		private readonly entries = new Map<string, { value: T; expiresAt: number }>();
+		private readonly inFlight = new Map<string, Promise<T>>();
+		private generation = 0;
+		constructor(private readonly ttlMs: number) {}
+		get(key: string): T | undefined {
+			const entry = this.entries.get(key);
+			if (!entry) { return undefined; }
+			if (Date.now() >= entry.expiresAt) {
+				this.entries.delete(key);
+				return undefined;
+			}
+			return entry.value;
+		}
+		getOrLoad(key: string, refresh: boolean, loader: () => Promise<T>, shouldCache: (value: T) => boolean): Promise<T> {
+			if (!refresh) {
+				const cached = this.get(key);
+				if (cached !== undefined) { return Promise.resolve(cached); }
+				const pending = this.inFlight.get(key);
+				if (pending) { return pending; }
+			}
+			const gen = this.generation;
+			const promise = loader().then(value => {
+				if (this.generation === gen && shouldCache(value)) { this.entries.set(key, { value, expiresAt: Date.now() + this.ttlMs }); }
+				return value;
+			}).finally(() => {
+				if (this.inFlight.get(key) === promise) { this.inFlight.delete(key); }
+			});
+			this.inFlight.set(key, promise);
+			return promise;
+		}
+		clear(): void {
+			this.generation++;
+			this.entries.clear();
+			this.inFlight.clear();
+		}
+	}
+
+	const OFFERINGS_TTL_MS = 5 * 60_000;
+	const LIVE_INVENTORY_TTL_MS = 60_000;
+
 	/** Session-only in-memory cache of live Azure VM SKUs keyed by `workspaceId|location`. Never persisted or sent to AI. */
-	const offeringGeneration = { azure: 0, aws: 0, google: 0 };
-	const cachedAzureVmSizes = new Map<string, CanvasAzureVmSizesPayload>();
+	const cachedAzureVmSizes = new TimedCache<CanvasAzureVmSizesPayload>(OFFERINGS_TTL_MS);
 
 	async function loadAzureVmSizes(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmSizesPayload> {
-		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAzureVmSizes.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAzureVmSizes', { workspaceId, location: normalized });
-		if (!result.ok) {
-			return {
-				status: 'failed',
-				detail: l10n.t('Unable to query Azure VM SKUs from the local service.'),
-				location: normalized,
-				refreshedAt: new Date().toISOString(),
-				skus: [],
-				truncated: false,
-			};
-		}
-		const parsed = parseAzureVmSizesPayload(result.value, normalized);
-		if (!parsed) {
-			return {
+		return cachedAzureVmSizes.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAzureVmSizes', { workspaceId, location: normalized });
+			if (!result.ok) {
+				return {
+					status: 'failed',
+					detail: l10n.t('Unable to query Azure VM SKUs from the local service.'),
+					location: normalized,
+					refreshedAt: new Date().toISOString(),
+					skus: [],
+					truncated: false,
+				};
+			}
+			return parseAzureVmSizesPayload(result.value, normalized) ?? {
 				status: 'failed',
 				detail: l10n.t('The local service returned an unexpected Azure VM SKU response.'),
 				location: normalized,
@@ -1345,38 +1379,27 @@ export function activate(context: ExtensionContext): void {
 				skus: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.azure && parsed.status === 'ok') {
-			cachedAzureVmSizes.set(cacheKey, parsed);
-		}
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	/** Session-only in-memory cache of live Azure AKS versions keyed by `workspaceId|location`. Never persisted or sent to AI. */
-	const cachedAzureAksVersions = new Map<string, CanvasAzureAksVersionsPayload>();
+	const cachedAzureAksVersions = new TimedCache<CanvasAzureAksVersionsPayload>(OFFERINGS_TTL_MS);
 
 	async function loadAzureAksVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureAksVersionsPayload> {
-		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAzureAksVersions.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAzureAksVersions', { workspaceId, location: normalized });
-		if (!result.ok) {
-			return {
-				status: 'failed',
-				detail: l10n.t('Unable to query Azure AKS versions from the local service.'),
-				location: normalized,
-				refreshedAt: new Date().toISOString(),
-				versions: [],
-				truncated: false,
-			};
-		}
-		const parsed = parseAzureAksVersionsPayload(result.value, normalized);
-		if (!parsed) {
-			return {
+		return cachedAzureAksVersions.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAzureAksVersions', { workspaceId, location: normalized });
+			if (!result.ok) {
+				return {
+					status: 'failed',
+					detail: l10n.t('Unable to query Azure AKS versions from the local service.'),
+					location: normalized,
+					refreshedAt: new Date().toISOString(),
+					versions: [],
+					truncated: false,
+				};
+			}
+			return parseAzureAksVersionsPayload(result.value, normalized) ?? {
 				status: 'failed',
 				detail: l10n.t('The local service returned an unexpected Azure AKS version response.'),
 				location: normalized,
@@ -1384,42 +1407,34 @@ export function activate(context: ExtensionContext): void {
 				versions: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.azure && parsed.status === 'ok') {
-			cachedAzureAksVersions.set(cacheKey, parsed);
-		}
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
-	/** Session-only in-memory caches for Azure disk SKUs & popular VM images. Never persisted or sent to AI. */
-	const cachedAzureDiskSkus = new Map<string, CanvasAzureDiskSkusPayload>();
-	const cachedAzureVmImages = new Map<string, CanvasAzureVmImagesPayload>();
-	const cachedAwsInstanceTypes = new Map<string, CanvasAwsInstanceTypesPayload>();
-	const cachedAwsEksVersions = new Map<string, CanvasAwsEksVersionsPayload>();
-	const cachedGcpMachineTypes = new Map<string, CanvasGcpMachineTypesPayload>();
-	const cachedGcpGkeVersions = new Map<string, CanvasGcpGkeVersionsPayload>();
-	const cachedAzurePostgresSkus = new Map<string, CanvasAzurePostgresSkusPayload>();
-	const cachedAwsRdsOfferings = new Map<string, CanvasAwsRdsOfferingsPayload>();
-	const cachedGcpSqlTiers = new Map<string, CanvasGcpSqlTiersPayload>();
-	const cachedAzureStorageSkus = new Map<string, CanvasAzureStorageSkusPayload>();
-	const cachedAwsAvailabilityZones = new Map<string, CanvasAwsAvailabilityZonesPayload>();
-	const cachedGcpZones = new Map<string, CanvasGcpZonesPayload>();
-	const cachedAzureResourceGroups = new Map<string, CanvasAzureResourceGroupsPayload>();
-	const cachedAwsVpcs = new Map<string, CanvasAwsVpcsPayload>();
-	const cachedGcpNetworks = new Map<string, CanvasGcpNetworksPayload>();
+	/** Session-only in-memory caches for live offerings (5 min TTL) and inventory/quotas (60 s TTL). Never persisted or sent to AI. */
+	const cachedAzureDiskSkus = new TimedCache<CanvasAzureDiskSkusPayload>(OFFERINGS_TTL_MS);
+	const cachedAzureVmImages = new TimedCache<CanvasAzureVmImagesPayload>(OFFERINGS_TTL_MS);
+	const cachedAwsInstanceTypes = new TimedCache<CanvasAwsInstanceTypesPayload>(OFFERINGS_TTL_MS);
+	const cachedAwsEksVersions = new TimedCache<CanvasAwsEksVersionsPayload>(OFFERINGS_TTL_MS);
+	const cachedGcpMachineTypes = new TimedCache<CanvasGcpMachineTypesPayload>(OFFERINGS_TTL_MS);
+	const cachedGcpGkeVersions = new TimedCache<CanvasGcpGkeVersionsPayload>(OFFERINGS_TTL_MS);
+	const cachedAzurePostgresSkus = new TimedCache<CanvasAzurePostgresSkusPayload>(OFFERINGS_TTL_MS);
+	const cachedAwsRdsOfferings = new TimedCache<CanvasAwsRdsOfferingsPayload>(OFFERINGS_TTL_MS);
+	const cachedGcpSqlTiers = new TimedCache<CanvasGcpSqlTiersPayload>(OFFERINGS_TTL_MS);
+	const cachedAzureStorageSkus = new TimedCache<CanvasAzureStorageSkusPayload>(OFFERINGS_TTL_MS);
+	const cachedAwsAvailabilityZones = new TimedCache<CanvasAwsAvailabilityZonesPayload>(OFFERINGS_TTL_MS);
+	const cachedGcpZones = new TimedCache<CanvasGcpZonesPayload>(OFFERINGS_TTL_MS);
+	const cachedAzureResourceGroups = new TimedCache<CanvasAzureResourceGroupsPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedAwsVpcs = new TimedCache<CanvasAwsVpcsPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedGcpNetworks = new TimedCache<CanvasGcpNetworksPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedAzureComputeQuotas = new TimedCache<AzureComputeQuotasPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedAwsComputeQuotas = new TimedCache<AwsComputeQuotasPayload>(LIVE_INVENTORY_TTL_MS);
+	const cachedGcpComputeQuotas = new TimedCache<GcpComputeQuotasPayload>(LIVE_INVENTORY_TTL_MS);
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
-		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAzureDiskSkus.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAzureDiskSkus', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseAzureDiskSkusPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAzureDiskSkus.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAzureDiskSkus', { workspaceId, location: normalized });
+			return (result.ok ? parseAzureDiskSkusPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('Unable to query Azure Managed Disk SKUs from the local service.'),
 				location: normalized,
@@ -1427,23 +1442,14 @@ export function activate(context: ExtensionContext): void {
 				skus: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureDiskSkus.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAzureVmImages(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmImagesPayload> {
-		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAzureVmImages.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAzureVmImages', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseAzureVmImagesPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAzureVmImages.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAzureVmImages', { workspaceId, location: normalized });
+			return (result.ok ? parseAzureVmImagesPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('Unable to query Azure VM images from the local service.'),
 				location: normalized,
@@ -1451,23 +1457,14 @@ export function activate(context: ExtensionContext): void {
 				images: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAwsInstanceTypes(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsInstanceTypesPayload> {
-		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAwsInstanceTypes.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAwsInstanceTypes', { workspaceId, region: normalized });
-		const parsed = result.ok ? parseAwsInstanceTypesPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAwsInstanceTypes.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAwsInstanceTypes', { workspaceId, region: normalized });
+			return (result.ok ? parseAwsInstanceTypesPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live AWS EC2 instance types for this region.'),
 				region: normalized,
@@ -1475,23 +1472,14 @@ export function activate(context: ExtensionContext): void {
 				instanceTypes: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAwsEksVersions(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsEksVersionsPayload> {
-		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAwsEksVersions.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAwsEksVersions', { workspaceId, region: normalized });
-		const parsed = result.ok ? parseAwsEksVersionsPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAwsEksVersions.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAwsEksVersions', { workspaceId, region: normalized });
+			return (result.ok ? parseAwsEksVersionsPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live AWS EKS versions for this region.'),
 				region: normalized,
@@ -1499,23 +1487,14 @@ export function activate(context: ExtensionContext): void {
 				versions: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadGcpMachineTypes(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpMachineTypesPayload> {
-		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedGcpMachineTypes.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listGcpMachineTypes', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseGcpMachineTypesPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedGcpMachineTypes.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listGcpMachineTypes', { workspaceId, location: normalized });
+			return (result.ok ? parseGcpMachineTypesPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live GCP machine types for this location.'),
 				location: normalized,
@@ -1523,23 +1502,14 @@ export function activate(context: ExtensionContext): void {
 				machineTypes: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadGcpGkeVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpGkeVersionsPayload> {
-		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedGcpGkeVersions.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listGcpGkeVersions', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseGcpGkeVersionsPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedGcpGkeVersions.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listGcpGkeVersions', { workspaceId, location: normalized });
+			return (result.ok ? parseGcpGkeVersionsPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live GCP GKE versions for this location.'),
 				location: normalized,
@@ -1547,23 +1517,14 @@ export function activate(context: ExtensionContext): void {
 				versions: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAzurePostgresSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzurePostgresSkusPayload> {
-		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAzurePostgresSkus.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAzurePostgresSkus', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseAzurePostgresSkusPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAzurePostgresSkus.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAzurePostgresSkus', { workspaceId, location: normalized });
+			return (result.ok ? parseAzurePostgresSkusPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live Azure PostgreSQL SKUs for this location.'),
 				location: normalized,
@@ -1572,24 +1533,15 @@ export function activate(context: ExtensionContext): void {
 				versions: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzurePostgresSkus.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAwsRdsOfferings(workspaceId: string, region: string, engine: string, refresh = false): Promise<CanvasAwsRdsOfferingsPayload> {
-		const generation = offeringGeneration.aws;
 		const normalizedRegion = region.trim().toLowerCase();
 		const normalizedEngine = engine.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalizedRegion}|${normalizedEngine}`;
-		if (!refresh) {
-			const cached = cachedAwsRdsOfferings.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAwsRdsOfferings', { workspaceId, region: normalizedRegion, engine: normalizedEngine });
-		const parsed = result.ok ? parseAwsRdsOfferingsPayload(result.value, normalizedRegion, normalizedEngine) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAwsRdsOfferings.getOrLoad(`${workspaceId}|${normalizedRegion}|${normalizedEngine}`, refresh, async () => {
+			const result = await callService<unknown>('listAwsRdsOfferings', { workspaceId, region: normalizedRegion, engine: normalizedEngine });
+			return (result.ok ? parseAwsRdsOfferingsPayload(result.value, normalizedRegion, normalizedEngine) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live AWS RDS offerings for this region.'),
 				region: normalizedRegion,
@@ -1599,23 +1551,14 @@ export function activate(context: ExtensionContext): void {
 				versions: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsRdsOfferings.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadGcpSqlTiers(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpSqlTiersPayload> {
-		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedGcpSqlTiers.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listGcpSqlTiers', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseGcpSqlTiersPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedGcpSqlTiers.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listGcpSqlTiers', { workspaceId, location: normalized });
+			return (result.ok ? parseGcpSqlTiersPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live GCP Cloud SQL tiers for this location.'),
 				location: normalized,
@@ -1623,23 +1566,14 @@ export function activate(context: ExtensionContext): void {
 				tiers: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpSqlTiers.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAzureStorageSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureStorageSkusPayload> {
-		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAzureStorageSkus.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAzureStorageSkus', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseAzureStorageSkusPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAzureStorageSkus.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAzureStorageSkus', { workspaceId, location: normalized });
+			return (result.ok ? parseAzureStorageSkusPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live Azure Storage SKUs for this location.'),
 				location: normalized,
@@ -1647,23 +1581,14 @@ export function activate(context: ExtensionContext): void {
 				skus: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureStorageSkus.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAwsAvailabilityZones(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsAvailabilityZonesPayload> {
-		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAwsAvailabilityZones.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAwsAvailabilityZones', { workspaceId, region: normalized });
-		const parsed = result.ok ? parseAwsAvailabilityZonesPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedAwsAvailabilityZones.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAwsAvailabilityZones', { workspaceId, region: normalized });
+			return (result.ok ? parseAwsAvailabilityZonesPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live AWS availability zones for this region.'),
 				region: normalized,
@@ -1671,23 +1596,14 @@ export function activate(context: ExtensionContext): void {
 				zones: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsAvailabilityZones.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadGcpZones(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpZonesPayload> {
-		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedGcpZones.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listGcpZones', { workspaceId, location: normalized });
-		const parsed = result.ok ? parseGcpZonesPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return {
+		return cachedGcpZones.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listGcpZones', { workspaceId, location: normalized });
+			return (result.ok ? parseGcpZonesPayload(result.value, normalized) : undefined) ?? {
 				status: 'failed',
 				detail: l10n.t('CloudForge could not query live GCP zones for this location.'),
 				location: normalized,
@@ -1695,62 +1611,98 @@ export function activate(context: ExtensionContext): void {
 				zones: [],
 				truncated: false,
 			};
-		}
-		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpZones.set(cacheKey, parsed); }
-		return parsed;
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAzureResourceGroups(workspaceId: string, refresh = false): Promise<CanvasAzureResourceGroupsPayload> {
-		const generation = offeringGeneration.azure;
-		if (!refresh) {
-			const cached = cachedAzureResourceGroups.get(workspaceId);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAzureResourceGroups', { workspaceId });
-		const parsed = result.ok ? parseAzureResourceGroupsPayload(result.value) : undefined;
-		if (!parsed) {
-			return { status: 'failed', detail: l10n.t('CloudForge could not list Azure Resource Groups.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false };
-		}
-		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureResourceGroups.set(workspaceId, parsed); }
-		return parsed;
+		return cachedAzureResourceGroups.getOrLoad(workspaceId, refresh, async () => {
+			const result = await callService<unknown>('listAzureResourceGroups', { workspaceId });
+			return (result.ok ? parseAzureResourceGroupsPayload(result.value) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not list Azure Resource Groups.'),
+				refreshedAt: new Date().toISOString(),
+				groups: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
 	}
 
 	async function loadAwsVpcs(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsVpcsPayload> {
-		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
-		const cacheKey = `${workspaceId}|${normalized}`;
-		if (!refresh) {
-			const cached = cachedAwsVpcs.get(cacheKey);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listAwsVpcs', { workspaceId, region: normalized });
-		const parsed = result.ok ? parseAwsVpcsPayload(result.value, normalized) : undefined;
-		if (!parsed) {
-			return { status: 'failed', detail: l10n.t('CloudForge could not list AWS VPCs for this region.'), region: normalized, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false };
-		}
-		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsVpcs.set(cacheKey, parsed); }
-		return parsed;
+		return cachedAwsVpcs.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const result = await callService<unknown>('listAwsVpcs', { workspaceId, region: normalized });
+			return (result.ok ? parseAwsVpcsPayload(result.value, normalized) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not list AWS VPCs for this region.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				vpcs: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
 	}
 
 	async function loadGcpNetworks(workspaceId: string, refresh = false): Promise<CanvasGcpNetworksPayload> {
-		const generation = offeringGeneration.google;
-		if (!refresh) {
-			const cached = cachedGcpNetworks.get(workspaceId);
-			if (cached) { return cached; }
-		}
-		const result = await callService<unknown>('listGcpNetworks', { workspaceId });
-		const parsed = result.ok ? parseGcpNetworksPayload(result.value) : undefined;
-		if (!parsed) {
-			return { status: 'failed', detail: l10n.t('CloudForge could not list GCP VPC Networks.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false };
-		}
-		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpNetworks.set(workspaceId, parsed); }
-		return parsed;
+		return cachedGcpNetworks.getOrLoad(workspaceId, refresh, async () => {
+			const result = await callService<unknown>('listGcpNetworks', { workspaceId });
+			return (result.ok ? parseGcpNetworksPayload(result.value) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('CloudForge could not list GCP VPC Networks.'),
+				refreshedAt: new Date().toISOString(),
+				networks: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
+	}
+
+	async function loadAzureComputeQuotas(workspaceId: string, location: string, refresh = false): Promise<AzureComputeQuotasPayload> {
+		const normalized = location.trim().toLowerCase();
+		return cachedAzureComputeQuotas.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const res = await callService<unknown>('listAzureComputeQuotas', { workspaceId, location: normalized });
+			return (res.ok ? parseAzureComputeQuotasPayload(res.value, normalized) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('Could not query Azure Compute quotas.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				quotas: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
+	}
+
+	async function loadAwsComputeQuotas(workspaceId: string, region: string, refresh = false): Promise<AwsComputeQuotasPayload> {
+		const normalized = region.trim().toLowerCase();
+		return cachedAwsComputeQuotas.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const res = await callService<unknown>('listAwsComputeQuotas', { workspaceId, region: normalized });
+			return (res.ok ? parseAwsComputeQuotasPayload(res.value, normalized) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('Could not query AWS EC2 service quotas.'),
+				region: normalized,
+				refreshedAt: new Date().toISOString(),
+				quotas: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
+	}
+
+	async function loadGcpComputeQuotas(workspaceId: string, location: string, refresh = false): Promise<GcpComputeQuotasPayload> {
+		const normalized = location.trim().toLowerCase();
+		return cachedGcpComputeQuotas.getOrLoad(`${workspaceId}|${normalized}`, refresh, async () => {
+			const res = await callService<unknown>('listGcpComputeQuotas', { workspaceId, location: normalized });
+			return (res.ok ? parseGcpComputeQuotasPayload(res.value, normalized) : undefined) ?? {
+				status: 'failed',
+				detail: l10n.t('Could not query GCP Compute quotas.'),
+				location: normalized,
+				refreshedAt: new Date().toISOString(),
+				quotas: [],
+				truncated: false,
+			};
+		}, p => p.status === 'ok');
 	}
 
 	function clearLiveOfferingsCaches(provider?: CloudProvider): void {
 		canvasRef.current?.invalidateOfferings(provider);
 		if (!provider || provider === 'azure') {
-			offeringGeneration.azure++;
 			cachedAzureVmSizes.clear();
 			cachedAzureAksVersions.clear();
 			cachedAzureDiskSkus.clear();
@@ -1758,23 +1710,25 @@ export function activate(context: ExtensionContext): void {
 			cachedAzurePostgresSkus.clear();
 			cachedAzureStorageSkus.clear();
 			cachedAzureResourceGroups.clear();
+			cachedAzureComputeQuotas.clear();
 		}
 		if (!provider || provider === 'aws') {
-			offeringGeneration.aws++;
 			cachedAwsInstanceTypes.clear();
 			cachedAwsEksVersions.clear();
 			cachedAwsRdsOfferings.clear();
 			cachedAwsAvailabilityZones.clear();
 			cachedAwsVpcs.clear();
+			cachedAwsComputeQuotas.clear();
 		}
 		if (!provider || provider === 'google') {
-			offeringGeneration.google++;
 			cachedGcpMachineTypes.clear();
 			cachedGcpGkeVersions.clear();
 			cachedGcpSqlTiers.clear();
 			cachedGcpZones.clear();
 			cachedGcpNetworks.clear();
+			cachedGcpComputeQuotas.clear();
 		}
+		canvasRef.current?.clearLiveOfferings();
 	}
 
 	async function openGuardedCloudTerminal(selectedProvider?: CloudProvider, intent: CloudTerminalIntent = 'shell', overrideCommand?: string): Promise<void> {
@@ -5773,7 +5727,9 @@ export function activate(context: ExtensionContext): void {
 	let cloudOpsView: WebviewView | undefined;
 	let cloudOpsConnections: CloudConnection[] | undefined;
 	const cloudOpsChecks: Partial<Record<CloudProvider, SignInCheck>> = {};
+	const cloudOpsDefaultAccounts: Partial<Record<CloudProvider, { readonly account: CloudAccount; readonly label: string }>> = {};
 	const cloudOpsChecking = new Set<CloudProvider>();
+	let lastCloudOpsUsedProvidersKey = '';
 	let cloudOpsAzureQuotas: { loading: boolean; data?: AzureComputeQuotasPayload } | undefined;
 	let cloudOpsAwsQuotas: { loading: boolean; data?: AwsComputeQuotasPayload } | undefined;
 	let cloudOpsGcpQuotas: { loading: boolean; data?: GcpComputeQuotasPayload } | undefined;
@@ -5790,6 +5746,7 @@ export function activate(context: ExtensionContext): void {
 		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
 		const graph = provider.getGraph();
 		const usedProviders = graph ? providersInUse(graph.nodes.map(n => n.resourceType)) : [];
+		lastCloudOpsUsedProvidersKey = usedProviders.join(',');
 		const state = {
 			projectOpen: !!workspaceId,
 			projectName: projectControllerRef.current?.current?.displayName,
@@ -5797,6 +5754,7 @@ export function activate(context: ExtensionContext): void {
 			usedProviders,
 			connections: cloudOpsConnections,
 			signInChecks: cloudOpsChecks,
+			defaultAccounts: cloudOpsDefaultAccounts,
 			checking: [...cloudOpsChecking],
 			azureQuotas: cloudOpsAzureQuotas,
 			awsQuotas: cloudOpsAwsQuotas,
@@ -5825,6 +5783,9 @@ export function activate(context: ExtensionContext): void {
 			delete cloudOpsChecks.azure;
 			delete cloudOpsChecks.aws;
 			delete cloudOpsChecks.google;
+			delete cloudOpsDefaultAccounts.azure;
+			delete cloudOpsDefaultAccounts.aws;
+			delete cloudOpsDefaultAccounts.google;
 			cloudOpsAzureQuotas = undefined;
 			cloudOpsAwsQuotas = undefined;
 			cloudOpsGcpQuotas = undefined;
@@ -5837,6 +5798,9 @@ export function activate(context: ExtensionContext): void {
 		const res = await callService<unknown>('listCloudConnections', { workspaceId });
 		if (res.ok) {
 			cloudOpsConnections = parseCloudConnections(res.value);
+			for (const conn of cloudOpsConnections ?? []) {
+				if (conn.linked) { delete cloudOpsDefaultAccounts[conn.provider]; }
+			}
 		}
 		renderCloudOps();
 	};
@@ -5849,6 +5813,7 @@ export function activate(context: ExtensionContext): void {
 		try {
 			const conn = cloudOpsConnections?.find(c => c.provider === targetProvider);
 			if (conn?.linked) {
+				delete cloudOpsDefaultAccounts[targetProvider];
 				const res = await callService<unknown>('checkCloudSignIn', { workspaceId, provider: targetProvider });
 				const parsed = res.ok ? parseSignInCheck(res.value) : undefined;
 				if (parsed) {
@@ -5860,6 +5825,9 @@ export function activate(context: ExtensionContext): void {
 				const res = await callService<unknown>('listCloudAccounts', { workspaceId, provider: targetProvider });
 				const list = res.ok ? parseCloudAccountList(res.value) : undefined;
 				if (list) {
+					const picked = list.status === 'ok' ? pickDefaultCloudAccount(list.accounts) : undefined;
+					if (picked) { cloudOpsDefaultAccounts[targetProvider] = picked; }
+					else { delete cloudOpsDefaultAccounts[targetProvider]; }
 					cloudOpsChecks[targetProvider] = {
 						provider: targetProvider,
 						status: list.status === 'ok' ? 'ok' : list.status === 'cliMissing' ? 'cliMissing' : list.status === 'timedOut' ? 'timedOut' : list.status === 'notSignedIn' ? 'notSignedIn' : 'failed',
@@ -5885,7 +5853,11 @@ export function activate(context: ExtensionContext): void {
 			void refreshCloudOpsConnections();
 		}),
 		provider.onDidChangeGraph(() => {
-			renderCloudOps();
+			const graph = provider.getGraph();
+			const nextKey = graph ? providersInUse(graph.nodes.map(n => n.resourceType)).join(',') : '';
+			if (nextKey !== lastCloudOpsUsedProvidersKey) {
+				renderCloudOps();
+			}
 		}),
 		workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('cloudforge.cloudTerminal.enabled')) {
@@ -5918,17 +5890,33 @@ export function activate(context: ExtensionContext): void {
 						case 'openAccounts':
 							await commands.executeCommand('cloudforge.openCloudAccounts', msg.provider);
 							return;
+						case 'linkDefault': {
+							if (!workspaceId) { return; }
+							const picked = cloudOpsDefaultAccounts[msg.provider];
+							if (!picked) {
+								await commands.executeCommand('cloudforge.openCloudAccounts', msg.provider);
+								return;
+							}
+							const current = cloudOpsConnections?.find(c => c.provider === msg.provider)?.binding ?? {};
+							const binding = bindingForAccount(picked.account, current);
+							const res = await callService<unknown>('setCloudConnection', { workspaceId, provider: msg.provider, binding });
+							if (!res.ok) {
+								void window.showErrorMessage(l10n.t('CloudForge could not link {0} ({1}).', picked.label, res.error.code));
+								return;
+							}
+							delete cloudOpsDefaultAccounts[msg.provider];
+							clearLiveOfferingsCaches(msg.provider);
+							await refreshCloudOpsConnections();
+							await checkCloudOpsSignIn(msg.provider);
+							return;
+						}
 						case 'checkAzureQuotas': {
 							if (!workspaceId) { return; }
 							cloudOpsAzureLocation = msg.location;
 							cloudOpsAzureQuotas = { loading: true, data: cloudOpsAzureQuotas?.data };
 							renderCloudOps();
-							const res = await callService<unknown>('listAzureComputeQuotas', { workspaceId, location: msg.location });
-							const parsed = res.ok ? parseAzureComputeQuotasPayload(res.value, msg.location) : undefined;
-							cloudOpsAzureQuotas = {
-								loading: false,
-								data: parsed ?? { status: 'failed', detail: l10n.t('Could not query Azure Compute quotas.'), location: msg.location, refreshedAt: new Date().toISOString(), quotas: [], truncated: false },
-							};
+							const data = await loadAzureComputeQuotas(workspaceId, msg.location);
+							cloudOpsAzureQuotas = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
@@ -5937,12 +5925,8 @@ export function activate(context: ExtensionContext): void {
 							cloudOpsAwsRegion = msg.region;
 							cloudOpsAwsQuotas = { loading: true, data: cloudOpsAwsQuotas?.data };
 							renderCloudOps();
-							const res = await callService<unknown>('listAwsComputeQuotas', { workspaceId, region: msg.region });
-							const parsed = res.ok ? parseAwsComputeQuotasPayload(res.value, msg.region) : undefined;
-							cloudOpsAwsQuotas = {
-								loading: false,
-								data: parsed ?? { status: 'failed', detail: l10n.t('Could not query AWS EC2 service quotas.'), region: msg.region, refreshedAt: new Date().toISOString(), quotas: [], truncated: false },
-							};
+							const data = await loadAwsComputeQuotas(workspaceId, msg.region);
+							cloudOpsAwsQuotas = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
@@ -5951,12 +5935,8 @@ export function activate(context: ExtensionContext): void {
 							cloudOpsGcpLocation = msg.location;
 							cloudOpsGcpQuotas = { loading: true, data: cloudOpsGcpQuotas?.data };
 							renderCloudOps();
-							const res = await callService<unknown>('listGcpComputeQuotas', { workspaceId, location: msg.location });
-							const parsed = res.ok ? parseGcpComputeQuotasPayload(res.value, msg.location) : undefined;
-							cloudOpsGcpQuotas = {
-								loading: false,
-								data: parsed ?? { status: 'failed', detail: l10n.t('Could not query GCP Compute quotas.'), location: msg.location, refreshedAt: new Date().toISOString(), quotas: [], truncated: false },
-							};
+							const data = await loadGcpComputeQuotas(workspaceId, msg.location);
+							cloudOpsGcpQuotas = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
@@ -5964,12 +5944,8 @@ export function activate(context: ExtensionContext): void {
 							if (!workspaceId) { return; }
 							cloudOpsAzureRgs = { loading: true, data: cloudOpsAzureRgs?.data };
 							renderCloudOps();
-							const res = await callService<unknown>('listAzureResourceGroups', { workspaceId });
-							const parsed = res.ok ? parseAzureResourceGroupsPayload(res.value) : undefined;
-							cloudOpsAzureRgs = {
-								loading: false,
-								data: parsed ?? { status: 'failed', detail: l10n.t('Could not list Azure Resource Groups.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false },
-							};
+							const data = await loadAzureResourceGroups(workspaceId);
+							cloudOpsAzureRgs = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
@@ -5978,12 +5954,8 @@ export function activate(context: ExtensionContext): void {
 							cloudOpsAwsRegion = msg.region;
 							cloudOpsAwsVpcs = { loading: true, data: cloudOpsAwsVpcs?.data };
 							renderCloudOps();
-							const res = await callService<unknown>('listAwsVpcs', { workspaceId, region: msg.region });
-							const parsed = res.ok ? parseAwsVpcsPayload(res.value, msg.region) : undefined;
-							cloudOpsAwsVpcs = {
-								loading: false,
-								data: parsed ?? { status: 'failed', detail: l10n.t('Could not list AWS VPCs.'), region: msg.region, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false },
-							};
+							const data = await loadAwsVpcs(workspaceId, msg.region);
+							cloudOpsAwsVpcs = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
@@ -5991,12 +5963,8 @@ export function activate(context: ExtensionContext): void {
 							if (!workspaceId) { return; }
 							cloudOpsGcpNetworks = { loading: true, data: cloudOpsGcpNetworks?.data };
 							renderCloudOps();
-							const res = await callService<unknown>('listGcpNetworks', { workspaceId });
-							const parsed = res.ok ? parseGcpNetworksPayload(res.value) : undefined;
-							cloudOpsGcpNetworks = {
-								loading: false,
-								data: parsed ?? { status: 'failed', detail: l10n.t('Could not list GCP VPC Networks.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false },
-							};
+							const data = await loadGcpNetworks(workspaceId);
+							cloudOpsGcpNetworks = { loading: false, data };
 							renderCloudOps();
 							return;
 						}

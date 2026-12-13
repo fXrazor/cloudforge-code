@@ -25,6 +25,8 @@ export interface FormAttribute {
 	readonly description: string;
 	readonly sensitive?: boolean;
 	readonly deprecated?: boolean;
+	readonly writeOnly?: boolean;
+	readonly optionalComputed?: boolean;
 	readonly options?: readonly string[];
 	readonly placeholder?: string;
 }
@@ -34,6 +36,7 @@ export interface FormBlockType {
 	readonly path: string;
 	readonly minItems?: number;
 	readonly maxItems?: number;
+	readonly deprecated?: boolean;
 	readonly description: string;
 	readonly attributes: readonly FormAttribute[];
 }

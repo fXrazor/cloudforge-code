@@ -206,108 +206,139 @@ export function Studio() {
 	const [azureResourceGroupsState, setAzureResourceGroupsState] = useState<{ loading: boolean; data: HostAzureResourceGroupsPayload | null }>({ loading: false, data: null });
 	const [awsVpcsByRegion, setAwsVpcsByRegion] = useState<Record<string, { loading: boolean; data: HostAwsVpcsPayload | null }>>({});
 	const [gcpNetworksState, setGcpNetworksState] = useState<{ loading: boolean; data: HostGcpNetworksPayload | null }>({ loading: false, data: null });
+	const offeringPendingRef = useRef<Map<string, number>>(new Map());
+	const markOfferingRequested = useCallback((key: string) => {
+		offeringPendingRef.current.set(key, (offeringPendingRef.current.get(key) ?? 0) + 1);
+	}, []);
+	const acceptOfferingResponse = useCallback((key: string): boolean => {
+		const remaining = (offeringPendingRef.current.get(key) ?? 0) - 1;
+		if (remaining < 0) { return false; }
+		if (remaining === 0) {
+			offeringPendingRef.current.delete(key);
+			return true;
+		}
+		offeringPendingRef.current.set(key, remaining);
+		return false;
+	}, []);
 	const requestAzureVmSizes = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 		if (!hostBridge.isHosted || !/^[a-z0-9]{2,40}$/.test(normalized)) { return; }
+		markOfferingRequested(`azureVmSizes:${normalized}`);
 		setAzureVmSizesByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAzureVmSizes', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAzureAksVersions = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 		if (!hostBridge.isHosted || !/^[a-z0-9]{2,40}$/.test(normalized)) { return; }
+		markOfferingRequested(`azureAksVersions:${normalized}`);
 		setAzureAksVersionsByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAzureAksVersions', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAzureDiskSkus = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 		if (!hostBridge.isHosted || !/^[a-z0-9]{2,40}$/.test(normalized)) { return; }
+		markOfferingRequested(`azureDiskSkus:${normalized}`);
 		setAzureDiskSkusByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAzureDiskSkus', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAzureVmImages = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 		if (!hostBridge.isHosted || !/^[a-z0-9]{2,40}$/.test(normalized)) { return; }
+		markOfferingRequested(`azureVmImages:${normalized}`);
 		setAzureVmImagesByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAzureVmImages', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAwsInstanceTypes = useCallback((region: string, refresh = false) => {
 		const normalized = region.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`awsInstanceTypes:${normalized}`);
 		setAwsInstanceTypesByRegion(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAwsInstanceTypes', region: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAwsEksVersions = useCallback((region: string, refresh = false) => {
 		const normalized = region.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`awsEksVersions:${normalized}`);
 		setAwsEksVersionsByRegion(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAwsEksVersions', region: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestGcpMachineTypes = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`gcpMachineTypes:${normalized}`);
 		setGcpMachineTypesByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestGcpMachineTypes', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestGcpGkeVersions = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`gcpGkeVersions:${normalized}`);
 		setGcpGkeVersionsByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestGcpGkeVersions', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAzurePostgresSkus = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 		if (!hostBridge.isHosted || !/^[a-z0-9]{2,40}$/.test(normalized)) { return; }
+		markOfferingRequested(`azurePostgresSkus:${normalized}`);
 		setAzurePostgresSkusByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAzurePostgresSkus', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAwsRdsOfferings = useCallback((region: string, engine: string, refresh = false) => {
 		const normalizedRegion = region.trim().toLowerCase();
 		const normalizedEngine = engine.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalizedRegion.length < 4 || normalizedRegion.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalizedRegion) || !normalizedRegion.includes('-') || normalizedRegion.includes('--')) { return; }
 		const key = `${normalizedRegion}|${normalizedEngine}`;
+		markOfferingRequested(`awsRdsOfferings:${key}`);
 		setAwsRdsOfferingsByKey(prev => ({ ...prev, [key]: { loading: true, data: prev[key]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAwsRdsOfferings', region: normalizedRegion, engine: normalizedEngine, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestGcpSqlTiers = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`gcpSqlTiers:${normalized}`);
 		setGcpSqlTiersByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestGcpSqlTiers', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAzureStorageSkus = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 		if (!hostBridge.isHosted || !/^[a-z0-9]{2,40}$/.test(normalized)) { return; }
+		markOfferingRequested(`azureStorageSkus:${normalized}`);
 		setAzureStorageSkusByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAzureStorageSkus', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAwsAvailabilityZones = useCallback((region: string, refresh = false) => {
 		const normalized = region.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`awsAvailabilityZones:${normalized}`);
 		setAwsAzsByRegion(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAwsAvailabilityZones', region: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestGcpZones = useCallback((location: string, refresh = false) => {
 		const normalized = location.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 40 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`gcpZones:${normalized}`);
 		setGcpZonesByLocation(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestGcpZones', location: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAzureResourceGroups = useCallback((refresh = false) => {
 		if (!hostBridge.isHosted) { return; }
+		markOfferingRequested('azureResourceGroups');
 		setAzureResourceGroupsState(prev => ({ loading: true, data: prev.data }));
 		hostBridge.post({ type: 'requestAzureResourceGroups', ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestAwsVpcs = useCallback((region: string, refresh = false) => {
 		const normalized = region.trim().toLowerCase();
 		if (!hostBridge.isHosted || normalized.length < 4 || normalized.length > 32 || !/^[a-z][a-z0-9-]*[a-z0-9]$/.test(normalized) || !normalized.includes('-') || normalized.includes('--')) { return; }
+		markOfferingRequested(`awsVpcs:${normalized}`);
 		setAwsVpcsByRegion(prev => ({ ...prev, [normalized]: { loading: true, data: prev[normalized]?.data ?? null } }));
 		hostBridge.post({ type: 'requestAwsVpcs', region: normalized, ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const requestGcpNetworks = useCallback((refresh = false) => {
 		if (!hostBridge.isHosted) { return; }
+		markOfferingRequested('gcpNetworks');
 		setGcpNetworksState(prev => ({ loading: true, data: prev.data }));
 		hostBridge.post({ type: 'requestGcpNetworks', ...(refresh ? { refresh: true } : {}) });
-	}, [hostBridge]);
+	}, [hostBridge, markOfferingRequested]);
 	const [dependencyReport, setDependencyReport] = useState<HostDependencyReport | null>(null);
 	const [exportAuditReport, setExportAuditReport] = useState<HostExportAuditReport | null>(null);
 	const [offlineMirrorReadiness, setOfflineMirrorReadiness] = useState<HostOfflineMirrorReadiness | null>(null);
@@ -907,55 +938,94 @@ export function Studio() {
 					}
 					break;
 				case 'azureVmSizes':
+					if (!acceptOfferingResponse(`azureVmSizes:${incoming.data.location}`)) { break; }
 					setAzureVmSizesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'azureAksVersions':
+					if (!acceptOfferingResponse(`azureAksVersions:${incoming.data.location}`)) { break; }
 					setAzureAksVersionsByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'azureDiskSkus':
+					if (!acceptOfferingResponse(`azureDiskSkus:${incoming.data.location}`)) { break; }
 					setAzureDiskSkusByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'azureVmImages':
+					if (!acceptOfferingResponse(`azureVmImages:${incoming.data.location}`)) { break; }
 					setAzureVmImagesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'awsInstanceTypes':
+					if (!acceptOfferingResponse(`awsInstanceTypes:${incoming.data.region}`)) { break; }
 					setAwsInstanceTypesByRegion(prev => ({ ...prev, [incoming.data.region]: { loading: false, data: incoming.data } }));
 					break;
 				case 'awsEksVersions':
+					if (!acceptOfferingResponse(`awsEksVersions:${incoming.data.region}`)) { break; }
 					setAwsEksVersionsByRegion(prev => ({ ...prev, [incoming.data.region]: { loading: false, data: incoming.data } }));
 					break;
 				case 'gcpMachineTypes':
+					if (!acceptOfferingResponse(`gcpMachineTypes:${incoming.data.location}`)) { break; }
 					setGcpMachineTypesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'gcpGkeVersions':
+					if (!acceptOfferingResponse(`gcpGkeVersions:${incoming.data.location}`)) { break; }
 					setGcpGkeVersionsByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'azurePostgresSkus':
+					if (!acceptOfferingResponse(`azurePostgresSkus:${incoming.data.location}`)) { break; }
 					setAzurePostgresSkusByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
-				case 'awsRdsOfferings':
-					setAwsRdsOfferingsByKey(prev => ({ ...prev, [`${incoming.data.region}|${incoming.data.engine}`]: { loading: false, data: incoming.data } }));
+				case 'awsRdsOfferings': {
+					const rdsKey = `${incoming.data.region}|${incoming.data.engine}`;
+					if (!acceptOfferingResponse(`awsRdsOfferings:${rdsKey}`)) { break; }
+					setAwsRdsOfferingsByKey(prev => ({ ...prev, [rdsKey]: { loading: false, data: incoming.data } }));
 					break;
+				}
 				case 'gcpSqlTiers':
+					if (!acceptOfferingResponse(`gcpSqlTiers:${incoming.data.location}`)) { break; }
 					setGcpSqlTiersByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'azureStorageSkus':
+					if (!acceptOfferingResponse(`azureStorageSkus:${incoming.data.location}`)) { break; }
 					setAzureStorageSkusByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'awsAvailabilityZones':
+					if (!acceptOfferingResponse(`awsAvailabilityZones:${incoming.data.region}`)) { break; }
 					setAwsAzsByRegion(prev => ({ ...prev, [incoming.data.region]: { loading: false, data: incoming.data } }));
 					break;
 				case 'gcpZones':
+					if (!acceptOfferingResponse(`gcpZones:${incoming.data.location}`)) { break; }
 					setGcpZonesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
 				case 'azureResourceGroups':
+					if (!acceptOfferingResponse('azureResourceGroups')) { break; }
 					setAzureResourceGroupsState({ loading: false, data: incoming.data });
 					break;
 				case 'awsVpcs':
+					if (!acceptOfferingResponse(`awsVpcs:${incoming.data.region}`)) { break; }
 					setAwsVpcsByRegion(prev => ({ ...prev, [incoming.data.region]: { loading: false, data: incoming.data } }));
 					break;
 				case 'gcpNetworks':
+					if (!acceptOfferingResponse('gcpNetworks')) { break; }
 					setGcpNetworksState({ loading: false, data: incoming.data });
+					break;
+				case 'clearLiveOfferings':
+					offeringPendingRef.current.clear();
+					setAzureVmSizesByLocation({});
+					setAzureAksVersionsByLocation({});
+					setAzureDiskSkusByLocation({});
+					setAzureVmImagesByLocation({});
+					setAwsInstanceTypesByRegion({});
+					setAwsEksVersionsByRegion({});
+					setGcpMachineTypesByLocation({});
+					setGcpGkeVersionsByLocation({});
+					setAzurePostgresSkusByLocation({});
+					setAwsRdsOfferingsByKey({});
+					setGcpSqlTiersByLocation({});
+					setAzureStorageSkusByLocation({});
+					setAwsAzsByRegion({});
+					setGcpZonesByLocation({});
+					setAzureResourceGroupsState({ loading: false, data: null });
+					setAwsVpcsByRegion({});
+					setGcpNetworksState({ loading: false, data: null });
 					break;
 				case 'dependencyReport':
 					setDependencyReport(incoming.report);

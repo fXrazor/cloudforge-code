@@ -16,6 +16,7 @@ import {
 	parseCloudOpsMessage,
 	parseGcpComputeQuotasPayload,
 	parseGcpNetworksPayload,
+	pickDefaultCloudAccount,
 } from '../src/cloudOpsPanel.ts';
 
 test('parseAzureComputeQuotasPayload and parseAwsComputeQuotasPayload validate and cap safely', () => {
@@ -116,4 +117,43 @@ test('parseCloudOpsMessage validates locations/regions strictly and formatCloudS
 	}, 'nonce456');
 	assert.match(usedHtml, /Used here/);
 	assert.match(usedHtml, /Checked 4m ago/);
+	assert.match(usedHtml, /CLI Sign-In/);
+
+	// Phase 4A: status bar Not linked / CLI ready, linkDefault parsing, pickDefaultCloudAccount & 1-click Link button
+	assert.equal(formatCloudStatusBar({ projectOpen: true, connections: [], signInChecks: {} }).text, '$(cloud) Cloud: Not linked');
+	assert.equal(formatCloudStatusBar({
+		projectOpen: true,
+		connections: [{ provider: 'azure', signIn: 'az', cliFound: true, linked: false, keyStored: false, aliases: [] }],
+		signInChecks: { azure: { provider: 'azure', status: 'ok', detail: 'Signed in (unlinked)' } },
+	}).text, '$(cloud) Cloud: CLI ready');
+	assert.deepEqual(parseCloudOpsMessage({ type: 'linkDefault', provider: 'azure' }), { type: 'linkDefault', provider: 'azure' });
+	assert.equal(parseCloudOpsMessage({ type: 'linkDefault', provider: 'oracle' }), undefined);
+
+	const pickedAz = pickDefaultCloudAccount([
+		{ provider: 'azure', subscriptionId: 'sub-1', name: 'Dev', isDefault: false },
+		{ provider: 'azure', subscriptionId: 'sub-2', name: 'Main Sub', isDefault: true },
+	]);
+	assert.equal(pickedAz?.label, 'Main Sub');
+	const pickedAws = pickDefaultCloudAccount([
+		{ provider: 'aws', profile: 'staging' },
+		{ provider: 'aws', profile: 'default' },
+	]);
+	assert.equal(pickedAws?.label, 'default');
+	const pickedGcp = pickDefaultCloudAccount([
+		{ provider: 'google', projectId: 'proj-1', name: 'My GCP' },
+	]);
+	assert.equal(pickedGcp?.label, 'My GCP');
+
+	const linkHtml = buildCloudOpsPanelHtml({
+		projectOpen: true,
+		terminalEnabled: true,
+		connections: [{ provider: 'azure', signIn: 'az', cliFound: true, linked: false, keyStored: false, aliases: [] }],
+		signInChecks: {},
+		defaultAccounts: { azure: { label: 'Main Sub' } },
+		checking: [],
+		defaultAzureLocation: 'uksouth',
+		defaultAwsRegion: 'us-east-1',
+	}, 'nonce789');
+	assert.match(linkHtml, /data-action="linkDefault"/);
+	assert.match(linkHtml, /Link Main Sub/);
 });

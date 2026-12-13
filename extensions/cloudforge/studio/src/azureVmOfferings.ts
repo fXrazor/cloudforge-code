@@ -12,10 +12,23 @@ import type { HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVm
 export const AZURE_VM_RESOURCE_TYPES = new Set([
 	'azurerm_linux_virtual_machine',
 	'azurerm_windows_virtual_machine',
+	'azurerm_linux_virtual_machine_scale_set',
+	'azurerm_windows_virtual_machine_scale_set',
 ]);
 
 export function isAzureVmType(typeName: string): boolean {
 	return AZURE_VM_RESOURCE_TYPES.has(typeName);
+}
+
+/** Attribute name holding the VM SKU for an Azure VM (`size`) or VMSS (`sku`) resource. */
+export function azureVmSkuFieldName(typeName: string): 'size' | 'sku' | undefined {
+	if (typeName === 'azurerm_linux_virtual_machine' || typeName === 'azurerm_windows_virtual_machine') {
+		return 'size';
+	}
+	if (typeName === 'azurerm_linux_virtual_machine_scale_set' || typeName === 'azurerm_windows_virtual_machine_scale_set') {
+		return 'sku';
+	}
+	return undefined;
 }
 
 /** Normalizes an Azure region string into the compact CLI location form (`UK South` -> `uksouth`). */

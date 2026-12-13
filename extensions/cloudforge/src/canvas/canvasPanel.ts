@@ -403,6 +403,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
 	}
 
+	/** Clears cached live cloud offerings/inventory in the Studio webview after an account switch. */
+	clearLiveOfferings(): void {
+		if (this.panel && this.ready) {
+			this.post({ type: 'clearLiveOfferings' });
+		}
+	}
+
 	/** Re-sends imported-schema palette types, for example after a provider schema import. */
 	refreshCatalogueTypes(): void {
 		if (!this.panel || !this.ready || !this.host.onLoadCatalogueTypes) {
@@ -2142,6 +2149,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
 	cancelValidation(): void { this.active().cancelValidation(); }
 	refreshCatalogueTypes(): void { this.active().refreshCatalogueTypes(); }
+	clearLiveOfferings(): void {
+		for (const { panel } of this.tabs.values()) { panel.clearLiveOfferings(); }
+		this.start.clearLiveOfferings();
+	}
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }

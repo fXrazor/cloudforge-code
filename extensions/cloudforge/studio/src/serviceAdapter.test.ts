@@ -94,6 +94,25 @@ test('live Rust FormSchema converts attributes, nested blocks, outputs, and repl
 	assert.equal(withLive.some(d => d.message.includes('complete nested schema is unavailable')), false);
 	assert.equal(withLive.some(d => d.path === 'sku_tier' && d.severity === 'error'), true);
 	assert.equal(withLive.some(d => d.path === 'ip_configuration' && d.severity === 'error'), true);
+
+	// Phase 4A: preserve writeOnly, optionalComputed, and deprecated through liveSchema adapters
+	const metaSchema: HostFormSchema = {
+		...SAMPLE_LIVE_SCHEMA,
+		attributes: [
+			{ name: 'secret_wo', path: 'secret_wo', access: 'optional', valueType: 'string', description: 'Ephemeral secret', writeOnly: true, sensitive: true },
+			{ name: 'auto_tier', path: 'auto_tier', access: 'optional', valueType: 'string', description: 'Defaulted by provider', optionalComputed: true },
+			{ name: 'old_flag', path: 'old_flag', access: 'optional', valueType: 'bool', description: 'Deprecated flag', deprecated: true },
+		],
+		blocks: [
+			{ name: 'old_block', path: 'old_block', deprecated: true, description: 'Deprecated block', attributes: [] },
+		],
+	};
+	const metaAttrs = liveSchemaAttributes(metaSchema);
+	assert.equal(metaAttrs.find(a => a.name === 'secret_wo')?.writeOnly, true);
+	assert.equal(metaAttrs.find(a => a.name === 'auto_tier')?.optionalComputed, true);
+	assert.equal(metaAttrs.find(a => a.name === 'old_flag')?.deprecated, true);
+	const metaBlocks = liveSchemaBlocks(metaSchema);
+	assert.equal(metaBlocks.find(b => b.type === 'old_block')?.deprecated, true);
 });
 
 test('source summaries suggest visual nesting, preserve reference evidence without guessed bindings, and retain positions on refresh', () => {

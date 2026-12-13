@@ -6,7 +6,7 @@
 // Pure, zero-vscode-dependency view-model, quota parsers, status-bar formatter, and CSP-strict
 // HTML renderer for the CloudForge Cloud Bottom Panel (Sign-In tracker + Live Regional Quotas).
 
-import type { CloudConnection, CloudProvider, SignInCheck } from './sidePanel/model';
+import type { CloudAccount, CloudConnection, CloudProvider, SignInCheck } from './sidePanel/model';
 import { isProductionLabel } from './cloudTerminal.ts';
 
 export interface AzureComputeQuotaInfo {
@@ -108,6 +108,7 @@ export type CloudOpsPanelMessage =
 	| { readonly type: 'openTerminal'; readonly provider: CloudProvider }
 	| { readonly type: 'signInTerminal'; readonly provider: CloudProvider }
 	| { readonly type: 'openAccounts'; readonly provider: CloudProvider }
+	| { readonly type: 'linkDefault'; readonly provider: CloudProvider }
 	| { readonly type: 'checkAzureQuotas'; readonly location: string }
 	| { readonly type: 'checkAwsQuotas'; readonly region: string }
 	| { readonly type: 'checkGcpQuotas'; readonly location: string }
@@ -331,6 +332,7 @@ export function parseCloudOpsMessage(value: unknown): CloudOpsPanelMessage | und
 		case 'openTerminal':
 		case 'signInTerminal':
 		case 'openAccounts':
+		case 'linkDefault':
 			return { type: value.type, provider };
 		default:
 			return undefined;
@@ -344,6 +346,7 @@ export interface CloudOpsPanelState {
 	readonly usedProviders?: readonly CloudProvider[];
 	readonly connections?: readonly CloudConnection[];
 	readonly signInChecks: Readonly<Partial<Record<CloudProvider, SignInCheck>>>;
+	readonly defaultAccounts?: Readonly<Partial<Record<CloudProvider, { readonly label: string }>>>;
 	readonly checking: readonly CloudProvider[];
 	readonly azureQuotas?: { readonly loading: boolean; readonly data?: AzureComputeQuotasPayload };
 	readonly awsQuotas?: { readonly loading: boolean; readonly data?: AwsComputeQuotasPayload };
@@ -378,12 +381,46 @@ export function isProductionConnection(conn: CloudConnection | undefined, check:
 	);
 }
 
+/** Picks the best 1-click default account from `listCloudAccounts` output (Azure isDefault, AWS default profile, first GCP project). */
+export function pickDefaultCloudAccount(accounts: readonly CloudAccount[]): { readonly account: CloudAccount; readonly label: string } | undefined {
+	if (accounts.length === 0) { return undefined; }
+	const first = accounts[0];
+	switch (first.provider) {
+		case 'azure': {
+			const match = accounts.find((a): a is Extract<CloudAccount, { provider: 'azure' }> => a.provider === 'azure' && a.isDefault) ?? first;
+			return { account: match, label: match.name || match.subscriptionId };
+		}
+		case 'aws': {
+			const match = accounts.find((a): a is Extract<CloudAccount, { provider: 'aws' }> => a.provider === 'aws' && a.profile === 'default') ?? first;
+			return { account: match, label: match.profile };
+		}
+		case 'google':
+			return { account: first, label: first.name || first.projectId };
+	}
+}
+
 /** Compact Status Bar summary showing which clouds are signed in for the active project. */
-export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpen' | 'connections' | 'signInChecks'>): { readonly text: string; readonly tooltip: string; readonly isProduction: boolean } {
+export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpen' | 'connections' | 'signInChecks' | 'defaultAccounts'>): { readonly text: string; readonly tooltip: string; readonly isProduction: boolean } {
 	if (!state.projectOpen) {
 		return { text: '$(cloud) CloudForge', tooltip: 'Open a CloudForge project to track cloud sign-in and quotas.', isProduction: false };
 	}
 	const labels: Record<CloudProvider, string> = { azure: 'Azure', aws: 'AWS', google: 'GCP' };
+	const anyLinked = Boolean(state.connections?.some(c => c.linked));
+	if (!anyLinked) {
+		const readyProviders = (['azure', 'aws', 'google'] as const).filter(p => state.signInChecks[p]?.status === 'ok' || !!state.defaultAccounts?.[p]);
+		if (readyProviders.length > 0) {
+			return {
+				text: '$(cloud) Cloud: CLI ready',
+				tooltip: `CLI sign-in detected (${readyProviders.map(p => labels[p]).join(', ')}). Click to open Cloud Operations and link an account to this project.`,
+				isProduction: false,
+			};
+		}
+		return {
+			text: '$(cloud) Cloud: Not linked',
+			tooltip: 'No cloud accounts are linked to this project. Click to open Cloud Operations and link an account.',
+			isProduction: false,
+		};
+	}
 	const parts: string[] = [];
 	const tips: string[] = [];
 	let isProduction = false;
@@ -405,7 +442,7 @@ export function formatCloudStatusBar(state: Pick<CloudOpsPanelState, 'projectOpe
 		}
 	}
 	if (parts.length === 0) {
-		return { text: '$(cloud) Cloud: Unchecked', tooltip: 'Click to open the CloudForge Cloud bottom panel and check CLI sign-in.', isProduction: false };
+		return { text: '$(cloud) Cloud: Not linked', tooltip: 'No cloud accounts are linked to this project. Click to open Cloud Operations and link an account.', isProduction: false };
 	}
 	const prefix = isProduction ? '$(shield) PROD · ' : '$(cloud) ';
 	const prodTip = isProduction ? '⚠ Production cloud account linked — verify target before running plans or terminal commands.\n' : '';
@@ -471,14 +508,19 @@ export function buildCloudOpsPanelHtml(state: CloudOpsPanelState, nonce: string)
 		const age = !isChecking ? formatCheckedAge(check?.checkedAt, state.nowSec) : undefined;
 		const ageText = age ? ` · Checked ${age}` : '';
 		const detailLine = check && check.status !== 'ok' ? `<div class="detail">${escapeHtml(check.detail)}</div>` : '';
+		const defaultAcc = !conn?.linked ? state.defaultAccounts?.[p.id] : undefined;
+		const linkDefaultBtn = defaultAcc
+			? `<button type="button" class="primary" data-action="linkDefault" data-provider="${p.id}"${!state.projectOpen ? ' disabled' : ''}>Link ${escapeHtml(defaultAcc.label)}</button>`
+			: '';
 		const terminalBtns = state.terminalEnabled
-			? `<button type="button" data-action="signInTerminal" data-provider="${p.id}">Sign In</button><button type="button" data-action="openTerminal" data-provider="${p.id}">Terminal</button>`
+			? `<button type="button" data-action="signInTerminal" data-provider="${p.id}">CLI Sign-In</button><button type="button" data-action="openTerminal" data-provider="${p.id}">Terminal</button>`
 			: '';
 		return `<div class="card">
 			<div class="card-head"><strong>${escapeHtml(p.name)}</strong><span>${prodChip} ${usedChip} <span class="pill ${badgeClass}">${escapeHtml(badgeText)}</span></span></div>
 			<div class="meta">CLI: <code>${p.cli}</code>${conn ? (conn.cliFound ? ' (found)' : ' (missing)') : ''} · ${accountLine}${escapeHtml(ageText)}</div>
 			${detailLine}
 			<div class="actions">
+				${linkDefaultBtn}
 				<button type="button" data-action="checkSignIn" data-provider="${p.id}"${isChecking || !state.projectOpen ? ' disabled' : ''}>Check Sign-In</button>
 				${terminalBtns}
 				<button type="button" data-action="openAccounts" data-provider="${p.id}">Accounts</button>
@@ -585,6 +627,8 @@ body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); 
 .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
 button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: transparent; }
+button.primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 button:disabled { opacity: 0.5; cursor: default; }
 .quota-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--vscode-panel-border); margin-bottom: 8px; }
 input { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; padding: 3px 6px; font-size: 11px; width: 120px; }

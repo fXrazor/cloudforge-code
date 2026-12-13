@@ -1227,6 +1227,9 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasGcpNetworksPayload;
 	}
 	| {
+		readonly type: 'clearLiveOfferings';
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}

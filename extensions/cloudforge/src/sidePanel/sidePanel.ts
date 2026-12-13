@@ -1219,7 +1219,12 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		await loadDeclaredAliases();
 		renderAccounts();
 		if (!data.connections) {
-			void data.refresh();
+			await data.refresh();
+		}
+		const activeProvider = accounts.provider;
+		const activeConnection = data.connections?.find(item => item.provider === activeProvider);
+		if (activeConnection && !activeConnection.linked && activeConnection.cliFound && accounts.lists[activeProvider] === undefined) {
+			void loadAccountList(activeProvider);
 		}
 		void loadCredentialCheck();
 	};
