@@ -1272,6 +1272,11 @@ export type ExtensionToWebviewMessage =
 		readonly error?: string;
 	}
 	| {
+		readonly type: 'deployContext';
+		readonly varFiles: readonly string[];
+		readonly isLinkedRepository: boolean;
+	}
+	| {
 		readonly type: 'openExport';
 	}
 	| {
@@ -1396,11 +1401,12 @@ export type WebviewToExtensionMessage =
 		readonly toKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
 	}
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
+	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
+	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
-	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction }
+	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
@@ -2184,7 +2190,20 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
 				return undefined;
 			}
-			return value.engine ? { type: 'requestEnginePlan', engine: value.engine } : { type: 'requestEnginePlan' };
+			if (value.varFile !== undefined && !isValidVarFileName(value.varFile)) {
+				return undefined;
+			}
+			return {
+				type: 'requestEnginePlan',
+				...(value.engine ? { engine: value.engine } : {}),
+				...(typeof value.varFile === 'string' ? { varFile: value.varFile } : {}),
+			};
+		}
+		case 'requestEngineInit': {
+			if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
+				return undefined;
+			}
+			return value.engine ? { type: 'requestEngineInit', engine: value.engine } : { type: 'requestEngineInit' };
 		}
 		case 'requestEngineInitOffline': {
 			if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
@@ -2262,7 +2281,14 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			) {
 				return undefined;
 			}
-			return { type: 'runHostAction', action: value.action };
+			if (value.varFile !== undefined && !isValidVarFileName(value.varFile)) {
+				return undefined;
+			}
+			return {
+				type: 'runHostAction',
+				action: value.action,
+				...(typeof value.varFile === 'string' ? { varFile: value.varFile } : {}),
+			};
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }
@@ -2283,4 +2309,14 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		default:
 			return undefined;
 	}
+}
+
+function isValidVarFileName(value: unknown): value is string {
+	return typeof value === 'string'
+		&& value.length > 0
+		&& value.length <= 255
+		&& !value.startsWith('.')
+		&& !value.includes('..')
+		&& !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
+		&& /\.tfvars(\.json)?$/i.test(value);
 }

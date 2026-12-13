@@ -822,6 +822,7 @@ export type HostInboundMessage =
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
+	| { readonly type: 'deployContext'; readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }
 	| { readonly type: 'runValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string; readonly localOnly?: boolean }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'openExport' }
@@ -904,10 +905,11 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
+	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
+	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
-	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction }
+	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };

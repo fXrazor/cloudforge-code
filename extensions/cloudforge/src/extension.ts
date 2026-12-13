@@ -2002,6 +2002,7 @@ export function activate(context: ExtensionContext): void {
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform',
+		varFile?: string,
 		cloud: 'linked' | 'off' = 'linked',
 		retryInit = true
 	) {
@@ -2012,6 +2013,7 @@ export function activate(context: ExtensionContext): void {
 			expectedSourceRevision: sourceRevision,
 			...(engine ? { engine } : {}),
 			...(cloudProviders.length ? { cloudProviders } : {}),
+			...(varFile ? { varFile } : {}),
 		});
 		if (!result.ok) {
 			if (result.error.code === 'INVALID_STATE' && cloudProviders.length) {
@@ -2045,7 +2047,7 @@ export function activate(context: ExtensionContext): void {
 					syncProblems(refreshed);
 					canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
 					void providersView.refresh();
-					return runArchitectureEnginePlan(refreshed.workspaceId, refreshed.architectureId, refreshed.sourceRevision, engine, cloud, false);
+					return runArchitectureEnginePlan(refreshed.workspaceId, refreshed.architectureId, refreshed.sourceRevision, engine, varFile, cloud, false);
 				}
 			}
 		}
@@ -2085,6 +2087,90 @@ export function activate(context: ExtensionContext): void {
 			return undefined;
 		}
 		return parseOfflineMirrorReadiness(result.value);
+	}
+
+	async function runArchitectureEngineInit(
+		workspaceId: string,
+		architectureId: string,
+		sourceRevision: string,
+		engine?: 'openTofu' | 'terraform'
+	) {
+		const proceed = l10n.t('Initialize & Download Providers');
+		const choice = await window.showWarningMessage(
+			l10n.t('Initialize providers for {0}?', currentArchitectureName),
+			{
+				modal: true,
+				detail: l10n.t('This runs Terraform/OpenTofu init and downloads required provider plugins from the public registry over the network into this architecture\'s working directory. No cloud resources are created or changed.')
+			},
+			proceed
+		);
+		if (choice !== proceed) {
+			return { ok: false as const, message: l10n.t('Provider initialization cancelled.'), code: 'CANCELLED' };
+		}
+		const result = await window.withProgress(
+			{
+				location: ProgressLocation.Notification,
+				title: l10n.t('CloudForge: Initializing providers for {0}…', currentArchitectureName),
+				cancellable: false,
+			},
+			() => callService<unknown>('runEngineInit', {
+				workspaceId,
+				architectureId,
+				expectedSourceRevision: sourceRevision,
+				...(engine ? { engine } : {}),
+			})
+		);
+		if (!result.ok) {
+			const message = result.error.code === 'STALE_SOURCE'
+				? l10n.t(staleUserMessage(true))
+				: result.error.code === 'SCOPE_DENIED'
+					? l10n.t('Provider initialization runs only on project architectures, not on linked repositories. Copy this architecture into your project first.')
+					: result.error.code === 'WORKSPACE_UNAVAILABLE'
+						? l10n.t('No compatible local OpenTofu or Terraform CLI engine was found.')
+						: result.error.code === 'LIMIT_EXCEEDED'
+							? l10n.t('Provider initialization exceeded its time or output limit.')
+							: l10n.t('Provider initialization could not complete.');
+			return { ok: false as const, message, code: result.error.code };
+		}
+		const report = parseEngineInitOfflineReport(result.value);
+		if (!report) {
+			return { ok: false as const, message: l10n.t('The CloudForge service returned an invalid init report.') };
+		}
+		if (report.status === 'initialized') {
+			const refreshed = await showGraph(provider, treeView, workspaceId, architectureId);
+			if (refreshed) {
+				updateStatusBar(refreshed);
+				syncProblems(refreshed);
+				canvas.updateIfOpen(toCanvasSnapshot(refreshed, currentArchitectureName));
+			}
+			void providersView.refresh();
+		}
+		return { ok: true as const, report };
+	}
+
+	async function loadArchitectureDeployContext(workspaceId: string, architectureId: string): Promise<{ readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }> {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const arch = project && project.workspaceId === workspaceId
+			? project.architectures.find(item => item.architectureId === architectureId)
+			: undefined;
+		const isLinkedRepository = arch?.source === 'repository';
+		const varFiles: string[] = [];
+		const folder = controller?.projectFolder();
+		if (folder && arch && arch.source === 'local') {
+			try {
+				const entries = await workspace.fs.readDirectory(Uri.joinPath(folder, 'architectures', arch.displayName));
+				for (const [name, type] of entries) {
+					if (type === FileType.File && !name.startsWith('.') && /\.tfvars(\.json)?$/i.test(name)) {
+						varFiles.push(name);
+					}
+				}
+				varFiles.sort((a, b) => a.localeCompare(b));
+			} catch {
+				// Ignore unreadable architecture folders; varFiles stays empty.
+			}
+		}
+		return { varFiles, isLinkedRepository };
 	}
 
 	async function runArchitectureEngineInitOffline(
@@ -2142,7 +2228,7 @@ export function activate(context: ExtensionContext): void {
 					: l10n.t('CloudForge: Running credential-free local plan for {0}…', currentArchitectureName),
 				cancellable: false,
 			},
-			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision, undefined, cloud)
+			() => runArchitectureEnginePlan(graph.workspaceId, graph.architectureId, graph.sourceRevision, undefined, undefined, cloud)
 		);
 		if (!outcome.ok) {
 			if (outcome.code === 'STALE_SOURCE') {
@@ -2837,7 +2923,9 @@ export function activate(context: ExtensionContext): void {
 		onRunEngineValidate: runArchitectureEngineValidate,
 		onRunEnginePlan: runArchitectureEnginePlan,
 		onCheckOfflineMirrorReadiness: checkArchitectureOfflineMirrorReadiness,
+		onRunEngineInit: runArchitectureEngineInit,
 		onRunEngineInitOffline: runArchitectureEngineInitOffline,
+		onLoadDeployContext: loadArchitectureDeployContext,
 		async onExportArtifact(format, suggestedFileName, content, encoding) {
 			const folder = workspace.workspaceFolders?.[0]?.uri;
 			const defaultUri = folder ? Uri.joinPath(folder, suggestedFileName) : Uri.file(suggestedFileName);
@@ -2921,7 +3009,7 @@ export function activate(context: ExtensionContext): void {
 					return;
 			}
 		},
-		async onRunHostAction(action, fromArchitecture) {
+		async onRunHostAction(action, fromArchitecture, varFile) {
 			switch (action) {
 				case 'formatArchitecture':
 					await commands.executeCommand('cloudforge.formatArchitecture');
@@ -2940,10 +3028,10 @@ export function activate(context: ExtensionContext): void {
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');
 					return;
 				case 'deployArchitecture':
-					await commands.executeCommand('cloudforge.deployArchitecture');
+					await commands.executeCommand('cloudforge.deployArchitecture', varFile);
 					return;
 				case 'destroyDeployment':
-					await commands.executeCommand('cloudforge.destroyDeployment');
+					await commands.executeCommand('cloudforge.destroyDeployment', varFile);
 					return;
 			}
 		},
@@ -3305,7 +3393,7 @@ export function activate(context: ExtensionContext): void {
 	 * owned by Electron main that names the account, then apply of exactly that plan. Saving or
 	 * generating Terraform never reaches this path.
 	 */
-	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean): Promise<void> {
+	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean, varFile?: string): Promise<void> {
 		const verb = destroy ? l10n.t('destroy') : l10n.t('deploy');
 		if (canvas.hasSaveInFlight(graph)) {
 			void window.showWarningMessage(l10n.t('Wait for the save to finish before you {0}.', verb));
@@ -3335,6 +3423,7 @@ export function activate(context: ExtensionContext): void {
 				expectedSourceRevision: graph.sourceRevision,
 				...(cloudProviders.length ? { cloudProviders } : {}),
 				...(destroy ? { destroy: true } : {}),
+				...(varFile ? { varFile } : {}),
 			})
 		);
 		if (!prepared.ok) {
@@ -3438,21 +3527,27 @@ export function activate(context: ExtensionContext): void {
 		if (picked === openLog) { deployOutput.show(true); }
 	}
 
-	context.subscriptions.push(commands.registerCommand('cloudforge.deployArchitecture', async () => {
+	context.subscriptions.push(commands.registerCommand('cloudforge.deployArchitecture', async (varFileArg?: unknown) => {
 		const graph = provider.getGraph();
 		if (!graph) {
 			void window.showInformationMessage(l10n.t('Open an architecture before deploying.'));
 			return;
 		}
-		await deployArchitecture(graph, false);
+		const varFile = typeof varFileArg === 'string' && !varFileArg.startsWith('.') && !/[<>:"/\\|?*]/.test(varFileArg) && /\.tfvars(\.json)?$/i.test(varFileArg)
+			? varFileArg
+			: undefined;
+		await deployArchitecture(graph, false, varFile);
 	}));
-	context.subscriptions.push(commands.registerCommand('cloudforge.destroyDeployment', async () => {
+	context.subscriptions.push(commands.registerCommand('cloudforge.destroyDeployment', async (varFileArg?: unknown) => {
 		const graph = provider.getGraph();
 		if (!graph) {
 			void window.showInformationMessage(l10n.t('Open an architecture before destroying its deployment.'));
 			return;
 		}
-		await deployArchitecture(graph, true);
+		const varFile = typeof varFileArg === 'string' && !varFileArg.startsWith('.') && !/[<>:"/\\|?*]/.test(varFileArg) && /\.tfvars(\.json)?$/i.test(varFileArg)
+			? varFileArg
+			: undefined;
+		await deployArchitecture(graph, true, varFile);
 	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.runEnginePlan', async () => {
 		const graph = provider.getGraph();
@@ -4425,10 +4520,42 @@ export function activate(context: ExtensionContext): void {
 				void window.showInformationMessage(l10n.t('Open an architecture before exporting a portable Terraform bundle.'));
 				return;
 			}
+			const exportKind = await window.showQuickPick(
+				[
+					{
+						label: `$(file-zip) ${l10n.t('Portable Terraform ZIP (.zip)')}`,
+						description: l10n.t('Recommended'),
+						detail: l10n.t('Clean, secret-free Terraform/OpenTofu archive ready to share or run in CI.'),
+						format: 'zip' as const,
+						includeCloudForgeProject: false,
+					},
+					{
+						label: `$(package) ${l10n.t('CloudForge Project ZIP (.zip)')}`,
+						detail: l10n.t('Verbatim Terraform, local modules, and CloudForge project & canvas layout, secret-free.'),
+						format: 'zip' as const,
+						includeCloudForgeProject: true,
+					},
+					{
+						label: `$(folder) ${l10n.t('Portable Terraform Folder')}`,
+						detail: l10n.t('Secret-free Terraform/OpenTofu directory export.'),
+						format: 'directory' as const,
+						includeCloudForgeProject: false,
+					},
+				],
+				{
+					title: l10n.t('Export Portable Terraform ({0})', currentArchitectureName),
+					placeHolder: l10n.t('Choose an export format'),
+				}
+			);
+			if (!exportKind) {
+				return;
+			}
 			const defaultName = `${sanitizeExportStem(currentArchitectureName)}-bundle`;
 			const bundleName = await window.showInputBox({
-				title: l10n.t('Export Portable Terraform Bundle ({0})', currentArchitectureName),
-				prompt: l10n.t('Enter a folder name for the exported secret-free Terraform bundle. Next, choose the destination folder.'),
+				title: l10n.t('Export Portable Terraform ({0})', currentArchitectureName),
+				prompt: exportKind.format === 'zip'
+					? l10n.t('Enter a name for the exported secret-free .zip archive (without .zip). Next, choose the destination folder.')
+					: l10n.t('Enter a folder name for the exported secret-free Terraform bundle. Next, choose the destination folder.'),
 				value: defaultName,
 				validateInput: value => isValidBundleName(value)
 					? undefined
@@ -4448,6 +4575,8 @@ export function activate(context: ExtensionContext): void {
 					architectureId: graph.architectureId,
 					expectedSourceRevision: graph.sourceRevision,
 					bundleName: bundleName.trim(),
+					format: exportKind.format,
+					includeCloudForgeProject: exportKind.includeCloudForgeProject,
 				})
 			);
 			if (!exported.ok) {
