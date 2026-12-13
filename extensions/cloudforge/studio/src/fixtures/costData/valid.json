@@ -1,0 +1,154 @@
+{
+  "records": [
+    {
+      "kind": "catalogue-price",
+      "unitPrice": { "value": "0.00000000000000000001", "currency": "USD" },
+      "unit": { "status": "canonical", "id": "gigabyte-month" },
+      "source": {
+        "provider": "aws",
+        "sourceKind": "public-catalogue",
+        "catalogueId": "aws-public",
+        "serviceId": "AmazonEC2",
+        "skuId": "EC2-ABCDE",
+        "region": "us-east-1",
+        "retrievedAt": "2026-12-01T10:00:00Z",
+        "freshness": "current"
+      },
+      "effectivePeriod": {
+        "granularity": "month",
+        "startDate": "2026-12-01",
+        "endDateExclusive": "2027-01-01",
+        "sourceTimeZone": "America/New_York"
+      }
+    },
+    {
+      "kind": "estimate",
+      "amount": { "value": "12.5", "currency": "USD" },
+      "period": {
+        "granularity": "month",
+        "startDate": "2026-12-01",
+        "endDateExclusive": "2027-01-01"
+      },
+      "assumptions": [
+        {
+          "name": "storage-capacity",
+          "value": "10",
+          "unit": { "status": "canonical", "id": "gigabyte" },
+          "origin": "user"
+        },
+        {
+          "name": "hours-per-month",
+          "value": "730",
+          "unit": { "status": "unrecognized", "providerUnit": "provider-hour" },
+          "origin": "approved-default"
+        }
+      ],
+      "source": {
+        "provider": "azure",
+        "sourceKind": "public-catalogue",
+        "catalogueId": "azure-public",
+        "serviceId": "storage",
+        "skuId": "standard-lrs",
+        "retrievedAt": "2026-12-01T10:00:00Z",
+        "freshness": "unknown"
+      },
+      "attribution": {
+        "status": "verified",
+        "resourceId": "resource-123",
+        "confidence": "verified"
+      }
+    },
+    {
+      "kind": "observed-cost",
+      "netAmount": { "value": "-0.01", "currency": "USD" },
+      "usagePeriod": {
+        "granularity": "hour",
+        "startAt": "2026-12-01T09:00:00.123456789012+02:00",
+        "endAtExclusive": "2026-12-01T08:00:00.123456789012Z"
+      },
+      "source": {
+        "provider": "google",
+        "sourceKind": "billing-export",
+        "scopeRef": "scope-00000000-0000-4000-8000-000000000001",
+        "nativeMetricId": "cost-type/net",
+        "semanticBasis": "actual-net-non-amortized",
+        "derivation": "reported-components",
+        "retrievedAt": "2026-12-01T10:00:00Z",
+        "freshness": "stale",
+        "finality": "provisional"
+      },
+      "components": {
+        "status": "reported",
+        "items": [
+          { "category": "charge", "amount": { "value": "0.02", "currency": "USD" }, "includedInNet": true },
+          { "category": "credit", "amount": { "value": "-0.02", "currency": "USD" }, "includedInNet": true },
+          { "category": "adjustment", "amount": { "value": "-0.01", "currency": "USD" }, "includedInNet": false },
+          { "category": "tax", "amount": { "value": "0.01", "currency": "USD" }, "includedInNet": false },
+          { "category": "other", "amount": { "value": "0", "currency": "USD" }, "includedInNet": false }
+        ]
+      },
+      "attribution": { "status": "unmatched" }
+    },
+    {
+      "kind": "observed-cost",
+      "netAmount": { "value": "0.03", "currency": "EUR" },
+      "usagePeriod": {
+        "granularity": "day",
+        "startDate": "2026-12-01",
+        "endDateExclusive": "2026-12-02"
+      },
+      "source": {
+        "provider": "aws",
+        "sourceKind": "billing-api",
+        "scopeRef": "scope-00000000-0000-4000-8000-000000000002",
+        "nativeMetricId": "lineItem/NetUnblendedCost",
+        "semanticBasis": "actual-net-non-amortized",
+        "derivation": "native-net",
+        "retrievedAt": "2026-12-02T10:00:00Z",
+        "freshness": "current",
+        "finality": "final"
+      },
+      "components": { "status": "not-reported" },
+      "attribution": { "status": "ambiguous" }
+    },
+    {
+      "kind": "observed-cost",
+      "netAmount": { "value": "2", "currency": "EUR" },
+      "usagePeriod": {
+        "granularity": "custom",
+        "startAt": "2026-12-01T10:00:00.1234Z",
+        "endAtExclusive": "2026-12-01T10:00:01.1234Z"
+      },
+      "source": {
+        "provider": "azure",
+        "sourceKind": "billing-export",
+        "scopeRef": "scope-00000000-0000-4000-8000-000000000003",
+        "nativeMetricId": "costManagement/netCost",
+        "semanticBasis": "actual-net-non-amortized",
+        "derivation": "native-net",
+        "retrievedAt": "2026-12-02T10:00:00Z",
+        "freshness": "unknown",
+        "finality": "unknown"
+      },
+      "components": { "status": "not-reported" },
+      "attribution": { "status": "unsupported" }
+    }
+  ],
+  "outcomes": [
+    { "status": "complete", "records": [], "issues": [] },
+    {
+      "status": "complete",
+      "records": [{ "kind": "catalogue-price", "unitPrice": { "value": "1", "currency": "USD" }, "unit": { "status": "canonical", "id": "hour" }, "source": { "provider": "aws", "sourceKind": "public-catalogue", "catalogueId": "aws-public", "serviceId": "compute", "skuId": "sku-1", "retrievedAt": "2026-12-01T10:00:00Z", "freshness": "current" }, "effectivePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" } }],
+      "issues": []
+    },
+    {
+      "status": "partial",
+      "records": [{ "kind": "observed-cost", "netAmount": { "value": "1", "currency": "USD" }, "usagePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" }, "source": { "provider": "google", "sourceKind": "billing-export", "scopeRef": "scope-00000000-0000-4000-8000-000000000004", "nativeMetricId": "cost/net", "semanticBasis": "actual-net-non-amortized", "derivation": "native-net", "retrievedAt": "2026-12-02T10:00:00Z", "freshness": "stale", "finality": "unknown" }, "components": { "status": "not-reported" }, "attribution": { "status": "unmatched" } }],
+      "issues": [{ "code": "SOURCE_DELAYED", "retryable": true }]
+    },
+    {
+      "status": "unavailable",
+      "issues": [{ "code": "AUTHORIZATION_REQUIRED", "retryable": false }]
+    }
+  ]
+}
