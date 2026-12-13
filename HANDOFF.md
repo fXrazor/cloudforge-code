@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Existing Terraform Import, Same-Folder Adoption, Brainboard ZIP, Detection Fidelity, ZIP Export & Guarded Init (Slices 1–5) — 13 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`), paired with `cloudforge-backend` `main`. Protocol `cloudforge-service-v1` version `1` (additive).
+- **What changed:**
+  - **Slice 1 — Same-Folder Adoption & `Open Folder` Auto-Setup (`d799177cf30f`):** Allowlisted `adoptProject` across `cloudForgeService.ts`, `cloudForgeServiceChannel.ts` (trusted active-window scope or native folder picker), and `cloudForgeService.contribution.ts`. Added `cloudforge.adoptProject` command; `ProjectController.doConnect()` now detects Terraform (`.tf`/`.tf.json`/`.tofu`/`.tofu.json`) in raw folders and prompts **"Set Up Project & Open Canvas"**; `createProject()` on `ALREADY_EXISTS` offers 1-click adoption of the existing folder.
+  - **Slice 2 — Generic / Brainboard `.zip` Import (`d799177cf30f`):** Allowlisted `importArchitectureFiles` (1..=256 files, <= 8 MiB total, Zip-Slip safe); added `readTerraformZipArchive` in `extensions/cloudforge/src/project/projectBundle.ts` auto-detecting `.cloudforge.zip` vs plain/Brainboard Terraform `.zip` (strips single wrapper dir, keeps nested modules & companion assets `.tftpl`/`.tpl`/`.sh`/`.ps1`/`.yaml`, separates `.tfvars` for opt-in, skips state/secret/metadata files).
+  - **Slice 3 — Detection Engine & Canvas Fidelity (`9cfe4e8d8ee1`):** First-class `blockKind?: 'resource' | 'data'` in `studio/src/` (`model.ts`, `serviceAdapter.ts`, `resourceHierarchy.ts`, `resourceIdentity.ts`, `terraformProjection.ts`) so `data` sources keep their identity, never turn into container groups, and round-trip as `data` blocks; `dominantCloudProvider` inference + neutral icons for third-party providers (`random_*`, `tls_*`, `kubernetes_*`, `helm_*`, `cloudflare_*`); `liveSchemas` fallback hydration in `resourceValues.ts` for uncatalogued imported resources.
+  - **Slice 4 — True ZIP Export (`d799177cf30f`):** Fixed `VisualTopbar.tsx` tooltip and updated `cloudforge.exportPortableBundle` with QuickPick for **Portable Terraform ZIP (`.zip`)**, **CloudForge Project ZIP (`.zip`)** (`includeCloudForgeProject: true`), and **Portable Terraform Folder**.
+  - **Slice 5 — Guarded `Init Providers` & `.tfvars` Selection (`d799177cf30f`):** Allowlisted `runEngineInit` and optional `varFile` on `runEnginePlan` / `prepareDeployment`; added user-confirmed **Init Providers** button, optional `.tfvars` selector, linked-repo remediation guidance, and non-blocking heuristic warnings in `DeployPanel.tsx`.
+- **Checks run here (fresh):**
+  - Extension tests: **356/356 passed** (including IPC parity test & Brainboard/Zip-Slip tests).
+  - Studio tests: **552/552 passed**.
+  - `tsc --noEmit` (core `src/tsconfig.json` `cloudForgeService*`, extension, Studio): **0 errors**.
+- **Next:** Stage a clean Windows x64 installer in `Z:\CFStage` when the user confirms the destination.
+
 ## CF-SDK-002: Cloud Intelligence Optimisation, Unified Secret Management, Workflow Completion & Security Hardening — 13 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`), paired with `cloudforge-backend` `main` (`fb7ce22` + handoff). Protocol `cloudforge-service-v1` version `1` (additive).
