@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Carry-over from integrate and unmerged branches — 13 December 2026
+
+Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `e42eba9a1f`) and the same name in cloudforge-backend (off `main` `adfe6d5`). Audit of `integrate/2026-12-08`, every branch ahead of `main`, and the local branches and worktrees in `Z:\CloudForge-Code` (Codex's work): everything Codex did locally is already on `main` under other commits. Not yet on `main` and carried here:
+- `a836177e` (was PR #66): the last canvas move is sent at once on window close or reload.
+- `8c751de6` (last commit of PR #64): Templates from an unsaved drawing opens the library in create mode.
+- `e675c047` (`claude/project-thread-gqeq3v`): graph diagnostics keep the service's file and line. Adapted to `main`: a diagnostic without a resolvable file is counted but gets no Problems row, as `main` already does (no main.tf fallback). Plus an import fix (`./protocol.ts`) so `node --test` can load it.
+- `3bb27416` + `d103960e` (`claude/project-thread-jaxrcu`): long Architecture card values show two lines with View/edit (was in the 9 Dec installer only).
+- Backend `dabd6f9` (`claude/project-thread-gqeq3v`): `DUPLICATE_DECLARATION` code for a block declared twice.
+- Already on `main` (no action): `80a7e00` canvas checks in Problems (Codex reworked it), `claude/project-thread-m6m9oi` (superseded by #69), the `integrate` handoff notes. PRs #70 and #71 were rebased onto `main` separately on 13 Dec.
+- Checks (Linux container): Studio `node --test src/*.test.ts` 543/543, Studio `tsc --noEmit` clean; extension `node --test test/*.test.ts` 347 pass (1 skipped), extension `tsc --noEmit` clean. Backend: not built here (Windows-only service code); run `cargo test` on the PC.
+
 ## VM Disk Chain Fix Across All Providers — 11 December 2026
 
 Branch `fXrazor/particle-2` (pushed to origin). Fixes the complete VM → disk → snapshot → image → encryption chain for Azure, AWS, and Google Cloud in the curated catalogue (`extensions/cloudforge/studio/src/cloudlab-core/catalog/`).
