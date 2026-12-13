@@ -172,5 +172,13 @@
 	"config.history.maxRevisions": "How many revisions the Restore Center keeps per architecture. Named snapshots are always kept. History lives on this computer, outside the project folder.",
 	"config.history.recordLayoutChanges": "Record canvas layout changes (moving, resizing, drawing) as revisions once you pause. Turn off to record only Terraform changes.",
 	"view.restore": "History Explorer",
-	"viewContainer.restore": "Restore Center"
+	"viewContainer.restore": "Restore Center",
+	"viewContainer.finops": "FinOps Center",
+	"view.finops": "Cost Estimate",
+	"command.finops.openDashboard": "Open Cost Dashboard",
+	"command.finops.refresh": "Refresh Cost Estimate",
+	"command.finops.clearPriceCache": "Clear Cached List Prices",
+	"config.pricing.awsRegion": "Region used to price AWS resources in the FinOps Center. AWS resources take their region from the provider block, which the estimate does not read.",
+	"config.pricing.aws": "Look up AWS list prices for the cost estimate with the signed-in AWS CLI (`aws pricing get-products`, read-only, needs `pricing:GetProducts`). AWS lists prices in USD only.",
+	"config.pricing.google": "Look up Google Cloud list prices for the cost estimate from the Cloud Billing Catalog API, using a `gcloud auth print-access-token` token (read-only)."
 }
