@@ -694,6 +694,38 @@ export interface HostEnginePlanOutputChange {
 	readonly sensitive: boolean;
 }
 
+/** Mirrors `DeploymentView` in the extension's deploy/deployment.ts. */
+export type HostDeploymentStage = 'planning' | 'planFailed' | 'noChanges' | 'awaitingApproval' | 'cancelled' | 'planExpired' | 'applying' | 'succeeded' | 'failed' | 'interrupted' | 'lost';
+export interface HostDeploymentDiagnostic { readonly severity: string; readonly summary: string; readonly detail?: string; readonly address?: string }
+export interface HostDeploymentResource { readonly address: string; readonly action: string; readonly status: 'running' | 'complete' | 'errored'; readonly startedAt?: string; readonly finishedAt?: string; readonly elapsedSeconds?: number }
+export interface HostDeploymentEvent { readonly seq: number; readonly kind: 'running' | 'complete' | 'errored' | 'diagnostic' | 'summary'; readonly at?: string; readonly address?: string; readonly action?: string; readonly elapsedSeconds?: number; readonly severity?: string; readonly summary?: string }
+export interface HostDeploymentProgress {
+	readonly deploymentId: string;
+	readonly state: 'running' | 'succeeded' | 'failed' | 'interrupted';
+	readonly destroy: boolean;
+	readonly durationMs: number;
+	readonly resources: readonly HostDeploymentResource[];
+	readonly changeSummary?: { readonly add: number; readonly change: number; readonly remove: number };
+	readonly outputs: readonly { readonly name: string; readonly sensitive: boolean }[];
+	readonly diagnostics: readonly HostDeploymentDiagnostic[];
+	readonly events: readonly HostDeploymentEvent[];
+	readonly truncated: boolean;
+}
+export interface HostDeploymentView {
+	readonly architectureId: string;
+	readonly architectureName: string;
+	readonly destroy: boolean;
+	readonly stage: HostDeploymentStage;
+	readonly engine?: string;
+	readonly engineVersion?: string;
+	readonly deploymentId?: string;
+	readonly targets: readonly { readonly provider: string; readonly alias?: string; readonly targetName?: string }[];
+	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' }[];
+	readonly planDiagnostics: readonly HostDeploymentDiagnostic[];
+	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
+	readonly progress?: HostDeploymentProgress;
+}
+
 export interface HostEnginePlanReport {
 	readonly sourceRevision: string;
 	readonly engine: 'openTofu' | 'terraform';
@@ -819,6 +851,7 @@ export type HostInboundMessage =
 	| { readonly type: 'detectedEngines'; readonly engines: readonly HostDetectedEngine[] }
 	| { readonly type: 'engineValidateReport'; readonly report: HostEngineValidateReport | null; readonly error?: string }
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
+	| { readonly type: 'deployment'; readonly deployment: HostDeploymentView }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
 	| { readonly type: 'runValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string; readonly localOnly?: boolean }

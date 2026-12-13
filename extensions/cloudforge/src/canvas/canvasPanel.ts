@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
+import type { DeploymentView } from '../deploy/deployment';
 import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
 import {
 	defaultCanvasViewState,
@@ -256,6 +257,8 @@ const LAYOUT_REQUEST_TIMEOUT_MS = 4000;
 export class CloudForgeCanvasPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
+	/** Kept so a reloaded Studio shows the deployment again without waiting for the next poll. */
+	private deployment: DeploymentView | undefined;
 	private dirty = false;
 	private activation: Promise<boolean> | undefined;
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
@@ -539,6 +542,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	/** Triggers a validation run inside the Architecture Canvas Webview. */
+	postDeployment(deployment: DeploymentView): void {
+		this.deployment = deployment;
+		if (this.ready) {
+			this.post({ type: 'deployment', deployment });
+		}
+	}
+
 	triggerValidation(graph: CanvasGraphSnapshot | undefined, scope: 'architecture' | 'resource' = 'architecture', nodeId?: string): void {
 		if (!this.panel) {
 			this.show(graph, false);
@@ -806,6 +816,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.host.onCanvasReady?.(this.graph);
 				}
 				this.offerBackup();
+				if (this.deployment) {
+					this.post({ type: 'deployment', deployment: this.deployment });
+				}
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
@@ -2146,6 +2159,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
+	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
 	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void { (this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed); }
 	organiseImportedFile(architectureId: string, fileName: string): void { (this.byArchitecture(architectureId) ?? this.start).organiseImportedFile(architectureId, fileName); }

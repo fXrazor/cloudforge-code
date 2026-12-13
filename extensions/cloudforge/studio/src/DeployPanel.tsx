@@ -2,16 +2,22 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2 } from 'lucide-react';
+import { Activity, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2 } from 'lucide-react';
 import { deployIntro, engineLabel } from './deployCopy.ts';
 import type { IssuesHostContext } from './IssuesPanel.tsx';
+import type { HostDeploymentStage } from './webviewBridge.ts';
+
+const stageNames: Record<HostDeploymentStage, string> = {
+	planning: 'Planning', planFailed: 'Plan failed', noChanges: 'No changes', awaitingApproval: 'Awaiting approval', cancelled: 'Cancelled', planExpired: 'Plan expired',
+	applying: 'Running', succeeded: 'Succeeded', failed: 'Failed', interrupted: 'Interrupted', lost: 'Outcome unknown',
+};
 
 /**
  * Deployment options: preview plan, deploy and destroy (each confirmed natively by the host
  * with the account named), provider readiness, offline init, provider upgrade and bundle export.
  * Issues stay in the Issues tab.
  */
-export function DeployPanel({ host }: { host?: IssuesHostContext }) {
+export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host?: IssuesHostContext; deployment?: { stage: HostDeploymentStage; destroy: boolean }; onOpenDeploymentCentre?: () => void }) {
 	if (!host?.isHosted) {
 		return <section className="issues-panel deploy-panel"><h2>Deploy</h2><p className="field-help">Open this architecture in a CloudForge project to deploy it.</p></section>;
 	}
@@ -31,6 +37,7 @@ export function DeployPanel({ host }: { host?: IssuesHostContext }) {
 		</details>
 		{host.availableEngine && <div className="issues-host-actions deploy-primary-actions">
 			{host.onDeploy && <button type="button" className="primary-button" disabled={hostBusy || !host.hasWorkspace || (host.localErrors ?? 0) > 0} title={!host.hasWorkspace ? 'Open an architecture in CloudForge Project to deploy' : (host.localErrors ?? 0) > 0 ? 'Fix local check errors before deploying' : 'Plan with the linked account, review, then confirm to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
+			{deployment && onOpenDeploymentCentre && <button type="button" className="quiet-button" title="Open the Deployment Centre for this window's latest deploy or destroy" onClick={onOpenDeploymentCentre}><Activity size={14} /><span>{(deployment.destroy ? 'Destroy: ' : 'Deployment: ') + stageNames[deployment.stage]}</span></button>}
 			{host.onDestroy && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title="Plan a destroy of everything in this architecture's state, review, then confirm" onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
 			{host.availableEngine && host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
 		</div>}

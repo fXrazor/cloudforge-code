@@ -9,6 +9,7 @@
 
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
+import type { DeploymentView } from '../deploy/deployment';
 
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
@@ -1258,6 +1259,11 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'enginePlanReport';
 		readonly report: CanvasEnginePlanReport | null;
 		readonly error?: string;
+	}
+	| {
+		/** The latest state of this architecture's guarded deploy, for the Deployment Centre. */
+		readonly type: 'deployment';
+		readonly deployment: DeploymentView;
 	}
 	| {
 		readonly type: 'offlineMirrorReadiness';

@@ -177,7 +177,7 @@ import {
 } from './canvas/liveProjection';
 import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
-import { formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, type DeploymentProgress } from './deploy/deployment';
+import { formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, viewForPlan, viewForProgress, type DeploymentProgress, type DeploymentView } from './deploy/deployment';
 import { scanWithTrivy } from './templates/trivyRunner';
 
 interface WorkspaceArchitecture {
@@ -3323,6 +3323,9 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		const cloudProviders = await linkedPlanProviders(graph.workspaceId);
+		let view: DeploymentView = { architectureId: graph.architectureId, architectureName: currentArchitectureName, destroy, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: Date.now() } };
+		const showView = (next: DeploymentView) => { view = next; canvas.postDeployment(view); };
+		showView(view);
 		const prepared = await window.withProgress(
 			{
 				location: ProgressLocation.Notification,
@@ -3340,6 +3343,7 @@ export function activate(context: ExtensionContext): void {
 			})
 		);
 		if (!prepared.ok) {
+			showView({ ...view, stage: 'planFailed', planDiagnostics: [{ severity: 'error', summary: l10n.t('CloudForge could not prepare the deployment.') }], times: { ...view.times, planFinished: Date.now() } });
 			const code = prepared.error.code;
 			if (code === 'STALE_SOURCE') {
 				await warnAfterStaleReload(graph);
@@ -3356,9 +3360,11 @@ export function activate(context: ExtensionContext): void {
 		}
 		const plan = parsePreparedDeployment(prepared.value);
 		if (!plan) {
+			showView({ ...view, stage: 'planFailed', planDiagnostics: [{ severity: 'error', summary: l10n.t('The CloudForge service returned an invalid deployment plan.') }], times: { ...view.times, planFinished: Date.now() } });
 			void window.showErrorMessage(l10n.t('The CloudForge service returned an invalid deployment plan.'));
 			return;
 		}
+		showView(viewForPlan(view, plan, Date.now()));
 		deployOutput.clear();
 		deployOutput.append(formatPreparedDeployment(plan, currentArchitectureName));
 		const openLog = l10n.t('Open Deploy Log');
@@ -3383,6 +3389,7 @@ export function activate(context: ExtensionContext): void {
 		});
 		if (!started.ok) {
 			const code = started.error.code;
+			showView({ ...view, stage: code === 'CANCELLED' ? 'cancelled' : 'planExpired', times: { ...view.times, finished: Date.now() } });
 			if (code === 'CANCELLED') {
 				deployOutput.appendLine(l10n.t('Cancelled. Nothing was changed.'));
 				void window.showInformationMessage(l10n.t('Cancelled. Nothing was changed.'));
@@ -3395,6 +3402,7 @@ export function activate(context: ExtensionContext): void {
 			void window.showErrorMessage(l10n.t('The reviewed plan is no longer valid (expired, replaced, or the signed-in account changed). Review the plan again.'));
 			return;
 		}
+		showView({ ...view, stage: 'applying', times: { ...view.times, applyStarted: Date.now() } });
 		const final = await window.withProgress(
 			{
 				location: ProgressLocation.Notification,
@@ -3404,9 +3412,10 @@ export function activate(context: ExtensionContext): void {
 			async progress => {
 				const deploymentId = plan.deploymentId!;
 				for (; ;) {
-					await new Promise(resolve => setTimeout(resolve, 3000));
+					await new Promise(resolve => setTimeout(resolve, 1500));
 					const polled = await callService<unknown>('pollDeployment', { workspaceId: graph.workspaceId, deploymentId });
 					const current = polled.ok ? parseDeploymentProgress(polled.value) : undefined;
+					showView(viewForProgress(view, current, Date.now()));
 					if (!current) {
 						return undefined;
 					}
