@@ -4,37 +4,43 @@
  *--------------------------------------------------------------------------------------------*/
 
 /**
- * Deployment Studio (Deployment Center editor tab). Draws the view model the extension host
- * builds in `src/deploy/deployPlanModel.ts` and `deployObservability.ts`: the run status, the
- * stage timeline, a horizontal dependency graph of the changed resources (groups, search, fit,
- * minimap), a collapsible inspector on the right and a collapsible console below (operations,
- * structured log, raw redacted events, diagnostics). Every decision (plan, deploy, discard,
- * export) goes back to the host, which runs the guarded flow and the native confirmation; this
- * page never sees a token or a value. Nothing here invents progress: statuses, times and elapsed
- * seconds come from the events the service reported.
+ * Deployment Studio (Deployment Center editor tab), second design (Dale, 13 Dec night: "less
+ * cramped, better layout and visibility", circular nodes, blocks for what Terraform deploys
+ * into). The graph is the page: a full-height horizontal dependency graph where each column is a
+ * dependency level (Terraform starts a resource once everything it needs is done) and each block
+ * is a scope Terraform deploys into (module, resource group, VPC, project, provider account).
+ * Around it: a slim top bar with the decision buttons, a stage rail with observed times, a
+ * floating toolbar, an inspector drawer and a console dock. Everything is drawn from the view
+ * model the host builds from Terraform CLI output; nothing here invents status or time.
  */
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
 	Background, BackgroundVariant, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow,
 	type Edge, type Node, type NodeProps,
 } from '@xyflow/react';
-import type { HistoryItem, NodeStatus, PlanGraphNode, PlanGraphPage, PlanOperation, PlanTile } from '../../../src/deploy/deployPlanModel.ts';
+import type { HistoryItem, NodeStatus, PlanGraphNode, PlanGraphPage, PlanLane, PlanOperation, PlanTile } from '../../../src/deploy/deployPlanModel.ts';
 import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from '../../../src/deploy/deployObservability.ts';
 import { catalogueIconFor } from '../catalogue.ts';
 
 type Action = 'plan' | 'confirm' | 'discard' | 'log' | 'export';
+type GroupBy = 'scope' | 'module' | 'service' | 'none';
 export interface HostApi { post(message: unknown): void }
 
-const ACTION_LABEL: Record<string, string> = { create: 'Create', update: 'Update', replace: 'Replace', delete: 'Destroy', read: 'Read', noOp: 'No change', context: 'Context', group: 'Group' };
+/** Must match `NODE_WIDTH`, `COLUMN_WIDTH` and `LANE_INSET` in the host model. */
+const NODE_WIDTH = 168;
+const COLUMN_WIDTH = 230;
+const LANE_INSET = 36;
+
+const ACTION_LABEL: Record<string, string> = { create: 'Create', update: 'Update', replace: 'Replace', delete: 'Destroy', read: 'Read', noOp: 'No change', context: 'Unchanged', group: 'Group' };
 const STATUS_LABEL: Record<NodeStatus, string> = { planned: 'Planned', queued: 'Queued', applying: 'Applying', applied: 'Done', errored: 'Failed', context: 'Unchanged' };
 const CHANGE: Record<string, { prior: string; result: string }> = {
 	create: { prior: 'Not present', result: 'New resource' },
 	update: { prior: 'Exists', result: 'Changed in place' },
 	replace: { prior: 'Exists', result: 'Destroyed, then created again' },
 	delete: { prior: 'Exists', result: 'Destroyed' },
-	context: { prior: 'Unchanged', result: 'Shown for context' },
-	group: { prior: 'Several resources', result: 'Collapsed: expand the group to see each change' },
+	context: { prior: 'Unchanged', result: 'Shown because a change depends on it' },
+	group: { prior: 'Several resources', result: 'Collapsed: expand the block to see each change' },
 };
 const JOB_LABEL: Record<JobStatus, string> = {
 	queued: 'Queued', initialising: 'Initialising', validating: 'Validating', planning: 'Planning', awaitingApproval: 'Awaiting approval',
@@ -46,7 +52,8 @@ const JOB_TONE: Record<JobStatus, string> = {
 	verifying: 'running', completed: 'done', failed: 'error', cancellationRequested: 'update', cancelled: 'neutral', interrupted: 'error',
 };
 
-/** Glyph inside a status ring: what the step or resource is doing. Authored SVG, no text glyphs. */
+// ---- Small pieces --------------------------------------------------------------------------
+
 function Glyph({ kind }: { kind: string }) {
 	switch (kind) {
 		case 'done': case 'applied': return <path d="m6.2 12.2 3.6 3.6 8-8" />;
@@ -64,6 +71,9 @@ function Glyph({ kind }: { kind: string }) {
 function Ring({ kind, tone }: { kind: string; tone: string }) {
 	return <span className={'dp-ring tone-' + tone} aria-hidden="true"><svg viewBox="0 0 24 24"><Glyph kind={kind} /></svg></span>;
 }
+function Icon({ d, className }: { d: string; className?: string }) {
+	return <svg viewBox="0 0 24 24" className={'dp-svg ' + (className ?? '')} aria-hidden="true"><path d={d} /></svg>;
+}
 
 const clock = (at?: number) => at === undefined ? '' : new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function duration(ms?: number): string {
@@ -73,47 +83,9 @@ function duration(ms?: number): string {
 }
 const offset = (ms: number) => `+${duration(ms)}`;
 
-/** Plan → Approve → Apply → Result with observed start, end and duration. */
-function StageTimeline({ stages }: { stages: readonly StageRow[] }) {
-	const tone = (s: StageRow['status']) => s === 'done' ? 'done' : s === 'failed' ? 'error' : s === 'current' ? 'running' : 'neutral';
-	return <ol className="dp-stage-line" aria-label="Stage timeline">
-		{stages.map(stage => <li key={stage.id} className={'dp-stage is-' + stage.status} aria-current={stage.status === 'current' ? 'step' : undefined}>
-			<Ring kind={stage.status === 'notRun' ? 'todo' : stage.status} tone={tone(stage.status)} />
-			<div className="dp-stage-body">
-				<div className="dp-stage-top"><b>{stage.label}</b>{stage.durationMs !== undefined ? <span className="dp-stage-dur">{duration(stage.durationMs)}</span> : null}</div>
-				<div className="dp-stage-times dp-muted">
-					{stage.startedAt ? <span>Start {clock(stage.startedAt)}</span> : null}
-					{stage.endedAt ? <span>End {clock(stage.endedAt)}</span> : null}
-					{!stage.startedAt && !stage.endedAt && stage.id !== 'result' ? <span>{stage.status === 'notRun' ? 'Not started' : 'Time not observed'}</span> : null}
-				</div>
-				{stage.note ? <div className="dp-stage-note">{stage.note}</div> : null}
-				{stage.warnings || stage.errors ? <div className="dp-stage-counts">
-					{stage.errors ? <span className="dp-pill tone-error">{stage.errors} error{stage.errors === 1 ? '' : 's'}</span> : null}
-					{stage.warnings ? <span className="dp-pill tone-update">{stage.warnings} warning{stage.warnings === 1 ? '' : 's'}</span> : null}
-				</div> : null}
-			</div>
-		</li>)}
-	</ol>;
-}
-
-function Tiles({ tiles }: { tiles: readonly PlanTile[] }) {
-	return <div className="dp-tiles" role="group" aria-label="Summary">
-		{tiles.map(tile => <div key={tile.id} className={'dp-tile tone-' + tile.tone + (tile.value ? '' : ' is-zero')}>
-			<span className="dp-tile-label">{tile.label}</span>
-			<span className="dp-tile-value">{tile.value}</span>
-			{tile.hint ? <span className="dp-tile-hint">{tile.hint}</span> : null}
-		</div>)}
-	</div>;
-}
-
-type ResourceNodeData = { node: PlanGraphNode; dimmed: boolean; related: boolean; live: boolean; phase: PlanGraphPage['phase']; onToggleGroup(key: string): void };
-type ResourceFlowNode = Node<ResourceNodeData, 'resource'>;
-
-/** After a run ends, a resource the engine never reached is "Not run", not still queued. */
 function statusLabel(status: NodeStatus, phase: PlanGraphPage['phase']): string {
 	return status === 'queued' && phase === 'finished' ? 'Not run' : STATUS_LABEL[status];
 }
-
 function toneOf(node: { action: string; status: NodeStatus }): string {
 	if (node.status === 'applied') { return 'done'; }
 	if (node.status === 'errored') { return 'error'; }
@@ -121,61 +93,156 @@ function toneOf(node: { action: string; status: NodeStatus }): string {
 	if (node.status === 'queued') { return 'neutral'; }
 	return node.action;
 }
-
-/** `azurerm_linux_web_app` → `Linux web app`: the provider prefix is noise on a card. */
 function friendlyType(type: string): string {
 	const words = type.replace(/^(azurerm|azuread|aws|google|kubernetes|helm)_/, '').split('_').filter(Boolean).join(' ');
 	return words ? words[0].toUpperCase() + words.slice(1) : type;
 }
-
 function cloudOf(type: string): string {
 	return type.startsWith('azurerm_') || type.startsWith('azuread_') ? 'Azure' : type.startsWith('aws_') ? 'AWS' : type.startsWith('google_') ? 'Google Cloud' : type.startsWith('kubernetes_') ? 'Kubernetes' : '';
 }
-
-function ResourceIcon({ type }: { type: string }) {
-	const icon = type ? catalogueIconFor(type) : undefined;
-	return icon ? <img className="dp-node-icon" src={'./assets/' + icon} alt="" draggable={false} /> : <span className="dp-node-icon is-blank" aria-hidden="true" />;
-}
-
-const ResourceNode = memo(function ResourceNode({ data, selected }: NodeProps<ResourceFlowNode>) {
-	const { node, dimmed, related, live } = data;
-	const kind = node.status === 'planned' || node.status === 'context' ? node.action : node.status;
-	const isGroup = node.action === 'group';
-	const name = isGroup ? node.label : node.address.slice(node.address.lastIndexOf('.') + 1);
-	const type = isGroup ? `${node.members} resources` : friendlyType(node.resourceType);
-	const pill = node.action === 'context' ? null : node.status === 'planned' ? ACTION_LABEL[node.action] : statusLabel(node.status, data.phase);
-	return <div className={'dp-node tone-' + toneOf(node) + ' status-' + node.status + (isGroup ? ' is-group' : '') + (selected ? ' is-selected' : '') + (dimmed ? ' is-dimmed' : '') + (related ? ' is-related' : '') + (live ? ' is-live' : '')}
-		title={isGroup ? `${node.label}: double-click to expand` : node.address}
-		onDoubleClick={isGroup ? () => data.onToggleGroup(node.group!) : undefined}>
-		<Handle type="target" position={Position.Left} isConnectable={false} className="dp-handle" />
-		<Handle type="source" position={Position.Right} isConnectable={false} className="dp-handle" />
-		<span className="dp-node-status" aria-hidden="true"><Ring kind={kind} tone={toneOf(node)} /></span>
-		{isGroup ? <span className="dp-node-icon is-group" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3" /><path d="M4 10h16" /></svg></span> : <ResourceIcon type={node.resourceType} />}
-		<span className="dp-node-text">
-			<span className="dp-node-name">{name}</span>
-			<span className="dp-node-type">{type}</span>
-		</span>
-		{pill ? <span className={'dp-pill tone-' + toneOf(node)}>{pill}</span> : null}
-	</div>;
-});
-const nodeTypes = { resource: ResourceNode };
-
-/** Height that fits the drawn rows (96 px apart) without empty bands. */
-function graphHeight(nodes: readonly PlanGraphNode[]): number {
-	const rows = nodes.length ? Math.round(Math.max(...nodes.map(n => n.y)) / 96) + 1 : 1;
-	return Math.min(680, Math.max(320, 170 + rows * 92));
-}
-
 function matches(address: string, action: string, query: string, filter: string): boolean {
 	return (filter === 'all' || action === filter || action === 'context' || action === 'group') && (!query || address.toLowerCase().includes(query.toLowerCase()));
 }
 
-/** Everything upstream and downstream of the selection, for dependency highlighting. */
+// ---- Top bar and stage rail ----------------------------------------------------------------
+
+function SummaryChips({ tiles }: { tiles: readonly PlanTile[] }) {
+	return <div className="dp-chips" role="group" aria-label="Summary">
+		{tiles.map(tile => <span key={tile.id} className={'dp-count-chip tone-' + tile.tone + (tile.value ? '' : ' is-zero')} title={tile.hint}>
+			<b>{tile.value}</b>{tile.label.toLowerCase()}
+		</span>)}
+	</div>;
+}
+
+function StageRail({ stages, page }: { stages: readonly StageRow[]; page: PlanGraphPage }) {
+	const tone = (s: StageRow['status']) => s === 'done' ? 'done' : s === 'failed' ? 'error' : s === 'current' ? 'running' : 'neutral';
+	const ops = page.graph?.operations.length ?? 0;
+	const done = page.tiles.find(t => t.id === 'applied')?.value ?? 0;
+	const failed = page.tiles.find(t => t.id === 'errored')?.value ?? 0;
+	const live = page.phase === 'running' || page.phase === 'finished';
+	return <section className="dp-rail" aria-label="Stages">
+		<ol className="dp-rail-steps">
+			{stages.map(stage => <li key={stage.id} className={'dp-rail-step is-' + stage.status} aria-current={stage.status === 'current' ? 'step' : undefined}
+				title={[stage.note, stage.startedAt ? `Started ${clock(stage.startedAt)}` : '', stage.endedAt ? `Ended ${clock(stage.endedAt)}` : ''].filter(Boolean).join('\n')}>
+				<Ring kind={stage.status === 'notRun' ? 'todo' : stage.status} tone={tone(stage.status)} />
+				<div className="dp-rail-text">
+					<span className="dp-rail-top"><b>{stage.label}</b>{stage.durationMs !== undefined ? <span className="dp-rail-dur">{duration(stage.durationMs)}</span> : null}</span>
+					<span className="dp-rail-sub">
+						{stage.errors ? <span className="dp-mini tone-error">{stage.errors} error{stage.errors === 1 ? '' : 's'}</span> : null}
+						{stage.warnings ? <span className="dp-mini tone-update">{stage.warnings} warning{stage.warnings === 1 ? '' : 's'}</span> : null}
+						{stage.startedAt ? `Started ${clock(stage.startedAt)}` : stage.note ?? (stage.status === 'notRun' ? 'Not started' : '')}
+					</span>
+				</div>
+			</li>)}
+		</ol>
+		{live && ops ? <div className="dp-rail-progress" title="Operations the engine reported finished, out of the operations in the plan. Not a time estimate.">
+			<span className="dp-muted">{done + failed} of {ops} operations finished</span>
+			<span className="dp-bar" aria-hidden="true"><span className="is-done" style={{ width: `${(done / ops) * 100}%` }} /><span className="is-failed" style={{ width: `${(failed / ops) * 100}%` }} /></span>
+		</div> : null}
+		{page.tiles.length ? <SummaryChips tiles={page.tiles} /> : null}
+	</section>;
+}
+
+// ---- Graph ---------------------------------------------------------------------------------
+
+type ResourceNodeData = { node: PlanGraphNode; dimmed: boolean; onPath: boolean; live: boolean; phase: PlanGraphPage['phase']; timing?: ResourceTiming; onToggleGroup(key: string): void };
+type LaneStats = { total: number; done: number; running: number; failed: number; actions: Partial<Record<string, number>> };
+type LaneNodeData = { lane: PlanLane; width: number; live: boolean; stats: LaneStats; onToggle(key: string): void };
+type LevelNodeData = { index: number; last: boolean };
+type ResourceFlowNode = Node<ResourceNodeData, 'resource'>;
+type LaneFlowNode = Node<LaneNodeData, 'lane'>;
+type LevelFlowNode = Node<LevelNodeData, 'level'>;
+type FlowNode = ResourceFlowNode | LaneFlowNode | LevelFlowNode;
+
+const ACTION_BADGE: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete']);
+
+const ResourceNode = memo(function ResourceNode({ data, selected }: NodeProps<ResourceFlowNode>) {
+	const { node, dimmed, onPath, live, phase, timing } = data;
+	const isGroup = node.action === 'group';
+	const tone = toneOf(node);
+	const bare = node.address.replace(/\[[^\]]*\]$/, '');
+	const name = isGroup ? node.label.replace(/^[^·]+·\s*/, '') : bare.slice(bare.lastIndexOf('.') + 1);
+	const type = isGroup ? `${node.members} resources` : friendlyType(node.resourceType);
+	const icon = !isGroup && node.resourceType ? catalogueIconFor(node.resourceType) : undefined;
+	const statusText = node.action === 'context' ? '' : node.status === 'planned' ? ACTION_LABEL[node.action] : statusLabel(node.status, phase);
+	const elapsed = timing?.elapsedSeconds !== undefined && (node.status === 'applying' || node.status === 'applied' || node.status === 'errored') ? ` · ${timing.elapsedSeconds} s` : '';
+	return <div className={'dp-node tone-' + tone + ' status-' + node.status + ' action-' + node.action + (selected ? ' is-selected' : '') + (dimmed ? ' is-dimmed' : '') + (onPath ? ' is-path' : '') + (live && node.status === 'applying' ? ' is-live' : '')}
+		title={isGroup ? `${node.label} (double-click to expand)` : node.address}
+		onDoubleClick={isGroup ? () => data.onToggleGroup(node.group!) : undefined}>
+		<Handle type="target" position={Position.Left} isConnectable={false} className="dp-handle dp-handle-in" />
+		<Handle type="source" position={Position.Right} isConnectable={false} className="dp-handle dp-handle-out" />
+		<div className="dp-orb">
+			{live && node.status === 'applying' ? <svg className="dp-orb-spin" viewBox="0 0 68 68" aria-hidden="true"><circle cx="34" cy="34" r="32" /></svg> : null}
+			{isGroup ? <span className="dp-orb-count">{node.members}</span>
+				: icon ? <img src={'./assets/' + icon} alt="" draggable={false} /> : <span className="dp-orb-blank" aria-hidden="true" />}
+			{ACTION_BADGE.has(node.action) && node.status === 'planned' ? <span className={'dp-badge tone-' + node.action} aria-hidden="true"><svg viewBox="0 0 24 24"><Glyph kind={node.action} /></svg></span> : null}
+			{node.status === 'applied' || node.status === 'errored' ? <span className={'dp-badge tone-' + tone} aria-hidden="true"><svg viewBox="0 0 24 24"><Glyph kind={node.status} /></svg></span> : null}
+		</div>
+		<span className="dp-node-name">{name}</span>
+		<span className="dp-node-type">{type}</span>
+		{statusText ? <span className={'dp-node-status tone-' + tone}>{statusText}{elapsed}</span> : null}
+	</div>;
+});
+
+const LANE_ICON: Record<PlanLane['kind'], string> = {
+	module: 'M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Zm0 0v18M4 7.5l8 4.5 8-4.5',
+	resourceGroup: 'M3.5 7.5A1.5 1.5 0 0 1 5 6h4.2l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5V17A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17Z',
+	network: 'M4 7h16M4 12h16M4 17h16M8 4v16M16 4v16',
+	project: 'M4 6h16v12H4zM4 10h16',
+	provider: 'M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.6-1.5A4.5 4.5 0 0 1 17 18Z',
+	service: 'M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z',
+	none: '',
+};
+const LANE_KIND: Record<PlanLane['kind'], string> = { module: 'Module', resourceGroup: 'Resource group', network: 'Network', project: 'Project', provider: 'Provider scope', service: 'Service', none: '' };
+
+/** Counts for a block's header, from the node statuses the engine reported (never estimated). */
+function laneStats(graph: NonNullable<PlanGraphPage['graph']>, key: string): LaneStats {
+	const stats: LaneStats = { total: 0, done: 0, running: 0, failed: 0, actions: {} };
+	for (const node of graph.nodes) {
+		if (node.group !== key || node.action === 'context') { continue; }
+		const members: Partial<Record<string, number>> = node.action === 'group' ? node.memberActions ?? {} : { [node.action]: 1 };
+		for (const [action, n] of Object.entries(members)) { stats.actions[action] = (stats.actions[action] ?? 0) + (n ?? 0); stats.total += n ?? 0; }
+		if (node.action === 'group') { continue; }
+		if (node.status === 'applied') { stats.done++; } else if (node.status === 'applying') { stats.running++; } else if (node.status === 'errored') { stats.failed++; }
+	}
+	return stats;
+}
+
+const LaneNode = memo(function LaneNode({ data }: NodeProps<LaneFlowNode>) {
+	const { lane, width } = data;
+	if (lane.kind === 'none') { return <div className="dp-lane is-plain" style={{ width, height: lane.height }} />; }
+	const [, name] = lane.label.includes(' · ') ? lane.label.split(' · ') : ['', lane.label];
+	return <div className={'dp-lane kind-' + lane.kind + (lane.collapsed ? ' is-collapsed' : '')} style={{ width, height: lane.height }}>
+		<div className="dp-lane-head">
+			<button type="button" className="dp-lane-toggle nodrag" onClick={() => data.onToggle(lane.key)} aria-expanded={!lane.collapsed} title={lane.collapsed ? 'Expand this block' : 'Collapse this block into one node'}>
+				<Icon d={lane.collapsed ? 'm9 6 6 6-6 6' : 'm6 9 6 6 6-6'} />
+			</button>
+			<span className="dp-lane-badge"><Icon d={LANE_ICON[lane.kind]} />{LANE_KIND[lane.kind]}</span>
+			<span className="dp-lane-label">{name}</span>
+			<span className="dp-lane-size">{lane.size} resource{lane.size === 1 ? '' : 's'}</span>
+			{data.live && data.stats.total && !lane.collapsed ? <span className="dp-lane-progress" title="Changes in this block that the engine reported finished">
+				<span className="dp-bar" aria-hidden="true"><span className="is-done" style={{ width: `${(data.stats.done / data.stats.total) * 100}%` }} /><span className="is-failed" style={{ width: `${(data.stats.failed / data.stats.total) * 100}%` }} /></span>
+				{data.stats.done} of {data.stats.total} done{data.stats.running ? ` · ${data.stats.running} running` : ''}{data.stats.failed ? <b className="tone-error"> · {data.stats.failed} failed</b> : null}
+			</span> : data.stats.total ? <span className="dp-lane-actions">
+				{Object.entries(data.stats.actions).map(([action, n]) => <span key={action}><i className={'tone-' + action} />{n} {ACTION_LABEL[action]?.toLowerCase()}</span>)}
+			</span> : <span className="dp-lane-actions dp-muted">No changes, shown for context</span>}
+		</div>
+	</div>;
+});
+
+const LevelNode = memo(function LevelNode({ data }: NodeProps<LevelFlowNode>) {
+	return <div className="dp-level" style={{ width: NODE_WIDTH }}>
+		<span className="dp-level-num">{data.index + 1}</span>{data.index === 0 ? 'Starts first' : data.last ? 'Starts last' : 'Then'}
+	</div>;
+});
+
+const nodeTypes = { resource: ResourceNode, lane: LaneNode, level: LevelNode };
+
 function relatedIds(graph: NonNullable<PlanGraphPage['graph']>, selected: string): Set<string> {
 	const out = new Set<string>();
 	if (!selected) { return out; }
-	const walk = (start: string, forward: boolean) => {
-		const stack = [start];
+	const walk = (forward: boolean) => {
+		const stack = [selected];
 		while (stack.length) {
 			const id = stack.pop()!;
 			for (const e of graph.edges) {
@@ -184,9 +251,33 @@ function relatedIds(graph: NonNullable<PlanGraphPage['graph']>, selected: string
 			}
 		}
 	};
-	walk(selected, true);
-	walk(selected, false);
+	walk(true);
+	walk(false);
 	return out;
+}
+
+/**
+ * Fits the graph, but never so small that names cannot be read: when the whole graph would need
+ * less than READABLE_ZOOM, it fits the width instead (down to that zoom) and starts at the top, and
+ * the rest is a scroll or the minimap away. Leaves room for the floating toolbar and legend.
+ */
+const READABLE_ZOOM = 0.9;
+function fitReadable(flow: ReturnType<typeof useReactFlow>, graph: NonNullable<PlanGraphPage['graph']>) {
+	const box = document.querySelector('.dp-canvas')?.getBoundingClientRect();
+	if (!box) { return; }
+	const pad = { top: 72, right: 28, bottom: 56, left: 64 };
+	const top = graph.levels > 1 ? -50 : 0;
+	const height = Math.max(0, ...graph.lanes.map(l => l.y + l.height), ...graph.nodes.map(n => n.y + 132)) - top;
+	const width = graph.width;
+	const availW = Math.max(120, box.width - pad.left - pad.right);
+	const availH = Math.max(120, box.height - pad.top - pad.bottom);
+	const zx = availW / width;
+	const zy = availH / height;
+	let zoom = Math.min(zx, zy, 1.05);
+	if (zoom < READABLE_ZOOM) { zoom = Math.max(zoom, Math.min(zx, READABLE_ZOOM)); }
+	const x = pad.left + Math.max(0, (availW - width * zoom) / 2);
+	const y = height * zoom <= availH ? pad.top + (availH - height * zoom) / 2 - top * zoom : pad.top - top * zoom;
+	void flow.setViewport({ x, y, zoom }, { duration: 220 });
 }
 
 function Graph({ page, selected, onSelect, query, filter, onToggleGroup, fitSignal }: { page: PlanGraphPage; selected: string; onSelect(id: string): void; query: string; filter: string; onToggleGroup(key: string): void; fitSignal: number }) {
@@ -194,39 +285,57 @@ function Graph({ page, selected, onSelect, query, filter, onToggleGroup, fitSign
 	const graph = page.graph!;
 	const live = page.job === 'applying';
 	const related = useMemo(() => relatedIds(graph, selected), [graph, selected]);
-	const nodes = useMemo<ResourceFlowNode[]>(() => graph.nodes
-		.filter(node => page.includeContext || node.action !== 'context')
-		.map(node => ({
+	const nodes = useMemo<FlowNode[]>(() => {
+		const visible = graph.nodes.filter(node => page.includeContext || node.action !== 'context');
+		const lanes: LaneFlowNode[] = graph.lanes.map(lane => ({
+			id: 'lane:' + lane.key, type: 'lane', position: { x: 0, y: lane.y }, draggable: false, selectable: false, focusable: false, zIndex: -1,
+			data: { lane, width: graph.width, live: page.phase === 'running' || page.phase === 'finished', stats: laneStats(graph, lane.key), onToggle: onToggleGroup },
+		}));
+		const levels: LevelFlowNode[] = Array.from({ length: graph.levels }, (_, i) => ({
+			id: 'level:' + i, type: 'level', position: { x: LANE_INSET + i * COLUMN_WIDTH, y: -44 }, draggable: false, selectable: false, focusable: false,
+			data: { index: i, last: i === graph.levels - 1 },
+		}));
+		const resources: ResourceFlowNode[] = visible.map(node => ({
 			id: node.id, type: 'resource', position: { x: node.x, y: node.y }, selected: node.id === selected, draggable: false,
-			data: { node, live, phase: page.phase, onToggleGroup, related: related.has(node.id), dimmed: !matches(node.address, node.action, query, filter) || (!!selected && node.id !== selected && !related.has(node.id)) },
-		})), [graph, selected, query, filter, page.includeContext, related, live, onToggleGroup]);
+			data: {
+				node, live, phase: page.phase, onToggleGroup, timing: page.timings[node.address], onPath: related.has(node.id),
+				dimmed: !matches(node.address, node.action, query, filter) || (!!selected && node.id !== selected && !related.has(node.id)),
+			},
+		}));
+		return [...lanes, ...(graph.levels > 1 ? levels : []), ...resources];
+	}, [graph, selected, query, filter, page.includeContext, page.phase, page.timings, related, live, onToggleGroup]);
 	const edges = useMemo<Edge[]>(() => {
-		const ids = new Set(nodes.map(n => n.id));
-		return graph.edges.filter(e => ids.has(e.source) && ids.has(e.target)).map(e => {
-			const onPath = !!selected && (e.source === selected || e.target === selected || (related.has(e.source) && related.has(e.target)) || (related.has(e.source) && e.target === selected) || (e.source === selected && related.has(e.target)));
-			// Animate only while the engine reports the source as applying.
+		const ids = new Set(nodes.filter(n => n.type === 'resource').map(n => n.id));
+		const touches = (id: string) => id === selected || related.has(id);
+		const groupOf = new Map(graph.nodes.map(n => [n.id, n.group]));
+		// In a scope block the block already says "deploys into this resource group", so the
+		// container's own edges to its members are drawn only when the container is selected.
+		const implied = (e: { source: string; target: string }) => groupOf.get(e.target) === 'scope:' + e.source && selected !== e.source;
+		return graph.edges.filter(e => ids.has(e.source) && ids.has(e.target) && !implied(e)).map(e => {
+			const onPath = !!selected && touches(e.source) && touches(e.target);
 			const active = live && e.active;
 			return {
-				id: e.id, source: e.source, target: e.target, type: 'smoothstep', animated: active,
+				id: e.id, source: e.source, target: e.target, type: 'default', animated: active,
 				className: 'dp-edge' + (active ? ' is-active' : '') + (onPath ? ' is-path' : '') + (selected && !onPath ? ' is-faded' : ''),
-				markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
+				markerEnd: { type: MarkerType.ArrowClosed, width: 13, height: 13 },
 			};
 		});
 	}, [graph, nodes, selected, related, live]);
-	// Fit only when the set of nodes changes (or on request); live status updates keep the viewport.
-	const shape = graph.nodes.map(n => n.id).join('|') + page.includeContext;
-	useEffect(() => { const t = setTimeout(() => void flow.fitView({ padding: 0.18, maxZoom: 1.05, duration: 200 }), 40); return () => clearTimeout(t); }, [shape, fitSignal]);
-	if (!nodes.length) {
-		return <div className="dp-empty">None of the changed resources are on the canvas (module or data resources). They are listed under Operations.</div>;
-	}
-	return <ReactFlow<ResourceFlowNode, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView minZoom={0.15} maxZoom={1.6}
+	// Fit only when the set of nodes changes or on request; live updates keep the viewport.
+	const shape = graph.nodes.map(n => n.id).join('|') + page.includeContext + graph.lanes.map(l => l.key + l.collapsed).join('|');
+	useEffect(() => { const t = setTimeout(() => fitReadable(flow, graph), 40); return () => clearTimeout(t); }, [shape, fitSignal]);
+	const TONE_VAR: Record<string, string> = { done: 'done', error: 'error', running: 'running', create: 'create', update: 'update', replace: 'replace', delete: 'delete' };
+	const tone = (n: FlowNode) => n.type !== 'resource' ? 'transparent' : `var(--dp-${TONE_VAR[toneOf(n.data.node)] ?? 'neutral'})`;
+	return <ReactFlow<FlowNode, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} minZoom={0.15} maxZoom={1.8}
 		nodesConnectable={false} nodesDraggable={false} elementsSelectable deleteKeyCode={null} proOptions={{ hideAttribution: true }}
-		onNodeClick={(_, node) => onSelect(node.id)} onPaneClick={() => onSelect('')}>
-		<Background variant={BackgroundVariant.Dots} gap={20} size={1.1} color="var(--dp-grid)" />
+		onNodeClick={(_, node) => { if (node.type === 'resource') { onSelect(node.id); } }} onPaneClick={() => onSelect('')}>
+		<Background variant={BackgroundVariant.Dots} gap={22} size={1.1} color="var(--dp-grid)" />
 		<Controls showInteractive={false} position="bottom-left" />
-		{nodes.length > 8 ? <MiniMap pannable zoomable position="bottom-right" className="dp-minimap" nodeStrokeWidth={2} nodeColor={n => `var(--dp-${toneOf((n.data as ResourceNodeData).node) === 'done' ? 'done' : toneOf((n.data as ResourceNodeData).node) === 'error' ? 'error' : toneOf((n.data as ResourceNodeData).node) === 'running' ? 'running' : 'neutral'})`} maskColor="color-mix(in srgb, var(--dp-bg) 70%, transparent)" /> : null}
+		{graph.nodes.length > 10 ? <MiniMap pannable zoomable position="bottom-right" className="dp-minimap" nodeColor={tone} nodeStrokeWidth={0} nodeBorderRadius={20} maskColor="color-mix(in srgb, var(--dp-bg) 72%, transparent)" /> : null}
 	</ReactFlow>;
 }
+
+// ---- Inspector, history, console -----------------------------------------------------------
 
 function DiagnosticList({ items }: { items: readonly DiagnosticView[] }) {
 	if (!items.length) { return <p className="dp-muted">No diagnostics reported.</p>; }
@@ -234,17 +343,22 @@ function DiagnosticList({ items }: { items: readonly DiagnosticView[] }) {
 		{items.map((d, i) => <li key={i} className={'is-' + d.severity}>
 			<div className="dp-diag-head"><span className={'dp-pill tone-' + (d.severity === 'error' ? 'error' : 'update')}>{d.severity === 'error' ? 'Error' : 'Warning'}</span>{d.address ? <code>{d.address}</code> : null}</div>
 			<div className="dp-diag-confirmed"><span className="dp-label">Reported by the engine</span><b>{d.summary}</b>{d.detail ? <span>{d.detail}</span> : null}</div>
-			{d.suggestion ? <div className="dp-diag-suggestion"><span className="dp-label">Suggestion from CloudForge (not confirmed)</span>{d.suggestion}</div> : null}
+			{d.suggestion ? <div className="dp-diag-suggestion"><span className="dp-label">Suggestion from CloudForge, not confirmed</span>{d.suggestion}</div> : null}
 		</li>)}
 	</ul>;
 }
 
-function Inspector({ page, node, operation, timing, onClose }: { page: PlanGraphPage; node?: PlanGraphNode; operation?: PlanOperation; timing?: ResourceTiming; onClose(): void }) {
+function Drawer({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+	return <aside className="dp-drawer" aria-label={title}>
+		<div className="dp-drawer-head"><h2>{title}</h2><button type="button" className="dp-icon-button" aria-label={'Close ' + title.toLowerCase()} onClick={onClose}><Icon d="m7 7 10 10M17 7 7 17" /></button></div>
+		<div className="dp-drawer-body">{children}</div>
+	</aside>;
+}
+
+function Inspector({ page, node, operation, timing, onClose, onReveal }: { page: PlanGraphPage; node?: PlanGraphNode; operation?: PlanOperation; timing?: ResourceTiming; onClose(): void; onReveal(id: string): void }) {
 	const live = page.phase === 'running' || page.phase === 'finished';
-	const head = <div className="dp-inspector-head"><h2>{node || operation ? 'Resource' : 'Run'}</h2><button type="button" className="dp-icon-button" aria-label="Hide inspector" title="Hide inspector" onClick={onClose}><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg></button></div>;
 	if (!node && !operation) {
-		return <aside className="dp-inspector" aria-label="Inspector">
-			{head}
+		return <Drawer title="Run" onClose={onClose}>
 			<dl className="dp-facts">
 				<div><dt>Status</dt><dd>{page.job ? <span className={'dp-pill tone-' + JOB_TONE[page.job]}>{JOB_LABEL[page.job]}</span> : <span className="dp-muted">Nothing running</span>}</dd></div>
 				{page.engine ? <div><dt>Engine</dt><dd>{page.engine}</dd></div> : null}
@@ -253,28 +367,38 @@ function Inspector({ page, node, operation, timing, onClose }: { page: PlanGraph
 				{page.durationMs !== undefined && live ? <div><dt>{page.phase === 'running' ? 'Elapsed' : 'Took'}</dt><dd>{duration(page.durationMs)}</dd></div> : null}
 				{page.expiresInSeconds !== undefined ? <div><dt>Plan valid for</dt><dd>about {Math.ceil(page.expiresInSeconds / 60)} min</dd></div> : null}
 			</dl>
-			<p className="dp-muted dp-small">Select a resource in the graph or under Operations to see what the plan does to it, what it depends on, and what the engine reported for it.</p>
-		</aside>;
+			<h3>Reading the graph</h3>
+			<ul className="dp-guide">
+				<li><b>Columns</b> are dependency levels. Terraform starts a resource once everything it needs is done, up to 10 at a time.</li>
+				<li><b>Blocks</b> are where Terraform deploys: a module, a resource group, VPC or project, or the provider account.</li>
+				<li><b>Arrows</b> point from what is needed to what needs it. Faded circles are unchanged resources a change depends on.</li>
+				<li>Statuses and times come only from what the engine reported.</li>
+			</ul>
+		</Drawer>;
 	}
 	const address = node?.address ?? operation!.address;
 	const action = node?.action ?? operation!.action;
 	const status = node?.status ?? operation!.status;
 	const change = CHANGE[action] ?? { prior: 'Exists', result: ACTION_LABEL[action] ?? action };
 	const diagnostics = page.log.diagnostics.filter(d => d.address && (d.address === address || d.address.startsWith(address + '[') || d.address.startsWith(address + '.')));
-	return <aside className="dp-inspector" aria-label="Inspector">
-		{head}
-		<code className="dp-address">{address}</code>
+	const icon = node?.resourceType ? catalogueIconFor(node.resourceType) : undefined;
+	const scope = page.graph?.lanes.find(l => l.key === node?.group);
+	return <Drawer title={action === 'group' ? 'Block' : 'Resource'} onClose={onClose}>
+		<div className="dp-insp-title">
+			{icon ? <img src={'./assets/' + icon} alt="" /> : null}
+			<div><b>{node && action !== 'group' ? node.label : address}</b><code>{address}</code></div>
+		</div>
 		<div className="dp-inspector-pills">
 			<span className={'dp-pill tone-' + action}>{ACTION_LABEL[action]}</span>
-			{live && action !== 'group' ? <span className={'dp-pill tone-' + toneOf({ action, status })}>{statusLabel(status, page.phase)}</span> : null}
+			{live && action !== 'group' && action !== 'context' ? <span className={'dp-pill tone-' + toneOf({ action, status })}>{statusLabel(status, page.phase)}</span> : null}
 			{node?.resourceType && cloudOf(node.resourceType) ? <span className="dp-pill tone-neutral">{cloudOf(node.resourceType)}</span> : null}
 		</div>
 		<dl className="dp-facts">
 			{node?.resourceType ? <div><dt>Type</dt><dd><code>{node.resourceType}</code></dd></div> : null}
-			{node?.group ? <div><dt>Group</dt><dd>{node.group}</dd></div> : null}
+			{scope && scope.kind !== 'none' ? <div><dt>Block</dt><dd>{scope.label}</dd></div> : null}
 			<div><dt>Before</dt><dd>{change.prior}</dd></div>
 			<div><dt>After</dt><dd>{change.result}</dd></div>
-			{node?.memberActions ? <div><dt>Members</dt><dd>{Object.entries(node.memberActions).map(([a, n]) => <span key={a}>{n} {ACTION_LABEL[a]?.toLowerCase()}</span>)}</dd></div> : null}
+			{node?.memberActions ? <div><dt>Members</dt><dd>{Object.entries(node.memberActions).map(([a, n]) => <span key={a}>{n} to {ACTION_LABEL[a]?.toLowerCase()}</span>)}</dd></div> : null}
 			{timing?.startedAtMs !== undefined ? <div><dt>Started</dt><dd>{page.applyStartedAt ? clock(page.applyStartedAt + timing.startedAtMs) : offset(timing.startedAtMs)}</dd></div> : null}
 			{timing?.endedAtMs !== undefined ? <div><dt>{timing.status === 'errored' ? 'Failed' : 'Finished'}</dt><dd>{page.applyStartedAt ? clock(page.applyStartedAt + timing.endedAtMs) : offset(timing.endedAtMs)}</dd></div> : null}
 			{timing?.elapsedSeconds !== undefined ? <div><dt>Engine elapsed</dt><dd>{timing.elapsedSeconds} s</dd></div> : null}
@@ -286,8 +410,24 @@ function Inspector({ page, node, operation, timing, onClose }: { page: PlanGraph
 		{!node ? <p className="dp-muted dp-small">Not on the canvas (module or data resource), so its dependencies are not drawn.</p> : null}
 		{action === 'replace' || action === 'delete' ? <p className="dp-alert">This removes the existing resource. Data held in it is lost unless it is backed up.</p> : null}
 		{diagnostics.length ? <><h3>Diagnostics</h3><DiagnosticList items={diagnostics} /></> : null}
-		<p className="dp-muted dp-small">Values are not shown. Sensitive and unknown values stay hidden; the review is bound to this plan and revision.</p>
-	</aside>;
+		{node && action !== 'group' ? <button type="button" className="dp-btn dp-reveal" onClick={() => onReveal(node.id)} title="Select this resource on the architecture canvas">Show in design</button> : null}
+		<p className="dp-muted dp-small">Values are never shown. The review is bound to this plan and revision.</p>
+	</Drawer>;
+}
+
+function History({ items, viewing, onPick, onClose }: { items: readonly HistoryItem[]; viewing?: string; onPick(id: string | null): void; onClose(): void }) {
+	const tone = (state: HistoryItem['state']) => state === 'succeeded' ? 'done' : state === 'cancelled' ? 'neutral' : state === 'running' ? 'running' : 'error';
+	return <Drawer title="History" onClose={onClose}>
+		{viewing ? <button type="button" className="dp-btn dp-back" onClick={() => onPick(null)}>Back to the current run</button> : null}
+		{items.length ? <ol className="dp-history">
+			{items.map(item => <li key={item.id}>
+				<button type="button" className={'dp-history-item' + (viewing === item.id ? ' is-active' : '')} disabled={!item.detailed} onClick={() => onPick(item.id)} title={item.detailed ? 'Open this run' : 'Only the summary was kept for this older run'}>
+					<span className={'dp-history-dot tone-' + tone(item.state)} aria-hidden="true" />
+					<span><b>{item.title}</b><small>{new Date(item.startedAt).toLocaleString()}</small><small className="dp-muted">{item.counts}</small></span>
+				</button>
+			</li>)}
+		</ol> : <p className="dp-muted">No runs yet for this architecture.</p>}
+	</Drawer>;
 }
 
 type ConsoleTab = 'operations' | 'log' | 'raw' | 'diagnostics';
@@ -317,7 +457,7 @@ function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, o
 	return <section className={'dp-console' + (open ? ' is-open' : '')} aria-label="Console">
 		<div className="dp-console-bar">
 			<div className="dp-tabs" role="tablist">
-				{tabs.map(t => <button key={t.id} type="button" role="tab" aria-selected={open && tab === t.id} className={open && tab === t.id ? 'is-active' : ''} onClick={() => { onTab(t.id); onOpen(true); }}>
+				{tabs.map(t => <button key={t.id} type="button" role="tab" aria-selected={open && tab === t.id} className={open && tab === t.id ? 'is-active' : ''} onClick={() => { if (open && tab === t.id) { onOpen(false); } else { onTab(t.id); onOpen(true); } }}>
 					{t.label}{t.count !== undefined ? <span className={'dp-count' + (t.id === 'diagnostics' && errors ? ' tone-error' : '')}>{t.count}</span> : null}
 				</button>)}
 			</div>
@@ -328,15 +468,15 @@ function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, o
 					<label className="dp-switch"><input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} /> Pause</label>
 					<label className="dp-switch"><input type="checkbox" checked={autoscroll} onChange={e => setAutoscroll(e.target.checked)} /> Autoscroll</label>
 				</> : null}
-				{page.canExport ? <button type="button" className="dp-secondary dp-small-button" onClick={onExport} title="Save a sanitized JSON record of this run">Export</button> : null}
+				{page.canExport ? <button type="button" className="dp-btn" onClick={onExport} title="Save a sanitized JSON record of this run">Export</button> : null}
 				<button type="button" className="dp-icon-button" aria-label={open ? 'Collapse console' : 'Expand console'} aria-expanded={open} onClick={() => onOpen(!open)}>
-					<svg viewBox="0 0 24 24"><path d={open ? 'm6 9 6 6 6-6' : 'm6 15 6-6 6 6'} /></svg>
+					<Icon d={open ? 'm6 9 6 6 6-6' : 'm6 15 6-6 6 6'} />
 				</button>
 			</div>
 		</div>
 		{open ? <div className="dp-console-body" ref={body} role="tabpanel">
 			{tab === 'operations' ? (graph ? <table className="dp-ops">
-				<thead><tr><th scope="col">Resource</th><th scope="col">Action</th><th scope="col">{live ? 'Status' : 'On canvas'}</th>{live ? <th scope="col">Engine elapsed</th> : null}</tr></thead>
+				<thead><tr><th scope="col">Resource</th><th scope="col">Action</th><th scope="col">{live ? 'Status' : 'On the graph'}</th>{live ? <th scope="col">Engine elapsed</th> : null}</tr></thead>
 				<tbody>
 					{operations.map(op => {
 						const id = graph.nodes.find(n => n.address === op.address)?.id ?? op.address;
@@ -344,7 +484,7 @@ function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, o
 						return <tr key={op.address} className={selected === id ? 'is-selected' : ''} onClick={() => onSelect(id)}>
 							<td><button type="button" className="dp-row-button" onClick={() => onSelect(id)}><code>{op.address}</code></button></td>
 							<td><span className={'dp-pill tone-' + op.action}>{ACTION_LABEL[op.action]}</span></td>
-							<td>{live ? <span className={'dp-pill tone-' + toneOf(op)}>{statusLabel(op.status, page.phase)}</span> : <span className="dp-muted">{op.inGraph ? 'Yes' : 'No'}</span>}</td>
+							<td>{live ? <span className={'dp-pill tone-' + toneOf(op)}>{statusLabel(op.status, page.phase)}</span> : <span className="dp-muted">{op.inGraph ? 'Yes' : 'No (module or data resource)'}</span>}</td>
 							{live ? <td className="dp-muted">{timing?.elapsedSeconds !== undefined ? `${timing.elapsedSeconds} s` : ''}</td> : null}
 						</tr>;
 					})}
@@ -352,7 +492,7 @@ function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, o
 				</tbody>
 			</table> : <p className="dp-muted">No plan yet.</p>) : null}
 			{tab === 'log' ? (entries.length ? <ol className="dp-log">
-				{page.log.gap ? <li className="dp-log-gap">Older events were dropped by the service; resource statuses above are still complete.</li> : null}
+				{page.log.gap ? <li className="dp-log-gap">Older events were dropped by the service; resource statuses are still complete.</li> : null}
 				{entries.map(e => <li key={e.seq} className={'is-' + e.level}>
 					<time>{time(e)}</time><span className={'dp-level is-' + e.level}>{e.level === 'error' ? 'ERR' : e.level === 'warn' ? 'WRN' : 'INF'}</span>
 					<span className="dp-log-text">{e.address ? <button type="button" className="dp-row-button" onClick={() => onSelect(graph?.nodes.find(n => n.address === e.address)?.id ?? e.address!)}>{e.text}</button> : e.text}</span>
@@ -364,32 +504,17 @@ function Console({ page, selected, onSelect, query, filter, open, onOpen, tab, o
 	</section>;
 }
 
-function History({ items, viewing, onPick, onClose }: { items: readonly HistoryItem[]; viewing?: string; onPick(id: string | null): void; onClose(): void }) {
-	const tone = (state: HistoryItem['state']) => state === 'succeeded' ? 'done' : state === 'cancelled' ? 'neutral' : state === 'running' ? 'running' : 'error';
-	return <aside className="dp-history" aria-label="Deployment history">
-		<div className="dp-inspector-head"><h2>History</h2><button type="button" className="dp-icon-button" aria-label="Close history" onClick={onClose}><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg></button></div>
-		{viewing ? <button type="button" className="dp-secondary dp-small-button dp-back" onClick={() => onPick(null)}>Back to the current run</button> : null}
-		{items.length ? <ol>
-			{items.map(item => <li key={item.id}>
-				<button type="button" className={'dp-history-item' + (viewing === item.id ? ' is-active' : '')} disabled={!item.detailed} onClick={() => onPick(item.id)} title={item.detailed ? 'Open this run' : 'Only the summary was kept for this older run'}>
-					<span className={'dp-history-dot tone-' + tone(item.state)} aria-hidden="true" />
-					<span><b>{item.title}</b><small>{new Date(item.startedAt).toLocaleString()}</small><small className="dp-muted">{item.counts}</small></span>
-				</button>
-			</li>)}
-		</ol> : <p className="dp-muted">No runs yet for this architecture.</p>}
-	</aside>;
-}
+// ---- Page ----------------------------------------------------------------------------------
 
 export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: PlanGraphPage }) {
 	const [page, setPage] = useState<PlanGraphPage | undefined>(initial);
 	const [selected, setSelected] = useState('');
 	const [query, setQuery] = useState('');
 	const [filter, setFilter] = useState('all');
-	const [inspectorOpen, setInspectorOpen] = useState(true);
-	const [historyOpen, setHistoryOpen] = useState(false);
-	const [consoleOpen, setConsoleOpen] = useState(true);
+	const [drawer, setDrawer] = useState<'inspector' | 'history' | undefined>(undefined);
+	const [consoleOpen, setConsoleOpen] = useState(false);
 	const [consoleTab, setConsoleTab] = useState<ConsoleTab>('operations');
-	const [groupBy, setGroupBy] = useState<'none' | 'module' | 'service'>('none');
+	const [groupBy, setGroupBy] = useState<GroupBy>('scope');
 	const [collapsed, setCollapsed] = useState<string[]>([]);
 	const [fitSignal, setFitSignal] = useState(0);
 	useEffect(() => {
@@ -398,17 +523,23 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 		host.post({ type: 'ready' });
 		return () => window.removeEventListener('message', listener);
 	}, [host]);
-	// Show the log once the run starts applying: that is where new information appears.
 	const job = page?.job;
 	useEffect(() => { if (job === 'applying') { setConsoleTab('log'); setConsoleOpen(true); } }, [job]);
-	const toggleGroup = useMemo(() => (key: string) => setCollapsed(current => {
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (selected) { setSelected(''); } else { setDrawer(undefined); } } };
+		window.addEventListener('keydown', onKey);
+		return () => window.removeEventListener('keydown', onKey);
+	}, [selected]);
+	const toggleGroup = useCallback((key: string) => setCollapsed(current => {
 		const next = current.includes(key) ? current.filter(k => k !== key) : [...current, key];
 		host.post({ type: 'layout', action: groupBy, value: next });
 		return next;
 	}), [host, groupBy]);
+	const setAllCollapsed = (keys: string[]) => { setCollapsed(keys); host.post({ type: 'layout', action: groupBy, value: keys }); };
+	const select = useCallback((id: string) => { setSelected(id); if (id) { setDrawer('inspector'); } }, []);
 	if (!page) { return <div className="dp-skeleton" aria-busy="true"><span /><span /><span /></div>; }
 	const act = (action: Action) => host.post({ type: 'action', action });
-	const setGrouping = (value: typeof groupBy) => { setGroupBy(value); setCollapsed([]); host.post({ type: 'layout', action: value, value: [] }); };
+	const setGrouping = (value: GroupBy) => { setGroupBy(value); setCollapsed([]); host.post({ type: 'layout', action: value, value: [] }); };
 	const graph = page.graph;
 	const node = graph?.nodes.find(n => n.id === selected);
 	const operation = graph?.operations.find(op => op.address === (node?.address ?? selected));
@@ -416,68 +547,69 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 	const s = page.summary;
 	const busy = page.phase === 'planning' || page.phase === 'confirming' || page.phase === 'running';
 	const destructive = page.destroy || !!(s && (s.delete || s.replace));
-	const minutes = page.expiresInSeconds !== undefined ? Math.ceil(page.expiresInSeconds / 60) : undefined;
-	const offGraph = graph ? graph.operations.filter(op => !op.inGraph).length : 0;
 	const viewingPast = !!page.viewingHistory;
+	const offGraph = graph ? graph.operations.filter(op => !op.inGraph).length : 0;
+	const hint = viewingPast ? 'A past run. Nothing here can change the cloud.'
+		: page.phase === 'planned' && page.expiresInSeconds !== undefined ? `Plan valid for about ${Math.ceil(page.expiresInSeconds / 60)} min`
+			: page.phase === 'running' ? 'Keep this window open'
+				: '';
 	return <div className="dp-app">
-		<header className="dp-header">
+		<header className="dp-top">
 			<div className="dp-title">
 				<span className="dp-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3c3.2 2.2 4.8 5.4 4.6 9.6l2.1 2.6-2.9 1.2-1.6-1.9h-4.4l-1.6 1.9-2.9-1.2 2.1-2.6C7.2 8.4 8.8 5.2 12 3Z" /><circle cx="12" cy="9.6" r="1.6" className="fill" /><path d="M10.6 17.4 12 21l1.4-3.6" /></svg></span>
-				<div>
+				<div className="dp-title-text">
 					<h1>{viewingPast ? 'Past run' : page.destroy ? 'Destroy plan' : 'Deployment Studio'}<span className="dp-arch">{page.architectureName}</span></h1>
 					<p className="dp-muted">{[page.engine, page.target].filter(Boolean).join(' · ') || 'Plan a deployment to review every change before anything happens.'}</p>
 				</div>
+				{page.job ? <span className={'dp-live tone-' + JOB_TONE[page.job]} role="status"><span className="dp-live-dot" aria-hidden="true" />{JOB_LABEL[page.job]}{page.phase === 'running' && page.durationMs !== undefined ? <span className="dp-live-time">{duration(page.durationMs)}</span> : null}</span> : null}
 			</div>
-			<div className="dp-header-tools">
-				{page.job ? <span className={'dp-live tone-' + JOB_TONE[page.job]} role="status"><span className="dp-live-dot" aria-hidden="true" />{JOB_LABEL[page.job]}{page.phase === 'running' && page.durationMs !== undefined ? <span className="dp-live-time">{duration(page.durationMs)}</span> : null}</span> : <span className="dp-live tone-neutral" role="status"><span className="dp-live-dot" aria-hidden="true" />No plan</span>}
-				<button type="button" className={'dp-secondary dp-small-button' + (historyOpen ? ' is-on' : '')} aria-pressed={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>History{page.history.length ? ` (${page.history.length})` : ''}</button>
+			<div className="dp-top-actions">
+				{hint ? <span className="dp-hint dp-muted">{hint}</span> : null}
+				<button type="button" className={'dp-btn' + (drawer === 'history' ? ' is-on' : '')} aria-pressed={drawer === 'history'} onClick={() => setDrawer(drawer === 'history' ? undefined : 'history')}>History{page.history.length ? ` · ${page.history.length}` : ''}</button>
+				{page.phase === 'planned' && !viewingPast ? <button type="button" className="dp-btn" onClick={() => act('discard')}>Discard</button> : null}
+				{!viewingPast ? <button type="button" className="dp-btn" disabled={busy} onClick={() => act('plan')}>{graph ? 'Plan again' : 'Plan deployment'}</button> : null}
+				{page.phase === 'planned' && !viewingPast ? <button type="button" className={destructive ? 'dp-btn dp-danger' : 'dp-btn dp-primary'} disabled={!page.canApprove} onClick={() => act('confirm')}>{page.destroy ? 'Destroy…' : 'Approve and deploy…'}</button> : null}
 			</div>
 		</header>
-		{page.tiles.length ? <Tiles tiles={page.tiles} /> : null}
-		<section className="dp-card dp-stages" aria-label="Stages"><StageTimeline stages={page.stages} /></section>
-		{page.notice ? <p className={'dp-notice tone-' + page.notice.tone} role="status">{page.notice.text}</p> : null}
-		{destructive && page.phase === 'planned' ? <p className="dp-alert dp-wide" role="note"><b>{page.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</b> Check them in the graph before you deploy.</p> : null}
-		<div className={'dp-workspace' + (inspectorOpen || historyOpen ? ' has-side' : '')}>
-			<section className="dp-card dp-graph-card" aria-label="Changed resources">
-				<div className="dp-card-head">
-					<h2>Changed resources <span className="dp-muted">{graph ? `${graph.nodes.filter(n => n.action !== 'context').length} in view` : ''}</span></h2>
-					{graph ? <div className="dp-controls">
-						<input type="search" placeholder="Search resources" aria-label="Search resources" value={query} onChange={e => setQuery(e.target.value)} />
-						<select aria-label="Filter by action" value={filter} onChange={e => setFilter(e.target.value)}>
-							<option value="all">All changes</option><option value="create">Create</option><option value="update">Update</option><option value="replace">Replace</option><option value="delete">Destroy</option>
-						</select>
-						<select aria-label="Group by" value={groupBy} onChange={e => setGrouping(e.target.value as typeof groupBy)}>
-							<option value="none">No groups</option><option value="module">Group by module</option><option value="service">Group by service</option>
-						</select>
-						<label className="dp-switch"><input type="checkbox" checked={page.includeContext} onChange={e => host.post({ type: 'context', value: e.target.checked })} /> Connected</label>
-						<button type="button" className="dp-secondary dp-small-button" onClick={() => setFitSignal(n => n + 1)} title="Fit the graph to the view">Fit</button>
-						<button type="button" className="dp-secondary dp-small-button" onClick={() => { setQuery(''); setFilter('all'); setSelected(''); setFitSignal(n => n + 1); }} title="Clear search, filter and selection">Reset</button>
-						{!inspectorOpen && !historyOpen ? <button type="button" className="dp-secondary dp-small-button" onClick={() => setInspectorOpen(true)}>Inspector</button> : null}
-					</div> : null}
-				</div>
-				{graph && graph.groups.length && groupBy !== 'none' ? <div className="dp-groups" role="group" aria-label="Groups">
-					{graph.groups.map(g => <button key={g.key} type="button" className={'dp-chip' + (g.collapsed ? ' is-collapsed' : '')} aria-pressed={g.collapsed} onClick={() => toggleGroup(g.key)} title={g.collapsed ? 'Expand' : 'Collapse'}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d={g.collapsed ? 'm9 6 6 6-6 6' : 'm6 9 6 6 6-6'} /></svg>{g.label}<span className="dp-count">{g.size}</span>
-					</button>)}
+		<StageRail stages={page.stages} page={page} />
+		<main className="dp-main">
+			{page.notice || (destructive && page.phase === 'planned') || offGraph ? <div className="dp-banners">
+				{page.notice ? <p className={'dp-banner tone-' + page.notice.tone} role="status">{page.notice.text}</p> : null}
+				{destructive && page.phase === 'planned' ? <p className="dp-banner tone-delete" role="note"><b>{page.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</b> Check them before you deploy.</p> : null}
+				{offGraph ? <p className="dp-banner tone-neutral">{offGraph} change{offGraph === 1 ? ' is' : 's are'} not drawn (module or data resources). See Operations.</p> : null}
+			</div> : null}
+			<div className="dp-canvas">
+				{graph ? <ReactFlowProvider><Graph page={page} selected={selected} onSelect={select} query={query} filter={filter} onToggleGroup={toggleGroup} fitSignal={fitSignal} /></ReactFlowProvider>
+					: <div className="dp-empty">
+						<div className="dp-empty-orb" aria-hidden="true"><Icon d="M12 3c3.2 2.2 4.8 5.4 4.6 9.6l2.1 2.6-2.9 1.2-1.6-1.9h-4.4l-1.6 1.9-2.9-1.2 2.1-2.6C7.2 8.4 8.8 5.2 12 3Z" /></div>
+						<b>{page.phase === 'planning' ? 'Planning with refresh and state locking…' : 'No plan yet'}</b>
+						<span className="dp-muted">{page.phase === 'planning' ? 'The graph appears when Terraform has finished the plan.' : 'Plan a deployment to see what Terraform would change, where it deploys it, and in what order.'}</span>
+						{page.phase !== 'planning' && !viewingPast ? <button type="button" className="dp-btn dp-primary" onClick={() => act('plan')}>Plan deployment</button> : null}
+					</div>}
+				{graph ? <div className="dp-toolbar" role="toolbar" aria-label="Graph tools">
+					<span className="dp-search"><Icon d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm9 3-4.5-4.5" /><input type="search" placeholder="Find a resource" aria-label="Find a resource" value={query} onChange={e => setQuery(e.target.value)} /></span>
+					<select aria-label="Filter by action" value={filter} onChange={e => setFilter(e.target.value)}>
+						<option value="all">All changes</option><option value="create">Create</option><option value="update">Update</option><option value="replace">Replace</option><option value="delete">Destroy</option>
+					</select>
+					<select aria-label="Blocks" value={groupBy} onChange={e => setGrouping(e.target.value as GroupBy)}>
+						<option value="scope">Blocks: deploy scope</option><option value="module">Blocks: module</option><option value="service">Blocks: service</option><option value="none">No blocks</option>
+					</select>
+					{groupBy !== 'none' && graph.lanes.length > 1 ? (collapsed.length ? <button type="button" className="dp-btn" onClick={() => setAllCollapsed([])} title="Expand every block">Expand all</button>
+						: <button type="button" className="dp-btn" onClick={() => setAllCollapsed(graph.lanes.filter(l => l.kind !== 'none').map(l => l.key))} title="Collapse every block into one node">Collapse all</button>) : null}
+					<label className="dp-switch" title="Show unchanged resources that a change depends on"><input type="checkbox" checked={page.includeContext} onChange={e => host.post({ type: 'context', value: e.target.checked })} /> Dependencies</label>
+					<span className="dp-toolbar-sep" />
+					<button type="button" className="dp-btn" onClick={() => setFitSignal(n => n + 1)} title="Fit the graph to the view">Fit</button>
+					<button type="button" className="dp-btn" onClick={() => { setQuery(''); setFilter('all'); setSelected(''); setFitSignal(n => n + 1); }} title="Clear find, filter and selection">Reset</button>
+					{drawer === undefined ? <button type="button" className="dp-btn" onClick={() => setDrawer('inspector')}>Details</button> : null}
 				</div> : null}
-				<div className="dp-graph" role="group" aria-label="Changed resources graph" style={graph ? { height: graphHeight(graph.nodes) } : undefined}>
-					{graph ? <ReactFlowProvider><Graph page={page} selected={selected} onSelect={setSelected} query={query} filter={filter} onToggleGroup={toggleGroup} fitSignal={fitSignal} /></ReactFlowProvider>
-						: <div className="dp-empty">{page.phase === 'planning' ? 'Planning with refresh and state locking…' : 'No plan yet. Plan a deployment to see what would change.'}</div>}
-				</div>
-				<p className="dp-caption dp-muted">{offGraph ? `${offGraph} change${offGraph === 1 ? ' is' : 's are'} not on the canvas and listed under Operations. ` : ''}Dependencies run left to right. Only changed resources and their direct connections are drawn; the full topology stays in the canvas.</p>
-			</section>
-			{historyOpen ? <History items={page.history} viewing={page.viewingHistory} onPick={id => { setSelected(''); host.post({ type: 'history', value: id }); }} onClose={() => setHistoryOpen(false)} />
-				: inspectorOpen ? <Inspector page={page} node={node} operation={operation} timing={timing} onClose={() => setInspectorOpen(false)} /> : null}
-		</div>
-		<Console page={page} selected={selected} onSelect={id => { setSelected(id); if (!inspectorOpen && !historyOpen) { setInspectorOpen(true); } }} query={query} filter={filter} open={consoleOpen} onOpen={setConsoleOpen} tab={consoleTab} onTab={setConsoleTab} onExport={() => act('export')} />
-		<footer className="dp-footer">
-			<span className="dp-muted">{viewingPast ? 'A past run. Nothing here can change the cloud.' : page.phase === 'planned' && minutes !== undefined ? `Plan valid for about ${minutes} min. Deploy applies exactly this plan.` : page.phase === 'running' ? 'Keep this window open. Stopping an apply part-way is not supported, so there is no cancel.' : 'Plans use refresh and state locking. Nothing changes until you confirm. A retry always plans again.'}</span>
-			<span className="dp-actions">
-				<button type="button" className="dp-secondary" onClick={() => act('log')}>Open log</button>
-				{page.phase === 'planned' && !viewingPast ? <button type="button" className="dp-secondary" onClick={() => act('discard')}>Discard plan</button> : null}
-				{!viewingPast ? <button type="button" className="dp-secondary" disabled={busy} onClick={() => act('plan')}>{graph ? 'Plan again' : 'Plan deployment'}</button> : null}
-				{page.phase === 'planned' && !viewingPast ? <button type="button" className={destructive ? 'dp-danger' : 'dp-primary'} disabled={!page.canApprove} onClick={() => act('confirm')}>{page.destroy ? 'Destroy…' : 'Approve and deploy…'}</button> : null}
-			</span>
-		</footer>
+				{graph ? <div className="dp-legend" aria-label="Legend">
+					<span><i className="tone-create" />Create</span><span><i className="tone-update" />Update</span><span><i className="tone-replace" />Replace</span><span><i className="tone-delete" />Destroy</span>
+					<span className="dp-legend-sep" /><span><i className="tone-running" />Applying</span><span><i className="tone-done" />Done</span><span><i className="tone-error" />Failed</span>
+				</div> : null}
+				{drawer === 'history' ? <History items={page.history} viewing={page.viewingHistory} onPick={id => { setSelected(''); host.post({ type: 'history', value: id }); }} onClose={() => setDrawer(undefined)} />
+					: drawer === 'inspector' ? <Inspector page={page} node={node} operation={operation} timing={timing} onClose={() => { setDrawer(undefined); setSelected(''); }} onReveal={id => host.post({ type: 'reveal', value: id })} /> : null}
+			</div>
+			<Console page={page} selected={selected} onSelect={select} query={query} filter={filter} open={consoleOpen} onOpen={setConsoleOpen} tab={consoleTab} onTab={setConsoleTab} onExport={() => act('export')} />
+		</main>
 	</div>;
 }

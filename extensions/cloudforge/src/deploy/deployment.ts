@@ -71,7 +71,8 @@ export interface DeploymentProgress {
 	readonly state: DeploymentState;
 	readonly destroy: boolean;
 	readonly durationMs: number;
-	readonly resources: readonly { readonly address: string; readonly action: string; readonly status: 'running' | 'complete' | 'errored' }[];
+	/** `elapsedSeconds` is the engine's own count for the resource, when it reported one. */
+	readonly resources: readonly { readonly address: string; readonly action: string; readonly status: 'running' | 'complete' | 'errored'; readonly elapsedSeconds?: number }[];
 	readonly changeSummary?: { readonly add: number; readonly change: number; readonly remove: number };
 	readonly outputs: readonly { readonly name: string; readonly sensitive: boolean }[];
 	readonly diagnostics: readonly DeploymentDiagnostic[];
@@ -215,7 +216,7 @@ export function parseDeploymentProgress(value: unknown): DeploymentProgress | un
 			const address = text(item.address);
 			const action = text(item.action, 32) ?? 'change';
 			return address && typeof item.status === 'string' && resourceStatuses.has(item.status)
-				? [{ address, action, status: item.status as 'running' | 'complete' | 'errored' }]
+				? [{ address, action, status: item.status as 'running' | 'complete' | 'errored', ...(Number.isSafeInteger(item.elapsedSeconds) && (item.elapsedSeconds as number) >= 0 ? { elapsedSeconds: item.elapsedSeconds as number } : {}) }]
 				: [];
 		})
 		: [];

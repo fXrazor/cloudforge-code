@@ -26,6 +26,10 @@ Reusable: the `apply -json` projection (already value-free), the Stage 13 event 
 - `src/deploy/deployObservability.ts`: job lifecycle status, stage timeline, per-resource timings, structured log, raw redacted lines, diagnostics with separate suggestions, sanitized export.
 - Studio: stage timeline with observed start/end/duration and warning/error counts; horizontal dependency layout (longest-path layers + 4 barycenter sweeps to reduce crossings); compact nodes with the catalogue icon, name, type and status; group by module or by service with collapse; search, filter, Fit, Reset; minimap above 8 nodes; dependency highlighting on selection; collapsible inspector (right) and console (bottom: operations, log, raw redacted, diagnostics, with search, level filter, pause, autoscroll, export); history panel.
 
+### Second design (13 December late)
+
+The Studio is graph-first: circular resource nodes, dependency-level columns and scope blocks that show where Terraform deploys each resource (module from the address; otherwise the nearest resource group, VPC or project it depends on; a tie or nothing stays in the provider account block, so nothing is guessed). Block headers show change counts while planning and "x of y done" from reported statuses while applying. Chrome is slim or floating (canvas-first rule). The backend adds the engine's per-resource `@timestamp` and `elapsed_seconds` to resource results.
+
 ## 3. Rules kept
 
 - Statuses come only from engine messages. A resource the engine never mentioned stays Queued while running and shows Not run afterwards. No percentages and no estimated finish time; elapsed seconds are labelled as the engine's.

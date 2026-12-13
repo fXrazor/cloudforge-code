@@ -20,6 +20,15 @@ Dale picked "add graph + steps" for the 1 Dec v5 mockup (copy in project files `
 - Sidebar: step bar and an "Open Deployment Studio" link; command `cloudforge.deploy.openPlanGraph` (view title button).
 - Checks: extension 360 pass (1 skipped), tsc clean; Studio 545/545, Studio tsc clean, bundle built.
 
+### Deployment Studio redesign (same branch, 13 December late)
+
+Dale: "less cramped, better layout and visibility", circular nodes, blocks for what Terraform deploys into. Dale chose PR 75 + backend #39 over the PC branch `claude/project-thread-0pwmil` (not merged; its "Show in design", per-block progress, Collapse all and engine per-resource times were ported here).
+- `deployPlanModel.ts`: default `groupBy: 'scope'`; lanes (`PlanLane`) for module / resource group, VPC, project (nearest container among dependencies; a tie stays in the provider lane) / provider account. Layout is lane-major, then barycenter sweeps inside each lane. ROW_HEIGHT 132, COLUMN_WIDTH 230, NODE_WIDTH 168.
+- `studio/src/deployPlan/DeployPlanApp.tsx` + `deployPlan.css` rewritten: full-height graph, top bar, stage rail with counts, banner strip, floating toolbar, legend, inspector / history drawer, console dock. Readable-zoom fit (0.9 floor). Container-to-member edges hidden unless the container is selected.
+- `onReveal` (panel message `reveal`) runs `cloudforge.revealNodeInCanvas`.
+- Resource results may carry `elapsedSeconds`; `resourceTimings(events, resources)` fills gaps.
+- Screenshots: project files `deployment-center/redesign/`. Checklist steps 32–34, 36, 46–47.
+
 ### Live observability (same branch, 13 December night)
 
 Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" brief. Findings, rules and gaps: `docs/cloudforge/deployment-observability.md`. Paired backend PR cloudforge-backend #39 (branch `claude/project-thread-guyxdz`): `pollDeployment` streams `apply -json` events with `afterSeq` / `nextSeq` / `cursorGap`.

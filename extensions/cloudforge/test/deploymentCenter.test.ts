@@ -300,3 +300,41 @@ test('history keeps events and operations for recent runs and records cancelled 
 	for (let i = 0; i < MAX_DETAILED_RUNS + 2; i++) { history = recordRun(history, { ...run, id: i.toString(16).padStart(32, '0') }); }
 	assert.equal(history.filter(r => r.events).length, MAX_DETAILED_RUNS, 'older runs keep only the summary');
 });
+
+test('scope blocks: resource group, nearest container, module, provider; ambiguous stays in the provider block', () => {
+	const plan = parsePreparedDeployment({ status: 'ready', deploymentId: 'c'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', summary: { create: 6 },
+		resourceChanges: ['azurerm_resource_group.main', 'azurerm_virtual_network.hub', 'azurerm_subnet.app', 'azurerm_key_vault.kv', 'azurerm_monitor_diagnostic_setting.diag', 'module.dns.azurerm_dns_zone.zone']
+			.map(address => ({ address, actionKind: 'create' })) })!;
+	const node = (id: string, resourceType: string, name: string) => ({ id, kind: 'resource', resourceType, name, label: name });
+	const graph = {
+		nodes: [node('rg', 'azurerm_resource_group', 'main'), node('shared', 'azurerm_resource_group', 'shared'), node('vnet', 'azurerm_virtual_network', 'hub'), node('snet', 'azurerm_subnet', 'app'),
+			node('kv', 'azurerm_key_vault', 'kv'), node('diag', 'azurerm_monitor_diagnostic_setting', 'diag'), node('zone', 'azurerm_dns_zone', 'zone')],
+		edges: [['vnet', 'rg'], ['snet', 'vnet'], ['kv', 'shared'], ['diag', 'vnet'], ['diag', 'kv'], ['zone', 'rg']].map(([fromId, toId]) => ({ fromId, toId, kind: 'reference' })),
+	};
+	const g = buildPlanGraph(plan, graph, { includeContext: true, phase: 'planned' });
+	const groupOf = (id: string) => g.nodes.find(n => n.id === id)?.group;
+	assert.equal(groupOf('rg'), 'scope:rg', 'a resource group is its own block');
+	assert.equal(groupOf('vnet'), 'scope:rg', 'direct reference');
+	assert.equal(groupOf('snet'), 'scope:rg', 'nearest container through the virtual network');
+	assert.equal(groupOf('kv'), 'scope:shared');
+	assert.equal(groupOf('diag'), 'provider:azure', 'two containers equally near: no guess');
+	assert.equal(groupOf('zone'), 'module.dns', 'module addresses win over references');
+	const lanes = new Map(g.lanes.map(l => [l.key, l]));
+	assert.equal(lanes.get('scope:rg')!.kind, 'resourceGroup');
+	assert.equal(lanes.get('scope:rg')!.label, 'Resource group · main');
+	assert.equal(lanes.get('module.dns')!.kind, 'module');
+	assert.equal(lanes.get('provider:azure')!.kind, 'provider');
+	// Blocks do not overlap and every node sits inside its block.
+	const ordered = [...g.lanes].sort((a, b) => a.y - b.y);
+	ordered.slice(1).forEach((lane, i) => assert.ok(lane.y >= ordered[i].y + ordered[i].height));
+	for (const n of g.nodes) {
+		const lane = lanes.get(n.group!)!;
+		assert.ok(n.y >= lane.y && n.y < lane.y + lane.height, n.id);
+	}
+
+	const collapsed = buildPlanGraph(plan, graph, { includeContext: true, phase: 'planned', collapsed: new Set(['scope:rg']) });
+	const summary = collapsed.nodes.find(n => n.id === 'group:scope:rg')!;
+	assert.equal(summary.members, 3);
+	assert.equal(summary.label, 'Resource group · main');
+	assert.ok(collapsed.lanes.find(l => l.key === 'scope:rg')!.collapsed);
+});

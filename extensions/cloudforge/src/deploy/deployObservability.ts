@@ -192,7 +192,7 @@ export interface ResourceTiming {
 }
 
 /** Each resource's reported start, finish and elapsed time, from the event log. */
-export function resourceTimings(events: readonly DeploymentEvent[]): Map<string, ResourceTiming> {
+export function resourceTimings(events: readonly DeploymentEvent[], reported: DeploymentProgress['resources'] = []): Map<string, ResourceTiming> {
 	const out = new Map<string, { address: string; action?: string; status: ResourceTiming['status']; startedAtMs?: number; endedAtMs?: number; elapsedSeconds?: number; provisioners: { name: string; status: string }[] }>();
 	for (const event of events) {
 		if (!event.address || (event.kind !== 'resource' && event.kind !== 'progress' && event.kind !== 'provisioner')) {
@@ -210,6 +210,16 @@ export function resourceTimings(events: readonly DeploymentEvent[]): Map<string,
 			if (event.status === 'complete' || event.status === 'errored') { item.status = event.status; item.endedAtMs = event.atMs; }
 		}
 		out.set(event.address, item);
+	}
+	// The service's resource list also carries the engine's elapsed seconds, which covers
+	// resources whose events were dropped from the live window.
+	for (const resource of reported) {
+		const item = out.get(resource.address);
+		if (!item) {
+			out.set(resource.address, { address: resource.address, action: resource.action, status: resource.status, provisioners: [], ...(resource.elapsedSeconds !== undefined ? { elapsedSeconds: resource.elapsedSeconds } : {}) });
+		} else if (item.elapsedSeconds === undefined && resource.elapsedSeconds !== undefined) {
+			item.elapsedSeconds = resource.elapsedSeconds;
+		}
 	}
 	return out as Map<string, ResourceTiming>;
 }

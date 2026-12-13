@@ -3330,7 +3330,7 @@ export function activate(context: ExtensionContext): void {
 	let deployCancelled = false;
 	/** Past run shown in the Studio instead of the live one (presentation state only). */
 	let deployViewingHistory: string | undefined;
-	let deployGroupBy: GroupBy = 'none';
+	let deployGroupBy: GroupBy = 'scope';
 	let deployCollapsed = new Set<string>();
 	/** The run being applied, kept so a window reload can pick it up again. */
 	const DEPLOY_ACTIVE_KEY = 'cloudforge.deploy.active';
@@ -3407,7 +3407,7 @@ export function activate(context: ExtensionContext): void {
 			...(plan ? { target: describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)) } : {}),
 			...(jobStatus(deployPhase, finalState) ? { job: jobStatus(deployPhase, finalState)! } : {}),
 			stages: stageTimeline({ phase: deployPhase, ...(plan ? { plan } : {}), ...(deployPlanStartedAt ? { planStartedAt: deployPlanStartedAt } : {}), ...(reviewed ? { preparedAt: reviewed.preparedAt } : {}), ...(deployStartedAt ? { startedAt: deployStartedAt } : {}), ...(deployProgress ? { progress: deployProgress } : {}), events: deployEvents, ...(finalState ? { finalState } : {}), ...(deployEndedAt ? { endedAt: deployEndedAt } : {}), now: Date.now() }),
-			timings: Object.fromEntries(resourceTimings(deployEvents)),
+			timings: Object.fromEntries(resourceTimings(deployEvents, deployProgress?.resources)),
 			log: { entries: logEntries(deployEvents), raw: rawEventLines(deployEvents), diagnostics: diagnosticViews(diagnostics), gap: deployCursorGap },
 			...(applyStartedAt ? { applyStartedAt } : {}),
 			history,
@@ -3768,6 +3768,8 @@ export function activate(context: ExtensionContext): void {
 		onContext: value => { deployShowConnected = value; void context.workspaceState.update('cloudforge.deploy.showConnected', value); refreshDeployCenter(); },
 		onHistory: id => { deployViewingHistory = id; refreshDeployCenter(); },
 		onLayout: (groupBy, collapsed) => { deployGroupBy = groupBy; deployCollapsed = new Set(collapsed); refreshDeployCenter(); },
+		// Same command as Reveal Resource in Canvas: selects the resource on the design canvas.
+		onReveal: nodeId => void commands.executeCommand('cloudforge.revealNodeInCanvas', nodeId),
 	});
 	resumeDeployment();
 	context.subscriptions.push(

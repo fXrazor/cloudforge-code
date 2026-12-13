@@ -108,9 +108,32 @@ export interface PlanGraph {
 	readonly operations: readonly PlanOperation[];
 	/** Groups in view (when grouping is on), with member counts and whether collapsed. */
 	readonly groups: readonly { readonly key: string; readonly label: string; readonly size: number; readonly collapsed: boolean }[];
+	/** Scope blocks, top to bottom (one unlabelled lane when grouping is off). */
+	readonly lanes: readonly PlanLane[];
+	/** Dependency levels (columns) and the drawn width. */
+	readonly levels: number;
+	readonly width: number;
 }
 
-export type GroupBy = 'none' | 'module' | 'service';
+/**
+ * How the graph is split into blocks. `scope` follows how Terraform places resources: a module,
+ * else the Azure resource group, AWS VPC or Google project a resource sits in (from the
+ * architecture's references), else the provider's account scope.
+ */
+export type GroupBy = 'scope' | 'none' | 'module' | 'service';
+
+export type LaneKind = 'module' | 'resourceGroup' | 'network' | 'project' | 'provider' | 'service' | 'none';
+
+export interface PlanLane {
+	readonly key: string;
+	readonly label: string;
+	readonly kind: LaneKind;
+	/** Top of the block and its height, in graph coordinates. */
+	readonly y: number;
+	readonly height: number;
+	readonly size: number;
+	readonly collapsed: boolean;
+}
 
 const SERVICE_RULES: readonly [string, RegExp][] = [
 	['Network', /network|subnet|vnet|vpc|route|nat|gateway|public_ip|_eip|dns|load_?balancer|_lb|firewall|security_group|nsg|peering|private_endpoint|front_?door|cdn/],
@@ -138,8 +161,12 @@ export function serviceOf(resourceType: string): string {
 
 const STATUS_WEIGHT: Readonly<Record<NodeStatus, number>> = { errored: 5, applying: 4, queued: 3, planned: 2, applied: 1, context: 0 };
 
-export const COLUMN_WIDTH = 290;
-export const ROW_HEIGHT = 96;
+export const COLUMN_WIDTH = 230;
+export const ROW_HEIGHT = 132;
+export const NODE_WIDTH = 168;
+export const LANE_HEADER = 46;
+export const LANE_GAP = 26;
+export const LANE_INSET = 36;
 export const MAX_GRAPH_NODES = 160;
 
 /** `module.net.azurerm_subnet.app[0]` → `azurerm_subnet.app`; data sources are not graph nodes. */
@@ -207,30 +234,86 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		}
 	}
 
-	const groupBy = options.groupBy ?? 'none';
-	const groupOf = (item: { address: string; resourceType: string }) => groupBy === 'module' ? moduleOf(item.address) : groupBy === 'service' ? serviceOf(item.resourceType) : undefined;
+	const groupBy = options.groupBy ?? 'scope';
+	const nodeById = new Map((graph?.nodes ?? []).map(n => [n.id, n]));
+	const providerScope = (type: string): { key: string; label: string; kind: LaneKind } =>
+		type.startsWith('azurerm_') || type.startsWith('azuread_') ? { key: 'provider:azure', label: 'Azure · subscription', kind: 'provider' }
+			: type.startsWith('aws_') ? { key: 'provider:aws', label: 'AWS · account', kind: 'provider' }
+				: type.startsWith('google_') ? { key: 'provider:google', label: 'Google Cloud · project', kind: 'provider' }
+					: { key: 'provider:other', label: 'Other providers', kind: 'provider' };
+	const CONTAINERS: readonly [string, string, LaneKind][] = [['azurerm_resource_group', 'Resource group', 'resourceGroup'], ['aws_vpc', 'VPC', 'network'], ['google_project', 'Project', 'project']];
+	const laneInfo = new Map<string, { label: string; kind: LaneKind }>();
+	const isContainer = (id: string) => CONTAINERS.some(([type]) => type === nodeById.get(id)?.resourceType);
+	// The container a resource deploys into: the nearest resource group, VPC or project among what
+	// it depends on (most Terraform resources name their resource group directly). When two
+	// different containers are equally near, there is no single answer, so it stays in the
+	// provider block rather than guessing.
+	const needs = new Map<string, string[]>();
+	for (const d of deps) { needs.set(d.to, [...(needs.get(d.to) ?? []), d.from]); }
+	const nearestContainer = (id: string): string | undefined => {
+		let frontier = [id];
+		const seen = new Set(frontier);
+		while (frontier.length) {
+			const next: string[] = [];
+			for (const at of frontier) {
+				for (const from of needs.get(at) ?? []) {
+					if (!seen.has(from)) { seen.add(from); next.push(from); }
+				}
+			}
+			const found = [...new Set(next.filter(isContainer))];
+			if (found.length) { return found.length === 1 ? found[0] : undefined; }
+			frontier = next;
+		}
+		return undefined;
+	};
+	const scopeOf = (id: string): string => {
+		const item = included.get(id)!;
+		const mod = moduleOf(item.address);
+		if (mod !== 'root') {
+			laneInfo.set(mod, { label: `Module · ${mod.replace(/module\./g, '').replace(/\./g, ' › ')}`, kind: 'module' });
+			return mod;
+		}
+		const container = CONTAINERS.find(([type]) => type === item.resourceType);
+		const owner = container ? id : nearestContainer(id);
+		if (owner) {
+			const node = nodeById.get(owner)!;
+			const [, word, kind] = CONTAINERS.find(([type]) => type === node.resourceType)!;
+			laneInfo.set(`scope:${owner}`, { label: `${word} · ${node.label || node.name}`, kind });
+			return `scope:${owner}`;
+		}
+		const provider = providerScope(item.resourceType);
+		laneInfo.set(provider.key, provider);
+		return provider.key;
+	};
+	const groupKey = new Map<string, string | undefined>();
+	for (const [id, item] of included) {
+		const key = groupBy === 'scope' ? scopeOf(id) : groupBy === 'module' ? moduleOf(item.address) : groupBy === 'service' ? serviceOf(item.resourceType) : undefined;
+		if (key && !laneInfo.has(key)) { laneInfo.set(key, { label: key === 'root' ? 'Root module' : key, kind: groupBy === 'service' ? 'service' : 'module' }); }
+		groupKey.set(id, key);
+	}
+	const groupOf = (id: string) => groupKey.get(id);
 	const statusOf = (item: { address: string; action: DeploymentActionKind | 'context' }): NodeStatus => item.action === 'context' ? 'context' : statusFor(item.address, item.action, options.phase, options.progress);
 
 	// Collapse: every member of a collapsed group becomes one summary node.
 	const groupSizes = new Map<string, number>();
-	for (const item of included.values()) {
-		const key = groupOf(item);
+	for (const id of included.keys()) {
+		const key = groupOf(id);
 		if (key) { groupSizes.set(key, (groupSizes.get(key) ?? 0) + 1); }
 	}
 	const collapsed = new Set([...(options.collapsed ?? [])].filter(key => groupSizes.has(key)));
 	const visibleId = (id: string) => {
-		const key = groupOf(included.get(id)!);
+		const key = groupOf(id);
 		return key && collapsed.has(key) ? `group:${key}` : id;
 	};
 	const items = new Map<string, { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context' | 'group'; status: NodeStatus; group?: string; members?: number; memberActions?: Partial<Record<DeploymentActionKind, number>> }>();
 	for (const [id, item] of included) {
-		const key = groupOf(item);
+		const key = groupOf(id);
 		const vid = visibleId(id);
 		if (vid === id) {
 			items.set(id, { ...item, status: statusOf(item), ...(key ? { group: key } : {}) });
 			continue;
 		}
-		const existing = items.get(vid) ?? { address: vid, resourceType: '', label: key!, action: 'group' as const, status: 'context' as NodeStatus, group: key!, members: 0, memberActions: {} };
+		const existing = items.get(vid) ?? { address: vid, resourceType: '', label: laneInfo.get(key!)?.label ?? key!, action: 'group' as const, status: 'context' as NodeStatus, group: key!, members: 0, memberActions: {} };
 		const status = statusOf(item);
 		existing.members = (existing.members ?? 0) + 1;
 		if (item.action !== 'context') { existing.memberActions![item.action] = (existing.memberActions![item.action] ?? 0) + 1; }
@@ -267,15 +350,21 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		columns.set(l, [...(columns.get(l) ?? []), id]);
 	}
 	const order = [...columns.keys()].sort((a, b) => a - b);
-	// Start risk-first (then grouped, then by address), then reduce crossings with barycenter
-	// sweeps (Sugiyama): each node moves towards the mean row of its neighbours in the column it
-	// was compared against. Ties keep the earlier order, so the picture is stable.
+	// Lanes (scope blocks) top to bottom: the one whose resources start earliest first.
+	const laneOf = (id: string) => items.get(id)!.group ?? '';
+	const laneKeys = [...new Set([...items.keys()].map(laneOf))];
+	const firstLevel = (key: string) => Math.min(...[...items.keys()].filter(id => laneOf(id) === key).map(id => layer.get(id) ?? 0));
+	laneKeys.sort((a, b) => (firstLevel(a) - firstLevel(b)) || (laneInfo.get(a)?.label ?? a).localeCompare(laneInfo.get(b)?.label ?? b));
+	const laneIndex = new Map(laneKeys.map((key, i) => [key, i]));
+	// Start risk-first within each lane, then reduce crossings with barycenter sweeps
+	// (Sugiyama): each node moves towards the mean row of its neighbours in the column it was
+	// compared against, without leaving its lane. Ties keep the earlier order, so the picture is
+	// stable between refreshes.
 	for (const l of order) {
-		columns.get(l)!.sort((a, b) => (rank[items.get(a)!.action] - rank[items.get(b)!.action]) || (items.get(a)!.group ?? '').localeCompare(items.get(b)!.group ?? '') || items.get(a)!.address.localeCompare(items.get(b)!.address));
+		columns.get(l)!.sort((a, b) => (laneIndex.get(laneOf(a))! - laneIndex.get(laneOf(b))!) || (rank[items.get(a)!.action] - rank[items.get(b)!.action]) || items.get(a)!.address.localeCompare(items.get(b)!.address));
 	}
 	const rowOf = new Map<string, number>();
-	const index = () => { for (const ids of columns.values()) { ids.forEach((id, row) => rowOf.set(id, row)); } };
-	index();
+	for (const ids of columns.values()) { ids.forEach((id, row) => rowOf.set(id, row)); }
 	const neighbours = (id: string, dir: 'in' | 'out') => edgesInView.filter(e => (dir === 'in' ? e.to === id : e.from === id)).map(e => (dir === 'in' ? e.from : e.to));
 	for (let sweep = 0; sweep < 4; sweep++) {
 		const forward = sweep % 2 === 0;
@@ -287,17 +376,27 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 				return [id, near.length ? near.reduce((a, b) => a + b, 0) / near.length : rowOf.get(id)!] as const;
 			}));
 			const before = new Map(ids.map((id, i) => [id, i]));
-			ids.sort((a, b) => (score.get(a)! - score.get(b)!) || (before.get(a)! - before.get(b)!));
+			ids.sort((a, b) => (laneIndex.get(laneOf(a))! - laneIndex.get(laneOf(b))!) || (score.get(a)! - score.get(b)!) || (before.get(a)! - before.get(b)!));
 			ids.forEach((id, row) => rowOf.set(id, row));
 		}
 	}
 	const position = new Map<string, { x: number; y: number }>();
-	const tallest = Math.max(1, ...[...columns.values()].map(c => c.length));
-	order.forEach((l, column) => {
-		const ids = columns.get(l)!;
-		const offset = ((tallest - ids.length) * ROW_HEIGHT) / 2;
-		ids.forEach((id, row) => position.set(id, { x: column * COLUMN_WIDTH, y: offset + row * ROW_HEIGHT }));
-	});
+	const lanes: PlanLane[] = [];
+	const headed = groupBy !== 'none';
+	let top = 0;
+	for (const key of laneKeys) {
+		const perColumn = order.map(l => columns.get(l)!.filter(id => laneOf(id) === key));
+		const rows = Math.max(1, ...perColumn.map(ids => ids.length));
+		const header = headed ? LANE_HEADER : 0;
+		perColumn.forEach((ids, column) => {
+			const offset = ((rows - ids.length) * ROW_HEIGHT) / 2;
+			ids.forEach((id, row) => position.set(id, { x: LANE_INSET + column * COLUMN_WIDTH, y: top + header + 14 + offset + row * ROW_HEIGHT }));
+		});
+		const height = header + 14 + rows * ROW_HEIGHT;
+		const info = laneInfo.get(key);
+		lanes.push({ key, label: info?.label ?? '', kind: headed ? info?.kind ?? 'service' : 'none', y: top, height, size: groupSizes.get(key) ?? perColumn.flat().length, collapsed: collapsed.has(key) });
+		top += height + LANE_GAP;
+	}
 
 	const addressOf = (id: string) => items.get(id)!.address;
 	const nodes: PlanGraphNode[] = [...items.entries()].map(([id, item]) => ({
@@ -315,8 +414,8 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 	}));
 	const statusById = new Map(nodes.map(n => [n.id, n.status]));
 	const edges: PlanGraphEdge[] = edgesInView.map(d => ({ id: `${d.from}>${d.to}`, source: d.from, target: d.to, active: statusById.get(d.from) === 'applying' }));
-	const groups = [...groupSizes.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, size]) => ({ key, label: key === 'root' ? 'Root module' : key, size, collapsed: collapsed.has(key) }));
-	return { nodes, edges, operations, groups };
+	const groups = [...groupSizes.entries()].sort((a, b) => (laneIndex.get(a[0]) ?? 0) - (laneIndex.get(b[0]) ?? 0)).map(([key, size]) => ({ key, label: laneInfo.get(key)?.label ?? key, size, collapsed: collapsed.has(key) }));
+	return { nodes, edges, operations, groups, lanes, levels: order.length, width: LANE_INSET * 2 + Math.max(0, order.length - 1) * COLUMN_WIDTH + NODE_WIDTH };
 }
 
 /** Counts edge crossings between adjacent columns (for tests and layout checks). */
