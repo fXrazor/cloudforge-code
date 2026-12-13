@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 13 December 2026
+
+- **Installer path (overwritten per user request):** `Z:\CFStage\CloudForgeSetup-x64.exe` (`338,585,358` bytes)
+- **Installer SHA-256:** `5f5cbbd6bd2c279e315a20105ca8e5b431dc52f5659489e87a4ec7b6ed13c11c`
+- **Desktop commit (`cloudforge-code:main`):** `ecbca87b88f404d665ff301358732066dd51e267` (`ecbca87b88f4`, staged in `Z:\CFStage\code-1c230e4`, log: `Z:\CFStage\code-ecbca87-package.log`)
+- **Service commit (`cloudforge-backend:main`):** `45c4f18942b5f9a484463d0864330287569bc415` (`45c4f18`, protocol `cloudforge-service-v1` version `1`, x64, staged at `Z:\CFStage\service-45c4f18\cloudforge-service.exe`, `12,174,848` bytes, log: `Z:\CFStage\svc-45c4f18-release.log`)
+- **Service SHA-256:** `196e4c0723c311b557f282ba2ce4545f7898e4cd751c422bfe75f230c63abf21`
+- **Bundled extensions:** `ms-vscode.js-debug@1.140.1` (`7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`), `AykutSarac.jsoncrack-vscode@5.1.0` (`7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`), plus built-in `cloudforge`.
+- **Includes:** All 13 Dec merged work — CF-SDK-002 (Phases 1–8), Existing Terraform / Brainboard ZIP Import, Same-Folder Adoption, Detection Fidelity, True ZIP Export, Guarded Init/tfvars (Slices 1–5), Studio inputs & form refinement, checkbox alignment, Restore Center, and 0.1.0 release identity.
+
 ## Studio checkbox alignment — 13 December 2026
 
 Same desktop worktree and base revision as below. CSS only in `editor-refinement.css` and `cloudlab-layout.css`. Shared native choice sizing prevents the inspector and resource workspace text-field rules stretching checkboxes. Browser measurements on representative markup in light and dark at 320, 480 and 900 px confirmed 15 px squares and aligned labels. Built variable configurator checks confirmed three 15 px checkboxes at each width, Space and label toggling. Impeccable reported pre-existing policy status borders. No backend change. Next verify native high-DPI rendering in the paired desktop.
