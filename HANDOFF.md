@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Cost data contracts — implementation verification, 1 December 2026
+
+The approved `cost-data-contracts` module is implemented in isolated worktrees on `copilot/finops-cost-data-contracts`. Code HEAD tested: `8cc075e26a49357e7f4409da7db4add4966e9356`; Backend HEAD tested: `9bf399fca636034ac3c8f8a70bc1009ef6f538ed`. The worktree changes are uncommitted; no commits or pushes were made.
+
+Studio's TypeScript contract and paired fixtures are in `extensions/cloudforge/studio/src/costData.ts` and `src/fixtures/costData/`. Focused tests passed 6/6, the full Studio suite passed 323/323, and `corepack pnpm@12.16.0 --dir extensions/cloudforge/studio check` passed. Backend's corresponding Rust checks and exact fixture digests are recorded in the Backend handoff.
+
+The shared valid fixture SHA-256 is `97033151EE4C06B7925C99814D0B300CCD9990C032F79733E757D452B04C15CF`; invalid fixture SHA-256 is `4E89A23964C0D5390B24E63BF12F5CF5687104A01352107757E2772E64DB5D97`. Both fixture pairs are byte-identical. No provider API, UI, protocol method, persistence, or dependency was added. Currency-code policy remains a review item before downstream provider modules. Do not start provider catalogue, observed billing, or graph UI work until the user reviews this paired implementation and separately approves the next module.
+
 ## App-scoped deployment runs — documentation review, 1 December 2026
 
 The Stage 13 protocol and fixtures are reviewed and locked. The read-only Code path review is complete. **Today's scope was review and documentation only; no Code implementation, build, or test was run during this review.** `git diff --check` passed in this worktree; the Backend Stage 13 fixture checker passed. Code worktree: `Z:\CloudForge-Code.worktrees\app-scoped-deployment`, branch `agents/app-scoped-deployment-code`, reviewed base revision `57c4dd66367a5dcef8b7636215491e3a118ca264`. Backend implementation worktree: `Z:\CloudForge-Backend.worktrees\app-scoped-deployment-service`, branch `agents/app-scoped-deployment-service`, base `22925ec57e2e7aa970408b6894c26e3a35de312d`; the integration-owner worktree is `Z:\CloudForge-Backend.worktrees\they-ar-ein-z-cloudforge-code-and-z`.
