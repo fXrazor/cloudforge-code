@@ -171,5 +171,10 @@
 	"config.history.maxRevisions": "How many revisions the Restore Center keeps per architecture. Named snapshots are always kept. History lives on this computer, outside the project folder.",
 	"config.history.recordLayoutChanges": "Record canvas layout changes (moving, resizing, drawing) as revisions once you pause. Turn off to record only Terraform changes.",
 	"view.restore": "History Explorer",
-	"viewContainer.restore": "Restore Center"
+	"viewContainer.restore": "Restore Center",
+	"viewContainer.deploy": "Deployment Center",
+	"view.deploy": "Deployments",
+	"command.openDeploymentCenter": "Open Deployment Center",
+	"command.deploy.plan": "Plan Deployment",
+	"command.deploy.openPlanGraph": "Open Deployment Studio"
 }

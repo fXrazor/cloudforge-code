@@ -926,6 +926,24 @@
 				"command": "cloudforge.restoreCenter.copyRevisionId",
 				"title": "%command.restoreCenter.copyRevisionId%",
 				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.openDeploymentCenter",
+				"title": "%command.openDeploymentCenter%",
+				"category": "%displayName%",
+				"icon": "resources/deploy/deploy-mark.svg"
+			},
+			{
+				"command": "cloudforge.deploy.plan",
+				"title": "%command.deploy.plan%",
+				"category": "%displayName%",
+				"icon": "$(checklist)"
+			},
+			{
+				"command": "cloudforge.deploy.openPlanGraph",
+				"title": "%command.deploy.openPlanGraph%",
+				"category": "%displayName%",
+				"icon": "$(type-hierarchy)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -1106,6 +1124,14 @@
 				{
 					"id": "cloudforge.account.google",
 					"name": "%view.account.google%"
+				}
+			],
+			"cloudforge-deploy": [
+				{
+					"id": "cloudforge.deploy",
+					"name": "%view.deploy%",
+					"type": "webview",
+					"icon": "resources/deploy/deploy-mark.svg"
 				}
 			]
 		},
@@ -1595,6 +1621,21 @@
 					"command": "cloudforge.templates.refresh",
 					"when": "view == cloudforge.templates",
 					"group": "navigation@2"
+				},
+				{
+					"command": "cloudforge.deploy.plan",
+					"when": "view == cloudforge.deploy",
+					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.deploy.openPlanGraph",
+					"when": "view == cloudforge.deploy",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.destroyDeployment",
+					"when": "view == cloudforge.deploy",
+					"group": "9_danger@1"
 				}
 			],
 			"view/item/context": [
@@ -1862,6 +1903,11 @@
 					"id": "cloudforge-restore",
 					"title": "%viewContainer.restore%",
 					"icon": "resources/history/restore-mark.svg"
+				},
+				{
+					"id": "cloudforge-deploy",
+					"title": "%viewContainer.deploy%",
+					"icon": "resources/deploy/deploy-mark.svg"
 				},
 				{
 					"id": "cloudforge-providers",

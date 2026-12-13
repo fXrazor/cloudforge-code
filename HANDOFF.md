@@ -15,6 +15,44 @@ Before integration, checks passed with pinned toolchain, Studio build and type c
 Next verify in a full Code OSS window with the paired service, including native dialogs, canvas keyboard placement, 200% zoom and project switching. No package, installer, live deployment or apply. JSON assignments are read-only. Managed deployment includes the selected custom variable file. Architecture bindings are reserved for deployment plans. Complex expressions remain in source. Base IDs are not release hashes.
 
 Integration with current main preserved live schema hydration, region handling, project secrets and custom variable file selection. The deployment review includes the selected file and project bindings. Desktop checks passed with 556 Studio tests and 356 extension tests, one skipped, plus build, both type checks, broker validation and browser round trips with the debug service. Both local engines reached ready using prod.tfvars and a temporary project secret. Run merged Rust tests with isolated service data and one test thread because project secret tests share process environment.
+## Deployment Center (rocket in the activity bar) — 13 December 2026
+
+Branch `claude/project-thread-guyxdz` (cloudforge-code, off `main` `b9dff4b0`). Desktop only; the backend Stage 15 methods (`prepareDeployment`, `startDeployment`, `pollDeployment`) are unchanged. Stage 13 (app-scoped coordinator) is still not implemented; this view is list-first so it can move onto Stage 13's paged operations later.
+
+- New activity bar container `cloudforge-deploy` with Dale's rocket (`resources/deploy/deploy-mark.svg`, viewBox cropped) and webview view `cloudforge.deploy` ("Deployments").
+- Flow split in `extension.ts`: `planDeployment` (refresh plan with locking, kept for review) then `applyReviewedPlan` (native confirm in Electron main, apply, poll every 3 s). The view shows readiness (architecture, canvas saved, editors saved, linked account per cloud), the plan (Create/Update/Replace/Destroy tiles that filter, risk-first operation list with search, plan expiry countdown, destroy/replace warning), live per-resource progress, the result, and run history (last 30 per project in workspace state: counts, duration, engine, account display name; never the signed-in user or outputs). Destroy lives in a collapsed Danger zone.
+- Command Palette Deploy/Destroy and the Studio Deploy tab still run plan + confirm in one go, and now report into the view.
+- Files: `src/deploy/deploymentCenterModel.ts`, `deploymentCenterHtml.ts`, `deploymentCenterView.ts`, `test/deploymentCenter.test.ts`, `package.json`/`package.nls.json`, `extension.ts`.
+- Checks (Linux container): extension `node --test test/*.test.ts` 357 pass, 1 skipped; extension `tsc --noEmit` clean. Not run in the Windows app. Test list: project files `deployment-center/TEST-CHECKLIST.md`.
+- Next: Windows test; then Stage 13 coordinator (shared runs across windows, cursor-paged operations) when approved.
+
+
+### Deployment Studio tab (same branch, 13 December evening)
+
+Dale picked "add graph + steps" for the 1 Dec v5 mockup (copy in project files `deployment-center/mockups/`; written design in backend `docs/superpowers/specs/2026-12-01-app-scoped-run-orchestration-design.md`) and asked for his control-tower reference styling.
+- `src/deploy/deployPlanModel.ts` (no `vscode`): `deploySteps` (Plan → Approve → Apply → Verify), `buildPlanGraph` (changed resources + direct neighbours from the architecture graph, dependencies left of dependents, longest-path layout, live status per resource, module/data resources listed but not drawn), `planTiles`, `runActivity` (only reported events, no made-up percentages).
+- `studio/src/deployPlan/` React Flow page, built as a second Studio entry (`media/studio/deploy-plan.js/.css`, `studio/build.ts`). `src/deploy/deployPlanPanel.ts` opens it as the "Deployment Studio" editor tab; actions go back through the same guarded host flow as the sidebar.
+- Sidebar: step bar and an "Open Deployment Studio" link; command `cloudforge.deploy.openPlanGraph` (view title button).
+- Checks: extension 360 pass (1 skipped), tsc clean; Studio 545/545, Studio tsc clean, bundle built.
+
+### Deployment Studio redesign (same branch, 13 December late)
+
+Dale: "less cramped, better layout and visibility", circular nodes, blocks for what Terraform deploys into. Dale chose PR 75 + backend #39 over the PC branch `claude/project-thread-0pwmil` (not merged; its "Show in design", per-block progress, Collapse all and engine per-resource times were ported here).
+- `deployPlanModel.ts`: default `groupBy: 'scope'`; lanes (`PlanLane`) for module / resource group, VPC, project (nearest container among dependencies; a tie stays in the provider lane) / provider account. Layout is lane-major, then barycenter sweeps inside each lane. ROW_HEIGHT 132, COLUMN_WIDTH 230, NODE_WIDTH 168.
+- `studio/src/deployPlan/DeployPlanApp.tsx` + `deployPlan.css` rewritten: full-height graph, top bar, stage rail with counts, banner strip, floating toolbar, legend, inspector / history drawer, console dock. Readable-zoom fit (0.9 floor). Container-to-member edges hidden unless the container is selected.
+- `onReveal` (panel message `reveal`) runs `cloudforge.revealNodeInCanvas`.
+- Resource results may carry `elapsedSeconds`; `resourceTimings(events, resources)` fills gaps.
+- Screenshots: project files `deployment-center/redesign/`. Checklist steps 32–34, 36, 46–47.
+
+### Live observability (same branch, 13 December night)
+
+Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" brief. Findings, rules and gaps: `docs/cloudforge/deployment-observability.md`. Paired backend PR cloudforge-backend #39 (branch `claude/project-thread-guyxdz`): `pollDeployment` streams `apply -json` events with `afterSeq` / `nextSeq` / `cursorGap`.
+- Electron main (`cloudForgeServiceChannel.ts`) allows `afterSeq` / `maxEvents` on `pollDeployment`.
+- `src/deploy/deployObservability.ts` (no `vscode`): job status, stage timeline, resource timings, structured/raw/diagnostic log views, redaction, export. `deployment.ts` parses events. `deploymentCenterModel.ts`: history keeps events/operations for the 10 newest runs, Cancelled runs.
+- `extension.ts`: `followDeployment` (2 s cursor polling, falls back without events on an older service), reconnect after reload (`cloudforge.deploy.active`), history view, export.
+- `deployPlanModel.ts`: barycenter crossing reduction, group by module/service with collapse, `countCrossings`. Last step renamed Result (no post-apply verification exists).
+- Studio page rebuilt: stage timeline, icons, inspector, console, history, minimap.
+- Not done: cancel during apply, SDK enrichment adapter, durable runs across service restarts (Stage 13). Windows `cargo test` for #39 not run.
 
 ## Existing Terraform Import, Same-Folder Adoption, Brainboard ZIP, Detection Fidelity, ZIP Export & Guarded Init (Slices 1–5) — 13 December 2026
 

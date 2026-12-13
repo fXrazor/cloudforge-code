@@ -1491,10 +1491,20 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			};
 		}
 		case 'pollDeployment': {
-			if (!hasOnlyKeys(value, ['workspaceId', 'deploymentId']) || !isOpaqueId(value.workspaceId) || typeof value.deploymentId !== 'string' || !/^[0-9a-f]{32}$/.test(value.deploymentId)) {
+			if (!hasOnlyKeys(value, ['workspaceId', 'deploymentId', 'afterSeq', 'maxEvents']) || !isOpaqueId(value.workspaceId) || typeof value.deploymentId !== 'string' || !/^[0-9a-f]{32}$/.test(value.deploymentId)) {
 				return undefined;
 			}
-			return { workspaceId: value.workspaceId, deploymentId: value.deploymentId };
+			// Live event cursor (service `pollDeployment` events): whole numbers only.
+			const cursor = (item: unknown, max: number) => typeof item === 'number' && Number.isSafeInteger(item) && item >= 0 && item <= max;
+			if ((value.afterSeq !== undefined && !cursor(value.afterSeq, Number.MAX_SAFE_INTEGER)) || (value.maxEvents !== undefined && !cursor(value.maxEvents, 512))) {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				deploymentId: value.deploymentId,
+				...(value.afterSeq === undefined ? {} : { afterSeq: value.afterSeq }),
+				...(value.maxEvents === undefined ? {} : { maxEvents: value.maxEvents }),
+			};
 		}
 		case 'runEngineInit': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
