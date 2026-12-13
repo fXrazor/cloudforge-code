@@ -97,7 +97,7 @@ function metaExtra(meta: Resource['meta']): ArchNode['extra'] {
 
 function projectionNode(resource: Resource): ArchNode {
 	return {
-		id: resource.id, kind: resource.kind === 'module' ? 'module' : 'resource', type: resourceDefinition(resource).type,
+		id: resource.id, kind: resource.kind === 'module' ? 'module' : resource.blockKind === 'data' ? 'data' : 'resource', type: resourceDefinition(resource).type,
 		parentId: resource.parentId,
 		name: resource.terraformName ?? identifier(resource.name), label: resource.name, x: resource.positions.visual.x, y: resource.positions.visual.y,
 		w: 112, h: 92, config: {}, optional: [], file: resourceSourceFile(resource), extra: metaExtra(resource.meta), outputs: [], hiddenRefs: [],
@@ -224,11 +224,11 @@ export function applyTerraformDraft(architecture: Architecture, code: string, re
 	const file = parseHcl(code); const expected = resourceId ? project.nodes.filter(node => node.id === resourceId) : project.nodes;
 	const needsAdditional = (block: HclBlock): boolean => block.blocks.some(child => child.labels.length > 0 || ['dynamic', 'lifecycle'].includes(child.type) || needsAdditional(child));
 	if (!options?.allowAdditional && file.blocks.some(needsAdditional)) { throw new Error('Use the resource-scoped Terraform editor to review additional configuration. Your draft is retained.'); }
-	if (new Set(expected.map(node => node.type + '.' + node.name)).size !== expected.length || new Set(file.blocks.map(block => block.type + '.' + block.labels.join('.'))).size !== file.blocks.length) { throw new Error('Resolve duplicate Terraform identifiers before applying code.'); }
+	if (new Set(expected.map(node => node.kind + '.' + node.type + '.' + node.name)).size !== expected.length || new Set(file.blocks.map(block => block.type + '.' + block.labels.join('.'))).size !== file.blocks.length) { throw new Error('Resolve duplicate Terraform identifiers before applying code.'); }
 	if (file.blocks.length !== expected.length || Object.keys(file.attrs).length) { throw new Error('Adding or removing resource blocks in code is not supported yet. Your draft is retained.'); }
 	return expected.map(node => {
 		if (node.kind === 'module') { throw new Error('Module code apply requires the typed module contract. Your draft is retained.'); }
-		const block = file.blocks.find(block => block.type === 'resource' && block.labels[0] === node.type && block.labels[1] === node.name);
+		const block = file.blocks.find(block => block.type === (node.kind === 'data' ? 'data' : 'resource') && block.labels[0] === node.type && block.labels[1] === node.name);
 		if (!block) { throw new Error('Resource type and Terraform identifier must stay unchanged in this editor.'); }
 		if (options?.allowAdditional && resourceId) {
 			const resource = architecture.resources.find(resource => resource.id === node.id)!;

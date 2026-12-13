@@ -18,11 +18,13 @@ import { terraformIdentifier } from './resourceHierarchy.ts';
 
 export function nodeAddress(node: Pick<HostNodeSummary, 'kind' | 'resourceType' | 'name'>): string | undefined {
 	if (node.kind === 'module') { return 'module.' + node.name; }
+	if (node.kind === 'data') { return node.resourceType ? 'data.' + node.resourceType + '.' + node.name : undefined; }
 	return node.resourceType ? node.resourceType + '.' + node.name : undefined;
 }
 
 export function resourceIdentity(resource: Resource): string {
-	return resource.kind === 'module' ? 'module.' + terraformIdentifier(resource) : resourceDefinition(resource).type + '.' + terraformIdentifier(resource);
+	if (resource.kind === 'module') { return 'module.' + terraformIdentifier(resource); }
+	return (resource.blockKind === 'data' ? 'data.' : '') + resourceDefinition(resource).type + '.' + terraformIdentifier(resource);
 }
 
 /**

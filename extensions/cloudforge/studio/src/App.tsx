@@ -186,6 +186,8 @@ export function Studio() {
 	pendingConflictsRef.current = pendingConflicts;
 	const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
 	const [liveSchemas, setLiveSchemas] = useState<LiveSchemaMap>({});
+	const liveSchemasRef = useRef<LiveSchemaMap>(liveSchemas);
+	liveSchemasRef.current = liveSchemas;
 	const [schemaPreviews, setSchemaPreviews] = useState<Record<string, SchemaPreview | null>>({});
 	const requestedSchemasRef = useRef<Set<string>>(new Set());
 	const [hostCloudRegions, setHostCloudRegions] = useState<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>({});
@@ -507,9 +509,9 @@ export function Studio() {
 	useEffect(() => {
 		const graph = hostGraphRef.current, base = hostBaselineRef.current, values = sourceValuesRef.current;
 		if (!graph || !base || !values || values.sourceRevision !== graph.sourceRevision) { return; }
-		const hydrated = hydrateResourceValues(base, graph, values.resources, values.variables);
+		const hydrated = hydrateResourceValues(base, graph, values.resources, values.variables, undefined, undefined, liveSchemas);
 		if (hydrated !== base) { dispatch({ type: 'rebase', architecture: hydrated, base }); setHostBaseline(hydrated); hostBaselineRef.current = hydrated; }
-	}, [providerMetadataRevision]);
+	}, [providerMetadataRevision, liveSchemas]);
 	// A generated map already knows each type's icon. Writing that path onto the canvas is presentation
 	// only and never adds an Undo step. The catalogues and the icon library are read after this paint.
 	useEffect(() => { warmProviderCatalogues(); warmIconLibrary(); }, []);
@@ -781,7 +783,7 @@ export function Studio() {
 						break;
 					}
 					const last = lastFileValuesRef.current;
-					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs);
+					const hydrated = hydrateResourceValues(base, graph, parsed.resources, parsed.variables, last?.architectureId === graph.architectureId && !last.values.truncated && !parsed.truncated ? last.values : undefined, parsed.outputs, liveSchemasRef.current);
 					lastFileValuesRef.current = { architectureId: graph.architectureId, values: parsed };
 					setScaffoldInventory(parseScaffoldInventory((incoming.values as { scaffold?: unknown } | null)?.scaffold));
 					sourceValuesRef.current = parsed;
@@ -852,6 +854,7 @@ export function Studio() {
 							parsedValues.variables,
 							last?.architectureId === liveGraph.architectureId && !last.values.truncated && !parsedValues.truncated ? last.values : undefined,
 							parsedValues.outputs,
+							liveSchemasRef.current,
 						);
 						setScaffoldInventory(parseScaffoldInventory((projection.resourceValues as { scaffold?: unknown } | null)?.scaffold));
 						setSourceMeta({ variables: parsedValues.variables, outputs: parsedValues.outputs, variableFiles: parsedValues.variableFiles });
