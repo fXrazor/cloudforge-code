@@ -10,7 +10,7 @@ import { window, type Disposable, type WebviewView, type WebviewViewProvider } f
 import type { DeploymentCenterState } from './deploymentCenterModel.ts';
 import { buildDeploymentCenterHtml } from './deploymentCenterHtml.ts';
 
-export type DeploymentCenterAction = 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph';
+export type DeploymentCenterAction = 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'export';
 
 export interface DeploymentCenterView extends Disposable {
 	update(state: DeploymentCenterState): void;

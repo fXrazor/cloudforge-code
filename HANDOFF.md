@@ -20,6 +20,16 @@ Dale picked "add graph + steps" for the 1 Dec v5 mockup (copy in project files `
 - Sidebar: step bar and an "Open Deployment Studio" link; command `cloudforge.deploy.openPlanGraph` (view title button).
 - Checks: extension 360 pass (1 skipped), tsc clean; Studio 545/545, Studio tsc clean, bundle built.
 
+### Live observability (same branch, 13 December night)
+
+Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" brief. Findings, rules and gaps: `docs/cloudforge/deployment-observability.md`. Paired backend PR cloudforge-backend #39 (branch `claude/project-thread-guyxdz`): `pollDeployment` streams `apply -json` events with `afterSeq` / `nextSeq` / `cursorGap`.
+- Electron main (`cloudForgeServiceChannel.ts`) allows `afterSeq` / `maxEvents` on `pollDeployment`.
+- `src/deploy/deployObservability.ts` (no `vscode`): job status, stage timeline, resource timings, structured/raw/diagnostic log views, redaction, export. `deployment.ts` parses events. `deploymentCenterModel.ts`: history keeps events/operations for the 10 newest runs, Cancelled runs.
+- `extension.ts`: `followDeployment` (2 s cursor polling, falls back without events on an older service), reconnect after reload (`cloudforge.deploy.active`), history view, export.
+- `deployPlanModel.ts`: barycenter crossing reduction, group by module/service with collapse, `countCrossings`. Last step renamed Result (no post-apply verification exists).
+- Studio page rebuilt: stage timeline, icons, inspector, console, history, minimap.
+- Not done: cancel during apply, SDK enrichment adapter, durable runs across service restarts (Stage 13). Windows `cargo test` for #39 not run.
+
 ## Carry-over from integrate and unmerged branches — 13 December 2026
 
 Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `e42eba9a1f`) and the same name in cloudforge-backend (off `main` `adfe6d5`). Audit of `integrate/2026-12-08`, every branch ahead of `main`, and the local branches and worktrees in `Z:\CloudForge-Code` (Codex's work): everything Codex did locally is already on `main` under other commits. Not yet on `main` and carried here:

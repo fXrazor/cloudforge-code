@@ -7,7 +7,7 @@
  * Plan graph for the Deployment Center (design: 1 Dec 2026 mockup v5, project files
  * deployment-center/mockups). Shows only the resources the plan changes plus their immediate
  * neighbours from the architecture graph, laid out dependencies-first, with each resource's live
- * status while the plan applies, and the Plan → Approve → Apply → Verify steps.
+ * status while the plan applies, and the Plan → Approve → Apply → Result steps.
  *
  * Pure functions: the host builds this view model and the React Flow page only draws it, so the
  * same code is tested here. Nothing in it is sent anywhere; values from the plan are addresses and
@@ -15,6 +15,7 @@
  */
 
 import type { DeploymentActionKind, DeploymentProgress, PreparedDeployment } from './deployment.ts';
+import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from './deployObservability.ts';
 import { ACTION_LABEL, type DeploymentPhase, type RunRecord } from './deploymentCenterModel.ts';
 
 export type StepState = 'done' | 'current' | 'failed' | 'todo';
@@ -26,29 +27,32 @@ export interface DeployStep {
 	readonly detail?: string;
 }
 
-/** Where a run is: Plan ready → Approved → Apply → Verify (the result the engine reported). */
+/**
+ * Where a run is: Plan ready → Approved → Apply → Result (what the engine reported). CloudForge
+ * does not re-check the cloud after apply yet, so the last step is not called Verify.
+ */
 export function deploySteps(phase: DeploymentPhase, progress?: DeploymentProgress, finished?: RunRecord): DeployStep[] {
 	const step = (id: DeployStep['id'], label: string, state: StepState, detail?: string): DeployStep => ({ id, label, state, ...(detail ? { detail } : {}) });
 	switch (phase) {
 		case 'idle':
-			return [step('plan', 'Plan', 'todo'), step('approve', 'Approve', 'todo'), step('apply', 'Apply', 'todo'), step('verify', 'Verify', 'todo')];
+			return [step('plan', 'Plan', 'todo'), step('approve', 'Approve', 'todo'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
 		case 'planning':
-			return [step('plan', 'Plan', 'current', 'Planning with refresh and locking'), step('approve', 'Approve', 'todo'), step('apply', 'Apply', 'todo'), step('verify', 'Verify', 'todo')];
+			return [step('plan', 'Plan', 'current', 'Planning with refresh and locking'), step('approve', 'Approve', 'todo'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
 		case 'planned':
-			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approve', 'current', 'Review the changes, then Deploy'), step('apply', 'Apply', 'todo'), step('verify', 'Verify', 'todo')];
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approve', 'current', 'Review the changes, then Deploy'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
 		case 'confirming':
-			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approve', 'current', 'Waiting for your confirmation'), step('apply', 'Apply', 'todo'), step('verify', 'Verify', 'todo')];
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approve', 'current', 'Waiting for your confirmation'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
 		case 'running': {
 			const done = progress?.resources.filter(r => r.status === 'complete').length ?? 0;
-			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Apply', 'current', `${done} done`), step('verify', 'Verify', 'todo')];
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Apply', 'current', `${done} done`), step('verify', 'Result', 'todo')];
 		}
 		case 'finished': {
 			const state = finished?.state ?? progress?.state;
 			if (state === 'succeeded') {
-				return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Applied', 'done'), step('verify', 'Verified', 'done', 'Engine reported success')];
+				return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Applied', 'done'), step('verify', 'Succeeded', 'done', 'Engine reported success')];
 			}
 			const detail = state === 'interrupted' ? 'Interrupted, outcome unknown' : state === 'failed' ? 'Failed' : 'Outcome unknown';
-			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Apply', 'failed', detail), step('verify', 'Verify', 'todo', 'Plan again to check the state')];
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Apply', 'failed', detail), step('verify', 'Result', 'todo', 'Plan again to check the state')];
 		}
 	}
 }
@@ -67,8 +71,13 @@ export interface PlanGraphNode {
 	readonly address: string;
 	readonly resourceType: string;
 	readonly label: string;
-	readonly action: DeploymentActionKind | 'context';
+	readonly action: DeploymentActionKind | 'context' | 'group';
 	readonly status: NodeStatus;
+	/** Module or service group key, when grouping is on. */
+	readonly group?: string;
+	/** For a collapsed group: how many resources it stands for, and their actions. */
+	readonly members?: number;
+	readonly memberActions?: Readonly<Partial<Record<DeploymentActionKind, number>>>;
 	readonly x: number;
 	readonly y: number;
 	/** Addresses this resource needs first (its dependencies in view). */
@@ -97,9 +106,39 @@ export interface PlanGraph {
 	readonly nodes: readonly PlanGraphNode[];
 	readonly edges: readonly PlanGraphEdge[];
 	readonly operations: readonly PlanOperation[];
+	/** Groups in view (when grouping is on), with member counts and whether collapsed. */
+	readonly groups: readonly { readonly key: string; readonly label: string; readonly size: number; readonly collapsed: boolean }[];
 }
 
-export const COLUMN_WIDTH = 270;
+export type GroupBy = 'none' | 'module' | 'service';
+
+const SERVICE_RULES: readonly [string, RegExp][] = [
+	['Network', /network|subnet|vnet|vpc|route|nat|gateway|public_ip|_eip|dns|load_?balancer|_lb|firewall|security_group|nsg|peering|private_endpoint|front_?door|cdn/],
+	['Data', /sql|database|_db_|postgres|mysql|cosmos|redis|dynamodb|rds|bigquery|spanner|elasticache|data_factory|synapse/],
+	['Compute', /virtual_machine|_vm|instance|scale_set|compute|kubernetes|aks|eks|gke|container|function|app_service|web_app|lambda|batch|availability_set/],
+	['Storage', /storage|bucket|_s3|disk|blob|file_share|efs|backup/],
+	['Identity and security', /role|iam|identity|key_vault|kms|policy|secret|certificate|user_assigned/],
+	['Monitoring', /monitor|log_analytics|insights|alarm|diagnostic|cloudwatch|logging|alert/],
+	['Resource groups', /resource_group|project$|_folder$/],
+];
+
+/** `module.net.module.sub.azurerm_subnet.app` → `module.net.module.sub`; root resources → `root`. */
+export function moduleOf(address: string): string {
+	const parts = address.replace(/\[[^\]]*\]/g, '').split('.');
+	const out: string[] = [];
+	for (let i = 0; i + 1 < parts.length && parts[i] === 'module'; i += 2) { out.push(`module.${parts[i + 1]}`); }
+	return out.length ? out.join('.') : 'root';
+}
+
+/** A broad service family for a resource type, for grouping only. */
+export function serviceOf(resourceType: string): string {
+	const type = resourceType.replace(/^(azurerm|azuread|aws|google|google-beta|kubernetes|helm)_/, '_').toLowerCase();
+	return SERVICE_RULES.find(([, test]) => test.test(type))?.[0] ?? 'Other';
+}
+
+const STATUS_WEIGHT: Readonly<Record<NodeStatus, number>> = { errored: 5, applying: 4, queued: 3, planned: 2, applied: 1, context: 0 };
+
+export const COLUMN_WIDTH = 290;
 export const ROW_HEIGHT = 96;
 export const MAX_GRAPH_NODES = 160;
 
@@ -125,7 +164,7 @@ function statusFor(address: string, action: DeploymentActionKind, phase: Deploym
  * longest-path layering, left to right, rows sorted risk-first then by address, so the picture is
  * stable between refreshes.
  */
-export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGraphInput | undefined, options: { includeContext: boolean; phase: DeploymentPhase; progress?: DeploymentProgress }): PlanGraph {
+export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGraphInput | undefined, options: { includeContext: boolean; phase: DeploymentPhase; progress?: DeploymentProgress; groupBy?: GroupBy; collapsed?: ReadonlySet<string> }): PlanGraph {
 	const changes = plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read');
 	// Graph nodes by `type.name`.
 	const byKey = new Map<string, ArchitectureGraphInput['nodes'][number]>();
@@ -168,53 +207,135 @@ export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGrap
 		}
 	}
 
-	const inView = deps.filter(d => included.has(d.from) && included.has(d.to));
+	const groupBy = options.groupBy ?? 'none';
+	const groupOf = (item: { address: string; resourceType: string }) => groupBy === 'module' ? moduleOf(item.address) : groupBy === 'service' ? serviceOf(item.resourceType) : undefined;
+	const statusOf = (item: { address: string; action: DeploymentActionKind | 'context' }): NodeStatus => item.action === 'context' ? 'context' : statusFor(item.address, item.action, options.phase, options.progress);
+
+	// Collapse: every member of a collapsed group becomes one summary node.
+	const groupSizes = new Map<string, number>();
+	for (const item of included.values()) {
+		const key = groupOf(item);
+		if (key) { groupSizes.set(key, (groupSizes.get(key) ?? 0) + 1); }
+	}
+	const collapsed = new Set([...(options.collapsed ?? [])].filter(key => groupSizes.has(key)));
+	const visibleId = (id: string) => {
+		const key = groupOf(included.get(id)!);
+		return key && collapsed.has(key) ? `group:${key}` : id;
+	};
+	const items = new Map<string, { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context' | 'group'; status: NodeStatus; group?: string; members?: number; memberActions?: Partial<Record<DeploymentActionKind, number>> }>();
+	for (const [id, item] of included) {
+		const key = groupOf(item);
+		const vid = visibleId(id);
+		if (vid === id) {
+			items.set(id, { ...item, status: statusOf(item), ...(key ? { group: key } : {}) });
+			continue;
+		}
+		const existing = items.get(vid) ?? { address: vid, resourceType: '', label: key!, action: 'group' as const, status: 'context' as NodeStatus, group: key!, members: 0, memberActions: {} };
+		const status = statusOf(item);
+		existing.members = (existing.members ?? 0) + 1;
+		if (item.action !== 'context') { existing.memberActions![item.action] = (existing.memberActions![item.action] ?? 0) + 1; }
+		if (STATUS_WEIGHT[status] > STATUS_WEIGHT[existing.status]) { existing.status = status; }
+		items.set(vid, existing);
+	}
+
 	const seen = new Set<string>();
-	const edgesInView = inView.filter(d => { const k = `${d.from}>${d.to}`; if (seen.has(k)) { return false; } seen.add(k); return true; });
+	const edgesInView: { from: string; to: string }[] = [];
+	for (const d of deps) {
+		if (!included.has(d.from) || !included.has(d.to)) { continue; }
+		const from = visibleId(d.from);
+		const to = visibleId(d.to);
+		const k = `${from}>${to}`;
+		if (from === to || seen.has(k)) { continue; }
+		seen.add(k);
+		edgesInView.push({ from, to });
+	}
 
 	// Longest-path layers with a pass limit, so a cycle cannot loop forever.
-	const layer = new Map<string, number>([...included.keys()].map(id => [id, 0]));
-	for (let pass = 0; pass < included.size; pass++) {
+	const layer = new Map<string, number>([...items.keys()].map(id => [id, 0]));
+	for (let pass = 0; pass < items.size; pass++) {
 		let changed = false;
 		for (const { from, to } of edgesInView) {
 			const next = (layer.get(from) ?? 0) + 1;
-			if (next > (layer.get(to) ?? 0) && next < included.size) { layer.set(to, next); changed = true; }
+			if (next > (layer.get(to) ?? 0) && next < items.size) { layer.set(to, next); changed = true; }
 		}
 		if (!changed) { break; }
 	}
-	const rank: Record<string, number> = { delete: 0, replace: 1, create: 2, update: 3, context: 4 };
+	const rank: Record<string, number> = { delete: 0, replace: 1, create: 2, update: 3, group: 4, context: 5 };
 	const columns = new Map<number, string[]>();
-	for (const id of included.keys()) {
+	for (const id of items.keys()) {
 		const l = layer.get(id) ?? 0;
 		columns.set(l, [...(columns.get(l) ?? []), id]);
 	}
+	const order = [...columns.keys()].sort((a, b) => a - b);
+	// Start risk-first (then grouped, then by address), then reduce crossings with barycenter
+	// sweeps (Sugiyama): each node moves towards the mean row of its neighbours in the column it
+	// was compared against. Ties keep the earlier order, so the picture is stable.
+	for (const l of order) {
+		columns.get(l)!.sort((a, b) => (rank[items.get(a)!.action] - rank[items.get(b)!.action]) || (items.get(a)!.group ?? '').localeCompare(items.get(b)!.group ?? '') || items.get(a)!.address.localeCompare(items.get(b)!.address));
+	}
+	const rowOf = new Map<string, number>();
+	const index = () => { for (const ids of columns.values()) { ids.forEach((id, row) => rowOf.set(id, row)); } };
+	index();
+	const neighbours = (id: string, dir: 'in' | 'out') => edgesInView.filter(e => (dir === 'in' ? e.to === id : e.from === id)).map(e => (dir === 'in' ? e.from : e.to));
+	for (let sweep = 0; sweep < 4; sweep++) {
+		const forward = sweep % 2 === 0;
+		const sequence = forward ? order.slice(1) : order.slice(0, -1).reverse();
+		for (const l of sequence) {
+			const ids = columns.get(l)!;
+			const score = new Map(ids.map(id => {
+				const near = neighbours(id, forward ? 'in' : 'out').map(n => rowOf.get(n)!).filter(n => n !== undefined);
+				return [id, near.length ? near.reduce((a, b) => a + b, 0) / near.length : rowOf.get(id)!] as const;
+			}));
+			const before = new Map(ids.map((id, i) => [id, i]));
+			ids.sort((a, b) => (score.get(a)! - score.get(b)!) || (before.get(a)! - before.get(b)!));
+			ids.forEach((id, row) => rowOf.set(id, row));
+		}
+	}
 	const position = new Map<string, { x: number; y: number }>();
 	const tallest = Math.max(1, ...[...columns.values()].map(c => c.length));
-	for (const [l, ids] of columns) {
-		ids.sort((a, b) => (rank[included.get(a)!.action] - rank[included.get(b)!.action]) || included.get(a)!.address.localeCompare(included.get(b)!.address));
+	order.forEach((l, column) => {
+		const ids = columns.get(l)!;
 		const offset = ((tallest - ids.length) * ROW_HEIGHT) / 2;
-		ids.forEach((id, row) => position.set(id, { x: l * COLUMN_WIDTH, y: offset + row * ROW_HEIGHT }));
-	}
+		ids.forEach((id, row) => position.set(id, { x: column * COLUMN_WIDTH, y: offset + row * ROW_HEIGHT }));
+	});
 
-	const addressOf = (id: string) => included.get(id)!.address;
-	const nodes: PlanGraphNode[] = [...included.entries()].map(([id, item]) => ({
+	const addressOf = (id: string) => items.get(id)!.address;
+	const nodes: PlanGraphNode[] = [...items.entries()].map(([id, item]) => ({
 		id,
 		address: item.address,
 		resourceType: item.resourceType,
 		label: item.label,
 		action: item.action,
-		status: item.action === 'context' ? 'context' : statusFor(item.address, item.action, options.phase, options.progress),
+		status: item.status,
+		...(item.group ? { group: item.group } : {}),
+		...(item.members !== undefined ? { members: item.members, memberActions: item.memberActions ?? {} } : {}),
 		...position.get(id)!,
 		dependsOn: edgesInView.filter(d => d.to === id).map(d => addressOf(d.from)).sort(),
 		neededBy: edgesInView.filter(d => d.from === id).map(d => addressOf(d.to)).sort(),
 	}));
 	const statusById = new Map(nodes.map(n => [n.id, n.status]));
 	const edges: PlanGraphEdge[] = edgesInView.map(d => ({ id: `${d.from}>${d.to}`, source: d.from, target: d.to, active: statusById.get(d.from) === 'applying' }));
-	return { nodes, edges, operations };
+	const groups = [...groupSizes.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, size]) => ({ key, label: key === 'root' ? 'Root module' : key, size, collapsed: collapsed.has(key) }));
+	return { nodes, edges, operations, groups };
+}
+
+/** Counts edge crossings between adjacent columns (for tests and layout checks). */
+export function countCrossings(graph: Pick<PlanGraph, 'nodes' | 'edges'>): number {
+	const at = new Map(graph.nodes.map(n => [n.id, n]));
+	const segments = graph.edges.map(e => [at.get(e.source)!, at.get(e.target)!] as const).filter(([a, b]) => a && b && b.x - a.x === COLUMN_WIDTH);
+	let crossings = 0;
+	for (let i = 0; i < segments.length; i++) {
+		for (let j = i + 1; j < segments.length; j++) {
+			const [a1, b1] = segments[i];
+			const [a2, b2] = segments[j];
+			if (a1.x === a2.x && (a1.y - a2.y) * (b1.y - b2.y) < 0) { crossings++; }
+		}
+	}
+	return crossings;
 }
 
 /** What the change does, in words, for the detail panel. */
-export function describeChange(action: DeploymentActionKind | 'context'): { prior: string; result: string } {
+export function describeChange(action: DeploymentActionKind | 'context' | 'group'): { prior: string; result: string } {
 	switch (action) {
 		case 'create': return { prior: 'Not present', result: 'New resource' };
 		case 'update': return { prior: 'Exists', result: 'Changed in place' };
@@ -222,6 +343,7 @@ export function describeChange(action: DeploymentActionKind | 'context'): { prio
 		case 'delete': return { prior: 'Exists', result: 'Destroyed' };
 		case 'read': return { prior: 'Exists', result: 'Read only' };
 		case 'noOp': return { prior: 'Exists', result: 'No change' };
+		case 'group': return { prior: 'Several resources', result: 'Collapsed group: expand it to see each change' };
 		default: return { prior: 'Unchanged', result: 'Shown for context' };
 	}
 }
@@ -336,4 +458,27 @@ export interface PlanGraphPage {
 	readonly activity: readonly ActivityEvent[];
 	/** Account display names the run targets (never the signed-in user). */
 	readonly target?: string;
+	/** The run's lifecycle status (absent when nothing has started). */
+	readonly job?: JobStatus;
+	readonly stages: readonly StageRow[];
+	/** Per-resource reported times, by address. */
+	readonly timings: Readonly<Record<string, ResourceTiming>>;
+	readonly log: { readonly entries: readonly LogEntry[]; readonly raw: readonly string[]; readonly diagnostics: readonly DiagnosticView[]; readonly gap: boolean };
+	/** Wall clock apply start, to turn event offsets into times. */
+	readonly applyStartedAt?: number;
+	readonly history: readonly HistoryItem[];
+	/** Set when the page shows a stored past run instead of the live one. */
+	readonly viewingHistory?: string;
+	/** True when the page has a run worth exporting. */
+	readonly canExport: boolean;
+}
+
+export interface HistoryItem {
+	readonly id: string;
+	readonly title: string;
+	readonly state: RunRecord['state'];
+	readonly startedAt: number;
+	readonly durationMs: number;
+	readonly counts: string;
+	readonly detailed: boolean;
 }

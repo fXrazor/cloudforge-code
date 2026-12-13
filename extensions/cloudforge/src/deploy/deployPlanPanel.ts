@@ -6,15 +6,15 @@
 /**
  * The Deployment Center plan graph tab: a React Flow page from the Studio bundle
  * (`media/studio/deploy-plan.js`). The host posts a `PlanGraphPage`; the page posts back only
- * `ready`, the show-connected toggle, and the same actions as the sidebar (plan, confirm, discard,
- * log), which run the guarded flow in the host.
+ * `ready`, the show-connected toggle, a history selection, export, and the same actions as the
+ * sidebar (plan, confirm, discard, log), which run the guarded flow in the host.
  */
 
 import { randomBytes } from 'node:crypto';
 import { l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type WebviewPanel } from 'vscode';
-import type { PlanGraphPage } from './deployPlanModel.ts';
+import type { GroupBy, PlanGraphPage } from './deployPlanModel.ts';
 
-export type PlanGraphAction = 'plan' | 'confirm' | 'discard' | 'log';
+export type PlanGraphAction = 'plan' | 'confirm' | 'discard' | 'log' | 'export';
 
 export function buildDeployPlanHtml(params: { nonce: string; cspSource: string; baseUri: string; scriptUri: string; styleUri: string }): string {
 	const csp = [
@@ -40,12 +40,12 @@ export interface DeployPlanPanel extends Disposable {
 	readonly visible: boolean;
 }
 
-export function createDeployPlanPanel(context: ExtensionContext, current: () => PlanGraphPage, handlers: { onAction(action: PlanGraphAction): void; onContext(value: boolean): void }): DeployPlanPanel {
+export function createDeployPlanPanel(context: ExtensionContext, current: () => PlanGraphPage, handlers: { onAction(action: PlanGraphAction): void; onContext(value: boolean): void; onHistory(id: string | undefined): void; onLayout(groupBy: GroupBy, collapsed: readonly string[]): void }): DeployPlanPanel {
 	let panel: WebviewPanel | undefined;
 	let ready = false;
 	const root = Uri.joinPath(context.extensionUri, 'media', 'studio');
 	const post = (page: PlanGraphPage) => { if (panel && ready) { void panel.webview.postMessage({ type: 'state', page }); } };
-	const actions: ReadonlySet<string> = new Set(['plan', 'confirm', 'discard', 'log']);
+	const actions: ReadonlySet<string> = new Set(['plan', 'confirm', 'discard', 'log', 'export']);
 	return {
 		get visible() { return !!panel?.visible; },
 		async show() {
@@ -68,6 +68,8 @@ export function createDeployPlanPanel(context: ExtensionContext, current: () => 
 				if (message?.type === 'ready') { ready = true; post(current()); }
 				else if (message?.type === 'action' && typeof message.action === 'string' && actions.has(message.action)) { handlers.onAction(message.action as PlanGraphAction); }
 				else if (message?.type === 'context' && typeof message.value === 'boolean') { handlers.onContext(message.value); }
+				else if (message?.type === 'layout' && (message.action === 'none' || message.action === 'module' || message.action === 'service') && Array.isArray(message.value) && message.value.length <= 200 && message.value.every(item => typeof item === 'string' && item.length <= 300)) { handlers.onLayout(message.action, message.value as string[]); }
+				else if (message?.type === 'history' && (message.value === null || (typeof message.value === 'string' && /^[0-9a-f]{32}$/.test(message.value)))) { handlers.onHistory(message.value ?? undefined); }
 			});
 			panel.onDidDispose(() => { panel = undefined; ready = false; });
 		},

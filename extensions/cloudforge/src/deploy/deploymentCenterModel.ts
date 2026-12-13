@@ -10,7 +10,7 @@
  * the cloud, and run history keeps only counts, times, the engine and the account display name.
  */
 
-import type { DeploymentActionKind, DeploymentProgress, DeploymentState, PreparedDeployment } from './deployment.ts';
+import type { DeploymentActionKind, DeploymentDiagnostic, DeploymentEvent, DeploymentProgress, DeploymentState, PreparedDeployment } from './deployment.ts';
 
 export type DeploymentPhase = 'idle' | 'planning' | 'planned' | 'confirming' | 'running' | 'finished';
 
@@ -119,7 +119,7 @@ export interface RunRecord {
 	readonly architectureId: string;
 	readonly architectureName: string;
 	readonly kind: 'deploy' | 'destroy';
-	readonly state: DeploymentState | 'lost';
+	readonly state: DeploymentState | 'lost' | 'cancelled';
 	readonly startedAt: number;
 	readonly durationMs: number;
 	readonly engine: string;
@@ -129,12 +129,64 @@ export interface RunRecord {
 	readonly errors: number;
 	/** Account display names (`azure: EXN-Dev`), never the signed-in user. */
 	readonly target: string;
+	/** The reviewed plan's operations (addresses and actions only), to rebuild the run later. */
+	readonly operations?: readonly { readonly address: string; readonly action: DeploymentActionKind }[];
+	/** The newest reported events (sanitized by the service), for the history view. */
+	readonly events?: readonly DeploymentEvent[];
+	readonly diagnostics?: readonly DeploymentDiagnostic[];
 }
+
+/** Runs that keep their events and operations; older runs keep only the summary. */
+export const MAX_DETAILED_RUNS = 10;
+const MAX_STORED_OPERATIONS = 500;
+const MAX_STORED_EVENTS = 300;
 
 export const MAX_RUNS = 30;
 
 const ID_RE = /^[0-9a-f]{32}$/;
-const RUN_STATES: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted', 'lost']);
+const RUN_STATES: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted', 'lost', 'cancelled']);
+const ACTIONS: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'noOp']);
+const EVENT_KINDS: ReadonlySet<string> = new Set(['stage', 'resource', 'progress', 'provisioner', 'diagnostic', 'summary', 'outputs']);
+
+function storedOperations(value: unknown): RunRecord['operations'] {
+	if (!Array.isArray(value)) { return undefined; }
+	return value.slice(0, MAX_STORED_OPERATIONS).flatMap(item => {
+		const r = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+		const address = str(r.address, 512);
+		return address && typeof r.action === 'string' && ACTIONS.has(r.action) ? [{ address, action: r.action as DeploymentActionKind }] : [];
+	});
+}
+
+function storedDiagnostics(value: unknown): DeploymentDiagnostic[] | undefined {
+	if (!Array.isArray(value)) { return undefined; }
+	return value.slice(0, 20).flatMap(item => {
+		const r = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+		const summary = str(r.summary, 512);
+		if (!summary) { return []; }
+		const detail = str(r.detail, 512);
+		const address = str(r.address, 512);
+		return [{ severity: r.severity === 'error' ? 'error' : 'warning', summary, ...(detail ? { detail } : {}), ...(address ? { address } : {}) }];
+	});
+}
+
+function storedEvents(value: unknown): DeploymentEvent[] | undefined {
+	if (!Array.isArray(value)) { return undefined; }
+	return value.slice(-MAX_STORED_EVENTS).flatMap(item => {
+		const r = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+		if (typeof r.kind !== 'string' || !EVENT_KINDS.has(r.kind) || !Number.isSafeInteger(r.seq)) { return []; }
+		const pick = (key: string, max: number) => { const v = str(r[key], max); return v ? { [key]: v } : {}; };
+		const diagnostic = r.diagnostic ? storedDiagnostics([r.diagnostic])?.[0] : undefined;
+		const change = r.changeSummary && typeof r.changeSummary === 'object' ? r.changeSummary as Record<string, unknown> : undefined;
+		return [{
+			seq: nat(r.seq), atMs: nat(r.atMs), kind: r.kind as DeploymentEvent['kind'],
+			...pick('address', 512), ...pick('action', 32), ...pick('status', 32), ...pick('stage', 32), ...pick('provisioner', 64),
+			...(typeof r.elapsedSeconds === 'number' ? { elapsedSeconds: nat(r.elapsedSeconds) } : {}),
+			...(diagnostic ? { diagnostic } : {}),
+			...(change ? { changeSummary: { add: nat(change.add), change: nat(change.change), remove: nat(change.remove) } } : {}),
+			...(typeof r.count === 'number' ? { count: nat(r.count) } : {}),
+		}];
+	});
+}
 
 function str(value: unknown, max: number): string | undefined {
 	return typeof value === 'string' && value.length > 0 && value.length <= max ? value : undefined;
@@ -162,17 +214,31 @@ export function parseRunHistory(value: unknown): RunRecord[] {
 			kind: r.kind, state: state as RunRecord['state'], startedAt: nat(r.startedAt), durationMs: nat(r.durationMs),
 			engine: str(r.engine, 48) ?? '', add: nat(r.add), change: nat(r.change), remove: nat(r.remove), errors: nat(r.errors),
 			target: str(r.target, 400) ?? '',
+			...(out.length < MAX_DETAILED_RUNS ? detailOf(r) : {}),
 		});
 	}
 	return out;
 }
 
-export function recordRun(history: readonly RunRecord[], record: RunRecord): RunRecord[] {
-	return [record, ...history.filter(item => item.id !== record.id)].slice(0, MAX_RUNS);
+function detailOf(r: Record<string, unknown>): Pick<RunRecord, 'operations' | 'events' | 'diagnostics'> {
+	const operations = storedOperations(r.operations);
+	const events = storedEvents(r.events);
+	const diagnostics = storedDiagnostics(r.diagnostics);
+	return { ...(operations ? { operations } : {}), ...(events ? { events } : {}), ...(diagnostics ? { diagnostics } : {}) };
 }
 
-export function runFromProgress(reviewed: ReviewedPlan, startedAt: number, target: string, progress: DeploymentProgress | undefined, now: number): RunRecord {
+/** Newest first; only the newest runs keep their events and operations, so the store stays small. */
+export function recordRun(history: readonly RunRecord[], record: RunRecord): RunRecord[] {
+	return [record, ...history.filter(item => item.id !== record.id)].slice(0, MAX_RUNS).map((run, index) => {
+		if (index < MAX_DETAILED_RUNS) { return run; }
+		const { operations: _o, events: _e, diagnostics: _d, ...summary } = run;
+		return summary;
+	});
+}
+
+export function runFromProgress(reviewed: ReviewedPlan, startedAt: number, target: string, progress: DeploymentProgress | undefined, now: number, events: readonly DeploymentEvent[] = []): RunRecord {
 	const plan = reviewed.plan;
+	const operations = plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').slice(0, MAX_STORED_OPERATIONS).map(c => ({ address: c.address, action: c.actionKind }));
 	return {
 		id: plan.deploymentId ?? '0'.repeat(32),
 		architectureId: reviewed.architectureId,
@@ -187,6 +253,27 @@ export function runFromProgress(reviewed: ReviewedPlan, startedAt: number, targe
 		remove: progress?.changeSummary?.remove ?? 0,
 		errors: progress ? progress.resources.filter(resource => resource.status === 'errored').length + progress.diagnostics.filter(d => d.severity === 'error').length : 0,
 		target,
+		operations,
+		events: events.slice(-MAX_STORED_EVENTS),
+		diagnostics: (progress?.diagnostics ?? []).slice(0, 20),
+	};
+}
+
+/** A reviewed plan that was discarded before apply: nothing changed. */
+export function cancelledRun(reviewed: ReviewedPlan, target: string, now: number): RunRecord {
+	const plan = reviewed.plan;
+	return {
+		id: plan.deploymentId ?? '0'.repeat(32),
+		architectureId: reviewed.architectureId,
+		architectureName: reviewed.architectureName,
+		kind: plan.destroy ? 'destroy' : 'deploy',
+		state: 'cancelled',
+		startedAt: reviewed.preparedAt,
+		durationMs: Math.max(0, now - reviewed.preparedAt),
+		engine: `${plan.engine} ${plan.engineVersion}`.trim(),
+		add: 0, change: 0, remove: 0, errors: 0,
+		target,
+		operations: plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').slice(0, MAX_STORED_OPERATIONS).map(c => ({ address: c.address, action: c.actionKind })),
 	};
 }
 
@@ -204,6 +291,7 @@ export function describeRunState(state: RunRecord['state'], kind: RunRecord['kin
 		case 'failed': return `${verb} failed`;
 		case 'interrupted': return `${verb} interrupted`;
 		case 'running': return `${verb} running`;
+		case 'cancelled': return `${verb} cancelled before apply`;
 		default: return `${verb} outcome unknown`;
 	}
 }

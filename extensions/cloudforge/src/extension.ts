@@ -177,10 +177,11 @@ import {
 } from './canvas/liveProjection';
 import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
-import { describeTargets, formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, type DeploymentProgress } from './deploy/deployment';
-import { parseRunHistory, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { describeTargets, formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, type DeploymentEvent, type DeploymentProgress } from './deploy/deployment';
+import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
+import { cancelledRun, describeRunState, formatDuration, parseRunHistory, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
-import { buildPlanGraph, deploySteps, planTiles, runActivity, type PlanGraphPage } from './deploy/deployPlanModel';
+import { buildPlanGraph, deploySteps, planTiles, runActivity, type GroupBy, type PlanGraphPage } from './deploy/deployPlanModel';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { scanWithTrivy } from './templates/trivyRunner';
 
@@ -3320,6 +3321,19 @@ export function activate(context: ExtensionContext): void {
 	/** The plan being applied (or last applied), kept for the plan graph after the review ends. */
 	let deployRunPlan: ReviewedPlan | undefined;
 	let deployStartedAt: number | undefined;
+	let deployPlanStartedAt: number | undefined;
+	let deployEndedAt: number | undefined;
+	/** Live events from the service for the current run (sanitized there; bounded here). */
+	let deployEvents: DeploymentEvent[] = [];
+	let deployCursorGap = false;
+	/** A reviewed plan discarded before apply. */
+	let deployCancelled = false;
+	/** Past run shown in the Studio instead of the live one (presentation state only). */
+	let deployViewingHistory: string | undefined;
+	let deployGroupBy: GroupBy = 'none';
+	let deployCollapsed = new Set<string>();
+	/** The run being applied, kept so a window reload can pick it up again. */
+	const DEPLOY_ACTIVE_KEY = 'cloudforge.deploy.active';
 	let deployShowConnected = context.workspaceState.get<boolean>('cloudforge.deploy.showConnected') !== false;
 	let deployNotice: DeploymentCenterState['notice'];
 	let deployAccounts: { linked: string[]; unlinked: string[] } = { linked: [], unlinked: [] };
@@ -3355,11 +3369,27 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	function planGraphPage(): PlanGraphPage {
-		const reviewed = deployReviewed ?? (deployPhase === 'running' || deployPhase === 'finished' ? deployRunPlan : undefined);
+		const history = deployRuns.filter(run => !provider.getGraph() || run.architectureId === provider.getGraph()!.architectureId).map(run => ({
+			id: run.id,
+			title: describeRunState(run.state, run.kind),
+			state: run.state,
+			startedAt: run.startedAt,
+			durationMs: run.durationMs,
+			counts: run.state === 'cancelled' ? `${run.operations?.length ?? 0} planned changes, none applied` : `${run.add} added, ${run.change} changed, ${run.remove} destroyed${run.errors ? `, ${run.errors} errors` : ''} (${formatDuration(run.durationMs)})`,
+			detailed: !!run.operations,
+		}));
+		const past = deployViewingHistory ? deployRuns.find(run => run.id === deployViewingHistory) : undefined;
+		if (past) {
+			return historyPage(past, history);
+		}
+		const reviewed = deployReviewed ?? (deployPhase === 'running' || deployPhase === 'finished' || deployCancelled ? deployRunPlan : undefined);
 		const graph = provider.getGraph();
 		const plan = reviewed?.plan;
-		const left = reviewed ? secondsLeft(reviewed, Date.now()) : undefined;
-		const planDetails = plan && plan.status !== 'failed' ? buildPlanGraph(plan, graph && graph.architectureId === reviewed!.architectureId ? graph : undefined, { includeContext: deployShowConnected, phase: deployPhase, ...(deployProgress ? { progress: deployProgress } : {}) }) : undefined;
+		const left = reviewed && deployPhase === 'planned' ? secondsLeft(reviewed, Date.now()) : undefined;
+		const planDetails = plan && plan.status !== 'failed' ? buildPlanGraph(plan, graph && graph.architectureId === reviewed!.architectureId ? graph : undefined, { includeContext: deployShowConnected, phase: deployPhase, groupBy: deployGroupBy, collapsed: deployCollapsed, ...(deployProgress ? { progress: deployProgress } : {}) }) : undefined;
+		const finalState = deployCancelled ? 'cancelled' as const : deployFinished?.state ?? deployProgress?.state;
+		const applyStartedAt = deployProgress?.startedAtUnixMs ?? deployStartedAt;
+		const diagnostics = [...(plan?.diagnostics ?? []), ...(deployProgress?.diagnostics ?? [])];
 		return {
 			architectureName: reviewed?.architectureName ?? currentArchitectureName,
 			phase: deployPhase,
@@ -3375,7 +3405,70 @@ export function activate(context: ExtensionContext): void {
 			tiles: planDetails ? planTiles(plan!, deployPhase, planDetails.operations) : [],
 			activity: runActivity({ phase: deployPhase, ...(reviewed ? { preparedAt: reviewed.preparedAt } : {}), ...(deployStartedAt !== undefined && (deployPhase === 'running' || deployPhase === 'finished') ? { startedAt: deployStartedAt } : {}), ...(deployProgress ? { progress: deployProgress } : {}), ...(deployFinished ? { finished: deployFinished } : {}), ...(plan ? { engine: `${plan.engine} ${plan.engineVersion}`.trim() } : {}) }),
 			...(plan ? { target: describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)) } : {}),
+			...(jobStatus(deployPhase, finalState) ? { job: jobStatus(deployPhase, finalState)! } : {}),
+			stages: stageTimeline({ phase: deployPhase, ...(plan ? { plan } : {}), ...(deployPlanStartedAt ? { planStartedAt: deployPlanStartedAt } : {}), ...(reviewed ? { preparedAt: reviewed.preparedAt } : {}), ...(deployStartedAt ? { startedAt: deployStartedAt } : {}), ...(deployProgress ? { progress: deployProgress } : {}), events: deployEvents, ...(finalState ? { finalState } : {}), ...(deployEndedAt ? { endedAt: deployEndedAt } : {}), now: Date.now() }),
+			timings: Object.fromEntries(resourceTimings(deployEvents)),
+			log: { entries: logEntries(deployEvents), raw: rawEventLines(deployEvents), diagnostics: diagnosticViews(diagnostics), gap: deployCursorGap },
+			...(applyStartedAt ? { applyStartedAt } : {}),
+			history,
+			canExport: deployPhase === 'running' || deployPhase === 'finished',
 		};
+	}
+
+	/** Rebuilds a stored run from its operations and events, laid over the current architecture graph. */
+	function historyPage(run: RunRecord, history: PlanGraphPage['history']): PlanGraphPage {
+		const events = run.events ?? [];
+		const resources = progressFromEvents(events);
+		const terminal = run.state === 'cancelled' ? undefined : (run.state === 'lost' ? 'interrupted' : run.state);
+		const progress: DeploymentProgress | undefined = terminal ? { deploymentId: run.id, state: terminal, destroy: run.kind === 'destroy', durationMs: run.durationMs, resources, outputs: [], diagnostics: run.diagnostics ?? [], changeSummary: { add: run.add, change: run.change, remove: run.remove }, startedAtUnixMs: run.startedAt } : undefined;
+		const plan = {
+			status: 'ready' as const, destroy: run.kind === 'destroy', deploymentId: run.id, engine: run.engine.split(' ')[0] ?? '', engineVersion: run.engine.split(' ').slice(1).join(' '),
+			summary: { create: 0, update: 0, replace: 0, delete: 0, ...Object.fromEntries((['create', 'update', 'replace', 'delete'] as const).map(a => [a, (run.operations ?? []).filter(op => op.action === a).length])) },
+			changes: (run.operations ?? []).map(op => ({ address: op.address, actionKind: op.action })), targets: [], diagnostics: [],
+		};
+		const graph = provider.getGraph();
+		const phase = run.state === 'cancelled' ? 'idle' as const : 'finished' as const;
+		const planDetails = buildPlanGraph(plan, graph && graph.architectureId === run.architectureId ? graph : undefined, { includeContext: deployShowConnected, phase, groupBy: deployGroupBy, collapsed: deployCollapsed, ...(progress ? { progress } : {}) });
+		const finalState = run.state;
+		const reviewedAt = run.startedAt;
+		return {
+			architectureName: run.architectureName,
+			phase,
+			destroy: run.kind === 'destroy',
+			engine: run.engine,
+			summary: plan.summary,
+			steps: deploySteps('finished', progress, run),
+			graph: planDetails,
+			canApprove: false,
+			durationMs: run.durationMs,
+			notice: { tone: 'info', text: run.operations ? `Past run from ${new Date(run.startedAt).toLocaleString()}. Statuses come from the events stored with it.` : 'This older run kept only its summary.' },
+			includeContext: deployShowConnected,
+			tiles: planTiles(plan, 'finished', planDetails.operations),
+			activity: [],
+			target: run.target,
+			job: jobStatus(phase === 'idle' ? 'idle' : 'finished', finalState) ?? 'cancelled',
+			stages: stageTimeline({ phase: run.state === 'cancelled' ? 'idle' : 'finished', plan, preparedAt: reviewedAt, ...(progress ? { progress, startedAt: run.startedAt } : {}), events, finalState, endedAt: run.startedAt + run.durationMs, now: Date.now() }),
+			timings: Object.fromEntries(resourceTimings(events)),
+			log: { entries: logEntries(events), raw: rawEventLines(events), diagnostics: diagnosticViews(run.diagnostics ?? []), gap: false },
+			applyStartedAt: run.startedAt,
+			history,
+			viewingHistory: run.id,
+			canExport: !!run.operations,
+		};
+	}
+
+	async function exportRun(): Promise<void> {
+		const page = planGraphPage();
+		const past = deployViewingHistory ? deployRuns.find(run => run.id === deployViewingHistory) : undefined;
+		const events = past ? past.events ?? [] : deployEvents;
+		const operations = (page.graph?.operations ?? []).map(op => ({ address: op.address, action: op.action, status: op.status }));
+		const diagnostics = past ? past.diagnostics ?? [] : [...(deployRunPlan?.plan.diagnostics ?? []), ...(deployProgress?.diagnostics ?? [])];
+		const record = buildRunExport({ architectureName: page.architectureName, destroy: page.destroy, status: page.job ?? 'unknown', ...(page.engine ? { engine: page.engine } : {}), ...(page.target ? { target: page.target } : {}), ...(page.applyStartedAt ? { startedAt: page.applyStartedAt } : {}), ...(page.durationMs !== undefined ? { durationMs: page.durationMs } : {}), operations, diagnostics, events });
+		const target = await window.showSaveDialog({ title: l10n.t('Export deployment run'), filters: { JSON: ['json'] }, defaultUri: Uri.file(`${page.architectureName.replace(/[^\w.-]+/g, '-')}-deployment.json`) });
+		if (target) {
+			await workspace.fs.writeFile(target, Buffer.from(JSON.stringify(record, null, 2), 'utf8'));
+			void window.showInformationMessage(l10n.t('Exported the deployment run (addresses, statuses and sanitized messages only).'));
+		}
 	}
 
 	/** Account display names for the readiness list (labels and masked ids only, as the service shows them). */
@@ -3423,6 +3516,12 @@ export function activate(context: ExtensionContext): void {
 		deployProgress = undefined;
 		deployFinished = undefined;
 		deployRunPlan = undefined;
+		deployEvents = [];
+		deployCursorGap = false;
+		deployCancelled = false;
+		deployEndedAt = undefined;
+		deployViewingHistory = undefined;
+		deployPlanStartedAt = Date.now();
 		setDeployPhase('planning');
 		const cloudProviders = await linkedPlanProviders(graph.workspaceId);
 		const prepared = await window.withProgress(
@@ -3488,7 +3587,6 @@ export function activate(context: ExtensionContext): void {
 	/** Step 2: Electron main shows the native confirmation naming the account; then apply and follow it. */
 	async function applyReviewedPlan(graph: ArchitectureGraph, reviewed: ReviewedPlan, cloudProviders: readonly CloudProvider[]): Promise<void> {
 		const plan = reviewed.plan;
-		const destroy = plan.destroy;
 		if (graph.architectureId !== reviewed.architectureId) {
 			setDeployPhase('idle', { tone: 'warn', text: l10n.t('A different architecture is open now. Plan again.') });
 			deployReviewed = undefined;
@@ -3525,7 +3623,25 @@ export function activate(context: ExtensionContext): void {
 		deployStartedAt = startedAt;
 		deployOutput.show(true);
 		deployProgress = parseDeploymentProgress(started.value);
+		deployEvents = [];
+		deployCursorGap = false;
+		deployViewingHistory = undefined;
+		const safePlan = { ...plan, targets: plan.targets.map(({ signedInAs: _omit, ...target }) => target) };
+		void context.workspaceState.update(DEPLOY_ACTIVE_KEY, { workspaceId: graph.workspaceId, startedAt, reviewed: { ...reviewed, plan: safePlan } });
 		setDeployPhase('running');
+		await followDeployment(graph.workspaceId, reviewed, startedAt);
+	}
+
+	/**
+	 * Follows a started run until it finishes: polls every 2 s with the event cursor, so the Studio
+	 * shows each resource as the engine reports it. Used right after apply starts and again after a
+	 * window reload. An older service without the cursor still works (summary only).
+	 */
+	async function followDeployment(workspaceId: string, reviewed: ReviewedPlan, startedAt: number): Promise<void> {
+		const plan = reviewed.plan;
+		const destroy = plan.destroy;
+		const deploymentId = plan.deploymentId!;
+		let cursor: number | undefined = 0;
 		const final = await window.withProgress(
 			{
 				location: ProgressLocation.Notification,
@@ -3533,24 +3649,37 @@ export function activate(context: ExtensionContext): void {
 				cancellable: false,
 			},
 			async progress => {
-				const deploymentId = plan.deploymentId!;
 				for (; ;) {
-					await new Promise(resolve => setTimeout(resolve, 3000));
-					const polled = await callService<unknown>('pollDeployment', { workspaceId: graph.workspaceId, deploymentId });
+					await new Promise(resolve => setTimeout(resolve, 2000));
+					let polled = await callService<unknown>('pollDeployment', { workspaceId, deploymentId, ...(cursor !== undefined ? { afterSeq: cursor } : {}) });
+					if (!polled.ok && cursor !== undefined && polled.error.code === 'INVALID_PARAMS') {
+						cursor = undefined; // Older service or desktop: no live events.
+						polled = await callService<unknown>('pollDeployment', { workspaceId, deploymentId });
+					}
 					const current = polled.ok ? parseDeploymentProgress(polled.value) : undefined;
 					if (!current) {
 						return undefined;
 					}
+					if (cursor !== undefined && current.events) {
+						if (current.cursorGap) { deployCursorGap = true; }
+						deployEvents = mergeEvents(deployEvents, current.events);
+						cursor = current.nextSeq ?? cursor;
+					}
 					deployProgress = current;
 					refreshDeployCenter();
 					if (current.state !== 'running') {
+						// Drain any events still after the cursor.
+						if (cursor !== undefined && current.events && current.events.length >= 256) { continue; }
 						return current;
 					}
-					progress.report({ message: l10n.t('{0} s. Keep this window open.', Math.round(current.durationMs / 1000)) });
+					const done = current.resources.filter(r => r.status === 'complete').length;
+					progress.report({ message: l10n.t('{0} of {1} done. Keep this window open.', done, plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').length) });
 				}
 			}
 		);
-		const record = runFromProgress(reviewed, startedAt, describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)), final, Date.now());
+		void context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined);
+		deployEndedAt = Date.now();
+		const record = runFromProgress(reviewed, startedAt, describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)), final, Date.now(), deployEvents);
 		deployRuns = recordRun(deployRuns, record);
 		void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
 		deployFinished = record;
@@ -3558,6 +3687,23 @@ export function activate(context: ExtensionContext): void {
 		if (final) { deployProgress = final; }
 		setDeployPhase('finished');
 		await presentDeploymentResult(final, destroy, reviewed.architectureName);
+	}
+
+	/** After a window reload: pick up a run the service may still be applying. */
+	function resumeDeployment(): void {
+		const saved = context.workspaceState.get<{ workspaceId?: unknown; startedAt?: unknown; reviewed?: unknown }>(DEPLOY_ACTIVE_KEY);
+		const reviewedRaw = saved?.reviewed as { plan?: unknown; architectureId?: unknown; architectureName?: unknown; preparedAt?: unknown } | undefined;
+		const plan = reviewedRaw ? parsePreparedDeployment({ ...(reviewedRaw.plan as object), resourceChanges: (reviewedRaw.plan as { changes?: unknown })?.changes, cloudTargets: (reviewedRaw.plan as { targets?: unknown })?.targets, engine: (reviewedRaw.plan as { engine?: unknown })?.engine === 'OpenTofu' ? 'openTofu' : 'terraform' }) : undefined;
+		if (!saved || typeof saved.workspaceId !== 'string' || typeof saved.startedAt !== 'number' || !plan?.deploymentId || typeof reviewedRaw?.architectureId !== 'string') {
+			if (saved) { void context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined); }
+			return;
+		}
+		const reviewed: ReviewedPlan = { plan, architectureId: reviewedRaw.architectureId, architectureName: typeof reviewedRaw.architectureName === 'string' ? reviewedRaw.architectureName : reviewedRaw.architectureId, preparedAt: typeof reviewedRaw.preparedAt === 'number' ? reviewedRaw.preparedAt : saved.startedAt };
+		deployRunPlan = reviewed;
+		deployStartedAt = saved.startedAt;
+		deployPhase = 'running';
+		deployNotice = { tone: 'info', text: l10n.t('Reconnected to the deployment that was running before the window reloaded.') };
+		void followDeployment(saved.workspaceId, reviewed, saved.startedAt);
 	}
 
 	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean): Promise<void> {
@@ -3594,7 +3740,20 @@ export function activate(context: ExtensionContext): void {
 		const graph = provider.getGraph();
 		if (action === 'graph') { void deployPlanPanel.show(); return; }
 		if (action === 'log') { deployOutput.show(true); return; }
-		if (action === 'discard') { deployReviewed = undefined; setDeployPhase('idle', { tone: 'info', text: l10n.t('Plan discarded. Nothing was changed.') }); return; }
+		if (action === 'export') { void exportRun(); return; }
+		if (action === 'discard') {
+			if (deployReviewed && deployPhase === 'planned') {
+				const record = cancelledRun(deployReviewed, describeTargets(deployReviewed.plan.targets.map(({ signedInAs: _omit, ...target }) => target)), Date.now());
+				deployRuns = recordRun(deployRuns, record);
+				void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
+				deployRunPlan = deployReviewed;
+				deployCancelled = true;
+				deployEndedAt = Date.now();
+			}
+			deployReviewed = undefined;
+			setDeployPhase('idle', { tone: 'info', text: l10n.t('Plan discarded. Nothing was changed.') });
+			return;
+		}
 		if (!graph) { setDeployPhase('idle', { tone: 'warn', text: l10n.t('Open an architecture first.') }); return; }
 		if (deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') { return; }
 		if (action === 'plan' || action === 'planDestroy') {
@@ -3607,7 +3766,10 @@ export function activate(context: ExtensionContext): void {
 	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, {
 		onAction: action => onDeployAction(action),
 		onContext: value => { deployShowConnected = value; void context.workspaceState.update('cloudforge.deploy.showConnected', value); refreshDeployCenter(); },
+		onHistory: id => { deployViewingHistory = id; refreshDeployCenter(); },
+		onLayout: (groupBy, collapsed) => { deployGroupBy = groupBy; deployCollapsed = new Set(collapsed); refreshDeployCenter(); },
 	});
+	resumeDeployment();
 	context.subscriptions.push(
 		deploymentCenter,
 		deployPlanPanel,
