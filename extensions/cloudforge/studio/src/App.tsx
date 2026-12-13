@@ -397,6 +397,8 @@ export function Studio() {
 	useEffect(()=>{if(!message){return;}const timer=setTimeout(()=>setMessage(''),5000);return()=>clearTimeout(timer);},[message]);
 	const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode, DesignEdgeType>>();
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
+	// The latest view-state send that has not gone out yet (see the view-state effect).
+	const pendingViewStateRef = useRef<(() => void) | null>(null);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
 	useEffect(() => {
@@ -879,6 +881,31 @@ export function Studio() {
 				case 'cloudRegions':
 					setHostCloudRegions(prev => ({ ...prev, [incoming.data.provider]: incoming.data }));
 					break;
+				case 'invalidateOfferings':
+					if (!incoming.provider || incoming.provider === 'azure') {
+						setAzureVmSizesByLocation({});
+						setAzureAksVersionsByLocation({});
+						setAzureDiskSkusByLocation({});
+						setAzureVmImagesByLocation({});
+						setAzurePostgresSkusByLocation({});
+						setAzureStorageSkusByLocation({});
+						setAzureResourceGroupsState({ loading: false, data: null });
+					}
+					if (!incoming.provider || incoming.provider === 'aws') {
+						setAwsInstanceTypesByRegion({});
+						setAwsEksVersionsByRegion({});
+						setAwsRdsOfferingsByKey({});
+						setAwsAzsByRegion({});
+						setAwsVpcsByRegion({});
+					}
+					if (!incoming.provider || incoming.provider === 'google') {
+						setGcpMachineTypesByLocation({});
+						setGcpGkeVersionsByLocation({});
+						setGcpSqlTiersByLocation({});
+						setGcpZonesByLocation({});
+						setGcpNetworksState({ loading: false, data: null });
+					}
+					break;
 				case 'azureVmSizes':
 					setAzureVmSizesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
 					break;
@@ -1269,7 +1296,8 @@ export function Studio() {
 		if (!hostBridge.isHosted || !hostSnapshot) {
 			return;
 		}
-		const timer = setTimeout(() => {
+		const send = () => {
+			pendingViewStateRef.current = null;
 			hostBridge.post({
 				type: 'viewState',
 				state: buildHostViewState({
@@ -1284,9 +1312,33 @@ export function Studio() {
 					graph: serialiseGraphPresentation(graphPresentation),
 				}),
 			});
-		}, 350);
+		};
+		// The send is kept so a window that hides, reloads or closes can flush it at once (see the effect below).
+		pendingViewStateRef.current = send;
+		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
 	}, [hostBridge, hostSnapshot, architecture, mode, theme, selectedId, workspaceOpen, inspectorOpen, libraryOpen, graphPresentation]);
+
+	// Send a pending debounced view state at once when the webview hides, reloads or closes, so the last move is kept.
+	useEffect(() => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		const flush = () => {
+			const send = pendingViewStateRef.current;
+			if (send) {
+				send();
+			}
+		};
+		window.addEventListener('pagehide', flush);
+		window.addEventListener('beforeunload', flush);
+		document.addEventListener('visibilitychange', flush);
+		return () => {
+			window.removeEventListener('pagehide', flush);
+			window.removeEventListener('beforeunload', flush);
+			document.removeEventListener('visibilitychange', flush);
+		};
+	}, [hostBridge]);
 
 	const inspectModulePath = useCallback((modulePath: readonly string[]) => {
 		if (!hostBridge.isHosted || !hostSnapshot || modulePath.length === 0) {
@@ -2309,7 +2361,7 @@ export function Studio() {
      {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => { if (/^[0-9a-f]{32}$/.test(stepId)) { setStudioRestore({ revisionId: stepId, scopeKey: autoSaveScopeKey(hostSnapshot) }); } else { hostBridge.post({ type: 'revertHistoryStep', stepId }); } }} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : detailTab === 'deploy' ? <DeployPanel host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
 
 					{detailTab === 'code' && !selected ? null : overview ? (
-						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} />
+						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} onUpdateSetting={(id, name, value) => { const resource = architecture.resources.find(item => item.id === id); if (resource) { dispatch({ type: 'update', id, patch: { settings: { ...resource.settings, [name]: value } } }); } }} />
       ) : selected ? (
 						<>
        {detailTab === 'form' && <div>

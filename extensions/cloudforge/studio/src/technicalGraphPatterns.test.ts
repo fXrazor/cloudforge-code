@@ -198,6 +198,8 @@ test('Phase 4/5 boundary honesty (multi-region, mixed-provider, module, K8s adap
 	assert.deepEqual(snap.boundaries.knownRegions, ['eastus', 'us-west-2']);
 	assert.equal(snap.boundaries.unknownRegionCount, 3);
 	assert.deepEqual(snap.boundaries.moduleCallIds, ['mod_net']);
+	assert.equal(snap.nodes.find(node => node.id === 'k8s_svc')?.provider, 'kubernetes');
+	assert.deepEqual(projectTechnicalGraph({ ...mixedArch, resources: [mixedArch.resources.at(-1)!] }).boundaries.providers, []);
 	assert.equal(snap.boundaries.kubernetesAdapterStatus, 'manifest-adapter-required');
 	assert.deepEqual(snap.boundaries.kubernetesManifestNodeIds, ['k8s_svc']);
 

@@ -86,6 +86,7 @@
 					"description": "%config.ai.autoDiscoverLocal%"
 				},
 				"cloudforge.ai.providers": {
+					"scope": "application",
 					"type": "array",
 					"default": [],
 					"description": "%config.ai.providers%",
@@ -135,6 +136,7 @@
 					}
 				},
 				"cloudforge.ai.customModels": {
+					"scope": "application",
 					"type": "array",
 					"default": [],
 					"description": "%config.ai.customModels%",

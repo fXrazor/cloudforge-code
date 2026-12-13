@@ -1,5 +1,6 @@
 {
 	"nameShort": "CloudForge",
+	"cloudforgeVersion": "0.1.0",
 	"nameLong": "CloudForge",
 	"applicationName": "cloudforge",
 	"dataFolderName": ".cloudforge",

@@ -132,6 +132,15 @@ try {
         throw 'The staged desktop does not match the current proof checkout.'
     }
 
+    $packedApp = Get-Content -LiteralPath (Join-Path $app 'package.json') -Raw | ConvertFrom-Json
+    $engine = Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json
+    $exeVersion = (Get-Item -LiteralPath (Join-Path $payload ($product.nameShort + '.exe'))).VersionInfo.ProductVersion
+    if ($product.cloudforgeVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
+        $packedProduct.cloudforgeVersion -cne $product.cloudforgeVersion -or $packedApp.version -cne $product.cloudforgeVersion -or
+        $exeVersion -cnotin @($product.cloudforgeVersion, ($product.cloudforgeVersion + '.0')) -or ($packedProduct.version -split '-')[0] -cne $engine.version) {
+        throw 'CloudForge application, executable or Code OSS compatibility version mismatch.'
+    }
+
     $packedCloudForge = Join-Path $app 'extensions/cloudforge'
     foreach ($requiredRel in @(
         'dist/extension.js',
@@ -140,6 +149,10 @@ try {
         'media/studio/studio.js',
         'media/studio/studio.css',
         'media/studio/assets/catalogue/azure.json',
+        'media/studio/assets/icon-library/thesvg/kubernetes.svg',
+        'media/studio/assets/icon-library/thesvg/k8s-deployment.svg',
+        'media/studio/assets/icon-library/ATTRIBUTION.md',
+        'media/studio/assets/icon-library/LICENSE-theSVG.txt',
         'media/studio/assets/monaco/vs/loader.js'
     )) {
         if (-not (Test-Path -LiteralPath (Join-Path $packedCloudForge $requiredRel) -PathType Leaf)) {

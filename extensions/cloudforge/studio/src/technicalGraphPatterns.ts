@@ -373,7 +373,8 @@ export function detectTechnicalGraphPatterns(
  * Missing/unknown regions are counted separately and never inflate `multiRegion`.
  */
 export function summarizeGraphBoundaries(nodes: readonly GraphNode[]): GraphBoundarySummary {
-	const providers = [...new Set(nodes.map(node => node.provider).filter(Boolean))].sort();
+	// Kubernetes workloads do not establish which cloud hosts the cluster.
+	const providers = [...new Set(nodes.map(node => node.provider).filter(provider => provider && provider !== 'kubernetes'))].sort();
 	const knownRegions = [...new Set(nodes.filter(node => node.region.known && node.region.value).map(node => node.region.value))].sort();
 	const unknownRegionCount = nodes.filter(node => !node.region.known).length;
 	const moduleCallIds = nodes.filter(node => !!node.module).map(node => node.id).sort();

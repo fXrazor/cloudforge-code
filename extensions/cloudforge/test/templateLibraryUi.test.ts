@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { matchingBrace, parseLiteral, readAttributes, scanTerraformBlocks } from '../src/templates/hclScan.ts';
-import { parseCatalogueIcons, PROVIDER_MARKS, TEMPLATE_ICON_OVERRIDES } from '../src/templates/iconCatalogue.ts';
+import { loadIconCatalogue, parseCatalogueIcons, PROVIDER_MARKS, TEMPLATE_ICON_OVERRIDES } from '../src/templates/iconCatalogue.ts';
 import { buildLibraryHtml } from '../src/templates/libraryHtml.ts';
 import { parseLibraryMessage, parseTemplateDrop, templateKey } from '../src/templates/libraryProtocol.ts';
 import type { TemplateSummary } from '../src/templates/model.ts';
@@ -294,6 +294,12 @@ variable "not_in_schema" { default = "x" }
 	assert.ok(all.some(f => f.name === 'not_in_schema'), 'without a schema every variable is a field');
 	assert.equal(all.find(f => f.name === 'subscription_id')!.required, true);
 
+	const region = fields.find(f => f.name === 'location')!;
+	assert.equal(validateParameter(region, 'eastus2'), undefined);
+	assert.match(region.help!, /SKU availability/);
+	assert.match(validateParameter(region, 'eastus-')!, /region/);
+	assert.match(validateParameter(region, 'eu--west-2')!, /region/);
+	assert.match(validateParameter({ ...region, options: ['uksouth'] }, 'eastus2')!, /Choose one/);
 	const cidr = fields.find(f => f.name === 'address_space')!;
 	assert.equal(validateParameter(cidr, '10.0.0.0/16'), undefined);
 	assert.match(validateParameter(cidr, '10.0.0.0/33')!, /address range/);
@@ -469,4 +475,21 @@ test('template wizard guards accidental backdrop click, close button, and Escape
 	assert.ok(closestMatch, 'delegated click handler must use e.target.closest(...)');
 	assert.match(closestMatch[1], /\[data-keep-modal\]/, 'Keep editing button must be in delegated click selector');
 	assert.match(closestMatch[1], /\[data-discard-modal\]/, 'Discard & close button must be in delegated click selector');
+});
+
+test('Kubernetes templates resolve official icons without cloud catalogues and fall back to the provider mark', async () => {
+	const lookup = await loadIconCatalogue(undefined);
+	const assets = join(import.meta.dirname, '..', 'studio', 'assets');
+	const kinds = ['config_map_v1', 'cron_job_v1', 'deployment_v1', 'horizontal_pod_autoscaler_v2', 'ingress_v1', 'limit_range_v1', 'namespace_v1', 'network_policy_v1', 'resource_quota_v1', 'role_binding_v1', 'role_v1', 'service_account_v1', 'service_v1', 'stateful_set_v1'];
+	for (const kind of kinds) {
+		const path = lookup('kubernetes_' + kind)?.icon;
+		assert.ok(path?.startsWith('icon-library/thesvg/k8s-') && existsSync(join(assets, path)), kind);
+	}
+	for (const kind of ['priority_class_v1', 'pod_disruption_budget_v1', '../../unknown']) {
+		assert.equal(lookup('kubernetes_' + kind)?.icon, PROVIDER_MARKS.kubernetes);
+	}
+	const diagram = buildTemplateDiagram([{ fileName: 'main.tf', contents: 'resource "kubernetes_deployment_v1" "web" {}' }], lookup);
+	assert.equal(diagram.nodes[0].provider, 'kubernetes');
+	assert.equal(diagram.nodes[0].icon, 'icon-library/thesvg/k8s-deployment.svg');
+	assert.equal(lookup('azurerm_kubernetes_cluster')?.icon?.includes('k8s-') ?? false, false);
 });

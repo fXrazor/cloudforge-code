@@ -1,5 +1,17 @@
 # CloudForge agent and learning: integrated handoff
 
+## Desktop evidence on 13 December 2026
+
+| Capability | Pinned implementation and integration | Decision |
+| --- | --- | --- |
+| Sessions, history, chat view and editor | Workbench chatSessionsService.ts, chatServiceImpl.ts and chatWidget.ts provide session infrastructure. CloudForge learning/chatParticipant.ts receives the active graph for individual requests and does not consume the chat history argument. | Reuse native sessions. Project routing, interruption recovery, background execution and retained decisions need runtime proof. |
+| Context and tools | CloudForge passes architecture ID and source revision for topology work. learning/mcpProvider.ts conditionally registers an MCP definition. Workbench languageModelToolsService.ts owns invocation infrastructure. | Keep workspace authority with Rust. Verify tool consent, project switch and stale revision refusal before allowing edits. |
+| Review and undo | Workbench chatEditingService.ts defines restoreSnapshot and undoInteraction. Learning offers proposal diffs. | Reuse native review. Do not assume editor checkpoints restore semantic architecture history. |
+| Model and permissions | ai/providerRuntime.ts conditionally registers a language model provider. Model selection still requires a configured endpoint and any required authentication. Endpoint and custom model settings now have application scope so a workspace cannot override them. | Existing workspace-only definitions require reconfiguration in user settings. Removing a sole custom model requests confirmation and deletes its exclusive key. Shared provider keys stay. A settings failure after key deletion may require re-entering a key. |
+| Streaming and budget | The runtime normalizes and redacts messages, passes cancellation to streaming and estimates one token per four characters. Tool IDs, names, arguments and results were previously omitted. | Estimates exclude framing and tokenizer effects. The unit fixture changed from zero to three estimated tokens. No model calls were made for that check. No input or output baseline, reduction, latency, inference price, request savings or compaction result measured. |
+
+No custom chat surface was removed. Native feature presence does not establish activation in a particular profile, proprietary service availability or a working Agent Centre journey. Instructions, context attachment and removal, long-session decisions, provider context refresh, deployment approval and trusted-workspace behavior still need integrated verification.
+
 **Status:** Owner-approved handoff with the blockers below retained. The owner also approved the specification baseline for handoff preparation. Handoff approval does not authorize implementation.
 
 ## Current repository reconciliation

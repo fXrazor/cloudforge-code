@@ -46,6 +46,8 @@ test('parseAzureVmSizesPayload parses live SKUs, restrictions, and caps safely',
 	assert.ok(parsed);
 	assert.equal(parsed.status, 'ok');
 	assert.equal(parsed.skus.length, 1);
+	assert.equal(parsed.truncated, true, 'discarded entries make the result partial');
+	assert.equal(parseAzureVmSizesPayload(parsed, 'eastus2'), undefined, 'never cache another region under this request');
 	assert.equal(parsed.skus[0].name, 'Standard_D2s_v5');
 	assert.deepEqual(parsed.skus[0].zones, ['1', '2', '3']);
 	assert.deepEqual(parsed.skus[0].restrictedZones, ['3']);

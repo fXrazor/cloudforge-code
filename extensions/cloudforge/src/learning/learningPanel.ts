@@ -853,10 +853,11 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
 					})();
 					break;
 				case 'removeCustomModel':
-					void aiManager.removeCustomModel(msg.providerId, msg.modelId).then(() => {
+					void aiManager.removeCustomModel(msg.providerId, msg.modelId).then(removed => {
+						if (!removed) { return; }
 						statusMessage = l10n.t('Removed custom model "{0}".', msg.modelId);
 						return refreshAiViewsAndRender();
-					});
+					}).catch(() => window.showErrorMessage(l10n.t('Could not complete model removal. Check the model settings and stored key before retrying.')));
 					break;
 				case 'openAiSettings':
 					void commands.executeCommand('workbench.action.openSettings', 'cloudforge.ai');

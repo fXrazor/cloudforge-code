@@ -1,5 +1,9 @@
 # Provider Coverage Comparison — Terraform Registry vs CloudForge
 
+## Future provider review — 13 December 2026
+
+Prioritize Microsoft Entra ID (Terraform azuread) for the next provider evaluation. Existing Azure grouping of azuread_* labels is presentation only. Assess tenant identity and switching separately from subscriptions, least-privilege consent, schema versions, identity dependencies, sensitive outputs, official icons and offline validation. Review additional Terraform providers against the same criteria before advertising coverage. No new provider is enabled by this entry.
+
 **Date:** 11 December 2026
 **Method:** Registry API (registry.terraform.io/v1/providers/hashicorp/*/versions, fetched 11 Dec 2026) for latest versions; local generated schema captures (assets/provider-forms/, provenance.json) for the full resource universe; curated catalogue (src/cloudlab-core/catalog/) for first-class definitions.
 

@@ -176,7 +176,7 @@ export class BrowserIssueService implements IWorkbenchIssueService {
 	private getIssueUriFromStaticContent(baseUri: string, extension?: IExtensionDescription): string {
 		const issueDescription = `ADD ISSUE DESCRIPTION HERE
 
-Version: ${this.productService.version}
+Version: ${this.productService.cloudforgeVersion ?? this.productService.version}
 Commit: ${this.productService.commit ?? 'unknown'}
 User Agent: ${userAgent ?? 'unknown'}
 Embedder: ${this.productService.embedderIdentifier ?? 'unknown'}

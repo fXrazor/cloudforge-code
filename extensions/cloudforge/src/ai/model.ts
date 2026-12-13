@@ -353,6 +353,23 @@ export interface NormalizedChatMessage {
 	readonly toolCalls?: readonly { readonly id: string; readonly name: string; readonly argumentsJson: string }[];
 }
 
+/** Estimate only. Include tool arguments and results in the same character budget as text. */
+export function estimateMessageTokens(messages: readonly NormalizedChatMessage[]): number {
+	let chars = 0;
+	for (const message of messages) {
+		chars += message.text.length + (message.toolCallId?.length ?? 0);
+		for (const call of message.toolCalls ?? []) {
+			chars += call.name.length + call.id.length + call.argumentsJson.length;
+		}
+	}
+	return Math.ceil(chars / 4);
+}
+
+export function ownsCustomModelKey(models: readonly CustomModelEntry[], providers: readonly AiProviderConfig[], providerId: string, modelId: string): boolean {
+	const owners = models.filter(model => model.providerId === providerId);
+	return owners.length === 1 && owners[0].id === modelId && !findPreset(providerId) && !providers.some(provider => provider.id === providerId);
+}
+
 const REDACTION_RULES: readonly [RegExp, string][] = [
 	[/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
 	[/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],

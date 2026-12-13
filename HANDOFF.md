@@ -1,5 +1,34 @@
 # CloudForge Code OSS handoff
 
+## Carry-over from integrate and unmerged branches — 13 December 2026
+
+Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `e42eba9a1f`) and the same name in cloudforge-backend (off `main` `adfe6d5`). Audit of `integrate/2026-12-08`, every branch ahead of `main`, and the local branches and worktrees in `Z:\CloudForge-Code` (Codex's work): everything Codex did locally is already on `main` under other commits. Not yet on `main` and carried here:
+- `a836177e` (was PR #66): the last canvas move is sent at once on window close or reload.
+- `8c751de6` (last commit of PR #64): Templates from an unsaved drawing opens the library in create mode.
+- `e675c047` (`claude/project-thread-gqeq3v`): graph diagnostics keep the service's file and line. Adapted to `main`: a diagnostic without a resolvable file is counted but gets no Problems row, as `main` already does (no main.tf fallback). Plus an import fix (`./protocol.ts`) so `node --test` can load it.
+- `3bb27416` + `d103960e` (`claude/project-thread-jaxrcu`): long Architecture card values show two lines with View/edit (was in the 9 Dec installer only).
+- Backend `dabd6f9` (`claude/project-thread-gqeq3v`): `DUPLICATE_DECLARATION` code for a block declared twice.
+- Already on `main` (no action): `80a7e00` canvas checks in Problems (Codex reworked it), `claude/project-thread-m6m9oi` (superseded by #69), the `integrate` handoff notes. PRs #70 and #71 were rebased onto `main` separately on 13 Dec.
+- Checks (Linux container): Studio `node --test src/*.test.ts` 543/543, Studio `tsc --noEmit` clean; extension `node --test test/*.test.ts` 347 pass (1 skipped), extension `tsc --noEmit` clean. Backend: not built here (Windows-only service code); run `cargo test` on the PC.
+
+## 13 December 2026 — CloudForge 0.1.0 release identity and Kubernetes follow-up
+
+Same desktop worktree, branch, integration owner and base as the audit below. 0.1.0 is the working pre-release product number chosen for this change. The former installed 1.148.0 label came from Code OSS. The old installed binary remains unchanged. Product identity now comes from product.json cloudforgeVersion. The root package and the extension host retain the engine version. See [packaging](build/cloudforge/README.md) before any upgrade.
+
+Changes cover product metadata, Gulp packaging and Windows staging checks, About, CLI, issue reporting, diagnostics, the shared Kubernetes type-to-icon mapping, gallery, Studio rendering, technical graph and regression tests. Entra is recorded for later evaluation in [provider coverage](docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md). The Rust and template trees were read only.
+
+Fresh checks supersede the initial counts below. Extension 351 and Studio 542 passed, plus 12 About tests run through a Node harness with Electron globals supplied. Client, build, extension and Studio TypeScript checks passed, as did layer checks, JS syntax, PowerShell parsing, Studio and extension bundles. Development extension loaded in the installed shell with a disposable profile. Six Kubernetes cards displayed six previews, including provider logos. All 49 Kubernetes resource blocks across 16 types resolved to staged artwork. See [template audit](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md). Expanded lint across 48 files still fails with 889 warnings and one no-new-JavaScript error on the existing library.js. No lint rule was disabled.
+
+Next release check is a clean short-path Windows package in Z:/CFStage, followed by an isolated upgrade from the previously mislabeled 1.148.0 installer. Verify About, CLI, the executable, installed apps entry and extension activation together. No installer was built or copied here. Live cloud, cluster and model checks below remain open.
+
+## 13 December 2026 — desktop workflow audit, functionally partial
+
+Codex owns the integration in CloudForge-Code at C:/Users/dalep/.codex/worktrees/1682/CloudForge-Code, branch `codex/cloudforge-audit-1213`, base `e42eba9a1f40483a4d8cc5a8bb31c9771c18c3b9`. The installed 1.148.0 desktop reports 11 December and the same base. Its x64 protocol 1 service matches Z:/CloudForge-Backend main `d950a55e7b81ad5215b5665688e049b3d7ba282d`, SHA-256 `85bd5308d79456f4ac68218b69baf00f9ae5e22d2de46759f0f5f65f24240ffa`. No release, installer or service change. Existing backend service/target-esh/ and template checkout AGENTS.md left alone.
+
+Desktop ownership covers extensions/cloudforge package settings, AI runtime and Learning panel, Cloud Accounts, canvas host and protocol, cost reports, template parameters, Studio picker, region state, bridge and tests. See [verification and gaps](docs/cloudforge/app-audit-2026-12-10.md). Node 24.22.1 and pnpm 12.16.0. Studio 542 and extension 350 passed. Backend library 311 passed, one manual benchmark ignored, stdio 8 passed. Both TypeScript checks and extension, webview and Studio builds passed. Full frozen install failed in remote windows-process-tree with MSB6003 path length even via subst. Targeted oxlint reported 558 warnings. No clean full-shell build claimed.
+
+Next, use a disposable signed-in subscription in the development extension, open the Linux VM template and change the location after loading sizes. Switch the subscription during discovery, verify old prices and offerings cannot be used, inspect generated Terraform, then reopen the project. Obtain a regional price source before using cost to approve an architecture.
+
 ## VM Disk Chain Fix Across All Providers — 11 December 2026
 
 Branch `fXrazor/particle-2` (pushed to origin). Fixes the complete VM → disk → snapshot → image → encryption chain for Azure, AWS, and Google Cloud in the curated catalogue (`extensions/cloudforge/studio/src/cloudlab-core/catalog/`).

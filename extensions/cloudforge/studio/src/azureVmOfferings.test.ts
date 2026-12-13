@@ -103,3 +103,11 @@ test('disk SKU warnings and applyVmImageToBlocks work cleanly for Azure disks an
 	assert.equal(updated.length, 1);
 	assert.equal(updated[0].values.sku, '24_04-lts-gen2');
 });
+
+test('regional changes flag unlisted sizes and zones without rejecting expressions or claiming capacity', () => {
+	const regional = { ...okPayload, location: 'eastus2', truncated: true };
+	assert.match(vmSkuRestrictionWarning(regional, 'Standard_D99') ?? '', /eastus2.*partial result/);
+	assert.match(vmSkuRestrictionWarning(regional, 'Standard_B2s', '4') ?? '', /not listed in zone 4/);
+	assert.equal(vmSkuRestrictionWarning(regional, 'var.size'), undefined);
+	assert.equal(vmSkuRestrictionWarning(regional, 'Standard_B2s', 'var.zone'), undefined);
+});

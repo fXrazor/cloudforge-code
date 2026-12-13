@@ -10,6 +10,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { kubernetesIcon, kubernetesMark } from './kubernetesIcons.ts';
 import type { CatalogueLookup } from './preview.ts';
 
 const PLACEHOLDER = 'azure-resource-groups.svg';
@@ -40,6 +41,7 @@ export const PROVIDER_MARKS: Readonly<Record<string, string>> = {
 	azure: 'provider-azure.svg',
 	aws: 'provider-aws.svg',
 	gcp: 'provider-gcp.svg',
+	kubernetes: kubernetesMark,
 };
 
 interface Entry { readonly icon?: string; readonly label?: string }
@@ -92,7 +94,7 @@ export async function loadIconCatalogue(assetsDir: string | undefined): Promise<
 	}
 	return type => {
 		const entry = merged.get(type);
-		const override = TEMPLATE_ICON_OVERRIDES[type];
+		const override = kubernetesIcon(type) ?? TEMPLATE_ICON_OVERRIDES[type];
 		if (!entry && !override) {
 			return undefined;
 		}

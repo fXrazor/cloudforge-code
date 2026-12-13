@@ -182,7 +182,9 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 		}
 
 		const name = product.nameShort;
-		const packageJsonUpdates: Record<string, unknown> = { name, version };
+		// Electron stamps the executable from the packaged app manifest. The product
+		// manifest below retains the upstream version for extension compatibility.
+		const packageJsonUpdates: Record<string, unknown> = { name, version: product.cloudforgeVersion };
 
 		if (platform === 'linux') {
 			packageJsonUpdates.desktopName = `${product.applicationName}.desktop`;

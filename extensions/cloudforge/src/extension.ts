@@ -85,7 +85,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
@@ -220,6 +220,7 @@ interface GraphDiagnostic {
 	readonly code: string;
 	readonly severity: string;
 	readonly message: string;
+	readonly source?: CanvasDiagnosticSource;
 }
 
 interface ArchitectureGraph {
@@ -497,7 +498,8 @@ function parseGraph(value: unknown, workspaceId: string, architectureId: string)
 		if (!isRecord(diagnostic) || !isSafeText(diagnostic.code, 128) || !isSafeText(diagnostic.severity, 32) || !isSafeText(diagnostic.message, 1024)) {
 			return undefined;
 		}
-		diagnostics.push({ code: diagnostic.code, severity: diagnostic.severity, message: diagnostic.message });
+		const source = parseDiagnosticSource(diagnostic.source);
+		diagnostics.push({ code: diagnostic.code, severity: diagnostic.severity, message: diagnostic.message, ...(source ? { source } : {}) });
 	}
 	return {
 		workspaceId,
@@ -908,11 +910,23 @@ export function activate(context: ExtensionContext): void {
 			bucket.list.push(diag);
 		};
 		const zeroRange = new Range(new Position(0, 0), new Position(0, 0));
+		const fileUri = (relative: string | undefined): Uri | undefined => {
+			const safeRel = relative && !relative.startsWith('/') && !relative.includes('..') && !/^[A-Za-z]:/.test(relative)
+				? relative.replace(/\\/g, '/')
+				: undefined;
+			return folder && safeRel ? Uri.joinPath(folder, ...safeRel.split('/').filter(Boolean)) : undefined;
+		};
+		const lineRange = (line?: number, column?: number) => {
+			const position = new Position(typeof line === 'number' && line > 0 ? line - 1 : 0, typeof column === 'number' && column > 0 ? column - 1 : 0);
+			return new Range(position, position);
+		};
 		for (const d of graph.diagnostics) {
-			const diag = new Diagnostic(zeroRange, d.message, toVsSeverity(d.severity));
+			// Each diagnostic sits where the service found it, so identical messages are not folded into one row.
+			const diag = new Diagnostic(d.source ? lineRange(d.source.line, d.source.column) : zeroRange, d.message, toVsSeverity(d.severity));
 			diag.source = 'CloudForge';
 			diag.code = d.code;
-			pushDiag(undefined, diag);
+			// Without a file the diagnostic is still counted; it has no Problems row (as before).
+			pushDiag(d.source ? fileUri(d.source.file) : undefined, diag);
 		}
 		if (cliReport) {
 			for (const d of cliReport.diagnostics) {
@@ -1299,9 +1313,11 @@ export function activate(context: ExtensionContext): void {
 	const selectedSchemaKey = (kind: string, typeName: string) => selectedSchemaKeys.get(`${schemaContext()}:${kind}:${typeName}`);
 	const cachedCloudRegions = new Map<'azure' | 'aws' | 'google', CanvasCloudRegionsPayload | null>();
 	/** Session-only in-memory cache of live Azure VM SKUs keyed by `workspaceId|location`. Never persisted or sent to AI. */
+	const offeringGeneration = { azure: 0, aws: 0, google: 0 };
 	const cachedAzureVmSizes = new Map<string, CanvasAzureVmSizesPayload>();
 
 	async function loadAzureVmSizes(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmSizesPayload> {
+		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1330,7 +1346,7 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') {
+		if (generation === offeringGeneration.azure && parsed.status === 'ok') {
 			cachedAzureVmSizes.set(cacheKey, parsed);
 		}
 		return parsed;
@@ -1340,6 +1356,7 @@ export function activate(context: ExtensionContext): void {
 	const cachedAzureAksVersions = new Map<string, CanvasAzureAksVersionsPayload>();
 
 	async function loadAzureAksVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureAksVersionsPayload> {
+		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1368,7 +1385,7 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') {
+		if (generation === offeringGeneration.azure && parsed.status === 'ok') {
 			cachedAzureAksVersions.set(cacheKey, parsed);
 		}
 		return parsed;
@@ -1392,6 +1409,7 @@ export function activate(context: ExtensionContext): void {
 	const cachedGcpNetworks = new Map<string, CanvasGcpNetworksPayload>();
 
 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
+		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1410,11 +1428,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAzureDiskSkus.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureDiskSkus.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAzureVmImages(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmImagesPayload> {
+		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1433,11 +1452,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAwsInstanceTypes(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsInstanceTypesPayload> {
+		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1456,11 +1476,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAwsEksVersions(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsEksVersionsPayload> {
+		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1479,11 +1500,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadGcpMachineTypes(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpMachineTypesPayload> {
+		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1502,11 +1524,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadGcpGkeVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpGkeVersionsPayload> {
+		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1525,11 +1548,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAzurePostgresSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzurePostgresSkusPayload> {
+		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1549,11 +1573,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAzurePostgresSkus.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzurePostgresSkus.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAwsRdsOfferings(workspaceId: string, region: string, engine: string, refresh = false): Promise<CanvasAwsRdsOfferingsPayload> {
+		const generation = offeringGeneration.aws;
 		const normalizedRegion = region.trim().toLowerCase();
 		const normalizedEngine = engine.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalizedRegion}|${normalizedEngine}`;
@@ -1575,11 +1600,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAwsRdsOfferings.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsRdsOfferings.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadGcpSqlTiers(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpSqlTiersPayload> {
+		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1598,11 +1624,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedGcpSqlTiers.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpSqlTiers.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAzureStorageSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureStorageSkusPayload> {
+		const generation = offeringGeneration.azure;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1621,11 +1648,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAzureStorageSkus.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureStorageSkus.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAwsAvailabilityZones(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsAvailabilityZonesPayload> {
+		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1644,11 +1672,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedAwsAvailabilityZones.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsAvailabilityZones.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadGcpZones(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpZonesPayload> {
+		const generation = offeringGeneration.google;
 		const normalized = location.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1667,11 +1696,12 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}
-		if (parsed.status === 'ok') { cachedGcpZones.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpZones.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadAzureResourceGroups(workspaceId: string, refresh = false): Promise<CanvasAzureResourceGroupsPayload> {
+		const generation = offeringGeneration.azure;
 		if (!refresh) {
 			const cached = cachedAzureResourceGroups.get(workspaceId);
 			if (cached) { return cached; }
@@ -1681,11 +1711,12 @@ export function activate(context: ExtensionContext): void {
 		if (!parsed) {
 			return { status: 'failed', detail: l10n.t('CloudForge could not list Azure Resource Groups.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false };
 		}
-		if (parsed.status === 'ok') { cachedAzureResourceGroups.set(workspaceId, parsed); }
+		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureResourceGroups.set(workspaceId, parsed); }
 		return parsed;
 	}
 
 	async function loadAwsVpcs(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsVpcsPayload> {
+		const generation = offeringGeneration.aws;
 		const normalized = region.trim().toLowerCase();
 		const cacheKey = `${workspaceId}|${normalized}`;
 		if (!refresh) {
@@ -1697,11 +1728,12 @@ export function activate(context: ExtensionContext): void {
 		if (!parsed) {
 			return { status: 'failed', detail: l10n.t('CloudForge could not list AWS VPCs for this region.'), region: normalized, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false };
 		}
-		if (parsed.status === 'ok') { cachedAwsVpcs.set(cacheKey, parsed); }
+		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsVpcs.set(cacheKey, parsed); }
 		return parsed;
 	}
 
 	async function loadGcpNetworks(workspaceId: string, refresh = false): Promise<CanvasGcpNetworksPayload> {
+		const generation = offeringGeneration.google;
 		if (!refresh) {
 			const cached = cachedGcpNetworks.get(workspaceId);
 			if (cached) { return cached; }
@@ -1711,12 +1743,14 @@ export function activate(context: ExtensionContext): void {
 		if (!parsed) {
 			return { status: 'failed', detail: l10n.t('CloudForge could not list GCP VPC Networks.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false };
 		}
-		if (parsed.status === 'ok') { cachedGcpNetworks.set(workspaceId, parsed); }
+		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpNetworks.set(workspaceId, parsed); }
 		return parsed;
 	}
 
 	function clearLiveOfferingsCaches(provider?: CloudProvider): void {
+		canvasRef.current?.invalidateOfferings(provider);
 		if (!provider || provider === 'azure') {
+			offeringGeneration.azure++;
 			cachedAzureVmSizes.clear();
 			cachedAzureAksVersions.clear();
 			cachedAzureDiskSkus.clear();
@@ -1726,6 +1760,7 @@ export function activate(context: ExtensionContext): void {
 			cachedAzureResourceGroups.clear();
 		}
 		if (!provider || provider === 'aws') {
+			offeringGeneration.aws++;
 			cachedAwsInstanceTypes.clear();
 			cachedAwsEksVersions.clear();
 			cachedAwsRdsOfferings.clear();
@@ -1733,6 +1768,7 @@ export function activate(context: ExtensionContext): void {
 			cachedAwsVpcs.clear();
 		}
 		if (!provider || provider === 'google') {
+			offeringGeneration.google++;
 			cachedGcpMachineTypes.clear();
 			cachedGcpGkeVersions.clear();
 			cachedGcpSqlTiers.clear();
@@ -2887,7 +2923,7 @@ export function activate(context: ExtensionContext): void {
 					return;
 			}
 		},
-		async onRunHostAction(action) {
+		async onRunHostAction(action, fromArchitecture) {
 			switch (action) {
 				case 'formatArchitecture':
 					await commands.executeCommand('cloudforge.formatArchitecture');
@@ -2899,7 +2935,8 @@ export function activate(context: ExtensionContext): void {
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
 				case 'openTemplateLibrary':
-					await commands.executeCommand('cloudforge.openTemplateLibrary', 'architecture');
+					// From an architecture's tab the library adds there; from an unsaved drawing it creates one.
+					await commands.executeCommand('cloudforge.openTemplateLibrary', fromArchitecture ? 'architecture' : 'new');
 					return;
 				case 'saveAsTemplate':
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');
@@ -3545,7 +3582,7 @@ export function activate(context: ExtensionContext): void {
 			});
 		}
 		picks.push({
-			label: `$(credit-card) ${l10n.t('Offline Cost Estimate: ${0}/mo USD', costEstimate.baselineTotalUsd.toFixed(2))}`,
+			label: `$(credit-card) ${costEstimate.knownCount ? l10n.t('Offline cost subtotal: ${0}/mo USD', costEstimate.baselineTotalUsd.toFixed(2)) : l10n.t('Offline cost unavailable')}`,
 			description: l10n.t('{0} catalogued · {1} unknown', costEstimate.knownCount, costEstimate.unknownCount),
 			detail: costEstimate.pricingCatalog,
 			pickKind: 'openOutput',

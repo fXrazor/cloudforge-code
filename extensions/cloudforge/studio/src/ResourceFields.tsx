@@ -2,8 +2,9 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { listedRegion } from './regionMatch.ts';
+import { listedRegion, regionPatch } from './regionMatch.ts';
 import { Code2, ExternalLink, Trash2 } from 'lucide-react';
+import { VmSkuPicker } from './VmSkuPicker.tsx';
 import { useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -31,7 +32,7 @@ export type AddChildResourceOptions = {
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
-import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, filterAzureVmSkus, formatSkuSpecs, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
+import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
 import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, filterAwsRdsClasses, filterAzurePostgresSkus, filterGcpSqlTiers, formatAzurePostgresSkuSpecs, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
@@ -178,7 +179,6 @@ const policyOrder = (type: string, name: string) => { const kind = policyKind(ty
 
 export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
 	const [skuQuery, setSkuQuery] = useState('');
-	const [hideRestrictedSkus, setHideRestrictedSkus] = useState(false);
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
@@ -186,11 +186,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const formEvidence = providerFormEvidence(typeName);
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
+	const regionField = regionAttribute(resource);
+	const currentRegion = (regionField && resource.settings[regionField]) || resource.region;
 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
 	useSyncExternalStore(subscribeCatalog, catalogRevision);
 	const catalogueLoaded = providerIndexLoaded(resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : 'aws');
 	const isAzureVmss = typeName.endsWith('_virtual_machine_scale_set');
-	const vmLocation = isAzureVmType(typeName) || isAzureVmss ? normalizeAzureLocation(resource.settings.location || resource.region) : '';
+	const vmLocation = isAzureVmType(typeName) || isAzureVmss ? normalizeAzureLocation(currentRegion) : '';
 	const vmOfferingState = vmLocation && azureVmOfferings ? azureVmOfferings.byLocation[vmLocation] : undefined;
 	const vmOfferingPayload = vmOfferingState?.data ?? undefined;
 	const selectedVmSize = (resource.settings.size ?? resource.settings.Size ?? resource.settings.sku ?? '').trim();
@@ -221,7 +223,6 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
   const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} compactHint={!primaryParameters[typeName]?.includes(path) && classifyFieldTier(baseDefinition) !== 'essential'} {...binding({kind:'setting',name})} />;
   if (((path === 'size' && isAzureVmType(typeName)) || (path === 'sku' && isAzureVmss)) && azureVmOfferings && vmLocation) {
-   const filteredSkus = vmOfferingPayload?.status === 'ok' ? filterAzureVmSkus(vmOfferingPayload.skus, skuQuery, !hideRestrictedSkus, 50) : [];
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
     <div className="live-sku-panel">
@@ -229,27 +230,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       <button type="button" className="quiet-button" disabled={!!vmOfferingState?.loading} onClick={() => azureVmOfferings.onLoad(vmLocation, !!vmOfferingPayload)}>
        {vmOfferingState?.loading ? 'Loading live SKUs…' : vmOfferingPayload ? 'Refresh live SKUs (' + vmLocation + ')' : 'Load live SKUs (' + vmLocation + ')'}
       </button>
-      {vmOfferingPayload?.status === 'ok' && (
-       <label className="live-sku-toggle"><input type="checkbox" checked={hideRestrictedSkus} onChange={event => setHideRestrictedSkus(event.target.checked)} /> Hide restricted</label>
-      )}
      </div>
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
      {vmOfferingPayload && <p className="field-help">{vmSizesStatusNotice(vmOfferingPayload)}</p>}
      {vmOfferingPayload?.status === 'ok' && (
-      <>
-       <input type="search" className="live-sku-search" aria-label="Filter Azure VM SKUs" placeholder="Filter SKUs (e.g. D2s_v5, B2s)" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} />
-       <ul className="live-sku-list" aria-label={'Azure VM SKUs in ' + vmLocation}>
-        {filteredSkus.map(sku => (
-         <li key={sku.name}>
-          <button type="button" className={'live-sku-item' + (sku.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(sku.name)}>
-           <span className="live-sku-name">{sku.name}{sku.restricted && <em className="live-sku-badge">Restricted</em>}</span>
-           <span className="live-sku-specs">{formatSkuSpecs(sku) || (sku.family ?? '')}</span>
-          </button>
-         </li>
-        ))}
-        {filteredSkus.length === 0 && <li className="field-help">No SKUs match "{skuQuery}".</li>}
-       </ul>
-      </>
+      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} />
      )}
     </div>
    </div>;
@@ -816,7 +801,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					<div className="form-section-body">
 					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label>
 					<label>Visual container<select aria-label="Visual resource container" value={visualParentId(resource)??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,visualParentId:event.target.value||null,mode:'visual'})}><option value="">Canvas</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=><option key={parent.id} value={parent.id} disabled={!visualResourcePlacement(architecture,resource,parent.id).ok}>{parent.name} · {resourceDefinition(parent).label}</option>)}</select></label><p className="field-help">Visual grouping can differ from inheritance. Resource references determine network attachments.</p></>}
-						{(regionAttribute(resource) || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name="Region" value={listedRegion(resource.region, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...(regionAttribute(resource) ? binding({kind:'region'}) : {})}/>}
+						{(regionField || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name={'Region'} value={listedRegion(currentRegion, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => {
+							dispatch({ type: 'update', id: resource.id, patch: regionPatch(resource.settings, regionField, value) });
+							const next = normalizeAzureLocation(value);
+							if (vmOfferingState && azureVmOfferings && next && next !== vmLocation && !azureVmOfferings.byLocation[next]) {
+								azureVmOfferings.onLoad(next);
+							}
+						}} {...(regionField ? binding({kind:'region'}) : {})}/>}
 						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.' : 'Loading documented provider fields… Existing source is preserved.'}</p>}
 						{progress.total > 0 && <p className="field-help" role="status">Required fields: {progress.done} of {progress.total} complete.</p>}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
@@ -999,7 +990,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const isAzureSubnet = !parentBlockId && resourceDefinition(resource).type === 'azurerm_subnet';
 	const hasDelegation = isAzureSubnet && blocks.some(block => block.type === 'delegation');
 	const isAzureVm = !parentBlockId && isAzureVmType(resourceDefinition(resource).type);
-	const vmImageLocation = isAzureVm ? normalizeAzureLocation(resource.region) : '';
+	const vmImageLocation = isAzureVm ? normalizeAzureLocation(resource.settings.location || resource.region) : '';
 	const vmImageState = vmImageLocation && azureVmImageOfferings ? azureVmImageOfferings.byLocation[vmImageLocation] : undefined;
 	const vmImagePayload = vmImageState?.data ?? undefined;
 	const isGcpSql = !parentBlockId && resourceDefinition(resource).type === 'google_sql_database_instance';

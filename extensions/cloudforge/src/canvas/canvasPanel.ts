@@ -222,7 +222,8 @@ export interface CanvasPanelHost {
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
-	onRunHostAction?(action: CanvasHostAction): Promise<void>;
+	/** `fromArchitecture` is true when the tab shows a saved architecture, not an unsaved drawing. */
+	onRunHostAction?(action: CanvasHostAction, fromArchitecture: boolean): Promise<void>;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
 	/** Creates an architecture from a canvas drawn before any architecture was open. */
@@ -777,6 +778,15 @@ export class CloudForgeCanvasPanel implements Disposable {
 			&& this.graph?.architectureId === graph.architectureId;
 	}
 
+	private readonly offeringGeneration = { azure: 0, aws: 0, google: 0 };
+
+	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
+		for (const cloud of ['azure', 'aws', 'google'] as const) {
+			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; }
+		}
+		this.post({ type: 'invalidateOfferings', provider });
+	}
+
 	private async handleMessage(raw: unknown): Promise<void> {
 		const message = parseWebviewMessage(raw);
 		if (!message) {
@@ -1136,8 +1146,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureVmSizes(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureVmSizes', data: payload });
 				}
 				return;
@@ -1158,8 +1169,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureAksVersions(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureAksVersions', data: payload });
 				}
 				return;
@@ -1180,8 +1192,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureDiskSkus(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureDiskSkus', data: payload });
 				}
 				return;
@@ -1202,8 +1215,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureVmImages(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureVmImages', data: payload });
 				}
 				return;
@@ -1224,8 +1238,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsInstanceTypes(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsInstanceTypes', data: payload });
 				}
 				return;
@@ -1246,8 +1261,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsEksVersions(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsEksVersions', data: payload });
 				}
 				return;
@@ -1268,8 +1284,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpMachineTypes(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpMachineTypes', data: payload });
 				}
 				return;
@@ -1290,8 +1307,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpGkeVersions(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpGkeVersions', data: payload });
 				}
 				return;
@@ -1313,8 +1331,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzurePostgresSkus(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azurePostgresSkus', data: payload });
 				}
 				return;
@@ -1337,8 +1356,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsRdsOfferings(graph.workspaceId, message.region, message.engine, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsRdsOfferings', data: payload });
 				}
 				return;
@@ -1359,8 +1379,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpSqlTiers(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpSqlTiers', data: payload });
 				}
 				return;
@@ -1381,8 +1402,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureStorageSkus(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureStorageSkus', data: payload });
 				}
 				return;
@@ -1403,8 +1425,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsAvailabilityZones(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsAvailabilityZones', data: payload });
 				}
 				return;
@@ -1425,8 +1448,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpZones(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpZones', data: payload });
 				}
 				return;
@@ -1440,8 +1464,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureResourceGroups(graph.workspaceId, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureResourceGroups', data: payload });
 				}
 				return;
@@ -1455,8 +1480,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsVpcs(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsVpcs', data: payload });
 				}
 				return;
@@ -1470,8 +1496,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpNetworks(graph.workspaceId, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpNetworks', data: payload });
 				}
 				return;
@@ -1614,7 +1641,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 			case 'runHostAction': {
-				await this.host.onRunHostAction?.(message.action);
+				await this.host.onRunHostAction?.(message.action, !!this.graph);
 				return;
 			}
 			case 'templateLayout': {
@@ -2001,6 +2028,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 		}
 		this.rebind(stale[0].scope, { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
 		return stale[0];
+	}
+
+	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
+		for (const { panel } of this.tabs.values()) { panel.invalidateOfferings(provider); }
 	}
 
 	/** The canvas the Timeline's session view follows: the focused one, else the current architecture's. */
