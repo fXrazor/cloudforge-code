@@ -320,6 +320,8 @@ export function Studio() {
 	const [enginePlanReport, setEnginePlanReport] = useState<HostEnginePlanReport | null>(null);
 	const [deployment, setDeployment] = useState<HostDeploymentView | null>(null);
 	const [deploymentOpen, setDeploymentOpen] = useState(false);
+	/** The Deployment Centre takes the whole workspace; the library and inspector come back with Design. */
+	const centreShown = deploymentOpen && !!deployment;
 	const [validating, setValidating] = useState(false);
 	const [planning, setPlanning] = useState(false);
 	const [initializingOffline, setInitializingOffline] = useState(false);
@@ -2273,7 +2275,7 @@ export function Studio() {
 		</li>)}
 	</ul>;
 	return (
-		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen ? ' library-closed' : '') + (!inspectorOpen ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
 			<VisualTopbar architecture={architecture} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
      libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount} onIssues={showIssues} onDeployPanel={showDeploy}
@@ -2307,7 +2309,7 @@ export function Studio() {
 				<ResourceCatalogue architecture={architecture} liveSchemas={liveSchemas} selectedProvider={selected?.provider} cloudRegions={hostCloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={() => setModuleImportOpen(true)}
 					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
 					tab={libraryTab} onTabChange={setLibraryTab}
-     visible={libraryOpen} onClose={() => setLibraryOpen(false)}
+     visible={libraryOpen && !centreShown} onClose={() => setLibraryOpen(false)}
 					onDesignAdd={(kind,caption,shape,icon) => {
 						const position = flow?.screenToFlowPosition({ x: innerWidth / 2, y: innerHeight / 2 });
 						if (position) { addItem(kind, position, caption, shape, icon); }
@@ -2320,7 +2322,7 @@ export function Studio() {
 								<div><button type="button" className="primary-button" onClick={() => openOrganise()}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
 							</aside>
 						)}
-						{deploymentOpen && deployment ? <DeploymentCentre deployment={deployment} architecture={architecture} theme={theme} onClose={() => setDeploymentOpen(false)}
+						{centreShown && deployment ? <DeploymentCentre deployment={deployment} architecture={architecture} theme={theme} onClose={() => setDeploymentOpen(false)}
 							onPlanAgain={deployment.destroy ? runHostDestroy : runHostDeploy}
 							onShowInDesign={id => { setDeploymentOpen(false); openResource(id); void flow?.fitView({ nodes: [{ id }], padding: 0.5, maxZoom: 1.2 }); }} /> :
 						mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
@@ -2342,7 +2344,7 @@ export function Studio() {
 						{startContext && !drawing && <StartScreen context={startContext} onAction={(action, architectureId) => hostBridge.post({ type: 'startAction', action, ...(architectureId ? { architectureId } : {}) })} onDraw={() => setDrawing(true)} />}
 					</div>
 				</div>
-				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen}>
+				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen || centreShown}>
 					<PaneResizeHandle side="inspector" width={resourceEditing ? detailsWidth : inspectorWidth} minimum={resourceEditing ? 360 : 280} onCommit={resourceEditing ? setDetailsWidth : setInspectorWidth} />
      <div className="inspector-switchbar" role="group" aria-label="Resource view">
       <button aria-label="Block view" title="Block view" aria-pressed={detailTab === 'form'} onClick={() => { setDetailTab('form'); if (!selected && inspectorCategory === 'resources') { setOverview(true); } }}><ListTree size={16}/></button>

@@ -38,6 +38,10 @@ Findings that shaped the design:
 
 - `deploymentCentre.ts` (pure, tested): builds graph nodes, edges, counts and stage rows from the view plus the architecture. Changed resources are shown; an unchanged resource appears only when a changed one depends on it (one level of context). Columns follow dependency depth, left to right; positions depend only on which resources are in the plan, so status updates never move a card.
 - `DeploymentCentre.tsx` + `deployment-centre.css`: header (architecture, engine, account, status, elapsed), stage path (Plan, Approve, Apply, Verify), counts and a resource-count progress bar, the React Flow graph (compact cards with icon, name, type and status, bezier edges, animated only on a confirmed active operation), search, status filter, zoom and fit, minimap above 30 resources, a resource inspector, and a collapsible activity log with problem and selected-resource filters, stage filter, auto-scroll that pauses when you scroll up, and copy.
+- Layout (second design): the Centre takes the whole Studio workspace (library and inspector hide while it is open). Resources are circles (icon, action badge `+ ~ ± −`, status badge, then name, friendly type and status with elapsed time underneath), so status is never colour alone.
+- Steps: columns are labelled Step 1, 2, … Terraform starts a resource once everything it depends on is done, in parallel up to `-parallelism` (10 by default), so a step is the earliest point an operation can start. A step with more than two parallel operations wraps into extra lanes, so the graph grows sideways rather than tall.
+- Scopes: resources sit in bands for where Terraform deploys them: a module (`module.x.…` addresses), the outermost container scope from the design (resource group, network), or the root module. "Group by" switches to service category (from `inferLayerFromType`) or no grouping. Each band shows `x of y done · running · failed` and a small bar; collapsing a band leaves that summary row and reroutes its edges to it (dotted).
+- The summary and tools sit above the graph, not on it; the inspector is a drawer over the graph so it never squeezes the layout; the activity log is a drawer below. When fitting the whole graph would shrink labels below a readable size, the view starts at Step 1 at a readable zoom instead.
 - `App.tsx`: a new deploy or destroy opens the Centre in place of the canvas; "Design" returns; "Show in Design" selects the resource on the canvas; "Plan Again…" starts a fresh plan (never reuses the old one). `DeployPanel.tsx` gains a button that reopens the Centre.
 
 ### State rules (what is shown, and from where)
@@ -68,7 +72,6 @@ All three need the cloud resource id, which the service deliberately drops today
 - Cancel: the service has no cancel RPC. Adding one means signalling the engine (Terraform stops after in-flight operations on the first interrupt) and reporting "cancellation requested" until the process exits.
 - Persisted history: runs live in service memory for an hour. Persisting the final `DeploymentView` per architecture (with retention) would give a history list; the Restore Center store is a possible home.
 - Raw output view: deliberately not shown, because raw engine text carries resource ids and other values. A redacted raw view would need a redaction pass in the service.
-- Grouping by module or service category, and collapsing groups.
 - Post-deployment verification (for example a refresh-only plan after apply).
 - Init and validate as separate stages: `prepareDeployment` covers them inside "Plan" today.
 - Log virtualisation: the log renders the last 600 entries; the service keeps at most 2000 events per run.

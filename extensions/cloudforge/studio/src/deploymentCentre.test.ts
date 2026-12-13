@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { projectGraphSnapshotToArchitecture } from './serviceAdapter.ts';
-import { baseAddress, buildDeploymentModel } from './deploymentCentre.ts';
+import { arrangeDeployment, baseAddress, buildDeploymentModel, deploymentGrid } from './deploymentCentre.ts';
 import type { HostDeploymentView } from './webviewBridge.ts';
 
 const node = (type: string, name: string) => ({ id: type + '.' + name, kind: 'resource', resourceType: type, name, label: name, hasSource: true, sourceFile: 'main.tf' });
@@ -60,4 +60,27 @@ test('never shows unreported resources as deployed after the engine stops', () =
 	const waiting = buildDeploymentModel(view({ stage: 'awaitingApproval', times: { planStarted: 1, planFinished: 2 } }), architecture);
 	assert.deepEqual(waiting.stages.map(stage => stage.status), ['done', 'waiting', 'notStarted', 'skipped']);
 	assert.ok(waiting.nodes.every(node => node.state === 'planned' || node.state === 'unchanged'));
+});
+
+test('groups resources into Terraform scopes, modules and services as bands over shared columns', () => {
+	const model = buildDeploymentModel(view({ changes: [...view({}).changes, { address: 'module.ops.azurerm_log_analytics_workspace.main', actionKind: 'create' }] }), architecture);
+	const scopes = arrangeDeployment(model, 'scope', new Set());
+	assert.deepEqual(scopes.bands.map(band => [band.label, band.kind, band.memberIds]), [
+		['azurerm_virtual_network.main', 'container', ['azurerm_subnet.app', 'azurerm_linux_web_app.api', 'azurerm_virtual_network.main']],
+		['module.ops', 'module', ['module.ops.azurerm_log_analytics_workspace.main']],
+		['Root module', 'root', ['azurerm_storage_account.assets']],
+	]);
+	assert.equal(new Set(scopes.bands.flatMap(band => band.memberIds)).size, model.nodes.length);
+	const byService = arrangeDeployment(model, 'service', new Set());
+	assert.ok(byService.bands.every(band => band.kind === 'service'));
+	const collapsed = arrangeDeployment(model, 'scope', new Set([scopes.bands[0].id]));
+	assert.deepEqual([...collapsed.hiddenIn.keys()].sort(), [...scopes.bands[0].memberIds].sort());
+	assert.equal(collapsed.bands[0].height, deploymentGrid.collapsedHeight);
+	// Every resource sits inside its step's column whatever the grouping, so the order Terraform runs in reads left to right.
+	for (const arrangement of [scopes, byService, arrangeDeployment(model, 'none', new Set())]) {
+		for (const node of model.nodes) {
+			const wave = arrangement.waves[node.column]; const x = arrangement.positions.get(node.id)!.x;
+			assert.ok(x >= wave.x && x + deploymentGrid.nodeWidth <= wave.x + wave.width, node.id);
+		}
+	}
 });

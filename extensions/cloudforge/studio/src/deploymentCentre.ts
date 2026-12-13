@@ -9,16 +9,23 @@
  * never reported on is `pending` while the apply runs and `notStarted` or `unknown` after it ends.
  */
 import type { Architecture } from './model.ts';
-import { resourceAddress } from './resourceHierarchy.ts';
+import { resourceAddress, visualAncestors } from './resourceHierarchy.ts';
 import { layoutPairs } from './autoLayout.ts';
+import { inferLayerFromType, type InfrastructureLayer } from './providerKnowledge.ts';
+import { layerLabels } from './technicalGraph.ts';
 import type { HostDeploymentDiagnostic, HostDeploymentStage, HostDeploymentView } from './webviewBridge.ts';
 
 export type ResourceState = 'planned' | 'pending' | 'creating' | 'updating' | 'replacing' | 'destroying' | 'reading' | 'completed' | 'failed' | 'notStarted' | 'unknown' | 'unchanged';
 export type PlannedAction = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' | 'context';
 
+/** Where Terraform deploys a resource: a module call, a containing scope (resource group, network) or the root module. */
+export interface DeploymentScope { readonly id: string; readonly label: string; readonly kind: 'module' | 'container' | 'root' }
+
 export interface DeploymentNode {
 	/** The Terraform address, stable for the whole deployment. */
 	readonly id: string;
+	readonly scope: DeploymentScope;
+	readonly category: InfrastructureLayer;
 	readonly name: string;
 	readonly type: string;
 	/** The Studio resource this address belongs to, when the architecture has it. */
@@ -78,7 +85,7 @@ function stateFor(view: HostDeploymentView, action: PlannedAction, reported: { s
 }
 
 /** Columns by dependency depth (what a resource uses sits to its left), rows ordered by their inputs. */
-function layer(ids: readonly string[], edges: readonly DeploymentEdge[]): Map<string, { column: number; row: number }> {
+function layer(ids: readonly string[], edges: readonly DeploymentEdge[], context: ReadonlySet<string>): Map<string, { column: number; row: number }> {
 	const incoming = new Map<string, string[]>(ids.map(id => [id, []]));
 	for (const edge of edges) { incoming.get(edge.target)?.push(edge.source); }
 	const column = new Map<string, number>(ids.map(id => [id, 0]));
@@ -91,9 +98,10 @@ function layer(ids: readonly string[], edges: readonly DeploymentEdge[]): Map<st
 		}
 		if (!changed) { break; }
 	}
-	// A resource nothing depends on stays put; one only used by others moves next to its first user.
+	// Columns are the order Terraform can start work in. An unchanged context resource is not
+	// deployed, so it sits just before the first changed resource that uses it.
 	for (const id of ids) {
-		if ((incoming.get(id) ?? []).length) { continue; }
+		if (!context.has(id) || (incoming.get(id) ?? []).length) { continue; }
 		const users = edges.filter(edge => edge.source === id).map(edge => column.get(edge.target) ?? 0);
 		if (users.length) { column.set(id, Math.max(0, Math.min(...users) - 1)); }
 	}
@@ -174,7 +182,19 @@ export function buildDeploymentModel(view: HostDeploymentView, architecture: Arc
 	const ids = [...included.keys()];
 	const edges: DeploymentEdge[] = [];
 	for (const [target, sources] of dependsOn) { for (const source of sources) { if (source !== target) { edges.push({ id: source + '->' + target, source, target }); } } }
-	const placed = layer(ids, edges);
+	const placed = layer(ids, edges, new Set(ids.filter(id => included.get(id) === 'context')));
+	const resources = new Map((architecture?.resources ?? []).map(resource => [resource.id, resource]));
+	const scopeOf = (address: string, resourceId: string | undefined): DeploymentScope => {
+		const modules = /^((?:module\.[^.]+\.)+)/.exec(address)?.[1];
+		if (modules) { const path = modules.slice(0, -1); return { id: 'module:' + path, label: path, kind: 'module' }; }
+		const resource = resourceId ? resources.get(resourceId) : undefined;
+		if (architecture && resource) {
+			const outer = visualAncestors(architecture, resource).at(-1);
+			const scope = outer ?? (architecture.resources.some(other => other.id !== resource.id && visualAncestors(architecture, other).includes(resource)) ? resource : undefined);
+			if (scope) { return { id: 'container:' + scope.id, label: resourceAddress(scope), kind: 'container' }; }
+		}
+		return { id: 'root', label: 'Root module', kind: 'root' };
+	};
 	const diagnostics = [...view.planDiagnostics, ...(view.progress?.diagnostics ?? [])];
 	const states = new Map(ids.map(id => [id, stateFor(view, included.get(id)!, reported.get(id))]));
 	const nodes = ids.map((id): DeploymentNode => {
@@ -184,7 +204,8 @@ export function buildDeploymentModel(view: HostDeploymentView, architecture: Arc
 		const [type = id, name = id] = baseAddress(id).split('.');
 		const resourceId = byBase.get(baseAddress(id));
 		return {
-			id, name: id.endsWith(']') ? name + id.slice(id.lastIndexOf('[')) : name, type, ...(resourceId ? { resourceId } : {}),
+			id, scope: scopeOf(id, resourceId), category: inferLayerFromType(type),
+			name: id.endsWith(']') ? name + id.slice(id.lastIndexOf('[')) : name, type, ...(resourceId ? { resourceId } : {}),
 			action: included.get(id)!, state,
 			...(report?.startedAt ? { startedAt: report.startedAt } : {}),
 			...(report?.finishedAt ? { finishedAt: report.finishedAt } : {}),
@@ -230,4 +251,87 @@ export function formatSeconds(seconds: number): string {
 	const whole = Math.max(0, Math.round(seconds));
 	const hours = Math.floor(whole / 3600); const minutes = Math.floor((whole % 3600) / 60); const rest = whole % 60;
 	return hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${rest}s` : `${rest}s`;
+}
+
+export type GroupBy = 'scope' | 'service' | 'none';
+
+/** Card and grid sizes for the banded layout, shared with the component. */
+export const deploymentGrid = { nodeWidth: 150, nodeHeight: 116, column: 172, stepGap: 72, row: 124, maxRows: 2, bandHeader: 46, bandPadding: 14, collapsedHeight: 58, bandGap: 18, gutter: 28 };
+
+export interface StatusTally { readonly total: number; readonly completed: number; readonly running: number; readonly failed: number; readonly pending: number; readonly unchanged: number; readonly unknown: number }
+export interface DeploymentBand { readonly id: string; readonly label: string; readonly kind: DeploymentScope['kind'] | 'service' | 'all'; readonly y: number; readonly height: number; readonly collapsed: boolean; readonly memberIds: readonly string[]; readonly tally: StatusTally }
+export interface DeploymentWave { readonly index: number; readonly x: number; readonly width: number; readonly operations: number }
+export interface DeploymentArrangement {
+	readonly positions: ReadonlyMap<string, { readonly x: number; readonly y: number }>;
+	readonly bands: readonly DeploymentBand[];
+	readonly waves: readonly DeploymentWave[];
+	/** Resource id → band id, for resources inside a collapsed band. */
+	readonly hiddenIn: ReadonlyMap<string, string>;
+	readonly width: number;
+}
+
+export function tally(nodes: readonly DeploymentNode[]): StatusTally {
+	const count = (test: (node: DeploymentNode) => boolean) => nodes.filter(test).length;
+	return {
+		total: count(node => node.action !== 'context'), completed: count(node => node.state === 'completed'), running: count(node => Object.values(activeState).includes(node.state)),
+		failed: count(node => node.state === 'failed'), pending: count(node => node.state === 'pending' || node.state === 'planned' || node.state === 'notStarted'),
+		unchanged: count(node => node.state === 'unchanged'), unknown: count(node => node.state === 'unknown'),
+	};
+}
+
+/**
+ * Lays the graph out as horizontal bands (one per scope or service, or one for everything) over
+ * shared columns: column N holds what Terraform can start once everything to its left that it
+ * depends on is done. Positions depend only on membership, never on state.
+ */
+export function arrangeDeployment(model: DeploymentModel, groupBy: GroupBy, collapsed: ReadonlySet<string>): DeploymentArrangement {
+	const grid = deploymentGrid;
+	const groups = new Map<string, { label: string; kind: DeploymentBand['kind']; members: DeploymentNode[] }>();
+	for (const node of model.nodes) {
+		const key = groupBy === 'scope' ? node.scope.id : groupBy === 'service' ? 'service:' + node.category : 'all';
+		const label = groupBy === 'scope' ? node.scope.label : groupBy === 'service' ? layerLabels[node.category] : 'All changes';
+		const kind: DeploymentBand['kind'] = groupBy === 'scope' ? node.scope.kind : groupBy === 'service' ? 'service' : 'all';
+		const group = groups.get(key) ?? { label, kind, members: [] };
+		group.members.push(node);
+		groups.set(key, group);
+	}
+	const ordered = [...groups].sort(([a, left], [b, right]) => (a === 'root' ? 1 : 0) - (b === 'root' ? 1 : 0)
+		|| Math.min(...left.members.map(node => node.column)) - Math.min(...right.members.map(node => node.column)) || left.label.localeCompare(right.label));
+	// Parallel operations in one step wrap into extra lanes inside that step, so a busy step grows
+	// sideways like the rest of the flow instead of making the graph tall and narrow.
+	const plan = ordered.map(([id, group]) => {
+		const byColumn = new Map<number, DeploymentNode[]>();
+		for (const node of group.members) { byColumn.set(node.column, [...(byColumn.get(node.column) ?? []), node]); }
+		for (const column of byColumn.values()) { column.sort((a, b) => a.row - b.row || a.id.localeCompare(b.id)); }
+		const rows = Math.min(grid.maxRows, Math.max(1, ...[...byColumn.values()].map(column => column.length)));
+		return { id, group, byColumn, rows };
+	});
+	const lanes = Array.from({ length: model.columns }, (_, column) => Math.max(1, ...plan.map(band => Math.ceil((band.byColumn.get(column)?.length ?? 0) / band.rows))));
+	const columnX: number[] = [];
+	lanes.reduce((x, count, column) => { columnX[column] = x; return x + count * grid.column + grid.stepGap; }, 0);
+	const positions = new Map<string, { x: number; y: number }>();
+	const hiddenIn = new Map<string, string>();
+	const bands: DeploymentBand[] = [];
+	const header = groupBy === 'none' ? 0 : grid.bandHeader;
+	let y = 0;
+	for (const { id, group, byColumn, rows } of plan) {
+		const isCollapsed = groupBy !== 'none' && collapsed.has(id);
+		for (const [column, members] of byColumn) {
+			members.forEach((node, index) => {
+				positions.set(node.id, { x: columnX[column] + Math.floor(index / rows) * grid.column, y: y + header + grid.bandPadding + (index % rows) * grid.row });
+				if (isCollapsed) { hiddenIn.set(node.id, id); }
+			});
+		}
+		const height = isCollapsed ? grid.collapsedHeight : header + grid.bandPadding * 2 + (rows - 1) * grid.row + grid.nodeHeight;
+		bands.push({ id, label: group.label, kind: group.kind, y, height, collapsed: isCollapsed, memberIds: group.members.map(node => node.id), tally: tally(group.members) });
+		y += height + grid.bandGap;
+	}
+	const waves = lanes.map((count, index) => ({ index, x: columnX[index], width: count * grid.column - (grid.column - grid.nodeWidth), operations: model.nodes.filter(node => node.column === index && node.action !== 'context').length }));
+	const last = waves.at(-1);
+	return { positions, bands, waves, hiddenIn, width: last ? last.x + last.width : grid.nodeWidth };
+}
+
+/** `azurerm_linux_web_app` → `linux web app`, for the line under a resource name. */
+export function friendlyType(type: string): string {
+	return type.replace(/^(azurerm|azuread|azapi|aws|awscc|google|google-beta|kubernetes|helm)_/, '').replace(/_/g, ' ');
 }
