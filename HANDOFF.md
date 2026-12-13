@@ -11,6 +11,15 @@ Branch `claude/project-thread-guyxdz` (cloudforge-code, off `main` `b9dff4b0`). 
 - Checks (Linux container): extension `node --test test/*.test.ts` 357 pass, 1 skipped; extension `tsc --noEmit` clean. Not run in the Windows app. Test list: project files `deployment-center/TEST-CHECKLIST.md`.
 - Next: Windows test; then Stage 13 coordinator (shared runs across windows, cursor-paged operations) when approved.
 
+
+### Deployment Studio tab (same branch, 13 December evening)
+
+Dale picked "add graph + steps" for the 1 Dec v5 mockup (copy in project files `deployment-center/mockups/`; written design in backend `docs/superpowers/specs/2026-12-01-app-scoped-run-orchestration-design.md`) and asked for his control-tower reference styling.
+- `src/deploy/deployPlanModel.ts` (no `vscode`): `deploySteps` (Plan → Approve → Apply → Verify), `buildPlanGraph` (changed resources + direct neighbours from the architecture graph, dependencies left of dependents, longest-path layout, live status per resource, module/data resources listed but not drawn), `planTiles`, `runActivity` (only reported events, no made-up percentages).
+- `studio/src/deployPlan/` React Flow page, built as a second Studio entry (`media/studio/deploy-plan.js/.css`, `studio/build.ts`). `src/deploy/deployPlanPanel.ts` opens it as the "Deployment Studio" editor tab; actions go back through the same guarded host flow as the sidebar.
+- Sidebar: step bar and an "Open Deployment Studio" link; command `cloudforge.deploy.openPlanGraph` (view title button).
+- Checks: extension 360 pass (1 skipped), tsc clean; Studio 545/545, Studio tsc clean, bundle built.
+
 ## Carry-over from integrate and unmerged branches — 13 December 2026
 
 Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `e42eba9a1f`) and the same name in cloudforge-backend (off `main` `adfe6d5`). Audit of `integrate/2026-12-08`, every branch ahead of `main`, and the local branches and worktrees in `Z:\CloudForge-Code` (Codex's work): everything Codex did locally is already on `main` under other commits. Not yet on `main` and carried here:

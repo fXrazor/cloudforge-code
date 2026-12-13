@@ -174,5 +174,6 @@
 	"viewContainer.deploy": "Deployment Center",
 	"view.deploy": "Deployments",
 	"command.openDeploymentCenter": "Open Deployment Center",
-	"command.deploy.plan": "Plan Deployment"
+	"command.deploy.plan": "Plan Deployment",
+	"command.deploy.openPlanGraph": "Open Deployment Studio"
 }

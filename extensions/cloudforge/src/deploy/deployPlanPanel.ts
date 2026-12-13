@@ -1,0 +1,77 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/**
+ * The Deployment Center plan graph tab: a React Flow page from the Studio bundle
+ * (`media/studio/deploy-plan.js`). The host posts a `PlanGraphPage`; the page posts back only
+ * `ready`, the show-connected toggle, and the same actions as the sidebar (plan, confirm, discard,
+ * log), which run the guarded flow in the host.
+ */
+
+import { randomBytes } from 'node:crypto';
+import { l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type WebviewPanel } from 'vscode';
+import type { PlanGraphPage } from './deployPlanModel.ts';
+
+export type PlanGraphAction = 'plan' | 'confirm' | 'discard' | 'log';
+
+export function buildDeployPlanHtml(params: { nonce: string; cspSource: string; baseUri: string; scriptUri: string; styleUri: string }): string {
+	const csp = [
+		`default-src 'none'`,
+		`base-uri ${params.cspSource}`,
+		`img-src ${params.cspSource} data:`,
+		`font-src ${params.cspSource} data:`,
+		`style-src ${params.cspSource} 'unsafe-inline'`,
+		`script-src 'nonce-${params.nonce}'`,
+	].join('; ');
+	const base = params.baseUri.endsWith('/') ? params.baseUri : `${params.baseUri}/`;
+	return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><base href="${base}">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deployment Studio</title><link rel="stylesheet" href="${params.styleUri}"></head>
+<body><div id="root"></div><script type="module" nonce="${params.nonce}" src="${params.scriptUri}"></script></body></html>`;
+}
+
+export interface DeployPlanPanel extends Disposable {
+	show(): Promise<void>;
+	update(page: PlanGraphPage): void;
+	readonly visible: boolean;
+}
+
+export function createDeployPlanPanel(context: ExtensionContext, current: () => PlanGraphPage, handlers: { onAction(action: PlanGraphAction): void; onContext(value: boolean): void }): DeployPlanPanel {
+	let panel: WebviewPanel | undefined;
+	let ready = false;
+	const root = Uri.joinPath(context.extensionUri, 'media', 'studio');
+	const post = (page: PlanGraphPage) => { if (panel && ready) { void panel.webview.postMessage({ type: 'state', page }); } };
+	const actions: ReadonlySet<string> = new Set(['plan', 'confirm', 'discard', 'log']);
+	return {
+		get visible() { return !!panel?.visible; },
+		async show() {
+			if (panel) { panel.reveal(); return; }
+			try {
+				await Promise.all([workspace.fs.stat(Uri.joinPath(root, 'deploy-plan.js')), workspace.fs.stat(Uri.joinPath(root, 'deploy-plan.css'))]);
+			} catch {
+				void window.showWarningMessage(l10n.t('The plan graph is not built in this checkout. Run node extensions/cloudforge/esbuild.webview.mts and reload the window.'));
+				return;
+			}
+			panel = window.createWebviewPanel('cloudforge.deployPlan', l10n.t('Deployment Studio'), ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [root] });
+			panel.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'deploy', 'deploy-mark.svg');
+			const nonce = randomBytes(16).toString('base64');
+			panel.webview.html = buildDeployPlanHtml({
+				nonce, cspSource: panel.webview.cspSource, baseUri: panel.webview.asWebviewUri(root).toString(),
+				scriptUri: panel.webview.asWebviewUri(Uri.joinPath(root, 'deploy-plan.js')).toString(),
+				styleUri: panel.webview.asWebviewUri(Uri.joinPath(root, 'deploy-plan.css')).toString(),
+			});
+			panel.webview.onDidReceiveMessage((message: { type?: unknown; action?: unknown; value?: unknown }) => {
+				if (message?.type === 'ready') { ready = true; post(current()); }
+				else if (message?.type === 'action' && typeof message.action === 'string' && actions.has(message.action)) { handlers.onAction(message.action as PlanGraphAction); }
+				else if (message?.type === 'context' && typeof message.value === 'boolean') { handlers.onContext(message.value); }
+			});
+			panel.onDidDispose(() => { panel = undefined; ready = false; });
+		},
+		update(page) { post(page); },
+		dispose() { panel?.dispose(); },
+	};
+}

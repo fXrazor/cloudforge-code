@@ -12,6 +12,7 @@
 
 import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, isDestructive, progressCounts, secondsLeft, type DeploymentCenterState, type RunRecord } from './deploymentCenterModel.ts';
 import { describeTargets } from './deployment.ts';
+import { deploySteps } from './deployPlanModel.ts';
 
 export function escapeHtml(value: string): string {
 	return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' })[character] ?? character);
@@ -41,11 +42,19 @@ function runRow(run: RunRecord, now: number): string {
 	return `<li class="run"><span class="state ${escapeHtml(run.state)}" aria-hidden="true"></span><span class="run-main"><span class="run-title">${escapeHtml(describeRunState(run.state, run.kind))}</span><span class="note">${escapeHtml(run.architectureName)} · ${escapeHtml(counts)} · ${escapeHtml(formatDuration(run.durationMs))}${run.errors ? ` · ${run.errors} error${run.errors === 1 ? '' : 's'}` : ''}</span>${run.target ? `<span class="note">${escapeHtml(run.target)}</span>` : ''}</span><span class="when" title="${escapeHtml(new Date(run.startedAt).toLocaleString())}">${escapeHtml(ago(run.startedAt, now))}</span></li>`;
 }
 
+function stepBar(state: DeploymentCenterState): string {
+	if (state.phase === 'idle') { return ''; }
+	const steps = deploySteps(state.phase, state.progress, state.finished);
+	return `<ol class="steps" aria-label="Deployment steps">${steps.map(step => `<li class="step ${step.state}"${step.state === 'current' ? ' aria-current="step"' : ''}><span class="dot" aria-hidden="true"></span><span class="step-label">${escapeHtml(step.label)}</span><span class="sr">${step.state === 'done' ? ' (done)' : step.state === 'failed' ? ' (failed)' : step.state === 'current' ? ' (now)' : ''}</span></li>`).join('')}</ol>`;
+}
+
+const GRAPH_BUTTON = '<button type="button" class="link" data-action="graph" title="Open the changed resources, stages and activity in an editor tab">Open Deployment Studio</button>';
+
 export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: string, cspSource: string): string {
 	const checks = state.checks.map(check => `<li class="check ${check.tone}"><span class="glyph">${CHECK_ICON[check.tone]}</span><span class="sr">${check.tone === 'ok' ? 'Ready: ' : check.tone === 'warn' ? 'Note: ' : 'Blocked: '}</span><span><span class="check-label">${escapeHtml(check.label)}</span>${check.detail ? `<span class="note">${escapeHtml(check.detail)}</span>` : ''}</span></li>`).join('');
 	const busy = state.phase === 'planning' || state.phase === 'confirming' || state.phase === 'running';
 	const ready = canPlan(state.checks);
-	let body = section('Target', `<ul class="checks" aria-label="Readiness">${checks}</ul>`, { open: true });
+	let body = stepBar(state) + section('Target', `<ul class="checks" aria-label="Readiness">${checks}</ul>`, { open: true });
 
 	const reviewed = state.reviewed;
 	if (state.phase === 'planning') {
@@ -65,13 +74,13 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 			? `<input type="search" id="filter" placeholder="Filter resources" aria-label="Filter planned resources"><ul class="ops" id="ops">${groups.map(group => group.addresses.map(address => `<li data-action="${group.action}" data-search="${escapeHtml(address.toLowerCase())}"><span class="mark ${group.action}">${escapeHtml(group.label)}</span><span class="mono addr" title="${escapeHtml(address)}">${escapeHtml(address)}</span></li>`).join('')).join('')}</ul><p class="note" id="no-ops" hidden>No resources match.</p>`
 			: '<p class="note">The service listed no resource operations.</p>';
 		const diags = plan.diagnostics.length ? `<ul class="diags">${plan.diagnostics.map(d => `<li class="${escapeHtml(d.severity)}">${d.address ? `<span class="mono">${escapeHtml(d.address)}</span> ` : ''}${escapeHtml(d.summary)}</li>`).join('')}</ul>` : '';
-		body += section(plan.destroy ? 'Destroy plan' : 'Reviewed plan', `${summary}${meta}${destructive ? `<p class="callout" role="note"><strong>${plan.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</strong> Check the list before you continue.</p>` : ''}${left !== undefined ? `<p class="note" id="expiry" data-deadline="${reviewed.preparedAt + (plan.expiresInSeconds ?? 0) * 1000}">Plan valid for ${Math.floor(left / 60)} min ${String(left % 60).padStart(2, '0')} s</p>` : ''}${ops}${diags}`, { count: plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').length, className: 'grow' });
+		body += section(plan.destroy ? 'Destroy plan' : 'Reviewed plan', `${summary}${meta}${GRAPH_BUTTON}${destructive ? `<p class="callout" role="note"><strong>${plan.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</strong> Check the list before you continue.</p>` : ''}${left !== undefined ? `<p class="note" id="expiry" data-deadline="${reviewed.preparedAt + (plan.expiresInSeconds ?? 0) * 1000}">Plan valid for ${Math.floor(left / 60)} min ${String(left % 60).padStart(2, '0')} s</p>` : ''}${ops}${diags}`, { count: plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').length, className: 'grow' });
 	}
 	if (state.progress && (state.phase === 'running' || state.phase === 'finished')) {
 		const progress = state.progress;
 		const counts = progressCounts(progress);
 		const rows = [...progress.resources].sort((a, b) => (a.status === 'running' ? 0 : a.status === 'errored' ? 1 : 2) - (b.status === 'running' ? 0 : b.status === 'errored' ? 1 : 2));
-		body += section(state.phase === 'running' ? (progress.destroy ? 'Destroying' : 'Deploying') : 'Last run', `<p class="status" role="status">${state.phase === 'running' ? '<span class="spinner" aria-hidden="true"></span>' : ''}${escapeHtml(formatDuration(progress.durationMs))} · ${counts.complete} done${counts.running ? ` · ${counts.running} in progress` : ''}${counts.errored ? ` · <strong class="err">${counts.errored} failed</strong>` : ''}</p>${state.phase === 'running' ? '<p class="note">Keep this window open. CloudForge never retries an apply on its own.</p>' : ''}${rows.length ? `<ul class="ops">${rows.map(r => `<li><span class="mark st-${escapeHtml(r.status)}">${escapeHtml(r.status === 'complete' ? 'Done' : r.status === 'errored' ? 'Failed' : 'Running')}</span><span class="mono addr" title="${escapeHtml(r.address)}">${escapeHtml(r.address)}</span></li>`).join('')}</ul>` : ''}${progress.outputs.length ? `<p class="note">Outputs (values stay in local state): ${escapeHtml(progress.outputs.map(o => o.sensitive ? `${o.name} (sensitive)` : o.name).join(', '))}</p>` : ''}${progress.diagnostics.length ? `<ul class="diags">${progress.diagnostics.map(d => `<li class="${escapeHtml(d.severity)}">${d.address ? `<span class="mono">${escapeHtml(d.address)}</span> ` : ''}${escapeHtml(d.summary)}</li>`).join('')}</ul>` : ''}`, { className: 'grow' });
+		body += section(state.phase === 'running' ? (progress.destroy ? 'Destroying' : 'Deploying') : 'Last run', `${GRAPH_BUTTON}<p class="status" role="status">${state.phase === 'running' ? '<span class="spinner" aria-hidden="true"></span>' : ''}${escapeHtml(formatDuration(progress.durationMs))} · ${counts.complete} done${counts.running ? ` · ${counts.running} in progress` : ''}${counts.errored ? ` · <strong class="err">${counts.errored} failed</strong>` : ''}</p>${state.phase === 'running' ? '<p class="note">Keep this window open. CloudForge never retries an apply on its own.</p>' : ''}${rows.length ? `<ul class="ops">${rows.map(r => `<li><span class="mark st-${escapeHtml(r.status)}">${escapeHtml(r.status === 'complete' ? 'Done' : r.status === 'errored' ? 'Failed' : 'Running')}</span><span class="mono addr" title="${escapeHtml(r.address)}">${escapeHtml(r.address)}</span></li>`).join('')}</ul>` : ''}${progress.outputs.length ? `<p class="note">Outputs (values stay in local state): ${escapeHtml(progress.outputs.map(o => o.sensitive ? `${o.name} (sensitive)` : o.name).join(', '))}</p>` : ''}${progress.diagnostics.length ? `<ul class="diags">${progress.diagnostics.map(d => `<li class="${escapeHtml(d.severity)}">${d.address ? `<span class="mono">${escapeHtml(d.address)}</span> ` : ''}${escapeHtml(d.summary)}</li>`).join('')}</ul>` : ''}`, { className: 'grow' });
 	}
 	if (state.finished && state.phase === 'finished') {
 		const run = state.finished;
@@ -117,6 +126,17 @@ ul { list-style: none; margin: 4px 0; padding: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .check.ok .glyph { color: var(--create); } .check.warn .glyph { color: var(--update); } .check.block .glyph { color: var(--delete); }
 .check-label { display: block; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 2px 0 10px; padding: 0; list-style: none; }
+.step { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); min-width: 0; }
+.step .dot { height: 3px; border-radius: 2px; background: var(--vscode-panel-border); }
+.step.done .dot { background: var(--create); }
+.step.current .dot { background: var(--vscode-progressBar-background); }
+.step.failed .dot { background: var(--delete); }
+.step.current .step-label, .step.done .step-label { color: var(--vscode-foreground); }
+.step.failed .step-label { color: var(--vscode-errorForeground); }
+.step-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.link { display: inline-block; margin: 2px 0 6px; padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); cursor: pointer; }
+button.link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0; }
 .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 0; padding: 6px 8px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; text-align: left; }
 .tile .n { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }

@@ -10,7 +10,7 @@ import { window, type Disposable, type WebviewView, type WebviewViewProvider } f
 import type { DeploymentCenterState } from './deploymentCenterModel.ts';
 import { buildDeploymentCenterHtml } from './deploymentCenterHtml.ts';
 
-export type DeploymentCenterAction = 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log';
+export type DeploymentCenterAction = 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph';
 
 export interface DeploymentCenterView extends Disposable {
 	update(state: DeploymentCenterState): void;
@@ -21,7 +21,7 @@ export interface DeploymentCenterView extends Disposable {
 export function createDeploymentCenterView(initial: () => DeploymentCenterState, onAction: (action: DeploymentCenterAction) => void, onVisible: () => void): DeploymentCenterView {
 	let view: WebviewView | undefined;
 	let latest: DeploymentCenterState | undefined;
-	const actions: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log']);
+	const actions: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph']);
 	function render(): void {
 		if (!view) { return; }
 		const nonce = randomBytes(16).toString('base64');

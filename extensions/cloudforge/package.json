@@ -932,6 +932,12 @@
 				"title": "%command.deploy.plan%",
 				"category": "%displayName%",
 				"icon": "$(checklist)"
+			},
+			{
+				"command": "cloudforge.deploy.openPlanGraph",
+				"title": "%command.deploy.openPlanGraph%",
+				"category": "%displayName%",
+				"icon": "$(type-hierarchy)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -1614,6 +1620,11 @@
 					"command": "cloudforge.deploy.plan",
 					"when": "view == cloudforge.deploy",
 					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.deploy.openPlanGraph",
+					"when": "view == cloudforge.deploy",
+					"group": "navigation@1"
 				},
 				{
 					"command": "cloudforge.destroyDeployment",

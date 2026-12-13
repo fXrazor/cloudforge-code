@@ -178,8 +178,10 @@ import {
 import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, type DeploymentProgress } from './deploy/deployment';
-import { parseRunHistory, readinessChecks, recordRun, runFromProgress, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
-import { createDeploymentCenterView } from './deploy/deploymentCenterView';
+import { parseRunHistory, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
+import { buildPlanGraph, deploySteps, planTiles, runActivity, type PlanGraphPage } from './deploy/deployPlanModel';
+import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { scanWithTrivy } from './templates/trivyRunner';
 
 interface WorkspaceArchitecture {
@@ -3315,6 +3317,10 @@ export function activate(context: ExtensionContext): void {
 	let deployReviewed: ReviewedPlan | undefined;
 	let deployProgress: DeploymentProgress | undefined;
 	let deployFinished: RunRecord | undefined;
+	/** The plan being applied (or last applied), kept for the plan graph after the review ends. */
+	let deployRunPlan: ReviewedPlan | undefined;
+	let deployStartedAt: number | undefined;
+	let deployShowConnected = context.workspaceState.get<boolean>('cloudforge.deploy.showConnected') !== false;
 	let deployNotice: DeploymentCenterState['notice'];
 	let deployAccounts: { linked: string[]; unlinked: string[] } = { linked: [], unlinked: [] };
 	let deployRuns = parseRunHistory(context.workspaceState.get<unknown>(DEPLOY_RUNS_KEY));
@@ -3345,7 +3351,31 @@ export function activate(context: ExtensionContext): void {
 	let deployCenterRefresh: ReturnType<typeof setTimeout> | undefined;
 	function refreshDeployCenter(): void {
 		if (deployCenterRefresh) { clearTimeout(deployCenterRefresh); }
-		deployCenterRefresh = setTimeout(() => { deployCenterRefresh = undefined; deploymentCenter.update(deployCenterState()); }, 150);
+		deployCenterRefresh = setTimeout(() => { deployCenterRefresh = undefined; deploymentCenter.update(deployCenterState()); deployPlanPanel.update(planGraphPage()); }, 150);
+	}
+
+	function planGraphPage(): PlanGraphPage {
+		const reviewed = deployReviewed ?? (deployPhase === 'running' || deployPhase === 'finished' ? deployRunPlan : undefined);
+		const graph = provider.getGraph();
+		const plan = reviewed?.plan;
+		const left = reviewed ? secondsLeft(reviewed, Date.now()) : undefined;
+		const planDetails = plan && plan.status !== 'failed' ? buildPlanGraph(plan, graph && graph.architectureId === reviewed!.architectureId ? graph : undefined, { includeContext: deployShowConnected, phase: deployPhase, ...(deployProgress ? { progress: deployProgress } : {}) }) : undefined;
+		return {
+			architectureName: reviewed?.architectureName ?? currentArchitectureName,
+			phase: deployPhase,
+			destroy: plan?.destroy ?? false,
+			...(plan ? { engine: `${plan.engine} ${plan.engineVersion}`.trim(), summary: plan.summary } : {}),
+			steps: deploySteps(deployPhase, deployProgress, deployFinished),
+			...(planDetails ? { graph: planDetails } : {}),
+			...(left !== undefined ? { expiresInSeconds: left } : {}),
+			canApprove: deployPhase === 'planned' && !!deployReviewed,
+			...(deployProgress ? { durationMs: deployProgress.durationMs } : {}),
+			...(deployNotice ? { notice: deployNotice } : {}),
+			includeContext: deployShowConnected,
+			tiles: planDetails ? planTiles(plan!, deployPhase, planDetails.operations) : [],
+			activity: runActivity({ phase: deployPhase, ...(reviewed ? { preparedAt: reviewed.preparedAt } : {}), ...(deployStartedAt !== undefined && (deployPhase === 'running' || deployPhase === 'finished') ? { startedAt: deployStartedAt } : {}), ...(deployProgress ? { progress: deployProgress } : {}), ...(deployFinished ? { finished: deployFinished } : {}), ...(plan ? { engine: `${plan.engine} ${plan.engineVersion}`.trim() } : {}) }),
+			...(plan ? { target: describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)) } : {}),
+		};
 	}
 
 	/** Account display names for the readiness list (labels and masked ids only, as the service shows them). */
@@ -3392,6 +3422,7 @@ export function activate(context: ExtensionContext): void {
 		deployReviewed = undefined;
 		deployProgress = undefined;
 		deployFinished = undefined;
+		deployRunPlan = undefined;
 		setDeployPhase('planning');
 		const cloudProviders = await linkedPlanProviders(graph.workspaceId);
 		const prepared = await window.withProgress(
@@ -3463,6 +3494,7 @@ export function activate(context: ExtensionContext): void {
 			deployReviewed = undefined;
 			return;
 		}
+		deployRunPlan = reviewed;
 		setDeployPhase('confirming');
 		const started = await callService<unknown>('startDeployment', {
 			workspaceId: graph.workspaceId,
@@ -3490,6 +3522,7 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		const startedAt = Date.now();
+		deployStartedAt = startedAt;
 		deployOutput.show(true);
 		deployProgress = parseDeploymentProgress(started.value);
 		setDeployPhase('running');
@@ -3557,8 +3590,9 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	let reviewedProviders: readonly CloudProvider[] = [];
-	const deploymentCenter = createDeploymentCenterView(deployCenterState, action => {
+	function onDeployAction(action: DeploymentCenterAction): void {
 		const graph = provider.getGraph();
+		if (action === 'graph') { void deployPlanPanel.show(); return; }
 		if (action === 'log') { deployOutput.show(true); return; }
 		if (action === 'discard') { deployReviewed = undefined; setDeployPhase('idle', { tone: 'info', text: l10n.t('Plan discarded. Nothing was changed.') }); return; }
 		if (!graph) { setDeployPhase('idle', { tone: 'warn', text: l10n.t('Open an architecture first.') }); return; }
@@ -3568,9 +3602,16 @@ export function activate(context: ExtensionContext): void {
 		} else if (action === 'confirm' && deployReviewed) {
 			void applyReviewedPlan(graph, deployReviewed, reviewedProviders);
 		}
-	}, () => { void loadDeployAccounts(); });
+	}
+	const deploymentCenter = createDeploymentCenterView(deployCenterState, onDeployAction, () => { void loadDeployAccounts(); });
+	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, {
+		onAction: action => onDeployAction(action),
+		onContext: value => { deployShowConnected = value; void context.workspaceState.update('cloudforge.deploy.showConnected', value); refreshDeployCenter(); },
+	});
 	context.subscriptions.push(
 		deploymentCenter,
+		deployPlanPanel,
+		commands.registerCommand('cloudforge.deploy.openPlanGraph', () => deployPlanPanel.show()),
 		provider.onDidChangeGraph(() => {
 			// A plan belongs to the architecture and source revision it was made for.
 			const graph = provider.getGraph();
