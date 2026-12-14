@@ -11,7 +11,7 @@
  * palette, light and dark steps), and every mark also carries a text label or legend entry.
  */
 
-import { COST_CATEGORIES, HOURS_PER_MONTH, money, resourceTotals, scopeTotals, unpricedReasons, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
+import { COST_CATEGORIES, HOURS_PER_MONTH, money, projectOverview, resourceTotals, scopeTotals, unpricedReasons, type ArchitectureCost, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
 import { COVERED_TYPES_NOTE } from './rules.ts';
 
 export function escapeHtml(value: string): string {
@@ -56,6 +56,10 @@ export interface FinOpsPage {
 	readonly awsRegion: string;
 	readonly usesAws: boolean;
 	readonly now: number;
+	/** Architecture switcher: every architecture in the project, with what is known of its cost. */
+	readonly architectures?: readonly ArchitectureCost[];
+	/** `*` = all architectures; otherwise the architecture the dashboard shows. */
+	readonly selected?: string;
 }
 
 function amount(value: number, currency: string, period: Period): string {
@@ -200,6 +204,65 @@ document.addEventListener('click', e => { const t = e.target.closest('[data-acti
 </script></body></html>`;
 }
 
+
+// ---- Architecture switcher -------------------------------------------------------------------
+
+function tabTotal(item: ArchitectureCost, page: FinOpsPage): string {
+	if (item.status === 'loading') { return '<span class="spinner" aria-hidden="true"></span>'; }
+	if (item.status === 'error') { return '<span class="warn-text">!</span>'; }
+	const total = item.estimate && primaryTotal(item.estimate, page.currency);
+	if (!item.estimate || item.status !== 'ready') { return ''; }
+	if (!total) { return '<span class="tab-amount muted">—</span>'; }
+	return `<span class="tab-amount">${escapeHtml(amount(total.monthly, total.currency, page.period))}${item.estimate.unpricedResources ? '<span class="warn-text" title="Some resources are not in this total">+</span>' : ''}</span>`;
+}
+
+export function architectureTabs(page: FinOpsPage): string {
+	const items = page.architectures ?? [];
+	if (items.length < 2) { return ''; }
+	const all = page.selected === '*';
+	return `<nav class="arch-tabs" role="tablist" aria-label="Architecture">
+<button type="button" role="tab" class="arch-tab all" data-arch="*" aria-selected="${all}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></svg><span class="tab-name">All architectures</span><span class="tab-count">${items.length}</span></button>
+${items.map(item => `<button type="button" role="tab" class="arch-tab" data-arch="${escapeHtml(item.architectureId)}" aria-selected="${!all && page.selected === item.architectureId}" title="${escapeHtml(item.name)}${item.open ? ' (open on the canvas)' : ''}">${item.open ? '<span class="open-dot" aria-label="open on the canvas"></span>' : ''}<span class="tab-name">${escapeHtml(item.name)}</span>${tabTotal(item, page)}</button>`).join('')}
+</nav>`;
+}
+
+export function overviewBody(page: FinOpsPage): string {
+	const items = page.architectures ?? [];
+	const overview = projectOverview(items, page.currency);
+	const main = overview.totals.find(t => t.currency === page.currency) ?? overview.totals[0];
+	const max = Math.max(0, ...overview.rows.map(r => r.monthly ?? 0));
+	const pending = items.length - overview.estimated;
+	const hero = `<section class="hero panel" aria-label="Project total">
+	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'} · ${overview.architectures} architecture${overview.architectures === 1 ? '' : 's'}</h2>
+	${overview.totals.length ? overview.totals.map(t => `<div class="hero-total"><span class="hero-amount">${escapeHtml(amount(t.monthly, t.currency, page.period))}</span><span class="per">${PER(page.period)}</span>${overview.totals.length > 1 ? `<span class="pill">${escapeHtml(t.currency)}</span>` : ''}</div>`).join('') : '<div class="hero-total"><span class="hero-amount muted">No priced architectures yet</span></div>'}
+	${overview.unpricedResources || pending ? `<p class="hero-note warn"><strong>At least this much.</strong> ${[overview.unpricedResources ? `${overview.unpricedResources} resource${overview.unpricedResources === 1 ? ' is' : 's are'} not estimated` : '', pending ? `${pending} architecture${pending === 1 ? ' is' : 's are'} not estimated yet` : ''].filter(Boolean).join(' and ')}, so the project costs more than this.</p>` : '<p class="hero-note">Every architecture is estimated, and every resource is priced or free at list price.</p>'}
+	${overview.totals.length > 1 ? '<p class="note">Totals stay per currency; CloudForge does not convert between them.</p>' : ''}</div>
+	<div class="hero-side"><h2>Coverage</h2>
+		<div class="coverage" role="img" aria-label="${overview.pricedResources} priced, ${overview.resources - overview.pricedResources - overview.unpricedResources} free, ${overview.unpricedResources} not estimated">${[['priced', overview.pricedResources], ['free', overview.resources - overview.pricedResources - overview.unpricedResources], ['unpriced', overview.unpricedResources]].filter(([, n]) => (n as number) > 0).map(([c, n]) => `<span class="cov-${c}" style="flex:${n}"></span>`).join('')}</div>
+		<ul class="cov-legend"><li><span class="cov-dot cov-priced"></span><b>${overview.pricedResources}</b> priced</li><li><span class="cov-dot cov-free"></span><b>${overview.resources - overview.pricedResources - overview.unpricedResources}</b> free</li><li><span class="cov-dot cov-unpriced"></span><b>${overview.unpricedResources}</b> not estimated</li></ul>
+		${main && page.period === 'month' ? `<p class="note">${escapeHtml(amount(main.monthly * 12, main.currency, 'month'))} a year at these rates</p>` : ''}
+	</div>
+</section>`;
+	const rows = overview.rows.map(row => {
+		const est = row.status === 'ready' ? row.estimate : undefined;
+		const share = main && main.monthly > 0 && row.monthly !== undefined ? Math.round((row.monthly / main.monthly) * 1000) / 10 : undefined;
+		const value = row.status === 'loading' ? '<span class="note"><span class="spinner" aria-hidden="true"></span>Estimating…</span>'
+			: row.status === 'error' ? `<span class="warn-text" title="${escapeHtml(row.message ?? '')}">Could not estimate</span>`
+				: !est ? '<span class="note">Not estimated yet</span>'
+					: row.monthly !== undefined ? `<span class="num strong">${escapeHtml(amount(row.monthly, page.currency, page.period))}</span>${est.unpricedResources ? '<span class="warn-text" title="Some resources are not in this total"> +</span>' : ''}`
+						: est.totals.length ? `<span class="note">${escapeHtml(est.totals.map(t => amount(t.monthly, t.currency, page.period)).join(' · '))}</span>` : '<span class="note">No priced resources</span>';
+		return `<li class="arch-row">
+	<button type="button" class="arch-open" data-arch="${escapeHtml(row.architectureId)}" title="Show the cost of ${escapeHtml(row.name)}"><b>${row.open ? '<span class="open-dot" aria-label="open on the canvas"></span>' : ''}${escapeHtml(row.name)}</b><span>${est ? `${est.resources} resources · ${est.pricedResources} priced${est.unpricedResources ? ` · <span class="warn-text">${est.unpricedResources} not estimated</span>` : ''}${row.topCategory ? ` · mostly ${escapeHtml(row.topCategory)}` : ''}` : row.open ? 'Open on the canvas' : '&nbsp;'}</span></button>
+	<span class="track">${row.monthly !== undefined && max > 0 ? `<span class="fill arch-fill" style="width:${Math.max(1, (row.monthly / max) * 100).toFixed(2)}%"></span>` : ''}</span>
+	<span class="arch-value">${value}${share !== undefined ? `<span class="note share">${share}%</span>` : ''}${row.otherCurrencies.length ? `<span class="pill" title="Also has costs in ${escapeHtml(row.otherCurrencies.join(', '))}, not in this column">+ ${escapeHtml(row.otherCurrencies.join(', '))}</span>` : ''}</span>
+</li>`;
+	}).join('');
+	return `${hero}
+<section class="panel arch-list-panel"><div class="items-head"><h2>Architectures</h2>${pending ? '<button type="button" class="secondary" data-action="estimateAll">Estimate all</button>' : ''}</div>
+<ul class="arch-list">${rows}</ul>
+<p class="note">Each architecture is estimated from its saved files, the same way as its own tab. Select one to see its categories, scopes and line items.</p></section>`;
+}
+
 // ---- Dashboard ------------------------------------------------------------------------------
 
 function lineRow(line: CostLine, page: FinOpsPage): string {
@@ -233,11 +296,13 @@ export function buildFinOpsDashboardHtml(page: FinOpsPage, nonce: string, cspSou
 <label>Currency <select id="currency">${['USD', 'GBP', 'EUR'].map(c => `<option${c === page.currency ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
 ${page.usesAws ? `<label title="AWS resources take their region from the provider block, which CloudForge does not read for prices">AWS region <input id="awsRegion" class="mono" value="${escapeHtml(page.awsRegion)}" size="12" spellcheck="false"></label>` : ''}
 <button type="button" class="secondary" data-action="refresh">Refresh prices</button>
-<button type="button" class="secondary" data-action="exportCsv"${estimate ? '' : ' disabled'}>Export CSV</button>
-<button type="button" class="secondary" data-action="exportJson"${estimate ? '' : ' disabled'} title="Estimate records in the CloudForge cost-data contract">Export JSON</button>
+<button type="button" class="secondary" data-action="exportCsv"${estimate && page.selected !== '*' ? '' : ' disabled'}>Export CSV</button>
+<button type="button" class="secondary" data-action="exportJson"${estimate && page.selected !== '*' ? '' : ' disabled'} title="Estimate records in the CloudForge cost-data contract">Export JSON</button>
 </div>`;
 	let body: string;
-	if (!estimate) {
+	if (page.selected === '*') {
+		body = overviewBody(page);
+	} else if (!estimate) {
 		body = page.state === 'loading'
 			? '<div class="skeleton" role="status" aria-label="Looking up list prices"><div></div><div></div><div></div></div>'
 			: `<p class="issue" role="${page.state === 'error' ? 'alert' : 'status'}">${escapeHtml(page.message ?? 'Open an architecture to estimate its cost.')}</p>`;
@@ -321,6 +386,26 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .seg-toggle { display: inline-flex; border: 1px solid var(--vscode-panel-border); border-radius: 4px; overflow: hidden; }
 .seg-toggle button { background: transparent; color: inherit; border: 0; padding: 4px 10px; cursor: pointer; }
 .seg-toggle button[aria-pressed="true"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.arch-tabs { flex-basis: 100%; display: flex; gap: 2px; overflow-x: auto; margin: 4px 0 -13px; scrollbar-width: thin; }
+.arch-tab { display: inline-flex; align-items: center; gap: 8px; flex: none; max-width: 260px; padding: 7px 12px 8px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; border-radius: 6px 6px 0 0; }
+.arch-tab:hover { color: var(--vscode-foreground); background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); }
+.arch-tab[aria-selected="true"] { color: var(--vscode-foreground); border-bottom-color: #8B5CF6; background: color-mix(in srgb, #8B5CF6 12%, transparent); }
+.arch-tab svg { width: 14px; height: 14px; fill: currentColor; opacity: .8; }
+.tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.tab-amount, .tab-count { font-size: 11px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent); white-space: nowrap; }
+.tab-amount.muted { color: var(--vscode-descriptionForeground); }
+.open-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #8B5CF6; margin-right: 6px; flex: none; }
+.arch-list { list-style: none; margin: 0; padding: 0 16px 8px; display: grid; }
+.arch-row { display: grid; grid-template-columns: minmax(180px, 1.3fr) minmax(80px, 1fr) minmax(170px, auto); gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--vscode-panel-border); }
+.arch-row:first-child { border-top: 0; }
+.arch-open { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; font: inherit; }
+.arch-open b { display: inline-flex; align-items: center; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arch-open span { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.arch-open:hover b { color: var(--vscode-textLink-foreground); text-decoration: underline; }
+.arch-fill { background: #8B5CF6; }
+.arch-value { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.arch-value .share { width: 44px; text-align: right; }
+.arch-list-panel { padding: 0; margin-top: 16px; }
 .hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 24px; margin: 16px 0 0; align-items: start; }
 .hero h2 { color: var(--vscode-descriptionForeground); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 .hero-total { display: flex; align-items: baseline; gap: 6px; }
@@ -358,7 +443,8 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 @media (max-width: 640px) { .summary { grid-template-columns: 1fr; } }
 .panel { padding: 16px; border-radius: 12px; background: var(--vscode-sideBar-background, var(--vscode-editorWidget-background)); }
 .cats { width: 100%; border-collapse: collapse; }
-.cats th { text-align: left; font-weight: 400; padding: 6px 0; display: flex; align-items: center; gap: 8px; }
+.cats th { text-align: left; font-weight: 400; padding: 6px 0; white-space: nowrap; }
+.cats th .swatch { margin-right: 8px; vertical-align: -1px; }
 .cats td { padding: 6px 0 6px 12px; }
 .cats tbody tr + tr th, .cats tbody tr + tr td { border-top: 1px solid var(--vscode-panel-border); }
 .cats td.num:not(.share) { font-size: 16px; font-weight: 600; }
@@ -375,7 +461,7 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .legend { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: center; font-size: 12px; }
 .legend li { display: flex; align-items: center; gap: 6px; }
 .bars { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.bars li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) auto; gap: 8px; align-items: center; }
+.bars li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) 96px; gap: 12px; align-items: center; }
 .track { height: 8px; background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); border-radius: 4px; overflow: hidden; }
 .fill { display: block; height: 100%; border-radius: 0 4px 4px 0; }
 .addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -405,13 +491,14 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .skeleton div { height: 220px; border-radius: 12px; background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); }
 #tip { position: fixed; pointer-events: none; z-index: 5; padding: 4px 8px; border-radius: 4px; font-size: 12px; background: var(--vscode-editorHoverWidget-background); color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-editorHoverWidget-border); box-shadow: 0 2px 8px rgba(0,0,0,.24); }
 `)}<body>
-<header class="top"><div><h1>Cost estimate${estimate ? ` · ${escapeHtml(estimate.architectureName)}` : ''}</h1><p class="sub">List prices for each resource's region and SKU. An estimate, not a bill.${page.state === 'loading' && estimate ? ' <span class="spinner" aria-hidden="true"></span>Refreshing…' : ''}</p></div>${controls}</header>
+<header class="top"><div><h1>Cost estimate${page.selected === '*' ? ' · All architectures' : estimate ? ` · ${escapeHtml(estimate.architectureName)}` : ''}</h1><p class="sub">List prices for each resource's region and SKU. An estimate, not a bill.${page.state === 'loading' && estimate ? ' <span class="spinner" aria-hidden="true"></span>Refreshing…' : ''}</p></div>${controls}${architectureTabs(page)}</header>
 <main>${body}</main>
 <div id="tip" role="tooltip" hidden></div>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 document.addEventListener('click', e => {
 	const a = e.target.closest('[data-action]'); if (a && !a.disabled) { vscode.postMessage({ type: a.dataset.action }); return; }
+	const arch = e.target.closest('[data-arch]'); if (arch) { vscode.postMessage({ type: 'selectArchitecture', value: arch.dataset.arch }); return; }
 	const r = e.target.closest('[data-reveal]'); if (r) { vscode.postMessage({ type: 'reveal', value: r.dataset.reveal }); return; }
 	const p = e.target.closest('[data-period]'); if (p) { vscode.postMessage({ type: 'period', value: p.dataset.period }); return; }
 	const chip = e.target.closest('.chip'); if (chip) { chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true')); applyFilter(); return; }

@@ -296,3 +296,53 @@ export function costByAddress(estimate: CostEstimate, currency: string): Map<str
 	}
 	return out;
 }
+
+// ---- Project overview (architecture switcher) -------------------------------------------------
+
+export interface ArchitectureCost {
+	readonly architectureId: string;
+	readonly name: string;
+	/** The architecture open on the canvas. */
+	readonly open: boolean;
+	readonly estimate?: CostEstimate;
+	/** Why there is no estimate (not built yet, still loading, or an error message). */
+	readonly status: 'ready' | 'pending' | 'loading' | 'error';
+	readonly message?: string;
+}
+
+export interface ProjectOverview {
+	/** Known monthly cost per currency across the estimated architectures; currencies are never added together. */
+	readonly totals: readonly { readonly currency: string; readonly monthly: number }[];
+	readonly architectures: number;
+	readonly estimated: number;
+	readonly resources: number;
+	readonly pricedResources: number;
+	readonly unpricedResources: number;
+	/** Architectures in the chosen currency, most expensive first; ones without that currency follow. */
+	readonly rows: readonly (ArchitectureCost & { readonly monthly?: number; readonly otherCurrencies: readonly string[]; readonly topCategory?: CostCategory })[];
+}
+
+export function projectOverview(items: readonly ArchitectureCost[], currency: string): ProjectOverview {
+	const sums = new Map<string, number>();
+	let resources = 0, priced = 0, unpriced = 0, estimated = 0;
+	const rows = items.map(item => {
+		const estimate = item.status === 'ready' ? item.estimate : undefined;
+		if (!estimate) { return { ...item, otherCurrencies: [] as string[] }; }
+		estimated++;
+		resources += estimate.resources;
+		priced += estimate.pricedResources;
+		unpriced += estimate.unpricedResources;
+		for (const total of estimate.totals) { sums.set(total.currency, (sums.get(total.currency) ?? 0) + total.monthly); }
+		const mine = estimate.totals.find(total => total.currency === currency);
+		const top = mine?.byCategory.slice().sort((a, b) => b.monthly - a.monthly)[0];
+		return {
+			...item,
+			...(mine ? { monthly: mine.monthly } : {}),
+			otherCurrencies: estimate.totals.filter(total => total.currency !== currency).map(total => total.currency),
+			...(top && top.monthly > 0 ? { topCategory: top.category } : {}),
+		};
+	});
+	rows.sort((a, b) => (b.monthly ?? -1) - (a.monthly ?? -1) || a.name.localeCompare(b.name));
+	const totals = [...sums.entries()].map(([c, monthly]) => ({ currency: c, monthly })).sort((a, b) => (a.currency === currency ? -1 : b.currency === currency ? 1 : a.currency.localeCompare(b.currency)));
+	return { totals, architectures: items.length, estimated, resources, pricedResources: priced, unpricedResources: unpriced, rows };
+}

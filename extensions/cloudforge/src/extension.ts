@@ -3918,6 +3918,8 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	// FinOps center (cost estimate): reads saved resource values and looks up list prices; never writes.
+	const finopsProjectChanged = new EventEmitter<void>();
+	context.subscriptions.push(finopsProjectChanged);
 	const finops = activateFinOps(context, {
 		current() {
 			const graph = provider.getGraph();
@@ -3933,8 +3935,24 @@ export function activate(context: ExtensionContext): void {
 			return connections?.find(connection => connection.provider === 'aws' && connection.linked)?.binding?.profile;
 		},
 		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
-		revealAddress(address) {
-			const graph = provider.getGraph();
+		onDidChangeProject: finopsProjectChanged.event,
+		architectures() {
+			const project = projectControllerRef.current?.current;
+			return project ? project.architectures.map(item => ({ workspaceId: project.workspaceId, architectureId: item.architectureId, name: item.displayName })) : [];
+		},
+		async revisionOf(workspaceId, architectureId) {
+			// Quiet read: an architecture that cannot be read shows as "could not estimate" in the switcher, not as a pop-up.
+			const result = await callService<unknown>('readArchitecture', { workspaceId, architectureId });
+			return result.ok ? parseGraph(result.value, workspaceId, architectureId)?.sourceRevision : undefined;
+		},
+		async revealAddress(address, architectureId) {
+			let graph = provider.getGraph();
+			if (architectureId && graph?.architectureId !== architectureId && projectControllerRef.current) {
+				// The dashboard shows another architecture: open it first, then select the resource.
+				await projectControllerRef.current.openArchitectureCanvas(architectureId);
+				graph = provider.getGraph();
+				if (graph?.architectureId !== architectureId) { return; }
+			}
 			const key = resourceKey(address);
 			const node = key ? graph?.nodes.find(n => n.resourceType && `${n.resourceType}.${n.name}` === key) : undefined;
 			if (node) { void commands.executeCommand('cloudforge.revealNodeInCanvas', node.id); }
@@ -6173,6 +6191,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		onDidChangeDiagnostics: architectureDiagnosticsChanged.event,
 	});
+	context.subscriptions.push(projectControllerRef.current.onDidChange(() => finopsProjectChanged.fire()));
 
 	// Stage 11: the CloudForge side panel (Project Status, Terraform State, Cloud Connections).
 	const projectChanged = new EventEmitter<void>();

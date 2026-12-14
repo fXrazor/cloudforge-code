@@ -1,6 +1,14 @@
 # CloudForge Code OSS handoff
 
 
+### FinOps architecture switcher (14 December, branch `claude/project-thread-guyxdz`)
+
+Dale: "an architecture context switcher tab to switch between architectures".
+- Dashboard header has architecture tabs (from the project's architecture list) plus "All architectures". The violet dot marks the one open on the canvas; each tab shows its known monthly total, with "+" when part is not estimated.
+- Each architecture is estimated from its own saved files (`readArchitecture` for the revision, then `readResourceValues`), cached per architecture, revision, currency and AWS region (`src/finops/view.ts`). Background reads are quiet: a failure shows "Could not estimate" in the switcher.
+- "All architectures" (`projectOverview` in `model.ts`): totals per currency only (never summed across currencies), coverage across the project, and an "At least this much" note while any resource or architecture is not estimated. Rows sort by cost with a share and a "+ USD" pill for other currencies.
+- Showing a resource from another architecture opens that architecture's canvas first. The sidebar and the Deployment Studio still follow the open architecture.
+
 ### Restore layout fix, restore dialog and violet tabs (14 December, branch `claude/project-thread-guyxdz`)
 
 Dale restored the revision recorded at a template import and every template resource ended up outside its resource group, VNet and subnet boxes.

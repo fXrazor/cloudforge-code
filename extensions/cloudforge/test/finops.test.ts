@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { estimateCost, type EngineIo } from '../src/finops/engine.ts';
 import { buildFinOpsDashboardHtml, buildFinOpsSidebarHtml, resourceLabel } from '../src/finops/html.ts';
 import { parseCostInputs, regionOfZone } from '../src/finops/inputs.ts';
-import { costByAddress, estimateCsv, resourceTotals, scopeTotals, unpricedReasons } from '../src/finops/model.ts';
+import { buildEstimate, costByAddress, estimateCsv, projectOverview, resourceTotals, scopeTotals, toLine, unpricedReasons } from '../src/finops/model.ts';
 import { planCost } from '../src/deploy/deployPlanModel.ts';
 import { contractDecimal, contractId, estimateOutcome, estimateRecords } from '../src/finops/records.ts';
 import { parseCollectionOutcome, parseCostRecord } from '../studio/src/costData.ts';
@@ -263,4 +263,33 @@ test('deploy scopes, scope totals, reasons and plan cost tell the whole story', 
 	assert.match(html, /By where it deploys/);
 	assert.match(html, /data-reveal="azurerm_linux_virtual_machine\.web"/);
 	assert.equal(resourceLabel('module.a.azurerm_linux_virtual_machine.web[0]', 'azurerm_linux_virtual_machine').name, 'web[0]');
+});
+
+test('the architecture switcher totals each currency apart and never counts a missing estimate as zero', () => {
+	const line = (address: string, currency: string, rate?: string, unpriced = false) => toLine({
+		address, resourceType: 'azurerm_linux_virtual_machine', cloud: currency === 'USD' ? 'aws' : 'azure', region: 'uksouth', regionAssumed: false,
+		spec: { assumptions: [], label: 'Compute', category: 'Compute', service: 'VM', sku: 'x', unit: 'month', quantity: 1, multiplier: 1, ...(unpriced ? { unpricedReason: 'Billed by use.' } : {}) },
+		...(rate ? { price: { rate, currency, source: 'test', retrievedAt: '2026-12-14T00:00:00Z' } } : {}),
+	});
+	const a = buildEstimate('app', 'r1', [line('azurerm_linux_virtual_machine.a', 'GBP', '100'), line('azurerm_linux_virtual_machine.b', 'GBP', undefined, true)], [], false, new Date(0));
+	const b = buildEstimate('edge', 'r2', [line('azurerm_linux_virtual_machine.c', 'GBP', '40'), line('aws_instance.d', 'USD', '10')], [], false, new Date(0));
+	const overview = projectOverview([
+		{ architectureId: '1', name: 'app', open: true, estimate: a, status: 'ready' },
+		{ architectureId: '2', name: 'edge', open: false, estimate: b, status: 'ready' },
+		{ architectureId: '3', name: 'later', open: false, status: 'pending' },
+	], 'GBP');
+	assert.deepEqual(overview.totals, [{ currency: 'GBP', monthly: 140 }, { currency: 'USD', monthly: 10 }]);
+	assert.equal(overview.estimated, 2);
+	assert.equal(overview.unpricedResources, 1);
+	assert.deepEqual(overview.rows.map(row => [row.name, row.monthly]), [['app', 100], ['edge', 40], ['later', undefined]]);
+	assert.deepEqual(overview.rows[1].otherCurrencies, ['USD']);
+	const html = buildFinOpsDashboardHtml({ state: 'ready', estimate: a, period: 'month', currency: 'GBP', awsRegion: 'us-east-1', usesAws: false, now: 0, selected: '*', architectures: [
+		{ architectureId: '1', name: 'app', open: true, estimate: a, status: 'ready' },
+		{ architectureId: '3', name: '<later>', open: false, status: 'pending' },
+	] }, 'n', 'c');
+	assert.match(html, /role="tablist"/);
+	assert.match(html, /data-arch="\*"/);
+	assert.match(html, /At least this much/, 'an architecture without an estimate makes the project total a lower bound');
+	assert.match(html, /Not estimated yet/);
+	assert.ok(!html.includes('<later>'), 'architecture names are escaped');
 });

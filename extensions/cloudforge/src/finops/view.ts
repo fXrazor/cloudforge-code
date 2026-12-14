@@ -18,6 +18,7 @@ import { parseCostInputs } from './inputs.ts';
 import { estimateCsv, type CostEstimate } from './model.ts';
 import { estimateOutcome } from './records.ts';
 import type { PriceLookup } from './sources.ts';
+import type { ArchitectureCost } from './model.ts';
 
 export interface FinOpsHost {
 	/** The open architecture, or undefined. */
@@ -26,8 +27,13 @@ export interface FinOpsHost {
 	/** The AWS CLI profile linked to this project, if any. */
 	awsProfile(workspaceId: string): Promise<string | undefined>;
 	readonly onDidChangeArchitecture: Event<void>;
-	/** Selects the resource on the architecture canvas. */
-	revealAddress?(address: string): void;
+	/** Selects the resource on the canvas of that architecture, opening it first if another one is open. */
+	revealAddress?(address: string, architectureId?: string): void;
+	/** Every architecture in the open project, for the switcher. */
+	architectures?(): readonly { readonly workspaceId: string; readonly architectureId: string; readonly name: string }[];
+	/** The saved revision of an architecture that is not open on the canvas. */
+	revisionOf?(workspaceId: string, architectureId: string): Promise<string | undefined>;
+	readonly onDidChangeProject?: Event<void>;
 }
 
 /** What other views (the Deployment Studio) read from the FinOps center. */
@@ -86,32 +92,65 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 	const cache = globalCache(context);
 	let sidebar: WebviewView | undefined;
 	let panel: WebviewPanel | undefined;
-	let estimate: CostEstimate | undefined;
-	let estimateFor: string | undefined;
-	let state: FinOpsPage['state'] = 'empty';
-	let message: string | undefined;
 	let period: Period = context.globalState.get<Period>('cloudforge.finops.period') === 'hour' ? 'hour' : 'month';
-	let generation = 0;
+	/** What the dashboard shows: `*` (all architectures), an architecture id, or undefined to follow the open one. */
+	let selected: string | undefined;
 	const changed = new EventEmitter<void>();
+	/** Estimates by architecture id, each with the key (revision, currency, region) it was built for. */
+	const estimates = new Map<string, { key: string; estimate: CostEstimate }>();
+	const status = new Map<string, { state: 'loading' | 'error'; message?: string; generation: number }>();
+	let generation = 0;
 
 	const config = () => workspace.getConfiguration('cloudforge.pricing');
 	const currency = () => { const c = String(config().get('currency', 'USD')).toUpperCase(); return ['USD', 'GBP', 'EUR'].includes(c) ? c : 'USD'; };
 	const awsRegion = () => { const r = String(config().get('awsRegion', 'us-east-1')).trim().toLowerCase(); return /^[a-z]{2}(-[a-z]+)+-\d$/.test(r) ? r : 'us-east-1'; };
+	const keyOf = (architectureId: string, revision: string) => `${architectureId}@${revision}|${currency()}|${awsRegion()}`;
+	const settings = () => `|${currency()}|${awsRegion()}`;
 
-	function page(): FinOpsPage {
+	type Target = { readonly workspaceId: string; readonly architectureId: string; readonly name: string; readonly open: boolean };
+	function targets(): Target[] {
+		const open = host.current();
+		const listed = host.architectures?.() ?? [];
+		const list: Target[] = listed.map(item => ({ ...item, open: item.architectureId === open?.architectureId }));
+		if (open && !list.some(item => item.open)) { list.unshift({ workspaceId: open.workspaceId, architectureId: open.architectureId, name: open.name, open: true }); }
+		return list;
+	}
+	/** The architecture the dashboard and sidebar show. */
+	function shownId(): string | undefined {
+		if (selected && selected !== '*' && targets().some(item => item.architectureId === selected)) { return selected; }
+		return host.current()?.architectureId;
+	}
+	/** A cached estimate only counts while the currency and region it was built for still apply. */
+	function current(architectureId: string | undefined): CostEstimate | undefined {
+		const hit = architectureId ? estimates.get(architectureId) : undefined;
+		return hit && hit.key.endsWith(settings()) ? hit.estimate : undefined;
+	}
+
+	function page(forSidebar: boolean): FinOpsPage {
+		const id = forSidebar ? host.current()?.architectureId : shownId();
+		const estimate = current(id);
+		const st = id ? status.get(id) : undefined;
+		const state: FinOpsPage['state'] = !id ? 'empty' : st?.state === 'loading' ? 'loading' : st?.state === 'error' ? 'error' : estimate ? 'ready' : 'loading';
+		const architectures: ArchitectureCost[] = targets().map(item => {
+			const est = current(item.architectureId);
+			const s = status.get(item.architectureId);
+			return { architectureId: item.architectureId, name: item.name, open: item.open, ...(est ? { estimate: est } : {}), status: s?.state ?? (est ? 'ready' : 'pending'), ...(s?.message ? { message: s.message } : {}) };
+		});
 		return {
 			state, period, currency: currency(), awsRegion: awsRegion(), now: Date.now(),
-			usesAws: !!estimate?.lines.some(line => line.cloud === 'aws'),
-			...(estimate ? { estimate } : {}), ...(message ? { message } : {}),
+			usesAws: forSidebar ? !!estimate?.lines.some(line => line.cloud === 'aws') : architectures.some(a => a.estimate?.lines.some(line => line.cloud === 'aws')),
+			...(estimate ? { estimate } : {}), ...(st?.message ? { message: st.message } : {}),
+			...(forSidebar ? {} : { architectures, selected: selected === '*' ? '*' : id }),
 		};
 	}
 
 	function render(): void {
 		const nonce = () => randomBytes(16).toString('base64');
-		if (sidebar) { sidebar.webview.html = buildFinOpsSidebarHtml(page(), nonce(), sidebar.webview.cspSource); }
+		if (sidebar) { sidebar.webview.html = buildFinOpsSidebarHtml(page(true), nonce(), sidebar.webview.cspSource); }
 		if (panel) {
-			panel.webview.html = buildFinOpsDashboardHtml(page(), nonce(), panel.webview.cspSource);
-			panel.title = estimate ? l10n.t('Cost · {0}', estimate.architectureName) : l10n.t('Cost estimate');
+			const shown = page(false);
+			panel.webview.html = buildFinOpsDashboardHtml(shown, nonce(), panel.webview.cspSource);
+			panel.title = selected === '*' ? l10n.t('Cost · All architectures') : shown.estimate ? l10n.t('Cost · {0}', shown.estimate.architectureName) : l10n.t('Cost estimate');
 		}
 	}
 
@@ -126,39 +165,60 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 		cache,
 	};
 
-	async function refresh(force = false): Promise<void> {
-		const current = host.current();
-		if (!current) {
-			estimate = undefined; estimateFor = undefined; state = 'empty'; message = undefined; render();
+	/** Estimates one architecture from its saved files (cached by revision, currency and region). */
+	async function estimateOne(target: Target, force: boolean): Promise<void> {
+		const open = host.current();
+		const revision = target.open && open ? open.sourceRevision : await host.revisionOf?.(target.workspaceId, target.architectureId);
+		if (!revision) {
+			status.set(target.architectureId, { state: 'error', message: l10n.t('CloudForge could not read this architecture. Open it once and try again.'), generation });
 			return;
 		}
-		const key = `${current.architectureId}@${current.sourceRevision}|${currency()}|${awsRegion()}`;
-		if (!force && estimateFor === key && estimate) { return; }
-		if (estimate && estimate.architectureName !== current.name) { estimate = undefined; }
+		const key = keyOf(target.architectureId, revision);
+		if (!force && estimates.get(target.architectureId)?.key === key) { status.delete(target.architectureId); return; }
 		const mine = ++generation;
-		state = 'loading'; message = undefined; render();
+		status.set(target.architectureId, { state: 'loading', generation: mine });
+		render();
 		try {
-			const values = await host.readResourceValues(current.workspaceId, current.architectureId, current.sourceRevision);
+			const values = await host.readResourceValues(target.workspaceId, target.architectureId, revision);
 			const parsed = parseCostInputs(values);
 			if (!parsed) { throw new Error(l10n.t('CloudForge could not read the resource values for this architecture. Save it and try again.')); }
 			const enabled = config().get<boolean>('retailPrices', true);
 			const result = await estimateCost(parsed.inputs, {
-				architectureName: current.name, sourceRevision: parsed.sourceRevision, currency: currency(), awsRegion: awsRegion(),
-				awsProfile: await host.awsProfile(current.workspaceId),
+				architectureName: target.name, sourceRevision: parsed.sourceRevision, currency: currency(), awsRegion: awsRegion(),
+				awsProfile: await host.awsProfile(target.workspaceId),
 				enabled: { azure: enabled, aws: enabled && config().get<boolean>('aws', true), google: enabled && config().get<boolean>('google', true) },
 				truncated: parsed.truncated,
 			}, io);
-			if (mine !== generation) { return; }
-			estimate = result; estimateFor = key; state = 'ready';
-			changed.fire();
+			if (status.get(target.architectureId)?.generation !== mine) { return; }
+			estimates.set(target.architectureId, { key, estimate: result });
+			status.delete(target.architectureId);
+			if (target.open) { changed.fire(); }
 		} catch (error) {
-			if (mine !== generation) { return; }
-			state = 'error'; message = error instanceof Error ? error.message : String(error);
+			if (status.get(target.architectureId)?.generation !== mine) { return; }
+			status.set(target.architectureId, { state: 'error', message: error instanceof Error ? error.message : String(error), generation: mine });
 		}
-		render();
 	}
 
+	let running: Promise<void> | undefined;
+	async function refresh(force = false, all = false): Promise<void> {
+		const list = targets();
+		if (!list.length) { render(); return; }
+		const shown = shownId();
+		const open = list.find(item => item.open);
+		// The shown architecture first, then the open one (the Deployment Studio reads it), then the rest when asked.
+		const order = [...new Set([shown, open?.architectureId, ...(all || selected === '*' ? list.map(item => item.architectureId) : [])].filter((id): id is string => !!id))];
+		const work = (async () => {
+			if (running) { await running.catch(() => undefined); }
+			for (const id of order.slice(0, 25)) {
+				const target = list.find(item => item.architectureId === id);
+				if (target) { await estimateOne(target, force && (id === shown || all)); render(); }
+			}
+		})();
+		running = work;
+		try { await work; } finally { if (running === work) { running = undefined; } render(); }
+	}
 	async function exportAs(kind: 'csv' | 'json'): Promise<void> {
+		const estimate = current(shownId());
 		if (!estimate) { return; }
 		const base = estimate.architectureName.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 64) || 'architecture';
 		const target = await window.showSaveDialog({
@@ -175,8 +235,16 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 		switch (msg?.type) {
 			case 'openDashboard': openDashboard(); return;
 			case 'reveal':
-				if (typeof msg.value === 'string' && msg.value.length > 0 && msg.value.length <= 512) { host.revealAddress?.(msg.value); }
+				if (typeof msg.value === 'string' && msg.value.length > 0 && msg.value.length <= 512) { host.revealAddress?.(msg.value, shownId()); }
 				return;
+			case 'selectArchitecture':
+				if (msg.value === '*' || (typeof msg.value === 'string' && targets().some(item => item.architectureId === msg.value))) {
+					selected = msg.value as string;
+					render();
+					await refresh();
+				}
+				return;
+			case 'estimateAll': await refresh(false, true); return;
 			case 'refresh': await refresh(true); return;
 			case 'exportCsv': await exportAs('csv'); return;
 			case 'exportJson': await exportAs('json'); return;
@@ -200,7 +268,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 		panel = window.createWebviewPanel('cloudforge.finopsDashboard', l10n.t('Cost estimate'), ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: false, localResourceRoots: [] });
 		panel.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'finops', 'finops-mark-purple.svg');
 		panel.webview.onDidReceiveMessage(onMessage);
-		panel.onDidDispose(() => { panel = undefined; });
+		panel.onDidDispose(() => { panel = undefined; selected = undefined; });
 		render();
 		void refresh();
 	}
@@ -221,12 +289,13 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 		commands.registerCommand('cloudforge.finops.refresh', () => refresh(true)),
 		commands.registerCommand('cloudforge.finops.clearPriceCache', () => { cache.clear(); return refresh(true); }),
 		host.onDidChangeArchitecture(() => { if (sidebar?.visible || panel) { void refresh(); } }),
+		...(host.onDidChangeProject ? [host.onDidChangeProject(() => { if (panel) { render(); void refresh(); } })] : []),
 		workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cloudforge.pricing')) { void refresh(); } }),
 	];
 	const disposable = Disposable.from(changed, ...disposables);
 	return {
 		dispose: () => disposable.dispose(),
-		latest: () => estimate ? { estimate, currency: currency() } : undefined,
+		latest: () => { const estimate = current(host.current()?.architectureId); return estimate ? { estimate, currency: currency() } : undefined; },
 		ensure: () => refresh(),
 		onDidChange: changed.event,
 	};
