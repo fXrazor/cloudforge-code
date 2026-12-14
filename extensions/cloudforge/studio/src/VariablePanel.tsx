@@ -79,6 +79,7 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 	const provenanceByName = new Map((provenance?.entries ?? []).map(entry => [entry.name, entry]));
 	const variables = architecture.variables ?? [];
 	const uses = variableUses(architecture);
+	const [confirmDelete, setConfirmDelete] = useState<string>();
 	const [importing, setImporting] = useState(false);
 	const [addingRegion, setAddingRegion] = useState(false);
  const [sort, setSort] = useState('name-asc');
@@ -221,7 +222,7 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 					{onNavigate && useCount > 0 && <div className="input-destination"><span>Used by</span>
 						{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{item.label || item.name}</button>)}
 					</div>}
-					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={uses.has(variable.name) || !!sourceOnly(variable)} title={sourceOnly(variable) ? 'Edit this declaration in Terraform' : uses.has(variable.name) ? 'Remove resource references first' : 'Delete variable'} onClick={() => dispatch({ type: 'deleteVariable', id: variable.id })}>Delete</button></footer>
+					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={!!sourceOnly(variable)} title={sourceOnly(variable) ? 'Edit this declaration in Terraform' : useCount ? 'Replace its ' + useCount + ' use' + (useCount === 1 ? '' : 's') + ' with the value, then delete' : 'Delete variable'} onClick={() => { if (useCount && confirmDelete !== variable.id) { setConfirmDelete(variable.id); return; } setConfirmDelete(undefined); dispatch({ type: 'deleteVariable', id: variable.id, inline: useCount > 0 }); }}>{!useCount ? 'Delete' : confirmDelete === variable.id ? 'Confirm: inline ' + useCount + ' & delete' : 'Replace uses & delete'}</button></footer>
 				</details> : null}
 			</article>;
 		})}

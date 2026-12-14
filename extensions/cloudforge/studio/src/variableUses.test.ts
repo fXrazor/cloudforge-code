@@ -100,3 +100,19 @@ test('terraformProjection consults liveSchemas for sensitive attributes and pres
 	assert.match(code, /opaque_provider_credential\s*=\s*var\./);
 	assert.match(code, /admin_password\s*=\s*data\.azurerm_key_vault_secret\.vm\.value/);
 });
+
+test('deleting a used variable with inline replaces its uses with the value', () => {
+	const architecture = sampleArchitecture();
+	const variable: VariableDefinition = { id: 'loc', name: 'loc', type: 'string', defaultValue: 'uksouth', description: '', sensitive: false };
+	architecture.variables = [variable];
+	const vm = architecture.resources.find(item => item.id === 'vm')!;
+	vm.region = 'var.loc'; vm.settings = { ...vm.settings, computer_name: 'vm-${var.loc}' };
+	const history = createHistory(architecture);
+	assert.ok(variableUses(history.present).has('loc'));
+	const after = historyReducer(history, { type: 'deleteVariable', id: 'loc', inline: true }).present;
+	assert.equal(after.variables?.length, 0);
+	const changed = after.resources.find(item => item.id === 'vm')!;
+	assert.equal(changed.region, 'uksouth');
+	assert.equal(changed.settings.computer_name, 'vm-uksouth');
+	assert.equal(variableUses(after).has('loc'), false);
+});
