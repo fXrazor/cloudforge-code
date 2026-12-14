@@ -185,9 +185,11 @@ import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
-import { cancelledRun, describeRunState, formatDuration, parseRunHistory, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
-import { buildPlanGraph, deploySteps, planTiles, runActivity, type GroupBy, type PlanGraphPage } from './deploy/deployPlanModel';
+import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
+import { costByAddress } from './finops/model';
+import type { FinOpsService } from './finops/view';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { scanWithTrivy } from './templates/trivyRunner';
 
@@ -3554,6 +3556,8 @@ export function activate(context: ExtensionContext): void {
 	 * never reaches this path. The Command Palette commands run the same steps in one go.
 	 */
 	const DEPLOY_RUNS_KEY = 'cloudforge.deploy.runs';
+	/** Set once the FinOps center is active; the Deployment Studio reads list-price costs from it. */
+	let deployCosts: FinOpsService | undefined;
 	let deployPhase: DeploymentPhase = 'idle';
 	let deployReviewed: ReviewedPlan | undefined;
 	let deployProgress: DeploymentProgress | undefined;
@@ -3578,6 +3582,28 @@ export function activate(context: ExtensionContext): void {
 	let deployNotice: DeploymentCenterState['notice'];
 	let deployAccounts: { linked: string[]; unlinked: string[] } = { linked: [], unlinked: [] };
 	let deployRuns = parseRunHistory(context.workspaceState.get<unknown>(DEPLOY_RUNS_KEY));
+	/** Risky changes marked reviewed, bound to one plan id (a new plan starts empty). Webview memory only. */
+	let deployAcks: { id?: string; set: Set<string> } = { set: new Set() };
+	const acknowledged = (): Set<string> => deployReviewed && deployAcks.id === deployReviewed.plan.deploymentId ? deployAcks.set : new Set();
+	function onDeployAck(address: string, on: boolean): void {
+		if (!deployReviewed || deployPhase !== 'planned' || !riskyChanges(deployReviewed.plan).includes(address)) { return; }
+		if (deployAcks.id !== deployReviewed.plan.deploymentId) { deployAcks = { id: deployReviewed.plan.deploymentId, set: new Set() }; }
+		if (on) { deployAcks.set.add(address); } else { deployAcks.set.delete(address); }
+		deployNotice = undefined;
+		refreshDeployCenter();
+	}
+	function reviewedImpact(): ReturnType<typeof riskImpact> {
+		const graph = provider.getGraph();
+		return deployReviewed && graph && graph.architectureId === deployReviewed.architectureId ? riskImpact(deployReviewed.plan, graph) : [];
+	}
+	/** List-price cost of the reviewed plan, only when the FinOps estimate is of the same saved files. */
+	function reviewedCost(operations?: readonly PlanOperation[]): PlanCost | undefined {
+		const latest = deployCosts?.latest();
+		const graphNow = provider.getGraph();
+		if (!latest || !graphNow || latest.estimate.sourceRevision !== graphNow.sourceRevision) { return undefined; }
+		const ops = operations ?? (deployReviewed ? deployReviewed.plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').map(c => ({ address: c.address, action: c.actionKind, status: 'planned' as const, inGraph: true })) : []);
+		return planCost(ops, costByAddress(latest.estimate, latest.currency), latest.currency);
+	}
 
 	function deployCenterState(): DeploymentCenterState {
 		const graph = provider.getGraph();
@@ -3599,6 +3625,7 @@ export function activate(context: ExtensionContext): void {
 			history: deployRuns,
 			...(deployNotice ? { notice: deployNotice } : {}),
 			now: Date.now(),
+			...(deployReviewed && deployPhase === 'planned' ? (() => { const cost = reviewedCost(); return { acknowledged: [...acknowledged()], impact: reviewedImpact(), ...(cost ? { cost } : {}) }; })() : {}),
 		};
 	}
 
@@ -3638,7 +3665,7 @@ export function activate(context: ExtensionContext): void {
 			steps: deploySteps(deployPhase, deployProgress, deployFinished),
 			...(planDetails ? { graph: planDetails } : {}),
 			...(left !== undefined ? { expiresInSeconds: left } : {}),
-			canApprove: deployPhase === 'planned' && !!deployReviewed,
+			canApprove: deployPhase === 'planned' && !!deployReviewed && reviewGate(deployReviewed.plan, acknowledged()).pending.length === 0,
 			...(deployProgress ? { durationMs: deployProgress.durationMs } : {}),
 			...(deployNotice ? { notice: deployNotice } : {}),
 			includeContext: deployShowConnected,
@@ -3652,6 +3679,15 @@ export function activate(context: ExtensionContext): void {
 			...(applyStartedAt ? { applyStartedAt } : {}),
 			history,
 			canExport: deployPhase === 'running' || deployPhase === 'finished',
+			...(() => {
+				// Only an estimate of the same saved files is shown; otherwise none (never a stale price).
+				if (!planDetails) { return {}; }
+				const cost = reviewedCost(planDetails.operations);
+				return cost ? { cost } : {};
+			})(),
+			...(plan && plan.status !== 'failed' ? { check: planCheck(plan) } : {}),
+			...(deployReviewed && deployPhase === 'planned' ? (() => { const gate = reviewGate(deployReviewed.plan, acknowledged()); return { review: { ...gate, acknowledged: [...acknowledged()] }, impact: reviewedImpact() }; })() : {}),
+			stats: runStats(deployRuns.filter(run => !graph || run.architectureId === graph.architectureId)),
 		};
 	}
 
@@ -3850,6 +3886,8 @@ export function activate(context: ExtensionContext): void {
 		}
 		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
 		setDeployPhase('planned');
+		// Price the planned resources from the same saved files (list prices, cached for a day).
+		void deployCosts?.ensure();
 		return { reviewed: deployReviewed, cloudProviders };
 	}
 
@@ -4017,7 +4055,9 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	// FinOps center (cost estimate): reads saved resource values and looks up list prices; never writes.
-	context.subscriptions.push(activateFinOps(context, {
+	const finopsProjectChanged = new EventEmitter<void>();
+	context.subscriptions.push(finopsProjectChanged);
+	const finops = activateFinOps(context, {
 		current() {
 			const graph = provider.getGraph();
 			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId, sourceRevision: graph.sourceRevision, name: currentArchitectureName } : undefined;
@@ -4033,7 +4073,32 @@ export function activate(context: ExtensionContext): void {
 		},
 		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
 		onCostBadges: badges => canvas.showCostBadges(badges),
-	}));
+		onDidChangeProject: finopsProjectChanged.event,
+		architectures() {
+			const project = projectControllerRef.current?.current;
+			return project ? project.architectures.map(item => ({ workspaceId: project.workspaceId, architectureId: item.architectureId, name: item.displayName })) : [];
+		},
+		async revisionOf(workspaceId, architectureId) {
+			// Quiet read: an architecture that cannot be read shows as "could not estimate" in the switcher, not as a pop-up.
+			const result = await callService<unknown>('readArchitecture', { workspaceId, architectureId });
+			return result.ok ? parseGraph(result.value, workspaceId, architectureId)?.sourceRevision : undefined;
+		},
+		async revealAddress(address, architectureId) {
+			let graph = provider.getGraph();
+			if (architectureId && graph?.architectureId !== architectureId && projectControllerRef.current) {
+				// The dashboard shows another architecture: open it first, then select the resource.
+				await projectControllerRef.current.openArchitectureCanvas(architectureId);
+				graph = provider.getGraph();
+				if (graph?.architectureId !== architectureId) { return; }
+			}
+			const key = resourceKey(address);
+			const node = key ? graph?.nodes.find(n => n.resourceType && `${n.resourceType}.${n.name}` === key) : undefined;
+			if (node) { void commands.executeCommand('cloudforge.revealNodeInCanvas', node.id); }
+			else { void window.showInformationMessage(l10n.t('{0} is not drawn on the canvas (module or generated resource).', address)); }
+		},
+	});
+	deployCosts = finops;
+	context.subscriptions.push(finops, finops.onDidChange(() => refreshDeployCenter()));
 
 	let reviewedProviders: readonly CloudProvider[] = [];
 	function onDeployAction(action: DeploymentCenterAction): void {
@@ -4059,10 +4124,16 @@ export function activate(context: ExtensionContext): void {
 		if (action === 'plan' || action === 'planDestroy') {
 			void planDeployment(graph, action === 'planDestroy').then(planned => { reviewedProviders = planned?.cloudProviders ?? []; });
 		} else if (action === 'confirm' && deployReviewed) {
+			const gate = reviewGate(deployReviewed.plan, acknowledged());
+			if (gate.pending.length) {
+				deployNotice = { tone: 'warn', text: l10n.t('Mark each replaced or destroyed resource as reviewed first ({0} of {1} done).', gate.reviewed, gate.total) };
+				refreshDeployCenter();
+				return;
+			}
 			void applyReviewedPlan(graph, deployReviewed, reviewedProviders);
 		}
 	}
-	const deploymentCenter = createDeploymentCenterView(deployCenterState, onDeployAction, () => { void loadDeployAccounts(); });
+	const deploymentCenter = createDeploymentCenterView(deployCenterState, onDeployAction, () => { void loadDeployAccounts(); }, onDeployAck);
 	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, {
 		onAction: action => onDeployAction(action),
 		onContext: value => { deployShowConnected = value; void context.workspaceState.update('cloudforge.deploy.showConnected', value); refreshDeployCenter(); },
@@ -4070,6 +4141,7 @@ export function activate(context: ExtensionContext): void {
 		onLayout: (groupBy, collapsed) => { deployGroupBy = groupBy; deployCollapsed = new Set(collapsed); refreshDeployCenter(); },
 		// Same command as Reveal Resource in Canvas: selects the resource on the design canvas.
 		onReveal: nodeId => void commands.executeCommand('cloudforge.revealNodeInCanvas', nodeId),
+		onAck: onDeployAck,
 	});
 	resumeDeployment();
 	context.subscriptions.push(
@@ -6297,6 +6369,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		onDidChangeDiagnostics: architectureDiagnosticsChanged.event,
 	});
+	context.subscriptions.push(projectControllerRef.current.onDidChange(() => finopsProjectChanged.fire()));
 
 	// Stage 11: the CloudForge side panel (Project Status, Terraform State, Cloud Connections).
 	const projectChanged = new EventEmitter<void>();

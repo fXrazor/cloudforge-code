@@ -181,6 +181,12 @@ interface Pending {
 	readonly since: number;
 	/** Files saved from the code editor in this revision, for the label. */
 	readonly codeFiles: Set<string>;
+	/**
+	 * A template import or canvas-made write waits until this time for the canvas layout that goes with it.
+	 * A later write (the service save that follows an import) must not cut that wait short, or the revision
+	 * stores the canvas from before the import and restoring it loses every new resource's place.
+	 */
+	layoutDue?: number;
 }
 
 export interface RecorderOptions {
@@ -289,6 +295,7 @@ export class ChangeRecorder {
 		}
 		const cap = (this.options.importWaitMs ?? this.options.writeDelayMs) - (Date.now() - entry.since);
 		const delay = Math.max(0, Math.min(this.options.canvasSettleMs ?? this.options.writeDelayMs, cap));
+		entry.layoutDue = undefined;
 		entry.timer = setTimeout(() => void this.flush(key(ref)), delay);
 		return true;
 	}
@@ -310,7 +317,11 @@ export class ChangeRecorder {
 	private schedule(ref: ArchitectureRef, intent: RecordIntent, delay: number, codeFile?: string): void {
 		const id = key(ref);
 		const existing = this.pending.get(id);
+		const waitsForLayout = intent.origin === 'import' || intent.authoring === 'generated';
 		if (existing) {
+			if (waitsForLayout) {
+				existing.layoutDue = Math.max(existing.layoutDue ?? 0, Date.now() + delay);
+			}
 			if (PRIORITY[intent.origin] >= PRIORITY[existing.intent.origin] || existing.intent.operation === 'layout') {
 				existing.intent = { ...existing.intent, ...intent, label: intent.label ?? existing.intent.label };
 			}
@@ -326,10 +337,11 @@ export class ChangeRecorder {
 			// A long auto-save session still becomes a revision now and then.
 			const waited = Date.now() - existing.since;
 			const cap = this.options.autoMaxWaitMs ?? Number.POSITIVE_INFINITY;
-			existing.timer = setTimeout(() => void this.flush(id), Math.max(0, Math.min(delay, cap - waited)));
+			const layoutWait = existing.layoutDue === undefined ? 0 : existing.layoutDue - Date.now();
+			existing.timer = setTimeout(() => void this.flush(id), Math.max(0, layoutWait, Math.min(delay, cap - waited)));
 			return;
 		}
-		const entry: Pending = { ref, intent, timer: undefined, since: Date.now(), codeFiles: new Set(codeFile ? [codeFile] : []) };
+		const entry: Pending = { ref, intent, timer: undefined, since: Date.now(), codeFiles: new Set(codeFile ? [codeFile] : []), ...(waitsForLayout ? { layoutDue: Date.now() + delay } : {}) };
 		entry.timer = setTimeout(() => void this.flush(id), delay);
 		this.pending.set(id, entry);
 		this.firePending(ref);

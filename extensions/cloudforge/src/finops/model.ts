@@ -79,6 +79,8 @@ export interface CostLine {
 	readonly price?: ResolvedPrice;
 	readonly assumptions: readonly string[];
 	readonly reason?: string;
+	/** Where Terraform deploys the resource (resource group, VPC, project, module or provider). */
+	readonly scope?: { readonly key: string; readonly label: string; readonly kind: string };
 }
 
 export interface CurrencyTotal {
@@ -106,7 +108,10 @@ export interface CostEstimate {
 /** Rounds to a cent for display; the estimate keeps full precision. */
 export function money(amount: number, currency: string, digits = 2): string {
 	try {
-		return new Intl.NumberFormat('en-GB', { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount);
+		// Whole-unit currencies (JPY, KRW) keep their own minor digits; hourly rates (digits > 2) still show more.
+		const minor = new Intl.NumberFormat('en-GB', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+		const places = digits > 2 ? Math.max(digits, minor) : minor;
+		return new Intl.NumberFormat('en-GB', { style: 'currency', currency, minimumFractionDigits: places, maximumFractionDigits: places }).format(amount);
 	} catch {
 		return `${amount.toFixed(digits)} ${currency}`;
 	}
@@ -128,6 +133,7 @@ export interface LineInput {
 	readonly spec: ComponentSpec;
 	readonly price?: ResolvedPrice;
 	readonly priceIssue?: string;
+	readonly scope?: CostLine['scope'];
 }
 
 export function toLine(input: LineInput): CostLine {
@@ -139,6 +145,7 @@ export function toLine(input: LineInput): CostLine {
 		...(spec.quantity !== undefined ? { quantity: spec.quantity } : {}),
 		...(spec.multiplier !== undefined ? { multiplier: spec.multiplier } : {}),
 		assumptions: spec.assumptions,
+		...(input.scope ? { scope: input.scope } : {}),
 	};
 	if (spec.free) {
 		return { ...base, status: 'free' };
@@ -157,15 +164,18 @@ export function toLine(input: LineInput): CostLine {
 }
 
 export function totalsOf(lines: readonly CostLine[]): CurrencyTotal[] {
-	const byCurrency = new Map<string, { monthly: number; categories: Map<CostCategory, number>; services: Map<string, { category: CostCategory; monthly: number }> }>();
+	const byCurrency = new Map<string, { monthly: number; categories: Map<CostCategory, number>; services: Map<string, { service: string; category: CostCategory; monthly: number }> }>();
 	for (const line of lines) {
 		if (line.status !== 'priced' || line.monthly === undefined || !line.price) { continue; }
 		const entry = byCurrency.get(line.price.currency) ?? { monthly: 0, categories: new Map(), services: new Map() };
 		entry.monthly += line.monthly;
 		entry.categories.set(line.category, (entry.categories.get(line.category) ?? 0) + line.monthly);
-		const service = entry.services.get(line.service) ?? { category: line.category, monthly: 0 };
+		// Keyed by category too: AKS node pools bill as "Virtual Machines" under Containers, and must
+		// not merge with Compute VMs, or the outer donut ring would overrun its category.
+		const key = `${line.category}\u0000${line.service}`;
+		const service = entry.services.get(key) ?? { service: line.service, category: line.category, monthly: 0 };
 		service.monthly += line.monthly;
-		entry.services.set(line.service, service);
+		entry.services.set(key, service);
 		byCurrency.set(line.price.currency, entry);
 	}
 	return [...byCurrency.entries()]
@@ -173,8 +183,9 @@ export function totalsOf(lines: readonly CostLine[]): CurrencyTotal[] {
 		.map(([currency, entry]) => ({
 			currency,
 			monthly: entry.monthly,
-			byCategory: COST_CATEGORIES.filter(category => entry.categories.has(category)).map(category => ({ category, monthly: entry.categories.get(category)! })),
-			byService: [...entry.services.entries()].map(([service, value]) => ({ service, ...value })).sort((a, b) => b.monthly - a.monthly),
+			// Largest first, so the donut, the table and the legend read in the same order.
+			byCategory: COST_CATEGORIES.filter(category => entry.categories.has(category)).map(category => ({ category, monthly: entry.categories.get(category)! })).sort((a, b) => b.monthly - a.monthly),
+			byService: [...entry.services.values()].map(value => ({ ...value })).sort((a, b) => b.monthly - a.monthly),
 		}));
 }
 
@@ -230,4 +241,123 @@ export function estimateCsv(estimate: CostEstimate): string {
 		line.price?.source, line.price?.effectiveFrom, line.assumptions.join('; '), line.reason,
 	].map(csvCell).join(','));
 	return [`# CloudForge cost estimate for ${csvCell(estimate.architectureName)}: list prices x stated quantities, not a bill. Created ${estimate.createdAt}.`, header.join(','), ...rows].join('\n') + '\n';
+}
+
+export interface ScopeTotal {
+	readonly key: string;
+	readonly label: string;
+	readonly kind: string;
+	/** Priced amount in the chosen currency. */
+	readonly monthly: number;
+	readonly resources: number;
+	/** Resources in the scope with at least one part that could not be estimated. */
+	readonly unpriced: number;
+	readonly byCategory: readonly { readonly category: CostCategory; readonly monthly: number }[];
+}
+
+/**
+ * Cost per deploy scope in one currency, largest first. A scope whose resources are all free or
+ * unpriced still appears (with 0 priced and its unpriced count), so it is never hidden.
+ */
+export function scopeTotals(estimate: CostEstimate, currency: string): ScopeTotal[] {
+	const map = new Map<string, { key: string; label: string; kind: string; monthly: number; resources: Set<string>; unpriced: Set<string>; categories: Map<CostCategory, number> }>();
+	for (const line of estimate.lines) {
+		const scope = line.scope ?? { key: 'unknown', label: 'Not placed', kind: 'provider' };
+		const entry = map.get(scope.key) ?? { ...scope, monthly: 0, resources: new Set<string>(), unpriced: new Set<string>(), categories: new Map<CostCategory, number>() };
+		entry.resources.add(line.address);
+		if (line.status === 'unpriced') { entry.unpriced.add(line.address); }
+		if (line.status === 'priced' && line.monthly !== undefined && line.price?.currency === currency) {
+			entry.monthly += line.monthly;
+			entry.categories.set(line.category, (entry.categories.get(line.category) ?? 0) + line.monthly);
+		}
+		map.set(scope.key, entry);
+	}
+	return [...map.values()]
+		.map(e => ({ key: e.key, label: e.label, kind: e.kind, monthly: e.monthly, resources: e.resources.size, unpriced: e.unpriced.size, byCategory: COST_CATEGORIES.filter(c => e.categories.has(c)).map(category => ({ category, monthly: e.categories.get(category)! })) }))
+		.sort((a, b) => b.monthly - a.monthly || b.resources - a.resources || a.label.localeCompare(b.label));
+}
+
+/** Why resources were not estimated, grouped by reason, so the gap is visible and explained. */
+export function unpricedReasons(estimate: CostEstimate): { reason: string; addresses: string[] }[] {
+	const map = new Map<string, Set<string>>();
+	for (const line of estimate.lines) {
+		if (line.status !== 'unpriced') { continue; }
+		const reason = line.reason ?? 'Not estimated.';
+		map.set(reason, (map.get(reason) ?? new Set()).add(line.address));
+	}
+	return [...map.entries()].map(([reason, set]) => ({ reason, addresses: [...set] })).sort((a, b) => b.addresses.length - a.addresses.length);
+}
+
+/** Per-resource cost in one currency for other views (Deployment Studio, canvas). */
+export interface ResourceCost {
+	readonly monthly?: number;
+	readonly currency?: string;
+	/** True when some part of the resource could not be estimated, so `monthly` is a lower bound. */
+	readonly partial: boolean;
+	readonly free: boolean;
+}
+
+export function costByAddress(estimate: CostEstimate, currency: string): Map<string, ResourceCost> {
+	const out = new Map<string, { monthly?: number; currency?: string; partial: boolean; free: boolean }>();
+	for (const line of estimate.lines) {
+		const entry = out.get(line.address) ?? { partial: false, free: true };
+		if (line.status !== 'free') { entry.free = false; }
+		if (line.status === 'unpriced') { entry.partial = true; }
+		if (line.status === 'priced' && line.monthly !== undefined && line.price) {
+			// Currencies are never mixed: a part priced in another currency makes the total partial.
+			if (line.price.currency === currency) { entry.monthly = (entry.monthly ?? 0) + line.monthly; entry.currency = currency; } else { entry.partial = true; }
+		}
+		out.set(line.address, entry);
+	}
+	return out;
+}
+
+// ---- Project overview (architecture switcher) -------------------------------------------------
+
+export interface ArchitectureCost {
+	readonly architectureId: string;
+	readonly name: string;
+	/** The architecture open on the canvas. */
+	readonly open: boolean;
+	readonly estimate?: CostEstimate;
+	/** Why there is no estimate (not built yet, still loading, or an error message). */
+	readonly status: 'ready' | 'pending' | 'loading' | 'error';
+	readonly message?: string;
+}
+
+export interface ProjectOverview {
+	/** Known monthly cost per currency across the estimated architectures; currencies are never added together. */
+	readonly totals: readonly { readonly currency: string; readonly monthly: number }[];
+	readonly architectures: number;
+	readonly estimated: number;
+	readonly resources: number;
+	readonly pricedResources: number;
+	readonly unpricedResources: number;
+	/** Architectures in the chosen currency, most expensive first; ones without that currency follow. */
+	readonly rows: readonly (ArchitectureCost & { readonly monthly?: number; readonly otherCurrencies: readonly string[]; readonly topCategory?: CostCategory })[];
+}
+
+export function projectOverview(items: readonly ArchitectureCost[], currency: string): ProjectOverview {
+	const sums = new Map<string, number>();
+	let resources = 0, priced = 0, unpriced = 0, estimated = 0;
+	const rows = items.map(item => {
+		const estimate = item.status === 'ready' ? item.estimate : undefined;
+		if (!estimate) { return { ...item, otherCurrencies: [] as string[] }; }
+		estimated++;
+		resources += estimate.resources;
+		priced += estimate.pricedResources;
+		unpriced += estimate.unpricedResources;
+		for (const total of estimate.totals) { sums.set(total.currency, (sums.get(total.currency) ?? 0) + total.monthly); }
+		const mine = estimate.totals.find(total => total.currency === currency);
+		const top = mine?.byCategory.slice().sort((a, b) => b.monthly - a.monthly)[0];
+		return {
+			...item,
+			...(mine ? { monthly: mine.monthly } : {}),
+			otherCurrencies: estimate.totals.filter(total => total.currency !== currency).map(total => total.currency),
+			...(top && top.monthly > 0 ? { topCategory: top.category } : {}),
+		};
+	});
+	rows.sort((a, b) => (b.monthly ?? -1) - (a.monthly ?? -1) || a.name.localeCompare(b.name));
+	const totals = [...sums.entries()].map(([c, monthly]) => ({ currency: c, monthly })).sort((a, b) => (a.currency === currency ? -1 : b.currency === currency ? 1 : a.currency.localeCompare(b.currency)));
+	return { totals, architectures: items.length, estimated, resources, pricedResources: priced, unpricedResources: unpriced, rows };
 }

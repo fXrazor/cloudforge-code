@@ -2,6 +2,87 @@
 
 ## Installer build — 14 December 2026
 
+### Deployment Center review aids (14 December pm, branch `claude/project-thread-guyxdz`)
+
+Researched HCP Terraform (run pipeline, structured plan), Spacelift/env0 (approval policies, cost in the run), Pulumi and Argo CD (dependency impact). Added, using only plan and design data:
+- `deploymentCenterModel.ts`: `planCheck` (engine summary vs listed operations), `riskyChanges` / `reviewGate` (each replace/delete marked reviewed before Deploy; destroy plans keep their own flow), `runStats` (recorded runs only).
+- `deployPlanModel.ts`: `riskImpact` (transitive design dependents of each replaced/destroyed resource; `untouched` = not in this plan). `PlanGraphPage` gains `check`, `review`, `impact`, `stats`.
+- `extension.ts`: `deployAcks` bound to the plan id, `onDeployAck` from both webviews (`{type:'ack', value, on}`), `canApprove` and the `confirm` action both enforce the gate; sidebar state carries `acknowledged`, `impact`, `cost` (same-revision FinOps only).
+- Sidebar (`deploymentCenterHtml.ts`) and Studio (`DeployPlanApp.tsx` Review drawer, inspector toggle, Run facts). Screenshots: project files `deployment-center/review/`. Checklist steps 48-53.
+
+### FinOps currencies, responsive dashboard, number checks (14 December pm, branch `claude/project-thread-guyxdz`)
+
+- `src/pricing/azureRetailPrices.ts`: `SUPPORTED_PRICE_CURRENCIES` is now the 17 Azure Retail Prices currencies (+ `PRICE_CURRENCY_NAMES`); used by the FinOps menu, `cloudforge.pricing.currency` enum and the VM picker. Google takes any ISO code; AWS stays USD (separate total).
+- `money()` uses each currency's own minor digits (JPY/KRW whole units).
+- Bug fixed in `totalsOf`: services were keyed by name only, so AKS node pools ("Virtual Machines" under Containers) merged with Compute VMs and the outer donut ring overran its category. Now keyed by category + service; categories sorted largest first.
+- `reconcile()` in `html.ts` re-adds priced lines per currency and checks categories/services; shown as a footer row under Line items.
+- Layout: body up to 2400 px, donut scales with its column (`clamp(240px, 30vw, 520px)`), new "By service" bars, details panels auto-fit. Screenshots: project files `finops/responsive/`.
+
+### Resource form layout pass (14 December, branch `claude/project-thread-guyxdz`)
+
+- `studio/src/ResourceFields.tsx`: Basics "Required X of Y" is now a compact pill with a progress track (`.required-progress`, jumps to the next empty required field, says "Required done" when complete). Missing required blocks show a warning callout (`.required-block-callout`) with an "Add <block>" button instead of a disabled-looking text button.
+- `studio/src/editor-refinement.css` (end of file): Name field aligned to the section edge (14 px in the inspector, 0 in Configure), "Review Terraform" no longer wraps, Configure columns give parameters more room (code max 38vw, params min 420 px), Value/Variable toggle is a light pill.
+- Screenshots before/after: project files `forms/`. Studio 572 pass, tsc clean.
+
+### Codex carry: palette, regions and forms (14 December, branch `claude/project-thread-guyxdz`)
+
+Carried from Codex's uncommitted worktree `C:\Users\dalep\.codex\worktrees\d3f9\CloudForge-Code` (pushed as-is to `claude/project-thread-0pwmil` ef32c20). Taken: resource palette per downloaded schema, per-architecture region defaults and library provider in view state, deferred catalogue/icon loading with shared in-flight reads, form field distinctions (cloud names, block labels, expressions), Check live regions (desktop side), and `invalidateOfferings` replacing `clearLiveOfferings`. Left out: the duplicate in-canvas Deployment Centre from 0pwmil (Dale chose the Deployment Studio on 13 Dec). **Check live needs the backend `listLiveCloudRegions` method, which is still uncommitted in Codex's backend worktree (`inputs-d3f9`, base f6256227).** Until that lands, Check live falls back to the offline list and says the lookup failed. Codex's notes follow.
+
+#### Native SDK region discovery — 14 December 2026
+
+Codex coordinated the same two codex/build-20261213 worktrees listed below. Desktop base 6012865b7945e43603e6358808899afb250f3b67 includes the pending merge in the working files. Backend base f6256227c0a86836806f92a5f35eeeaba11f5485 has uncommitted protocol 1, Cargo, credentials and test changes. The native SDK request is listLiveCloudRegions. The offline listCloudRegions contract remains read-only and unchanged.
+
+Studio's Default region control offers **Check live** in an open architecture. Explicit provider changes and linked account changes request live regions. The native Rust clients use Azure Resource Manager subscription locations with a linked app and stored secret, AWS Account ListRegions with a named SDK profile and Google Compute Regions with a matching service account or Application Default Credentials. Browser sign-in alone does not supply an Azure app credential. No CLI region lookup runs. Projects without SDK access can use the labelled offline picker. Reported regions do not guarantee that a SKU is available.
+
+The broker restricts input to workspace and provider. The extension and canvas invalidate stale responses after account changes. Studio keeps the saved default marked unavailable if it cannot be used in the new account. Cloud Ops clears affected inventories and quotas. Existing explicit resource and SKU lookups retain their own adapters and permissions. The provider catalogue still comes from Terraform schemas.
+
+Verification passed for the extension and Studio TypeScript checks, production browser preview, 576 Studio tests including the bundled broker and panel race tests, 395 extension tests, and 406 Rust tests. The manual Rust graph benchmark was ignored. Native SDK tests use loopback HTTP fixtures with synthetic credentials. Browser tests use simulated host messages. No customer account, infrastructure change or signed installer was exercised. The new recovery copies are under C:/Users/dalep/.codex/cloudforge-source-20261214/native-regions. Keep packaging paused pending storage recovery and verify with real linked accounts in a trusted desktop before release.
+
+#### Studio integration and provider audit — 14 December 2026
+
+Codex coordinated both codex/build-20261213 branches. Desktop C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code is at 6012865b7945e43603e6358808899afb250f3b67 with d4da431af24e resolved in source. The merge index on Z remains pending. Backend C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend is at f6256227c0a86836806f92a5f35eeeaba11f5485. Both desktop deployment views use the protocol 1 cursor stream. The service includes duplicate declaration diagnostics and a corrected Windows path fixture in service/src/deploy.rs that verifies diagnostic redaction.
+
+Both TypeScript checks passed. Studio passed 573 tests, the extension passed 394 and the service passed 402 with the manual graph performance test ignored. Windows reported disk and NTFS delayed write failures on Z during release compilation and dependency installation. The user paused packaging. No new installer was published. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. Recovery patches in C:/Users/dalep/.codex/cloudforge-source-20261214 target desktop 75e3464714327192e947456a31dcd92e557db779 and Backend 45c4f18942b5f9a484463d0864330287569bc415. Once storage is stable, check both repositories and finish the desktop merge. When packaging resumes, rebuild both components cleanly under Z:/CFStage.
+
+##### Findings and changes
+
+- The fixed resource palette mixed downloaded schemas with bundled types. The canvas host, service adapters, catalogue and ResourceCatalogue now replace inventory across tabs, list downloaded AzureRM, AWS and Google schemas separately from bundled options and filter resource types by the newest downloaded schema. Switching changes the library and module context. Existing blocks, cloud accounts, provider constraints and lock files stay unchanged. Other providers still require code.
+- Placement used a different list from the default region picker. The fixture helpers, service adapter, Terraform projection, App and view state now retain explicit region defaults and provider choices per architecture. Azure uses an unambiguous project region or asks for a choice. A parent region takes priority. The service call has no account scope, so the UI identifies offline regions. No subscription availability check was added.
+- The Azure sample preview loaded 5,078,393 fewer bytes of JSON after deferring the other catalogues and icon index. The extension shares in-flight catalogue reads. Desktop startup was not benchmarked.
+- ResourceFields, SchemaField and ConfiguredValue distinguish cloud names, block labels and expressions. Panel widths are unchanged.
+- The production browser preview passed simulated host checks at 1360×820 and 1040×700. Tested schema replacement, cloud switching, architecture isolation, reopening, adding an Azure resource group and switching between the form and generated HCL containing swedencentral. No live account or apply was used.
+
+#### Studio checkbox alignment — 13 December 2026
+
+### FinOps architecture switcher (14 December, branch `claude/project-thread-guyxdz`)
+
+Dale: "an architecture context switcher tab to switch between architectures".
+- Dashboard header has architecture tabs (from the project's architecture list) plus "All architectures". The violet dot marks the one open on the canvas; each tab shows its known monthly total, with "+" when part is not estimated.
+- Each architecture is estimated from its own saved files (`readArchitecture` for the revision, then `readResourceValues`), cached per architecture, revision, currency and AWS region (`src/finops/view.ts`). Background reads are quiet: a failure shows "Could not estimate" in the switcher.
+- "All architectures" (`projectOverview` in `model.ts`): totals per currency only (never summed across currencies), coverage across the project, and an "At least this much" note while any resource or architecture is not estimated. Rows sort by cost with a share and a "+ USD" pill for other currencies.
+- Showing a resource from another architecture opens that architecture's canvas first. The sidebar and the Deployment Studio still follow the open architecture.
+
+### Restore layout fix, restore dialog and violet tabs (14 December, branch `claude/project-thread-guyxdz`)
+
+Dale restored the revision recorded at a template import and every template resource ended up outside its resource group, VNet and subnet boxes.
+- Cause, found from his history store: "Added a template" was recorded 0.8 s after the import with the canvas from *before* the template; the placed layout only arrived in the next revision ("Changed the canvas layout"). `ChangeRecorder.schedule()` reset the import's 12 s layout wait to the 0.7 s of the service save that follows an import. Fixed with `Pending.layoutDue`: a later write never shortens an import or canvas-made write's wait for its layout. Test in `test/restoreCenter.test.ts`.
+- Restore now reads the restored files before it reopens the canvas (`restoreCenterPanel.apply`), so resources the restore brings back take their saved place instead of being laid out as new against the old graph.
+- The host view-state sanitiser dropped `layoutOrigin` and every `data.` address (the address pattern had no `data.` prefix), so data sources lost their saved box. Both are kept now, and `layoutOrigin` is part of the history canvas document and restorable keys.
+- Revisions recorded before this fix can still hold the pre-template canvas. Restoring the "Changed the canvas layout" revision after an import (Canvas only is enough) puts the layout back.
+- The Studio restore dialog was rebuilt on the shared dialog header/body/footer: scope cards, a warning when files are removed, file rows with Add/Rewrite/Remove badges and line counts.
+- Icon standard (see AGENTS.md): Deployment Studio, Cost estimate and Provider Library tabs use violet `-purple.svg` marks; activity bar marks are cropped square to the glyph.
+
+### FinOps refinement (14 December, branch `claude/project-thread-guyxdz`)
+
+Dale: "well integrated with architecture cost and gives true representation".
+- `finops/inputs.ts`: each input has a deploy `scope` (module, resource group by reference or literal name, AWS VPC directly or through its subnet, Google project, else provider account).
+- `finops/model.ts`: lines carry `scope`; `scopeTotals`, `unpricedReasons`, `costByAddress` (one currency, never mixed; partial when any part is unpriced).
+- `finops/html.ts`: dashboard hero "Known monthly cost" + coverage bar + "At least this much" note; "By where it deploys"; "Not in the total" by reason; friendly names; click any resource to reveal it on the canvas (`reveal` → `host.revealAddress` → `cloudforge.revealNodeInCanvas`). Sidebar matches.
+- `activateFinOps` now returns a `FinOpsService` (`latest`, `ensure`, `onDidChange`). After a plan, the Deployment Studio asks for an estimate and shows `planCost` (deployPlanModel): what the plan creates per month, changes, destroys; and "List price" per resource. Shown only when the estimate's source revision matches the open architecture.
+- Screenshots: project files `finops/refined/`. Checklist steps 25-30.
+
+## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026
+
 Installer Z:\CFStage\CloudForgeSetup-x64.exe (342,307,522 bytes, also at C:\CFStage), SHA-256 866f8189b9267ec7816dafc78727a351ad882cdbca9d825fb0fdaaa353b8ccd9. Desktop e1d3be20a235add3b7e50ffcee008be481424a46 (main after PR #80), staged in C:\CFStage\code-e1d3be20. Service c685007e119f85bc39addae53771ee37c950ab9b, protocol 1, x64, unsigned, 27,812,352 bytes, SHA-256 aa83908a310d28f8d1843fa5c977af6eb6d5e9c71b5ce807331a277f408b7520. Built on C: (Z: had disk errors) with a clean CARGO_HOME and target dir; bundled js-debug 1.140.1, JSON Crack 5.1.0 and cloudforge. Packaging gates passed. Not installed; installed smoke test not run. Logs: C:\CFStage\svc-c685007-release.log, code-e1d3be20-install.log, code-e1d3be20-package.log. The previous Z: installer was kept at C:\CFStage\previous-installer-20261214\ (SHA-256 763d68bf…).
 
 ## Canvas cost badges

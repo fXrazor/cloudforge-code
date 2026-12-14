@@ -6,9 +6,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { estimateCost, type EngineIo } from '../src/finops/engine.ts';
-import { buildFinOpsDashboardHtml, buildFinOpsSidebarHtml } from '../src/finops/html.ts';
+import { buildFinOpsDashboardHtml, buildFinOpsSidebarHtml, resourceLabel } from '../src/finops/html.ts';
 import { parseCostInputs, regionOfZone } from '../src/finops/inputs.ts';
-import { costBadges, estimateCsv, resourceTotals, type CostEstimate, type CostLine } from '../src/finops/model.ts';
+import { buildEstimate, costBadges, costByAddress, estimateCsv, projectOverview, resourceTotals, scopeTotals, toLine, unpricedReasons, type CostEstimate, type CostLine } from '../src/finops/model.ts';
+import { planCost } from '../src/deploy/deployPlanModel.ts';
 import { contractDecimal, contractId, estimateOutcome, estimateRecords } from '../src/finops/records.ts';
 import { parseCollectionOutcome, parseCostRecord } from '../studio/src/costData.ts';
 import { appServiceSkuName, azureDiskTier, componentsFor, gcpMachineShape, postgresFlexibleSku } from '../src/finops/rules.ts';
@@ -221,4 +222,119 @@ test('pages escape file and catalogue text', async () => {
 		assert.doesNotMatch(html, /<b>arch<\/b>/);
 	}
 	assert.match(buildFinOpsSidebarHtml({ ...page, state: 'empty', estimate: undefined }, 'n', 'c'), /Open an architecture/);
+});
+
+test('deploy scopes, scope totals, reasons and plan cost tell the whole story', async () => {
+	const values = {
+		sourceRevision: 'rev-2', variables: [],
+		resources: [
+			{ address: 'azurerm_resource_group.main', file: 'main.tf', attributes: { name: lit('rg-main'), location: lit('uksouth') }, blocks: [] },
+			{ address: 'azurerm_linux_virtual_machine.web', file: 'main.tf', attributes: { size: lit('Standard_D2s_v5'), location: lit('uksouth'), resource_group_name: expr('azurerm_resource_group.main.name'), count: lit(2) }, blocks: [{ name: 'os_disk', attributes: { storage_account_type: lit('Premium_LRS'), disk_size_gb: lit(100) }, blocks: [] }] },
+			{ address: 'azurerm_storage_account.logs', file: 'main.tf', attributes: { location: lit('uksouth'), resource_group_name: lit('rg-main') }, blocks: [] },
+			{ address: 'azurerm_public_ip.ext', file: 'main.tf', attributes: { location: lit('uksouth'), resource_group_name: lit('rg-shared') }, blocks: [] },
+			{ address: 'module.net.azurerm_virtual_network.hub', file: 'net.tf', attributes: { location: lit('uksouth'), resource_group_name: expr('var.rg') }, blocks: [] },
+			{ address: 'aws_vpc.core', file: 'aws.tf', attributes: {}, blocks: [] },
+			{ address: 'aws_subnet.a', file: 'aws.tf', attributes: { vpc_id: expr('aws_vpc.core.id') }, blocks: [] },
+			{ address: 'aws_instance.app', file: 'aws.tf', attributes: { instance_type: lit('t3.micro'), subnet_id: expr('aws_subnet.a.id') }, blocks: [] },
+		],
+	};
+	const parsed = parseCostInputs(values)!;
+	const scope = new Map(parsed.inputs.map(i => [i.address, i.scope]));
+	assert.deepEqual(scope.get('azurerm_resource_group.main'), { key: 'azurerm_resource_group.main', label: 'Resource group · main', kind: 'resourceGroup' });
+	assert.equal(scope.get('azurerm_linux_virtual_machine.web')!.key, 'azurerm_resource_group.main', 'reference');
+	assert.equal(scope.get('azurerm_storage_account.logs')!.key, 'azurerm_resource_group.main', 'literal name of a group in the files');
+	assert.deepEqual(scope.get('azurerm_public_ip.ext'), { key: 'rg:rg-shared', label: 'Resource group · rg-shared', kind: 'resourceGroup' }, 'existing group outside the files keeps its literal name');
+	assert.equal(scope.get('module.net.azurerm_virtual_network.hub')!.kind, 'module');
+	assert.equal(scope.get('aws_instance.app')!.key, 'aws_vpc.core', 'through its subnet');
+
+	const estimate = await estimateCost(parsed.inputs, { architectureName: 'web', sourceRevision: 'rev-2', currency: 'GBP', awsRegion: 'eu-west-2', enabled: { azure: true, aws: true, google: true } }, fakeIo([]));
+	const scopes = scopeTotals(estimate, 'GBP');
+	const main = scopes.find(s => s.key === 'azurerm_resource_group.main')!;
+	const vmMonthly = estimate.lines.filter(l => l.address === 'azurerm_linux_virtual_machine.web' && l.price?.currency === 'GBP').reduce((sum, l) => sum + (l.monthly ?? 0), 0);
+	assert.ok(vmMonthly > 0);
+	assert.equal(main.monthly, vmMonthly, 'the group total is its priced members');
+	assert.equal(main.unpriced, 1, 'the storage account is usage-billed and counted as not estimated');
+	assert.ok(unpricedReasons(estimate).some(r => r.addresses.includes('azurerm_storage_account.logs')));
+
+	const costs = costByAddress(estimate, 'GBP');
+	assert.equal(costs.get('azurerm_resource_group.main')!.free, true);
+	assert.equal(costs.get('azurerm_storage_account.logs')!.monthly, undefined);
+	assert.equal(costs.get('aws_instance.app')!.partial, true, 'USD is never added to GBP');
+	const plan = planCost([
+		{ address: 'azurerm_linux_virtual_machine.web[0]', action: 'create', status: 'planned', inGraph: true },
+		{ address: 'azurerm_linux_virtual_machine.web[1]', action: 'create', status: 'planned', inGraph: true },
+		{ address: 'azurerm_storage_account.logs', action: 'create', status: 'planned', inGraph: true },
+		{ address: 'azurerm_public_ip.old', action: 'delete', status: 'planned', inGraph: true },
+	], costs, 'GBP');
+	assert.equal(plan.creates.count, 2, 'two instances of one block count once');
+	assert.equal(plan.creates.monthly, vmMonthly, 'and are priced once');
+	assert.equal(plan.creates.unpriced, 1);
+	assert.equal(plan.destroys, 1);
+	assert.ok(plan.perAddress['azurerm_linux_virtual_machine.web[1]']);
+
+	const html = buildFinOpsDashboardHtml({ state: 'ready', estimate, period: 'month', currency: 'GBP', awsRegion: 'eu-west-2', usesAws: true, now: 0 }, 'n', 'csp');
+	assert.match(html, /At least this much/);
+	assert.match(html, /By where it deploys/);
+	assert.match(html, /data-reveal="azurerm_linux_virtual_machine\.web"/);
+	assert.equal(resourceLabel('module.a.azurerm_linux_virtual_machine.web[0]', 'azurerm_linux_virtual_machine').name, 'web[0]');
+});
+
+test('the architecture switcher totals each currency apart and never counts a missing estimate as zero', () => {
+	const line = (address: string, currency: string, rate?: string, unpriced = false) => toLine({
+		address, resourceType: 'azurerm_linux_virtual_machine', cloud: currency === 'USD' ? 'aws' : 'azure', region: 'uksouth', regionAssumed: false,
+		spec: { assumptions: [], label: 'Compute', category: 'Compute', service: 'VM', sku: 'x', unit: 'month', quantity: 1, multiplier: 1, ...(unpriced ? { unpricedReason: 'Billed by use.' } : {}) },
+		...(rate ? { price: { rate, currency, source: 'test', retrievedAt: '2026-12-14T00:00:00Z' } } : {}),
+	});
+	const a = buildEstimate('app', 'r1', [line('azurerm_linux_virtual_machine.a', 'GBP', '100'), line('azurerm_linux_virtual_machine.b', 'GBP', undefined, true)], [], false, new Date(0));
+	const b = buildEstimate('edge', 'r2', [line('azurerm_linux_virtual_machine.c', 'GBP', '40'), line('aws_instance.d', 'USD', '10')], [], false, new Date(0));
+	const overview = projectOverview([
+		{ architectureId: '1', name: 'app', open: true, estimate: a, status: 'ready' },
+		{ architectureId: '2', name: 'edge', open: false, estimate: b, status: 'ready' },
+		{ architectureId: '3', name: 'later', open: false, status: 'pending' },
+	], 'GBP');
+	assert.deepEqual(overview.totals, [{ currency: 'GBP', monthly: 140 }, { currency: 'USD', monthly: 10 }]);
+	assert.equal(overview.estimated, 2);
+	assert.equal(overview.unpricedResources, 1);
+	assert.deepEqual(overview.rows.map(row => [row.name, row.monthly]), [['app', 100], ['edge', 40], ['later', undefined]]);
+	assert.deepEqual(overview.rows[1].otherCurrencies, ['USD']);
+	const html = buildFinOpsDashboardHtml({ state: 'ready', estimate: a, period: 'month', currency: 'GBP', awsRegion: 'us-east-1', usesAws: false, now: 0, selected: '*', architectures: [
+		{ architectureId: '1', name: 'app', open: true, estimate: a, status: 'ready' },
+		{ architectureId: '3', name: '<later>', open: false, status: 'pending' },
+	] }, 'n', 'c');
+	assert.match(html, /role="tablist"/);
+	assert.match(html, /data-arch="\*"/);
+	assert.match(html, /At least this much/, 'an architecture without an estimate makes the project total a lower bound');
+	assert.match(html, /Not estimated yet/);
+	assert.ok(!html.includes('<later>'), 'architecture names are escaped');
+});
+
+test('the dashboard re-adds the line items and shows they match the totals; every Azure currency is offered', async () => {
+	const { reconcile } = await import('../src/finops/html.ts');
+	const { SUPPORTED_PRICE_CURRENCIES } = await import('../src/pricing/azureRetailPrices.ts');
+	const { money } = await import('../src/finops/model.ts');
+	const parsed = parseCostInputs(VALUES)!;
+	const estimate = await estimateCost(parsed.inputs, { architectureName: 'web', sourceRevision: 'rev-1', currency: 'GBP', awsRegion: 'eu-west-2', enabled: { azure: true, aws: true, google: true } }, fakeIo([]));
+	const check = reconcile(estimate);
+	assert.deepEqual(check.map(c => c.currency).sort(), ['GBP', 'USD']);
+	assert.ok(check.every(c => c.matches), 'line items, categories and services all add up to each currency total');
+	const gbp = check.find(c => c.currency === 'GBP')!;
+	assert.equal(Math.round(gbp.lines * 100), Math.round(estimate.totals.find(t => t.currency === 'GBP')!.monthly * 100));
+	const html = buildFinOpsDashboardHtml({ state: 'ready', estimate, period: 'month', currency: 'GBP', awsRegion: 'eu-west-2', usesAws: true, now: 0 }, 'n', 'c');
+	assert.match(html, /matches the total above/);
+	assert.match(html, /By service/);
+	assert.equal(SUPPORTED_PRICE_CURRENCIES.length, 17);
+	for (const c of ['AUD', 'CAD', 'CHF', 'JPY', 'INR', 'SEK', 'TWD']) { assert.match(html, new RegExp(`<option value="${c}"`)); }
+	assert.equal(money(1234.5, 'JPY'), 'JP¥1,235', 'whole-unit currencies have no decimals');
+	assert.equal(money(12.5, 'GBP'), '£12.50');
+});
+
+test('the same service name in two categories stays split, so the outer donut ring lines up with its category', async () => {
+	const { reconcile } = await import('../src/finops/html.ts');
+	const price = { rate: '0.1', currency: 'GBP', source: 'test', retrievedAt: '2026-12-14T00:00:00Z' };
+	const line = (address: string, category: string) => toLine({ address, resourceType: 'x', cloud: 'azure', region: 'uksouth', regionAssumed: false, price, spec: { assumptions: [], label: 'Compute', category, service: 'Virtual Machines', sku: 'D2', unit: 'hour', quantity: 730, multiplier: 1 } } as never);
+	const estimate = buildEstimate('a', 'r', [line('azurerm_linux_virtual_machine.a', 'Compute'), line('azurerm_kubernetes_cluster.k', 'Containers'), line('azurerm_kubernetes_cluster.k2', 'Containers')], [], false, new Date(0));
+	const total = estimate.totals[0];
+	assert.deepEqual(total.byService.map(s => [s.service, s.category]), [['Virtual Machines', 'Containers'], ['Virtual Machines', 'Compute']]);
+	assert.deepEqual(total.byCategory.map(c => c.category), ['Containers', 'Compute'], 'largest category first');
+	assert.ok(reconcile(estimate)[0].matches);
 });

@@ -54,6 +54,13 @@ Always use `Z:\CFStage` for desktop packaging, release service builds, upgrade s
 
 CloudForge bundles the theSVG icon and logo library (about 6,300 brand logos, AWS/Azure/Google Cloud architecture icons and the official Kubernetes resource icons) in `extensions/cloudforge/studio/assets/icon-library/`. Before drawing, downloading or inventing an icon, search `index.json` there. The [cloudforge-icons skill](.agents/skills/cloudforge-icons/SKILL.md) explains the paths, search, licence rules and how to update it.
 
+### CloudForge marks: editor tabs and activity bar (standard since 14 Dec 2026)
+
+- Every CloudForge editor tab (webview `panel.iconPath`) uses a mark painted the canvas tab violet `#8B5CF6`, like the Infrastructure Studio and Restore Center tabs. Keep a `-purple.svg` copy beside the activity bar mark (for example `resources/deploy/deploy-mark-purple.svg`); never use `currentColor` for a tab icon.
+- Activity bar icons stay uncoloured: VS Code masks them, so they show white in dark themes and black in light ones. The Restore clock is the one exception (always violet, Dale's choice).
+- Crop every mark's `viewBox` to a square around the glyph's bounding box, so the drawing fills the whole icon slot.
+- `extensions/cloudforge/test/editorTabIcons.test.ts` checks these rules.
+
 ## CloudForge canvas-first design rule
 
 Continuously challenge persistent UI across every CloudForge workflow. A header, toolbar, panel, notification area or navigation section must directly support the current task. Otherwise make it contextual, collapsible, auto-hidden or removable. Prioritise canvas space and workflow efficiency over feature visibility. Keep essential actions keyboard discoverable and preserve focus when surfaces close.

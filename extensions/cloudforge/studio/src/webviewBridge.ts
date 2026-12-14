@@ -219,7 +219,7 @@ export interface HostAzureVmPricesPayload {
 	readonly status: 'ok' | 'partial' | 'unavailable' | 'disabled';
 	readonly detail?: string;
 	readonly location: string;
-	readonly currency: 'USD' | 'GBP' | 'EUR';
+	readonly currency: string;
 	readonly retrievedAt: string;
 	readonly effectiveFrom?: string;
 	readonly source: string;
