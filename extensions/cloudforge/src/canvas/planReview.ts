@@ -92,7 +92,7 @@ export interface PlanApprovalRecord {
 }
 
 export const POLICY_PROVENANCE = 'CloudForge Offline Baseline Policies (2026.1)';
-export const COST_CATALOG_PROVENANCE = 'CloudForge Static Azure Reference Rates (USD/mo, 2026-11 estimate only)';
+export const COST_CATALOG_PROVENANCE = 'CloudForge Static Azure Reference Rates (USD/mo, 2026-11 estimate only, no regional or SKU adjustments)';
 
 interface CostReferenceEntry {
 	readonly monthlyUsd: number;
@@ -147,7 +147,7 @@ export function buildDraftPlanReview(
 	options?: { readonly environment?: string; readonly region?: string }
 ): FullRootPlanReview {
 	const environment = options?.environment ?? 'local-draft';
-	const region = options?.region ?? 'uksouth';
+	const region = options?.region ?? 'unspecified';
 	const addedSet = new Set(doc.present.addedIds);
 	const deletedSet = new Set(doc.present.deletedIds);
 	const changes: PlanResourceChange[] = [];
@@ -436,7 +436,7 @@ export function evaluateArchitecturePolicies(
 /** Computes transparent offline monthly cost estimates & delta, marking uncatalogued resource types explicitly as unknown. */
 export function estimateArchitectureCost(
 	doc: DraftDocument,
-	region = 'uksouth'
+	region = 'unspecified'
 ): ArchitectureCostEstimate {
 	const baseIds = new Set(doc.baseGraph.nodes.map(n => n.id));
 	const deletedSet = new Set(doc.present.deletedIds);
@@ -503,6 +503,13 @@ export function estimateArchitectureCost(
 				projectedMonthlyUsd: 0,
 				deltaMonthlyUsd: Number((-ref.monthlyUsd).toFixed(2)),
 				basis: `Removed from draft: ${ref.basis}`,
+			});
+		} else {
+			unknownCount++;
+			lines.push({
+				nodeId: baseNode.id, resourceLabel: baseNode.label + ' (deleted)', resourceType: baseNode.resourceType ?? baseNode.kind,
+				status: 'unknown', baselineMonthlyUsd: null, projectedMonthlyUsd: 0, deltaMonthlyUsd: null,
+				basis: 'Removed from draft. Previous cost and savings unknown.',
 			});
 		}
 	}

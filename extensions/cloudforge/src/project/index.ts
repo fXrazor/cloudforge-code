@@ -53,6 +53,7 @@ export function activateProjects(context: ExtensionContext, graph: GraphHost): P
 		commands.registerCommand('cloudforge.createProject', () => graph.openProjectSetup ? graph.openProjectSetup() : controller.createProject()),
 		commands.registerCommand('cloudforge.createProjectQuick', () => controller.createProject()),
 		commands.registerCommand('cloudforge.newSketch', () => graph.openNewSketch?.()),
+		commands.registerCommand('cloudforge.adoptProject', () => controller.adoptProject({ pickFolder: true, openCanvas: true })),
 		commands.registerCommand('cloudforge.openProjectInNewWindow', () => controller.openProjectInNewWindow()),
 		commands.registerCommand('cloudforge.createArchitecture', () => controller.createArchitecture()),
 		commands.registerCommand('cloudforge.addArchitecture', () => controller.addArchitecture()),

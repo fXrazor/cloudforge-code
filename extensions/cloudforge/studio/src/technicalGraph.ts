@@ -272,7 +272,7 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
 		const region = resource.region?.trim();
 		return {
 			id: resource.id, label: resource.label || resource.name, name: resource.name, address: safeAddress(resource), type: definition.type, typeLabel: definition.label, icon: definition.icon,
-			provider: resource.provider, layer: graphLayer(resource), reviewStatus: profile.reviewStatus,
+			provider: definition.type.startsWith('kubernetes_') ? 'kubernetes' : resource.provider, layer: graphLayer(resource), reviewStatus: profile.reviewStatus,
 			region: { value: region || 'Unknown', known: !!region },
 			scope: chain.at(-1), scopePath: chain, isScope: isScopeResource(resource),
 			costCategory: profile.costCategory, blastRadiusCategory: profile.blastRadiusCategory,

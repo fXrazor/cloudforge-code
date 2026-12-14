@@ -161,3 +161,13 @@ test('Phase 9 Explain Resource advisor, reusable workflow recipes, and simulated
 	assert.ok(frame0.label.includes('Simulated Playback'));
 	assert.equal(frameLast.stepIndex, run.events.length - 1);
 });
+
+test('offline review never invents a region or silently drops unknown savings', () => {
+	const doc = applyDraftEdit(createDraftDocument(sampleGraph()), { type: 'deleteResource', nodeId: 'custom' });
+	assert.equal(buildDraftPlanReview(doc).region, 'unspecified');
+	const cost = estimateArchitectureCost(doc);
+	assert.equal(cost.region, 'unspecified');
+	assert.match(cost.pricingCatalog, /no regional or SKU adjustments/);
+	assert.equal(cost.unknownCount, 1);
+	assert.equal(cost.lines.find(line => line.nodeId === 'custom')?.deltaMonthlyUsd, null);
+});

@@ -1,5 +1,11 @@
 # Cloud Cost Graph — Architecture Baseline
 
+## Offline estimator recheck on 13 December 2026
+
+The extension's canvas/planReview.ts applies static Azure resource-type rates. They are independent of the Studio graph category. The previous UK South fallback could label a plan or baseline without an actual region. Draft review and estimates now use unspecified when no region is supplied. Readiness and advisor summaries distinguish offline subtotals from missing coverage. Deleting an unpriced resource leaves its baseline and savings unknown. A free catalogued node can coexist with unknown paid resources.
+
+The rate table cannot establish a VM price, regional savings, total bill or GBP budget. It has no account usage, regional price refresh, quantity engine or offline price-cache proof. The architecture below remains a design target.
+
 | Metadata | Value |
 |---|---|
 | Specification ID | CF-FINOPS-GRAPH-001 |

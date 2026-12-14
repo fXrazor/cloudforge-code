@@ -22,7 +22,7 @@ export async function findTerraformImportCandidates(
 		if (folder.uri.scheme !== 'file' || excludedFolderUris.has(folder.uri.toString())) {
 			continue;
 		}
-		const matches = await findFiles(folder, '**/*.{tf,tf.json}', '**/.terraform/**', 1);
+		const matches = await findFiles(folder, '**/*.{tf,tf.json,tofu,tofu.json}', '**/.terraform/**', 1);
 		if (matches.length > 0) {
 			candidates.push(folder);
 		}
@@ -30,8 +30,8 @@ export async function findTerraformImportCandidates(
 	return candidates;
 }
 
-const TERRAFORM_SOURCE_PATTERN = /\.(tf|tf\.json)$/i;
-const TERRAFORM_SUPPORT_PATTERN = /\.(tf|tf\.json|tfvars|tfvars\.json)$/i;
+const TERRAFORM_SOURCE_PATTERN = /\.(tf|tf\.json|tofu|tofu\.json)$/i;
+const TERRAFORM_SUPPORT_PATTERN = /\.(tf|tf\.json|tofu|tofu\.json|tfvars|tfvars\.json)$/i;
 
 /**
  * Finds top-level Terraform files placed directly in a project root folder (by filename only;

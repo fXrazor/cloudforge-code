@@ -81,6 +81,7 @@ import type {
 	SaveAllPreviewResult,
 	BlockMove
 } from './protocol';
+import { parseDiagnosticSource } from './protocol.ts';
 import type {
 	FieldAccess,
 	FieldValueType,
@@ -339,6 +340,8 @@ function mapRustAttributes(raw: unknown): FormAttribute[] {
 			description,
 			...(item.sensitive === true ? { sensitive: true } : {}),
 			...(item.deprecated === true ? { deprecated: true } : {}),
+			...(item.writeOnly === true ? { writeOnly: true } : {}),
+			...(item.access === 'optionalComputed' ? { optionalComputed: true } : {}),
 		});
 	}
 	return attrs;
@@ -362,6 +365,7 @@ function mapRustBlocks(raw: unknown, depth = 0): FormBlockType[] {
 			path: item.path,
 			...(isNonNegativeInt(item.minItems) ? { minItems: item.minItems } : {}),
 			...(isNonNegativeInt(item.maxItems) ? { maxItems: item.maxItems } : {}),
+			...(item.deprecated === true || item.block.deprecated === true ? { deprecated: true } : {}),
 			description,
 			attributes,
 		});
@@ -1196,6 +1200,7 @@ export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: strin
 	}
 	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
 	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
+	if (location !== fallbackLocation.trim().toLowerCase()) { return undefined; }
 	const skus: CanvasAzureVmSkuInfo[] = [];
 	for (const entry of value.skus) {
 		if (skus.length >= 1000) { break; }
@@ -1226,7 +1231,7 @@ export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: strin
 		location,
 		refreshedAt,
 		skus,
-		truncated: value.truncated === true || value.skus.length > 1000,
+		truncated: value.truncated === true || value.skus.length > skus.length,
 	};
 }
 
@@ -1826,7 +1831,8 @@ function parseChildModuleGraph(raw: unknown, architectureName: string): CanvasGr
 		if (!isRecord(diag) || !isNonEmptyString(diag.code, 128) || !isNonEmptyString(diag.severity, 32) || !isSafeString(diag.message, 1024)) {
 			continue;
 		}
-		diagnostics.push({ code: diag.code, severity: diag.severity, message: diag.message });
+		const source = parseDiagnosticSource(diag.source);
+		diagnostics.push({ code: diag.code, severity: diag.severity, message: diag.message, ...(source ? { source } : {}) });
 	}
 	return {
 		workspaceId: raw.workspaceId,

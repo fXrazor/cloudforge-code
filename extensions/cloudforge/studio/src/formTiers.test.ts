@@ -77,3 +77,11 @@ test('every tier has a non-empty display label', () => {
 		assert.ok(FORM_TIER_LABEL[tier].length > 0, tier);
 	}
 });
+test('Terraform form leaves visual placement to the selected canvas resource', async () => {
+	const { readFile } = await import('node:fs/promises');
+	const fields = await readFile(new URL('./ResourceFields.tsx', import.meta.url), 'utf8');
+	const controls = await readFile(new URL('./SelectionControls.tsx', import.meta.url), 'utf8');
+	assert.ok(controls.includes('Move to container'));
+	assert.equal(fields.includes('Visual resource container'), false);
+	assert.ok(fields.indexOf('Connections &amp; references') < fields.indexOf('Inheritance container'));
+});

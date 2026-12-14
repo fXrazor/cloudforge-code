@@ -32,3 +32,34 @@ Do not build a general visual HCL IDE for the first release. Do not rely on snip
 The Code desktop owns the configuration UX and canonical TypeScript architecture. The Backend owns guarded HCL parsing/saving and provider/engine validation. Cross-repository work must use separate worktrees and the canonical service protocol. No capability may evaluate user expressions or serialize credentials into architecture/HCL.
 
 The [editable configuration snippet library design](DESIGN-editable-configuration-snippets.md) is approved. It specifies a built-in offline catalog, editing after insertion, explicit non-destructive conflict handling, schema/source provenance, and no personal snippet saving or online marketplace in V1. This is part of `expression-recipes`, not a new service or separately editable architecture.
+
+## Studio inputs and form refinement
+
+User approved these boundaries and the order below on 13 December 2026. The user approved all five linked V1 specifications on the same date. Codex is the integration owner across CloudForge-Code and CloudForge-Backend.
+
+| Module in delivery order | Responsibility | Depends on |
+| --- | --- | --- |
+| [forms](SPEC-forms.md) | Separate canvas placement from resource configuration | Existing configuration view |
+| [variable-sync](SPEC-variable-sync.md) | Reconcile declarations, uses and conflicts | Existing source roundtrip |
+| [public-inputs](SPEC-public-inputs.md) | Review file assignments and public keys | variable-sync |
+| [secrets](SPEC-secrets.md) | Manage protected local bindings | variable-sync |
+| [run-review](SPEC-run-review.md) | Check missing inputs and overrides before running | public-inputs, secrets |
+
+### Shared verification and boundaries for all five specifications
+
+Use the existing React and TypeScript Studio under `extensions/cloudforge/studio/src`, sibling Node tests, extension host in `extensions/cloudforge/src` and Rust tests beside the service in its separate checkout. Use Node 24.22.1 and pnpm 12.16.0. From the desktop root run
+
+```powershell
+corepack pnpm --dir extensions/cloudforge/studio run check
+corepack pnpm --dir extensions/cloudforge/studio run test
+corepack pnpm --dir extensions/cloudforge/studio run build
+corepack pnpm --dir extensions/cloudforge/studio run dev
+```
+
+For service changes run `cargo test --manifest-path service/Cargo.toml` in the isolated backend worktree. Verify hosted round trips on a disposable root with synthetic inputs. Preview alone cannot prove persistence. Use the existing tab indentation, camelCase and typed edit actions. Preserve one model and semantic history, following the existing source reconciliation pattern in `resourceValues.ts`.
+
+```ts
+const reconciled = reconcileFileVariables(architecture.variables, fileVariables, previous?.variables);
+```
+
+Always validate workspace grants, revisions and message shape in the appropriate layers. Obtain protocol approval before expanding the filename-only service contract. Never bypass the Rust service, evaluate arbitrary expressions in the UI, or put protected values in fixtures, logs, project data or history.
