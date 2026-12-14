@@ -347,10 +347,15 @@ export function billingPanel(page: FinOpsPage, estimate: CostEstimate): string {
 	const at = billing.retrievedAt ? new Date(billing.retrievedAt) : new Date(page.now);
 	const mtd = monthToDateShare(at);
 	const list = (totals: readonly { currency: string; cost: number }[]) => totals.length ? totals.map(t => escapeHtml(money(t.cost, t.currency))).join(' + ') : '—';
-	const sameDays = estimate.totals.map(t => `${money(t.monthly * mtd.share, t.currency)}`).join(' + ');
+	// Only the Azure lines: billed cost here is Azure's, so AWS and Google estimates stay out of the comparison.
+	const azureMonthly = new Map<string, number>();
+	for (const line of estimate.lines) {
+		if (line.cloud === 'azure' && line.status === 'priced' && line.monthly !== undefined && line.price) { azureMonthly.set(line.price.currency, (azureMonthly.get(line.price.currency) ?? 0) + line.monthly); }
+	}
+	const sameDays = [...azureMonthly].map(([currency, monthly]) => money(monthly * mtd.share, currency)).join(' + ');
 	const rows = summary.groups.slice(0, 12).map(g => `<tr${g.inArchitecture ? ' class="mine"' : ''}><td class="mono">${escapeHtml(g.resourceGroup)}</td><td>${g.inArchitecture ? '<span class="pill">in this architecture</span>' : ''}</td><td class="num">${escapeHtml(money(g.cost, g.currency))}</td></tr>`).join('');
 	const matched = summary.matchable
-		? `<div class="billed-figures"><div><span class="label">Billed, this architecture's resource groups</span><span class="value">${list(summary.architecture)}</span></div><div><span class="label">Estimate for the same ${mtd.days} of ${mtd.daysInMonth} days</span><span class="value">${escapeHtml(sameDays || '—')}</span></div><div><span class="label">Whole subscription</span><span class="value">${list(summary.subscription)}</span></div></div>`
+		? `<div class="billed-figures"><div><span class="label">Billed, this architecture's resource groups</span><span class="value">${list(summary.architecture)}</span></div><div><span class="label">Azure estimate for the same ${mtd.days} of ${mtd.daysInMonth} days</span><span class="value">${escapeHtml(sameDays || '—')}</span></div><div><span class="label">Whole subscription</span><span class="value">${list(summary.subscription)}</span></div></div>`
 		: `<div class="billed-figures"><div><span class="label">Whole subscription</span><span class="value">${list(summary.subscription)}</span></div></div><p class="note warn-text">This architecture gives no literal resource group name, so CloudForge cannot tell which billed cost is its own.</p>`;
 	return `<section class="panel billed" aria-label="Billed cost">${head}${matched}
 ${summary.notBilled.length ? `<p class="note">No cost billed yet this month for ${escapeHtml(summary.notBilled.join(', '))} (new, empty or not deployed).</p>` : ''}
@@ -361,7 +366,7 @@ ${rows ? `<details class="why"><summary>By resource group (${summary.groups.leng
 function usageButton(line: CostLine): string {
 	const usage = line.usage!;
 	const text = usage.value === undefined ? `Add ${usage.label}` : 'Edit';
-	return `<div><button type="button" class="linkish usage" data-usage="${escapeHtml(line.address)}" data-usage-key="${escapeHtml(usage.key)}" title="Enter ${escapeHtml(usage.label)} a month. Kept in this workspace only.">${escapeHtml(text)}</button></div>`;
+	return `<div class="usage-cell"><button type="button" class="link usage" data-usage="${escapeHtml(line.address)}" data-usage-key="${escapeHtml(usage.key)}" title="Enter ${escapeHtml(usage.label)} a month. Kept in this workspace only.">${escapeHtml(text)}</button></div>`;
 }
 
 function lineRow(line: CostLine, page: FinOpsPage): string {
@@ -516,11 +521,13 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 24px; margin: 16px 0 0; align-items: start; }
 .hero h2 { color: var(--vscode-descriptionForeground); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 .hero-total { display: flex; align-items: baseline; gap: 6px; }
+.usage-cell { margin-top: 2px; text-align: right; }
+.usage-cell .usage { font-size: 11px; }
 .billed .billed-figures { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 6px 0 8px; }
 .billed .billed-figures > div { display: flex; flex-direction: column; gap: 2px; }
 .billed .billed-figures .label { font-size: 11px; color: var(--vscode-descriptionForeground); }
 .billed .billed-figures .value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.billed .billed-groups { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.billed .billed-groups { width: auto; min-width: min(640px, 100%); border-collapse: collapse; margin-top: 4px; }
 .billed .billed-groups td { padding: 3px 6px; border-bottom: 1px solid var(--vscode-panel-border); }
 .billed .billed-groups tr.mine td:first-child { font-weight: 600; }
 .hero-amount { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }

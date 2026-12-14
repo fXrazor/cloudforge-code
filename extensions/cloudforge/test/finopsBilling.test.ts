@@ -62,6 +62,6 @@ test('the dashboard offers billed cost only for Azure estimates and labels what 
 	const ready = billingPanel(page({ state: 'ready', subscription: 'Dev', retrievedAt: new Date(Date.UTC(2026, 11, 16)).toISOString(), summary: summariseBilling([{ resourceGroup: 'rg-web', cost: 12, currency: 'GBP' }], ['rg-web']) }), estimate);
 	assert.match(ready, /Billed, this architecture/);
 	assert.match(ready, /£12\.00/);
-	assert.match(ready, /same 15 of 31 days/);
+	assert.match(ready, /Azure estimate for the same 15 of 31 days/);
 	assert.match(ready, /Azure Cost Management · actual cost, month to date/);
 });
