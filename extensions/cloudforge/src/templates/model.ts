@@ -270,6 +270,21 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): value i
 	return typeof value === 'string' && (allowed as readonly string[]).includes(value);
 }
 
+/** `templateStorePath`: an absolute directory, never a relative or parent-segment path. */
+export function parseTemplateStorePath(value: unknown): { readonly path: string } | undefined {
+	if (!isRecord(value) || !str(value.path, 1024)) {
+		return undefined;
+	}
+	const path = value.path;
+	if (path.includes('\0') || path.split(/[\\/]/).includes('..')) {
+		return undefined;
+	}
+	if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(path)) {
+		return undefined;
+	}
+	return { path };
+}
+
 export function isTemplateId(value: unknown): value is string {
 	return typeof value === 'string' && value.length <= 128 && TEMPLATE_ID.test(value);
 }
@@ -723,6 +738,10 @@ export function createTemplateClient(call: ServiceCall) {
 		},
 		sources(): Promise<TemplateResult<readonly TemplateSourceInfo[]>> {
 			return run(call, 'listTemplateSources', {}, parseTemplateSources);
+		},
+		/** The directory the service already uses for template packages. The extension does not build this path. */
+		templateStorePath(): Promise<TemplateResult<{ readonly path: string }>> {
+			return run(call, 'templateStorePath', {}, parseTemplateStorePath);
 		},
 		onlineStatus(): Promise<TemplateResult<OnlineCatalogueStatus>> {
 			return run(call, 'listTemplateSources', {}, parseOnlineSources);

@@ -10,6 +10,8 @@ Current Stage 15 runs one writable architecture per window service. Stage 13 has
 
 36 desktop tests and the protocol fixture checker passed. Disposable probes on Terraform 1.15.8 and OpenTofu 1.13.9 reproduced a missing linked alias in review and file precedence over an environment binding. Local default, custom path and qa workspace plans reached ready, stale input and declared S3 cases were rejected. The debug service carried stamp `7ddaee2b4deaeb7056c0d081da8afc3b6b02999c`. No cloud execution, apply or cross-window recovery testing. Local evidence in `C:/Users/dalep/.codex/cloudforge-source-20261214/deployment-audit`.
 
+Integration included desktop main `23b9d706587d` and backend main `50db06c`. Both handoff histories were retained. Fresh checks passed for 398 extension tests with paired fixtures, 577 Studio tests, Studio typechecking, the backend protocol fixture checker, document links and Git whitespace. No new installer or live deployment.
+
 The owner approved the map and both desktop specifications on 14 December 2026. Implement `spec/SPEC-deployment-targets.md` first, then `spec/SPEC-deployment-state-safety.md`. The next agent owns implementation planning and verification across both worktrees. Plan review and any required protocol or durable storage approval remain open. Shared orchestration and architecture batches are deferred.
 
 [Copy the handoff prompt for the implementation agent](docs/cloudforge/deployment-safety-agent-prompt.md). Start from the current `main` of both repositories. The worktree paths and revisions above identify the audit baseline. Local probe scripts are optional.
@@ -31,6 +33,28 @@ Open a trusted project and an architecture, choose Azure in Resources, then choo
 Both TypeScript checks, the production Studio preview build, 577 Studio tests, 396 extension tests and 408 Rust tests passed. One manual Rust graph benchmark was ignored. Native SDK HTTP fixtures tested two subscriptions and rejected mismatched or expired session tokens. Browser checks exercised the subscription button, unavailable regions, expired sign-in guidance and provider switching with a simulated host. No real Azure credentials, deployment, installed desktop or installer were used for these checks.
 
 Before release, verify the signed-in workflow against two authorized Azure subscriptions in a trusted desktop, including the unchanged global default. Packaging remains paused after earlier disk errors. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. The source recovery folder is C:/Users/dalep/.codex/cloudforge-source-20261214/azure-session. Desktop integration checkout is C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code. Backend integration checkout is C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend.
+
+## Windows Verification of Merged Main (PRs #74–#76) & ID-Multiplexed Electron-Main Broker — 14 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`, off `75e346471432`), paired with `cloudforge-backend` `main` (off `90a74cb`). Zero overlap with open PRs (#70, #71, #77, #78).
+- **Task 1 — Full Windows Verification of Merged `main` (`75e346471432`):**
+  - Extension tests (`node --experimental-strip-types --test extensions/cloudforge/test/*.test.ts`): **391/391 passed** (0 failed, 0 skipped).
+  - Studio tests (`npm --prefix extensions/cloudforge/studio test`): **566/566 passed** (0 failed, 0 skipped).
+  - Extension `tsc --noEmit`, Studio `tsc --noEmit`, and Studio bundle build (`node build.ts`, including Deployment Studio `deploy-plan.js/.css`): **0 errors**.
+- **Task 2B — ID-Multiplexed Electron-Main Broker (Eliminating Head-of-Line Blocking):**
+  - `src/vs/code/electron-main/cloudForgeService.ts`: Kept synchronous `initialize` handshake, then replaced head-of-line FIFO `requestQueue` with a continuous response pump (`pumpResponses`) + `pendingRequests: Map<string, PendingRpc>` (cap 64 → `LIMIT_EXCEEDED`) + bounded `timedOutRequestIds` (cap 128) + bounded `CloudForgeResponseReader` queue (cap 192) for coalesced multi-frame stdout chunks. Single-request `REQUEST_TIMEOUT` now isolates and rejects only that caller without killing the service; malformed envelopes or unknown IDs still fail-closed (`INVALID_RPC_RESPONSE` + stop).
+  - `src/vs/code/test/electron-main/cloudForgeService.test.ts`: Added 7 concurrency/timeout/isolation tests (out-of-order replies, coalesced chunks, timeout isolation + late reply ignore, unknown/malformed ID fail-closed, `LIMIT_EXCEEDED` cap, shutdown cleanup).
+- **Checks run here (fresh):**
+  - `tsc --noEmit -p src/tsconfig.json --incremental false` (`cloudForgeService*`): **0 errors**.
+  - Mocha (`cloudForgeService.test.ts` via esbuild): **32/32 passed** (clean natural exit, zero leaked timers).
+  - `node --experimental-strip-types --test extensions/cloudforge/test/cloudTerminal.test.ts`: **2/2 passed**.
+- **Next:** Pair with Backend CLI worker pool on `main`; rebuild `Z:\CFStage\CloudForgeSetup-x64.exe` when the user confirms (either now or after PRs #77/#78 merge).
+
+## Template store folder (Q10)
+
+Open templates folder now asks the service for the directory it already uses. `templateStorePath` returns `<service_data_dir>/templates` (created when missing) and the library opens that path. The extension does not guess the Rust cache path. If the running sidecar does not have the method, the button still opens the local data folder and says so. The library button says "Open templates folder".
+
+Not clicked through. The installed sidecar does not include this method until the service is rebuilt.
 
 ## Save-hold and review fixes merged onto current main
 

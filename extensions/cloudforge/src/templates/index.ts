@@ -185,7 +185,15 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 
 	context.subscriptions.push(
 		commands.registerCommand('cloudforge.openTemplateLibrary', (target?: unknown) => panel.show(undefined, target === 'architecture' ? 'architecture' : 'new')),
-		commands.registerCommand('cloudforge.templates.openFolder', () => env.openExternal(context.globalStorageUri)),
+		commands.registerCommand('cloudforge.templates.openFolder', async () => {
+			const result = await client.templateStorePath();
+			if (!result.ok) {
+				void window.showWarningMessage(l10n.t('CloudForge could not open the template store, so the local data folder was opened instead.'));
+				await env.openExternal(context.globalStorageUri);
+				return;
+			}
+			await env.openExternal(Uri.file(result.value.path));
+		}),
 		commands.registerCommand('cloudforge.templates.createDraft', (id: unknown, version: unknown) =>
 			isTemplateId(id) && isTemplateVersion(version) ? panel.createDraft(id, version) : undefined),
 		commands.registerCommand('cloudforge.templates.refresh', async () => {
