@@ -303,7 +303,9 @@ export function rawEventLines(events: readonly DeploymentEvent[]): string[] {
 }
 
 const SECRET_PATTERNS: readonly RegExp[] = [
-	/(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|connection[_-]?string|sas)\s*[=:]\s*("?)[^\s",;]+\1/gi,
+	// Key, then an optional closing quote (JSON keys, also escaped inside JSON strings), then the whole
+	// value: a double-quoted string (escaped or not, spaces allowed), a single-quoted string, or a bare word.
+	/(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|connection[_-]?string|sas)(?:\\?"|')?\s*[=:]\s*(?:\\?"(?:[^"\\]|\\(?!"))*\\?"|'[^']*'|[^\s",;]+)/gi,
 	/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
 	/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g,
 	/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,

@@ -235,6 +235,12 @@ test('diagnostics keep the engine text apart from suggestions; redaction masks s
 	assert.equal(diagnosticViews([{ severity: 'warning', summary: 'Deprecated attribute' }])[0].suggestion, undefined, 'no suggestion on warnings');
 	assert.equal(redact('AccountKey=abc123;x'), '[redacted];x');
 	assert.equal(redact('token: "eyJabc"'), 'token:[redacted]');
+	// Quoted values with spaces, JSON keys and values escaped inside JSON text are masked whole.
+	assert.equal(redact('password = "abc def" next'), 'password =[redacted] next');
+	assert.equal(redact("sas='a b';x"), 'sas=[redacted];x');
+	assert.equal(redact(JSON.stringify({ client_secret: 's3cr3t', ok: 1 })), '{"client_secret":[redacted],"ok":1}');
+	const nested = redact(JSON.stringify({ message: 'password = "abc def" here' }));
+	assert.ok(!nested.includes('abc') && !nested.includes('def') && nested.includes('here'), nested);
 	const exported = buildRunExport({ architectureName: 'A', destroy: false, status: 'failed', target: 'azure: 0b1f6471-1bf0-4dda-aec3-111122223333', operations: [], diagnostics: [], events: [{ seq: 1, atMs: 0, kind: 'diagnostic', diagnostic: { severity: 'error', summary: 'client_secret=abc' } }] });
 	const text = JSON.stringify(exported);
 	assert.ok(!text.includes('abc"') && !text.includes('0b1f6471'), text);
