@@ -14,6 +14,7 @@
 import { COST_CATEGORIES, HOURS_PER_MONTH, money, projectOverview, resourceTotals, scopeTotals, unpricedReasons, type ArchitectureCost, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
 import { COVERED_TYPES_NOTE } from './rules.ts';
 import { combinedTotal, type FxRates } from './fx.ts';
+import { COST_MANAGEMENT_SOURCE, monthToDateShare, type BilledSummary } from './billing.ts';
 import { PRICE_CURRENCY_NAMES, SUPPORTED_PRICE_CURRENCIES } from '../pricing/azureRetailPrices.ts';
 
 export function escapeHtml(value: string): string {
@@ -64,6 +65,8 @@ export interface FinOpsPage {
 	readonly selected?: string;
 	/** Labelled currency conversion: off unless the person turns it on. */
 	readonly fx?: { readonly enabled: boolean; readonly rates?: FxRates; readonly issue?: string };
+	/** Observed month-to-date cost from Azure Cost Management, read only when the person asks. */
+	readonly billing?: { readonly state: 'off' | 'loading' | 'ready' | 'error'; readonly message?: string; readonly summary?: BilledSummary; readonly retrievedAt?: string; readonly subscription?: string };
 }
 
 function amount(value: number, currency: string, period: Period): string {
@@ -323,6 +326,38 @@ export function overviewBody(page: FinOpsPage): string {
 // ---- Dashboard ------------------------------------------------------------------------------
 
 /** The dashboard's way to enter a usage amount CloudForge cannot read from Terraform. */
+/**
+ * Billed so far this month (Azure Cost Management), next to the list-price estimate for the same
+ * days. Offered, never fetched on its own; says what it matched and what it cannot know.
+ */
+export function billingPanel(page: FinOpsPage, estimate: CostEstimate): string {
+	const billing = page.billing;
+	if (!billing || !estimate.lines.some(line => line.cloud === 'azure')) { return ''; }
+	const head = '<h2>Billed so far this month · Azure</h2>';
+	if (billing.state === 'off') {
+		return `<section class="panel billed" aria-label="Billed cost">${head}<p class="note">Compare this estimate with what Azure has actually billed this month for the resource groups in this architecture. Reads Azure Cost Management with your Azure CLI sign-in, only when you ask; nothing is changed or saved.</p><button type="button" class="secondary" data-action="billingLoad">Show billed cost</button></section>`;
+	}
+	if (billing.state === 'loading') {
+		return `<section class="panel billed" aria-label="Billed cost">${head}<p class="note" role="status"><span class="spinner" aria-hidden="true"></span>Reading Azure Cost Management…</p></section>`;
+	}
+	if (billing.state === 'error' || !billing.summary) {
+		return `<section class="panel billed" aria-label="Billed cost">${head}<p class="issue" role="alert">${escapeHtml(billing.message ?? 'Billed cost could not be read.')}</p><button type="button" class="secondary" data-action="billingRefresh">Try again</button></section>`;
+	}
+	const summary = billing.summary;
+	const at = billing.retrievedAt ? new Date(billing.retrievedAt) : new Date(page.now);
+	const mtd = monthToDateShare(at);
+	const list = (totals: readonly { currency: string; cost: number }[]) => totals.length ? totals.map(t => escapeHtml(money(t.cost, t.currency))).join(' + ') : '—';
+	const sameDays = estimate.totals.map(t => `${money(t.monthly * mtd.share, t.currency)}`).join(' + ');
+	const rows = summary.groups.slice(0, 12).map(g => `<tr${g.inArchitecture ? ' class="mine"' : ''}><td class="mono">${escapeHtml(g.resourceGroup)}</td><td>${g.inArchitecture ? '<span class="pill">in this architecture</span>' : ''}</td><td class="num">${escapeHtml(money(g.cost, g.currency))}</td></tr>`).join('');
+	const matched = summary.matchable
+		? `<div class="billed-figures"><div><span class="label">Billed, this architecture's resource groups</span><span class="value">${list(summary.architecture)}</span></div><div><span class="label">Estimate for the same ${mtd.days} of ${mtd.daysInMonth} days</span><span class="value">${escapeHtml(sameDays || '—')}</span></div><div><span class="label">Whole subscription</span><span class="value">${list(summary.subscription)}</span></div></div>`
+		: `<div class="billed-figures"><div><span class="label">Whole subscription</span><span class="value">${list(summary.subscription)}</span></div></div><p class="note warn-text">This architecture gives no literal resource group name, so CloudForge cannot tell which billed cost is its own.</p>`;
+	return `<section class="panel billed" aria-label="Billed cost">${head}${matched}
+${summary.notBilled.length ? `<p class="note">No cost billed yet this month for ${escapeHtml(summary.notBilled.join(', '))} (new, empty or not deployed).</p>` : ''}
+${rows ? `<details class="why"><summary>By resource group (${summary.groups.length})</summary><table class="billed-groups"><tbody>${rows}</tbody></table>${summary.groups.length > 12 ? `<p class="note">and ${summary.groups.length - 12} more</p>` : ''}</details>` : ''}
+<p class="note">${escapeHtml(COST_MANAGEMENT_SOURCE)} for subscription ${escapeHtml(billing.subscription ?? '')}, read ${escapeHtml(at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}. Azure updates it a few times a day, so the last hours are missing. A resource group can hold resources this architecture does not deploy, and billed cost includes usage, discounts and tax rules the list-price estimate leaves out. <button type="button" class="link" data-action="billingRefresh">Refresh billed cost</button></p></section>`;
+}
+
 function usageButton(line: CostLine): string {
 	const usage = line.usage!;
 	const text = usage.value === undefined ? `Add ${usage.label}` : 'Edit';
@@ -422,6 +457,7 @@ ${page.usesAws ? `<label title="AWS resources take their region from the provide
 		${total && page.period === 'month' ? `<p class="note">${escapeHtml(amount(total.monthly / HOURS_PER_MONTH, total.currency, 'month'))} an hour · ${escapeHtml(amount(total.monthly * 12, total.currency, 'month'))} a year at these rates</p>` : ''}
 	</div>
 </section>
+${billingPanel(page, estimate)}
 <section class="panel breakdown" aria-label="Cost breakdown">
 	<div class="chart">${total ? donutSvg(total, page.period) : ''}<ul class="legend">${(total?.byCategory ?? []).map(c => `<li><span class="swatch" style="background: var(--series-${categorySlot(c.category)})"></span>${escapeHtml(c.category)}</li>`).join('')}</ul><p class="note">Inner ring: category. Outer ring: service. Hover a slice for its amount.</p></div>
 	<div class="totals"><h2>By category</h2>${multi}${categories}
@@ -480,6 +516,13 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 24px; margin: 16px 0 0; align-items: start; }
 .hero h2 { color: var(--vscode-descriptionForeground); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 .hero-total { display: flex; align-items: baseline; gap: 6px; }
+.billed .billed-figures { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 6px 0 8px; }
+.billed .billed-figures > div { display: flex; flex-direction: column; gap: 2px; }
+.billed .billed-figures .label { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.billed .billed-figures .value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.billed .billed-groups { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.billed .billed-groups td { padding: 3px 6px; border-bottom: 1px solid var(--vscode-panel-border); }
+.billed .billed-groups tr.mine td:first-child { font-weight: 600; }
 .hero-amount { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
 .fx-total { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; color: var(--vscode-descriptionForeground); }
 .fx-total .fx-amount { font-size: 20px; font-weight: 600; color: var(--vscode-foreground); }

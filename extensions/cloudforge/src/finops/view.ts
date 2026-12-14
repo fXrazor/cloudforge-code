@@ -18,6 +18,7 @@ import { parseCostInputs } from './inputs.ts';
 import { isUsageAmount, parseUsage, usageFingerprint, withUsage, type UsageByAddress } from './usage.ts';
 import { estimateCsv, type CostEstimate } from './model.ts';
 import { estimateOutcome } from './records.ts';
+import { azureResourceGroupNames, costQueryBody, costQueryUrl, isCostQueryNextLink, parseCostQuery, summariseBilling, type BilledRow } from './billing.ts';
 import { ECB_RATES_URL, parseEcbRates, parseStoredRates, type FxRates } from './fx.ts';
 import type { PriceLookup } from './sources.ts';
 import type { ArchitectureCost } from './model.ts';
@@ -37,6 +38,8 @@ export interface FinOpsHost {
 	/** The saved revision of an architecture that is not open on the canvas. */
 	revisionOf?(workspaceId: string, architectureId: string): Promise<string | undefined>;
 	readonly onDidChangeProject?: Event<void>;
+	/** The Azure subscription linked to this project (full id), for billed cost; a reason when there is none. */
+	azureSubscription?(workspaceId: string): Promise<{ readonly ok: true; readonly subscriptionId: string; readonly name: string } | { readonly ok: false; readonly reason: string }>;
 }
 
 /** What other views (the Deployment Studio) read from the FinOps center. */
@@ -142,6 +145,85 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 			}
 		})();
 	}
+	// ---- Observed cost: Azure Cost Management, read only, on request ----
+	/** Literal resource group names per architecture, from its last estimate. */
+	const groupNames = new Map<string, string[]>();
+	/** Month-to-date rows per subscription (memory only, one hour). */
+	const billedRows = new Map<string, { at: number; rows: readonly BilledRow[] }>();
+	type Billing = NonNullable<FinOpsPage['billing']>;
+	const billing = new Map<string, Billing>();
+	const CONSENT_KEY = 'cloudforge.finops.billingConsent';
+	const azCommand = process.platform === 'win32' ? 'az.cmd' : 'az';
+
+	async function queryCostManagement(subscriptionId: string): Promise<readonly BilledRow[]> {
+		const url = costQueryUrl(subscriptionId);
+		if (!url) { throw new Error(l10n.t('The linked Azure subscription id is not valid.')); }
+		const token = await run(azCommand, ['account', 'get-access-token', '--resource', 'https://management.azure.com/', '--subscription', subscriptionId, '--query', 'accessToken', '-o', 'tsv'], 30_000);
+		if (!token.ok) {
+			throw new Error(token.notFound ? l10n.t('Azure CLI (az) was not found. Install it and run az login to see billed cost.') : l10n.t('Azure CLI could not get a sign-in for this subscription. Run az login and try again.'));
+		}
+		const bearer = token.stdout.trim();
+		if (!/^[A-Za-z0-9._\-~+/=]{20,8192}$/.test(bearer)) { throw new Error(l10n.t('Azure CLI returned no usable sign-in.')); }
+		const rows: BilledRow[] = [];
+		let column: 'Cost' | 'PreTaxCost' = 'Cost';
+		let next: string | undefined = url;
+		let retried = false;
+		for (let pageNo = 0; next && pageNo < 10; pageNo++) {
+			const response = await fetch(next, { method: 'POST', body: costQueryBody(column), signal: AbortSignal.timeout(30_000), headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', Accept: 'application/json' } });
+			if (response.status === 400 && column === 'Cost' && pageNo === 0) {
+				// Older pay-as-you-go subscriptions name the column PreTaxCost.
+				column = 'PreTaxCost'; pageNo--; continue;
+			}
+			if (response.status === 429 && !retried) {
+				const wait = Number(response.headers.get('x-ms-ratelimit-microsoft.consumption-retry-after') ?? response.headers.get('retry-after') ?? '');
+				if (Number.isFinite(wait) && wait > 0 && wait <= 30) { retried = true; await new Promise(r => setTimeout(r, wait * 1000)); pageNo--; continue; }
+				throw new Error(l10n.t('Azure Cost Management is busy (throttled). Try again in a minute.'));
+			}
+			if (response.status === 401 || response.status === 403) { throw new Error(l10n.t('Your Azure sign-in cannot read Cost Management for this subscription. It needs the Cost Management Reader (or Reader) role.')); }
+			if (response.status === 204) { break; }
+			if (!response.ok) { throw new Error(l10n.t('Azure Cost Management answered {0}.', response.status)); }
+			const parsed = parseCostQuery(await response.json());
+			if (!parsed) { throw new Error(l10n.t('Azure Cost Management returned a result CloudForge could not read.')); }
+			rows.push(...parsed.rows);
+			next = parsed.nextLink && isCostQueryNextLink(parsed.nextLink, subscriptionId) ? parsed.nextLink : undefined;
+		}
+		return rows;
+	}
+
+	async function loadBilling(force: boolean): Promise<void> {
+		const id = shownId();
+		const target = targets().find(item => item.architectureId === id);
+		if (!id || !target) { return; }
+		if (!host.azureSubscription) { return; }
+		billing.set(id, { state: 'loading' });
+		render();
+		try {
+			const linked = await host.azureSubscription(target.workspaceId);
+			if (!linked.ok) { billing.set(id, { state: 'error', message: linked.reason }); return; }
+			const consented = context.workspaceState.get<string[]>(CONSENT_KEY, []);
+			if (!consented.includes(linked.subscriptionId)) {
+				const yes = l10n.t('Read billed cost');
+				const pick = await window.showInformationMessage(
+					l10n.t('Read the month-to-date billed cost of subscription "{0}" from Azure Cost Management?', linked.name),
+					{ modal: true, detail: l10n.t('CloudForge uses your Azure CLI sign-in to read cost totals by resource group. It changes nothing, and the figures stay on this computer (not saved). You can read it again at any time with Refresh billed cost.') },
+					yes,
+				);
+				if (pick !== yes) { billing.delete(id); return; }
+				await context.workspaceState.update(CONSENT_KEY, [...consented, linked.subscriptionId].slice(-20));
+			}
+			let hit = billedRows.get(linked.subscriptionId);
+			if (force || !hit || Date.now() - hit.at > 60 * 60 * 1000) {
+				hit = { at: Date.now(), rows: await queryCostManagement(linked.subscriptionId) };
+				billedRows.set(linked.subscriptionId, hit);
+			}
+			billing.set(id, { state: 'ready', subscription: linked.name, retrievedAt: new Date(hit.at).toISOString(), summary: summariseBilling(hit.rows, groupNames.get(id) ?? []) });
+		} catch (error) {
+			billing.set(id, { state: 'error', message: error instanceof Error ? error.message : String(error) });
+		} finally {
+			render();
+		}
+	}
+
 	const fxState = (): FinOpsPage['fx'] => {
 		const enabled = convertOn();
 		const usable = enabled && fxRates && fxAge() < 7 * DAY ? fxRates : undefined;
@@ -181,7 +263,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 			state, period, currency: currency(), awsRegion: awsRegion(), now: Date.now(), fx: fxState(),
 			usesAws: forSidebar ? !!estimate?.lines.some(line => line.cloud === 'aws') : architectures.some(a => a.estimate?.lines.some(line => line.cloud === 'aws')),
 			...(estimate ? { estimate } : {}), ...(st?.message ? { message: st.message } : {}),
-			...(forSidebar ? {} : { architectures, selected: selected === '*' ? '*' : id }),
+			...(forSidebar ? {} : { architectures, selected: selected === '*' ? '*' : id, ...(id && selected !== '*' && host.azureSubscription ? { billing: billing.get(id) ?? { state: 'off' } } : {}) }),
 		};
 	}
 
@@ -223,6 +305,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 			const values = await host.readResourceValues(target.workspaceId, target.architectureId, revision);
 			const parsed = parseCostInputs(values);
 			if (!parsed) { throw new Error(l10n.t('CloudForge could not read the resource values for this architecture. Save it and try again.')); }
+			groupNames.set(target.architectureId, azureResourceGroupNames(parsed.inputs));
 			const usage = usageOf(target.architectureId);
 			const inputs = parsed.inputs.map(input => usage[input.address] ? { ...input, usage: usage[input.address] } : input);
 			const enabled = config().get<boolean>('retailPrices', true);
@@ -310,6 +393,8 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 				}
 				return;
 			case 'setUsage': await editUsage(msg.value); return;
+			case 'billingLoad': await loadBilling(false); return;
+			case 'billingRefresh': await loadBilling(true); return;
 			case 'convertOn':
 			case 'convertOff':
 				await workspace.getConfiguration('cloudforge.finops').update('convertCurrencies', msg.type === 'convertOn', true);

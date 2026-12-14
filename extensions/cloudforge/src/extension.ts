@@ -99,7 +99,7 @@ import { canvasHistoryDocument, studioHistorySteps } from './history/revisionMod
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsSecretsPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureKeyVaultsPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, parseGcpSecretsPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsSecretsPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureKeyVaultsPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload, type GcpSecretsPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
@@ -4011,6 +4011,19 @@ export function activate(context: ExtensionContext): void {
 			const listed = await callService<unknown>('listCloudConnections', { workspaceId });
 			const connections = listed.ok ? parseCloudConnections(listed.value) : undefined;
 			return connections?.find(connection => connection.provider === 'aws' && connection.linked)?.binding?.profile;
+		},
+		async azureSubscription(workspaceId) {
+			const listed = await callService<unknown>('listCloudConnections', { workspaceId });
+			const azure = (listed.ok ? parseCloudConnections(listed.value) : undefined)?.find(connection => connection.provider === 'azure' && connection.linked);
+			if (!azure?.binding) { return { ok: false, reason: l10n.t('Link an Azure subscription to this project in Cloud Accounts to compare with billed cost.') }; }
+			// The link shows a masked id; the full id comes from the Azure CLI account list it was made from.
+			const accounts = await callService<unknown>('listCloudAccounts', { workspaceId, provider: 'azure' });
+			const list = accounts.ok ? parseCloudAccountList(accounts.value, 'azure') : undefined;
+			const matches = (list?.accounts ?? []).filter(account => accountMatchesBinding(account, azure.binding));
+			const account = matches.length === 1 && matches[0].provider === 'azure' ? matches[0] : undefined;
+			if (!account) { return { ok: false, reason: l10n.t('The linked Azure subscription is not in your Azure CLI sign-in. Run az login with an account that can see it.') }; }
+			if (account.cloud !== 'AzureCloud') { return { ok: false, reason: l10n.t('Billed cost is only read for the Azure public cloud.') }; }
+			return { ok: true, subscriptionId: account.subscriptionId, name: account.name };
 		},
 		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
 		onDidChangeProject: finopsProjectChanged.event,
