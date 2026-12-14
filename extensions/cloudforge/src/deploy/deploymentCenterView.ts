@@ -18,7 +18,7 @@ export interface DeploymentCenterView extends Disposable {
 }
 
 /** Registers the `cloudforge.deploy` webview view. `onAction` runs the host's guarded deploy flow. */
-export function createDeploymentCenterView(initial: () => DeploymentCenterState, onAction: (action: DeploymentCenterAction) => void, onVisible: () => void): DeploymentCenterView {
+export function createDeploymentCenterView(initial: () => DeploymentCenterState, onAction: (action: DeploymentCenterAction) => void, onVisible: () => void, onAck?: (address: string, on: boolean) => void): DeploymentCenterView {
 	let view: WebviewView | undefined;
 	let latest: DeploymentCenterState | undefined;
 	const actions: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph']);
@@ -31,8 +31,10 @@ export function createDeploymentCenterView(initial: () => DeploymentCenterState,
 		resolveWebviewView(webviewView) {
 			view = webviewView;
 			webviewView.webview.options = { enableScripts: true, localResourceRoots: [] };
-			webviewView.webview.onDidReceiveMessage((message: { type?: unknown }) => {
-				if (typeof message?.type === 'string' && actions.has(message.type)) {
+			webviewView.webview.onDidReceiveMessage((message: { type?: unknown; value?: unknown; on?: unknown }) => {
+				if (message?.type === 'ack' && typeof message.value === 'string' && message.value.length <= 300 && typeof message.on === 'boolean') {
+					onAck?.(message.value, message.on);
+				} else if (typeof message?.type === 'string' && actions.has(message.type)) {
 					onAction(message.type as DeploymentCenterAction);
 				}
 			});

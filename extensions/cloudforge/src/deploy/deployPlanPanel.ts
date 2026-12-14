@@ -40,7 +40,7 @@ export interface DeployPlanPanel extends Disposable {
 	readonly visible: boolean;
 }
 
-export function createDeployPlanPanel(context: ExtensionContext, current: () => PlanGraphPage, handlers: { onAction(action: PlanGraphAction): void; onContext(value: boolean): void; onHistory(id: string | undefined): void; onLayout(groupBy: GroupBy, collapsed: readonly string[]): void; onReveal(nodeId: string): void }): DeployPlanPanel {
+export function createDeployPlanPanel(context: ExtensionContext, current: () => PlanGraphPage, handlers: { onAction(action: PlanGraphAction): void; onContext(value: boolean): void; onHistory(id: string | undefined): void; onLayout(groupBy: GroupBy, collapsed: readonly string[]): void; onReveal(nodeId: string): void; onAck?(address: string, on: boolean): void }): DeployPlanPanel {
 	let panel: WebviewPanel | undefined;
 	let ready = false;
 	const root = Uri.joinPath(context.extensionUri, 'media', 'studio');
@@ -64,9 +64,10 @@ export function createDeployPlanPanel(context: ExtensionContext, current: () => 
 				scriptUri: panel.webview.asWebviewUri(Uri.joinPath(root, 'deploy-plan.js')).toString(),
 				styleUri: panel.webview.asWebviewUri(Uri.joinPath(root, 'deploy-plan.css')).toString(),
 			});
-			panel.webview.onDidReceiveMessage((message: { type?: unknown; action?: unknown; value?: unknown }) => {
+			panel.webview.onDidReceiveMessage((message: { type?: unknown; action?: unknown; value?: unknown; on?: unknown }) => {
 				if (message?.type === 'ready') { ready = true; post(current()); }
 				else if (message?.type === 'action' && typeof message.action === 'string' && actions.has(message.action)) { handlers.onAction(message.action as PlanGraphAction); }
+				else if (message?.type === 'ack' && typeof message.value === 'string' && message.value.length <= 300 && typeof message.on === 'boolean') { handlers.onAck?.(message.value, message.on); }
 				else if (message?.type === 'context' && typeof message.value === 'boolean') { handlers.onContext(message.value); }
 				else if (message?.type === 'layout' && (message.action === 'scope' || message.action === 'none' || message.action === 'module' || message.action === 'service') && Array.isArray(message.value) && message.value.length <= 200 && message.value.every(item => typeof item === 'string' && item.length <= 300)) { handlers.onLayout(message.action, message.value as string[]); }
 				else if (message?.type === 'reveal' && typeof message.value === 'string' && message.value.length > 0 && message.value.length <= 300 && !message.value.startsWith('group:')) { handlers.onReveal(message.value); }

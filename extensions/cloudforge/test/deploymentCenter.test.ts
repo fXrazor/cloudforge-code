@@ -338,3 +338,46 @@ test('scope blocks: resource group, nearest container, module, provider; ambiguo
 	assert.equal(summary.label, 'Resource group · main');
 	assert.ok(collapsed.lanes.find(l => l.key === 'scope:rg')!.collapsed);
 });
+
+test('review aids: plan check, risky-change gate, design impact and run stats use only recorded data', async () => {
+	const { planCheck, reviewGate, riskyChanges, runStats } = await import('../src/deploy/deploymentCenterModel.ts');
+	const { riskImpact } = await import('../src/deploy/deployPlanModel.ts');
+	const p = plan();
+	assert.equal(planCheck(p).matches, true);
+	assert.equal(planCheck(plan({ summary: { create: 3, update: 1, replace: 1, delete: 0 } })).matches, false, 'a list that misses a change is flagged');
+	assert.deepEqual(riskyChanges(p), ['azurerm_linux_virtual_machine.vm']);
+	assert.deepEqual(reviewGate(p, new Set()).pending, ['azurerm_linux_virtual_machine.vm']);
+	assert.equal(reviewGate(p, new Set(['azurerm_linux_virtual_machine.vm'])).pending.length, 0);
+	assert.deepEqual(riskyChanges(plan({ destroy: true })), [], 'destroy plans have their own flow');
+	const graph = {
+		nodes: [
+			{ id: 'vm', kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'vm', label: 'vm' },
+			{ id: 'ext', kind: 'resource', resourceType: 'azurerm_virtual_machine_extension', name: 'ext', label: 'ext' },
+			{ id: 'alert', kind: 'resource', resourceType: 'azurerm_monitor_metric_alert', name: 'cpu', label: 'cpu' },
+			{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'main', label: 'main' },
+		],
+		// reference edges point from the resource that refers to the one it needs
+		edges: [{ fromId: 'ext', toId: 'vm', kind: 'reference' }, { fromId: 'alert', toId: 'ext', kind: 'reference' }, { fromId: 'vm', toId: 'vnet', kind: 'reference' }],
+	};
+	const [impact] = riskImpact(p, graph);
+	assert.equal(impact.address, 'azurerm_linux_virtual_machine.vm');
+	assert.deepEqual(impact.dependents, ['azurerm_virtual_machine_extension.ext', 'azurerm_monitor_metric_alert.cpu'], 'transitive dependents, not what it needs');
+	assert.deepEqual(impact.untouched, impact.dependents);
+	const run = (state: RunRecord['state'], startedAt: number, durationMs: number): RunRecord => ({ id: String(startedAt).padStart(32, '0'), architectureId: 'a', architectureName: 'a', kind: 'deploy', state, startedAt, durationMs, engine: 'tofu', add: 0, change: 0, remove: 0, errors: 0, target: '' });
+	const stats = runStats([run('succeeded', 1, 60_000), run('failed', 2, 5_000), run('succeeded', 3, 120_000), run('cancelled', 4, 0), run('succeeded', 5, 90_000)]);
+	assert.deepEqual({ ...stats }, { runs: 5, succeeded: 3, failed: 1, cancelled: 1, medianMs: 90_000, lastSuccessAt: 5 });
+	assert.deepEqual({ ...runStats([]) }, { runs: 0, succeeded: 0, failed: 0, cancelled: 0 });
+});
+
+test('the sidebar holds Deploy until each risky change is reviewed', async () => {
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const base: DeploymentCenterState = { phase: 'planned', architectureId: 'arch', now: 0, history: [], checks: [], reviewed: { plan: plan(), architectureId: 'arch', architectureName: 'web', preparedAt: 0 } };
+	const pending = buildDeploymentCenterHtml(base, 'n', 'c');
+	assert.match(pending, /data-action="confirm" disabled/);
+	assert.match(pending, /Review 1 more to deploy/);
+	assert.match(pending, /data-ack="azurerm_linux_virtual_machine\.vm"/);
+	assert.match(pending, /matching the engine&#39;s summary|matching the engine's summary/);
+	const done = buildDeploymentCenterHtml({ ...base, acknowledged: ['azurerm_linux_virtual_machine.vm'] }, 'n', 'c');
+	assert.doesNotMatch(done, /data-action="confirm" disabled/);
+	assert.match(done, />Deploy…</);
+});

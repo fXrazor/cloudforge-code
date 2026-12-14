@@ -16,7 +16,7 @@
 
 import type { DeploymentActionKind, DeploymentProgress, PreparedDeployment } from './deployment.ts';
 import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from './deployObservability.ts';
-import { ACTION_LABEL, type DeploymentPhase, type RunRecord } from './deploymentCenterModel.ts';
+import { ACTION_LABEL, type DeploymentPhase, type PlanCheck, type RunRecord, type RunStats } from './deploymentCenterModel.ts';
 
 export type StepState = 'done' | 'current' | 'failed' | 'todo';
 
@@ -572,6 +572,14 @@ export interface PlanGraphPage {
 	readonly canExport: boolean;
 	/** List-price cost from the FinOps estimate of the same saved files, when one exists. */
 	readonly cost?: PlanCost;
+	/** The engine summary re-counted from the listed operations. */
+	readonly check?: PlanCheck;
+	/** Replaced or destroyed resources and which of them are marked reviewed. Deploy waits for all. */
+	readonly review?: { readonly total: number; readonly reviewed: number; readonly pending: readonly string[]; readonly acknowledged: readonly string[] };
+	/** What depends on each replaced or destroyed resource in the design. */
+	readonly impact?: readonly RiskImpact[];
+	/** Recorded runs for this architecture. */
+	readonly stats?: RunStats;
 }
 
 export interface HistoryItem {
@@ -624,4 +632,67 @@ export function planCost(operations: readonly PlanOperation[], costs: ReadonlyMa
 		if (cost.partial || (cost.monthly === undefined && !cost.free)) { bucket.unpriced++; }
 	}
 	return { currency, perAddress, creates, changes, destroys };
+}
+
+// ---- Impact of risky changes -----------------------------------------------------------------
+
+export interface RiskImpact {
+	readonly address: string;
+	readonly action: 'replace' | 'delete';
+	/** Resources in the design that depend on it, directly or through others (`type.name`). */
+	readonly dependents: readonly string[];
+	/** Of those, the ones this plan does not already change. */
+	readonly untouched: readonly string[];
+}
+
+/**
+ * For each replaced or destroyed resource, the design resources that depend on it, from the
+ * architecture's own references. This is what the design says, not a prediction: Terraform decides
+ * whether a dependent changes, and the plan already lists those that do.
+ */
+export function riskImpact(plan: PreparedDeployment, graph: ArchitectureGraphInput | undefined, limit = 40): RiskImpact[] {
+	if (!graph || plan.destroy) { return []; }
+	const byKey = new Map<string, string>();
+	const keyById = new Map<string, string>();
+	for (const node of graph.nodes) {
+		if (!node.resourceType || node.kind === 'data') { continue; }
+		const key = `${node.resourceType}.${node.name}`;
+		if (!byKey.has(key)) { byKey.set(key, node.id); }
+		keyById.set(node.id, key);
+	}
+	const dependents = new Map<string, string[]>();
+	for (const edge of graph.edges) {
+		if (edge.fromId === edge.toId) { continue; }
+		const kind = edge.kind.toLowerCase();
+		const reference = kind === 'reference' || kind === 'explicit' || kind === 'depends_on' || kind === 'dependson';
+		const [from, to] = reference ? [edge.toId, edge.fromId] : [edge.fromId, edge.toId];
+		dependents.set(from, [...(dependents.get(from) ?? []), to]);
+	}
+	const changed = new Set(plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').map(c => resourceKey(c.address)).filter((k): k is string => !!k));
+	const out: RiskImpact[] = [];
+	for (const change of plan.changes) {
+		if (change.actionKind !== 'replace' && change.actionKind !== 'delete') { continue; }
+		const key = resourceKey(change.address);
+		const start = key ? byKey.get(key) : undefined;
+		const found: string[] = [];
+		if (start) {
+			const seen = new Set([start]);
+			let frontier = [start];
+			while (frontier.length && found.length < limit) {
+				const next: string[] = [];
+				for (const id of frontier) {
+					for (const dep of dependents.get(id) ?? []) {
+						if (seen.has(dep)) { continue; }
+						seen.add(dep);
+						const k = keyById.get(dep);
+						if (k && found.length < limit) { found.push(k); }
+						next.push(dep);
+					}
+				}
+				frontier = next;
+			}
+		}
+		out.push({ address: change.address, action: change.actionKind, dependents: found, untouched: found.filter(k => !changed.has(k)) });
+	}
+	return out;
 }

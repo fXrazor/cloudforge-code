@@ -19,7 +19,7 @@ import {
 	Background, BackgroundVariant, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow,
 	type Edge, type Node, type NodeProps,
 } from '@xyflow/react';
-import type { HistoryItem, NodeStatus, PlanGraphNode, PlanGraphPage, PlanLane, PlanOperation, PlanTile } from '../../../src/deploy/deployPlanModel.ts';
+import type { HistoryItem, NodeStatus, PlanGraphNode, PlanGraphPage, PlanLane, PlanOperation, PlanTile, RiskImpact } from '../../../src/deploy/deployPlanModel.ts';
 import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from '../../../src/deploy/deployObservability.ts';
 import { catalogueIconFor } from '../catalogue.ts';
 
@@ -374,7 +374,7 @@ function Drawer({ title, onClose, children }: { title: string; onClose(): void; 
 	</aside>;
 }
 
-function Inspector({ page, node, operation, timing, onClose, onReveal }: { page: PlanGraphPage; node?: PlanGraphNode; operation?: PlanOperation; timing?: ResourceTiming; onClose(): void; onReveal(id: string): void }) {
+function Inspector({ page, node, operation, timing, onClose, onReveal, onAck }: { page: PlanGraphPage; node?: PlanGraphNode; operation?: PlanOperation; timing?: ResourceTiming; onClose(): void; onReveal(id: string): void; onAck(address: string, on: boolean): void }) {
 	const live = page.phase === 'running' || page.phase === 'finished';
 	if (!node && !operation) {
 		return <Drawer title="Run" onClose={onClose}>
@@ -385,6 +385,8 @@ function Inspector({ page, node, operation, timing, onClose, onReveal }: { page:
 				{page.applyStartedAt ? <div><dt>Apply started</dt><dd>{new Date(page.applyStartedAt).toLocaleString()}</dd></div> : null}
 				{page.durationMs !== undefined && live ? <div><dt>{page.phase === 'running' ? 'Elapsed' : 'Took'}</dt><dd>{duration(page.durationMs)}</dd></div> : null}
 				{page.expiresInSeconds !== undefined ? <div><dt>Plan valid for</dt><dd>about {Math.ceil(page.expiresInSeconds / 60)} min</dd></div> : null}
+				{page.check ? <div><dt>Plan check</dt><dd>{page.check.matches ? <span className="dp-ok">✓ Listed changes match the engine's summary</span> : <span className="dp-warn">The listed changes do not match the engine's summary. Open the log before you deploy.</span>}</dd></div> : null}
+				{page.stats && page.stats.runs ? <div><dt>Recent runs</dt><dd>{page.stats.succeeded} succeeded · {page.stats.failed} failed{page.stats.cancelled ? ` · ${page.stats.cancelled} discarded` : ''}{page.stats.medianMs !== undefined ? ` · typically ${duration(page.stats.medianMs)}` : ''}</dd></div> : null}
 			</dl>
 			<h3>Reading the graph</h3>
 			<ul className="dp-guide">
@@ -435,9 +437,59 @@ function Inspector({ page, node, operation, timing, onClose, onReveal }: { page:
 		{live && !timing && action !== 'group' && action !== 'context' ? <p className="dp-muted dp-small">The engine has not reported anything for this resource yet.</p> : null}
 		{!node ? <p className="dp-muted dp-small">Not on the canvas (module or data resource), so its dependencies are not drawn.</p> : null}
 		{action === 'replace' || action === 'delete' ? <p className="dp-alert">This removes the existing resource. Data held in it is lost unless it is backed up.</p> : null}
+		{(action === 'replace' || action === 'delete') && page.review && page.phase === 'planned' ? <div className="dp-insp-review">
+			<h3>Depends on it in the design</h3><ImpactList impact={page.impact?.find(i => i.address === address)} />
+			<ReviewToggle page={page} address={address} onAck={onAck} />
+		</div> : null}
 		{diagnostics.length ? <><h3>Diagnostics</h3><DiagnosticList items={diagnostics} /></> : null}
 		{node && action !== 'group' ? <button type="button" className="dp-btn dp-reveal" onClick={() => onReveal(node.id)} title="Select this resource on the architecture canvas">Show in design</button> : null}
 		<p className="dp-muted dp-small">Values are never shown. The review is bound to this plan and revision.</p>
+	</Drawer>;
+}
+
+function ReviewToggle({ page, address, onAck }: { page: PlanGraphPage; address: string; onAck(address: string, on: boolean): void }) {
+	const on = !!page.review?.acknowledged.includes(address);
+	return <button type="button" className={'dp-ack' + (on ? ' is-on' : '')} aria-pressed={on} onClick={() => onAck(address, !on)}>
+		<span className="dp-ack-box" aria-hidden="true">{on ? <svg viewBox="0 0 16 16"><path d="M3.5 8.4l3 3 6-6.6" /></svg> : null}</span>{on ? 'Reviewed' : 'Mark reviewed'}
+	</button>;
+}
+
+function ImpactList({ impact }: { impact?: RiskImpact }) {
+	if (!impact) { return <span className="dp-muted">Not on the canvas, so its dependents are not known here.</span>; }
+	if (!impact.dependents.length) { return <span className="dp-muted">Nothing in the design depends on it.</span>; }
+	const untouched = new Set(impact.untouched);
+	return <span className="dp-impact">{impact.dependents.map(a => <code key={a} className={untouched.has(a) ? 'is-untouched' : ''} title={untouched.has(a) ? 'Not changed by this plan. Check it still works after the change.' : 'Also changed by this plan'}>{a}</code>)}</span>;
+}
+
+/** Replaced or destroyed resources, one card each: what depends on it, list price, and a reviewed toggle. Deploy waits for all. */
+function Review({ page, onAck, onSelect, onClose }: { page: PlanGraphPage; onAck(address: string, on: boolean): void; onSelect(id: string): void; onClose(): void }) {
+	const review = page.review;
+	const impacts = page.impact ?? [];
+	const risky = review ? [...review.pending, ...review.acknowledged].sort() : [];
+	const nodeFor = (address: string) => page.graph?.nodes.find(n => n.address === address);
+	return <Drawer title="Review risky changes" onClose={onClose}>
+		{review && review.total ? <div className={'dp-gate' + (review.pending.length ? '' : ' is-done')}>
+			<div className="dp-gate-head"><b>{review.pending.length ? `${review.pending.length} left to review` : 'All reviewed'}</b><span className="dp-muted">{review.reviewed} of {review.total}</span></div>
+			<span className="dp-gate-bar" aria-hidden="true"><span style={{ width: Math.round(review.reviewed / review.total * 100) + '%' }} /></span>
+			<p className="dp-muted dp-small">Deploy unlocks when each one is marked. You still confirm in a native dialog that names the account.</p>
+		</div> : <p className="dp-muted">This plan does not replace or destroy anything.</p>}
+		<ul className="dp-review-list">
+			{risky.map(address => {
+				const action = page.graph?.operations.find(op => op.address === address)?.action ?? 'replace';
+				const impact = impacts.find(i => i.address === address);
+				const node = nodeFor(address);
+				return <li key={address} className={review?.acknowledged.includes(address) ? 'is-on' : ''}>
+					<div className="dp-review-head">
+						<span className={'dp-pill tone-' + action}>{ACTION_LABEL[action]}</span>
+						<button type="button" className="dp-linkish" onClick={() => node && onSelect(node.id)} disabled={!node} title={node ? 'Select it in the graph' : 'Not drawn in the graph'}><code>{address}</code></button>
+					</div>
+					<p className="dp-small">{action === 'delete' ? 'Destroyed. Data in it is lost unless backed up.' : 'Destroyed and created again. Data in it is lost unless backed up, and its IDs change.'}</p>
+					<div className="dp-review-deps"><span className="dp-muted dp-small">Depends on it in the design</span><ImpactList impact={impact} /></div>
+					{impact?.untouched.length ? <p className="dp-small dp-warn">{impact.untouched.length} of these {impact.untouched.length === 1 ? 'is' : 'are'} not in this plan. Check {impact.untouched.length === 1 ? 'it' : 'they'} still work after the change.</p> : null}
+					<ReviewToggle page={page} address={address} onAck={onAck} />
+				</li>;
+			})}
+		</ul>
 	</Drawer>;
 }
 
@@ -537,7 +589,7 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 	const [selected, setSelected] = useState('');
 	const [query, setQuery] = useState('');
 	const [filter, setFilter] = useState('all');
-	const [drawer, setDrawer] = useState<'inspector' | 'history' | undefined>(undefined);
+	const [drawer, setDrawer] = useState<'inspector' | 'history' | 'review' | undefined>(undefined);
 	const [consoleOpen, setConsoleOpen] = useState(false);
 	const [consoleTab, setConsoleTab] = useState<ConsoleTab>('operations');
 	const [groupBy, setGroupBy] = useState<GroupBy>('scope');
@@ -565,6 +617,7 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 	const select = useCallback((id: string) => { setSelected(id); if (id) { setDrawer('inspector'); } }, []);
 	if (!page) { return <div className="dp-skeleton" aria-busy="true"><span /><span /><span /></div>; }
 	const act = (action: Action) => host.post({ type: 'action', action });
+	const ack = (address: string, on: boolean) => host.post({ type: 'ack', value: address, on });
 	const setGrouping = (value: GroupBy) => { setGroupBy(value); setCollapsed([]); host.post({ type: 'layout', action: value, value: [] }); };
 	const graph = page.graph;
 	const node = graph?.nodes.find(n => n.id === selected);
@@ -594,14 +647,15 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 				<button type="button" className={'dp-btn' + (drawer === 'history' ? ' is-on' : '')} aria-pressed={drawer === 'history'} onClick={() => setDrawer(drawer === 'history' ? undefined : 'history')}>History{page.history.length ? ` · ${page.history.length}` : ''}</button>
 				{page.phase === 'planned' && !viewingPast ? <button type="button" className="dp-btn" onClick={() => act('discard')}>Discard</button> : null}
 				{!viewingPast ? <button type="button" className="dp-btn" disabled={busy} onClick={() => act('plan')}>{graph ? 'Plan again' : 'Plan deployment'}</button> : null}
-				{page.phase === 'planned' && !viewingPast ? <button type="button" className={destructive ? 'dp-btn dp-danger' : 'dp-btn dp-primary'} disabled={!page.canApprove} onClick={() => act('confirm')}>{page.destroy ? 'Destroy…' : 'Approve and deploy…'}</button> : null}
+				{page.phase === 'planned' && !viewingPast && page.review?.pending.length ? <button type="button" className="dp-btn dp-danger" onClick={() => setDrawer('review')} title="Deploy unlocks when each replaced or destroyed resource is marked reviewed">Review {page.review.pending.length} risky change{page.review.pending.length === 1 ? '' : 's'}…</button>
+					: page.phase === 'planned' && !viewingPast ? <button type="button" className={destructive ? 'dp-btn dp-danger' : 'dp-btn dp-primary'} disabled={!page.canApprove} onClick={() => act('confirm')}>{page.destroy ? 'Destroy…' : 'Approve and deploy…'}</button> : null}
 			</div>
 		</header>
 		<StageRail stages={page.stages} page={page} />
 		<main className="dp-main">
 			{page.notice || (destructive && page.phase === 'planned') || offGraph ? <div className="dp-banners">
 				{page.notice ? <p className={'dp-banner tone-' + page.notice.tone} role="status">{page.notice.text}</p> : null}
-				{destructive && page.phase === 'planned' ? <p className="dp-banner tone-delete" role="note"><b>{page.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</b> Check them before you deploy.</p> : null}
+				{destructive && page.phase === 'planned' ? <p className="dp-banner tone-delete" role="note"><b>{page.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</b> Check them before you deploy.{page.review?.total ? <> <button type="button" className="dp-linkish dp-banner-link" onClick={() => setDrawer('review')}>{page.review.pending.length ? `Review ${page.review.pending.length} of ${page.review.total}` : `All ${page.review.total} reviewed`}</button></> : null}</p> : null}
 				{offGraph ? <p className="dp-banner tone-neutral">{offGraph} change{offGraph === 1 ? ' is' : 's are'} not drawn (module or data resources). See Operations.</p> : null}
 			</div> : null}
 			<div className="dp-canvas">
@@ -633,7 +687,8 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 					<span className="dp-legend-sep" /><span><i className="tone-running" />Applying</span><span><i className="tone-done" />Done</span><span><i className="tone-error" />Failed</span>
 				</div> : null}
 				{drawer === 'history' ? <History items={page.history} viewing={page.viewingHistory} onPick={id => { setSelected(''); host.post({ type: 'history', value: id }); }} onClose={() => setDrawer(undefined)} />
-					: drawer === 'inspector' ? <Inspector page={page} node={node} operation={operation} timing={timing} onClose={() => { setDrawer(undefined); setSelected(''); }} onReveal={id => host.post({ type: 'reveal', value: id })} /> : null}
+					: drawer === 'review' ? <Review page={page} onAck={ack} onSelect={id => { select(id); }} onClose={() => setDrawer(undefined)} />
+					: drawer === 'inspector' ? <Inspector page={page} node={node} operation={operation} timing={timing} onClose={() => { setDrawer(undefined); setSelected(''); }} onReveal={id => host.post({ type: 'reveal', value: id })} onAck={ack} /> : null}
 			</div>
 			<Console page={page} selected={selected} onSelect={select} query={query} filter={filter} open={consoleOpen} onOpen={setConsoleOpen} tab={consoleTab} onTab={setConsoleTab} onExport={() => act('export')} />
 		</main>

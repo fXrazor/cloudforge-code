@@ -1,6 +1,14 @@
 # CloudForge Code OSS handoff
 
 
+### Deployment Center review aids (14 December pm, branch `claude/project-thread-guyxdz`)
+
+Researched HCP Terraform (run pipeline, structured plan), Spacelift/env0 (approval policies, cost in the run), Pulumi and Argo CD (dependency impact). Added, using only plan and design data:
+- `deploymentCenterModel.ts`: `planCheck` (engine summary vs listed operations), `riskyChanges` / `reviewGate` (each replace/delete marked reviewed before Deploy; destroy plans keep their own flow), `runStats` (recorded runs only).
+- `deployPlanModel.ts`: `riskImpact` (transitive design dependents of each replaced/destroyed resource; `untouched` = not in this plan). `PlanGraphPage` gains `check`, `review`, `impact`, `stats`.
+- `extension.ts`: `deployAcks` bound to the plan id, `onDeployAck` from both webviews (`{type:'ack', value, on}`), `canApprove` and the `confirm` action both enforce the gate; sidebar state carries `acknowledged`, `impact`, `cost` (same-revision FinOps only).
+- Sidebar (`deploymentCenterHtml.ts`) and Studio (`DeployPlanApp.tsx` Review drawer, inspector toggle, Run facts). Screenshots: project files `deployment-center/review/`. Checklist steps 48-53.
+
 ### FinOps currencies, responsive dashboard, number checks (14 December pm, branch `claude/project-thread-guyxdz`)
 
 - `src/pricing/azureRetailPrices.ts`: `SUPPORTED_PRICE_CURRENCIES` is now the 17 Azure Retail Prices currencies (+ `PRICE_CURRENCY_NAMES`); used by the FinOps menu, `cloudforge.pricing.currency` enum and the VM picker. Google takes any ISO code; AWS stays USD (separate total).

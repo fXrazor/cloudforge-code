@@ -10,7 +10,7 @@
  * reaches the page; the page only posts action names back.
  */
 
-import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, isDestructive, progressCounts, secondsLeft, type DeploymentCenterState, type RunRecord } from './deploymentCenterModel.ts';
+import { ACTION_LABEL, canPlan, describeRunState, formatDuration, groupChanges, isDestructive, planCheck, progressCounts, reviewGate, runStats, secondsLeft, type DeploymentCenterState, type RunRecord } from './deploymentCenterModel.ts';
 import { describeTargets } from './deployment.ts';
 import { deploySteps } from './deployPlanModel.ts';
 
@@ -70,11 +70,27 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		] as const;
 		const summary = `<div class="tiles" role="group" aria-label="Plan summary">${tiles.map(([action, count]) => `<button type="button" class="tile ${action}${count ? '' : ' zero'}" data-filter="${action}" aria-pressed="false" title="Show only ${ACTION_LABEL[action].toLowerCase()}"><span class="n">${count}</span><span class="k">${ACTION_LABEL[action]}</span></button>`).join('')}</div>`;
 		const meta = `<p class="note">${escapeHtml(`${plan.engine} ${plan.engineVersion}`.trim())} · ${escapeHtml(describeTargets(plan.targets))}${plan.planDigest ? ` · plan <span class="mono">${escapeHtml(plan.planDigest.slice(0, 12))}</span>` : ''}</p>`;
+		const acked = new Set(state.acknowledged ?? []);
+		const gate = reviewGate(plan, acked);
+		const impactOf = new Map((state.impact ?? []).map(i => [i.address, i]));
+		const riskyRow = (address: string) => {
+			const impact = impactOf.get(address);
+			const on = acked.has(address);
+			const deps = impact?.dependents.length ? `${impact.dependents.length} resource${impact.dependents.length === 1 ? '' : 's'} in the design depend${impact.dependents.length === 1 ? 's' : ''} on it${impact.untouched.length ? `, ${impact.untouched.length} not in this plan` : ''}` : impact ? 'Nothing in the design depends on it' : '';
+			return `<div class="review"><button type="button" class="ack${on ? ' on' : ''}" data-ack="${escapeHtml(address)}" aria-pressed="${on}" title="${on ? 'Marked reviewed' : 'Mark as reviewed'}">${on ? CHECK_ICON.ok : '<span class="box" aria-hidden="true"></span>'}${on ? 'Reviewed' : 'Mark reviewed'}</button>${deps ? `<span class="note" title="${escapeHtml(impact!.dependents.join(', '))}">${escapeHtml(deps)}</span>` : ''}</div>`;
+		};
 		const ops = groups.length
-			? `<input type="search" id="filter" placeholder="Filter resources" aria-label="Filter planned resources"><ul class="ops" id="ops">${groups.map(group => group.addresses.map(address => `<li data-action="${group.action}" data-search="${escapeHtml(address.toLowerCase())}"><span class="mark ${group.action}">${escapeHtml(group.label)}</span><span class="mono addr" title="${escapeHtml(address)}">${escapeHtml(address)}</span></li>`).join('')).join('')}</ul><p class="note" id="no-ops" hidden>No resources match.</p>`
+			? `<input type="search" id="filter" placeholder="Filter resources" aria-label="Filter planned resources"><ul class="ops" id="ops">${groups.map(group => group.addresses.map(address => `<li data-action="${group.action}" data-search="${escapeHtml(address.toLowerCase())}"${gate.total && (group.action === 'replace' || group.action === 'delete') ? ' class="risky"' : ''}><span class="mark ${group.action}">${escapeHtml(group.label)}</span><span class="mono addr" title="${escapeHtml(address)}">${escapeHtml(address)}</span>${gate.total && (group.action === 'replace' || group.action === 'delete') ? riskyRow(address) : ''}</li>`).join('')).join('')}</ul><p class="note" id="no-ops" hidden>No resources match.</p>`
 			: '<p class="note">The service listed no resource operations.</p>';
+		const check = planCheck(plan);
+		const listedTotal = check.listed.create + check.listed.update + check.listed.replace + check.listed.delete;
+		const checkLine = `<p class="check-line ${check.matches ? 'ok' : 'warn'}">${check.matches ? CHECK_ICON.ok : CHECK_ICON.warn}<span>${check.matches ? `${listedTotal} change${listedTotal === 1 ? '' : 's'} listed, matching the engine's summary` : `The list has ${listedTotal} changes but the engine's summary counts ${check.summary.create + check.summary.update + check.summary.replace + check.summary.delete}. Open the log before you deploy.`}</span></p>`;
+		const cost = state.cost;
+		const fmt = (n: number, c: string) => { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: c, maximumFractionDigits: n < 100 ? 2 : 0 }).format(n); } catch { return `${n.toFixed(2)} ${c}`; } };
+		const costLine = cost && (cost.creates.count || cost.destroys) ? `<p class="cost-line"><span class="k">List price</span><span>${cost.creates.count ? `<b>+${escapeHtml(fmt(cost.creates.monthly, cost.currency))}/mo</b> for what this creates${cost.creates.unpriced ? ` <span class="warn-text">+ ${cost.creates.unpriced} not estimated</span>` : ''}` : ''}${cost.destroys ? `${cost.creates.count ? ' · ' : ''}${cost.destroys} destroyed (not priced)` : ''}</span></p>` : '';
+		const gateLine = gate.total ? `<p class="gate ${gate.pending.length ? 'pending' : 'done'}" role="status"><span class="gate-bar" aria-hidden="true"><span style="width:${Math.round(gate.reviewed / gate.total * 100)}%"></span></span>${gate.pending.length ? `Review ${gate.pending.length} replaced or destroyed resource${gate.pending.length === 1 ? '' : 's'} before you deploy` : 'Every replaced or destroyed resource is reviewed'}<span class="note">${gate.reviewed} of ${gate.total}</span></p>` : '';
 		const diags = plan.diagnostics.length ? `<ul class="diags">${plan.diagnostics.map(d => `<li class="${escapeHtml(d.severity)}">${d.address ? `<span class="mono">${escapeHtml(d.address)}</span> ` : ''}${escapeHtml(d.summary)}</li>`).join('')}</ul>` : '';
-		body += section(plan.destroy ? 'Destroy plan' : 'Reviewed plan', `${summary}${meta}${GRAPH_BUTTON}${destructive ? `<p class="callout" role="note"><strong>${plan.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</strong> Check the list before you continue.</p>` : ''}${left !== undefined ? `<p class="note" id="expiry" data-deadline="${reviewed.preparedAt + (plan.expiresInSeconds ?? 0) * 1000}">Plan valid for ${Math.floor(left / 60)} min ${String(left % 60).padStart(2, '0')} s</p>` : ''}${ops}${diags}`, { count: plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').length, className: 'grow' });
+		body += section(plan.destroy ? 'Destroy plan' : 'Reviewed plan', `${summary}${checkLine}${costLine}${meta}${GRAPH_BUTTON}${gateLine}${destructive ? `<p class="callout" role="note"><strong>${plan.destroy ? 'This removes every resource in the state.' : 'This plan destroys or replaces resources.'}</strong> Check the list before you continue.</p>` : ''}${left !== undefined ? `<p class="note" id="expiry" data-deadline="${reviewed.preparedAt + (plan.expiresInSeconds ?? 0) * 1000}">Plan valid for ${Math.floor(left / 60)} min ${String(left % 60).padStart(2, '0')} s</p>` : ''}${ops}${diags}`, { count: plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').length, className: 'grow' });
 	}
 	if (state.progress && (state.phase === 'running' || state.phase === 'finished')) {
 		const progress = state.progress;
@@ -91,12 +107,15 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 		body += `<p class="notice ${state.notice.tone}" role="${state.notice.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(state.notice.text)}</p>`;
 	}
 	const history = state.history.filter(run => !state.architectureId || run.architectureId === state.architectureId);
-	body += section('Run history', history.length ? `<ul class="runs">${history.map(run => runRow(run, state.now)).join('')}</ul>` : '<p class="note">No deployments from this project yet.</p>', { open: history.length > 0, count: history.length || undefined });
+	const stats = runStats(history);
+	const statsLine = stats.runs ? `<div class="stats" role="group" aria-label="Recent runs"><span><b>${stats.succeeded}</b> succeeded</span><span><b class="${stats.failed ? 'err' : ''}">${stats.failed}</b> failed</span>${stats.cancelled ? `<span><b>${stats.cancelled}</b> discarded</span>` : ''}${stats.medianMs !== undefined ? `<span title="Median time of successful runs"><b>${escapeHtml(formatDuration(stats.medianMs))}</b> typical</span>` : ''}</div>${stats.lastSuccessAt ? `<p class="note">Last success ${escapeHtml(ago(stats.lastSuccessAt, state.now))}${stats.runs > 1 ? ` · newest ${stats.runs} runs` : ''}</p>` : ''}` : '';
+	body += section('Run history', history.length ? `${statsLine}<ul class="runs">${history.map(run => runRow(run, state.now)).join('')}</ul>` : '<p class="note">No deployments from this project yet.</p>', { open: history.length > 0, count: history.length || undefined });
 	body += section('Danger zone', `<p class="note">Destroy plans the removal of everything in this architecture's local state. You review the list, then confirm in a native dialog that names the account.</p><button type="button" class="danger" data-action="planDestroy"${ready && !busy ? '' : ' disabled'}>Plan destroy…</button>`, { open: false, className: 'danger-zone' });
 
 	let footer: string;
 	if (reviewed && state.phase === 'planned') {
-		footer = `<button type="button" class="${reviewed.plan.destroy ? 'danger' : 'primary'}" data-action="confirm">${reviewed.plan.destroy ? 'Destroy…' : 'Deploy…'}</button><button type="button" class="secondary" data-action="discard">Discard plan</button>`;
+		const pending = reviewGate(reviewed.plan, new Set(state.acknowledged ?? [])).pending.length;
+		footer = `<button type="button" class="${reviewed.plan.destroy ? 'danger' : 'primary'}" data-action="confirm"${pending ? ` disabled title="Mark each replaced or destroyed resource as reviewed first"` : ''}>${reviewed.plan.destroy ? 'Destroy…' : pending ? `Review ${pending} more to deploy` : 'Deploy…'}</button><button type="button" class="secondary" data-action="discard">Discard plan</button>`;
 	} else if (state.phase === 'confirming') {
 		footer = '<button type="button" class="primary" disabled>Waiting for your confirmation…</button>';
 	} else if (state.phase === 'running') {
@@ -176,12 +195,32 @@ footer button.primary, footer button.danger { flex: 1; }
 .danger { background: transparent; color: var(--delete); border-color: var(--delete); }
 footer .danger { background: var(--delete); color: var(--vscode-button-foreground, #fff); }
 .danger-zone summary { color: var(--delete); }
+.check-line { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; font-size: 12px; }
+.check-line svg { flex: none; margin-top: 1px; } .check-line.ok svg { color: var(--create); } .check-line.warn { color: var(--update); }
+.cost-line { display: flex; gap: 8px; margin: 4px 0; font-size: 12px; } .cost-line .k { color: var(--vscode-descriptionForeground); flex: none; }
+.warn-text { color: var(--update); }
+.gate { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; margin: 8px 0; padding: 8px 10px; border-radius: 6px; font-size: 12px; border: 1px solid color-mix(in srgb, var(--replace) 45%, transparent); background: color-mix(in srgb, var(--replace) 8%, transparent); }
+.gate.done { border-color: color-mix(in srgb, var(--create) 45%, transparent); background: color-mix(in srgb, var(--create) 8%, transparent); }
+.gate .note { margin: 0; }
+.gate-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--vscode-panel-border); overflow: hidden; }
+.gate-bar span { display: block; height: 100%; background: var(--replace); } .gate.done .gate-bar span { background: var(--create); }
+.ops li.risky { flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--vscode-panel-border); }
+.ops li.risky + li:not(.risky) { border-top: 1px solid var(--vscode-panel-border); }
+.review { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-left: 66px; }
+.ack { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 11px; border-radius: 10px; border: 1px solid var(--vscode-panel-border); background: transparent; color: inherit; }
+.ack .box { width: 10px; height: 10px; border: 1.5px solid currentColor; border-radius: 2px; }
+.ack.on { color: var(--create); border-color: color-mix(in srgb, var(--create) 50%, transparent); }
+.ack svg { width: 12px; height: 12px; }
+.stats { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 2px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.stats b { color: var(--vscode-foreground); font-variant-numeric: tabular-nums; } .stats b.err { color: var(--delete); }
 </style></head><body>
 <main>${body}</main>
 <footer>${footer}</footer>
 <script nonce="${nonce}">
 const vscode = acquireVsCodeApi();
 document.addEventListener('click', event => {
+	const ack = event.target.closest('[data-ack]');
+	if (ack) { vscode.postMessage({ type: 'ack', value: ack.dataset.ack, on: ack.getAttribute('aria-pressed') !== 'true' }); return; }
 	const target = event.target.closest('[data-action]');
 	if (target && !target.disabled) { vscode.postMessage({ type: target.dataset.action }); }
 	const tile = event.target.closest('[data-filter]');
