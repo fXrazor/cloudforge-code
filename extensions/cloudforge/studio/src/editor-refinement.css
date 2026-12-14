@@ -921,4 +921,5 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .resource-workspace.workspace-context-closed .workspace-columns { grid-template-columns: minmax(260px, min(var(--workspace-code-width), 45vw)) minmax(420px, 1fr); }
 .field-value-mode { padding: 1px; gap: 0; background: transparent; border: 1px solid var(--border); border-radius: 999px; }
 .field-value-mode button { min-height: 20px; padding: 1px 8px; border-radius: 999px; font-size: 10px; }
-.field-value-mode button[aria-pressed=true] { background: var(--panel-2); color: var(--text); }
+.field-value-mode button:not([aria-pressed=true]):hover { color: var(--text); background: var(--panel-2); }
+.field-value-mode button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-ink); font-weight: 600; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
