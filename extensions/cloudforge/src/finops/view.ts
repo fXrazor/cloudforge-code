@@ -198,7 +198,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 	function openDashboard(): void {
 		if (panel) { panel.reveal(ViewColumn.Active); return; }
 		panel = window.createWebviewPanel('cloudforge.finopsDashboard', l10n.t('Cost estimate'), ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: false, localResourceRoots: [] });
-		panel.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'finops', 'finops-mark.svg');
+		panel.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'finops', 'finops-mark-purple.svg');
 		panel.webview.onDidReceiveMessage(onMessage);
 		panel.onDidDispose(() => { panel = undefined; });
 		render();

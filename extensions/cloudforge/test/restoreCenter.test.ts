@@ -302,6 +302,29 @@ test('a template import waits for the canvas to place its resources before it is
 	assert.equal(calls.at(-1)!.params.canvas, '{"nodePositions":{"hub":3}}', 'the revision stores where the template was placed');
 });
 
+test('the service save that follows a template import does not cut its wait for the layout short', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+	const { service, calls } = fakeService();
+	const recorder = new ChangeRecorder(service, { writeDelayMs: 700, layoutDelayMs: 4000, canvasSettleMs: 1500, importWaitMs: 12_000, recordLayout: () => true });
+	recorder.noteLayout(ref, '{"nodePositions":{"old":1}}');
+	t.mock.timers.tick(4000);
+	await new Promise(resolve => setImmediate(resolve));
+	const before = calls.length;
+	recorder.noteWrite(ref, { origin: 'import', operation: 'template-import', label: 'Added a template' });
+	t.mock.timers.tick(100);
+	// Dale's 14 Dec restore: this user write arrived 0.1 s later and the revision was recorded 0.7 s after it, with the old canvas.
+	recorder.noteWrite(ref, { origin: 'user', operation: 'canvas-save', authoring: 'unknown' }, 'main.tf');
+	t.mock.timers.tick(4000);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, before, 'still waiting for the template layout');
+	recorder.noteLayout(ref, '{"nodePositions":{"hub":2}}');
+	t.mock.timers.tick(1500);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(calls.length, before + 1);
+	assert.equal(calls.at(-1)!.params.label, 'Added a template');
+	assert.equal(calls.at(-1)!.params.canvas, '{"nodePositions":{"hub":2}}', 'the import revision stores the placed template');
+});
+
 test('a template import is still recorded when the canvas never answers', async t => {
 	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 	const { service, calls } = fakeService();

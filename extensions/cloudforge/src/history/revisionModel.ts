@@ -465,7 +465,7 @@ export function canvasHistoryDocument(viewState: Record<string, unknown> | undef
 	if (!viewState) {
 		return undefined;
 	}
-	const keep = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph'];
+	const keep = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph', 'layoutOrigin'];
 	const picked: Record<string, unknown> = {};
 	for (const key of keep) {
 		if (viewState[key] !== undefined) {

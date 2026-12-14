@@ -42,6 +42,7 @@ export class ProviderLibraryPanel implements Disposable {
 			enableScripts: true,
 			localResourceRoots: [resources, library],
 		});
+		panel.iconPath = Uri.joinPath(resources, 'providers-mark-purple.svg');
 		this.panel = panel;
 		const webview = panel.webview;
 		webview.html = buildLibraryHtml({

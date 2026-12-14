@@ -836,6 +836,8 @@ export interface CanvasViewState {
 	readonly appearance?: Readonly<Record<string, CanvasResourceAppearance>>;
 	/** Resource id → Terraform address when the state was written, so the Studio can follow renumbered node ids. */
 	readonly addresses?: Readonly<Record<string, string>>;
+	/** 'template' while the layout is still the one a template placed; the Studio may repair its containment once. */
+	readonly layoutOrigin?: 'template' | 'user';
 }
 
 export interface CanvasResourceAppearance {
@@ -852,7 +854,7 @@ const MAX_APPEARANCE_ENTRIES = 2048;
 const isIconPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 200 && /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg$/.test(value) && !value.includes('..');
 
 /** Keeps only well-formed icon paths, sizes and kinds; unknown keys are dropped. */
-const TERRAFORM_ADDRESS = /^(?:module\.[A-Za-z_][A-Za-z0-9_-]{0,127}|[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})$/;
+const TERRAFORM_ADDRESS = /^(?:module\.[A-Za-z_][A-Za-z0-9_-]{0,127}|(?:data\.)?[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})$/;
 
 /** At most 512 `id → type.name` / `module.name` pairs; anything else is dropped. */
 export function sanitizeResourceAddresses(value: unknown): Record<string, string> | undefined {
@@ -1597,7 +1599,7 @@ function sanitizeNodePositionMap(value: unknown): Readonly<Record<string, Canvas
 }
 
 /** The layout parts a Restore Center canvas restore owns (the same keys `canvasHistoryDocument` keeps). */
-const RESTORABLE_LAYOUT_KEYS = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph'] as const;
+const RESTORABLE_LAYOUT_KEYS = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph', 'layoutOrigin'] as const;
 
 /**
  * The view state after a Restore Center canvas restore. The revision's layout replaces the current one
@@ -1852,6 +1854,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		...(graph ? { graph } : {}),
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
+		...(value.layoutOrigin === 'template' || value.layoutOrigin === 'user' ? { layoutOrigin: value.layoutOrigin } : {}),
 	};
 }
 

@@ -1,6 +1,16 @@
 # CloudForge Code OSS handoff
 
 
+### Restore layout fix, restore dialog and violet tabs (14 December, branch `claude/project-thread-guyxdz`)
+
+Dale restored the revision recorded at a template import and every template resource ended up outside its resource group, VNet and subnet boxes.
+- Cause, found from his history store: "Added a template" was recorded 0.8 s after the import with the canvas from *before* the template; the placed layout only arrived in the next revision ("Changed the canvas layout"). `ChangeRecorder.schedule()` reset the import's 12 s layout wait to the 0.7 s of the service save that follows an import. Fixed with `Pending.layoutDue`: a later write never shortens an import or canvas-made write's wait for its layout. Test in `test/restoreCenter.test.ts`.
+- Restore now reads the restored files before it reopens the canvas (`restoreCenterPanel.apply`), so resources the restore brings back take their saved place instead of being laid out as new against the old graph.
+- The host view-state sanitiser dropped `layoutOrigin` and every `data.` address (the address pattern had no `data.` prefix), so data sources lost their saved box. Both are kept now, and `layoutOrigin` is part of the history canvas document and restorable keys.
+- Revisions recorded before this fix can still hold the pre-template canvas. Restoring the "Changed the canvas layout" revision after an import (Canvas only is enough) puts the layout back.
+- The Studio restore dialog was rebuilt on the shared dialog header/body/footer: scope cards, a warning when files are removed, file rows with Add/Rewrite/Remove badges and line counts.
+- Icon standard (see AGENTS.md): Deployment Studio, Cost estimate and Provider Library tabs use violet `-purple.svg` marks; activity bar marks are cropped square to the glyph.
+
 ### FinOps refinement (14 December, branch `claude/project-thread-guyxdz`)
 
 Dale: "well integrated with architecture cost and gives true representation".

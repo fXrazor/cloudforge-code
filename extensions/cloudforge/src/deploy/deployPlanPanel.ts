@@ -57,7 +57,7 @@ export function createDeployPlanPanel(context: ExtensionContext, current: () => 
 				return;
 			}
 			panel = window.createWebviewPanel('cloudforge.deployPlan', l10n.t('Deployment Studio'), ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [root] });
-			panel.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'deploy', 'deploy-mark.svg');
+			panel.iconPath = Uri.joinPath(context.extensionUri, 'resources', 'deploy', 'deploy-mark-purple.svg');
 			const nonce = randomBytes(16).toString('base64');
 			panel.webview.html = buildDeployPlanHtml({
 				nonce, cspSource: panel.webview.cspSource, baseUri: panel.webview.asWebviewUri(root).toString(),

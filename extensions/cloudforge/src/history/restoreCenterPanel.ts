@@ -636,11 +636,13 @@ export class RestoreCenterPanel {
 				await this.refresh();
 				return false;
 			}
+			// Read the restored files first, so the canvas reopens on them: a resource the restore brings back
+			// then takes its saved place and box instead of being laid out as new against the old graph.
+			await this.host.refreshArchitecture(ref);
 			if (result.value.canvasDocument) {
 				this.recorder.rememberCanvas(ref, result.value.canvasDocument);
 				await this.host.applyCanvas(ref, result.value.canvasDocument);
 			}
-			await this.host.refreshArchitecture(ref);
 			await this.refresh(result.value.revision.id);
 			this.host.onHistoryChanged();
 			const undo = l10n.t('Undo restore');
