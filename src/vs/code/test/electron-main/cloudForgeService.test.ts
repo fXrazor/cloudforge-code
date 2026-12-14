@@ -4,14 +4,17 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import type { ChildProcessWithoutNullStreams } from 'child_process';
 import { createHash } from 'crypto';
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import { tmpdir } from 'os';
+import { PassThrough } from 'stream';
 import { join } from '../../../base/common/path.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/common/utils.js';
 import { getRandomTestPath } from '../../../base/test/node/testUtils.js';
 import { NullLogService } from '../../../platform/log/common/log.js';
-import { cloudForgeServiceEnvironment, CloudForgeServiceProcess, readCloudForgeInitializeReply, safeServiceError } from '../../electron-main/cloudForgeService.js';
+import { CloudForgeServiceError, cloudForgeServiceEnvironment, CloudForgeServiceProcess, readCloudForgeInitializeReply, safeServiceError } from '../../electron-main/cloudForgeService.js';
 
 const commit = 'a'.repeat(40);
 const otherCommit = 'b'.repeat(40);
@@ -317,6 +320,276 @@ suite('CloudForge service', () => {
 			const service = new CloudForgeServiceProcess(appRoot, new CapturingLogService());
 			await service.stop();
 			await service.stop();
+		});
+	});
+
+	suite('ID-multiplexed request dispatch', () => {
+
+		const executableBytes = Buffer.from('inert CloudForge test fixture, never executed');
+		const executableSha256 = createHash('sha256').update(executableBytes).digest('hex');
+		let appRoot: string;
+
+		class FakeServiceChild extends EventEmitter {
+			readonly stdin = new PassThrough();
+			readonly stdout = new PassThrough();
+			readonly stderr = new PassThrough();
+			readonly pid = 4242;
+			readonly requests: Record<string, unknown>[] = [];
+			private buffer = Buffer.alloc(0);
+			private readonly waiters: { count: number; resolve: () => void }[] = [];
+			private closed = false;
+
+			constructor() {
+				super();
+				this.stdin.on('data', (chunk: Buffer) => this.onStdin(chunk));
+				this.stdin.once('finish', () => this.emitClose());
+				queueMicrotask(() => this.emit('spawn'));
+			}
+
+			kill(): boolean {
+				this.emitClose();
+				return true;
+			}
+
+			send(value: unknown): void {
+				this.stdout.write(reply(value));
+			}
+
+			sendRaw(bytes: Buffer): void {
+				this.stdout.write(bytes);
+			}
+
+			waitForRequests(count: number): Promise<void> {
+				if (this.requests.length >= count) {
+					return Promise.resolve();
+				}
+				return new Promise(resolve => this.waiters.push({ count, resolve }));
+			}
+
+			private emitClose(): void {
+				if (this.closed) {
+					return;
+				}
+				this.closed = true;
+				this.stdout.end();
+				this.stderr.end();
+				this.emit('close', 0, null);
+			}
+
+			private onStdin(chunk: Buffer): void {
+				this.buffer = Buffer.concat([this.buffer, chunk]);
+				while (true) {
+					const delimiter = this.buffer.indexOf('\r\n\r\n');
+					if (delimiter === -1) {
+						return;
+					}
+					const header = this.buffer.subarray(0, delimiter).toString('latin1');
+					const length = Number(/^Content-Length: ([0-9]+)$/.exec(header)?.[1]);
+					const frameLength = delimiter + 4 + length;
+					if (this.buffer.length < frameLength) {
+						return;
+					}
+					const message = JSON.parse(this.buffer.subarray(delimiter + 4, frameLength).toString('utf8')) as Record<string, unknown>;
+					this.buffer = this.buffer.subarray(frameLength);
+					if (message.method === 'initialize') {
+						this.sendRaw(success());
+						continue;
+					}
+					this.requests.push(message);
+					for (let i = this.waiters.length - 1; i >= 0; i--) {
+						if (this.requests.length >= this.waiters[i].count) {
+							this.waiters.splice(i, 1)[0].resolve();
+						}
+					}
+				}
+			}
+		}
+
+		setup(() => {
+			appRoot = getRandomTestPath(tmpdir(), 'vsctests', 'cloudforgeservice-mux');
+			const serviceDirectory = join(appRoot, 'cloudforge-service');
+			fs.mkdirSync(serviceDirectory, { recursive: true });
+			fs.writeFileSync(join(serviceDirectory, 'manifest.json'), JSON.stringify({
+				serviceCommit: commit,
+				protocolVersion: 1,
+				architecture: 'x64',
+				sha256: executableSha256,
+			}));
+			fs.writeFileSync(join(serviceDirectory, 'cloudforge-service.exe'), executableBytes);
+		});
+
+		teardown(() => {
+			fs.rmSync(appRoot, { recursive: true, force: true });
+		});
+
+		async function startFakeService(): Promise<{ service: CloudForgeServiceProcess; child: FakeServiceChild; logService: CapturingLogService }> {
+			const logService = new CapturingLogService();
+			let child: FakeServiceChild | undefined;
+			const service = new CloudForgeServiceProcess(appRoot, logService, () => {
+				child = new FakeServiceChild();
+				return child as unknown as ChildProcessWithoutNullStreams;
+			});
+			await service.start();
+			assert.ok(child, 'Expected fake service process to be spawned.');
+			return { service, child, logService };
+		}
+
+		async function assertErrorCode(promise: Promise<unknown>, expectedCode: string): Promise<void> {
+			try {
+				await promise;
+			} catch (error) {
+				assert.ok(error instanceof CloudForgeServiceError, `Expected CloudForgeServiceError, got ${String(error)}`);
+				assert.strictEqual(error.code, expectedCode);
+				return;
+			}
+			assert.fail(`Expected rejection with ${expectedCode}`);
+		}
+
+		test('dispatches out-of-order concurrent replies without head-of-line blocking', async () => {
+			const { service, child } = await startFakeService();
+			try {
+				const order: string[] = [];
+				let firstSettled = false;
+
+				const slow = service.call('readArchitecture', { name: 'slow' }).then(result => {
+					firstSettled = true;
+					order.push('first');
+					return result;
+				});
+				const fast = service.call('listCloudRegions', { provider: 'azure' }).then(result => {
+					order.push('second');
+					return result;
+				});
+
+				await child.waitForRequests(2);
+				const firstId = child.requests[0].id as string;
+				const secondId = child.requests[1].id as string;
+				assert.notStrictEqual(firstId, secondId);
+
+				child.send({ jsonrpc: '2.0', id: secondId, result: { regions: ['eastus'] } });
+				assert.deepStrictEqual(await fast, { regions: ['eastus'] });
+				assert.strictEqual(firstSettled, false, 'Fast request must resolve while slow request is still in flight.');
+
+				child.send({ jsonrpc: '2.0', id: firstId, result: { architecture: 'alpha' } });
+				assert.deepStrictEqual(await slow, { architecture: 'alpha' });
+				assert.deepStrictEqual(order, ['second', 'first']);
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('handles multiple concurrent replies coalesced in a single stdout chunk', async () => {
+			const { service, child } = await startFakeService();
+			try {
+				const first = service.call('readArchitecture', { id: 1 });
+				const second = service.call('listCloudRegions', { id: 2 });
+				await child.waitForRequests(2);
+				const [req1, req2] = child.requests;
+
+				child.sendRaw(Buffer.concat([
+					reply({ jsonrpc: '2.0', id: req2.id, result: { which: 2 } }),
+					reply({ jsonrpc: '2.0', id: req1.id, result: { which: 1 } }),
+				]));
+
+				assert.deepStrictEqual(await Promise.all([first, second]), [{ which: 1 }, { which: 2 }]);
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('isolates single-request timeouts and ignores late replies without stopping the service', async () => {
+			const { service, child, logService } = await startFakeService();
+			try {
+				const timedOut = service.call('readArchitecture', { slow: true }, 25);
+				const healthy = service.call('listCloudRegions', { fast: true }, 5000);
+				await child.waitForRequests(2);
+				const timedOutId = child.requests[0].id as string;
+				const healthyId = child.requests[1].id as string;
+
+				await assertErrorCode(timedOut, 'REQUEST_TIMEOUT');
+
+				child.send({ jsonrpc: '2.0', id: healthyId, result: { ok: 'healthy' } });
+				assert.deepStrictEqual(await healthy, { ok: 'healthy' });
+
+				// Late reply for the timed-out request must be ignored safely.
+				child.send({ jsonrpc: '2.0', id: timedOutId, result: { ok: 'late' } });
+
+				const followUp = service.call('summarizeState', {});
+				await child.waitForRequests(3);
+				child.send({ jsonrpc: '2.0', id: child.requests[2].id, result: { ok: 'after-late' } });
+				assert.deepStrictEqual(await followUp, { ok: 'after-late' });
+				assert.deepStrictEqual(logService.errors, []);
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('fails closed and stops the service on an unknown response id', async () => {
+			const { service, child, logService } = await startFakeService();
+			try {
+				const pending = service.call('readArchitecture', {});
+				await child.waitForRequests(1);
+
+				child.send({ jsonrpc: '2.0', id: 'request-9999', result: { unexpected: true } });
+				await assertErrorCode(pending, 'INVALID_RPC_RESPONSE');
+				await assertErrorCode(service.call('listCloudRegions', {}), 'SERVICE_UNAVAILABLE');
+				assert.deepStrictEqual(logService.errors, ['[CloudForge Service] INVALID_RPC_RESPONSE']);
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('fails closed and stops the service on a malformed JSON-RPC response envelope', async () => {
+			const { service, child } = await startFakeService();
+			try {
+				const pending = service.call('readArchitecture', {});
+				await child.waitForRequests(1);
+
+				child.send({ jsonrpc: '2.0', id: child.requests[0].id, result: {}, error: { code: -32004 } });
+				await assertErrorCode(pending, 'INVALID_RPC_RESPONSE');
+				await assertErrorCode(service.call('listCloudRegions', {}), 'SERVICE_UNAVAILABLE');
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('maps RPC error replies without stopping the service and rejects pending calls on EOF', async () => {
+			const { service, child } = await startFakeService();
+			try {
+				const denied = service.call('readArchitecture', {});
+				const ok = service.call('listCloudRegions', {});
+				await child.waitForRequests(2);
+
+				child.send({ jsonrpc: '2.0', id: child.requests[0].id, error: { code: -32004, message: 'secret path' } });
+				await assertErrorCode(denied, 'SCOPE_DENIED');
+
+				child.send({ jsonrpc: '2.0', id: child.requests[1].id, result: { regions: ['westus'] } });
+				assert.deepStrictEqual(await ok, { regions: ['westus'] });
+
+				const inflight = service.call('summarizeState', {});
+				await child.waitForRequests(3);
+				child.stdout.end();
+				await assertErrorCode(inflight, 'SERVICE_EOF');
+			} finally {
+				await service.stop();
+			}
+		});
+
+		test('enforces the in-flight request cap and rejects pending calls on stop', async () => {
+			const { service, child } = await startFakeService();
+			const pending: Promise<unknown>[] = [];
+			try {
+				for (let i = 0; i < 64; i++) {
+					pending.push(service.call('summarizeState', { i }));
+				}
+				await child.waitForRequests(64);
+				await assertErrorCode(service.call('summarizeState', { overflow: true }), 'LIMIT_EXCEEDED');
+
+				await service.stop();
+				await Promise.all(pending.map(request => assertErrorCode(request, 'SERVICE_STOPPED')));
+			} finally {
+				await service.stop();
+			}
 		});
 	});
 });

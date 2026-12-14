@@ -1,5 +1,21 @@
 # CloudForge Code OSS handoff
 
+## Windows Verification of Merged Main (PRs #74–#76) & ID-Multiplexed Electron-Main Broker — 14 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`, off `75e346471432`), paired with `cloudforge-backend` `main` (off `90a74cb`). Zero overlap with open PRs (#70, #71, #77, #78).
+- **Task 1 — Full Windows Verification of Merged `main` (`75e346471432`):**
+  - Extension tests (`node --experimental-strip-types --test extensions/cloudforge/test/*.test.ts`): **391/391 passed** (0 failed, 0 skipped).
+  - Studio tests (`npm --prefix extensions/cloudforge/studio test`): **566/566 passed** (0 failed, 0 skipped).
+  - Extension `tsc --noEmit`, Studio `tsc --noEmit`, and Studio bundle build (`node build.ts`, including Deployment Studio `deploy-plan.js/.css`): **0 errors**.
+- **Task 2B — ID-Multiplexed Electron-Main Broker (Eliminating Head-of-Line Blocking):**
+  - `src/vs/code/electron-main/cloudForgeService.ts`: Kept synchronous `initialize` handshake, then replaced head-of-line FIFO `requestQueue` with a continuous response pump (`pumpResponses`) + `pendingRequests: Map<string, PendingRpc>` (cap 64 → `LIMIT_EXCEEDED`) + bounded `timedOutRequestIds` (cap 128) + bounded `CloudForgeResponseReader` queue (cap 192) for coalesced multi-frame stdout chunks. Single-request `REQUEST_TIMEOUT` now isolates and rejects only that caller without killing the service; malformed envelopes or unknown IDs still fail-closed (`INVALID_RPC_RESPONSE` + stop).
+  - `src/vs/code/test/electron-main/cloudForgeService.test.ts`: Added 7 concurrency/timeout/isolation tests (out-of-order replies, coalesced chunks, timeout isolation + late reply ignore, unknown/malformed ID fail-closed, `LIMIT_EXCEEDED` cap, shutdown cleanup).
+- **Checks run here (fresh):**
+  - `tsc --noEmit -p src/tsconfig.json --incremental false` (`cloudForgeService*`): **0 errors**.
+  - Mocha (`cloudForgeService.test.ts` via esbuild): **32/32 passed** (clean natural exit, zero leaked timers).
+  - `node --experimental-strip-types --test extensions/cloudforge/test/cloudTerminal.test.ts`: **2/2 passed**.
+- **Next:** Pair with Backend CLI worker pool on `main`; rebuild `Z:\CFStage\CloudForgeSetup-x64.exe` when the user confirms (either now or after PRs #77/#78 merge).
+
 ## Template store folder (Q10)
 
 Open templates folder now asks the service for the directory it already uses. `templateStorePath` returns `<service_data_dir>/templates` (created when missing) and the library opens that path. The extension does not guess the Rust cache path. If the running sidecar does not have the method, the button still opens the local data folder and says so. The library button says "Open templates folder".
