@@ -609,6 +609,14 @@ suite('CloudForgeServiceChannel', () => {
 		assert.ok(validateCloudForgeServiceParams('auditExportReadiness', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: sha256, engine: 'openTofu' }));
 		assert.strictEqual(validateCloudForgeServiceParams('auditExportReadiness', { workspaceId, architectureId: `${workspaceId}-architecture-1`, engine: 'pulumi' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('auditExportReadiness', { workspaceId, architectureId: `${workspaceId}-architecture-1`, rootPath: 'C:\\Windows' }), undefined);
+		for (const provider of ['azure', 'aws', 'google']) {
+			assert.deepStrictEqual(validateCloudForgeServiceParams('listLiveCloudRegions', { workspaceId, provider }), { workspaceId, provider });
+			for (const override of ['subscriptionId', 'profile', 'projectId', 'endpoint', 'alias', 'scope']) {
+				assert.strictEqual(validateCloudForgeServiceParams('listLiveCloudRegions', { workspaceId, provider, [override]: 'override' }), undefined);
+			}
+		}
+		assert.strictEqual(validateCloudForgeServiceParams('listLiveCloudRegions', { provider: 'azure' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('listLiveCloudRegions', { workspaceId, provider: 'gcp' }), undefined);
 		assert.ok(validateCloudForgeServiceParams('listCloudRegions', {
 			provider: 'azure',
 			scope: { provider: 'azure', cloud: 'AzureCloud', tenantId: 'tenant-1', subscriptionId: 'sub-1' },

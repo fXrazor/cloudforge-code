@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseWebviewMessage } from '../src/canvas/protocol.ts';
-import { parseAwsAvailabilityZonesPayload, parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAwsRdsOfferingsPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzurePostgresSkusPayload, parseAzureStorageSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload, parseGcpGkeVersionsPayload, parseGcpMachineTypesPayload, parseGcpSqlTiersPayload, parseGcpZonesPayload } from '../src/canvas/serviceAdapters.ts';
+import { parseLiveRegions, parseAwsAvailabilityZonesPayload, parseAwsEksVersionsPayload, parseAwsInstanceTypesPayload, parseAwsRdsOfferingsPayload, parseAzureAksVersionsPayload, parseAzureDiskSkusPayload, parseAzurePostgresSkusPayload, parseAzureStorageSkusPayload, parseAzureVmImagesPayload, parseAzureVmSizesPayload, parseGcpGkeVersionsPayload, parseGcpMachineTypesPayload, parseGcpSqlTiersPayload, parseGcpZonesPayload } from '../src/canvas/serviceAdapters.ts';
 
 test('requestAzureVmSizes validates location strictly and rejects shell/batch metacharacters', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'requestAzureVmSizes', location: 'UKSouth' }), {
@@ -263,4 +263,18 @@ test('Studio live inventory bridge messages validate strictly', () => {
 	assert.deepEqual(parseWebviewMessage({ type: 'requestAwsVpcs', region: 'US-East-1' }), { type: 'requestAwsVpcs', region: 'us-east-1' });
 	assert.equal(parseWebviewMessage({ type: 'requestAwsVpcs', region: 'us-east-1;whoami' }), undefined);
 	assert.deepEqual(parseWebviewMessage({ type: 'requestGcpNetworks' }), { type: 'requestGcpNetworks' });
+});
+
+test('live regions accept only a known provider and do not pass account data into Studio', () => {
+	const request = { type: 'requestLiveRegions', provider: 'azure' };
+	assert.deepEqual(parseWebviewMessage(request), request);
+	assert.equal(parseWebviewMessage({ ...request, subscriptionId: 'other' }), undefined);
+	assert.equal(parseWebviewMessage({ ...request, provider: 'other' }), undefined);
+	const region = { name: 'westus2', displayName: 'West US 2', tenantId: 'private', availabilityZones: ['secret'] };
+	const reply = { status: 'ok', provider: 'azure', refreshedAt: '2026-12-14', regions: [region] };
+	assert.deepEqual(parseLiveRegions(reply, 'azure')?.regions, [{ name: 'westus2', displayName: 'West US 2', availabilityZones: [] }]);
+	assert.equal(parseLiveRegions(reply, 'aws'), undefined);
+	assert.equal(parseLiveRegions({ ...reply, status: 'failed' }, 'azure'), undefined);
+	assert.equal(parseLiveRegions({ ...reply, regions: [{ ...region, displayName: 'wrong' }] }, 'azure'), undefined);
+	assert.deepEqual(parseLiveRegions({ ...reply, regions: [] }, 'azure')?.regions, []);
 });

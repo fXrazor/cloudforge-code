@@ -140,7 +140,7 @@ class SidePanelData implements Disposable {
 		} else if (changed) {
 			delete this.signInChecks[changed];
 		}
-		this.host.onCloudConnectionsChanged?.(changed);
+		if (!alias) { this.host.onCloudConnectionsChanged?.(changed); }
 		this.changeEmitter.fire();
 	}
 
@@ -165,9 +165,9 @@ class SidePanelData implements Disposable {
 					this.aliasChecks[key] = check;
 				} else {
 					this.signInChecks[provider] = check;
+					this.host.onCloudConnectionsChanged?.(provider);
 					this.host.onSignInChecked?.(provider, check);
 				}
-				this.host.onCloudConnectionsChanged?.(provider);
 			}
 			return check ? { ok: true, check } : { ok: false, error: result.ok ? 'UNREADABLE' : result.error.code };
 		} finally {

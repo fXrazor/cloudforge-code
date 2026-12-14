@@ -114,6 +114,8 @@ export interface HostViewport {
 }
 
 export interface HostViewState {
+	readonly libraryProvider?: 'azure' | 'aws' | 'gcp';
+	readonly defaultRegions?: Partial<Record<'azure' | 'aws' | 'gcp', string>>;
 	readonly mode: 'visual' | 'technical';
 	readonly theme: 'workbench' | 'light' | 'dark';
 	readonly grid: 'lines' | 'dots' | 'none';
@@ -173,6 +175,7 @@ export interface HostCloudRegion {
 }
 
 export interface HostCloudRegionsPayload {
+	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'unlinked' | 'changed' | 'timedOut';
 	readonly provider: 'azure' | 'aws' | 'google';
 	readonly source: 'authenticatedScopeApi' | 'bundledPublicFallback';
 	readonly refreshedAt: string;
@@ -813,7 +816,7 @@ export type HostInboundMessage =
 	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly steps?: readonly RecoveryHistoryStep[]; readonly scope?: RecoveryHistoryScope; readonly message?: string }
-	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
+	| { readonly type: 'catalogueTypes'; readonly types: readonly { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] }[] }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
@@ -834,7 +837,6 @@ export type HostInboundMessage =
 	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
 	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
-	| { readonly type: 'clearLiveOfferings' }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -909,6 +911,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }

@@ -158,6 +158,7 @@ export interface CanvasPanelHost {
 	onListRecoveryHistory?(workspaceId: string, architectureId: string): Promise<{ readonly ok: true; readonly snapshots: readonly CanvasRecoverySnapshot[]; readonly steps: readonly CanvasHistoryStep[]; readonly scope?: CanvasHistoryScope } | { readonly ok: false; readonly message: string }>;
 	/** Runs the same guarded restore as the command palette for one saved copy. */
 	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
+	onLoadLiveRegions?(workspaceId: string, provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
 	/** Public Azure list prices for VM sizes in a region. Needs no sign-in or workspace. */
@@ -419,23 +420,15 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
 	}
 
-	/** Clears cached live cloud offerings/inventory in the Studio webview after an account switch. */
-	clearLiveOfferings(): void {
-		if (this.panel && this.ready) {
-			this.post({ type: 'clearLiveOfferings' });
-		}
-	}
 
-	/** Re-sends imported-schema palette types, for example after a provider schema import. */
+	private catalogueRequest = 0;
+	/** Replace the full inventory in one message, including providers that disappeared. */
 	refreshCatalogueTypes(): void {
-		if (!this.panel || !this.ready || !this.host.onLoadCatalogueTypes) {
-			return;
-		}
-		void this.host.onLoadCatalogueTypes().then(list => {
-			for (const types of list) {
-				if (this.ready) {
-					this.post({ type: 'catalogueTypes', types });
-				}
+		if (!this.panel || !this.ready || !this.host.onLoadCatalogueTypes) { return; }
+		const request = ++this.catalogueRequest;
+		void this.host.onLoadCatalogueTypes().then(types => {
+			if (this.ready && request === this.catalogueRequest) {
+				this.post({ type: 'catalogueTypes', types });
 			}
 		}).catch(() => { });
 	}
@@ -801,13 +794,28 @@ export class CloudForgeCanvasPanel implements Disposable {
 			&& this.graph?.architectureId === graph.architectureId;
 	}
 
+	private readonly regionRequest = { azure: 0, aws: 0, google: 0 };
+
+	private async refreshRegions(provider: 'azure' | 'aws' | 'google'): Promise<void> {
+		const graph = this.graph;
+		if (!this.ready || !graph || !this.host.onLoadLiveRegions) { return; }
+		const request = ++this.regionRequest[provider];
+		const fallback = { provider, source: 'bundledPublicFallback' as const, refreshedAt: '', stale: false, isFallback: true, regions: [] };
+		this.post({ type: 'cloudRegions', data: { ...fallback, discovery: 'loading' } });
+		const data = await this.host.onLoadLiveRegions(graph.workspaceId, provider).catch(() => ({ ...fallback, discovery: 'failed' as const }));
+		if (this.ready && request === this.regionRequest[provider] && this.graph?.workspaceId === graph.workspaceId && this.graph.architectureId === graph.architectureId) {
+			this.post({ type: 'cloudRegions', data });
+		}
+	}
+
 	private readonly offeringGeneration = { azure: 0, aws: 0, google: 0 };
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const cloud of ['azure', 'aws', 'google'] as const) {
-			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; }
+			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; this.regionRequest[cloud]++; }
 		}
 		this.post({ type: 'invalidateOfferings', provider });
+		if (provider) { void this.refreshRegions(provider); }
 	}
 
 	private async handleMessage(raw: unknown): Promise<void> {
@@ -842,19 +850,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 						}
 					}).catch(() => { });
 				}
-				if (this.host.onLoadCatalogueTypes) {
-					void this.host.onLoadCatalogueTypes().then(list => {
-						for (const types of list) {
-							if (this.ready && types.resources.length > 0) {
-								this.post({ type: 'catalogueTypes', types });
-							}
-						}
-					}).catch(() => { });
-				}
+				this.refreshCatalogueTypes();
 				if (this.host.onLoadCloudRegions) {
 					for (const provider of ['azure', 'aws', 'google'] as const) {
+						const request = this.regionRequest[provider];
 						void this.host.onLoadCloudRegions(provider).then(data => {
-							if (this.ready && data && data.regions.length > 0) {
+							if (this.ready && request === this.regionRequest[provider] && data && data.regions.length > 0) {
 								this.post({ type: 'cloudRegions', data });
 							}
 						}).catch(() => { });
@@ -1164,6 +1165,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'requestLiveRegions':
+				await this.refreshRegions(message.provider);
+				return;
 			case 'requestAzureVmSizes': {
 				const graph = this.graph;
 				if (!graph || !this.host.onLoadAzureVmSizes) {
@@ -2114,6 +2118,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const { panel } of this.tabs.values()) { panel.invalidateOfferings(provider); }
+		this.start.invalidateOfferings(provider);
 	}
 
 	/** The canvas the Timeline's session view follows: the focused one, else the current architecture's. */
@@ -2223,10 +2228,9 @@ export class CloudForgeCanvasTabs implements Disposable {
 	selectNode(nodeId: string | null): void { this.active().selectNode(nodeId); }
 	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
 	cancelValidation(): void { this.active().cancelValidation(); }
-	refreshCatalogueTypes(): void { this.active().refreshCatalogueTypes(); }
-	clearLiveOfferings(): void {
-		for (const { panel } of this.tabs.values()) { panel.clearLiveOfferings(); }
-		this.start.clearLiveOfferings();
+	refreshCatalogueTypes(): void {
+		for (const { panel } of this.tabs.values()) { panel.refreshCatalogueTypes(); }
+		this.start.refreshCatalogueTypes();
 	}
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }

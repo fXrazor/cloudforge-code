@@ -124,6 +124,7 @@ import {
 	parseAzureVmImagesPayload,
 	parseAzureVmSizesPayload,
 	parseCloudRegionsPayload,
+	parseLiveRegions,
 	parseDependencyReport,
 	parseDetectedEngines,
 	parseDraftSaveApply,
@@ -1311,7 +1312,8 @@ export function activate(context: ExtensionContext): void {
 	let focusedSaveToken: string | undefined;
 	let validationAttempt = 0;
 	let lastValidationRunId: string | null = null;
-	let cachedCatalogueSnapshots: readonly CanvasCatalogueSnapshot[] | undefined;
+	let cachedCatalogueSnapshots: Promise<readonly CanvasCatalogueSnapshot[]> | undefined;
+	let cachedCatalogueTypes: Promise<readonly CanvasCatalogueTypes[]> | undefined;
 	const cachedLiveSchemas = new Map<string, FormSchema | null>();
 	const selectedSchemaKeys = new Map<string, string>();
 	const selectedSchemaSnapshots = new Map<string, CanvasCatalogueSnapshot>();
@@ -1786,7 +1788,8 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	function clearLiveOfferingsCaches(provider?: CloudProvider): void {
-		canvasRef.current?.invalidateOfferings(provider);
+		liveRegions.clear();
+		resetCloudInventory(provider);
 		if (!provider || provider === 'azure') {
 			cachedAzureVmSizes.clear();
 			cachedAzureAksVersions.clear();
@@ -1816,7 +1819,7 @@ export function activate(context: ExtensionContext): void {
 			cachedGcpComputeQuotas.clear();
 			cachedGcpSecrets.clear();
 		}
-		canvasRef.current?.clearLiveOfferings();
+		canvasRef.current?.invalidateOfferings(provider);
 	}
 
 	async function openGuardedCloudTerminal(selectedProvider?: CloudProvider, intent: CloudTerminalIntent = 'shell', overrideCommand?: string): Promise<void> {
@@ -1900,6 +1903,27 @@ export function activate(context: ExtensionContext): void {
 				}
 			});
 		}
+	}
+
+	// Share only concurrent requests across open tabs. A connection change always
+	// starts a new read, even if the provider and workspace identifiers are unchanged.
+	const liveRegions = new Map<string, Promise<CanvasCloudRegionsPayload>>();
+	function loadLiveRegions(workspaceId: string, provider: CloudProvider): Promise<CanvasCloudRegionsPayload> {
+		const key = JSON.stringify([workspaceId, provider]);
+		const pending = liveRegions.get(key);
+		if (pending) { return pending; }
+		const request = (async (): Promise<CanvasCloudRegionsPayload> => {
+			const result = workspace.isTrusted ? await callService<unknown>('listLiveCloudRegions', { workspaceId, provider }) : undefined;
+			const raw = result?.ok ? result.value : undefined;
+			const live = parseLiveRegions(raw, provider);
+			if (live) { return live; }
+			const status = raw && typeof raw === 'object' && 'status' in raw ? raw.status : undefined;
+			const discovery = status === 'unlinked' || status === 'credentials' || status === 'changed' || status === 'timedOut' ? status : 'failed';
+			const offline = await loadCloudRegions(provider);
+			return { provider, source: 'bundledPublicFallback', refreshedAt: '', stale: false, isFallback: true, regions: [], ...offline, discovery };
+		})().finally(() => { if (liveRegions.get(key) === request) { liveRegions.delete(key); } });
+		liveRegions.set(key, request);
+		return request;
 	}
 
 	async function loadCloudRegions(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined> {
@@ -2398,35 +2422,38 @@ export function activate(context: ExtensionContext): void {
 		});
 	}
 
-	async function loadCatalogueSnapshots(): Promise<readonly CanvasCatalogueSnapshot[]> {
-		if (cachedCatalogueSnapshots !== undefined) {
-			return cachedCatalogueSnapshots;
-		}
-		const result = await callService<unknown>('listCatalogueSnapshots', {});
-		if (!result.ok) {
-			return [];
-		}
-		cachedCatalogueSnapshots = parseCatalogueSnapshots(result.value);
-		return cachedCatalogueSnapshots;
+	// The webview and startup warm-up often arrive together. Share the in-flight
+	// reads as well as their results. An invalidated request cannot refill the cache.
+	function invalidateCatalogue(): void {
+		cachedCatalogueSnapshots = undefined;
+		cachedCatalogueTypes = undefined;
 	}
 
-	let cachedCatalogueTypes: readonly CanvasCatalogueTypes[] | undefined;
-	async function loadCatalogueTypes(): Promise<readonly CanvasCatalogueTypes[]> {
-		if (cachedCatalogueTypes !== undefined) {
-			return cachedCatalogueTypes;
-		}
-		const out: CanvasCatalogueTypes[] = [];
-		for (const { provider, snapshot } of newestPaletteSnapshots(await loadCatalogueSnapshots())) {
-			const result = await callService<unknown>('listCatalogueTypes', {
-				key: { address: snapshot.address, version: snapshot.version, formatVersion: snapshot.formatVersion, sha256: snapshot.sha256 },
-			});
-			const types = result.ok ? parseCatalogueTypes(result.value, provider, snapshot.version) : undefined;
-			if (types) {
-				out.push(types);
-			}
-		}
-		cachedCatalogueTypes = out;
-		return out;
+	function loadCatalogueSnapshots(): Promise<readonly CanvasCatalogueSnapshot[]> {
+		if (cachedCatalogueSnapshots) { return cachedCatalogueSnapshots; }
+		const request = callService<unknown>('listCatalogueSnapshots', {}).then(result => {
+			if (result.ok) { return parseCatalogueSnapshots(result.value); }
+			if (cachedCatalogueSnapshots === request) { invalidateCatalogue(); }
+			return [];
+		});
+		cachedCatalogueSnapshots = request;
+		return request;
+	}
+
+	function loadCatalogueTypes(): Promise<readonly CanvasCatalogueTypes[]> {
+		if (cachedCatalogueTypes) { return cachedCatalogueTypes; }
+		const request = loadCatalogueSnapshots().then(async snapshots => {
+			const types = await Promise.all(newestPaletteSnapshots(snapshots).map(async ({ provider, snapshot }) => {
+				const result = await callService<unknown>('listCatalogueTypes', {
+					key: { address: snapshot.address, version: snapshot.version, formatVersion: snapshot.formatVersion, sha256: snapshot.sha256 },
+				});
+				return result.ok ? parseCatalogueTypes(result.value, provider, snapshot.version) : undefined;
+			}));
+			if (types.includes(undefined) && cachedCatalogueTypes === request) { cachedCatalogueTypes = undefined; }
+			return types.filter((entry): entry is CanvasCatalogueTypes => !!entry);
+		});
+		cachedCatalogueTypes = request;
+		return request;
 	}
 
 	async function loadResourceSchema(kind: 'resource' | 'dataSource', typeName: string): Promise<FormSchema | null> {
@@ -2964,6 +2991,7 @@ export function activate(context: ExtensionContext): void {
 			return result.ok ? parseSchemaPreview(result.value, resourceId, snap.version) ?? null : null;
 		},
 		onLoadCloudRegions: loadCloudRegions,
+		onLoadLiveRegions: loadLiveRegions,
 		onLoadAzureVmSizes: loadAzureVmSizes,
 		onLoadAzureVmPrices: loadAzureVmPrices,
 		onLoadAzureAksVersions: loadAzureAksVersions,
@@ -4476,8 +4504,7 @@ export function activate(context: ExtensionContext): void {
 			showServiceError(imported.error);
 			return;
 		}
-		cachedCatalogueSnapshots = undefined;
-		cachedCatalogueTypes = undefined;
+		invalidateCatalogue();
 		cachedLiveSchemas.clear();
 		canvas.refreshCatalogueTypes();
 		const graph = provider.getGraph();
@@ -4576,8 +4603,9 @@ export function activate(context: ExtensionContext): void {
 				}
 			}
 		});
-		cachedCatalogueSnapshots = undefined;
+		invalidateCatalogue();
 		cachedLiveSchemas.clear();
+		canvas.refreshCatalogueTypes();
 		const graph = provider.getGraph();
 		if (graph) {
 			canvas.updateIfOpen(toCanvasSnapshot(graph, currentArchitectureName));
@@ -4694,8 +4722,9 @@ export function activate(context: ExtensionContext): void {
 			}
 		}
 		if (extracts.length) {
-			cachedCatalogueSnapshots = undefined;
+			invalidateCatalogue();
 			cachedLiveSchemas.clear();
+			canvas.refreshCatalogueTypes();
 		}
 		const current = provider.getGraph();
 		if (!current || current.architectureId !== graph.architectureId) {
@@ -4769,7 +4798,7 @@ export function activate(context: ExtensionContext): void {
 			return undefined;
 		}
 		const inventory = parseMirrorInventory(listed.value);
-		cachedCatalogueSnapshots = undefined;
+		invalidateCatalogue();
 		const snapshots = await loadCatalogueSnapshots();
 		const graph = provider.getGraph();
 		const report = graph ? await inspectArchitectureDependencies(graph.workspaceId, graph.architectureId, graph.sourceRevision) : undefined;
@@ -5990,8 +6019,9 @@ export function activate(context: ExtensionContext): void {
 			showServiceError(extracted.error);
 			return;
 		}
-		cachedCatalogueSnapshots = undefined;
+		invalidateCatalogue();
 		cachedLiveSchemas.clear();
+		canvas.refreshCatalogueTypes();
 		const graph = provider.getGraph();
 		if (graph) {
 			canvas.updateIfOpen(toCanvasSnapshot(graph, currentArchitectureName));
@@ -6404,7 +6434,7 @@ export function activate(context: ExtensionContext): void {
 	let cloudOpsAzureKeyVaults: { loading: boolean; data?: AzureKeyVaultsPayload } | undefined;
 	let cloudOpsAwsSecrets: { loading: boolean; data?: AwsSecretsPayload } | undefined;
 	let cloudOpsGcpSecrets: { loading: boolean; data?: GcpSecretsPayload } | undefined;
-	let cloudOpsAzureLocation = 'uksouth';
+	let cloudOpsAzureLocation = '';
 	let cloudOpsAwsRegion = 'us-east-1';
 	let cloudOpsGcpLocation = 'us-central1';
 	const cloudStatusBar = window.createStatusBarItem(StatusBarAlignment.Left, 90);
@@ -6447,29 +6477,45 @@ export function activate(context: ExtensionContext): void {
 		}
 	};
 
+	let connectionRequest = 0;
+	const accountRevision = { azure: 0, aws: 0, google: 0 };
+	function resetCloudInventory(changed?: CloudProvider): void {
+		if (!changed) { cloudOpsConnections = undefined; }
+		for (const key of ['azure', 'aws', 'google'] as const) {
+			if (changed && changed !== key) { continue; }
+			accountRevision[key]++;
+			delete cloudOpsDefaultAccounts[key];
+			delete cloudOpsChecks[key];
+			cloudOpsChecking.delete(key);
+		}
+		if (!changed || changed === 'azure') {
+			cloudOpsAzureQuotas = undefined;
+			cloudOpsAzureRgs = undefined;
+			cloudOpsAzureKeyVaults = undefined;
+		}
+		if (!changed || changed === 'aws') {
+			cloudOpsAwsQuotas = undefined;
+			cloudOpsAwsVpcs = undefined;
+			cloudOpsAwsSecrets = undefined;
+		}
+		if (!changed || changed === 'google') {
+			cloudOpsGcpQuotas = undefined;
+			cloudOpsGcpNetworks = undefined;
+			cloudOpsGcpSecrets = undefined;
+		}
+		renderCloudOps();
+	}
+
 	const refreshCloudOpsConnections = async () => {
+		const request = ++connectionRequest;
 		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
 		if (!workspaceId) {
 			cloudOpsConnections = undefined;
-			delete cloudOpsChecks.azure;
-			delete cloudOpsChecks.aws;
-			delete cloudOpsChecks.google;
-			delete cloudOpsDefaultAccounts.azure;
-			delete cloudOpsDefaultAccounts.aws;
-			delete cloudOpsDefaultAccounts.google;
-			cloudOpsAzureQuotas = undefined;
-			cloudOpsAwsQuotas = undefined;
-			cloudOpsGcpQuotas = undefined;
-			cloudOpsAzureRgs = undefined;
-			cloudOpsAwsVpcs = undefined;
-			cloudOpsGcpNetworks = undefined;
-			cloudOpsAzureKeyVaults = undefined;
-			cloudOpsAwsSecrets = undefined;
-			cloudOpsGcpSecrets = undefined;
-			renderCloudOps();
+			resetCloudInventory();
 			return;
 		}
 		const res = await callService<unknown>('listCloudConnections', { workspaceId });
+		if (request !== connectionRequest) { return; }
 		if (res.ok) {
 			cloudOpsConnections = parseCloudConnections(res.value);
 			for (const conn of cloudOpsConnections ?? []) {
@@ -6482,6 +6528,7 @@ export function activate(context: ExtensionContext): void {
 	const checkCloudOpsSignIn = async (targetProvider: CloudProvider) => {
 		const workspaceId = provider.getGraph()?.workspaceId ?? projectControllerRef.current?.current?.workspaceId;
 		if (!workspaceId) { return; }
+		const revision = accountRevision[targetProvider];
 		cloudOpsChecking.add(targetProvider);
 		renderCloudOps();
 		try {
@@ -6489,14 +6536,16 @@ export function activate(context: ExtensionContext): void {
 			if (conn?.linked) {
 				delete cloudOpsDefaultAccounts[targetProvider];
 				const res = await callService<unknown>('checkCloudSignIn', { workspaceId, provider: targetProvider });
+				if (revision !== accountRevision[targetProvider]) { return; }
 				const parsed = res.ok ? parseSignInCheck(res.value) : undefined;
 				if (parsed) {
-					cloudOpsChecks[targetProvider] = parsed;
 					clearLiveOfferingsCaches(targetProvider);
+					cloudOpsChecks[targetProvider] = parsed;
 				}
 			} else {
 				// Provider is not linked to the project yet: probe read-only CLI sign-in via listCloudAccounts
 				const res = await callService<unknown>('listCloudAccounts', { workspaceId, provider: targetProvider });
+				if (revision !== accountRevision[targetProvider]) { return; }
 				const list = res.ok ? parseCloudAccountList(res.value) : undefined;
 				if (list) {
 					const picked = list.status === 'ok' ? pickDefaultCloudAccount(list.accounts) : undefined;
@@ -6515,7 +6564,7 @@ export function activate(context: ExtensionContext): void {
 				}
 			}
 		} finally {
-			cloudOpsChecking.delete(targetProvider);
+			if (revision === accountRevision[targetProvider]) { cloudOpsChecking.delete(targetProvider); }
 			renderCloudOps();
 		}
 	};
@@ -6587,9 +6636,11 @@ export function activate(context: ExtensionContext): void {
 						case 'checkAzureQuotas': {
 							if (!workspaceId) { return; }
 							cloudOpsAzureLocation = msg.location;
-							cloudOpsAzureQuotas = { loading: true, data: cloudOpsAzureQuotas?.data };
+							const pending = { loading: true };
+							cloudOpsAzureQuotas = pending;
 							renderCloudOps();
 							const data = await loadAzureComputeQuotas(workspaceId, msg.location);
+							if (cloudOpsAzureQuotas !== pending) { return; }
 							cloudOpsAzureQuotas = { loading: false, data };
 							renderCloudOps();
 							return;
@@ -6597,9 +6648,11 @@ export function activate(context: ExtensionContext): void {
 						case 'checkAwsQuotas': {
 							if (!workspaceId) { return; }
 							cloudOpsAwsRegion = msg.region;
-							cloudOpsAwsQuotas = { loading: true, data: cloudOpsAwsQuotas?.data };
+							const pending = { loading: true };
+							cloudOpsAwsQuotas = pending;
 							renderCloudOps();
 							const data = await loadAwsComputeQuotas(workspaceId, msg.region);
+							if (cloudOpsAwsQuotas !== pending) { return; }
 							cloudOpsAwsQuotas = { loading: false, data };
 							renderCloudOps();
 							return;
@@ -6607,18 +6660,22 @@ export function activate(context: ExtensionContext): void {
 						case 'checkGcpQuotas': {
 							if (!workspaceId) { return; }
 							cloudOpsGcpLocation = msg.location;
-							cloudOpsGcpQuotas = { loading: true, data: cloudOpsGcpQuotas?.data };
+							const pending = { loading: true };
+							cloudOpsGcpQuotas = pending;
 							renderCloudOps();
 							const data = await loadGcpComputeQuotas(workspaceId, msg.location);
+							if (cloudOpsGcpQuotas !== pending) { return; }
 							cloudOpsGcpQuotas = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
 						case 'listAzureResourceGroups': {
 							if (!workspaceId) { return; }
-							cloudOpsAzureRgs = { loading: true, data: cloudOpsAzureRgs?.data };
+							const pending = { loading: true };
+							cloudOpsAzureRgs = pending;
 							renderCloudOps();
 							const data = await loadAzureResourceGroups(workspaceId);
+							if (cloudOpsAzureRgs !== pending) { return; }
 							cloudOpsAzureRgs = { loading: false, data };
 							renderCloudOps();
 							return;
@@ -6626,27 +6683,33 @@ export function activate(context: ExtensionContext): void {
 						case 'listAwsVpcs': {
 							if (!workspaceId) { return; }
 							cloudOpsAwsRegion = msg.region;
-							cloudOpsAwsVpcs = { loading: true, data: cloudOpsAwsVpcs?.data };
+							const pending = { loading: true };
+							cloudOpsAwsVpcs = pending;
 							renderCloudOps();
 							const data = await loadAwsVpcs(workspaceId, msg.region);
+							if (cloudOpsAwsVpcs !== pending) { return; }
 							cloudOpsAwsVpcs = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
 						case 'listGcpNetworks': {
 							if (!workspaceId) { return; }
-							cloudOpsGcpNetworks = { loading: true, data: cloudOpsGcpNetworks?.data };
+							const pending = { loading: true };
+							cloudOpsGcpNetworks = pending;
 							renderCloudOps();
 							const data = await loadGcpNetworks(workspaceId);
+							if (cloudOpsGcpNetworks !== pending) { return; }
 							cloudOpsGcpNetworks = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
 						case 'loadAzureKeyVaults': {
 							if (!workspaceId) { return; }
-							cloudOpsAzureKeyVaults = { loading: true, data: cloudOpsAzureKeyVaults?.data };
+							const pending = { loading: true };
+							cloudOpsAzureKeyVaults = pending;
 							renderCloudOps();
 							const data = await loadAzureKeyVaults(workspaceId);
+							if (cloudOpsAzureKeyVaults !== pending) { return; }
 							cloudOpsAzureKeyVaults = { loading: false, data };
 							renderCloudOps();
 							return;
@@ -6654,18 +6717,22 @@ export function activate(context: ExtensionContext): void {
 						case 'loadAwsSecrets': {
 							if (!workspaceId) { return; }
 							cloudOpsAwsRegion = msg.region;
-							cloudOpsAwsSecrets = { loading: true, data: cloudOpsAwsSecrets?.data };
+							const pending = { loading: true };
+							cloudOpsAwsSecrets = pending;
 							renderCloudOps();
 							const data = await loadAwsSecrets(workspaceId, msg.region);
+							if (cloudOpsAwsSecrets !== pending) { return; }
 							cloudOpsAwsSecrets = { loading: false, data };
 							renderCloudOps();
 							return;
 						}
 						case 'loadGcpSecrets': {
 							if (!workspaceId) { return; }
-							cloudOpsGcpSecrets = { loading: true, data: cloudOpsGcpSecrets?.data };
+							const pending = { loading: true };
+							cloudOpsGcpSecrets = pending;
 							renderCloudOps();
 							const data = await loadGcpSecrets(workspaceId);
+							if (cloudOpsGcpSecrets !== pending) { return; }
 							cloudOpsGcpSecrets = { loading: false, data };
 							renderCloudOps();
 							return;

@@ -191,6 +191,7 @@ export interface CanvasCloudRegion {
 }
 
 export interface CanvasCloudRegionsPayload {
+	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'unlinked' | 'changed' | 'timedOut';
 	readonly provider: 'azure' | 'aws' | 'google';
 	readonly source: 'authenticatedScopeApi' | 'bundledPublicFallback';
 	readonly refreshedAt: string;
@@ -811,6 +812,8 @@ export interface CanvasLiveProjectionPayload {
 }
 
 export interface CanvasViewState {
+	readonly libraryProvider?: 'azure' | 'aws' | 'gcp';
+	readonly defaultRegions?: Partial<Record<'azure' | 'aws' | 'gcp', string>>;
 	readonly mode: CanvasViewMode;
 	readonly theme: CanvasTheme;
 	readonly grid: CanvasGridMode;
@@ -1132,7 +1135,7 @@ export type ExtensionToWebviewMessage =
 	}
 	| {
 		readonly type: 'catalogueTypes';
-		readonly types: CanvasCatalogueTypes;
+		readonly types: readonly CanvasCatalogueTypes[];
 	}
 	| {
 		/** Rust `readResourceValues` result for the current graph revision (passed through; Studio validates). */
@@ -1236,9 +1239,6 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'gcpNetworks';
 		readonly data: CanvasGcpNetworksPayload;
-	}
-	| {
-		readonly type: 'clearLiveOfferings';
 	}
 	| {
 		readonly type: 'dependencyReport';
@@ -1390,6 +1390,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
@@ -1626,6 +1627,15 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 	const focusedWorkspaceOpen = typeof value.focusedWorkspaceOpen === 'boolean' && selectedId !== null ? value.focusedWorkspaceOpen : false;
 	const inspectorOpen = typeof value.inspectorOpen === 'boolean' ? value.inspectorOpen : fallback.inspectorOpen;
 	const listOpen = typeof value.listOpen === 'boolean' ? value.listOpen : fallback.listOpen;
+	const defaultRegions: NonNullable<CanvasViewState['defaultRegions']> = {};
+	if (isRecord(value.defaultRegions)) {
+		for (const provider of ['azure', 'aws', 'gcp'] as const) {
+			const region = value.defaultRegions[provider];
+			if (typeof region === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9 ()_.-]{0,127}$/.test(region)) {
+				defaultRegions[provider] = region;
+			}
+		}
+	}
 	const snapToGrid = typeof value.snapToGrid === 'boolean' ? value.snapToGrid : fallback.snapToGrid;
 
 	const collapsedGroups: string[] = [];
@@ -1851,6 +1861,8 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		nodePositions,
 		checkpoints,
 		sampleContext,
+		...(value.libraryProvider === 'azure' || value.libraryProvider === 'aws' || value.libraryProvider === 'gcp' ? { libraryProvider: value.libraryProvider } : {}),
+		...(Object.keys(defaultRegions).length ? { defaultRegions } : {}),
 		...(graph ? { graph } : {}),
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
@@ -2141,6 +2153,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'requestModule', modulePath };
 		}
+		case 'requestLiveRegions':
+			return (value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google') && Object.keys(value).length === 2
+				? { type: 'requestLiveRegions', provider: value.provider } : undefined;
 		case 'requestAzureVmSizes':
 		case 'requestAzureVmPrices':
 		case 'requestAzureAksVersions':
