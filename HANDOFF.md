@@ -1,5 +1,23 @@
 # CloudForge Code OSS handoff
 
+## Azure subscription switching and Studio handoff — 14 December 2026
+
+Codex integrated the desktop and Rust service on codex/build-20261213 for local main. The paired source commits are ec0111e24918ab3eb5164e2d0c843a8acb97527d in CloudForge-Code and 7d87263467bfc95ca3706def26e8d900a343b7d3 in CloudForge-Backend. They include desktop upstream 57a7d278eb30 and backend upstream 90a74cb. The previous merge conflicts are resolved. Protocol 1 adds the signInRequired status to listLiveCloudRegions.
+
+### Using Azure in Studio
+
+Open a trusted project and an architecture, choose Azure in Resources, then choose **Subscription…**. Select a subscription from the native picker. This changes the project's default Azure deployment target. Sign in with `az login` first if needed. For a user account, no app registration or client secret is required. The subscription picker does not change the Azure CLI global default. Use **Check live** or **Refresh** to retry.
+
+- Desktop ownership covers the Studio catalogue, webview protocol, extension command routing, account picker, stale inventory handling and broker tests. The selected subscription's name replaces the old label. Studio cannot supply a subscription ID or command.
+- Rust ownership covers service/src/credentials/live_regions.rs, service/src/main.rs, the Cargo manifest and lock, and docs/protocol/cloudforge-service-v1.md. The pinned Azure Resource Manager client receives a request-scoped TokenCredential. The guarded CLI obtains a short-lived ARM token for the chosen subscription. Rust checks tenant, subscription, token type and expiry before the native SDK requests locations. Explicit service-principal links retain their own credentials. The token never goes to Studio.
+- The integration also includes provider-aware catalogues, region defaults, deployment events and both deployment views, Restore Center, FinOps and the Terraform review fix. Existing SKU and inventory actions remain separate from region discovery.
+
+### Verification and next action
+
+Both TypeScript checks, the production Studio preview build, 577 Studio tests, 396 extension tests and 408 Rust tests passed. One manual Rust graph benchmark was ignored. Native SDK HTTP fixtures tested two subscriptions and rejected mismatched or expired session tokens. Browser checks exercised the subscription button, unavailable regions, expired sign-in guidance and provider switching with a simulated host. No real Azure credentials, deployment, installed desktop or installer were used for these checks.
+
+Before release, verify the signed-in workflow against two authorized Azure subscriptions in a trusted desktop, including the unchanged global default. Packaging remains paused after earlier disk errors. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. The source recovery folder is C:/Users/dalep/.codex/cloudforge-source-20261214/azure-session. Desktop integration checkout is C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code. Backend integration checkout is C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend.
+
 ## Save-hold and review fixes merged onto current main
 
 `fXrazor/snipefish` was one commit ahead of an older main and far behind `origin/main` `75e346471432` (FinOps, Deployment Studio, live canvas sync). That commit is now merged in.
@@ -14,7 +32,7 @@ Next code, in this order:
 2. FinOps on this main still has no observed billing, no usage-based estimates, no canvas cost badges, no plan-review cost delta, and no currency conversion. That is the newest product gap.
 3. Q15–Q18 stay manual: the caret case, a live save, a screen reader pass, and the Windows installer. The old Auto/Restricted check is stale. Main removed that sync mode.
 
-## Native SDK region discovery — 14 December 2026
+## Earlier SDK checkpoint — superseded by Azure session support
 
 Codex coordinated the same two codex/build-20261213 worktrees listed below. Desktop base 6012865b7945e43603e6358808899afb250f3b67 includes the pending merge in the working files. Backend base f6256227c0a86836806f92a5f35eeeaba11f5485 has uncommitted protocol 1, Cargo, credentials and test changes. The native SDK request is listLiveCloudRegions. The offline listCloudRegions contract remains read-only and unchanged.
 
@@ -24,11 +42,11 @@ The broker restricts input to workspace and provider. The extension and canvas i
 
 Verification passed for the extension and Studio TypeScript checks, production browser preview, 576 Studio tests including the bundled broker and panel race tests, 395 extension tests, and 406 Rust tests. The manual Rust graph benchmark was ignored. Native SDK tests use loopback HTTP fixtures with synthetic credentials. Browser tests use simulated host messages. No customer account, infrastructure change or signed installer was exercised. The new recovery copies are under C:/Users/dalep/.codex/cloudforge-source-20261214/native-regions. Keep packaging paused pending storage recovery and verify with real linked accounts in a trusted desktop before release.
 
-## Studio integration and provider audit — 14 December 2026
+## Earlier Studio integration and provider audit — merge now resolved
 
-Codex coordinated both codex/build-20261213 branches. Desktop C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code is at 6012865b7945e43603e6358808899afb250f3b67 with d4da431af24e resolved in source. The merge index on Z remains pending. Backend C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend is at f6256227c0a86836806f92a5f35eeeaba11f5485. Both desktop deployment views use the protocol 1 cursor stream. The service includes duplicate declaration diagnostics and a corrected Windows path fixture in service/src/deploy.rs that verifies diagnostic redaction.
+Codex coordinated both codex/build-20261213 branches. Desktop C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code is at 6012865b7945e43603e6358808899afb250f3b67 with d4da431af24e resolved in source. The pending merge was completed on 14 December. Backend C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend is at f6256227c0a86836806f92a5f35eeeaba11f5485. Both desktop deployment views use the protocol 1 cursor stream. The service includes duplicate declaration diagnostics and a corrected Windows path fixture in service/src/deploy.rs that verifies diagnostic redaction.
 
-Both TypeScript checks passed. Studio passed 573 tests, the extension passed 394 and the service passed 402 with the manual graph performance test ignored. Windows reported disk and NTFS delayed write failures on Z during release compilation and dependency installation. The user paused packaging. No new installer was published. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. Recovery patches in C:/Users/dalep/.codex/cloudforge-source-20261214 target desktop 75e3464714327192e947456a31dcd92e557db779 and Backend 45c4f18942b5f9a484463d0864330287569bc415. Once storage is stable, check both repositories and finish the desktop merge. When packaging resumes, rebuild both components cleanly under Z:/CFStage.
+Both TypeScript checks passed. Studio passed 573 tests, the extension passed 394 and the service passed 402 with the manual graph performance test ignored. Windows reported disk and NTFS delayed write failures on Z during release compilation and dependency installation. The user paused packaging. No new installer was published. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. Recovery patches in C:/Users/dalep/.codex/cloudforge-source-20261214 target desktop 75e3464714327192e947456a31dcd92e557db779 and Backend 45c4f18942b5f9a484463d0864330287569bc415. When packaging resumes, rebuild both components cleanly under Z:/CFStage.
 
 ### Findings and changes
 
