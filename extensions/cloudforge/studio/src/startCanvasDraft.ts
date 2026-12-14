@@ -110,3 +110,15 @@ function defaultStorage(): StartCanvasDraftStorage | undefined {
 		return undefined;
 	}
 }
+
+/** A quick sketch's canvas as the host sent it back; null when it is not a canvas model. Empty is allowed. */
+export function parseSketchArchitecture(value: unknown): Architecture | null {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) {
+		return null;
+	}
+	const arch = value as Partial<Architecture>;
+	if (typeof arch.name !== 'string' || !Array.isArray(arch.resources) || !Array.isArray(arch.items) || !Array.isArray(arch.connections)) {
+		return null;
+	}
+	return arch as Architecture;
+}

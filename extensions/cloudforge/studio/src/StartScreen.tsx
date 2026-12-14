@@ -2,36 +2,62 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { FolderOpen, FolderPlus, LayoutGrid, PenLine, Plus, Workflow } from 'lucide-react';
-import type { HostStartAction, HostStartContext } from './webviewBridge.ts';
+import { useState } from 'react';
+import { FolderOpen, FolderPlus, LayoutGrid, PenLine, Plus, RotateCcw, Trash2, Workflow } from 'lucide-react';
+import { sketchAge, sketchContents } from './quickSketch.ts';
+import type { HostSketchSummary, HostStartAction, HostStartContext } from './webviewBridge.ts';
+
+export interface StartScreenSketches {
+	readonly recent: readonly HostSketchSummary[];
+	readonly deleted: readonly HostSketchSummary[];
+	open(id: string): void;
+	remove(id: string): void;
+	restore(id: string): void;
+}
 
 /**
- * Shown over the canvas inside CloudForge when no architecture is open, so a fresh window starts
- * from a project and a blank architecture instead of the built-in sample.
+ * Shown over the canvas inside CloudForge when no architecture is open. Two ways in: a quick sketch
+ * (no name, no folder, kept on this computer) or a project set up on one page. Recent sketches
+ * are listed so nothing drawn here seems to disappear.
  */
-export function StartScreen({ context, onAction, onDraw }: { context: HostStartContext; onAction: (action: HostStartAction, architectureId?: string) => void; onDraw: () => void }) {
+export function StartScreen({ context, sketches, onAction, onQuickSketch, onNewProject }: {
+	context: HostStartContext;
+	sketches: StartScreenSketches;
+	onAction: (action: HostStartAction, architectureId?: string) => void;
+	onQuickSketch: () => void;
+	onNewProject: () => void;
+}) {
 	const architectures = Array.isArray(context.architectures) ? context.architectures.slice(0, 8) : [];
+	const recent = <RecentSketches sketches={sketches} />;
 	if (!context.projectOpen) {
 		return <section className="start-screen" aria-labelledby="start-screen-title">
 			<div className="start-card">
 				<h2 id="start-screen-title">Start designing your infrastructure</h2>
-				<p>CloudForge keeps each design in a project folder, next to the Terraform files it writes.</p>
-				<div className="start-actions">
-					<button className="primary-button" onClick={() => onAction('createProject')}><FolderPlus size={16} />New project</button>
-					<button onClick={() => onAction('openProject')}><FolderOpen size={16} />Open project folder</button>
-					<button onClick={onDraw}><PenLine size={16} />Start drawing</button>
+				<p>Sketch an idea in seconds, or set up a project that keeps your design as Terraform files.</p>
+				<div className="start-choices">
+					<button className="start-choice" onClick={onQuickSketch}>
+						<PenLine size={18} aria-hidden="true" />
+						<span><strong>Quick sketch</strong><small>No name or folder. Kept on this computer as you draw. Make it a project any time.</small></span>
+					</button>
+					<button className="start-choice is-primary" onClick={onNewProject}>
+						<FolderPlus size={18} aria-hidden="true" />
+						<span><strong>New project</strong><small>Pick a name and where it lives. Your design is saved as Terraform files you can open, edit and share.</small></span>
+					</button>
 				</div>
-				<p className="start-hint">Start drawing needs no project. When you save, CloudForge creates the project and keeps your drawing in it.</p>
+				<div className="start-actions">
+					<button onClick={() => onAction('openProject')}><FolderOpen size={16} />Open project folder</button>
+				</div>
+				{recent}
 			</div>
 		</section>;
 	}
 	return <section className="start-screen" aria-labelledby="start-screen-title">
 		<div className="start-card">
 			<h2 id="start-screen-title">{context.projectName ? context.projectName : 'Your project'}</h2>
-			<p>{architectures.length ? 'Open an architecture, or start a new blank one.' : 'This project has no architectures yet. Start with a blank canvas.'}</p>
+			<p>{architectures.length ? 'Open an architecture, or start a new one.' : 'This project has no architectures yet. Start with a blank canvas.'}</p>
 			<div className="start-actions">
 				<button className="primary-button" onClick={() => onAction('createArchitecture')}><Plus size={16} />New blank architecture</button>
-				<button onClick={onDraw}><PenLine size={16} />Start drawing</button>
+				<button onClick={onQuickSketch}><PenLine size={16} />Quick sketch</button>
 			</div>
 			{architectures.length > 0 && <ul className="start-architectures" aria-label="Architectures in this project">
 				{architectures.map(item => <li key={item.architectureId}>
@@ -39,7 +65,43 @@ export function StartScreen({ context, onAction, onDraw }: { context: HostStartC
 				</li>)}
 			</ul>}
 			{context.moreArchitectures > 0 && <button className="start-more" onClick={() => onAction('switchArchitecture')}><LayoutGrid size={15} />All architectures ({architectures.length + context.moreArchitectures})</button>}
-			<p className="start-hint">Once it opens, drag resources from the library on the left, or pick a template there. Saving writes the .tf files.</p>
+			{recent}
+			<p className="start-hint">A sketch saved here becomes a new architecture in this project.</p>
 		</div>
+	</section>;
+}
+
+function RecentSketches({ sketches }: { sketches: StartScreenSketches }) {
+	const [showDeleted, setShowDeleted] = useState(false);
+	const now = Date.now();
+	if (!sketches.recent.length && !sketches.deleted.length) {
+		return null;
+	}
+	return <section className="start-sketches" aria-labelledby="start-sketches-title">
+		<header>
+			<h3 id="start-sketches-title">Recent sketches</h3>
+			{sketches.deleted.length > 0 && <button className="start-link" aria-expanded={showDeleted} onClick={() => setShowDeleted(value => !value)}>{showDeleted ? 'Hide deleted' : `Deleted (${sketches.deleted.length})`}</button>}
+		</header>
+		{sketches.recent.length > 0 ? <ul className="start-architectures" aria-label="Recent sketches">
+			{sketches.recent.slice(0, 8).map(sketch => <li key={sketch.id} className="start-sketch">
+				<button onClick={() => sketches.open(sketch.id)} title={`Open ${sketch.name}`}>
+					<PenLine size={15} aria-hidden="true" />
+					<span className="start-sketch-text">
+						<span>{sketch.name}</span>
+						<small>{sketchAge(sketch.updatedAt, now)} · {sketchContents(sketch)}{sketch.movedTo ? ` · in ${sketch.movedTo}` : ''}</small>
+					</span>
+				</button>
+				<button className="start-sketch-remove" aria-label={`Delete ${sketch.name}`} title="Delete (kept in Deleted for 30 days)" onClick={() => sketches.remove(sketch.id)}><Trash2 size={14} /></button>
+			</li>)}
+		</ul> : <p className="start-empty">No sketches yet.</p>}
+		{showDeleted && <ul className="start-architectures" aria-label="Deleted sketches">
+			{sketches.deleted.map(sketch => <li key={sketch.id} className="start-sketch is-deleted">
+				<span className="start-sketch-text">
+					<span>{sketch.name}</span>
+					<small>Deleted {sketchAge(sketch.deletedAt ?? sketch.updatedAt, now)} · removed after 30 days</small>
+				</span>
+				<button className="start-sketch-remove" aria-label={`Restore ${sketch.name}`} title="Restore" onClick={() => sketches.restore(sketch.id)}><RotateCcw size={14} /></button>
+			</li>)}
+		</ul>}
 	</section>;
 }
