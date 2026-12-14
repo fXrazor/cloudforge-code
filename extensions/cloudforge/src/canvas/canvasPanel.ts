@@ -39,6 +39,7 @@ import {
 	type CanvasGcpNetworksPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
+	type CanvasAzureVmPricesPayload,
 	type CanvasCloudRegionsPayload,
 	type CanvasDependencyReport,
 	type CanvasDetectedEngine,
@@ -159,6 +160,8 @@ export interface CanvasPanelHost {
 	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
+	/** Public Azure list prices for VM sizes in a region. Needs no sign-in or workspace. */
+	onLoadAzureVmPrices?(location: string, refresh?: boolean): Promise<CanvasAzureVmPricesPayload>;
 	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onLoadAzureDiskSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureDiskSkusPayload>;
 	onLoadAzureVmImages?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmImagesPayload>;
@@ -1147,6 +1150,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: outcome.inspection });
 				} else {
 					this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: null, error: outcome.message });
+				}
+				return;
+			}
+			case 'requestAzureVmPrices': {
+				if (!this.host.onLoadAzureVmPrices) {
+					return;
+				}
+				const graph = this.graph;
+				const payload = await this.host.onLoadAzureVmPrices(message.location, message.refresh);
+				if (!graph || this.isSameGraph(graph)) {
+					this.post({ type: 'azureVmPrices', data: payload });
 				}
 				return;
 			}
