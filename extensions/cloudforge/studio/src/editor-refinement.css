@@ -921,4 +921,9 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .resource-workspace.workspace-context-closed .workspace-columns { grid-template-columns: minmax(260px, min(var(--workspace-code-width), 45vw)) minmax(420px, 1fr); }
 .field-value-mode { padding: 1px; gap: 0; background: transparent; border: 1px solid var(--border); border-radius: 999px; }
 .field-value-mode button { min-height: 20px; padding: 1px 8px; border-radius: 999px; font-size: 10px; }
-.field-value-mode button[aria-pressed=true] { background: var(--panel-2); color: var(--text); }
+.field-value-mode { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.field-value-mode button:not([aria-pressed=true]):hover { color: var(--text); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+/* The chosen mode (Value, Reference or Variable) is a solid violet pill with white text, so it reads at a glance. */
+.field-value-mode button[aria-pressed=true] { background: #6d4aff; color: #fff; font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.field-value-mode button[aria-pressed=true] svg { color: #fff; }
+.field-value-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
