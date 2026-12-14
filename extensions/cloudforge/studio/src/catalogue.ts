@@ -52,27 +52,6 @@ export function catalogueReady(provider: Provider): CatalogueSnapshot | undefine
  return resolved.get(provider);
 }
 
-const warmProviders: readonly Provider[] = ['azure', 'aws', 'gcp'];
-let cataloguesWarming = false;
-
-/** Read the local catalogues after the first paint. Nothing on screen waits for them. */
-export function warmProviderCatalogues(): void {
- if (cataloguesWarming) { return; }
- cataloguesWarming = true;
- const pending = warmProviders.filter(provider => !resolved.has(provider));
- const run = () => {
-  const provider = pending.shift();
-  if (!provider) { return; }
-  void loadCatalogue(provider).catch(() => undefined).finally(() => scheduleIdle(run));
- };
- scheduleIdle(run);
-}
-
-function scheduleIdle(run: () => void) {
- if (typeof requestIdleCallback === 'function') { requestIdleCallback(() => run()); return; }
- setTimeout(run, 0);
-}
-
 /** Replace stale saved icons with the current type icon once the catalogue has loaded. Returns the same object when nothing changes. */
 export function withCatalogueIcons(architecture: Architecture): Architecture {
  let changed = false;
@@ -128,14 +107,29 @@ function labelFor(type: string, prefix: string) {
  return type.slice(type.startsWith(prefix) ? prefix.length : 0).split('_').filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(' ') || type;
 }
 
-/** Records the newest imported snapshot's types for a provider; the palette re-renders through `subscribeServiceTypes`. */
-export function registerServiceTypes(value: ServiceCatalogueTypes) {
- const prefix = typePrefixes[value.provider];
- if (!prefix) { return; }
- serviceTypes.set(value.provider, { ...value, resources: value.resources.filter(type => /^[a-z0-9_]{1,128}$/.test(type) && type.startsWith(prefix)).slice(0, 5000) });
+export function registerServiceTypes(inventory: readonly ServiceCatalogueTypes[]) {
+ serviceTypes.clear();
+ for (const value of inventory) {
+  const prefix = typePrefixes[value.provider];
+  if (!prefix) { continue; }
+  const resources = [...new Set(value.resources.filter(type => /^[a-z0-9_]{1,128}$/.test(type) && type.startsWith(prefix)).slice(0, 5000))];
+  if (resources.length) { serviceTypes.set(value.provider, { ...value, resources }); }
+ }
  serviceTypesVersion++;
  for (const listener of listeners) { listener(); }
 }
+
+export function downloadedCatalogue(provider: Provider) { return serviceTypes.get(provider); }
+
+/** Use curated labels and icons only for types the installed schema actually exposes. */
+export function paletteEntries(provider: Provider, bundled: readonly CatalogueEntry[]): readonly CatalogueEntry[] {
+ const listed = downloadedCatalogue(provider);
+ if (!listed) { return bundled; }
+ const allowed = new Set(listed.resources);
+ const entries = [...bundled.filter(entry => allowed.has(entry.type)), ...serviceOnlyEntries(provider, bundled)];
+ return entries.map(entry => ({ ...entry, providerVersion: listed.version, providerSource: 'hashicorp/' + typePrefixes[provider].slice(0, -1) }));
+}
+
 export function subscribeServiceTypes(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export function serviceTypesSnapshot() { return serviceTypesVersion; }
 

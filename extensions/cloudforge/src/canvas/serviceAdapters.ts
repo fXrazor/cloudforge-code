@@ -1150,6 +1150,17 @@ export function draftSaveErrorMessage(code: string): DraftSaveError {
 // Stage 6: Offline Provider Dependencies & Cloud Region Metadata Adapters
 // ============================================================================
 
+/** Only sanitized region codes, labels and a bounded status cross into Studio. */
+export function parseLiveRegions(value: unknown, provider: CanvasCloudRegionsPayload['provider']): CanvasCloudRegionsPayload | undefined {
+	if (!isRecord(value) || value.provider !== provider || value.status !== 'ok' || !Array.isArray(value.regions) || value.regions.length > 256) { return undefined; }
+	const parsed = parseCloudRegionsPayload({ ...value, source: 'authenticatedScopeApi', stale: false, isFallback: false });
+	if (!parsed || parsed.regions.length !== value.regions.length || parsed.regions.some(region =>
+		!/^[a-z0-9-]{2,64}$/.test(region.name) || region.displayName.toLowerCase().replace(/ /g, '') !== region.name)) {
+		return undefined;
+	}
+	return { ...parsed, discovery: 'ok', regions: parsed.regions.map(({ name, displayName }) => ({ name, displayName, availabilityZones: [] })) };
+}
+
 export function parseCloudRegionsPayload(value: unknown): CanvasCloudRegionsPayload | undefined {
 	if (
 		!isRecord(value) ||
@@ -2105,7 +2116,7 @@ export function newestPaletteSnapshots(snapshots: readonly CanvasCatalogueSnapsh
 	const best = new Map<CanvasCatalogueTypes['provider'], CanvasCatalogueSnapshot>();
 	for (const snapshot of snapshots) {
 		const segments = snapshot.address.toLowerCase().split('/');
-		const provider = segments.length === 3 ? paletteProviders[segments[2]] : undefined;
+		const provider = segments.length === 3 && segments[1] === 'hashicorp' ? paletteProviders[segments[2]] : undefined;
 		if (!provider) {
 			continue;
 		}

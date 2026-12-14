@@ -231,3 +231,11 @@ test('Studio input requests reject paths, unreviewed writes and secret bytes fro
 	assert.equal(parseWebviewMessage({ ...request, action: 'store', value: 'forbidden' }), undefined);
 	assert.ok(parseWebviewMessage({ ...request, action: 'set', value: false, revision: 'missing' }));
 });
+
+test('only bounded provider region names survive the architecture view state boundary', () => {
+	const state = sanitizeViewState({ libraryProvider: 'gcp', defaultRegions: { azure: 'Sweden Central', gcp: 'europe-north1', aws: '../not-region', other: 'unknown' } });
+	assert.equal(state.libraryProvider, 'gcp');
+	assert.equal(sanitizeViewState({ libraryProvider: 'unknown' }).libraryProvider, undefined);
+	assert.deepEqual(state.defaultRegions, { azure: 'Sweden Central', gcp: 'europe-north1' });
+	assert.equal(sanitizeViewState({ defaultRegions: { azure: 'x'.repeat(150) } }).defaultRegions, undefined);
+});

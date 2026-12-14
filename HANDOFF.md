@@ -1,5 +1,29 @@
 # CloudForge Code OSS handoff
 
+## Native SDK region discovery — 14 December 2026
+
+Codex coordinated the same two codex/build-20261213 worktrees listed below. Desktop base 6012865b7945e43603e6358808899afb250f3b67 includes the pending merge in the working files. Backend base f6256227c0a86836806f92a5f35eeeaba11f5485 has uncommitted protocol 1, Cargo, credentials and test changes. The native SDK request is listLiveCloudRegions. The offline listCloudRegions contract remains read-only and unchanged.
+
+Studio's Default region control offers **Check live** in an open architecture. Explicit provider changes and linked account changes request live regions. The native Rust clients use Azure Resource Manager subscription locations with a linked app and stored secret, AWS Account ListRegions with a named SDK profile and Google Compute Regions with a matching service account or Application Default Credentials. Browser sign-in alone does not supply an Azure app credential. No CLI region lookup runs. Projects without SDK access can use the labelled offline picker. Reported regions do not guarantee that a SKU is available.
+
+The broker restricts input to workspace and provider. The extension and canvas invalidate stale responses after account changes. Studio keeps the saved default marked unavailable if it cannot be used in the new account. Cloud Ops clears affected inventories and quotas. Existing explicit resource and SKU lookups retain their own adapters and permissions. The provider catalogue still comes from Terraform schemas.
+
+Verification passed for the extension and Studio TypeScript checks, production browser preview, 576 Studio tests including the bundled broker and panel race tests, 395 extension tests, and 406 Rust tests. The manual Rust graph benchmark was ignored. Native SDK tests use loopback HTTP fixtures with synthetic credentials. Browser tests use simulated host messages. No customer account, infrastructure change or signed installer was exercised. The new recovery copies are under C:/Users/dalep/.codex/cloudforge-source-20261214/native-regions. Keep packaging paused pending storage recovery and verify with real linked accounts in a trusted desktop before release.
+
+## Studio integration and provider audit — 14 December 2026
+
+Codex coordinated both codex/build-20261213 branches. Desktop C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code is at 6012865b7945e43603e6358808899afb250f3b67 with d4da431af24e resolved in source. The merge index on Z remains pending. Backend C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend is at f6256227c0a86836806f92a5f35eeeaba11f5485. Both desktop deployment views use the protocol 1 cursor stream. The service includes duplicate declaration diagnostics and a corrected Windows path fixture in service/src/deploy.rs that verifies diagnostic redaction.
+
+Both TypeScript checks passed. Studio passed 573 tests, the extension passed 394 and the service passed 402 with the manual graph performance test ignored. Windows reported disk and NTFS delayed write failures on Z during release compilation and dependency installation. The user paused packaging. No new installer was published. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. Recovery patches in C:/Users/dalep/.codex/cloudforge-source-20261214 target desktop 75e3464714327192e947456a31dcd92e557db779 and Backend 45c4f18942b5f9a484463d0864330287569bc415. Once storage is stable, check both repositories and finish the desktop merge. When packaging resumes, rebuild both components cleanly under Z:/CFStage.
+
+### Findings and changes
+
+- The fixed resource palette mixed downloaded schemas with bundled types. The canvas host, service adapters, catalogue and ResourceCatalogue now replace inventory across tabs, list downloaded AzureRM, AWS and Google schemas separately from bundled options and filter resource types by the newest downloaded schema. Switching changes the library and module context. Existing blocks, cloud accounts, provider constraints and lock files stay unchanged. Other providers still require code.
+- Placement used a different list from the default region picker. The fixture helpers, service adapter, Terraform projection, App and view state now retain explicit region defaults and provider choices per architecture. Azure uses an unambiguous project region or asks for a choice. A parent region takes priority. The service call has no account scope, so the UI identifies offline regions. No subscription availability check was added.
+- The Azure sample preview loaded 5,078,393 fewer bytes of JSON after deferring the other catalogues and icon index. The extension shares in-flight catalogue reads. Desktop startup was not benchmarked.
+- ResourceFields, SchemaField and ConfiguredValue distinguish cloud names, block labels and expressions. Panel widths are unchanged.
+- The production browser preview passed simulated host checks at 1360×820 and 1040×700. Tested schema replacement, cloud switching, architecture isolation, reopening, adding an Azure resource group and switching between the form and generated HCL containing swedencentral. No live account or apply was used.
+
 ## Studio checkbox alignment — 13 December 2026
 
 Same desktop worktree and base revision as below. CSS only in `editor-refinement.css` and `cloudlab-layout.css`. Shared native choice sizing prevents the inspector and resource workspace text-field rules stretching checkboxes. Browser measurements on representative markup in light and dark at 320, 480 and 900 px confirmed 15 px squares and aligned labels. Built variable configurator checks confirmed three 15 px checkboxes at each width, Space and label toggling. Impeccable reported pre-existing policy status borders. No backend change. Next verify native high-DPI rendering in the paired desktop.

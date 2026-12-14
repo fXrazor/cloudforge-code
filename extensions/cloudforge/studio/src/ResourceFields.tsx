@@ -828,7 +828,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	return (
 		<div className="resource-fields">
 			<div className="resource-primary-name">
-				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name the cloud gives this resource (Terraform name = "..."). While the resource is not yet saved, its Terraform identifier follows this name.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
+				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name shown in your cloud account. Terraform uses a separate label to link resources in code.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
 			</div>
 			{(() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
@@ -861,7 +861,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 								azureVmOfferings.onLoad(next);
 							}
 						}} {...(regionField ? binding({kind:'region'}) : {})}/>}
-						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.' : 'Loading documented provider fields… Existing source is preserved.'}</p>}
+						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'You can edit other arguments in the Terraform tab. Studio keeps them when you save.' : 'Loading provider fields…'}</p>}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
 						{pool.length > 0 && <details className="nested-block" open>
 							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
@@ -975,7 +975,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 						</div>
 					</label>
 					<details className="form-section form-subsection-advanced">
-						<summary>Advanced: Terraform identifier</summary>
+						<summary>Terraform label in code</summary>
 						<div className="form-section-body">
 							<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
 						</div>
@@ -1330,10 +1330,10 @@ function TerraformIdentifierField({ resource, architecture, dispatch, sourceBack
 	// Renaming a saved block needs a moved block to keep the deployed resource. Until that is a full,
 	// reviewed feature the canvas does not write one: the identifier of a saved resource is fixed here.
 	const help = sourceBacked
-		? 'Terraform\'s key for this block: resource "' + type + '" "' + current + '". It is fixed once the resource is saved, so other resources and deployed state keep pointing at it. Changing the Name above does not change it.'
-		: 'The name in resource "' + type + '" "' + current + '". Other resources reference it as ' + type + '.' + current + '. It follows the Name until the resource is saved, unless you set it here.';
+		? 'Other resources refer to ' + type + '.' + current + '. Renaming a saved label can make Terraform plan a replacement. Use a moved block in code to keep its state.'
+		: 'Other resources will refer to ' + type + '.' + current + '. This label follows the cloud name until you edit it or save the resource.';
 	return <div className="terraform-identifier-field">
-		<label>Terraform identifier<input aria-describedby={resource.id + '-tfid-help'} aria-invalid={!!issue} value={value} spellCheck={false} readOnly={sourceBacked}
+		<label>Block label<input aria-describedby={resource.id + '-tfid-help'} aria-invalid={!!issue} value={value} spellCheck={false} readOnly={sourceBacked}
 			onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { commit(); } if (event.key === 'Escape') { setDraft(undefined); } }} /></label>
 		<p id={resource.id + '-tfid-help'} className={issue ? 'schema-field-error' : 'field-help'}>{issue ?? help}{sourceBacked && onOpenSource && !issue && <> <button type="button" className="quiet-button" onClick={onOpenSource}>Open code</button></>}</p>
 	</div>;

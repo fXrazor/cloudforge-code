@@ -28,7 +28,7 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 	const [submitted, setSubmitted] = useState(false);
 	const selected = new Set(selectedIds);
 	const targets = architecture.resources.filter(resource => selected.has(resource.id) && acceptsAzureRegionInput(resource));
-	const options = deploymentRegions?.regions.length
+	const options = deploymentRegions && (!deploymentRegions.isFallback || deploymentRegions.regions.length)
 		? deploymentRegions.regions.map(item => ({ code: item.name, label: item.displayName || item.name }))
 		: providerRegions.azure.map(label => ({ label, code: label.toLowerCase().replace(/\s+/g, '') }));
 	const hasRegion = options.some(item => item.code === region);
@@ -50,7 +50,7 @@ function AzureRegionInput({ architecture, deploymentRegions, selectedIds, onClos
 			</div>
 			<div className="configurator-field">
 				<label htmlFor={id + '-region'}>Azure region</label>
-				<select id={id + '-region'} value={region} onChange={event => setRegion(event.target.value)} aria-invalid={submitted && !hasRegion}>
+				<select id={id + '-region'} value={hasRegion ? region : ''} onChange={event => setRegion(event.target.value)} aria-invalid={submitted && !hasRegion}>
 					<option value="">Choose a region</option>
 					{options.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
 				</select>
