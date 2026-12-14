@@ -136,7 +136,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, formDispat
 					{!!boundIds.size && <section className="workspace-context-section"><h3>Bound inputs</h3>{architecture.variables?.filter(variable => boundIds.has(variable.id)).map(variable => <button className="bound-input" key={variable.id} onClick={() => showContext('variables')}><Variable size={14} /><span>{variable.name}</span><small>{variable.type}</small><ChevronRight size={13} /></button>)}</section>}
 					<details className="workspace-context-guide"><summary><CircleHelp size={14} />Understand connections</summary><p>A container can supply values such as location to its children. A variable supplies a reusable input. Design links help explain your diagram.</p></details>
 				</Tabs.Content>
-				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={formDispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} provenance={variableProvenance} onOpenTerraform={onOpenTerraform} /></Tabs.Content>
+				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel onNavigate={onNavigate} architecture={architecture} dispatch={formDispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} provenance={variableProvenance} onOpenTerraform={onOpenTerraform} /></Tabs.Content>
 				<Tabs.Content value="checks">
 					{guidance && <NextStepGuidanceCard guidance={guidance} onAction={handleResourceGuidanceAction} />}
 					<h3>Local configuration checks</h3>

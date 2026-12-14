@@ -168,6 +168,8 @@
 	"command.restoreCenter.openChanges": "Open Changes",
 	"command.restoreCenter.nameRevision": "Name as Snapshot…",
 	"command.restoreCenter.copyRevisionId": "Copy Revision ID",
+	"config.pricing.retailPrices": "Show Azure list (pay-as-you-go) prices beside VM sizes. Only the region is sent to the public Azure Retail Prices API; no account or project data. These are list rates, not your bill: discounts, reservations, savings plans and taxes are not included.",
+	"config.pricing.currency": "Currency for list prices shown beside SKUs.",
 	"config.history.maxRevisions": "How many revisions the Restore Center keeps per architecture. Named snapshots are always kept. History lives on this computer, outside the project folder.",
 	"config.history.recordLayoutChanges": "Record canvas layout changes (moving, resizing, drawing) as revisions once you pause. Turn off to record only Terraform changes.",
 	"view.restore": "History Explorer",

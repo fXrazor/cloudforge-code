@@ -85,7 +85,8 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasAzureVmPricesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { AZURE_RETAIL_PRICES_SOURCE, fetchAzureVmPrices, normalizePriceCurrency, parseAzureVmPricesPayload } from './pricing/azureRetailPrices';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
 import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
@@ -554,7 +555,7 @@ async function callService<T>(method: string, params: Record<string, unknown>): 
 		return { ok: false, error: { code: 'SERVICE_ERROR' } };
 	}
 	if (result.ok === true) {
-		serviceCallListener?.(method, params, result.value);
+		if (method !== 'studioInput') { serviceCallListener?.(method, params, result.value); }
 		return { ok: true, value: result.value as T };
 	}
 	return {
@@ -1385,6 +1386,41 @@ export function activate(context: ExtensionContext): void {
 				truncated: false,
 			};
 		}, p => p.status === 'ok');
+	}
+
+	/**
+	 * Azure list prices for VM sizes, keyed by `location|currency`. Public catalogue data only (no account,
+	 * no project data), kept in memory and in global state for a day so pickers open without refetching.
+	 */
+	const azureVmPricesInFlight = new Map<string, Promise<CanvasAzureVmPricesPayload>>();
+	const AZURE_VM_PRICES_TTL_MS = 24 * 60 * 60 * 1000;
+	async function loadAzureVmPrices(location: string, refresh = false): Promise<CanvasAzureVmPricesPayload> {
+		const config = workspace.getConfiguration('cloudforge.pricing');
+		const currency = normalizePriceCurrency(config.get<string>('currency', 'USD'));
+		const normalized = location.trim().toLowerCase();
+		if (!config.get<boolean>('retailPrices', true)) {
+			return { status: 'disabled', detail: l10n.t('Price lookups are turned off (cloudforge.pricing.retailPrices).'), location: normalized, currency, retrievedAt: new Date().toISOString(), source: AZURE_RETAIL_PRICES_SOURCE, prices: [] };
+		}
+		const key = `${normalized}|${currency}`;
+		const stateKey = `cloudforge.pricing.azureVm.${key}`;
+		if (!refresh) {
+			const stored = parseAzureVmPricesPayload(context.globalState.get<unknown>(stateKey));
+			if (stored && stored.location === normalized && Date.now() - Date.parse(stored.retrievedAt) < AZURE_VM_PRICES_TTL_MS) {
+				return stored;
+			}
+		}
+		const pending = azureVmPricesInFlight.get(key);
+		if (pending) {
+			return pending;
+		}
+		const run = fetchAzureVmPrices(normalized, currency, (url, init) => fetch(url, init)).then(async payload => {
+			if (payload.status === 'ok') {
+				await context.globalState.update(stateKey, payload);
+			}
+			return payload;
+		}).finally(() => azureVmPricesInFlight.delete(key));
+		azureVmPricesInFlight.set(key, run);
+		return run;
 	}
 
 	/** Session-only in-memory cache of live Azure AKS versions keyed by `workspaceId|location`. Never persisted or sent to AI. */
@@ -2839,6 +2875,28 @@ export function activate(context: ExtensionContext): void {
 		onLoadCatalogueSnapshots: loadCatalogueSnapshots,
 		onLoadCatalogueTypes: loadCatalogueTypes,
 		onLoadResourceSchema: loadResourceSchema,
+		async onStudioInput(graph, request) {
+			const { action, name, file, revision, sourceRevision } = request;
+			const { workspaceId, architectureId } = graph;
+			let value = request.value;
+			if (action === 'store') {
+				value = await window.showInputBox({ title: l10n.t('Protect {0} for this architecture', name), password: true, prompt: l10n.t('Stored in Windows Credential Manager. Terraform can retain values in plans and state.') });
+				if (!value) { return { error: l10n.t('No change made.') }; }
+			} else if (action === 'forget' || action === 'set' || action === 'clear') {
+				const title = action === 'forget' ? l10n.t('Forget the protected value for {0}?', name) : l10n.t('Save the reviewed change to {0} in {1}?', name, file!);
+				if (!await window.showWarningMessage(title, { modal: true }, l10n.t('Confirm'))) { return { error: l10n.t('No change made.') }; }
+			}
+			const current = provider.getGraph();
+			if (!current || current.workspaceId !== workspaceId || current.architectureId !== architectureId || current.sourceRevision !== sourceRevision) {
+				return { error: l10n.t('The active architecture changed. Reload before editing.') };
+			}
+			const snapshot = captureActiveBuffers(current);
+			if (action !== 'inventory' && (!snapshot || snapshot.incomplete || snapshot.entries.some(entry => entry.dirty && (entry.kind === 'hcl' || entry.relativePath.toLowerCase() === file?.toLowerCase())))) {
+				return { error: l10n.t('Save or revert pending Terraform edits before changing this input.') };
+			}
+			const result = await callService<unknown>('studioInput', { workspaceId, architectureId, expectedSourceRevision: sourceRevision, action, name, file, revision, value });
+			return result.ok ? result.value : { error: result.error.code === 'STALE_SOURCE' ? l10n.t('File changed. Reload before saving.') : l10n.t('Cannot access this input ({0}). Check the declaration and file syntax.', result.error.code) };
+		},
 		async onReadResourceValues(workspaceId, architectureId, sourceRevision) {
 			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
 			return result.ok ? result.value : undefined;
@@ -2904,6 +2962,7 @@ export function activate(context: ExtensionContext): void {
 		},
 		onLoadCloudRegions: loadCloudRegions,
 		onLoadAzureVmSizes: loadAzureVmSizes,
+		onLoadAzureVmPrices: loadAzureVmPrices,
 		onLoadAzureAksVersions: loadAzureAksVersions,
 		onLoadAzureDiskSkus: loadAzureDiskSkus,
 		onLoadAzureVmImages: loadAzureVmImages,
@@ -3270,7 +3329,7 @@ export function activate(context: ExtensionContext): void {
 	let tfSaveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 	const isTerraformUri = (uri: Uri) => {
 		const lower = uri.path.toLowerCase();
-		return lower.endsWith('.tf') || lower.endsWith('.tf.json');
+		return lower.endsWith('.tf') || lower.endsWith('.tf.json') || lower.endsWith('.tfvars') || lower.endsWith('.tfvars.json');
 	};
 	const scheduleTfRefresh = () => {
 		const current = provider.getGraph();
@@ -3359,7 +3418,7 @@ export function activate(context: ExtensionContext): void {
 	);
 	// Changes from outside the editor (git pull, another tool, a file deleted in Explorer) refresh
 	// the canvas too. Rust re-reads the architecture, so a change outside it is a cheap no-op.
-	const tfWatcher = workspace.createFileSystemWatcher('**/*.{tf,tf.json}');
+	const tfWatcher = workspace.createFileSystemWatcher('**/*.{tf,tf.json,tfvars,tfvars.json}');
 	context.subscriptions.push(
 		tfWatcher,
 		tfWatcher.onDidChange(uri => { if (isTerraformUri(uri)) { scheduleTfRefresh(); } }),
@@ -3598,6 +3657,27 @@ export function activate(context: ExtensionContext): void {
 		if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
 			return refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
 		}
+		const inputs = await callService<{ reviewRevision: string; environment: string; review: { missing: string[]; conflicts: string[]; rows: { name: string; sources: string[] }[] } }>('studioInput', {
+			workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision, action: 'inventory', name: 'inputs', ...(varFile ? { file: varFile } : {})
+		});
+		if (!inputs.ok) { showServiceError(inputs.error); return undefined; }
+		const { review, reviewRevision } = inputs.value;
+		if (review.conflicts.length || review.missing.length) {
+			const details = [review.conflicts.length ? l10n.t('Conflicting inputs — {0}', review.conflicts.join(', ')) : '', review.missing.length ? l10n.t('Missing inputs — {0}', review.missing.join(', ')) : ''].filter(Boolean);
+			void window.showWarningMessage(l10n.t('Check Studio Variables before planning. {0}', details.join('. ')));
+			return undefined;
+		}
+		if (review.rows.length) {
+			const detail = review.rows.map(row => row.name + ' — ' + row.sources.join(' → ')).join('\n');
+			if (!await window.showInformationMessage(l10n.t('Review saved inputs for {0} · {1}', currentArchitectureName, inputs.value.environment), {
+				modal: true, detail: detail + '\n\n' + l10n.t('Later sources override earlier ones. Only automatic files and the selected variable file are included. Studio previews are excluded. Protected inputs may persist in plans and state.')
+			}, l10n.t('Continue to plan'))) { return undefined; }
+		}
+		const buffers = captureActiveBuffers(graph);
+		if (!buffers || buffers.incomplete || buffers.dirtyCount) {
+			void window.showWarningMessage(l10n.t('Save or revert all Terraform inputs before planning.'));
+			return undefined;
+		}
 		deployReviewed = undefined;
 		deployProgress = undefined;
 		deployFinished = undefined;
@@ -3618,6 +3698,7 @@ export function activate(context: ExtensionContext): void {
 					: l10n.t('CloudForge: Planning deployment for {0}…', currentArchitectureName),
 			},
 			() => callService<unknown>('prepareDeployment', {
+				inputRevision: reviewRevision,
 				workspaceId: graph.workspaceId,
 				architectureId: graph.architectureId,
 				expectedSourceRevision: graph.sourceRevision,

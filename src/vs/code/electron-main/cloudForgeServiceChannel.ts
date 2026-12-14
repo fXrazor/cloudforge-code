@@ -39,7 +39,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'startValidationRun', 'pollValidationRun', 'cancelValidationRun',
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
-	'inspectDependencies', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
+	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
 	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts',
 	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
@@ -1219,6 +1219,21 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			}
 			return { workspaceId: value.workspaceId, provider: value.provider, ...alias, ...(value.keyOnly === true ? { keyOnly: true } : {}) };
 		}
+		case 'studioInput': {
+			const { workspaceId, architectureId, expectedSourceRevision, action, name, file, revision } = value;
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision', 'action', 'name', 'file', 'revision', 'value']) ||
+				!isOpaqueId(workspaceId) || !isOpaqueId(architectureId) || typeof expectedSourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSourceRevision) ||
+				typeof name !== 'string' || !/^[A-Za-z_][\w-]{0,127}$/.test(name)) { return undefined; }
+			const base = { workspaceId, architectureId, expectedSourceRevision, action, name };
+			if (action === 'inventory' && file !== undefined) { return isVarFileName(file) ? { ...base, file } : undefined; }
+			if (action === 'inventory' || action === 'forget') { return base; }
+			if (action === 'store') { return typeof value.value === 'string' && value.value.length <= 1800 ? { ...base, value: value.value } : undefined; }
+			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
+			if (action === 'read') { return { ...base, file }; }
+			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }
+			if (action === 'clear') { return { ...base, file, revision }; }
+			return action === 'set' && value.value != null && JSON.stringify(value.value).length <= 65536 ? { ...base, file, revision, value: value.value } : undefined;
+		}
 		case 'readResourceValues': {
 			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'expectedSourceRevision']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
 				return undefined;
@@ -1436,7 +1451,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'prepareDeployment':
 		case 'startDeployment': {
 			const allowed = method === 'prepareDeployment'
-				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders', 'destroy', 'varFile']
+				? ['workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'cloudProviders', 'destroy', 'varFile', 'inputRevision']
 				: ['workspaceId', 'architectureId', 'expectedSourceRevision', 'deploymentId', 'cloudProviders'];
 			// `confirmationToken` is never accepted from a renderer: the broker adds it after the native confirmation.
 			if (!hasOnlyKeys(value, allowed) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
@@ -1450,6 +1465,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				return undefined;
 			}
 			if (method === 'prepareDeployment') {
+				if (value.inputRevision !== undefined && (typeof value.inputRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.inputRevision))) { return undefined; }
 				if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
 					return undefined;
 				}
@@ -1466,6 +1482,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				workspaceId: value.workspaceId,
 				architectureId: value.architectureId,
 				expectedSourceRevision: value.expectedSourceRevision,
+				...(value.inputRevision === undefined ? {} : { inputRevision: value.inputRevision }),
 				...(method === 'startDeployment' ? { deploymentId: value.deploymentId } : {}),
 				...(value.engine === undefined ? {} : { engine: value.engine }),
 				...(value.destroy === true ? { destroy: true } : {}),

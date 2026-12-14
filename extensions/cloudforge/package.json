@@ -48,6 +48,21 @@
 		"configuration": {
 			"title": "%displayName%",
 			"properties": {
+				"cloudforge.pricing.retailPrices": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.retailPrices%"
+				},
+				"cloudforge.pricing.currency": {
+					"type": "string",
+					"enum": [
+						"USD",
+						"GBP",
+						"EUR"
+					],
+					"default": "USD",
+					"markdownDescription": "%config.pricing.currency%"
+				},
 				"cloudforge.history.maxRevisions": {
 					"type": "integer",
 					"default": 500,

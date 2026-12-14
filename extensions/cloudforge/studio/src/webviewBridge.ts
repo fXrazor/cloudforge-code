@@ -204,6 +204,25 @@ export interface HostAzureVmSizesPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostAzureVmSkuPrice {
+	readonly sku: string;
+	/** Hourly list rate, decimal string. */
+	readonly linuxHourly?: string;
+	readonly windowsHourly?: string;
+}
+
+/** Azure Retail Prices (pay-as-you-go list rates) for VM sizes in one region. Not a bill. */
+export interface HostAzureVmPricesPayload {
+	readonly status: 'ok' | 'partial' | 'unavailable' | 'disabled';
+	readonly detail?: string;
+	readonly location: string;
+	readonly currency: 'USD' | 'GBP' | 'EUR';
+	readonly retrievedAt: string;
+	readonly effectiveFrom?: string;
+	readonly source: string;
+	readonly prices: readonly HostAzureVmSkuPrice[];
+}
+
 export interface HostAzureAksVersionInfo {
 	readonly version: string;
 	readonly isDefault: boolean;
@@ -774,6 +793,7 @@ export interface RecoveryHistoryScope {
 }
 
 export type HostInboundMessage =
+	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
@@ -797,6 +817,7 @@ export type HostInboundMessage =
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
+	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
 	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
 	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
@@ -854,6 +875,7 @@ export interface HostStartContext {
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'requestRecoveryHistory' }
@@ -888,6 +910,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }

@@ -39,6 +39,7 @@ import {
 	type CanvasGcpNetworksPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
+	type CanvasAzureVmPricesPayload,
 	type CanvasCloudRegionsPayload,
 	type CanvasDependencyReport,
 	type CanvasDetectedEngine,
@@ -62,7 +63,8 @@ import {
 	type SaveAllFile,
 	type SaveAllPreviewResult,
 	type ExportFormat,
-	type ExtensionToWebviewMessage
+	type ExtensionToWebviewMessage,
+	type WebviewToExtensionMessage
 } from './protocol';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
@@ -148,6 +150,7 @@ export interface CanvasPanelHost {
 	onLoadCatalogueTypes?(): Promise<readonly CanvasCatalogueTypes[]>;
 	onLoadResourceSchema?(kind: 'resource' | 'dataSource', typeName: string): Promise<FormSchema | null>;
 	/** Attribute values written in the architecture's files (Rust `readResourceValues`). */
+	onStudioInput?(graph: CanvasGraphSnapshot, request: Extract<WebviewToExtensionMessage, { type: 'studioInput' }>): Promise<unknown>;
 	onReadResourceValues?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<unknown>;
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
@@ -157,6 +160,8 @@ export interface CanvasPanelHost {
 	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
+	/** Public Azure list prices for VM sizes in a region. Needs no sign-in or workspace. */
+	onLoadAzureVmPrices?(location: string, refresh?: boolean): Promise<CanvasAzureVmPricesPayload>;
 	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onLoadAzureDiskSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureDiskSkusPayload>;
 	onLoadAzureVmImages?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmImagesPayload>;
@@ -1148,6 +1153,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'requestAzureVmPrices': {
+				if (!this.host.onLoadAzureVmPrices) {
+					return;
+				}
+				const graph = this.graph;
+				const payload = await this.host.onLoadAzureVmPrices(message.location, message.refresh);
+				if (!graph || this.isSameGraph(graph)) {
+					this.post({ type: 'azureVmPrices', data: payload });
+				}
+				return;
+			}
 			case 'requestAzureVmSizes': {
 				const graph = this.graph;
 				if (!graph || !this.host.onLoadAzureVmSizes) {
@@ -1793,6 +1809,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				await this.host.onRestoreRecoverySnapshot(message.snapshotId);
 				await this.postRecoveryHistory();
+				return;
+			}
+			case 'studioInput': {
+				const graph = this.graph;
+				const result = graph && graph.sourceRevision === message.sourceRevision && this.host.onStudioInput
+					? await this.host.onStudioInput(graph, message)
+					: { error: 'Reload Studio and try again.' };
+				if (graph && this.isSameArchitecture(graph)) {
+					this.post({ type: 'studioInputResult', requestId: message.requestId, result });
+				}
 				return;
 			}
 			case 'openSourceLocation': {

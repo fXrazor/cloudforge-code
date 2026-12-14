@@ -39,6 +39,42 @@ Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" b
 - Studio page rebuilt: stage timeline, icons, inspector, console, history, minimap.
 - Not done: cancel during apply, SDK enrichment adapter, durable runs across service restarts (Stage 13). Windows `cargo test` for #39 not run.
 
+## VM size list prices in the Studio picker — 13 December 2026
+
+Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `b9dff4b035`). Dale asked for prices beside SKUs when choosing sizes (FinOps audit FO-01–03, regional and SKU-specific rates). Azure VMs first.
+- `extensions/cloudforge/src/pricing/azureRetailPrices.ts`: reads the public Azure Retail Prices API for one region (`serviceName eq 'Virtual Machines'`, `priceType eq 'Consumption'`), all pages up to 25, next links only back to prices.azure.com, drops Spot/Low Priority/non-hourly meters, one Linux and one Windows rate per SKU (primary meter, then lowest). Amounts stay decimal strings. Failure gives `partial` or `unavailable`, never zero prices.
+- Host: `loadAzureVmPrices` in `extension.ts` (in-flight dedupe, 24 h cache in global state keyed by region and currency, nothing in the project). Message `requestAzureVmPrices` → `azureVmPrices` (`protocol.ts`, `canvasPanel.ts`). Settings `cloudforge.pricing.retailPrices` (default on) and `cloudforge.pricing.currency` (USD/GBP/EUR).
+- Studio: `vmPrices.ts` (exact hourly × 730 with BigInt, cheapest-first sort, notice text), `VmSkuPicker.tsx` (price column, Cheapest first, note), `ResourceFields.tsx` (fetches once per region when a VM is shown; price of the chosen size under the field, also without az sign-in; Retry prices).
+- Boundary note: this is a public, unauthenticated catalogue call from the extension host, not the Rust service the FinOps baseline proposes for provider adapters. No credentials, account or project data are involved; only the region and currency leave the machine. Moving it behind a service method is a later protocol change if wanted.
+- Not done yet: AWS and Google Cloud prices (AWS Price List needs signed requests, Google Billing Catalog needs an API key), disks/AKS/other SKUs, and feeding these rates into the plan cost estimate (`planReview.ts` still uses static type-level rates).
+- Checks (Linux container): Studio 549/549, Studio tsc clean, Studio bundle (`node build.ts`) ok; extension 359 pass (1 skipped), extension tsc clean. Not run: a live call to prices.azure.com (blocked here), Windows app.
+
+## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 13 December 2026
+
+- **Installer path (overwritten per user request):** `Z:\CFStage\CloudForgeSetup-x64.exe` (`338,585,358` bytes)
+- **Installer SHA-256:** `5f5cbbd6bd2c279e315a20105ca8e5b431dc52f5659489e87a4ec7b6ed13c11c`
+- **Desktop commit (`cloudforge-code:main`):** `ecbca87b88f404d665ff301358732066dd51e267` (`ecbca87b88f4`, staged in `Z:\CFStage\code-1c230e4`, log: `Z:\CFStage\code-ecbca87-package.log`)
+- **Service commit (`cloudforge-backend:main`):** `45c4f18942b5f9a484463d0864330287569bc415` (`45c4f18`, protocol `cloudforge-service-v1` version `1`, x64, staged at `Z:\CFStage\service-45c4f18\cloudforge-service.exe`, `12,174,848` bytes, log: `Z:\CFStage\svc-45c4f18-release.log`)
+- **Service SHA-256:** `196e4c0723c311b557f282ba2ce4545f7898e4cd751c422bfe75f230c63abf21`
+- **Bundled extensions:** `ms-vscode.js-debug@1.140.1` (`7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`), `AykutSarac.jsoncrack-vscode@5.1.0` (`7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`), plus built-in `cloudforge`.
+- **Includes:** All 13 Dec merged work — CF-SDK-002 (Phases 1–8), Existing Terraform / Brainboard ZIP Import, Same-Folder Adoption, Detection Fidelity, True ZIP Export, Guarded Init/tfvars (Slices 1–5), Studio inputs & form refinement, checkbox alignment, Restore Center, and 0.1.0 release identity.
+
+## Studio checkbox alignment — 13 December 2026
+
+Same desktop worktree and base revision as below. CSS only in `editor-refinement.css` and `cloudlab-layout.css`. Shared native choice sizing prevents the inspector and resource workspace text-field rules stretching checkboxes. Browser measurements on representative markup in light and dark at 320, 480 and 900 px confirmed 15 px squares and aligned labels. Built variable configurator checks confirmed three 15 px checkboxes at each width, Space and label toggling. Impeccable reported pre-existing policy status borders. No backend change. Next verify native high-DPI rendering in the paired desktop.
+
+## Studio inputs and form refinement — 13 December 2026
+
+Integration owner Codex. Desktop worktree `C:\Users\dalep\.codex\worktrees\d3f9\CloudForge-Code` on `codex/studio-inputs` based on `c9b96250a97709c3c0ae900e78e718869401578a`. Paired Rust checkout `C:\Users\dalep\.codex\worktrees\inputs-d3f9\CloudForge-Backend` on `codex/studio-inputs` at `9897393a47f38d8a59caf1e5bfd08796d6204bf8`. User approved the [map and five specs](spec/capability-map.md#studio-inputs-and-form-refinement), [plan](tasks/studio-inputs-plan.md), scoped protocol extension and implementation. Existing untracked directories left alone.
+
+Desktop owns Studio forms, selection menu, variable source hydration, public file editor, SSH validation, extension host prompts and file watcher, deployment review, Electron broker and tests. Rust owns guarded input operations, local credentials and deployment invalidation. Pair these changes for any build. See [verification checklist](tasks/studio-inputs-todo.md).
+
+Before integration, checks passed with pinned toolchain, Studio build and type check, 544 Studio tests, extension type check and 347 host tests (one skipped). Bundled Electron validator smoke accepted the six operations and rejected a path escape. Impeccable changed-file scan returned no findings. Browser test used built Studio, a test webview transport and real debug service on disposable roots. Verified declaration creation, refresh without duplicates, external declaration, file load, reviewed update, clean reload and conflicting draft preservation. Checked variable panel widths 320, 480 and 900 px and light/dark renders. The Rust suite passed 382 tests, one ignored, with isolated data. Both local engines reached ready with synthetic protected input and no resource changes. Rotation invalidated the prior review.
+
+Next verify in a full Code OSS window with the paired service, including native dialogs, canvas keyboard placement, 200% zoom and project switching. No package, installer, live deployment or apply. JSON assignments are read-only. Managed deployment includes the selected custom variable file. Architecture bindings are reserved for deployment plans. Complex expressions remain in source. Base IDs are not release hashes.
+
+Integration with current main preserved live schema hydration, region handling, project secrets and custom variable file selection. The deployment review includes the selected file and project bindings. Desktop checks passed with 556 Studio tests and 356 extension tests, one skipped, plus build, both type checks, broker validation and browser round trips with the debug service. Both local engines reached ready using prod.tfvars and a temporary project secret. Run merged Rust tests with isolated service data and one test thread because project secret tests share process environment.
+
 ## Existing Terraform Import, Same-Folder Adoption, Brainboard ZIP, Detection Fidelity, ZIP Export & Guarded Init (Slices 1–5) — 13 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`), paired with `cloudforge-backend` `main`. Protocol `cloudforge-service-v1` version `1` (additive).
