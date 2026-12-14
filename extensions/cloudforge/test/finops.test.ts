@@ -293,3 +293,34 @@ test('the architecture switcher totals each currency apart and never counts a mi
 	assert.match(html, /Not estimated yet/);
 	assert.ok(!html.includes('<later>'), 'architecture names are escaped');
 });
+
+test('the dashboard re-adds the line items and shows they match the totals; every Azure currency is offered', async () => {
+	const { reconcile } = await import('../src/finops/html.ts');
+	const { SUPPORTED_PRICE_CURRENCIES } = await import('../src/pricing/azureRetailPrices.ts');
+	const { money } = await import('../src/finops/model.ts');
+	const parsed = parseCostInputs(VALUES)!;
+	const estimate = await estimateCost(parsed.inputs, { architectureName: 'web', sourceRevision: 'rev-1', currency: 'GBP', awsRegion: 'eu-west-2', enabled: { azure: true, aws: true, google: true } }, fakeIo([]));
+	const check = reconcile(estimate);
+	assert.deepEqual(check.map(c => c.currency).sort(), ['GBP', 'USD']);
+	assert.ok(check.every(c => c.matches), 'line items, categories and services all add up to each currency total');
+	const gbp = check.find(c => c.currency === 'GBP')!;
+	assert.equal(Math.round(gbp.lines * 100), Math.round(estimate.totals.find(t => t.currency === 'GBP')!.monthly * 100));
+	const html = buildFinOpsDashboardHtml({ state: 'ready', estimate, period: 'month', currency: 'GBP', awsRegion: 'eu-west-2', usesAws: true, now: 0 }, 'n', 'c');
+	assert.match(html, /matches the total above/);
+	assert.match(html, /By service/);
+	assert.equal(SUPPORTED_PRICE_CURRENCIES.length, 17);
+	for (const c of ['AUD', 'CAD', 'CHF', 'JPY', 'INR', 'SEK', 'TWD']) { assert.match(html, new RegExp(`<option value="${c}"`)); }
+	assert.equal(money(1234.5, 'JPY'), 'JP¥1,235', 'whole-unit currencies have no decimals');
+	assert.equal(money(12.5, 'GBP'), '£12.50');
+});
+
+test('the same service name in two categories stays split, so the outer donut ring lines up with its category', async () => {
+	const { reconcile } = await import('../src/finops/html.ts');
+	const price = { rate: '0.1', currency: 'GBP', source: 'test', retrievedAt: '2026-12-14T00:00:00Z' };
+	const line = (address: string, category: string) => toLine({ address, resourceType: 'x', cloud: 'azure', region: 'uksouth', regionAssumed: false, price, spec: { assumptions: [], label: 'Compute', category, service: 'Virtual Machines', sku: 'D2', unit: 'hour', quantity: 730, multiplier: 1 } } as never);
+	const estimate = buildEstimate('a', 'r', [line('azurerm_linux_virtual_machine.a', 'Compute'), line('azurerm_kubernetes_cluster.k', 'Containers'), line('azurerm_kubernetes_cluster.k2', 'Containers')], [], false, new Date(0));
+	const total = estimate.totals[0];
+	assert.deepEqual(total.byService.map(s => [s.service, s.category]), [['Virtual Machines', 'Containers'], ['Virtual Machines', 'Compute']]);
+	assert.deepEqual(total.byCategory.map(c => c.category), ['Containers', 'Compute'], 'largest category first');
+	assert.ok(reconcile(estimate)[0].matches);
+});

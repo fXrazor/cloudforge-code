@@ -32,7 +32,7 @@ test('first page URL asks for one region, pay-as-you-go VM meters and the chosen
 	assert.equal(url.searchParams.get('$filter'), `serviceName eq 'Virtual Machines' and armRegionName eq 'uksouth' and priceType eq 'Consumption'`);
 	assert.equal(buildAzureVmPricesUrl("uksouth' or 1 eq 1", 'USD'), undefined);
 	assert.equal(normalizePriceCurrency('gbp'), 'GBP');
-	assert.equal(normalizePriceCurrency('JPY'), 'USD');
+	assert.equal(normalizePriceCurrency('XYZ'), 'USD');
 });
 
 test('only https next-page links back to prices.azure.com are followed', () => {
@@ -102,7 +102,7 @@ test('cached payloads are re-validated before use', () => {
 	const good = { status: 'ok', location: 'uksouth', currency: 'USD', retrievedAt: '2026-12-13T12:00:00Z', source: 'x', prices: [{ sku: 'Standard_B2s', linuxHourly: '0.0416' }, { sku: 'bad', linuxHourly: 'NaN' }] };
 	assert.deepEqual(parseAzureVmPricesPayload(good)?.prices, [{ sku: 'Standard_B2s', linuxHourly: '0.0416' }]);
 	assert.equal(parseAzureVmPricesPayload({ ...good, status: 'unavailable' }), undefined);
-	assert.equal(parseAzureVmPricesPayload({ ...good, currency: 'JPY' }), undefined);
+	assert.equal(parseAzureVmPricesPayload({ ...good, currency: 'XYZ' }), undefined);
 	assert.equal(parseAzureVmPricesPayload({ ...good, location: '../x' }), undefined);
 });
 

@@ -108,7 +108,10 @@ export interface CostEstimate {
 /** Rounds to a cent for display; the estimate keeps full precision. */
 export function money(amount: number, currency: string, digits = 2): string {
 	try {
-		return new Intl.NumberFormat('en-GB', { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount);
+		// Whole-unit currencies (JPY, KRW) keep their own minor digits; hourly rates (digits > 2) still show more.
+		const minor = new Intl.NumberFormat('en-GB', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+		const places = digits > 2 ? Math.max(digits, minor) : minor;
+		return new Intl.NumberFormat('en-GB', { style: 'currency', currency, minimumFractionDigits: places, maximumFractionDigits: places }).format(amount);
 	} catch {
 		return `${amount.toFixed(digits)} ${currency}`;
 	}
@@ -161,15 +164,18 @@ export function toLine(input: LineInput): CostLine {
 }
 
 export function totalsOf(lines: readonly CostLine[]): CurrencyTotal[] {
-	const byCurrency = new Map<string, { monthly: number; categories: Map<CostCategory, number>; services: Map<string, { category: CostCategory; monthly: number }> }>();
+	const byCurrency = new Map<string, { monthly: number; categories: Map<CostCategory, number>; services: Map<string, { service: string; category: CostCategory; monthly: number }> }>();
 	for (const line of lines) {
 		if (line.status !== 'priced' || line.monthly === undefined || !line.price) { continue; }
 		const entry = byCurrency.get(line.price.currency) ?? { monthly: 0, categories: new Map(), services: new Map() };
 		entry.monthly += line.monthly;
 		entry.categories.set(line.category, (entry.categories.get(line.category) ?? 0) + line.monthly);
-		const service = entry.services.get(line.service) ?? { category: line.category, monthly: 0 };
+		// Keyed by category too: AKS node pools bill as "Virtual Machines" under Containers, and must
+		// not merge with Compute VMs, or the outer donut ring would overrun its category.
+		const key = `${line.category}\u0000${line.service}`;
+		const service = entry.services.get(key) ?? { service: line.service, category: line.category, monthly: 0 };
 		service.monthly += line.monthly;
-		entry.services.set(line.service, service);
+		entry.services.set(key, service);
 		byCurrency.set(line.price.currency, entry);
 	}
 	return [...byCurrency.entries()]
@@ -177,8 +183,9 @@ export function totalsOf(lines: readonly CostLine[]): CurrencyTotal[] {
 		.map(([currency, entry]) => ({
 			currency,
 			monthly: entry.monthly,
-			byCategory: COST_CATEGORIES.filter(category => entry.categories.has(category)).map(category => ({ category, monthly: entry.categories.get(category)! })),
-			byService: [...entry.services.entries()].map(([service, value]) => ({ service, ...value })).sort((a, b) => b.monthly - a.monthly),
+			// Largest first, so the donut, the table and the legend read in the same order.
+			byCategory: COST_CATEGORIES.filter(category => entry.categories.has(category)).map(category => ({ category, monthly: entry.categories.get(category)! })).sort((a, b) => b.monthly - a.monthly),
+			byService: [...entry.services.values()].map(value => ({ ...value })).sort((a, b) => b.monthly - a.monthly),
 		}));
 }
 

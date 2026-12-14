@@ -1,6 +1,14 @@
 # CloudForge Code OSS handoff
 
 
+### FinOps currencies, responsive dashboard, number checks (14 December pm, branch `claude/project-thread-guyxdz`)
+
+- `src/pricing/azureRetailPrices.ts`: `SUPPORTED_PRICE_CURRENCIES` is now the 17 Azure Retail Prices currencies (+ `PRICE_CURRENCY_NAMES`); used by the FinOps menu, `cloudforge.pricing.currency` enum and the VM picker. Google takes any ISO code; AWS stays USD (separate total).
+- `money()` uses each currency's own minor digits (JPY/KRW whole units).
+- Bug fixed in `totalsOf`: services were keyed by name only, so AKS node pools ("Virtual Machines" under Containers) merged with Compute VMs and the outer donut ring overran its category. Now keyed by category + service; categories sorted largest first.
+- `reconcile()` in `html.ts` re-adds priced lines per currency and checks categories/services; shown as a footer row under Line items.
+- Layout: body up to 2400 px, donut scales with its column (`clamp(240px, 30vw, 520px)`), new "By service" bars, details panels auto-fit. Screenshots: project files `finops/responsive/`.
+
 ### Resource form layout pass (14 December, branch `claude/project-thread-guyxdz`)
 
 - `studio/src/ResourceFields.tsx`: Basics "Required X of Y" is now a compact pill with a progress track (`.required-progress`, jumps to the next empty required field, says "Required done" when complete). Missing required blocks show a warning callout (`.required-block-callout`) with an "Add <block>" button instead of a disabled-looking text button.

@@ -19,6 +19,7 @@ import { estimateCsv, type CostEstimate } from './model.ts';
 import { estimateOutcome } from './records.ts';
 import type { PriceLookup } from './sources.ts';
 import type { ArchitectureCost } from './model.ts';
+import { normalizePriceCurrency, SUPPORTED_PRICE_CURRENCIES } from '../pricing/azureRetailPrices.ts';
 
 export interface FinOpsHost {
 	/** The open architecture, or undefined. */
@@ -102,7 +103,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 	let generation = 0;
 
 	const config = () => workspace.getConfiguration('cloudforge.pricing');
-	const currency = () => { const c = String(config().get('currency', 'USD')).toUpperCase(); return ['USD', 'GBP', 'EUR'].includes(c) ? c : 'USD'; };
+	const currency = (): string => normalizePriceCurrency(config().get('currency', 'USD'));
 	const awsRegion = () => { const r = String(config().get('awsRegion', 'us-east-1')).trim().toLowerCase(); return /^[a-z]{2}(-[a-z]+)+-\d$/.test(r) ? r : 'us-east-1'; };
 	const keyOf = (architectureId: string, revision: string) => `${architectureId}@${revision}|${currency()}|${awsRegion()}`;
 	const settings = () => `|${currency()}|${awsRegion()}`;
@@ -254,7 +255,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 				render();
 				return;
 			case 'currency':
-				if (typeof msg.value === 'string' && ['USD', 'GBP', 'EUR'].includes(msg.value)) { await config().update('currency', msg.value, true); }
+				if (typeof msg.value === 'string' && (SUPPORTED_PRICE_CURRENCIES as readonly string[]).includes(msg.value)) { await config().update('currency', msg.value, true); }
 				return;
 			case 'awsRegion':
 				if (typeof msg.value === 'string' && /^[a-z]{2}(-[a-z]+)+-\d$/.test(msg.value)) { await config().update('awsRegion', msg.value, true); }

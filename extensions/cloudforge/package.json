@@ -57,8 +57,22 @@
 					"type": "string",
 					"enum": [
 						"USD",
+						"AUD",
+						"BRL",
+						"CAD",
+						"CHF",
+						"CNY",
+						"DKK",
+						"EUR",
 						"GBP",
-						"EUR"
+						"INR",
+						"JPY",
+						"KRW",
+						"NOK",
+						"NZD",
+						"RUB",
+						"SEK",
+						"TWD"
 					],
 					"default": "USD",
 					"markdownDescription": "%config.pricing.currency%"
