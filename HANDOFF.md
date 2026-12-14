@@ -12,6 +12,39 @@ Branch `claude/project-thread-zcoafn` (cloudforge-code), from main `192d4288`. D
 - Checks (Linux container): Studio `tsc --noEmit` clean, Studio `pnpm test` 569/569; extension `tsc --noEmit` clean, extension `node --test test/*.test.ts` 395 pass, 1 skipped. Code OSS core not compiled here. Not clicked through in the Windows app.
 - Overlaps: PR #77 touches `SchemaField.tsx`, `ResourceFields.tsx`, `App.tsx`, `styles.css`; whichever merges second may need a small conflict fix at the field label line.
 - Not done: draft resources with no .tf file still have no Problems row (VS Code needs a file); issues of another architecture say "open this architecture" instead of switching to it.
+## Deployment scope audit · 14 December 2026
+
+Codex owns integration on `codex/build-20261213`. Desktop `C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code` at `c417c3d269352c3c83b58517c0ed5c86aecf46b3` owns the audit, capability map, two review specs, and desktop handoff. Backend `C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend` at `a13cf00d3a51dc2226600401a03eadcd9d1dfb1e` owns this service boundary and backend handoff. Only documentation changed. No protocol, runtime, merge or installer change in this audit.
+
+[Deployment audit](docs/cloudforge/deployment-scope-audit.md) · [Approved order and review documents](spec/capability-map.md#deployment-targets-and-state-safety)
+
+Current Stage 15 runs one writable architecture per window service. Stage 13 has an approved design and fixture baseline only. Before resuming `tasks/plan.md` in Backend, reconcile effective provider/alias selection, omitted input review fields in the Stage 15 table, ordered file precedence in Stage 13, and physical state ownership. A label or selected tfvars file cannot isolate a deployment.
+
+36 desktop tests and the protocol fixture checker passed. Disposable probes on Terraform 1.15.8 and OpenTofu 1.13.9 reproduced a missing linked alias in review and file precedence over an environment binding. Local default, custom path and qa workspace plans reached ready, stale input and declared S3 cases were rejected. The debug service carried stamp `7ddaee2b4deaeb7056c0d081da8afc3b6b02999c`. No cloud execution, apply or cross-window recovery testing. Local evidence in `C:/Users/dalep/.codex/cloudforge-source-20261214/deployment-audit`.
+
+Integration included desktop main `23b9d706587d` and backend main `50db06c`. Both handoff histories were retained. Fresh checks passed for 398 extension tests with paired fixtures, 577 Studio tests, Studio typechecking, the backend protocol fixture checker, document links and Git whitespace. No new installer or live deployment.
+
+The owner approved the map and both desktop specifications on 14 December 2026. Implement `spec/SPEC-deployment-targets.md` first, then `spec/SPEC-deployment-state-safety.md`. The next agent owns implementation planning and verification across both worktrees. Plan review and any required protocol or durable storage approval remain open. Shared orchestration and architecture batches are deferred.
+
+[Copy the handoff prompt for the implementation agent](docs/cloudforge/deployment-safety-agent-prompt.md). Start from the current `main` of both repositories. The worktree paths and revisions above identify the audit baseline. Local probe scripts are optional.
+
+## Azure subscription switching and Studio handoff — 14 December 2026
+
+Codex integrated the desktop and Rust service on codex/build-20261213 for local main. The paired source commits are ec0111e24918ab3eb5164e2d0c843a8acb97527d in CloudForge-Code and 7d87263467bfc95ca3706def26e8d900a343b7d3 in CloudForge-Backend. They include desktop upstream 57a7d278eb30 and backend upstream 90a74cb. The previous merge conflicts are resolved. Protocol 1 adds the signInRequired status to listLiveCloudRegions.
+
+### Using Azure in Studio
+
+Open a trusted project and an architecture, choose Azure in Resources, then choose **Subscription…**. Select a subscription from the native picker. This changes the project's default Azure deployment target. Sign in with `az login` first if needed. For a user account, no app registration or client secret is required. The subscription picker does not change the Azure CLI global default. Use **Check live** or **Refresh** to retry.
+
+- Desktop ownership covers the Studio catalogue, webview protocol, extension command routing, account picker, stale inventory handling and broker tests. The selected subscription's name replaces the old label. Studio cannot supply a subscription ID or command.
+- Rust ownership covers service/src/credentials/live_regions.rs, service/src/main.rs, the Cargo manifest and lock, and docs/protocol/cloudforge-service-v1.md. The pinned Azure Resource Manager client receives a request-scoped TokenCredential. The guarded CLI obtains a short-lived ARM token for the chosen subscription. Rust checks tenant, subscription, token type and expiry before the native SDK requests locations. Explicit service-principal links retain their own credentials. The token never goes to Studio.
+- The integration also includes provider-aware catalogues, region defaults, deployment events and both deployment views, Restore Center, FinOps and the Terraform review fix. Existing SKU and inventory actions remain separate from region discovery.
+
+### Verification and next action
+
+Both TypeScript checks, the production Studio preview build, 577 Studio tests, 396 extension tests and 408 Rust tests passed. One manual Rust graph benchmark was ignored. Native SDK HTTP fixtures tested two subscriptions and rejected mismatched or expired session tokens. Browser checks exercised the subscription button, unavailable regions, expired sign-in guidance and provider switching with a simulated host. No real Azure credentials, deployment, installed desktop or installer were used for these checks.
+
+Before release, verify the signed-in workflow against two authorized Azure subscriptions in a trusted desktop, including the unchanged global default. Packaging remains paused after earlier disk errors. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. The source recovery folder is C:/Users/dalep/.codex/cloudforge-source-20261214/azure-session. Desktop integration checkout is C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code. Backend integration checkout is C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend.
 
 ## Windows Verification of Merged Main (PRs #74–#76) & ID-Multiplexed Electron-Main Broker — 14 December 2026
 
@@ -49,15 +82,55 @@ Next code, in this order:
 2. FinOps on this main still has no observed billing, no usage-based estimates, no canvas cost badges, no plan-review cost delta, and no currency conversion. That is the newest product gap.
 3. Q15–Q18 stay manual: the caret case, a live save, a screen reader pass, and the Windows installer. The old Auto/Restricted check is stale. Main removed that sync mode.
 
-## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026
+## Earlier SDK checkpoint — superseded by Azure session support
 
-Branch `claude/project-thread-guyxdz-finops` (cloudforge-code), stacked on PR #74 (`claude/project-thread-96auw9`, Azure VM prices in the picker). Dale asked for a Datadog/Cloudcraft-style cost center with a graph estimate and a price breakdown from the cloud price APIs. Layout Dale chose: sidebar summary in its own activity bar item (Dale's dollar-cycle icon) plus a full dashboard in an editor tab.
-- Codex's cost-data contract carried from his local worktree (`98eb351`, `Z:/CloudForge-Code.worktrees/finops-cost-data-contracts`): `studio/src/costData.ts` + tests + fixtures (fixture SHA-256 match his record with CRLF). Every export from the estimate passes its strict parser (`test/finops.test.ts`).
-- `extensions/cloudforge/src/finops/`: `inputs.ts` (reads `readResourceValues`: literals, variable defaults, resource group location, zone→region, count/for_each; redacted values never read), `rules.ts` (Azure/AWS/Google resource → priced components; usage-billed types are "Not estimated" with a reason, never zero), `sources.ts` (Azure Retail Prices, AWS Price List via `aws pricing get-products` with the linked profile, Google Cloud Billing Catalog via `gcloud auth print-access-token`), `engine.ts` (dedupe, 4 workers, 24 h price cache in global state), `model.ts` (per-currency totals, never summed across currencies; CSV export formula-safe), `records.ts` (contract `estimate` records + collection outcome), `html.ts` (sidebar + dashboard: category budget table, two-ring donut category/service, top resources, filterable line items, skeleton loading), `view.ts`.
-- Commands `cloudforge.finops.openDashboard`, `.refresh`, `.clearPriceCache`; settings `cloudforge.pricing.aws`, `cloudforge.pricing.google`, `cloudforge.pricing.awsRegion` (plus #74's `currency`, `retailPrices`). Only catalogue queries leave the machine (service, SKU, region); no resource names, paths, credentials or billing data.
-- Not done: observed/actual billing costs (Cost Management / CUR / BigQuery export), usage-based estimates (storage GB, egress, Log Analytics ingestion) need user-entered usage, Studio canvas cost badges per node, plan-review cost delta (`planReview.ts` still static rates), currency conversion (AWS is USD only; mixed currencies show separately). Live calls to the three price APIs not run here (prices.azure.com and cloudbilling blocked in the container).
-- Checks (Linux container): extension `node --test test/*.test.ts` all pass (finops 10/10), extension tsc clean; Studio costData + vmPrices tests pass (full Studio suite needs its node_modules, not installed here).
+Codex coordinated the same two codex/build-20261213 worktrees listed below. Desktop base 6012865b7945e43603e6358808899afb250f3b67 includes the pending merge in the working files. Backend base f6256227c0a86836806f92a5f35eeeaba11f5485 has uncommitted protocol 1, Cargo, credentials and test changes. The native SDK request is listLiveCloudRegions. The offline listCloudRegions contract remains read-only and unchanged.
 
+Studio's Default region control offers **Check live** in an open architecture. Explicit provider changes and linked account changes request live regions. The native Rust clients use Azure Resource Manager subscription locations with a linked app and stored secret, AWS Account ListRegions with a named SDK profile and Google Compute Regions with a matching service account or Application Default Credentials. Browser sign-in alone does not supply an Azure app credential. No CLI region lookup runs. Projects without SDK access can use the labelled offline picker. Reported regions do not guarantee that a SKU is available.
+
+The broker restricts input to workspace and provider. The extension and canvas invalidate stale responses after account changes. Studio keeps the saved default marked unavailable if it cannot be used in the new account. Cloud Ops clears affected inventories and quotas. Existing explicit resource and SKU lookups retain their own adapters and permissions. The provider catalogue still comes from Terraform schemas.
+
+Verification passed for the extension and Studio TypeScript checks, production browser preview, 576 Studio tests including the bundled broker and panel race tests, 395 extension tests, and 406 Rust tests. The manual Rust graph benchmark was ignored. Native SDK tests use loopback HTTP fixtures with synthetic credentials. Browser tests use simulated host messages. No customer account, infrastructure change or signed installer was exercised. The new recovery copies are under C:/Users/dalep/.codex/cloudforge-source-20261214/native-regions. Keep packaging paused pending storage recovery and verify with real linked accounts in a trusted desktop before release.
+
+## Earlier Studio integration and provider audit — merge now resolved
+
+Codex coordinated both codex/build-20261213 branches. Desktop C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code is at 6012865b7945e43603e6358808899afb250f3b67 with d4da431af24e resolved in source. The pending merge was completed on 14 December. Backend C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend is at f6256227c0a86836806f92a5f35eeeaba11f5485. Both desktop deployment views use the protocol 1 cursor stream. The service includes duplicate declaration diagnostics and a corrected Windows path fixture in service/src/deploy.rs that verifies diagnostic redaction.
+
+Both TypeScript checks passed. Studio passed 573 tests, the extension passed 394 and the service passed 402 with the manual graph performance test ignored. Windows reported disk and NTFS delayed write failures on Z during release compilation and dependency installation. The user paused packaging. No new installer was published. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. Recovery patches in C:/Users/dalep/.codex/cloudforge-source-20261214 target desktop 75e3464714327192e947456a31dcd92e557db779 and Backend 45c4f18942b5f9a484463d0864330287569bc415. When packaging resumes, rebuild both components cleanly under Z:/CFStage.
+
+### Findings and changes
+
+- The fixed resource palette mixed downloaded schemas with bundled types. The canvas host, service adapters, catalogue and ResourceCatalogue now replace inventory across tabs, list downloaded AzureRM, AWS and Google schemas separately from bundled options and filter resource types by the newest downloaded schema. Switching changes the library and module context. Existing blocks, cloud accounts, provider constraints and lock files stay unchanged. Other providers still require code.
+- Placement used a different list from the default region picker. The fixture helpers, service adapter, Terraform projection, App and view state now retain explicit region defaults and provider choices per architecture. Azure uses an unambiguous project region or asks for a choice. A parent region takes priority. The service call has no account scope, so the UI identifies offline regions. No subscription availability check was added.
+- The Azure sample preview loaded 5,078,393 fewer bytes of JSON after deferring the other catalogues and icon index. The extension shares in-flight catalogue reads. Desktop startup was not benchmarked.
+- ResourceFields, SchemaField and ConfiguredValue distinguish cloud names, block labels and expressions. Panel widths are unchanged.
+- The production browser preview passed simulated host checks at 1360×820 and 1040×700. Tested schema replacement, cloud switching, architecture isolation, reopening, adding an Azure resource group and switching between the form and generated HCL containing swedencentral. No live account or apply was used.
+
+## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 13 December 2026
+
+- **Installer path (overwritten per user request):** `Z:\CFStage\CloudForgeSetup-x64.exe` (`338,585,358` bytes)
+- **Installer SHA-256:** `5f5cbbd6bd2c279e315a20105ca8e5b431dc52f5659489e87a4ec7b6ed13c11c`
+- **Desktop commit (`cloudforge-code:main`):** `ecbca87b88f404d665ff301358732066dd51e267` (`ecbca87b88f4`, staged in `Z:\CFStage\code-1c230e4`, log: `Z:\CFStage\code-ecbca87-package.log`)
+- **Service commit (`cloudforge-backend:main`):** `45c4f18942b5f9a484463d0864330287569bc415` (`45c4f18`, protocol `cloudforge-service-v1` version `1`, x64, staged at `Z:\CFStage\service-45c4f18\cloudforge-service.exe`, `12,174,848` bytes, log: `Z:\CFStage\svc-45c4f18-release.log`)
+- **Service SHA-256:** `196e4c0723c311b557f282ba2ce4545f7898e4cd751c422bfe75f230c63abf21`
+- **Bundled extensions:** `ms-vscode.js-debug@1.140.1` (`7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`), `AykutSarac.jsoncrack-vscode@5.1.0` (`7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`), plus built-in `cloudforge`.
+- **Includes:** All 13 Dec merged work — CF-SDK-002 (Phases 1–8), Existing Terraform / Brainboard ZIP Import, Same-Folder Adoption, Detection Fidelity, True ZIP Export, Guarded Init/tfvars (Slices 1–5), Studio inputs & form refinement, checkbox alignment, Restore Center, and 0.1.0 release identity.
+
+## Studio checkbox alignment — 13 December 2026
+
+Same desktop worktree and base revision as below. CSS only in `editor-refinement.css` and `cloudlab-layout.css`. Shared native choice sizing prevents the inspector and resource workspace text-field rules stretching checkboxes. Browser measurements on representative markup in light and dark at 320, 480 and 900 px confirmed 15 px squares and aligned labels. Built variable configurator checks confirmed three 15 px checkboxes at each width, Space and label toggling. Impeccable reported pre-existing policy status borders. No backend change. Next verify native high-DPI rendering in the paired desktop.
+
+## Studio inputs and form refinement — 13 December 2026
+
+Integration owner Codex. Desktop worktree `C:\Users\dalep\.codex\worktrees\d3f9\CloudForge-Code` on `codex/studio-inputs` based on `c9b96250a97709c3c0ae900e78e718869401578a`. Paired Rust checkout `C:\Users\dalep\.codex\worktrees\inputs-d3f9\CloudForge-Backend` on `codex/studio-inputs` at `9897393a47f38d8a59caf1e5bfd08796d6204bf8`. User approved the [map and five specs](spec/capability-map.md#studio-inputs-and-form-refinement), [plan](tasks/studio-inputs-plan.md), scoped protocol extension and implementation. Existing untracked directories left alone.
+
+Desktop owns Studio forms, selection menu, variable source hydration, public file editor, SSH validation, extension host prompts and file watcher, deployment review, Electron broker and tests. Rust owns guarded input operations, local credentials and deployment invalidation. Pair these changes for any build. See [verification checklist](tasks/studio-inputs-todo.md).
+
+Before integration, checks passed with pinned toolchain, Studio build and type check, 544 Studio tests, extension type check and 347 host tests (one skipped). Bundled Electron validator smoke accepted the six operations and rejected a path escape. Impeccable changed-file scan returned no findings. Browser test used built Studio, a test webview transport and real debug service on disposable roots. Verified declaration creation, refresh without duplicates, external declaration, file load, reviewed update, clean reload and conflicting draft preservation. Checked variable panel widths 320, 480 and 900 px and light/dark renders. The Rust suite passed 382 tests, one ignored, with isolated data. Both local engines reached ready with synthetic protected input and no resource changes. Rotation invalidated the prior review.
+
+Next verify in a full Code OSS window with the paired service, including native dialogs, canvas keyboard placement, 200% zoom and project switching. No package, installer, live deployment or apply. JSON assignments are read-only. Managed deployment includes the selected custom variable file. Architecture bindings are reserved for deployment plans. Complex expressions remain in source. Base IDs are not release hashes.
+
+Integration with current main preserved live schema hydration, region handling, project secrets and custom variable file selection. The deployment review includes the selected file and project bindings. Desktop checks passed with 556 Studio tests and 356 extension tests, one skipped, plus build, both type checks, broker validation and browser round trips with the debug service. Both local engines reached ready using prod.tfvars and a temporary project secret. Run merged Rust tests with isolated service data and one test thread because project secret tests share process environment.
 ## Deployment Center (rocket in the activity bar) — 13 December 2026
 
 Branch `claude/project-thread-guyxdz` (cloudforge-code, off `main` `b9dff4b0`). Desktop only; the backend Stage 15 methods (`prepareDeployment`, `startDeployment`, `pollDeployment`) are unchanged. Stage 13 (app-scoped coordinator) is still not implemented; this view is list-first so it can move onto Stage 13's paged operations later.
@@ -97,42 +170,6 @@ Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" b
 - Studio page rebuilt: stage timeline, icons, inspector, console, history, minimap.
 - Not done: cancel during apply, SDK enrichment adapter, durable runs across service restarts (Stage 13). Windows `cargo test` for #39 not run.
 
-## VM size list prices in the Studio picker — 13 December 2026
-
-Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `b9dff4b035`). Dale asked for prices beside SKUs when choosing sizes (FinOps audit FO-01–03, regional and SKU-specific rates). Azure VMs first.
-- `extensions/cloudforge/src/pricing/azureRetailPrices.ts`: reads the public Azure Retail Prices API for one region (`serviceName eq 'Virtual Machines'`, `priceType eq 'Consumption'`), all pages up to 25, next links only back to prices.azure.com, drops Spot/Low Priority/non-hourly meters, one Linux and one Windows rate per SKU (primary meter, then lowest). Amounts stay decimal strings. Failure gives `partial` or `unavailable`, never zero prices.
-- Host: `loadAzureVmPrices` in `extension.ts` (in-flight dedupe, 24 h cache in global state keyed by region and currency, nothing in the project). Message `requestAzureVmPrices` → `azureVmPrices` (`protocol.ts`, `canvasPanel.ts`). Settings `cloudforge.pricing.retailPrices` (default on) and `cloudforge.pricing.currency` (USD/GBP/EUR).
-- Studio: `vmPrices.ts` (exact hourly × 730 with BigInt, cheapest-first sort, notice text), `VmSkuPicker.tsx` (price column, Cheapest first, note), `ResourceFields.tsx` (fetches once per region when a VM is shown; price of the chosen size under the field, also without az sign-in; Retry prices).
-- Boundary note: this is a public, unauthenticated catalogue call from the extension host, not the Rust service the FinOps baseline proposes for provider adapters. No credentials, account or project data are involved; only the region and currency leave the machine. Moving it behind a service method is a later protocol change if wanted.
-- Not done yet: AWS and Google Cloud prices (AWS Price List needs signed requests, Google Billing Catalog needs an API key), disks/AKS/other SKUs, and feeding these rates into the plan cost estimate (`planReview.ts` still uses static type-level rates).
-- Checks (Linux container): Studio 549/549, Studio tsc clean, Studio bundle (`node build.ts`) ok; extension 359 pass (1 skipped), extension tsc clean. Not run: a live call to prices.azure.com (blocked here), Windows app.
-
-## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 13 December 2026
-
-- **Installer path (overwritten per user request):** `Z:\CFStage\CloudForgeSetup-x64.exe` (`338,585,358` bytes)
-- **Installer SHA-256:** `5f5cbbd6bd2c279e315a20105ca8e5b431dc52f5659489e87a4ec7b6ed13c11c`
-- **Desktop commit (`cloudforge-code:main`):** `ecbca87b88f404d665ff301358732066dd51e267` (`ecbca87b88f4`, staged in `Z:\CFStage\code-1c230e4`, log: `Z:\CFStage\code-ecbca87-package.log`)
-- **Service commit (`cloudforge-backend:main`):** `45c4f18942b5f9a484463d0864330287569bc415` (`45c4f18`, protocol `cloudforge-service-v1` version `1`, x64, staged at `Z:\CFStage\service-45c4f18\cloudforge-service.exe`, `12,174,848` bytes, log: `Z:\CFStage\svc-45c4f18-release.log`)
-- **Service SHA-256:** `196e4c0723c311b557f282ba2ce4545f7898e4cd751c422bfe75f230c63abf21`
-- **Bundled extensions:** `ms-vscode.js-debug@1.140.1` (`7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`), `AykutSarac.jsoncrack-vscode@5.1.0` (`7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`), plus built-in `cloudforge`.
-- **Includes:** All 13 Dec merged work — CF-SDK-002 (Phases 1–8), Existing Terraform / Brainboard ZIP Import, Same-Folder Adoption, Detection Fidelity, True ZIP Export, Guarded Init/tfvars (Slices 1–5), Studio inputs & form refinement, checkbox alignment, Restore Center, and 0.1.0 release identity.
-
-## Studio checkbox alignment — 13 December 2026
-
-Same desktop worktree and base revision as below. CSS only in `editor-refinement.css` and `cloudlab-layout.css`. Shared native choice sizing prevents the inspector and resource workspace text-field rules stretching checkboxes. Browser measurements on representative markup in light and dark at 320, 480 and 900 px confirmed 15 px squares and aligned labels. Built variable configurator checks confirmed three 15 px checkboxes at each width, Space and label toggling. Impeccable reported pre-existing policy status borders. No backend change. Next verify native high-DPI rendering in the paired desktop.
-
-## Studio inputs and form refinement — 13 December 2026
-
-Integration owner Codex. Desktop worktree `C:\Users\dalep\.codex\worktrees\d3f9\CloudForge-Code` on `codex/studio-inputs` based on `c9b96250a97709c3c0ae900e78e718869401578a`. Paired Rust checkout `C:\Users\dalep\.codex\worktrees\inputs-d3f9\CloudForge-Backend` on `codex/studio-inputs` at `9897393a47f38d8a59caf1e5bfd08796d6204bf8`. User approved the [map and five specs](spec/capability-map.md#studio-inputs-and-form-refinement), [plan](tasks/studio-inputs-plan.md), scoped protocol extension and implementation. Existing untracked directories left alone.
-
-Desktop owns Studio forms, selection menu, variable source hydration, public file editor, SSH validation, extension host prompts and file watcher, deployment review, Electron broker and tests. Rust owns guarded input operations, local credentials and deployment invalidation. Pair these changes for any build. See [verification checklist](tasks/studio-inputs-todo.md).
-
-Before integration, checks passed with pinned toolchain, Studio build and type check, 544 Studio tests, extension type check and 347 host tests (one skipped). Bundled Electron validator smoke accepted the six operations and rejected a path escape. Impeccable changed-file scan returned no findings. Browser test used built Studio, a test webview transport and real debug service on disposable roots. Verified declaration creation, refresh without duplicates, external declaration, file load, reviewed update, clean reload and conflicting draft preservation. Checked variable panel widths 320, 480 and 900 px and light/dark renders. The Rust suite passed 382 tests, one ignored, with isolated data. Both local engines reached ready with synthetic protected input and no resource changes. Rotation invalidated the prior review.
-
-Next verify in a full Code OSS window with the paired service, including native dialogs, canvas keyboard placement, 200% zoom and project switching. No package, installer, live deployment or apply. JSON assignments are read-only. Managed deployment includes the selected custom variable file. Architecture bindings are reserved for deployment plans. Complex expressions remain in source. Base IDs are not release hashes.
-
-Integration with current main preserved live schema hydration, region handling, project secrets and custom variable file selection. The deployment review includes the selected file and project bindings. Desktop checks passed with 556 Studio tests and 356 extension tests, one skipped, plus build, both type checks, broker validation and browser round trips with the debug service. Both local engines reached ready using prod.tfvars and a temporary project secret. Run merged Rust tests with isolated service data and one test thread because project secret tests share process environment.
-
 ## Existing Terraform Import, Same-Folder Adoption, Brainboard ZIP, Detection Fidelity, ZIP Export & Guarded Init (Slices 1–5) — 13 December 2026
 
 - **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`), paired with `cloudforge-backend` `main`. Protocol `cloudforge-service-v1` version `1` (additive).
@@ -161,6 +198,25 @@ Integration with current main preserved live schema hydration, region handling, 
   - Studio tests (`npm --prefix extensions/cloudforge/studio test`): **549/549 passed**.
   - `tsc --noEmit` (extension, Studio, and core `cloudForgeService*`): **0 errors**.
 - **Remaining backlog / next action:** Optional async worker pool for slow CLI RPCs in Rust `main.rs`, provider-alias-aware Studio offerings, and clean Windows x64 installer packaging in `Z:\CFStage` (confirm destination with user before building/overwriting).
+
+## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026
+
+Branch `claude/project-thread-guyxdz-finops` (cloudforge-code), stacked on PR #74 (`claude/project-thread-96auw9`, Azure VM prices in the picker). Dale asked for a Datadog/Cloudcraft-style cost center with a graph estimate and a price breakdown from the cloud price APIs. Layout Dale chose: sidebar summary in its own activity bar item (Dale's dollar-cycle icon) plus a full dashboard in an editor tab.
+- Codex's cost-data contract carried from his local worktree (`98eb351`, `Z:/CloudForge-Code.worktrees/finops-cost-data-contracts`): `studio/src/costData.ts` + tests + fixtures (fixture SHA-256 match his record with CRLF). Every export from the estimate passes its strict parser (`test/finops.test.ts`).
+- `extensions/cloudforge/src/finops/`: `inputs.ts` (reads `readResourceValues`: literals, variable defaults, resource group location, zone→region, count/for_each; redacted values never read), `rules.ts` (Azure/AWS/Google resource → priced components; usage-billed types are "Not estimated" with a reason, never zero), `sources.ts` (Azure Retail Prices, AWS Price List via `aws pricing get-products` with the linked profile, Google Cloud Billing Catalog via `gcloud auth print-access-token`), `engine.ts` (dedupe, 4 workers, 24 h price cache in global state), `model.ts` (per-currency totals, never summed across currencies; CSV export formula-safe), `records.ts` (contract `estimate` records + collection outcome), `html.ts` (sidebar + dashboard: category budget table, two-ring donut category/service, top resources, filterable line items, skeleton loading), `view.ts`.
+- Commands `cloudforge.finops.openDashboard`, `.refresh`, `.clearPriceCache`; settings `cloudforge.pricing.aws`, `cloudforge.pricing.google`, `cloudforge.pricing.awsRegion` (plus #74's `currency`, `retailPrices`). Only catalogue queries leave the machine (service, SKU, region); no resource names, paths, credentials or billing data.
+- Not done: observed/actual billing costs (Cost Management / CUR / BigQuery export), usage-based estimates (storage GB, egress, Log Analytics ingestion) need user-entered usage, Studio canvas cost badges per node, plan-review cost delta (`planReview.ts` still static rates), currency conversion (AWS is USD only; mixed currencies show separately). Live calls to the three price APIs not run here (prices.azure.com and cloudbilling blocked in the container).
+- Checks (Linux container): extension `node --test test/*.test.ts` all pass (finops 10/10), extension tsc clean; Studio costData + vmPrices tests pass (full Studio suite needs its node_modules, not installed here).
+
+## VM size list prices in the Studio picker — 13 December 2026
+
+Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `b9dff4b035`). Dale asked for prices beside SKUs when choosing sizes (FinOps audit FO-01–03, regional and SKU-specific rates). Azure VMs first.
+- `extensions/cloudforge/src/pricing/azureRetailPrices.ts`: reads the public Azure Retail Prices API for one region (`serviceName eq 'Virtual Machines'`, `priceType eq 'Consumption'`), all pages up to 25, next links only back to prices.azure.com, drops Spot/Low Priority/non-hourly meters, one Linux and one Windows rate per SKU (primary meter, then lowest). Amounts stay decimal strings. Failure gives `partial` or `unavailable`, never zero prices.
+- Host: `loadAzureVmPrices` in `extension.ts` (in-flight dedupe, 24 h cache in global state keyed by region and currency, nothing in the project). Message `requestAzureVmPrices` → `azureVmPrices` (`protocol.ts`, `canvasPanel.ts`). Settings `cloudforge.pricing.retailPrices` (default on) and `cloudforge.pricing.currency` (USD/GBP/EUR).
+- Studio: `vmPrices.ts` (exact hourly × 730 with BigInt, cheapest-first sort, notice text), `VmSkuPicker.tsx` (price column, Cheapest first, note), `ResourceFields.tsx` (fetches once per region when a VM is shown; price of the chosen size under the field, also without az sign-in; Retry prices).
+- Boundary note: this is a public, unauthenticated catalogue call from the extension host, not the Rust service the FinOps baseline proposes for provider adapters. No credentials, account or project data are involved; only the region and currency leave the machine. Moving it behind a service method is a later protocol change if wanted.
+- Not done yet: AWS and Google Cloud prices (AWS Price List needs signed requests, Google Billing Catalog needs an API key), disks/AKS/other SKUs, and feeding these rates into the plan cost estimate (`planReview.ts` still uses static type-level rates).
+- Checks (Linux container): Studio 549/549, Studio tsc clean, Studio bundle (`node build.ts`) ok; extension 359 pass (1 skipped), extension tsc clean. Not run: a live call to prices.azure.com (blocked here), Windows app.
 
 ## Carry-over from integrate and unmerged branches — 13 December 2026
 
@@ -239,6 +295,7 @@ Desktop branch `codex/app-audit-dec10` in `C:/Users/dalep/.codex/worktrees/canva
 
 Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
 
+- 10 Dec, after #69 (merged c8be90cd) and backend #37 (adfe6d5) merged: branch restarted from main. Added Open File History, a history status bar entry (spec 11.18) and the user guide [docs/cloudforge/user-guide/restore-center.md](docs/cloudforge/user-guide/restore-center.md). Checklist items 102–104.
 - 9 Dec (spec 11.11): folded in 9767260 from claude/project-thread-jaxrcu (icon, full-height History tab and History Explorer, day groups, restore guide); added Restore Center guide button, activity minimap and Open File at Revision.
 - 10 Dec (spec 11.13): template/canvas revisions wait for the canvas layout before recording; canvas restore replaces layout keys outright (`restoredViewState`); session pins in the step list.
 - Session step list (8 Dec night, spec 11.10): Studio History tab starts with "Steps this session", a Photoshop-style list of every canvas step; click to jump (`jumpTo`). Names come from `studio/src/stepLabels.ts`; metadata rides in `History.steps`. Not saved; saved history stays in the Restore Center.

@@ -3,11 +3,19 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import type { HostCloudRegionsPayload } from './webviewBridge.ts';
+
 /**
  * A region is stored either as its display label ("UK South") or as the provider's code
  * ("uksouth", as written in Terraform). Both name the same region; this maps a stored value
  * onto the listed option so the form, the checks and the code agree.
  */
+export function availableRegion(value: string, source?: HostCloudRegionsPayload): string {
+	if (source?.discovery === 'loading') { return ''; }
+	if (!source || source.isFallback) { return value; }
+	return source.regions.some(region => regionKey(region.name) === regionKey(value)) ? value : '';
+}
+
 const regionKey = (name: string) => name.toLowerCase().replace(/\s/g, '');
 
 export function listedRegion(value: string, options: readonly string[]): string {

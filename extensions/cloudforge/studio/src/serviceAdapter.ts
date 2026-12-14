@@ -251,7 +251,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 		...(node.sourceFile ? { sourceFile: node.sourceFile } : preserved?.sourceFile ? { sourceFile: preserved.sourceFile } : {}),
 		...(node.sourceLine !== undefined ? { sourceLine: node.sourceLine } : preserved?.sourceLine !== undefined ? { sourceLine: preserved.sourceLine } : {}),
 		...(node.label && node.label !== node.name ? { label: node.label } : {}),
-		region: preserved?.region ?? (mappedKind === 'generic' ? '' : providerRegions[provider][0]),
+		region: preserved?.region ?? '',
 		settings: preserved ? { ...defaultSettings, ...preserved.settings } : defaultSettings,
 		blocks: preserved ? structuredClone(preserved.blocks) : [],
 		...(preserved?.terraformExtras ? { terraformExtras: structuredClone(preserved.terraformExtras) } : {}),
@@ -739,7 +739,9 @@ export function projectGraphSnapshotToArchitecture(
 	// Assign the most specific compatible container first (e.g. Subnet > VNet > Resource Group),
 	// verifying cycle safety via `resourcePlacement`.
 	forgetResourceIndex(resources); // References and parents were rewritten in place above.
+	const defaultRegions = options.previousArchitecture ? options.previousArchitecture.defaultRegions : options.viewState?.defaultRegions;
 	const baseArch: Architecture = {
+		...(defaultRegions ? { defaultRegions: { ...defaultRegions } } : {}),
 		// Like edge appearance, a locally edited title survives service refreshes. A different
 		// architecture is projected without previousArchitecture and takes its service title.
 		name: (options.preferSnapshotName && snapshot.architectureName) || (options.previousArchitecture?.name ?? (snapshot.architectureName || 'CloudForge Architecture')),
@@ -1329,6 +1331,7 @@ function withAppearance(resource: Resource, look: HostResourceAppearance, idByAd
 }
 
 export function buildHostViewState(params: {
+	readonly libraryProvider?: Provider;
 	readonly architecture: Architecture;
 	readonly mode: 'visual' | 'technical';
 	readonly theme: 'light' | 'dark';
@@ -1391,6 +1394,8 @@ export function buildHostViewState(params: {
 		...(params.graph ? { graph: params.graph } : {}),
 		...(resourceAppearance ? { appearance: resourceAppearance } : {}),
 		addresses,
+		...(params.libraryProvider ? { libraryProvider: params.libraryProvider } : {}),
+		...(params.architecture.defaultRegions ? { defaultRegions: { ...params.architecture.defaultRegions } } : {}),
 		...(params.architecture.layoutOrigin ? { layoutOrigin: params.architecture.layoutOrigin } : {}),
 	};
 }
@@ -1402,7 +1407,7 @@ export function resolveProviderRegions(
 ): string[] {
 	const hostKey = provider === 'gcp' ? 'google' : provider;
 	const payload = hostRegions?.[hostKey];
-	if (!payload || payload.regions.length === 0) {
+	if (!payload || (payload.regions.length === 0 && payload.isFallback)) {
 		return [...providerRegions[provider]];
 	}
 	const out: string[] = [];
@@ -1414,6 +1419,7 @@ export function resolveProviderRegions(
 			out.push(label);
 		}
 	}
+	if (!payload.isFallback) { return out; }
 	for (const fallback of providerRegions[provider]) {
 		if (!seen.has(fallback)) {
 			seen.add(fallback);

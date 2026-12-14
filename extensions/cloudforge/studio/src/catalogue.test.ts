@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { catalogueIconFor, catalogueReady, groupServices, loadCatalogue, registerServiceTypes, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
+import { catalogueIconFor, catalogueReady, groupServices, loadCatalogue, registerServiceTypes, downloadedCatalogue, paletteEntries, serviceOnlyEntries, subscribeServiceTypes } from './catalogue.ts';
 import { catalogueIconSeedSource } from '../scripts/build-catalogue-icon-seed.ts';
 import type { CatalogueEntry } from './model.ts';
 import type { Provider, Resource } from './model.ts';
@@ -59,7 +59,7 @@ test('imported schema types the bundled catalogue lacks join the palette with a 
 	assert.deepEqual(serviceOnlyEntries('azure', bundled), []);
 	let notified = 0;
 	const stop = subscribeServiceTypes(() => { notified++; });
-	registerServiceTypes({ provider: 'azure', version: '5.15.0', resources: ['azurerm_resource_group', 'azurerm_new_thing', 'aws_wrong_provider', 'BAD'] });
+	registerServiceTypes([{ provider: 'azure', version: '5.15.0', resources: ['azurerm_resource_group', 'azurerm_new_thing', 'aws_wrong_provider', 'BAD'] }]);
 	stop();
 	assert.equal(notified, 1);
 	const extra = serviceOnlyEntries('azure', bundled);
@@ -83,4 +83,19 @@ test('a catalogue that has finished loading is available on the same turn', asyn
 	} finally {
 		globalThis.fetch = previous;
 	}
+});
+
+test('downloaded provider inventories replace stale types and determine selectable resources and version', () => {
+	const bundled = [{ type: 'aws_vpc', label: 'VPC', service: 'Network', category: 'Network', icon: 'vpc.svg', fields: [] },
+		{ type: 'aws_removed', label: 'Old', service: 'Other', category: 'Other', icon: 'old.svg', fields: [] }];
+	registerServiceTypes([{ provider: 'aws', version: '6.3.0', resources: ['aws_vpc', 'aws_new', 'aws_new', 'google_compute_network'] }]);
+	assert.equal(downloadedCatalogue('azure'), undefined);
+	assert.equal(downloadedCatalogue('aws')?.version, '6.3.0');
+	assert.deepEqual(paletteEntries('aws', bundled).map(item => [item.type, item.providerVersion]), [['aws_vpc', '6.3.0'], ['aws_new', '6.3.0']]);
+	registerServiceTypes([{ provider: 'gcp', version: '7.2.0', resources: ['google_compute_network'] }]);
+	assert.equal(downloadedCatalogue('aws'), undefined);
+	assert.deepEqual(paletteEntries('aws', bundled), bundled);
+	assert.equal(paletteEntries('gcp', [])[0].type, 'google_compute_network');
+	registerServiceTypes([]);
+	assert.equal(downloadedCatalogue('gcp'), undefined);
 });
