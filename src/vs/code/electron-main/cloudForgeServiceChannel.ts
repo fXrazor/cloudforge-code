@@ -52,7 +52,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
 	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
-	'listTemplateSources', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
+	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
 	'refreshTemplateCatalogue', 'listOnlineTemplatePackages', 'downloadOnlineTemplatePackage', 'removeOnlineTemplatePackage',
 	'listRecoverySnapshots', 'previewRestoreSnapshot', 'applyRestoreSnapshot',
 	'getArchitectureHistory', 'getHistoryRevision', 'readHistoryFile', 'readHistoryCanvas', 'compareHistoryRevisions', 'recordHistoryRevision', 'nameHistoryRevision', 'planHistoryRestore', 'applyHistoryRestore', 'recoverHistoryRestore', 'verifyArchitectureHistory'
@@ -1994,6 +1994,7 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 		case 'listMirrorPackages':
 		case 'verifyMirrorIntegrity':
 		case 'listTemplateSources':
+		case 'templateStorePath':
 		case 'refreshTemplateCatalogue':
 			return hasOnlyKeys(value, []) ? {} : undefined;
 		case 'listCloudRegions': {

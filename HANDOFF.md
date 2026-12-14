@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Template store folder (Q10)
+
+Open templates folder now asks the service for the directory it already uses. `templateStorePath` returns `<service_data_dir>/templates` (created when missing) and the library opens that path. The extension does not guess the Rust cache path. If the running sidecar does not have the method, the button still opens the local data folder and says so. The library button says "Open templates folder".
+
+Not clicked through. The installed sidecar does not include this method until the service is rebuilt.
+
 ## Save-hold and review fixes merged onto current main
 
 `fXrazor/snipefish` was one commit ahead of an older main and far behind `origin/main` `75e346471432` (FinOps, Deployment Studio, live canvas sync). That commit is now merged in.

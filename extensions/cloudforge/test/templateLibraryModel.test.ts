@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	availableOnlinePackages, catalogueIndexNeedsReload, createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport, shareInFlight,
+	availableOnlinePackages, catalogueIndexNeedsReload, createTemplateClient, describeProviderFit, parseOnlineTemplateDownload, parseOnlineTemplatePackagePage, parseTemplateCompatibility, parseTemplateDetails, parseTemplateImport, parseTemplateStorePath, shareInFlight,
 	parseTemplateList, parseTemplateSummary, templateErrorMessage, type ServiceCall
 } from '../src/templates/model.ts';
 
@@ -29,6 +29,15 @@ const page = {
 		{ id: 'local', name: 'Imported', trust: 'local', templateCount: 0, offline: true, removable: true }
 	]
 };
+
+test('templateStorePath accepts only an absolute directory', () => {
+	assert.deepEqual(parseTemplateStorePath({ path: 'C:\\Users\\dale\\AppData\\Local\\CloudForge\\service\\templates' }), { path: 'C:\\Users\\dale\\AppData\\Local\\CloudForge\\service\\templates' });
+	assert.deepEqual(parseTemplateStorePath({ path: '/var/lib/cloudforge/templates' }), { path: '/var/lib/cloudforge/templates' });
+	assert.equal(parseTemplateStorePath({ path: 'templates' }), undefined);
+	assert.equal(parseTemplateStorePath({ path: 'C:\\CloudForge\\..\\Windows' }), undefined);
+	assert.equal(parseTemplateStorePath({ path: '' }), undefined);
+	assert.equal(parseTemplateStorePath({}), undefined);
+});
 
 test('parses a listTemplates page and drops malformed templates', () => {
 	const parsed = parseTemplateList(page);

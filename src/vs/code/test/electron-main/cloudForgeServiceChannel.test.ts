@@ -914,6 +914,8 @@ suite('CloudForgeServiceChannel', () => {
 
 		assert.deepStrictEqual(validateCloudForgeServiceParams('listTemplateSources', {}), {});
 		assert.strictEqual(validateCloudForgeServiceParams('listTemplateSources', { url: 'https://evil' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('templateStorePath', {}), {});
+		assert.strictEqual(validateCloudForgeServiceParams('templateStorePath', { path: 'C:/x' }), undefined);
 
 		assert.deepStrictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', {}), {});
 		assert.strictEqual(validateCloudForgeServiceParams('refreshTemplateCatalogue', { url: 'https://evil' }), undefined);
