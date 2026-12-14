@@ -30,7 +30,7 @@ type CloudForgeCallResult = CloudForgeCallSuccess | CloudForgeCallFailure;
 type CloudForgeServiceMethod =
 	| 'chooseTerraformRoot' | 'selectArchitecture' | 'readArchitecture'
 	| 'startValidationRun' | 'pollValidationRun' | 'cancelValidationRun'
-	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'readResourceValues' | 'projectEphemeralSnapshot'
+	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'studioInput' | 'readResourceValues' | 'projectEphemeralSnapshot'
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
 	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
 	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret'
@@ -312,7 +312,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		method !== 'previewFocusedSaveBatch' && method !== 'applyFocusedSaveBatch' && method !== 'previewBlockMoves' &&
 		method !== 'summarizeState' && method !== 'checkCredentialSafety' && method !== 'listCloudConnections' && method !== 'setCloudConnection' && method !== 'storeCloudKey' && method !== 'removeCloudConnection' && method !== 'checkCloudSignIn' && method !== 'listCloudAccounts' &&
 		method !== 'listProjectSecrets' && method !== 'saveProjectSecret' && method !== 'deleteProjectSecret' &&
-		method !== 'inspectDependencies' && method !== 'readResourceValues' && method !== 'projectEphemeralSnapshot' &&
+		method !== 'inspectDependencies' && method !== 'studioInput' && method !== 'readResourceValues' && method !== 'projectEphemeralSnapshot' &&
 		method !== 'listAzureVmSizes' && method !== 'listAzureAksVersions' && method !== 'listAzureDiskSkus' && method !== 'listAzureVmImages' &&
 		method !== 'listAwsInstanceTypes' && method !== 'listAwsEksVersions' && method !== 'listGcpMachineTypes' && method !== 'listGcpGkeVersions' &&
 		method !== 'listAzurePostgresSkus' && method !== 'listAwsRdsOfferings' && method !== 'listGcpSqlTiers' &&
@@ -350,6 +350,7 @@ CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, met
 		case 'readArchitecture':
 		case 'startValidationRun':
 		case 'inspectDependencies':
+		case 'studioInput':
 		case 'readResourceValues':
 		case 'projectEphemeralSnapshot':
 		case 'summarizeState':

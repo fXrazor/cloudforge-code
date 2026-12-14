@@ -5,7 +5,8 @@
 import { listedRegion, regionPatch } from './regionMatch.ts';
 import { Code2, ExternalLink, Trash2 } from 'lucide-react';
 import { VmSkuPicker } from './VmSkuPicker.tsx';
-import { useState, useSyncExternalStore, type Dispatch } from 'react';
+import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
+import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
@@ -29,9 +30,9 @@ export type AddChildResourceOptions = {
 	variableId?: string;
 	availabilityZone?: string;
 };
-import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
-import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
+import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmPricesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
 import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
@@ -69,6 +70,9 @@ export interface ResourceModuleInspectionProps {
 export interface AzureVmOfferingsProps {
 	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmSizesPayload | null }>>;
 	readonly onLoad: (location: string, refresh?: boolean) => void;
+	/** Public list prices per region; optional so offline Studio keeps working without them. */
+	readonly pricesByLocation?: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmPricesPayload | null }>>;
+	readonly onLoadPrices?: (location: string, refresh?: boolean) => void;
 }
 
 export interface AzureAksOfferingsProps {
@@ -204,6 +208,17 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 		: undefined;
 	const liveVmZones = availableZonesForSku(matchedVmSku);
 	const vmRestrictionWarning = vmSkuRestrictionWarning(vmOfferingPayload, selectedVmSize, selectedVmZone);
+	const vmPriceState = vmLocation && azureVmOfferings?.pricesByLocation ? azureVmOfferings.pricesByLocation[vmLocation] : undefined;
+	const vmPrices = vmPriceState?.data ?? null;
+	const vmOs = vmPriceOs(typeName);
+	const selectedVmPrice = vmSkuPrice(vmPrices, selectedVmSize, vmOs);
+	const loadVmPrices = azureVmOfferings?.onLoadPrices;
+	// List prices are public and need no sign-in, so fetch them once per region as soon as a VM is shown.
+	useEffect(() => {
+		if (vmLocation && loadVmPrices && !vmPriceState) {
+			loadVmPrices(vmLocation);
+		}
+	}, [vmLocation, loadVmPrices, vmPriceState]);
 	function binding(target: FieldTarget) {
 		return fieldState(resource,architecture,target,dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform);
 	}
@@ -252,10 +267,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
        {vmOfferingState?.loading ? 'Loading live SKUs…' : vmOfferingPayload ? 'Refresh live SKUs (' + vmLocation + ')' : 'Load live SKUs (' + vmLocation + ')'}
       </button>
      </div>
+     {selectedVmPrice && <p className="field-help live-sku-selected-price" title={vmPricesNotice(vmPrices, vmOs)}>{selectedVmSize}: about {selectedVmPrice.label} list price ({vmOs === 'windows' ? 'Windows' : 'Linux'}, pay-as-you-go, {vmLocation})</p>}
+     {!selectedVmPrice && vmPrices && selectedVmSize && (vmPrices.status === 'ok' || vmPrices.status === 'partial') && <p className="field-help">No list price found for {selectedVmSize} in {vmLocation}.</p>}
+     {vmPrices && (vmPrices.status === 'unavailable' || vmPrices.status === 'disabled') && <p className="field-help">{vmPricesNotice(vmPrices, vmOs)}{vmPrices.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
      {vmOfferingPayload && <p className="field-help">{vmSizesStatusNotice(vmOfferingPayload)}</p>}
      {vmOfferingPayload?.status === 'ok' && (
-      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} />
+      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} prices={vmPrices} os={vmOs} />
      )}
     </div>
    </div>;
@@ -826,10 +844,16 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				const scrollToBlocks = () => document.querySelector('.nested-blocks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 				return <>
 				<details className="form-section" open>
-					<summary>Basics{progress.total > 0 && <span className="schema-type">Required {progress.done} of {progress.total}</span>}</summary>
+					<summary>Basics{progress.total > 0 && <button type="button" className="quiet-button" disabled={progress.done === progress.total} onClick={event => {
+							const control = Array.from(event.currentTarget.closest('.resource-fields')!.querySelectorAll<HTMLInputElement>('[aria-required="true"]')).find(input => !input.value.trim());
+							if (control) {
+								for (let parent = control.parentElement; parent; parent = parent.parentElement) {
+									if (parent instanceof HTMLDetailsElement) { parent.open = true; }
+								}
+								control.focus();
+							}
+						}}>Required {progress.done} of {progress.total}</button>}</summary>
 					<div className="form-section-body">
-					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label>
-					<label>Visual container<select aria-label="Visual resource container" value={visualParentId(resource)??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,visualParentId:event.target.value||null,mode:'visual'})}><option value="">Canvas</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=><option key={parent.id} value={parent.id} disabled={!visualResourcePlacement(architecture,resource,parent.id).ok}>{parent.name} · {resourceDefinition(parent).label}</option>)}</select></label><p className="field-help">Visual grouping can differ from inheritance. Resource references determine network attachments.</p></>}
 						{(regionField || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name={'Region'} value={listedRegion(currentRegion, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => {
 							dispatch({ type: 'update', id: resource.id, patch: regionPatch(resource.settings, regionField, value) });
 							const next = normalizeAzureLocation(value);
@@ -838,7 +862,6 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 							}
 						}} {...(regionField ? binding({kind:'region'}) : {})}/>}
 						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.' : 'Loading documented provider fields… Existing source is preserved.'}</p>}
-						{progress.total > 0 && <p className="field-help" role="status">Required fields: {progress.done} of {progress.total} complete.</p>}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
 						{pool.length > 0 && <details className="nested-block" open>
 							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
@@ -847,9 +870,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 						{requiredBlocks.map(definition => <button key={definition.type} type="button" className="quiet-button" onClick={scrollToBlocks}>{fieldLabel(definition.type)} — required block, add below</button>)}
 					</div>
 				</details>
-				{connections.length > 0 && <details className="form-section" open={sectionOpenState('recommended', sectionState(connections))}>
+				{(architecture || connections.length > 0) && <details className="form-section" open={!!resource.parentId || sectionOpenState('recommended', sectionState(connections))}>
 					<summary>Connections &amp; references<span className="schema-type">{connections.length}</span></summary>
-					<div className="form-section-body">{connections.map(([name, value]) => field(name, value))}</div>
+					<div className="form-section-body">
+					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label><p className="field-help">Inherited settings come from this parent. References below control attachments.</p></>}
+						{connections.map(([name, value]) => field(name, value))}</div>
 				</details>}
 				{grouped.recommended.length > 0 && <details className="form-section" open={sectionOpenState('recommended', sectionState(grouped.recommended.map(entry => [entry.name, entry.value] as const)))}>
 					<summary>Recommended Configuration<span className="schema-type">{grouped.recommended.length}</span></summary>

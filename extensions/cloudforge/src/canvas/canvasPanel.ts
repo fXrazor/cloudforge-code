@@ -6,7 +6,6 @@
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
-import type { DeploymentView } from '../deploy/deployment';
 import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
 import {
 	defaultCanvasViewState,
@@ -40,6 +39,7 @@ import {
 	type CanvasGcpNetworksPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
+	type CanvasAzureVmPricesPayload,
 	type CanvasCloudRegionsPayload,
 	type CanvasDependencyReport,
 	type CanvasDetectedEngine,
@@ -63,7 +63,8 @@ import {
 	type SaveAllFile,
 	type SaveAllPreviewResult,
 	type ExportFormat,
-	type ExtensionToWebviewMessage
+	type ExtensionToWebviewMessage,
+	type WebviewToExtensionMessage
 } from './protocol';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
@@ -149,6 +150,7 @@ export interface CanvasPanelHost {
 	onLoadCatalogueTypes?(): Promise<readonly CanvasCatalogueTypes[]>;
 	onLoadResourceSchema?(kind: 'resource' | 'dataSource', typeName: string): Promise<FormSchema | null>;
 	/** Attribute values written in the architecture's files (Rust `readResourceValues`). */
+	onStudioInput?(graph: CanvasGraphSnapshot, request: Extract<WebviewToExtensionMessage, { type: 'studioInput' }>): Promise<unknown>;
 	onReadResourceValues?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<unknown>;
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
@@ -158,6 +160,8 @@ export interface CanvasPanelHost {
 	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
+	/** Public Azure list prices for VM sizes in a region. Needs no sign-in or workspace. */
+	onLoadAzureVmPrices?(location: string, refresh?: boolean): Promise<CanvasAzureVmPricesPayload>;
 	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onLoadAzureDiskSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureDiskSkusPayload>;
 	onLoadAzureVmImages?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmImagesPayload>;
@@ -268,8 +272,6 @@ const LAYOUT_REQUEST_TIMEOUT_MS = 4000;
 export class CloudForgeCanvasPanel implements Disposable {
 	private panel: WebviewPanel | undefined;
 	private ready = false;
-	/** Kept so a reloaded Studio shows the deployment again without waiting for the next poll. */
-	private deployment: DeploymentView | undefined;
 	private dirty = false;
 	private activation: Promise<boolean> | undefined;
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
@@ -560,13 +562,6 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	/** Triggers a validation run inside the Architecture Canvas Webview. */
-	postDeployment(deployment: DeploymentView): void {
-		this.deployment = deployment;
-		if (this.ready) {
-			this.post({ type: 'deployment', deployment });
-		}
-	}
-
 	triggerValidation(graph: CanvasGraphSnapshot | undefined, scope: 'architecture' | 'resource' = 'architecture', nodeId?: string): void {
 		if (!this.panel) {
 			this.show(graph, false);
@@ -834,9 +829,6 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.host.onCanvasReady?.(this.graph);
 				}
 				this.offerBackup();
-				if (this.deployment) {
-					this.post({ type: 'deployment', deployment: this.deployment });
-				}
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
@@ -1158,6 +1150,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: outcome.inspection });
 				} else {
 					this.post({ type: 'moduleInspection', modulePath: message.modulePath, inspection: null, error: outcome.message });
+				}
+				return;
+			}
+			case 'requestAzureVmPrices': {
+				if (!this.host.onLoadAzureVmPrices) {
+					return;
+				}
+				const graph = this.graph;
+				const payload = await this.host.onLoadAzureVmPrices(message.location, message.refresh);
+				if (!graph || this.isSameGraph(graph)) {
+					this.post({ type: 'azureVmPrices', data: payload });
 				}
 				return;
 			}
@@ -1808,6 +1811,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.postRecoveryHistory();
 				return;
 			}
+			case 'studioInput': {
+				const graph = this.graph;
+				const result = graph && graph.sourceRevision === message.sourceRevision && this.host.onStudioInput
+					? await this.host.onStudioInput(graph, message)
+					: { error: 'Reload Studio and try again.' };
+				if (graph && this.isSameArchitecture(graph)) {
+					this.post({ type: 'studioInputResult', requestId: message.requestId, result });
+				}
+				return;
+			}
 			case 'openSourceLocation': {
 				const graph = this.graph;
 				if (!graph || !this.host.onOpenSourceLocation) {
@@ -2219,7 +2232,6 @@ export class CloudForgeCanvasTabs implements Disposable {
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
-	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
 	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void { (this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed); }
 	organiseImportedFile(architectureId: string, fileName: string): void { (this.byArchitecture(architectureId) ?? this.start).organiseImportedFile(architectureId, fileName); }

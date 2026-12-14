@@ -1,0 +1,62 @@
+import type { HostOutboundMessage, StudioHostBridge } from './webviewBridge.ts';
+import type { VariableValue } from './variables.ts';
+
+export interface InputFile {
+	file: string;
+	names: string[];
+	autoLoaded: boolean;
+	revision: string;
+}
+
+export interface InputReply {
+	error?: string;
+	environment?: string;
+	files?: InputFile[];
+	stored?: string[];
+	projectBindings?: string[];
+	revision?: string;
+	assigned?: boolean;
+	value?: VariableValue;
+}
+
+type Request = Omit<Extract<HostOutboundMessage, { type: 'studioInput' }>, 'type' | 'requestId' | 'sourceRevision'>;
+
+export function requestInput(bridge: StudioHostBridge, sourceRevision: string, request: Request): Promise<InputReply> {
+	const requestId = crypto.randomUUID();
+	return new Promise(resolve => {
+		const timeout = setTimeout(() => {
+			unsubscribe();
+			resolve({ error: 'No response. Refresh the file before retrying.' });
+		}, 120000);
+		const unsubscribe = bridge.subscribe(message => {
+			if (message.type !== 'studioInputResult' || message.requestId !== requestId) { return; }
+			clearTimeout(timeout);
+			unsubscribe();
+			resolve(message.result as InputReply);
+		});
+		bridge.post({ type: 'studioInput', requestId, sourceRevision, ...request });
+	});
+}
+
+export async function publicKeyFingerprint(text: string): Promise<string> {
+	const invalid = new Error('Paste one OpenSSH Ed25519 or RSA public key.');
+	const match = /^(ssh-ed25519|ssh-rsa)[ \t]+([A-Za-z0-9+/]{12,16384}={0,2})(?:[ \t]+[^\r\n]*)?$/.exec(text.trim());
+	if (!match || /PRIVATE KEY/i.test(text)) { throw invalid; }
+	let raw: string;
+	try { raw = atob(match[2]); } catch { throw invalid; }
+	const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
+	const view = new DataView(bytes.buffer);
+	let offset = 0;
+	function field() {
+		if (offset + 4 > bytes.length) { throw invalid; }
+		const size = view.getUint32(offset);
+		offset += 4;
+		if (!size || offset + size > bytes.length) { throw invalid; }
+		return bytes.subarray(offset, offset += size);
+	}
+	if (new TextDecoder().decode(field()) !== match[1]) { throw invalid; }
+	if (match[1] === 'ssh-ed25519' ? field().length !== 32 : field().length > 8 || field().length < 256) { throw invalid; }
+	if (offset !== bytes.length) { throw invalid; }
+	const hash = await crypto.subtle.digest('SHA-256', bytes);
+	return match[1] + ' SHA256:' + btoa(String.fromCharCode(...new Uint8Array(hash))).replace(/=+$/, '');
+}

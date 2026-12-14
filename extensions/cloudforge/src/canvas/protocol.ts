@@ -9,7 +9,10 @@
 
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
-import type { DeploymentView } from '../deploy/deployment';
+import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
+
+/** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
+export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
 
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
@@ -1048,6 +1051,7 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 }
 
 export type ExtensionToWebviewMessage =
+	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
 	| { readonly type: 'jumpToStep'; readonly index: number }
@@ -1164,6 +1168,10 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasAzureVmSizesPayload;
 	}
 	| {
+		readonly type: 'azureVmPrices';
+		readonly data: CanvasAzureVmPricesPayload;
+	}
+	| {
 		readonly type: 'azureAksVersions';
 		readonly data: CanvasAzureAksVersionsPayload;
 	}
@@ -1264,11 +1272,6 @@ export type ExtensionToWebviewMessage =
 		readonly error?: string;
 	}
 	| {
-		/** The latest state of this architecture's guarded deploy, for the Deployment Centre. */
-		readonly type: 'deployment';
-		readonly deployment: DeploymentView;
-	}
-	| {
 		readonly type: 'offlineMirrorReadiness';
 		readonly report: CanvasOfflineMirrorReadiness | null;
 	}
@@ -1345,6 +1348,7 @@ export type ExtensionToWebviewMessage =
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
@@ -1385,6 +1389,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
@@ -1948,6 +1953,22 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'renderResourceDraft', resourceId: value.resourceId, draft: draft as Record<string, unknown> };
 		}
+		case 'studioInput': {
+			const { requestId, sourceRevision, name, file, action, revision } = value;
+			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||
+				typeof sourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(sourceRevision) ||
+				typeof name !== 'string' || !/^[a-zA-Z_][\w-]{0,127}$/.test(name)) { return undefined; }
+			const base = { type: 'studioInput' as const, requestId, sourceRevision, name };
+			if (action === 'store' || action === 'forget' || action === 'inventory') {
+				return value.value === undefined ? { ...base, action } : undefined;
+			}
+			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
+			if (action === 'read') { return { ...base, action, file }; }
+			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }
+			if (action === 'clear') { return { ...base, action, file, revision }; }
+			if (action !== 'set' || value.value == null || JSON.stringify(value.value).length > 65536) { return undefined; }
+			return { ...base, action, file, revision, value: value.value };
+		}
 		case 'openSourceLocation': {
 			const position = (raw: unknown) => raw === undefined || (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1);
 			if (
@@ -2118,6 +2139,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'requestModule', modulePath };
 		}
 		case 'requestAzureVmSizes':
+		case 'requestAzureVmPrices':
 		case 'requestAzureAksVersions':
 		case 'requestAzureDiskSkus':
 		case 'requestAzureVmImages':

@@ -37,32 +37,33 @@ export interface PreparedDeployment {
 	readonly targets: readonly DeploymentTarget[];
 	readonly diagnostics: readonly DeploymentDiagnostic[];
 	readonly expiresInSeconds?: number;
+	/** How long plan + show took in the service. */
+	readonly durationMs?: number;
 }
 
 export type DeploymentState = 'running' | 'succeeded' | 'failed' | 'interrupted';
 
-export type DeploymentResourceStatus = 'running' | 'complete' | 'errored';
+export type DeploymentEventKind = 'stage' | 'resource' | 'progress' | 'provisioner' | 'diagnostic' | 'summary' | 'outputs';
 
-/** One resource operation as the engine reported it; times are the engine's own timestamps. */
-export interface DeploymentResource {
-	readonly address: string;
-	readonly action: string;
-	readonly status: DeploymentResourceStatus;
-	readonly startedAt?: string;
-	readonly finishedAt?: string;
-	readonly elapsedSeconds?: number;
-}
-
-/** A normalised apply event (built by the service from fields, never from raw engine text). */
+/**
+ * One live event from `pollDeployment` (`afterSeq`): built by the service from an `apply -json`
+ * message. Addresses, actions, statuses, the engine's own elapsed seconds and sanitized
+ * diagnostics only.
+ */
 export interface DeploymentEvent {
 	readonly seq: number;
-	readonly kind: DeploymentResourceStatus | 'diagnostic' | 'summary';
-	readonly at?: string;
+	/** Milliseconds since apply started, measured by the service. */
+	readonly atMs: number;
+	readonly kind: DeploymentEventKind;
 	readonly address?: string;
 	readonly action?: string;
+	readonly status?: string;
 	readonly elapsedSeconds?: number;
-	readonly severity?: string;
-	readonly summary?: string;
+	readonly stage?: string;
+	readonly provisioner?: string;
+	readonly diagnostic?: DeploymentDiagnostic;
+	readonly changeSummary?: { readonly add: number; readonly change: number; readonly remove: number };
+	readonly count?: number;
 }
 
 export interface DeploymentProgress {
@@ -70,30 +71,24 @@ export interface DeploymentProgress {
 	readonly state: DeploymentState;
 	readonly destroy: boolean;
 	readonly durationMs: number;
-	readonly resources: readonly DeploymentResource[];
+	/** `elapsedSeconds` is the engine's own count for the resource, when it reported one. */
+	readonly resources: readonly { readonly address: string; readonly action: string; readonly status: 'running' | 'complete' | 'errored'; readonly elapsedSeconds?: number }[];
 	readonly changeSummary?: { readonly add: number; readonly change: number; readonly remove: number };
 	readonly outputs: readonly { readonly name: string; readonly sensitive: boolean }[];
 	readonly diagnostics: readonly DeploymentDiagnostic[];
-	readonly events: readonly DeploymentEvent[];
-	/** The service hit a size limit and dropped some resources, events or diagnostics. */
-	readonly truncated: boolean;
+	/** Wall clock time the service started apply, when it said. */
+	readonly startedAtUnixMs?: number;
+	readonly finishedAtUnixMs?: number;
+	/** Present only when polled with `afterSeq`. */
+	readonly events?: readonly DeploymentEvent[];
+	readonly nextSeq?: number;
+	readonly cursorGap?: boolean;
 }
 
 const actionKinds: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'noOp']);
 const states: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted']);
 const resourceStatuses: ReadonlySet<string> = new Set(['running', 'complete', 'errored']);
-const eventKinds: ReadonlySet<string> = new Set(['running', 'complete', 'errored', 'diagnostic', 'summary']);
 const maxItems = 500;
-const maxEvents = 2000;
-
-/** An engine timestamp (RFC 3339) or nothing. */
-function timestamp(value: unknown): string | undefined {
-	return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:\d{2})$/.test(value) ? value : undefined;
-}
-
-function optionalCount(value: unknown): number | undefined {
-	return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -172,7 +167,43 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 		targets: parseTargets(value.cloudTargets),
 		diagnostics: parseDiagnostics(value.diagnostics),
 		...(typeof value.expiresInSeconds === 'number' ? { expiresInSeconds: count(value.expiresInSeconds) } : {}),
+		...(typeof value.durationMs === 'number' ? { durationMs: count(value.durationMs) } : {}),
 	};
+}
+
+const eventKinds: ReadonlySet<string> = new Set(['stage', 'resource', 'progress', 'provisioner', 'diagnostic', 'summary', 'outputs']);
+
+function parseEvents(value: unknown): DeploymentEvent[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	return value.slice(0, 512).filter(isRecord).flatMap(item => {
+		if (typeof item.kind !== 'string' || !eventKinds.has(item.kind) || typeof item.seq !== 'number' || !Number.isSafeInteger(item.seq) || item.seq < 1) {
+			return [];
+		}
+		const address = text(item.address);
+		const action = text(item.action, 32);
+		const status = text(item.status, 32);
+		const stage = text(item.stage, 32);
+		const provisioner = text(item.provisioner, 64);
+		const diagnostic = isRecord(item.diagnostic) ? parseDiagnostics([item.diagnostic])[0] : undefined;
+		const change = isRecord(item.changeSummary) ? item.changeSummary : undefined;
+		const event: DeploymentEvent = {
+			seq: item.seq,
+			atMs: count(item.atMs),
+			kind: item.kind as DeploymentEventKind,
+			...(address ? { address } : {}),
+			...(action ? { action } : {}),
+			...(status ? { status } : {}),
+			...(typeof item.elapsedSeconds === 'number' ? { elapsedSeconds: count(item.elapsedSeconds) } : {}),
+			...(stage ? { stage } : {}),
+			...(provisioner ? { provisioner } : {}),
+			...(diagnostic ? { diagnostic } : {}),
+			...(change ? { changeSummary: { add: count(change.add), change: count(change.change), remove: count(change.remove) } } : {}),
+			...(typeof item.count === 'number' ? { count: count(item.count) } : {}),
+		};
+		return [event];
+	});
 }
 
 /** Strictly parses a `startDeployment` or `pollDeployment` reply. */
@@ -184,27 +215,9 @@ export function parseDeploymentProgress(value: unknown): DeploymentProgress | un
 		? value.resources.slice(0, maxItems).filter(isRecord).flatMap(item => {
 			const address = text(item.address);
 			const action = text(item.action, 32) ?? 'change';
-			if (!address || typeof item.status !== 'string' || !resourceStatuses.has(item.status)) {
-				return [];
-			}
-			const startedAt = timestamp(item.startedAt);
-			const finishedAt = timestamp(item.finishedAt);
-			const elapsedSeconds = optionalCount(item.elapsedSeconds);
-			return [{ address, action, status: item.status as DeploymentResourceStatus, ...(startedAt ? { startedAt } : {}), ...(finishedAt ? { finishedAt } : {}), ...(elapsedSeconds !== undefined ? { elapsedSeconds } : {}) }];
-		})
-		: [];
-	const events = Array.isArray(value.events)
-		? value.events.slice(0, maxEvents).filter(isRecord).flatMap((item, index): DeploymentEvent[] => {
-			if (typeof item.kind !== 'string' || !eventKinds.has(item.kind)) {
-				return [];
-			}
-			const at = timestamp(item.at);
-			const address = text(item.address);
-			const action = text(item.action, 32);
-			const elapsedSeconds = optionalCount(item.elapsedSeconds);
-			const severity = text(item.severity, 16);
-			const summary = text(item.summary);
-			return [{ seq: optionalCount(item.seq) ?? index, kind: item.kind as DeploymentEvent['kind'], ...(at ? { at } : {}), ...(address ? { address } : {}), ...(action ? { action } : {}), ...(elapsedSeconds !== undefined ? { elapsedSeconds } : {}), ...(severity ? { severity } : {}), ...(summary ? { summary } : {}) }];
+			return address && typeof item.status === 'string' && resourceStatuses.has(item.status)
+				? [{ address, action, status: item.status as 'running' | 'complete' | 'errored', ...(Number.isSafeInteger(item.elapsedSeconds) && (item.elapsedSeconds as number) >= 0 ? { elapsedSeconds: item.elapsedSeconds as number } : {}) }]
+				: [];
 		})
 		: [];
 	const outputs = Array.isArray(value.outputs)
@@ -223,60 +236,12 @@ export function parseDeploymentProgress(value: unknown): DeploymentProgress | un
 		...(change ? { changeSummary: { add: count(change.add), change: count(change.change), remove: count(change.remove) } } : {}),
 		outputs,
 		diagnostics: parseDiagnostics(value.diagnostics),
-		events,
-		truncated: value.truncated === true,
+		...(typeof value.startedAtUnixMs === 'number' && value.startedAtUnixMs > 0 ? { startedAtUnixMs: count(value.startedAtUnixMs) } : {}),
+		...(typeof value.finishedAtUnixMs === 'number' && value.finishedAtUnixMs > 0 ? { finishedAtUnixMs: count(value.finishedAtUnixMs) } : {}),
+		...(Array.isArray(value.events) ? { events: parseEvents(value.events) } : {}),
+		...(typeof value.nextSeq === 'number' ? { nextSeq: count(value.nextSeq) } : {}),
+		...(value.cursorGap === true ? { cursorGap: true } : {}),
 	};
-}
-
-/**
- * Where a guarded deploy has got to, from planning to the engine's final state. `planExpired`
- * means the reviewed plan could not be used (nothing ran); `lost` means polling stopped
- * answering, so the outcome is unknown.
- */
-export type DeploymentStage = 'planning' | 'planFailed' | 'noChanges' | 'awaitingApproval' | 'cancelled' | 'planExpired' | 'applying' | 'succeeded' | 'failed' | 'interrupted' | 'lost';
-
-/**
- * What the Studio's Deployment Centre shows for one deploy or destroy. Times are this window's
- * clock in epoch milliseconds; resource times inside `progress` are the engine's. The account
- * names who is signed in only in the native confirmation, so `signedInAs` is left out here.
- */
-export interface DeploymentView {
-	readonly architectureId: string;
-	readonly architectureName: string;
-	readonly destroy: boolean;
-	readonly stage: DeploymentStage;
-	readonly engine?: string;
-	readonly engineVersion?: string;
-	readonly deploymentId?: string;
-	readonly targets: readonly Omit<DeploymentTarget, 'signedInAs'>[];
-	readonly changes: PreparedDeployment['changes'];
-	readonly planDiagnostics: readonly DeploymentDiagnostic[];
-	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
-	readonly progress?: DeploymentProgress;
-}
-
-/** The view after a plan reply: failed, nothing to do, or waiting for the native confirmation. */
-export function viewForPlan(base: DeploymentView, plan: PreparedDeployment, now: number): DeploymentView {
-	return {
-		...base,
-		stage: plan.status === 'failed' ? 'planFailed' : plan.status === 'noChanges' || !plan.deploymentId ? 'noChanges' : 'awaitingApproval',
-		engine: plan.engine,
-		engineVersion: plan.engineVersion,
-		...(plan.deploymentId ? { deploymentId: plan.deploymentId } : {}),
-		targets: plan.targets.map(({ signedInAs: _signedInAs, ...target }) => target),
-		changes: plan.changes,
-		planDiagnostics: plan.diagnostics,
-		times: { ...base.times, planFinished: now },
-	};
-}
-
-/** The view after a poll; `undefined` progress means polling failed and the outcome is unknown. */
-export function viewForProgress(base: DeploymentView, progress: DeploymentProgress | undefined, now: number): DeploymentView {
-	if (!progress) {
-		return { ...base, stage: 'lost', times: { ...base.times, finished: now } };
-	}
-	const stage: DeploymentStage = progress.state === 'running' ? 'applying' : progress.state;
-	return { ...base, stage, progress, times: stage === 'applying' ? base.times : { ...base.times, finished: now } };
 }
 
 export function describeTargets(targets: readonly DeploymentTarget[]): string {

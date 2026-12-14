@@ -1,0 +1,110 @@
+{
+  "cases": [
+    {
+      "name": "negative-estimate-total",
+      "record": {
+        "kind": "estimate",
+        "amount": { "value": "-0.01", "currency": "USD" },
+        "period": { "granularity": "month", "startDate": "2026-12-01", "endDateExclusive": "2027-01-01" },
+        "assumptions": [],
+        "source": { "provider": "aws", "sourceKind": "public-catalogue", "catalogueId": "aws-public", "serviceId": "compute", "skuId": "sku-1", "retrievedAt": "2026-12-01T10:00:00Z", "freshness": "current" },
+        "attribution": { "status": "unmatched" }
+      }
+    },
+    {
+      "name": "negative-zero",
+      "record": {
+        "kind": "catalogue-price",
+        "unitPrice": { "value": "-0", "currency": "USD" },
+        "unit": { "status": "canonical", "id": "hour" },
+        "source": { "provider": "aws", "sourceKind": "public-catalogue", "catalogueId": "aws-public", "serviceId": "compute", "skuId": "sku-1", "retrievedAt": "2026-12-01T10:00:00Z", "freshness": "current" },
+        "effectivePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" }
+      }
+    },
+    {
+      "name": "exponent-notation",
+      "record": {
+        "kind": "observed-cost",
+        "netAmount": { "value": "1e2", "currency": "USD" },
+        "usagePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" },
+        "source": { "provider": "aws", "sourceKind": "billing-api", "scopeRef": "scope-00000000-0000-4000-8000-000000000001", "nativeMetricId": "cost/net", "semanticBasis": "actual-net-non-amortized", "derivation": "native-net", "retrievedAt": "2026-12-02T10:00:00Z", "freshness": "current", "finality": "final" },
+        "components": { "status": "not-reported" },
+        "attribution": { "status": "unmatched" }
+      }
+    },
+    {
+      "name": "malformed-currency",
+      "record": {
+        "kind": "catalogue-price",
+        "unitPrice": { "value": "1", "currency": "USDollar" },
+        "unit": { "status": "canonical", "id": "hour" },
+        "source": { "provider": "aws", "sourceKind": "public-catalogue", "catalogueId": "aws-public", "serviceId": "compute", "skuId": "sku-1", "retrievedAt": "2026-12-01T10:00:00Z", "freshness": "current" },
+        "effectivePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" }
+      }
+    },
+    {
+      "name": "invalid-period-bounds",
+      "record": {
+        "kind": "estimate",
+        "amount": { "value": "1", "currency": "USD" },
+        "period": { "granularity": "month", "startDate": "2027-01-01", "endDateExclusive": "2026-12-01" },
+        "assumptions": [],
+        "source": { "provider": "azure", "sourceKind": "public-catalogue", "catalogueId": "azure-public", "serviceId": "storage", "skuId": "sku-2", "retrievedAt": "2026-12-01T10:00:00Z", "freshness": "current" },
+        "attribution": { "status": "unmatched" }
+      }
+    },
+    {
+      "name": "unknown-required-semantics",
+      "record": {
+        "kind": "observed-cost",
+        "netAmount": { "value": "1", "currency": "USD" },
+        "usagePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" },
+        "source": { "provider": "google", "sourceKind": "billing-export", "scopeRef": "scope-00000000-0000-4000-8000-000000000001", "nativeMetricId": "cost/net", "semanticBasis": "amortized", "derivation": "native-net", "retrievedAt": "2026-12-02T10:00:00Z", "freshness": "current", "finality": "final" },
+        "components": { "status": "not-reported" },
+        "attribution": { "status": "unmatched" }
+      }
+    },
+    {
+      "name": "full-account-id",
+      "record": {
+        "kind": "catalogue-price",
+        "unitPrice": { "value": "1", "currency": "USD" },
+        "unit": { "status": "canonical", "id": "hour" },
+        "source": { "provider": "aws", "sourceKind": "public-catalogue", "catalogueId": "123456789012", "serviceId": "compute", "skuId": "sku-1", "retrievedAt": "2026-12-01T10:00:00Z", "freshness": "current" },
+        "effectivePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" }
+      }
+    },
+    {
+      "name": "unexpected-credential-field",
+      "record": {
+        "kind": "observed-cost",
+        "netAmount": { "value": "1", "currency": "USD" },
+        "usagePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" },
+        "source": { "provider": "aws", "sourceKind": "billing-api", "scopeRef": "scope-00000000-0000-4000-8000-000000000001", "nativeMetricId": "cost/net", "semanticBasis": "actual-net-non-amortized", "derivation": "native-net", "retrievedAt": "2026-12-02T10:00:00Z", "freshness": "current", "finality": "final", "credentials": "synthetic-test-token" },
+        "components": { "status": "not-reported" },
+        "attribution": { "status": "unmatched" }
+      }
+    },
+    {
+      "name": "unexpected-absolute-path",
+      "record": {
+        "kind": "catalogue-price",
+        "unitPrice": { "value": "1", "currency": "USD" },
+        "unit": { "status": "unrecognized", "providerUnit": "C:\\synthetic\\path" },
+        "source": { "provider": "aws", "sourceKind": "public-catalogue", "catalogueId": "aws-public", "serviceId": "compute", "skuId": "sku-1", "retrievedAt": "2026-12-01T10:00:00Z", "freshness": "current" },
+        "effectivePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" }
+      }
+    },
+    {
+      "name": "unexpected-terraform-source",
+      "record": {
+        "kind": "observed-cost",
+        "netAmount": { "value": "1", "currency": "USD" },
+        "usagePeriod": { "granularity": "day", "startDate": "2026-12-01", "endDateExclusive": "2026-12-02" },
+        "source": { "provider": "aws", "sourceKind": "billing-api", "scopeRef": "scope-00000000-0000-4000-8000-000000000001", "nativeMetricId": "cost/net", "semanticBasis": "actual-net-non-amortized", "derivation": "native-net", "retrievedAt": "2026-12-02T10:00:00Z", "freshness": "current", "finality": "final", "terraformSource": "resource \"aws_instance\" \"x\" {}" },
+        "components": { "status": "not-reported" },
+        "attribution": { "status": "unmatched" }
+      }
+    }
+  ]
+}

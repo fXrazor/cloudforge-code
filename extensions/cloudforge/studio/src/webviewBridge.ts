@@ -204,6 +204,25 @@ export interface HostAzureVmSizesPayload {
 	readonly truncated: boolean;
 }
 
+export interface HostAzureVmSkuPrice {
+	readonly sku: string;
+	/** Hourly list rate, decimal string. */
+	readonly linuxHourly?: string;
+	readonly windowsHourly?: string;
+}
+
+/** Azure Retail Prices (pay-as-you-go list rates) for VM sizes in one region. Not a bill. */
+export interface HostAzureVmPricesPayload {
+	readonly status: 'ok' | 'partial' | 'unavailable' | 'disabled';
+	readonly detail?: string;
+	readonly location: string;
+	readonly currency: 'USD' | 'GBP' | 'EUR';
+	readonly retrievedAt: string;
+	readonly effectiveFrom?: string;
+	readonly source: string;
+	readonly prices: readonly HostAzureVmSkuPrice[];
+}
+
 export interface HostAzureAksVersionInfo {
 	readonly version: string;
 	readonly isDefault: boolean;
@@ -694,38 +713,6 @@ export interface HostEnginePlanOutputChange {
 	readonly sensitive: boolean;
 }
 
-/** Mirrors `DeploymentView` in the extension's deploy/deployment.ts. */
-export type HostDeploymentStage = 'planning' | 'planFailed' | 'noChanges' | 'awaitingApproval' | 'cancelled' | 'planExpired' | 'applying' | 'succeeded' | 'failed' | 'interrupted' | 'lost';
-export interface HostDeploymentDiagnostic { readonly severity: string; readonly summary: string; readonly detail?: string; readonly address?: string }
-export interface HostDeploymentResource { readonly address: string; readonly action: string; readonly status: 'running' | 'complete' | 'errored'; readonly startedAt?: string; readonly finishedAt?: string; readonly elapsedSeconds?: number }
-export interface HostDeploymentEvent { readonly seq: number; readonly kind: 'running' | 'complete' | 'errored' | 'diagnostic' | 'summary'; readonly at?: string; readonly address?: string; readonly action?: string; readonly elapsedSeconds?: number; readonly severity?: string; readonly summary?: string }
-export interface HostDeploymentProgress {
-	readonly deploymentId: string;
-	readonly state: 'running' | 'succeeded' | 'failed' | 'interrupted';
-	readonly destroy: boolean;
-	readonly durationMs: number;
-	readonly resources: readonly HostDeploymentResource[];
-	readonly changeSummary?: { readonly add: number; readonly change: number; readonly remove: number };
-	readonly outputs: readonly { readonly name: string; readonly sensitive: boolean }[];
-	readonly diagnostics: readonly HostDeploymentDiagnostic[];
-	readonly events: readonly HostDeploymentEvent[];
-	readonly truncated: boolean;
-}
-export interface HostDeploymentView {
-	readonly architectureId: string;
-	readonly architectureName: string;
-	readonly destroy: boolean;
-	readonly stage: HostDeploymentStage;
-	readonly engine?: string;
-	readonly engineVersion?: string;
-	readonly deploymentId?: string;
-	readonly targets: readonly { readonly provider: string; readonly alias?: string; readonly targetName?: string }[];
-	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' }[];
-	readonly planDiagnostics: readonly HostDeploymentDiagnostic[];
-	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
-	readonly progress?: HostDeploymentProgress;
-}
-
 export interface HostEnginePlanReport {
 	readonly sourceRevision: string;
 	readonly engine: 'openTofu' | 'terraform';
@@ -806,6 +793,7 @@ export interface RecoveryHistoryScope {
 }
 
 export type HostInboundMessage =
+	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
@@ -829,6 +817,7 @@ export type HostInboundMessage =
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
+	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
 	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
 	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
@@ -852,7 +841,6 @@ export type HostInboundMessage =
 	| { readonly type: 'detectedEngines'; readonly engines: readonly HostDetectedEngine[] }
 	| { readonly type: 'engineValidateReport'; readonly report: HostEngineValidateReport | null; readonly error?: string }
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
-	| { readonly type: 'deployment'; readonly deployment: HostDeploymentView }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
 	| { readonly type: 'deployContext'; readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }
@@ -887,6 +875,7 @@ export interface HostStartContext {
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'requestRecoveryHistory' }
@@ -921,6 +910,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }

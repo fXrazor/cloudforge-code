@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, viewForPlan, viewForProgress, type DeploymentView } from '../src/deploy/deployment.ts';
+import { formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment } from '../src/deploy/deployment.ts';
 
 const id = 'a'.repeat(32);
 
@@ -46,38 +46,4 @@ test('parses progress and words an interrupted outcome as unknown', () => {
 	assert.match(textOut, /outcome is unknown/);
 	assert.match(textOut, /Outputs \(values stay in local state\): ip/);
 	assert.equal(parseDeploymentProgress({ deploymentId: id, state: 'done' }), undefined);
-});
-
-test('keeps live resource times and normalised events, drops malformed ones', () => {
-	const progress = parseDeploymentProgress({
-		deploymentId: id, state: 'running', destroy: false, durationMs: 9000,
-		resources: [{ address: 'azurerm_subnet.app', action: 'create', status: 'complete', startedAt: '2026-12-13T10:49:02.000000Z', finishedAt: 'yesterday', elapsedSeconds: 135 }],
-		events: [
-			{ seq: 0, kind: 'running', at: '2026-12-13T10:49:02.000000Z', address: 'azurerm_subnet.app', action: 'create' },
-			{ seq: 1, kind: 'mystery' },
-			{ seq: 2, kind: 'diagnostic', severity: 'error', summary: 'Quota exceeded', address: 'azurerm_linux_web_app.api' },
-		],
-		outputs: [], diagnostics: [], truncated: true,
-	});
-	assert.deepEqual(progress && { resources: progress.resources, events: progress.events, truncated: progress.truncated }, {
-		resources: [{ address: 'azurerm_subnet.app', action: 'create', status: 'complete', startedAt: '2026-12-13T10:49:02.000000Z', elapsedSeconds: 135 }],
-		events: [
-			{ seq: 0, kind: 'running', at: '2026-12-13T10:49:02.000000Z', address: 'azurerm_subnet.app', action: 'create' },
-			{ seq: 2, kind: 'diagnostic', severity: 'error', summary: 'Quota exceeded', address: 'azurerm_linux_web_app.api' },
-		],
-		truncated: true,
-	});
-});
-
-test('deployment view moves through plan, apply and an unknown end without the signed-in name', () => {
-	const base: DeploymentView = { architectureId: 'arch', architectureName: 'demo', destroy: false, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: 1 } };
-	const prepared = parsePreparedDeployment({ status: 'ready', deploymentId: id, engine: 'openTofu', engineVersion: '1.10.5', summary: { create: 1 }, resourceChanges: [{ address: 'a.b', actionKind: 'create' }], cloudTargets: [{ provider: 'azure', targetName: 'Dev', signedInAs: 'dev@example.com' }], diagnostics: [] });
-	assert.ok(prepared);
-	const planned = viewForPlan(base, prepared, 2);
-	assert.equal(planned.stage, 'awaitingApproval');
-	assert.ok(!JSON.stringify(planned).includes('dev@example.com'));
-	const running = viewForProgress({ ...planned, stage: 'applying', times: { ...planned.times, applyStarted: 3 } }, parseDeploymentProgress({ deploymentId: id, state: 'running', durationMs: 5, resources: [], outputs: [], diagnostics: [] }), 4);
-	assert.deepEqual([running.stage, running.times.finished], ['applying', undefined]);
-	const lost = viewForProgress(running, undefined, 9);
-	assert.deepEqual([lost.stage, lost.times.finished], ['lost', 9]);
 });

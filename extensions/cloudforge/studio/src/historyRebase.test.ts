@@ -217,3 +217,17 @@ test('architecture names follow the Windows folder rules the service enforces', 
 	for (const ok of ['Hub network', 'prod-eu.v2', 'ProjectTest2']) { assert.equal(architectureNameProblem(ok), undefined, ok); }
 	for (const bad of ['', '   ', 'a/b', 'a:b', 'name.', 'CON', 'com1.txt', 'x'.repeat(256)]) { assert.ok(architectureNameProblem(bad), bad); }
 });
+
+test('a new Studio declaration keeps its binding identity when the variables-only root is reread', async () => {
+	const { hydrateResourceValues } = await import('./resourceValues.ts');
+	const graph = snapshot([], 'a');
+	const empty = projectGraphSnapshotToArchitecture(graph).architecture;
+	const variable = { id: 'created-in-studio', name: 'region', description: '', type: 'string' as const, sensitive: false };
+	const draft = historyReducer(createHistory(empty), { type: 'saveVariable', variable });
+	const files = [{ name: 'region', file: 'variables.tf', type: 'string', sensitive: false }];
+	const incoming = hydrateResourceValues(empty, graph, [], files, undefined, undefined, undefined, draft.present.variables);
+	const refreshed = historyReducer(draft, { type: 'rebase', base: empty, architecture: incoming, preserveConflicts: true });
+	assert.deepEqual(refreshed.present.variables?.map(item => item.id), [variable.id]);
+	const deleted = hydrateResourceValues(incoming, graph, [], [], { resources: [], variables: files });
+	assert.deepEqual(deleted.variables, []);
+});

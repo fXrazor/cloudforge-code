@@ -57,7 +57,7 @@ if (!stageMedia) {
 }
 await copyStudioAssets(output, stageMedia);
 const build = await context({
-	entryPoints: { studio: path.join(directory, 'src/preview.tsx') },
+	entryPoints: { studio: path.join(directory, 'src/preview.tsx'), 'deploy-plan': path.join(directory, 'src/deployPlan/main.tsx') },
 	outdir: output,
 	bundle: true,
 	format: 'esm',

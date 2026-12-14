@@ -12,7 +12,7 @@ import { ContextPopover } from './ContextPopover.tsx';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { MoreHorizontal, Pencil, SlidersHorizontal, PanelRight } from 'lucide-react';
 import { resourceIconSize } from './resourceGeometry.ts';
-import { isResourceContainer } from './resourceHierarchy.ts';
+import { isResourceContainer, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
 import type { DesignMode } from './model.ts';
 import { selectionUnits } from './selectionGeometry.ts';
 
@@ -116,7 +116,19 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
    {selected.length > 1 && !locked && <button onClick={() => run(grouped?'ungroup':'group')}>{grouped?<Ungroup size={14}/>:<Group size={14}/>} {grouped?'Ungroup':'Group'}</button>}
    {locked && <button aria-label="Unlock selection" onClick={() => run('unlock')}><LockKeyhole size={14}/>Unlock</button>}
    <DropdownMenu.Root modal={false}><DropdownMenu.Trigger aria-label="More selection actions" title="More actions"><MoreHorizontal size={17}/></DropdownMenu.Trigger><DropdownMenu.Portal container={container}>
-    <DropdownMenu.Content className="canvas-context-menu" aria-label="Selection menu" sideOffset={8} collisionPadding={12}><SelectionMenuBody parts={DropdownMenu as unknown as MenuParts} actions={selectionActions(architecture,ids,hasClipboard,hasStyleClipboard,canSaveTemplate)} run={run} container={container}/></DropdownMenu.Content>
+    <DropdownMenu.Content className="canvas-context-menu" aria-label="Selection menu" sideOffset={8} collisionPadding={12}>
+		{resource && mode === 'visual' && !locked && <DropdownMenu.Sub>
+			<DropdownMenu.SubTrigger className="canvas-context-item"><Layers size={15} aria-hidden="true"/><span className="menu-label">Move to container</span><ChevronRight size={14} className="menu-chevron" aria-hidden="true"/></DropdownMenu.SubTrigger>
+			<DropdownMenu.Portal container={container}>
+				<DropdownMenu.SubContent className="canvas-context-menu" sideOffset={6} collisionPadding={8}>
+					<DropdownMenu.Item className="canvas-context-item" disabled={!visualParentId(resource)} onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: null, mode: 'visual' })}>Canvas</DropdownMenu.Item>
+					{architecture.resources.filter(parent => parent.id !== resource.id && isResourceContainer(parent)).map(parent =>
+						<DropdownMenu.Item key={parent.id} className="canvas-context-item" disabled={visualParentId(resource) === parent.id || !visualResourcePlacement(architecture, resource, parent.id).ok}
+							onSelect={() => dispatch({ type: 'placeResource', id: resource.id, visualParentId: parent.id, mode: 'visual' })}>{parent.label || parent.name}</DropdownMenu.Item>)}
+				</DropdownMenu.SubContent>
+			</DropdownMenu.Portal>
+		</DropdownMenu.Sub>}
+		<SelectionMenuBody parts={DropdownMenu as unknown as MenuParts} actions={selectionActions(architecture,ids,hasClipboard,hasStyleClipboard,canSaveTemplate)} run={run} container={container}/></DropdownMenu.Content>
    </DropdownMenu.Portal></DropdownMenu.Root>
    <button aria-label="Clear canvas selection" title="Clear selection (Escape)" onClick={() => run('clear')}><X size={14}/></button>
   </div>
