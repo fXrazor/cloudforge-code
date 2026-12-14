@@ -111,6 +111,9 @@ function detectInitialTheme(isHosted: boolean): 'light' | 'dark' {
 		: 'light';
 }
 
+/** Smallest right panel width: the Code, Issues, History and Deploy tabs fit on one row. */
+const INSPECTOR_MIN_WIDTH = 440;
+
 export function Studio() {
 	const hostBridge = useMemo(() => createHostBridge(), []);
 	useEffect(warmCodeEditor, []);
@@ -140,7 +143,7 @@ export function Studio() {
  function openShapes() { setDetailTab('form'); setOverview(true); setLibraryOpen(true); setShapesOpen(true); }
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [libraryWidth, setLibraryWidth] = useState(346);
-	const [inspectorWidth, setInspectorWidth] = useState(280);
+	const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_MIN_WIDTH);
  const [detailTab, setDetailTab] = useState<'form' | 'code' | 'issues' | 'deploy' | 'history'>('form');
   const [recoveryHistory, setRecoveryHistory] = useState<HistoryPanelState | null>(null);
   useEffect(() => {
@@ -150,7 +153,7 @@ export function Studio() {
   }, [detailTab, hostBridge]);
  const [issueFilter, setIssueFilter] = useState<IssueSeverityFilter>('all');
  const [inspectorCategory, setInspectorCategory] = useState<'resources' | 'variables' | 'outputs'>('resources');
- const [detailsWidth, setDetailsWidth] = useState(440);
+ const [detailsWidth, setDetailsWidth] = useState(INSPECTOR_MIN_WIDTH);
 	const [pendingField,setPendingField]=useState<Diagnostic>();
 	const [message, setMessage] = useState(hostBridge.isHosted ? 'Connecting to CloudForge workspace…' : 'Sample architecture loaded');
 	const [hostSnapshot, setHostSnapshot] = useState<HostGraphSnapshot | null>(null);
@@ -2655,7 +2658,7 @@ export function Studio() {
 					</div>
 				</div>
 				<aside id="resource-inspector" className="inspector" aria-label="Resource inspector" hidden={!inspectorOpen || centreShown}>
-					<PaneResizeHandle side="inspector" width={resourceEditing ? detailsWidth : inspectorWidth} minimum={resourceEditing ? 360 : 280} onCommit={resourceEditing ? setDetailsWidth : setInspectorWidth} />
+					<PaneResizeHandle side="inspector" width={resourceEditing ? detailsWidth : inspectorWidth} minimum={INSPECTOR_MIN_WIDTH} onCommit={resourceEditing ? setDetailsWidth : setInspectorWidth} />
      <div className="inspector-switchbar" role="group" aria-label="Resource view">
       <button aria-label="Block view" title="Block view" aria-pressed={detailTab === 'form'} onClick={() => { setDetailTab('form'); if (!selected && inspectorCategory === 'resources') { setOverview(true); } }}><ListTree size={16}/></button>
       <button aria-label="Code view" title="Code view" aria-pressed={detailTab === 'code'} onClick={() => { setDetailTab('code'); if (inspectorCategory === 'resources') { setOverview(false); } }}><Code2 size={16}/></button>
