@@ -13,6 +13,7 @@
 
 import { COST_CATEGORIES, HOURS_PER_MONTH, money, projectOverview, resourceTotals, scopeTotals, unpricedReasons, type ArchitectureCost, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
 import { COVERED_TYPES_NOTE } from './rules.ts';
+import { combinedTotal, type FxRates } from './fx.ts';
 import { PRICE_CURRENCY_NAMES, SUPPORTED_PRICE_CURRENCIES } from '../pricing/azureRetailPrices.ts';
 
 export function escapeHtml(value: string): string {
@@ -61,6 +62,8 @@ export interface FinOpsPage {
 	readonly architectures?: readonly ArchitectureCost[];
 	/** `*` = all architectures; otherwise the architecture the dashboard shows. */
 	readonly selected?: string;
+	/** Labelled currency conversion: off unless the person turns it on. */
+	readonly fx?: { readonly enabled: boolean; readonly rates?: FxRates; readonly issue?: string };
 }
 
 function amount(value: number, currency: string, period: Period): string {
@@ -68,6 +71,36 @@ function amount(value: number, currency: string, period: Period): string {
 }
 
 const PER = (period: Period) => period === 'hour' ? '/h' : '/mo';
+
+function fxDate(date: string): string {
+	const d = new Date(`${date}T00:00:00Z`);
+	return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+/**
+ * Under per-currency totals: an offer to add an approximate combined total, or that total, always
+ * labelled as converted, with its rate date and source. Nothing when there is only one currency.
+ */
+export function fxBlock(totals: readonly { readonly currency: string; readonly monthly: number }[], page: FinOpsPage): string {
+	if (totals.length < 2) { return ''; }
+	const fx = page.fx;
+	if (!fx?.enabled) {
+		return `<p class="note fx">Totals stay per currency. <button type="button" class="link" data-action="convertOn">Show an approximate combined total</button> <span>(fetches the European Central Bank's public reference rates; nothing about you or your project is sent)</span></p>`;
+	}
+	const off = '<button type="button" class="link" data-action="convertOff">Turn off</button>';
+	if (!fx.rates) {
+		return fx.issue
+			? `<p class="note fx warn-text" role="status">No combined total: ${escapeHtml(fx.issue)} ${off}</p>`
+			: '<p class="note fx" role="status"><span class="spinner" aria-hidden="true"></span>Fetching reference rates…</p>';
+	}
+	const combined = combinedTotal(totals, page.currency, fx.rates);
+	if (!combined) { return ''; }
+	if (!combined.ok) {
+		return `<p class="note fx warn-text">No combined total: the ECB publishes no reference rate for ${escapeHtml(combined.missing.join(', '))}, and CloudForge does not add up part of it. ${off}</p>`;
+	}
+	return `<div class="fx-total" title="Approximate. Converted, not a list price."><span class="approx" aria-label="approximately">≈</span> <span class="fx-amount">${escapeHtml(amount(combined.monthly, combined.currency, page.period))}</span><span class="per">${PER(page.period)}</span> <span class="pill">converted</span></div>
+<p class="note fx">All currencies combined in ${escapeHtml(combined.currency)}, converting ${escapeHtml(combined.converted.join(', '))} at the ECB euro reference rates of ${escapeHtml(fxDate(combined.date))}. Approximate: your provider bills at its own exchange rate. Line items stay in their list currency. ${off}</p>`;
+}
 
 function palette(): string {
 	const decl = (set: readonly string[]) => set.map((hex, i) => `--series-${i + 1}: ${hex};`).join(' ');
@@ -184,7 +217,7 @@ export function buildFinOpsSidebarHtml(page: FinOpsPage, nonce: string, cspSourc
 		const top = total ? resourceTotals(estimate, total.currency).slice(0, 5) : [];
 		const unpriced = [...new Set(estimate.lines.filter(l => l.status === 'unpriced').map(l => l.address))];
 		const scopes = total ? scopeTotals(estimate, total.currency).slice(0, 6) : [];
-		body = `<section aria-label="Estimated total"><h2 class="first">${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${totals}${unpriced.length ? `<p class="note"><strong class="warn-text">At least this much:</strong> ${unpriced.length} resource${unpriced.length === 1 ? ' is' : 's are'} not in the total.</p>` : '<p class="note">List prices × quantities in your Terraform. Not a bill.</p>'}${bar}</section>
+		body = `<section aria-label="Estimated total"><h2 class="first">${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${totals}${fxBlock(estimate.totals, page)}${unpriced.length ? `<p class="note"><strong class="warn-text">At least this much:</strong> ${unpriced.length} resource${unpriced.length === 1 ? ' is' : 's are'} not in the total.</p>` : '<p class="note">List prices × quantities in your Terraform. Not a bill.</p>'}${bar}</section>
 ${scopes.length > 1 ? `<h2>By where it deploys</h2><ul class="top">${scopes.map(sc => `<li><span class="addr" title="${escapeHtml(sc.label)}">${escapeHtml(sc.label)}</span><span class="val">${sc.monthly > 0 ? escapeHtml(amount(sc.monthly, total!.currency, page.period)) : '—'}${sc.unpriced ? ` <span class="warn-text" title="${sc.unpriced} not estimated, so this is at least">+</span>` : ''}</span></li>`).join('')}</ul>` : ''}
 ${top.length ? `<h2>Top costs</h2><ul class="top">${top.map(r => `<li><span class="swatch s${categorySlot(r.category)}"></span><span class="addr" title="${escapeHtml(r.address)}">${escapeHtml(resourceLabel(r.address, r.resourceType).name)} <span class="note">${escapeHtml(resourceLabel(r.address, r.resourceType).kind)}</span></span><span class="val">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`).join('')}</ul>` : ''}
 <h2>Coverage</h2><p class="note">${estimate.pricedResources} of ${estimate.resources} resources priced${unpriced.length ? ` · <strong class="warn-text">${unpriced.length} not estimated</strong>` : ''}.</p>
@@ -205,6 +238,10 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 
 .total { display: flex; align-items: baseline; gap: 4px; }
 .big { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
 .big.muted { font-size: 14px; font-weight: 500; color: var(--vscode-descriptionForeground); }
+.fx-total { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; color: var(--vscode-descriptionForeground); }
+.fx-total .fx-amount { font-size: 16px; font-weight: 600; color: var(--vscode-foreground); }
+.fx-total .approx { font-weight: 600; }
+.link { background: none; border: 0; padding: 0; margin: 0 2px; font: inherit; color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .per { color: var(--vscode-descriptionForeground); }
 .stack { display: flex; gap: 2px; height: 8px; margin: 10px 0 6px; border-radius: 4px; overflow: hidden; }
 .seg { min-width: 2px; }
@@ -256,7 +293,7 @@ export function overviewBody(page: FinOpsPage): string {
 	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'} · ${overview.architectures} architecture${overview.architectures === 1 ? '' : 's'}</h2>
 	${overview.totals.length ? overview.totals.map(t => `<div class="hero-total"><span class="hero-amount">${escapeHtml(amount(t.monthly, t.currency, page.period))}</span><span class="per">${PER(page.period)}</span>${overview.totals.length > 1 ? `<span class="pill">${escapeHtml(t.currency)}</span>` : ''}</div>`).join('') : '<div class="hero-total"><span class="hero-amount muted">No priced architectures yet</span></div>'}
 	${overview.unpricedResources || pending ? `<p class="hero-note warn"><strong>At least this much.</strong> ${[overview.unpricedResources ? `${overview.unpricedResources} resource${overview.unpricedResources === 1 ? ' is' : 's are'} not estimated` : '', pending ? `${pending} architecture${pending === 1 ? ' is' : 's are'} not estimated yet` : ''].filter(Boolean).join(' and ')}, so the project costs more than this.</p>` : '<p class="hero-note">Every architecture is estimated, and every resource is priced or free at list price.</p>'}
-	${overview.totals.length > 1 ? '<p class="note">Totals stay per currency; CloudForge does not convert between them.</p>' : ''}</div>
+	${fxBlock(overview.totals, page)}</div>
 	<div class="hero-side"><h2>Coverage</h2>
 		<div class="coverage" role="img" aria-label="${overview.pricedResources} priced, ${overview.resources - overview.pricedResources - overview.unpricedResources} free, ${overview.unpricedResources} not estimated">${[['priced', overview.pricedResources], ['free', overview.resources - overview.pricedResources - overview.unpricedResources], ['unpriced', overview.unpricedResources]].filter(([, n]) => (n as number) > 0).map(([c, n]) => `<span class="cov-${c}" style="flex:${n}"></span>`).join('')}</div>
 		<ul class="cov-legend"><li><span class="cov-dot cov-priced"></span><b>${overview.pricedResources}</b> priced</li><li><span class="cov-dot cov-free"></span><b>${overview.resources - overview.pricedResources - overview.unpricedResources}</b> free</li><li><span class="cov-dot cov-unpriced"></span><b>${overview.unpricedResources}</b> not estimated</li></ul>
@@ -334,7 +371,7 @@ ${page.usesAws ? `<label title="AWS resources take their region from the provide
 			? '<div class="skeleton" role="status" aria-label="Looking up list prices"><div></div><div></div><div></div></div>'
 			: `<p class="issue" role="${page.state === 'error' ? 'alert' : 'status'}">${escapeHtml(page.message ?? 'Open an architecture to estimate its cost.')}</p>`;
 	} else {
-		const multi = estimate.totals.length > 1 ? `<p class="note">Totals stay per currency (AWS lists USD only); CloudForge does not convert. Charts show ${escapeHtml(total!.currency)}.</p>` : '';
+		const multi = estimate.totals.length > 1 ? `<p class="note">Totals stay per currency (AWS lists USD only); line items and charts are not converted. Charts show ${escapeHtml(total!.currency)}.</p>` : '';
 		const categories = total
 			? `<table class="cats" aria-label="Totals by category"><tbody>${total.byCategory.map(c => `<tr><th scope="row"><span class="swatch" style="background: var(--series-${categorySlot(c.category)})"></span>${escapeHtml(c.category)}</th><td class="num">${escapeHtml(amount(c.monthly, total.currency, page.period))}<span class="per">${PER(page.period)}</span></td><td class="num share">${Math.round((c.monthly / total.monthly) * 1000) / 10}%</td></tr>`).join('')}</tbody>
 <tfoot>${estimate.totals.map(t => `<tr><th scope="row">Total${estimate.totals.length > 1 ? ` (${escapeHtml(t.currency)})` : ''}</th><td class="num grand">${escapeHtml(amount(t.monthly, t.currency, page.period))}<span class="per">${PER(page.period)}</span></td><td></td></tr>`).join('')}</tfoot></table>`
@@ -377,7 +414,7 @@ ${page.usesAws ? `<label title="AWS resources take their region from the provide
 		const gaps = reasons.length ? `<div class="panel gaps" id="gaps"><h2>Not in the total</h2><p class="note">Shown so nothing is silently counted as zero. Set the value in the resource, or add usage, to price it.</p><ul class="gap-list">${reasons.map(r => `<li><div class="gap-reason">${escapeHtml(r.reason)}</div><div class="gap-items">${r.addresses.slice(0, 12).map(a => { const t = estimate.lines.find(l => l.address === a)?.resourceType ?? ''; const nice = resourceLabel(a, t); return `<button type="button" class="res chiplike" data-reveal="${escapeHtml(a)}" title="Show ${escapeHtml(a)} on the canvas"><b>${escapeHtml(nice.name)}</b><span>${escapeHtml(nice.kind)}</span></button>`; }).join('')}${r.addresses.length > 12 ? `<span class="note">and ${r.addresses.length - 12} more</span>` : ''}</div></li>`).join('')}</ul></div>` : '';
 		body = `
 <section class="hero panel" aria-label="Estimated total">
-	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${headline}${truth}</div>
+	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${headline}${fxBlock(estimate.totals, page)}${truth}</div>
 	<div class="hero-side">
 		<h2>Coverage</h2>
 		<div class="coverage" role="img" aria-label="${escapeHtml(coverage.map(c => `${c.n} ${c.label}`).join(', '))}">${coverage.filter(c => c.n > 0).map(c => `<span class="cov-${c.cls}" style="flex:${c.n}"></span>`).join('')}</div>
@@ -444,6 +481,10 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .hero h2 { color: var(--vscode-descriptionForeground); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 .hero-total { display: flex; align-items: baseline; gap: 6px; }
 .hero-amount { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
+.fx-total { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; color: var(--vscode-descriptionForeground); }
+.fx-total .fx-amount { font-size: 20px; font-weight: 600; color: var(--vscode-foreground); }
+.fx-total .approx { font-weight: 600; }
+.note.fx .link { margin: 0 2px; }
 .hero-amount.muted { font-size: 18px; color: var(--vscode-descriptionForeground); }
 .hero-note { margin: 8px 0 0; max-width: 60ch; color: var(--vscode-descriptionForeground); }
 .hero-note.warn { padding: 8px 10px; border-radius: 8px; border-left: 3px solid var(--vscode-editorWarning-foreground, #d29922); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 10%, transparent); color: var(--vscode-foreground); }

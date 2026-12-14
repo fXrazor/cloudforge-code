@@ -18,6 +18,7 @@ import { parseCostInputs } from './inputs.ts';
 import { isUsageAmount, parseUsage, usageFingerprint, withUsage, type UsageByAddress } from './usage.ts';
 import { estimateCsv, type CostEstimate } from './model.ts';
 import { estimateOutcome } from './records.ts';
+import { ECB_RATES_URL, parseEcbRates, parseStoredRates, type FxRates } from './fx.ts';
 import type { PriceLookup } from './sources.ts';
 import type { ArchitectureCost } from './model.ts';
 import { normalizePriceCurrency, SUPPORTED_PRICE_CURRENCIES } from '../pricing/azureRetailPrices.ts';
@@ -112,6 +113,41 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 	const keyOf = (architectureId: string, revision: string) => `${architectureId}@${revision}|${usageFingerprint(usageOf(architectureId))}|${currency()}|${awsRegion()}`;
 	const settings = () => `|${currency()}|${awsRegion()}`;
 
+	// ---- Labelled currency conversion (off until the person turns it on) ----
+	const FX_KEY = 'cloudforge.finops.fxRates';
+	const DAY = 24 * 60 * 60 * 1000;
+	const convertOn = () => workspace.getConfiguration('cloudforge.finops').get<boolean>('convertCurrencies', false) === true;
+	let fxRates: FxRates | undefined = parseStoredRates(context.globalState.get(FX_KEY));
+	let fxIssue: string | undefined;
+	let fxFetching: Promise<void> | undefined;
+	const fxAge = () => fxRates ? Date.now() - Date.parse(fxRates.retrievedAt) : Infinity;
+	/** Fetches the ECB reference rates once a day while conversion is on. Only that public file is requested. */
+	function ensureRates(): void {
+		if (!convertOn() || fxFetching || fxAge() < DAY) { return; }
+		fxFetching = (async () => {
+			try {
+				const response = await fetch(ECB_RATES_URL, { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/xml, text/xml' } });
+				if (!response.ok) { throw new Error(l10n.t('the ECB rates service answered {0}.', response.status)); }
+				const parsed = parseEcbRates((await response.text()).slice(0, 200_000), new Date().toISOString());
+				if (!parsed) { throw new Error(l10n.t('the ECB rates file could not be read.')); }
+				fxRates = parsed;
+				fxIssue = undefined;
+				void context.globalState.update(FX_KEY, parsed);
+			} catch (error) {
+				// Older rates (up to a week) still serve, labelled with their date; past that, no combined total.
+				fxIssue = error instanceof Error && /ECB/.test(error.message) ? error.message : l10n.t('the ECB reference rates could not be fetched (offline or blocked).');
+			} finally {
+				fxFetching = undefined;
+				render();
+			}
+		})();
+	}
+	const fxState = (): FinOpsPage['fx'] => {
+		const enabled = convertOn();
+		const usable = enabled && fxRates && fxAge() < 7 * DAY ? fxRates : undefined;
+		return { enabled, ...(usable ? { rates: usable } : {}), ...(enabled && !usable && fxIssue && !fxFetching ? { issue: fxIssue } : {}) };
+	};
+
 	type Target = { readonly workspaceId: string; readonly architectureId: string; readonly name: string; readonly open: boolean };
 	function targets(): Target[] {
 		const open = host.current();
@@ -142,7 +178,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 			return { architectureId: item.architectureId, name: item.name, open: item.open, ...(est ? { estimate: est } : {}), status: s?.state ?? (est ? 'ready' : 'pending'), ...(s?.message ? { message: s.message } : {}) };
 		});
 		return {
-			state, period, currency: currency(), awsRegion: awsRegion(), now: Date.now(),
+			state, period, currency: currency(), awsRegion: awsRegion(), now: Date.now(), fx: fxState(),
 			usesAws: forSidebar ? !!estimate?.lines.some(line => line.cloud === 'aws') : architectures.some(a => a.estimate?.lines.some(line => line.cloud === 'aws')),
 			...(estimate ? { estimate } : {}), ...(st?.message ? { message: st.message } : {}),
 			...(forSidebar ? {} : { architectures, selected: selected === '*' ? '*' : id }),
@@ -222,6 +258,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 			}
 		})();
 		running = work;
+		ensureRates();
 		try { await work; } finally { if (running === work) { running = undefined; } render(); }
 	}
 	async function exportAs(kind: 'csv' | 'json'): Promise<void> {
@@ -273,6 +310,10 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 				}
 				return;
 			case 'setUsage': await editUsage(msg.value); return;
+			case 'convertOn':
+			case 'convertOff':
+				await workspace.getConfiguration('cloudforge.finops').update('convertCurrencies', msg.type === 'convertOn', true);
+				return;
 			case 'estimateAll': await refresh(false, true); return;
 			case 'refresh': await refresh(true); return;
 			case 'exportCsv': await exportAs('csv'); return;
@@ -319,7 +360,10 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 		commands.registerCommand('cloudforge.finops.clearPriceCache', () => { cache.clear(); return refresh(true); }),
 		host.onDidChangeArchitecture(() => { if (sidebar?.visible || panel) { void refresh(); } }),
 		...(host.onDidChangeProject ? [host.onDidChangeProject(() => { if (panel) { render(); void refresh(); } })] : []),
-		workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cloudforge.pricing')) { void refresh(); } }),
+		workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('cloudforge.pricing')) { void refresh(); }
+			if (event.affectsConfiguration('cloudforge.finops.convertCurrencies')) { fxIssue = undefined; ensureRates(); render(); }
+		}),
 	];
 	const disposable = Disposable.from(changed, ...disposables);
 	return {

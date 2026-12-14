@@ -98,6 +98,11 @@
 					"default": true,
 					"markdownDescription": "%config.finops.canvasCostBadges%"
 				},
+				"cloudforge.finops.convertCurrencies": {
+					"type": "boolean",
+					"default": false,
+					"markdownDescription": "%config.finops.convertCurrencies%"
+				},
 				"cloudforge.history.maxRevisions": {
 					"type": "integer",
 					"default": 500,
