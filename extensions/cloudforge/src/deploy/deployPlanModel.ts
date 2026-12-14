@@ -1,0 +1,583 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/**
+ * Plan graph for the Deployment Center (design: 1 Dec 2026 mockup v5, project files
+ * deployment-center/mockups). Shows only the resources the plan changes plus their immediate
+ * neighbours from the architecture graph, laid out dependencies-first, with each resource's live
+ * status while the plan applies, and the Plan → Approve → Apply → Result steps.
+ *
+ * Pure functions: the host builds this view model and the React Flow page only draws it, so the
+ * same code is tested here. Nothing in it is sent anywhere; values from the plan are addresses and
+ * action kinds only (the service never returns attribute values for review).
+ */
+
+import type { DeploymentActionKind, DeploymentProgress, PreparedDeployment } from './deployment.ts';
+import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from './deployObservability.ts';
+import { ACTION_LABEL, type DeploymentPhase, type RunRecord } from './deploymentCenterModel.ts';
+
+export type StepState = 'done' | 'current' | 'failed' | 'todo';
+
+export interface DeployStep {
+	readonly id: 'plan' | 'approve' | 'apply' | 'verify';
+	readonly label: string;
+	readonly state: StepState;
+	readonly detail?: string;
+}
+
+/**
+ * Where a run is: Plan ready → Approved → Apply → Result (what the engine reported). CloudForge
+ * does not re-check the cloud after apply yet, so the last step is not called Verify.
+ */
+export function deploySteps(phase: DeploymentPhase, progress?: DeploymentProgress, finished?: RunRecord): DeployStep[] {
+	const step = (id: DeployStep['id'], label: string, state: StepState, detail?: string): DeployStep => ({ id, label, state, ...(detail ? { detail } : {}) });
+	switch (phase) {
+		case 'idle':
+			return [step('plan', 'Plan', 'todo'), step('approve', 'Approve', 'todo'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
+		case 'planning':
+			return [step('plan', 'Plan', 'current', 'Planning with refresh and locking'), step('approve', 'Approve', 'todo'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
+		case 'planned':
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approve', 'current', 'Review the changes, then Deploy'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
+		case 'confirming':
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approve', 'current', 'Waiting for your confirmation'), step('apply', 'Apply', 'todo'), step('verify', 'Result', 'todo')];
+		case 'running': {
+			const done = progress?.resources.filter(r => r.status === 'complete').length ?? 0;
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Apply', 'current', `${done} done`), step('verify', 'Result', 'todo')];
+		}
+		case 'finished': {
+			const state = finished?.state ?? progress?.state;
+			if (state === 'succeeded') {
+				return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Applied', 'done'), step('verify', 'Succeeded', 'done', 'Engine reported success')];
+			}
+			const detail = state === 'interrupted' ? 'Interrupted, outcome unknown' : state === 'failed' ? 'Failed' : 'Outcome unknown';
+			return [step('plan', 'Plan ready', 'done'), step('approve', 'Approved', 'done'), step('apply', 'Apply', 'failed', detail), step('verify', 'Result', 'todo', 'Plan again to check the state')];
+		}
+	}
+}
+
+// ---- Graph ---------------------------------------------------------------------------------
+
+export type NodeStatus = 'planned' | 'queued' | 'applying' | 'applied' | 'errored' | 'context';
+
+export interface ArchitectureGraphInput {
+	readonly nodes: readonly { readonly id: string; readonly kind: string; readonly resourceType: string | null; readonly name: string; readonly label: string }[];
+	readonly edges: readonly { readonly fromId: string; readonly toId: string; readonly kind: string }[];
+}
+
+export interface PlanGraphNode {
+	readonly id: string;
+	readonly address: string;
+	readonly resourceType: string;
+	readonly label: string;
+	readonly action: DeploymentActionKind | 'context' | 'group';
+	readonly status: NodeStatus;
+	/** Module or service group key, when grouping is on. */
+	readonly group?: string;
+	/** For a collapsed group: how many resources it stands for, and their actions. */
+	readonly members?: number;
+	readonly memberActions?: Readonly<Partial<Record<DeploymentActionKind, number>>>;
+	readonly x: number;
+	readonly y: number;
+	/** Addresses this resource needs first (its dependencies in view). */
+	readonly dependsOn: readonly string[];
+	/** Addresses that need this resource. */
+	readonly neededBy: readonly string[];
+}
+
+export interface PlanGraphEdge {
+	readonly id: string;
+	readonly source: string;
+	readonly target: string;
+	/** True while the source is still being created, so the edge animates. */
+	readonly active: boolean;
+}
+
+export interface PlanOperation {
+	readonly address: string;
+	readonly action: DeploymentActionKind;
+	readonly status: NodeStatus;
+	/** True when the graph could not place it (module resource, data source, or not in the canvas). */
+	readonly inGraph: boolean;
+}
+
+export interface PlanGraph {
+	readonly nodes: readonly PlanGraphNode[];
+	readonly edges: readonly PlanGraphEdge[];
+	readonly operations: readonly PlanOperation[];
+	/** Groups in view (when grouping is on), with member counts and whether collapsed. */
+	readonly groups: readonly { readonly key: string; readonly label: string; readonly size: number; readonly collapsed: boolean }[];
+	/** Scope blocks, top to bottom (one unlabelled lane when grouping is off). */
+	readonly lanes: readonly PlanLane[];
+	/** Dependency levels (columns) and the drawn width. */
+	readonly levels: number;
+	readonly width: number;
+}
+
+/**
+ * How the graph is split into blocks. `scope` follows how Terraform places resources: a module,
+ * else the Azure resource group, AWS VPC or Google project a resource sits in (from the
+ * architecture's references), else the provider's account scope.
+ */
+export type GroupBy = 'scope' | 'none' | 'module' | 'service';
+
+export type LaneKind = 'module' | 'resourceGroup' | 'network' | 'project' | 'provider' | 'service' | 'none';
+
+export interface PlanLane {
+	readonly key: string;
+	readonly label: string;
+	readonly kind: LaneKind;
+	/** Top of the block and its height, in graph coordinates. */
+	readonly y: number;
+	readonly height: number;
+	readonly size: number;
+	readonly collapsed: boolean;
+}
+
+const SERVICE_RULES: readonly [string, RegExp][] = [
+	['Network', /network|subnet|vnet|vpc|route|nat|gateway|public_ip|_eip|dns|load_?balancer|_lb|firewall|security_group|nsg|peering|private_endpoint|front_?door|cdn/],
+	['Data', /sql|database|_db_|postgres|mysql|cosmos|redis|dynamodb|rds|bigquery|spanner|elasticache|data_factory|synapse/],
+	['Compute', /virtual_machine|_vm|instance|scale_set|compute|kubernetes|aks|eks|gke|container|function|app_service|web_app|lambda|batch|availability_set/],
+	['Storage', /storage|bucket|_s3|disk|blob|file_share|efs|backup/],
+	['Identity and security', /role|iam|identity|key_vault|kms|policy|secret|certificate|user_assigned/],
+	['Monitoring', /monitor|log_analytics|insights|alarm|diagnostic|cloudwatch|logging|alert/],
+	['Resource groups', /resource_group|project$|_folder$/],
+];
+
+/** `module.net.module.sub.azurerm_subnet.app` → `module.net.module.sub`; root resources → `root`. */
+export function moduleOf(address: string): string {
+	const parts = address.replace(/\[[^\]]*\]/g, '').split('.');
+	const out: string[] = [];
+	for (let i = 0; i + 1 < parts.length && parts[i] === 'module'; i += 2) { out.push(`module.${parts[i + 1]}`); }
+	return out.length ? out.join('.') : 'root';
+}
+
+/** A broad service family for a resource type, for grouping only. */
+export function serviceOf(resourceType: string): string {
+	const type = resourceType.replace(/^(azurerm|azuread|aws|google|google-beta|kubernetes|helm)_/, '_').toLowerCase();
+	return SERVICE_RULES.find(([, test]) => test.test(type))?.[0] ?? 'Other';
+}
+
+const STATUS_WEIGHT: Readonly<Record<NodeStatus, number>> = { errored: 5, applying: 4, queued: 3, planned: 2, applied: 1, context: 0 };
+
+export const COLUMN_WIDTH = 230;
+export const ROW_HEIGHT = 132;
+export const NODE_WIDTH = 168;
+export const LANE_HEADER = 46;
+export const LANE_GAP = 26;
+export const LANE_INSET = 36;
+export const MAX_GRAPH_NODES = 160;
+
+/** `module.net.azurerm_subnet.app[0]` → `azurerm_subnet.app`; data sources are not graph nodes. */
+export function resourceKey(address: string): string | undefined {
+	const parts = address.replace(/\[[^\]]*\]/g, '').split('.');
+	if (parts.length < 2 || parts.includes('data')) { return undefined; }
+	return `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+}
+
+function statusFor(address: string, action: DeploymentActionKind, phase: DeploymentPhase, progress?: DeploymentProgress): NodeStatus {
+	const reported = progress?.resources.find(r => r.address === address);
+	if (reported) {
+		return reported.status === 'complete' ? 'applied' : reported.status === 'errored' ? 'errored' : 'applying';
+	}
+	if (phase === 'running' || (phase === 'finished' && progress)) { return action === 'noOp' || action === 'read' ? 'applied' : 'queued'; }
+	return 'planned';
+}
+
+/**
+ * Builds the focused graph: changed resources, plus (with `includeContext`) the resources they
+ * connect to directly. Edges point from a dependency to the resource that needs it. Layout is a
+ * longest-path layering, left to right, rows sorted risk-first then by address, so the picture is
+ * stable between refreshes.
+ */
+export function buildPlanGraph(plan: PreparedDeployment, graph: ArchitectureGraphInput | undefined, options: { includeContext: boolean; phase: DeploymentPhase; progress?: DeploymentProgress; groupBy?: GroupBy; collapsed?: ReadonlySet<string> }): PlanGraph {
+	const changes = plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read');
+	// Graph nodes by `type.name`.
+	const byKey = new Map<string, ArchitectureGraphInput['nodes'][number]>();
+	for (const node of graph?.nodes ?? []) {
+		if (node.resourceType && node.kind !== 'data' && !byKey.has(`${node.resourceType}.${node.name}`)) {
+			byKey.set(`${node.resourceType}.${node.name}`, node);
+		}
+	}
+	// Dependency edges between graph node ids: dependency → dependent.
+	const deps: { from: string; to: string }[] = [];
+	for (const edge of graph?.edges ?? []) {
+		const kind = edge.kind.toLowerCase();
+		const reference = kind === 'reference' || kind === 'explicit' || kind === 'depends_on' || kind === 'dependson';
+		if (edge.fromId === edge.toId) { continue; }
+		deps.push(reference ? { from: edge.toId, to: edge.fromId } : { from: edge.fromId, to: edge.toId });
+	}
+
+	const included = new Map<string, { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context' }>();
+	const operations: PlanOperation[] = [];
+	for (const change of changes) {
+		const key = resourceKey(change.address);
+		const node = key ? byKey.get(key) : undefined;
+		const canPlace = !!node && (included.has(node.id) || included.size < MAX_GRAPH_NODES);
+		if (node && canPlace && !included.has(node.id)) {
+			included.set(node.id, { address: change.address, resourceType: node.resourceType ?? '', label: node.label || node.name, action: change.actionKind });
+		}
+		operations.push({ address: change.address, action: change.actionKind, status: statusFor(change.address, change.actionKind, options.phase, options.progress), inGraph: canPlace });
+	}
+	if (options.includeContext) {
+		const changedIds = new Set(included.keys());
+		for (const { from, to } of deps) {
+			for (const [mine, other] of [[from, to], [to, from]] as const) {
+				if (changedIds.has(mine) && !included.has(other) && included.size < MAX_GRAPH_NODES) {
+					const node = graph!.nodes.find(n => n.id === other);
+					if (node?.resourceType) {
+						included.set(other, { address: `${node.resourceType}.${node.name}`, resourceType: node.resourceType, label: node.label || node.name, action: 'context' });
+					}
+				}
+			}
+		}
+	}
+
+	const groupBy = options.groupBy ?? 'scope';
+	const nodeById = new Map((graph?.nodes ?? []).map(n => [n.id, n]));
+	const providerScope = (type: string): { key: string; label: string; kind: LaneKind } =>
+		type.startsWith('azurerm_') || type.startsWith('azuread_') ? { key: 'provider:azure', label: 'Azure · subscription', kind: 'provider' }
+			: type.startsWith('aws_') ? { key: 'provider:aws', label: 'AWS · account', kind: 'provider' }
+				: type.startsWith('google_') ? { key: 'provider:google', label: 'Google Cloud · project', kind: 'provider' }
+					: { key: 'provider:other', label: 'Other providers', kind: 'provider' };
+	const CONTAINERS: readonly [string, string, LaneKind][] = [['azurerm_resource_group', 'Resource group', 'resourceGroup'], ['aws_vpc', 'VPC', 'network'], ['google_project', 'Project', 'project']];
+	const laneInfo = new Map<string, { label: string; kind: LaneKind }>();
+	const isContainer = (id: string) => CONTAINERS.some(([type]) => type === nodeById.get(id)?.resourceType);
+	// The container a resource deploys into: the nearest resource group, VPC or project among what
+	// it depends on (most Terraform resources name their resource group directly). When two
+	// different containers are equally near, there is no single answer, so it stays in the
+	// provider block rather than guessing.
+	const needs = new Map<string, string[]>();
+	for (const d of deps) { needs.set(d.to, [...(needs.get(d.to) ?? []), d.from]); }
+	const nearestContainer = (id: string): string | undefined => {
+		let frontier = [id];
+		const seen = new Set(frontier);
+		while (frontier.length) {
+			const next: string[] = [];
+			for (const at of frontier) {
+				for (const from of needs.get(at) ?? []) {
+					if (!seen.has(from)) { seen.add(from); next.push(from); }
+				}
+			}
+			const found = [...new Set(next.filter(isContainer))];
+			if (found.length) { return found.length === 1 ? found[0] : undefined; }
+			frontier = next;
+		}
+		return undefined;
+	};
+	const scopeOf = (id: string): string => {
+		const item = included.get(id)!;
+		const mod = moduleOf(item.address);
+		if (mod !== 'root') {
+			laneInfo.set(mod, { label: `Module · ${mod.replace(/module\./g, '').replace(/\./g, ' › ')}`, kind: 'module' });
+			return mod;
+		}
+		const container = CONTAINERS.find(([type]) => type === item.resourceType);
+		const owner = container ? id : nearestContainer(id);
+		if (owner) {
+			const node = nodeById.get(owner)!;
+			const [, word, kind] = CONTAINERS.find(([type]) => type === node.resourceType)!;
+			laneInfo.set(`scope:${owner}`, { label: `${word} · ${node.label || node.name}`, kind });
+			return `scope:${owner}`;
+		}
+		const provider = providerScope(item.resourceType);
+		laneInfo.set(provider.key, provider);
+		return provider.key;
+	};
+	const groupKey = new Map<string, string | undefined>();
+	for (const [id, item] of included) {
+		const key = groupBy === 'scope' ? scopeOf(id) : groupBy === 'module' ? moduleOf(item.address) : groupBy === 'service' ? serviceOf(item.resourceType) : undefined;
+		if (key && !laneInfo.has(key)) { laneInfo.set(key, { label: key === 'root' ? 'Root module' : key, kind: groupBy === 'service' ? 'service' : 'module' }); }
+		groupKey.set(id, key);
+	}
+	const groupOf = (id: string) => groupKey.get(id);
+	const statusOf = (item: { address: string; action: DeploymentActionKind | 'context' }): NodeStatus => item.action === 'context' ? 'context' : statusFor(item.address, item.action, options.phase, options.progress);
+
+	// Collapse: every member of a collapsed group becomes one summary node.
+	const groupSizes = new Map<string, number>();
+	for (const id of included.keys()) {
+		const key = groupOf(id);
+		if (key) { groupSizes.set(key, (groupSizes.get(key) ?? 0) + 1); }
+	}
+	const collapsed = new Set([...(options.collapsed ?? [])].filter(key => groupSizes.has(key)));
+	const visibleId = (id: string) => {
+		const key = groupOf(id);
+		return key && collapsed.has(key) ? `group:${key}` : id;
+	};
+	const items = new Map<string, { address: string; resourceType: string; label: string; action: DeploymentActionKind | 'context' | 'group'; status: NodeStatus; group?: string; members?: number; memberActions?: Partial<Record<DeploymentActionKind, number>> }>();
+	for (const [id, item] of included) {
+		const key = groupOf(id);
+		const vid = visibleId(id);
+		if (vid === id) {
+			items.set(id, { ...item, status: statusOf(item), ...(key ? { group: key } : {}) });
+			continue;
+		}
+		const existing = items.get(vid) ?? { address: vid, resourceType: '', label: laneInfo.get(key!)?.label ?? key!, action: 'group' as const, status: 'context' as NodeStatus, group: key!, members: 0, memberActions: {} };
+		const status = statusOf(item);
+		existing.members = (existing.members ?? 0) + 1;
+		if (item.action !== 'context') { existing.memberActions![item.action] = (existing.memberActions![item.action] ?? 0) + 1; }
+		if (STATUS_WEIGHT[status] > STATUS_WEIGHT[existing.status]) { existing.status = status; }
+		items.set(vid, existing);
+	}
+
+	const seen = new Set<string>();
+	const edgesInView: { from: string; to: string }[] = [];
+	for (const d of deps) {
+		if (!included.has(d.from) || !included.has(d.to)) { continue; }
+		const from = visibleId(d.from);
+		const to = visibleId(d.to);
+		const k = `${from}>${to}`;
+		if (from === to || seen.has(k)) { continue; }
+		seen.add(k);
+		edgesInView.push({ from, to });
+	}
+
+	// Longest-path layers with a pass limit, so a cycle cannot loop forever.
+	const layer = new Map<string, number>([...items.keys()].map(id => [id, 0]));
+	for (let pass = 0; pass < items.size; pass++) {
+		let changed = false;
+		for (const { from, to } of edgesInView) {
+			const next = (layer.get(from) ?? 0) + 1;
+			if (next > (layer.get(to) ?? 0) && next < items.size) { layer.set(to, next); changed = true; }
+		}
+		if (!changed) { break; }
+	}
+	const rank: Record<string, number> = { delete: 0, replace: 1, create: 2, update: 3, group: 4, context: 5 };
+	const columns = new Map<number, string[]>();
+	for (const id of items.keys()) {
+		const l = layer.get(id) ?? 0;
+		columns.set(l, [...(columns.get(l) ?? []), id]);
+	}
+	const order = [...columns.keys()].sort((a, b) => a - b);
+	// Lanes (scope blocks) top to bottom: the one whose resources start earliest first.
+	const laneOf = (id: string) => items.get(id)!.group ?? '';
+	const laneKeys = [...new Set([...items.keys()].map(laneOf))];
+	const firstLevel = (key: string) => Math.min(...[...items.keys()].filter(id => laneOf(id) === key).map(id => layer.get(id) ?? 0));
+	laneKeys.sort((a, b) => (firstLevel(a) - firstLevel(b)) || (laneInfo.get(a)?.label ?? a).localeCompare(laneInfo.get(b)?.label ?? b));
+	const laneIndex = new Map(laneKeys.map((key, i) => [key, i]));
+	// Start risk-first within each lane, then reduce crossings with barycenter sweeps
+	// (Sugiyama): each node moves towards the mean row of its neighbours in the column it was
+	// compared against, without leaving its lane. Ties keep the earlier order, so the picture is
+	// stable between refreshes.
+	for (const l of order) {
+		columns.get(l)!.sort((a, b) => (laneIndex.get(laneOf(a))! - laneIndex.get(laneOf(b))!) || (rank[items.get(a)!.action] - rank[items.get(b)!.action]) || items.get(a)!.address.localeCompare(items.get(b)!.address));
+	}
+	const rowOf = new Map<string, number>();
+	for (const ids of columns.values()) { ids.forEach((id, row) => rowOf.set(id, row)); }
+	const neighbours = (id: string, dir: 'in' | 'out') => edgesInView.filter(e => (dir === 'in' ? e.to === id : e.from === id)).map(e => (dir === 'in' ? e.from : e.to));
+	for (let sweep = 0; sweep < 4; sweep++) {
+		const forward = sweep % 2 === 0;
+		const sequence = forward ? order.slice(1) : order.slice(0, -1).reverse();
+		for (const l of sequence) {
+			const ids = columns.get(l)!;
+			const score = new Map(ids.map(id => {
+				const near = neighbours(id, forward ? 'in' : 'out').map(n => rowOf.get(n)!).filter(n => n !== undefined);
+				return [id, near.length ? near.reduce((a, b) => a + b, 0) / near.length : rowOf.get(id)!] as const;
+			}));
+			const before = new Map(ids.map((id, i) => [id, i]));
+			ids.sort((a, b) => (laneIndex.get(laneOf(a))! - laneIndex.get(laneOf(b))!) || (score.get(a)! - score.get(b)!) || (before.get(a)! - before.get(b)!));
+			ids.forEach((id, row) => rowOf.set(id, row));
+		}
+	}
+	const position = new Map<string, { x: number; y: number }>();
+	const lanes: PlanLane[] = [];
+	const headed = groupBy !== 'none';
+	let top = 0;
+	for (const key of laneKeys) {
+		const perColumn = order.map(l => columns.get(l)!.filter(id => laneOf(id) === key));
+		const rows = Math.max(1, ...perColumn.map(ids => ids.length));
+		const header = headed ? LANE_HEADER : 0;
+		perColumn.forEach((ids, column) => {
+			const offset = ((rows - ids.length) * ROW_HEIGHT) / 2;
+			ids.forEach((id, row) => position.set(id, { x: LANE_INSET + column * COLUMN_WIDTH, y: top + header + 14 + offset + row * ROW_HEIGHT }));
+		});
+		const height = header + 14 + rows * ROW_HEIGHT;
+		const info = laneInfo.get(key);
+		lanes.push({ key, label: info?.label ?? '', kind: headed ? info?.kind ?? 'service' : 'none', y: top, height, size: groupSizes.get(key) ?? perColumn.flat().length, collapsed: collapsed.has(key) });
+		top += height + LANE_GAP;
+	}
+
+	const addressOf = (id: string) => items.get(id)!.address;
+	const nodes: PlanGraphNode[] = [...items.entries()].map(([id, item]) => ({
+		id,
+		address: item.address,
+		resourceType: item.resourceType,
+		label: item.label,
+		action: item.action,
+		status: item.status,
+		...(item.group ? { group: item.group } : {}),
+		...(item.members !== undefined ? { members: item.members, memberActions: item.memberActions ?? {} } : {}),
+		...position.get(id)!,
+		dependsOn: edgesInView.filter(d => d.to === id).map(d => addressOf(d.from)).sort(),
+		neededBy: edgesInView.filter(d => d.from === id).map(d => addressOf(d.to)).sort(),
+	}));
+	const statusById = new Map(nodes.map(n => [n.id, n.status]));
+	const edges: PlanGraphEdge[] = edgesInView.map(d => ({ id: `${d.from}>${d.to}`, source: d.from, target: d.to, active: statusById.get(d.from) === 'applying' }));
+	const groups = [...groupSizes.entries()].sort((a, b) => (laneIndex.get(a[0]) ?? 0) - (laneIndex.get(b[0]) ?? 0)).map(([key, size]) => ({ key, label: laneInfo.get(key)?.label ?? key, size, collapsed: collapsed.has(key) }));
+	return { nodes, edges, operations, groups, lanes, levels: order.length, width: LANE_INSET * 2 + Math.max(0, order.length - 1) * COLUMN_WIDTH + NODE_WIDTH };
+}
+
+/** Counts edge crossings between adjacent columns (for tests and layout checks). */
+export function countCrossings(graph: Pick<PlanGraph, 'nodes' | 'edges'>): number {
+	const at = new Map(graph.nodes.map(n => [n.id, n]));
+	const segments = graph.edges.map(e => [at.get(e.source)!, at.get(e.target)!] as const).filter(([a, b]) => a && b && b.x - a.x === COLUMN_WIDTH);
+	let crossings = 0;
+	for (let i = 0; i < segments.length; i++) {
+		for (let j = i + 1; j < segments.length; j++) {
+			const [a1, b1] = segments[i];
+			const [a2, b2] = segments[j];
+			if (a1.x === a2.x && (a1.y - a2.y) * (b1.y - b2.y) < 0) { crossings++; }
+		}
+	}
+	return crossings;
+}
+
+/** What the change does, in words, for the detail panel. */
+export function describeChange(action: DeploymentActionKind | 'context' | 'group'): { prior: string; result: string } {
+	switch (action) {
+		case 'create': return { prior: 'Not present', result: 'New resource' };
+		case 'update': return { prior: 'Exists', result: 'Changed in place' };
+		case 'replace': return { prior: 'Exists', result: 'Destroyed, then created again' };
+		case 'delete': return { prior: 'Exists', result: 'Destroyed' };
+		case 'read': return { prior: 'Exists', result: 'Read only' };
+		case 'noOp': return { prior: 'Exists', result: 'No change' };
+		case 'group': return { prior: 'Several resources', result: 'Collapsed group: expand it to see each change' };
+		default: return { prior: 'Unchanged', result: 'Shown for context' };
+	}
+}
+
+export const NODE_STATUS_LABEL: Readonly<Record<NodeStatus, string>> = {
+	planned: 'Planned', queued: 'Queued', applying: 'Applying', applied: 'Done', errored: 'Failed', context: 'Context',
+};
+
+export { ACTION_LABEL };
+
+// ---- Tiles and activity --------------------------------------------------------------------
+
+export interface PlanTile {
+	readonly id: string;
+	readonly label: string;
+	readonly value: number;
+	readonly tone: 'create' | 'update' | 'replace' | 'delete' | 'running' | 'done' | 'error' | 'neutral';
+	readonly hint?: string;
+}
+
+/** Headline numbers: the plan's changes while reviewing, live operation counts while applying. */
+export function planTiles(plan: PreparedDeployment, phase: DeploymentPhase, operations: readonly PlanOperation[]): PlanTile[] {
+	if (phase === 'running' || phase === 'finished') {
+		const count = (status: NodeStatus) => operations.filter(op => op.status === status).length;
+		return [
+			{ id: 'applied', label: 'Done', value: count('applied'), tone: 'done', hint: `of ${operations.length} operations` },
+			{ id: 'applying', label: 'In progress', value: count('applying'), tone: 'running' },
+			{ id: 'queued', label: 'Queued', value: count('queued'), tone: 'neutral', hint: phase === 'finished' ? 'not reported by the engine' : 'start when their dependencies finish' },
+			{ id: 'errored', label: 'Failed', value: count('errored'), tone: count('errored') ? 'error' : 'neutral' },
+		];
+	}
+	return [
+		{ id: 'create', label: 'To create', value: plan.summary.create, tone: 'create' },
+		{ id: 'update', label: 'To update', value: plan.summary.update, tone: 'update', hint: 'changed in place' },
+		{ id: 'replace', label: 'To replace', value: plan.summary.replace, tone: 'replace', hint: 'destroyed, then created' },
+		{ id: 'delete', label: 'To destroy', value: plan.summary.delete, tone: 'delete' },
+	];
+}
+
+export interface ActivityEvent {
+	readonly id: string;
+	readonly title: string;
+	readonly detail?: string;
+	readonly state: 'done' | 'current' | 'failed';
+	readonly at?: number;
+}
+
+/**
+ * Run activity, newest last: plan ready, approval, each resource the engine reported, and the
+ * result. Only events the service reported; no made-up percentages or time estimates.
+ */
+export function runActivity(input: { phase: DeploymentPhase; preparedAt?: number; startedAt?: number; progress?: DeploymentProgress; finished?: RunRecord; engine?: string }): ActivityEvent[] {
+	const events: ActivityEvent[] = [];
+	if (input.phase === 'planning') {
+		events.push({ id: 'planning', title: 'Planning', detail: 'Refresh and state locking are on', state: 'current' });
+		return events;
+	}
+	if (input.preparedAt !== undefined) {
+		events.push({ id: 'plan', title: 'Plan ready', detail: input.engine, state: 'done', at: input.preparedAt });
+	}
+	if (input.phase === 'planned') {
+		events.push({ id: 'review', title: 'Waiting for review', detail: 'Deploy asks you to confirm in a dialog that names the account', state: 'current' });
+	} else if (input.phase === 'confirming') {
+		events.push({ id: 'confirm', title: 'Waiting for your confirmation', state: 'current' });
+	}
+	if (input.phase === 'running' || input.phase === 'finished') {
+		events.push({ id: 'approved', title: 'Approved, apply started', detail: 'Applies exactly the reviewed plan', state: 'done', ...(input.startedAt !== undefined ? { at: input.startedAt } : {}) });
+		for (const resource of input.progress?.resources ?? []) {
+			events.push({
+				id: `r:${resource.address}`,
+				title: resource.status === 'complete' ? `${verbFor(resource.action, true)} ${resource.address}` : resource.status === 'errored' ? `Failed: ${resource.address}` : `${verbFor(resource.action, false)} ${resource.address}`,
+				state: resource.status === 'complete' ? 'done' : resource.status === 'errored' ? 'failed' : 'current',
+			});
+		}
+	}
+	if (input.phase === 'finished') {
+		const state = input.finished?.state ?? input.progress?.state;
+		events.push(state === 'succeeded'
+			? { id: 'result', title: 'Finished', detail: 'The engine reported success', state: 'done' }
+			: { id: 'result', title: state === 'interrupted' ? 'Interrupted' : state === 'failed' ? 'Failed' : 'Outcome unknown', detail: 'Plan again before retrying', state: 'failed' });
+	}
+	return events;
+}
+
+function verbFor(action: string, done: boolean): string {
+	switch (action) {
+		case 'create': return done ? 'Created' : 'Creating';
+		case 'update': return done ? 'Updated' : 'Updating';
+		case 'replace': return done ? 'Replaced' : 'Replacing';
+		case 'delete': return done ? 'Destroyed' : 'Destroying';
+		default: return done ? 'Finished' : 'Working on';
+	}
+}
+
+// ---- Page state ----------------------------------------------------------------------------
+
+/** Everything the plan graph page draws; posted from the host on each change. */
+export interface PlanGraphPage {
+	readonly architectureName: string;
+	readonly phase: DeploymentPhase;
+	readonly destroy: boolean;
+	readonly engine?: string;
+	readonly summary?: PreparedDeployment['summary'];
+	readonly steps: readonly DeployStep[];
+	readonly graph?: PlanGraph;
+	readonly expiresInSeconds?: number;
+	readonly canApprove: boolean;
+	readonly durationMs?: number;
+	readonly notice?: { readonly tone: 'info' | 'warn' | 'error'; readonly text: string };
+	readonly includeContext: boolean;
+	readonly tiles: readonly PlanTile[];
+	readonly activity: readonly ActivityEvent[];
+	/** Account display names the run targets (never the signed-in user). */
+	readonly target?: string;
+	/** The run's lifecycle status (absent when nothing has started). */
+	readonly job?: JobStatus;
+	readonly stages: readonly StageRow[];
+	/** Per-resource reported times, by address. */
+	readonly timings: Readonly<Record<string, ResourceTiming>>;
+	readonly log: { readonly entries: readonly LogEntry[]; readonly raw: readonly string[]; readonly diagnostics: readonly DiagnosticView[]; readonly gap: boolean };
+	/** Wall clock apply start, to turn event offsets into times. */
+	readonly applyStartedAt?: number;
+	readonly history: readonly HistoryItem[];
+	/** Set when the page shows a stored past run instead of the live one. */
+	readonly viewingHistory?: string;
+	/** True when the page has a run worth exporting. */
+	readonly canExport: boolean;
+}
+
+export interface HistoryItem {
+	readonly id: string;
+	readonly title: string;
+	readonly state: RunRecord['state'];
+	readonly startedAt: number;
+	readonly durationMs: number;
+	readonly counts: string;
+	readonly detailed: boolean;
+}
