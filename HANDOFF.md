@@ -1,6 +1,17 @@
 # CloudForge Code OSS handoff
 
 
+### FinOps product gaps (14 December late, branch `claude/project-thread-do628f-finops`, stacked on PR 77)
+
+Dale chose "Local gaps first, stacked on PR 77". Rules kept: never show a missing price as zero, never sum currencies silently, no data about the person leaves the machine except where they ask.
+- **Canvas cost badges**: `protocol.ts` `costBadges` message, `canvasPanel.setCostBadges` (replayed on ready), `pushCanvasCostBadges` in `extension.ts` (only when the FinOps estimate revision equals the graph revision). Studio `src/costBadges.ts`, `ResourceNode` `.node-cost-badge` (containers sum descendants). Setting `cloudforge.finops.canvasCostBadges`.
+- **Plan cost change vs last deploy**: `src/finops/deployedBaseline.ts`; baseline stored per architecture name in workspaceState after a successful apply (cleared on failure; destroy stores empty). `planCost(..., before)` adds `delta`; shown in the Deployment Center sidebar and the Studio cost chip.
+- **Usage-based estimates**: `ComponentSpec.usage` / `CostLine.usage`, `rules.ts` `metered()` for Azure blob storage (StorageV2 Standard), Log Analytics ingestion, S3 Standard, CloudWatch Logs ingestion. Amounts entered with the dashboard "Add GB stored/ingested" button, kept in workspaceState `cloudforge.finops.usage.<architectureId>` (`src/finops/usage.ts`), part of the estimate cache key. `pickAzureItem` now picks the first paid tier (was picking free allowances/volume rates on tiered meters).
+- **Labelled currency conversion**: `src/finops/fx.ts` (ECB daily euro reference rates). Off by default (`cloudforge.finops.convertCurrencies`); the dashboard/sidebar offer "Show an approximate combined total". Adds one "≈ … converted" total with date and source; line items and charts are never converted; a currency without an ECB rate (TWD, RUB) gives no combined total. Rates cached 24 h in globalState, usable up to 7 days.
+- **Observed billing (Azure)**: `src/finops/billing.ts` + `loadBilling` in `view.ts`. "Show billed cost" panel; one-time modal consent per subscription; `az account get-access-token` + Cost Management Query (api-version 2023-11-01, ActualCost, MonthToDate, by ResourceGroupName; PreTaxCost fallback; same-endpoint paging; one short 429 retry). Host `azureSubscription()` resolves the masked linked subscription through `listCloudAccounts`. Matched to an architecture only by literal resource group names; compared with the Azure share of the estimate for the same days. Memory only, 1 h.
+- Not done: AWS Cost Explorer / Google billing export; canvas badges show "No price"/partial for lines priced in another currency (no conversion there); ECB and Cost Management live calls are untested (both hosts blocked in the cloud container).
+- Tests: `test/deployedBaseline.test.ts`, `finopsUsage.test.ts`, `finopsFx.test.ts`, `finopsBilling.test.ts`, studio `costBadges.test.ts`. Screenshots: project files `finops/gaps/`. Checklist steps 45-60 in project files `finops/TEST-CHECKLIST.md`.
+
 ### Deployment Center review aids (14 December pm, branch `claude/project-thread-guyxdz`)
 
 Researched HCP Terraform (run pipeline, structured plan), Spacelift/env0 (approval policies, cost in the run), Pulumi and Argo CD (dependency impact). Added, using only plan and design data:
