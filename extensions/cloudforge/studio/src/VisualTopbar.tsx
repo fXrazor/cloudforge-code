@@ -89,7 +89,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
    </div>
    <button aria-label="Toggle light or dark theme" onClick={onTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</button>
    <details className="shell-export"><summary aria-label="Export architecture"><Download /><span>Export</span></summary><div>
-    {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button title="Export a portable, reproducible Terraform/OpenTofu zip bundle via the CloudForge service" onClick={event => { closeMenus(event.currentTarget); host.onExportPortableBundle?.(); }}>Portable Terraform bundle…</button>}
+    {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button title="Export a secret-free portable Terraform/OpenTofu ZIP archive, CloudForge Project ZIP, or folder via the CloudForge service" onClick={event => { closeMenus(event.currentTarget); host.onExportPortableBundle?.(); }}>Portable Terraform export…</button>}
     {onExportBundle && <button title="Terraform, canvas layout, drawings, variables and diagram in one portable .zip" onClick={event => { closeMenus(event.currentTarget); onExportBundle(); }}>Project bundle (.zip)</button>}
     {onImportBundle && <button title="Open a CloudForge project bundle (.cloudforge.zip)" onClick={event => { closeMenus(event.currentTarget); bundleInput.current?.click(); }}>Import project bundle…</button>}
     {host?.onOrganiseFiles && <button title="Split a large .tf file into files by purpose (network.tf, compute.tf…), keeping comments" onClick={event => { closeMenus(event.currentTarget); host.onOrganiseFiles?.(); }}>Organise Terraform files…</button>}

@@ -94,6 +94,25 @@ test('live Rust FormSchema converts attributes, nested blocks, outputs, and repl
 	assert.equal(withLive.some(d => d.message.includes('complete nested schema is unavailable')), false);
 	assert.equal(withLive.some(d => d.path === 'sku_tier' && d.severity === 'error'), true);
 	assert.equal(withLive.some(d => d.path === 'ip_configuration' && d.severity === 'error'), true);
+
+	// Phase 4A: preserve writeOnly, optionalComputed, and deprecated through liveSchema adapters
+	const metaSchema: HostFormSchema = {
+		...SAMPLE_LIVE_SCHEMA,
+		attributes: [
+			{ name: 'secret_wo', path: 'secret_wo', access: 'optional', valueType: 'string', description: 'Ephemeral secret', writeOnly: true, sensitive: true },
+			{ name: 'auto_tier', path: 'auto_tier', access: 'optional', valueType: 'string', description: 'Defaulted by provider', optionalComputed: true },
+			{ name: 'old_flag', path: 'old_flag', access: 'optional', valueType: 'bool', description: 'Deprecated flag', deprecated: true },
+		],
+		blocks: [
+			{ name: 'old_block', path: 'old_block', deprecated: true, description: 'Deprecated block', attributes: [] },
+		],
+	};
+	const metaAttrs = liveSchemaAttributes(metaSchema);
+	assert.equal(metaAttrs.find(a => a.name === 'secret_wo')?.writeOnly, true);
+	assert.equal(metaAttrs.find(a => a.name === 'auto_tier')?.optionalComputed, true);
+	assert.equal(metaAttrs.find(a => a.name === 'old_flag')?.deprecated, true);
+	const metaBlocks = liveSchemaBlocks(metaSchema);
+	assert.equal(metaBlocks.find(b => b.type === 'old_block')?.deprecated, true);
 });
 
 test('source summaries suggest visual nesting, preserve reference evidence without guessed bindings, and retain positions on refresh', () => {
@@ -1254,4 +1273,135 @@ test('Q: a subnet whose VNet parent id went stale after reload is re-nested, not
 	assert.equal(visualAncestors(projected, subnet)[0]?.id, 'vnet');
 	assert.ok(subnet.positions.visual.x >= vnet.positions.visual.x, 'subnet x is within the VNet box');
 	assert.ok(subnet.positions.visual.y >= vnet.positions.visual.y, 'subnet y is within the VNet box');
+});
+
+test('data sources preserve blockKind, stay leaf nodes, match across refreshes, and project as data blocks', () => {
+	const first: HostGraphSnapshot = {
+		workspaceId: 'ws-data', architectureId: 'arch-data', architectureName: 'Data',
+		sourceRevision: 'd'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'node-1', kind: 'data', resourceType: 'azurerm_resource_group', name: 'existing', label: 'existing', hasSource: true, sourceFile: 'main.tf' },
+			{ id: 'node-2', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'existing', label: 'existing', hasSource: true, sourceFile: 'main.tf' },
+		],
+		edges: [],
+	};
+	const initial = projectGraphSnapshotToArchitecture(first).architecture;
+	const dataRg = initial.resources.find(r => r.id === 'node-1')!;
+	const managedRg = initial.resources.find(r => r.id === 'node-2')!;
+
+	assert.equal(dataRg.blockKind, 'data');
+	assert.equal(dataRg.kind, 'generic');
+	assert.equal(isResourceContainer(dataRg), false, 'data source must not become a container group');
+	assert.equal(managedRg.blockKind, undefined);
+	assert.equal(managedRg.kind, 'group');
+	assert.equal(isResourceContainer(managedRg), true);
+
+	const hcl = terraformCode(initial);
+	assert.match(hcl, /data "azurerm_resource_group" "existing" \{/);
+	assert.match(hcl, /resource "azurerm_resource_group" "existing" \{/);
+
+	// Refresh where opaque IDs swap: data source must still match its previous position & identity.
+	const movedData = {
+		...initial,
+		resources: initial.resources.map(r => r.id === 'node-1'
+			? { ...r, positions: { visual: { x: 640, y: 320 }, technical: { x: 640, y: 320 } } }
+			: r),
+	};
+	const second: HostGraphSnapshot = {
+		...first,
+		sourceRevision: 'e'.repeat(64),
+		nodes: [
+			{ id: 'node-1', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'existing', label: 'existing', hasSource: true, sourceFile: 'main.tf' },
+			{ id: 'node-2', kind: 'data', resourceType: 'azurerm_resource_group', name: 'existing', label: 'existing', hasSource: true, sourceFile: 'main.tf' },
+		],
+	};
+	const refreshed = projectGraphSnapshotToArchitecture(second, { previousArchitecture: movedData });
+	const refreshedData = refreshed.architecture.resources.find(r => r.id === 'node-2')!;
+	assert.equal(refreshedData.blockKind, 'data');
+	assert.deepEqual(refreshedData.positions.visual, { x: 640, y: 320 });
+	assert.equal(refreshed.idRemap['node-1'], 'node-2');
+	assert.equal(refreshed.idRemap['node-2'], 'node-1');
+});
+
+test('third-party utility providers inherit dominant cloud provider and use neutral fallback icons', () => {
+	const awsSnap: HostGraphSnapshot = {
+		workspaceId: 'ws-aws', architectureId: 'arch-aws', architectureName: 'AWS Stack',
+		sourceRevision: 'a'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'vpc', kind: 'resource', resourceType: 'aws_vpc', name: 'main', label: 'main', hasSource: true },
+			{ id: 'pwd', kind: 'resource', resourceType: 'random_password', name: 'db_pass', label: 'db_pass', hasSource: true },
+			{ id: 'key', kind: 'resource', resourceType: 'tls_private_key', name: 'ssh', label: 'ssh', hasSource: true },
+			{ id: 'chart', kind: 'resource', resourceType: 'helm_release', name: 'ingress', label: 'ingress', hasSource: true },
+		],
+		edges: [],
+	};
+	const awsArch = projectGraphSnapshotToArchitecture(awsSnap).architecture;
+	for (const id of ['pwd', 'key', 'chart']) {
+		assert.equal(awsArch.resources.find(r => r.id === id)!.provider, 'aws', `${id} should inherit aws`);
+	}
+	assert.equal(awsArch.resources.find(r => r.id === 'pwd')!.catalogue?.icon, 'icon-library/thesvg/terraform.svg');
+	assert.equal(awsArch.resources.find(r => r.id === 'key')!.catalogue?.icon, 'icon-library/thesvg/terraform.svg');
+	assert.equal(awsArch.resources.find(r => r.id === 'chart')!.catalogue?.icon, 'icon-library/thesvg/helm.svg');
+
+	const gcpSnap: HostGraphSnapshot = {
+		workspaceId: 'ws-gcp', architectureId: 'arch-gcp', architectureName: 'GCP Stack',
+		sourceRevision: 'g'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'net', kind: 'resource', resourceType: 'google_compute_network', name: 'main', label: 'main', hasSource: true },
+			{ id: 'pwd', kind: 'resource', resourceType: 'random_password', name: 'db_pass', label: 'db_pass', hasSource: true },
+			{ id: 'key', kind: 'resource', resourceType: 'tls_private_key', name: 'ssh', label: 'ssh', hasSource: true },
+		],
+		edges: [],
+	};
+	const gcpArch = projectGraphSnapshotToArchitecture(gcpSnap).architecture;
+	assert.equal(gcpArch.resources.find(r => r.id === 'pwd')!.provider, 'gcp');
+	assert.equal(gcpArch.resources.find(r => r.id === 'key')!.provider, 'gcp');
+});
+
+test('hydrateResourceValues hydrates uncatalogued resources using liveSchemas', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-live', architectureId: 'arch-live', architectureName: 'Live',
+		sourceRevision: 'f'.repeat(64), status: 'complete', diagnostics: [],
+		nodes: [
+			{ id: 'fw', kind: 'resource', resourceType: 'azurerm_custom_firewall', name: 'edge', label: 'edge', hasSource: true, sourceFile: 'main.tf' },
+		],
+		edges: [],
+	};
+	const arch = projectGraphSnapshotToArchitecture(snapshot).architecture;
+	const parsed = parseResourceValues({
+		sourceRevision: snapshot.sourceRevision,
+		resources: [
+			{
+				address: 'azurerm_custom_firewall.edge',
+				file: 'main.tf',
+				attributes: {
+					name: { kind: 'literal', value: 'edge-fw' },
+					sku_tier: { kind: 'literal', value: 'Premium' },
+					threat_intel_mode: { kind: 'literal', value: 'Deny' },
+				},
+				blocks: [
+					{
+						name: 'ip_configuration',
+						attributes: {
+							name: { kind: 'literal', value: 'cfg-1' },
+						},
+						blocks: [],
+					},
+				],
+			},
+		],
+	})!;
+	const withoutSchema = hydrateResourceValues(arch, snapshot, parsed.resources);
+	assert.equal(withoutSchema.resources[0].settings.sku_tier, undefined);
+
+	const hydrated = hydrateResourceValues(arch, snapshot, parsed.resources, [], undefined, undefined, {
+		azurerm_custom_firewall: SAMPLE_LIVE_SCHEMA,
+	});
+	const fw = hydrated.resources[0];
+	assert.equal(fw.name, 'edge-fw');
+	assert.equal(fw.settings.sku_tier, 'Premium');
+	assert.equal(fw.settings.threat_intel_mode, 'Deny');
+	assert.equal(fw.blocks.length, 1);
+	assert.equal(fw.blocks[0].type, 'ip_configuration');
+	assert.equal(fw.blocks[0].values.name, 'cfg-1');
 });

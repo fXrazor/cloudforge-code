@@ -208,3 +208,12 @@ test('T21: separates declared HCL outputs, sanitized plan output changes, and un
 	assert.equal(summary.runtimeState.status, 'unavailable');
 	assert.match(summary.runtimeState.message, /unavailable|no apply/i);
 });
+
+test('SSH public keys validate their wire format and reject private or multiple keys', async () => {
+	const { publicKeyFingerprint } = await import('./inputFiles.ts');
+	const key = 'ssh-ed25519 ' + btoa('\0\0\0\x0bssh-ed25519\0\0\0 ' + 'a'.repeat(32));
+	assert.match(await publicKeyFingerprint(key), /^ssh-ed25519 SHA256:/);
+	for (const bad of [key + '\n' + key, '-----BEGIN PRIVATE KEY-----', 'ssh-ed25519 AAAA']) {
+		await assert.rejects(publicKeyFingerprint(bad));
+	}
+});

@@ -19,7 +19,7 @@ import {
 	type QuickPickItem,
 	type WorkspaceFolder
 } from 'vscode';
-import { BundleReadError, bundleArchitectureName, readProjectBundle, type BundleContents } from './projectBundle';
+import { BundleReadError, bundleArchitectureName, readTerraformZipArchive, type ZipArchiveImportResult } from './projectBundle';
 import { isValidArchitectureName, validateImportSelections, type ImportSelection, type ImportSelectionError } from '../importSelections';
 import { findProjectRootTerraformFiles, findTerraformImportCandidates } from '../terraformDetection';
 import { ensureGit, repositoryRemote } from './git';
@@ -43,6 +43,8 @@ import {
 	validateCloneUrl,
 	type ArchitectureDiagnosticCounts,
 	type CloneProvider,
+	type Finding,
+	type FindingCode,
 	type ProjectResult
 } from './model';
 import { SecretFindings } from './secretFindings';
@@ -191,6 +193,9 @@ export class ProjectController implements Disposable {
 		const folder = this.projectFolder();
 		if (!folder || !(await exists(Uri.joinPath(folder, PROJECT_MARKER)))) {
 			this.setProject(undefined);
+			if (folder) {
+				void this.offerAdoptPlainFolder(folder);
+			}
 			return;
 		}
 		if (!workspace.workspaceFile && await this.offerOpenAsProject(folder)) {
@@ -878,6 +883,18 @@ export class ProjectController implements Disposable {
 		}
 		const result = await callProjectService('createProject', { name: name.trim() });
 		if (!result.ok) {
+			if (result.code === 'ALREADY_EXISTS') {
+				const adoptLabel = l10n.t('Set up CloudForge Project in existing folder');
+				const choice = await window.showWarningMessage(
+					l10n.t('A folder named "{0}" already exists there. Set up a CloudForge Project in that existing folder instead?', name.trim()),
+					adoptLabel,
+					l10n.t('Cancel')
+				);
+				if (choice === adoptLabel) {
+					return this.adoptProject({ pickFolder: true, openCanvas: true });
+				}
+				return false;
+			}
 			showProjectError(result.code);
 			return false;
 		}
@@ -897,6 +914,89 @@ export class ProjectController implements Disposable {
 		await this.context.globalState.update(PENDING_NEW_PROJECT_KEY, pending);
 		await commands.executeCommand('vscode.openFolder', Uri.parse(created.workspaceFile), { forceNewWindow });
 		return true;
+	}
+
+	/**
+	 * Sets up an existing Terraform folder as a CloudForge Project in place (`adoptProject`).
+	 * When `pickFolder` is true (or no local folder is open), Electron main opens a native folder picker.
+	 * When adopting the current window's folder, connects immediately and opens the Architecture Canvas.
+	 */
+	async adoptProject(options?: { readonly pickFolder?: boolean; readonly openCanvas?: boolean }): Promise<boolean> {
+		const currentFolder = this.projectFolder();
+		const pickFolder = options?.pickFolder ?? !currentFolder;
+		const openCanvas = options?.openCanvas ?? true;
+		const result = await callProjectService('adoptProject', pickFolder ? { pickFolder: true } : {});
+		if (!result.ok) {
+			showProjectError(result.code);
+			return false;
+		}
+		if (pickFolder) {
+			const payload = result.value as { workspaceFile?: unknown; projectFolderUri?: unknown } | undefined;
+			const targetUriStr = typeof payload?.workspaceFile === 'string'
+				? payload.workspaceFile
+				: typeof payload?.projectFolderUri === 'string'
+					? payload.projectFolderUri
+					: undefined;
+			if (targetUriStr) {
+				const targetUri = Uri.parse(targetUriStr);
+				const sameFolder = currentFolder && targetUri.fsPath.toLowerCase() === currentFolder.fsPath.toLowerCase();
+				if (!sameFolder) {
+					const forceNewWindow = await this.chooseForceNewWindow(l10n.t('Open Adopted CloudForge Project'));
+					if (forceNewWindow === undefined) {
+						return false;
+					}
+					await commands.executeCommand('vscode.openFolder', targetUri, { forceNewWindow });
+					return true;
+				}
+			}
+		}
+		const adopted = parseProjectResult(result.value);
+		if (adopted) {
+			this.setProject(adopted);
+		} else {
+			await this.connect(true);
+		}
+		const project = this.project;
+		if (project && openCanvas) {
+			const lastName = this.context.workspaceState.get<string>(LAST_ARCHITECTURE_NAME_KEY);
+			const initial = selectDefaultArchitecture(project, lastName) ?? project.architectures[0];
+			if (initial) {
+				await this.openArchitectureCanvas(initial.architectureId, false);
+			} else {
+				await this.graph.openCanvas?.(false);
+			}
+		}
+		return !!project;
+	}
+
+	/** Non-blocking prompt when a plain folder with Terraform files is opened without `cloudforge.project.json`. */
+	private async offerAdoptPlainFolder(folder: Uri): Promise<void> {
+		const key = `adopt:${folder.toString()}`;
+		if (this.offered.has(key)) {
+			return;
+		}
+		const wsFolder = workspace.workspaceFolders?.find(item => item.uri.toString() === folder.toString());
+		if (!wsFolder) {
+			return;
+		}
+		const [candidate] = await findTerraformImportCandidates([wsFolder], new Set(), findFilesInFolder);
+		if (!candidate) {
+			const rootFiles = await this.readProjectRootTerraformFiles(folder);
+			if (rootFiles.length === 0) {
+				return;
+			}
+		}
+		this.offered.add(key);
+		const setupLabel = l10n.t('Set Up Project & Open Canvas');
+		const notNowLabel = l10n.t('Not now');
+		const choice = await window.showInformationMessage(
+			l10n.t('Terraform files detected in {0}. Set up as a CloudForge Project here?', wsFolder.name),
+			setupLabel,
+			notNowLabel
+		);
+		if (choice === setupLabel) {
+			await this.adoptProject({ pickFolder: false, openCanvas: true });
+		}
 	}
 
 	/**
@@ -1108,7 +1208,7 @@ export class ProjectController implements Disposable {
 			{ label: l10n.t('Bring existing Terraform'), kind: QuickPickItemKind.Separator },
 			{ label: `$(folder-opened) ${l10n.t('From a folder or repo in this window')}`, description: l10n.t('Read in place; CloudForge does not change its files'), choice: 'folder' },
 			{ label: `$(repo-clone) ${l10n.t('Clone a repository')}`, description: l10n.t('GitHub, GitLab, Bitbucket or a URL'), choice: 'clone' },
-			{ label: `$(package) ${l10n.t('From a project bundle (.zip)')}`, description: l10n.t('A .cloudforge.zip exported from CloudForge Studio'), choice: 'bundle' },
+			{ label: `$(package) ${l10n.t('From a ZIP archive (.zip)')}`, description: l10n.t('CloudForge bundle, Brainboard export, or any Terraform .zip'), choice: 'bundle' },
 		];
 		const picked = await window.showQuickPick(items, {
 			title: l10n.t('Add Architecture'),
@@ -1124,36 +1224,105 @@ export class ProjectController implements Disposable {
 	}
 
 	/**
-	 * Creates a writable local architecture from a `.cloudforge.zip`: Rust writes the bundle's
-	 * Terraform through `createArchitecture`, then Studio lays the bundle's canvas over the graph.
+	 * Creates a writable local architecture from a `.zip` archive:
+	 * - CloudForge project bundle (`.cloudforge.zip`): writes Terraform and seeds Studio canvas layout.
+	 * - Generic / Brainboard Terraform `.zip`: imports all `.tf`, modules, templates, and optional `.tfvars` via `importArchitectureFiles`.
 	 */
 	async createArchitectureFromBundle(bundleUri?: Uri): Promise<void> {
 		const project = this.project;
-		if (!project || !this.projectFolder()) {
-			void window.showInformationMessage(l10n.t('Open a CloudForge project before adding an architecture from a bundle.'));
+		const folder = this.projectFolder();
+		if (!project || !folder) {
+			void window.showInformationMessage(l10n.t('Open a CloudForge project before adding an architecture from a ZIP archive.'));
 			return;
 		}
 		const target = bundleUri ?? (await window.showOpenDialog({
-			title: l10n.t('Open CloudForge Project Bundle'),
+			title: l10n.t('Open Terraform or CloudForge ZIP Archive'),
 			canSelectMany: false,
 			openLabel: l10n.t('Add Architecture'),
-			filters: { [l10n.t('CloudForge Project Bundle')]: ['zip'] },
+			filters: { [l10n.t('ZIP Archives')]: ['zip'] },
 		}))?.[0];
 		if (!target) {
 			return;
 		}
-		let bundle: BundleContents;
+		const fileName = target.path.split('/').pop() ?? 'archive.zip';
+		let parsed: ZipArchiveImportResult;
 		try {
-			bundle = readProjectBundle(Buffer.from(await workspace.fs.readFile(target)));
+			const bytes = await workspace.fs.readFile(target);
+			parsed = readTerraformZipArchive(bytes, fileName);
 		} catch (error) {
-			void window.showErrorMessage(error instanceof BundleReadError ? error.message : l10n.t('Unable to read that bundle.'));
+			void window.showErrorMessage(error instanceof BundleReadError ? error.message : l10n.t('Unable to read that ZIP archive.'));
 			return;
 		}
 		const existingNames = new Set(project.architectures.map(item => item.displayName.toLowerCase()));
+		if (parsed.kind === 'cloudforge-bundle') {
+			const { bundle, allTerraformFiles } = parsed;
+			const rawName = await window.showInputBox({
+				title: l10n.t('Add Architecture from Bundle'),
+				prompt: l10n.t('{0} · {1} Terraform files. Name the new architecture (created under architectures/<name>/).', bundle.name, allTerraformFiles ? allTerraformFiles.length : bundle.terraformFiles.length),
+				value: bundleArchitectureName(bundle.name, existingNames),
+				validateInput: value => {
+					const trimmed = value.trim();
+					if (!isValidArchitectureName(trimmed)) {
+						return l10n.t('Use a valid Windows folder name.');
+					}
+					return existingNames.has(trimmed.toLowerCase()) ? l10n.t('An architecture with that name already exists.') : undefined;
+				}
+			});
+			if (rawName === undefined) {
+				return;
+			}
+			const trimmedName = rawName.trim();
+			let created: string | undefined;
+			if (allTerraformFiles && allTerraformFiles.length > bundle.terraformFiles.length) {
+				const imported = await callProjectService('importArchitectureFiles', {
+					workspaceId: project.workspaceId,
+					displayName: trimmedName,
+					files: allTerraformFiles,
+					includeTfvars: allTerraformFiles.some(f => /\.tfvars(\.json)?$/i.test(f.relativePath)),
+				});
+				const updated = this.handleProjectChange(imported);
+				if (!updated || !imported.ok) {
+					return;
+				}
+				const createdId = extractImportedArchitectureId(imported.value, updated, trimmedName);
+				if (createdId) {
+					this.graph.seedBundleLayout?.(createdId, bundle.architecture);
+					await this.openArchitecture(createdId);
+					created = createdId;
+				}
+			} else {
+				created = await this.createArchitectureInService(project.workspaceId, trimmedName, bundle.terraformFiles, undefined, architectureId => {
+					this.graph.seedBundleLayout?.(architectureId, bundle.architecture);
+				});
+			}
+			if (!created) {
+				return;
+			}
+			await this.graph.openCanvas?.(false);
+			const notes = [
+				...(!allTerraformFiles && bundle.skippedFiles.length ? [l10n.t('Not copied: {0}.', bundle.skippedFiles.slice(0, 6).join(', ') + (bundle.skippedFiles.length > 6 ? '…' : ''))] : []),
+				...bundle.warnings,
+			];
+			const ready = l10n.t('Get Ready');
+			const providers = l10n.t('Check Providers');
+			void window.showInformationMessage(
+				l10n.t('Added {0} from the bundle.', trimmedName) + (notes.length ? ' ' + notes.join(' ') : '') + ' ' + l10n.t('Get Ready downloads its providers, then runs init and plan offline.'),
+				ready, providers
+			).then(choice => {
+				if (choice === ready) {
+					void commands.executeCommand('cloudforge.getReady');
+				} else if (choice === providers) {
+					void commands.executeCommand('cloudforge.providers.focus');
+				}
+			});
+			return;
+		}
+
+		// Generic / Brainboard Terraform ZIP import
 		const rawName = await window.showInputBox({
-			title: l10n.t('Add Architecture from Bundle'),
-			prompt: l10n.t('{0} · {1} Terraform files. Name the new architecture (created under architectures/<name>/).', bundle.name, bundle.terraformFiles.length),
-			value: bundleArchitectureName(bundle.name, existingNames),
+			title: l10n.t('Import Terraform from ZIP Archive'),
+			prompt: l10n.t('{0} · {1} files found{2}. Name the new architecture (created under architectures/<name>/).', parsed.suggestedName, parsed.files.length, parsed.skippedCount > 0 ? l10n.t(', {0} skipped', parsed.skippedCount) : ''),
+			value: bundleArchitectureName(parsed.suggestedName, existingNames),
 			validateInput: value => {
 				const trimmed = value.trim();
 				if (!isValidArchitectureName(trimmed)) {
@@ -1165,21 +1334,48 @@ export class ProjectController implements Disposable {
 		if (rawName === undefined) {
 			return;
 		}
-		const created = await this.createArchitectureInService(project.workspaceId, rawName.trim(), bundle.terraformFiles, undefined, architectureId => {
-			this.graph.seedBundleLayout?.(architectureId, bundle.architecture);
+		const trimmedName = rawName.trim();
+		let includeTfvars = false;
+		if (parsed.tfvarsFiles.length > 0) {
+			const leaveOut = { label: l10n.t('Leave .tfvars files out'), description: l10n.t('Recommended'), include: false };
+			const include = { label: l10n.t('Include {0} .tfvars file(s)', parsed.tfvarsFiles.length), detail: l10n.t('They often hold secrets. Include them only if they hold none.'), include: true };
+			const vars = await window.showQuickPick([leaveOut, include], {
+				title: l10n.t('Variable files in {0}', fileName),
+				placeHolder: l10n.t('This ZIP archive contains {0} .tfvars file(s)', parsed.tfvarsFiles.length),
+			});
+			if (!vars) {
+				return;
+			}
+			includeTfvars = vars.include;
+		}
+		const filesToImport = includeTfvars ? [...parsed.files, ...parsed.tfvarsFiles] : [...parsed.files];
+		const imported = await callProjectService('importArchitectureFiles', {
+			workspaceId: project.workspaceId,
+			displayName: trimmedName,
+			files: filesToImport,
+			...(includeTfvars ? { includeTfvars: true } : {}),
 		});
-		if (!created) {
+		const updated = this.handleProjectChange(imported);
+		if (!updated || !imported.ok) {
 			return;
 		}
-		await this.graph.openCanvas?.(false);
-		const notes = [
-			...(bundle.skippedFiles.length ? [l10n.t('Not copied: {0}.', bundle.skippedFiles.slice(0, 6).join(', ') + (bundle.skippedFiles.length > 6 ? '…' : ''))] : []),
-			...bundle.warnings,
-		];
+		const findings = extractImportFindings(imported.value);
+		if (findings.length > 0) {
+			this.secrets.show(Uri.joinPath(folder, ARCHITECTURES_FOLDER, trimmedName), findings);
+			void window.showWarningMessage(
+				l10n.t('{0} may contain secrets in {1} place(s). See Problems for the files.', trimmedName, findings.length)
+			);
+		}
+		const createdId = extractImportedArchitectureId(imported.value, updated, trimmedName);
+		if (createdId) {
+			await this.openArchitecture(createdId);
+			await this.graph.openCanvas?.(false);
+		}
+		const skippedNote = parsed.skippedCount > 0 ? ' ' + l10n.t('Skipped {0} non-Terraform or state/secret file(s).', parsed.skippedCount) : '';
 		const ready = l10n.t('Get Ready');
 		const providers = l10n.t('Check Providers');
 		void window.showInformationMessage(
-			l10n.t('Added {0} from the bundle.', rawName.trim()) + (notes.length ? ' ' + notes.join(' ') : '') + ' ' + l10n.t('Get Ready downloads its providers, then runs init and plan offline.'),
+			l10n.t('Imported {0} ({1} files) from {2}.', trimmedName, filesToImport.length, fileName) + skippedNote + ' ' + l10n.t('Get Ready downloads its providers, then runs init and plan offline.'),
 			ready, providers
 		).then(choice => {
 			if (choice === ready) {
@@ -1510,4 +1706,36 @@ function repositoryStatusDetail(status: 'available' | 'notInWorkspace' | 'missin
 		case 'changed': return l10n.t('Repository folder changed on disk. Import it again.');
 		case 'available': return '';
 	}
+}
+
+function extractImportedArchitectureId(value: unknown, project: ProjectResult, displayName: string): string | undefined {
+	const raw = value as { createdArchitectureId?: unknown; importedArchitectureIds?: unknown } | undefined;
+	const createdId = typeof raw?.createdArchitectureId === 'string'
+		? raw.createdArchitectureId
+		: project.importedArchitectureIds[0];
+	const match = project.architectures.find(item => item.architectureId === createdId)
+		?? project.architectures.find(item => item.displayName.toLowerCase() === displayName.toLowerCase());
+	return match?.architectureId;
+}
+
+const VALID_FINDING_CODES: ReadonlySet<string> = new Set<FindingCode>(['TFVARS_FILE', 'STATE_FILE', 'PROVIDER_CACHE', 'SENSITIVE_LITERAL']);
+
+function extractImportFindings(value: unknown): Finding[] {
+	const raw = (value as { findings?: unknown } | undefined)?.findings;
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	const findings: Finding[] = [];
+	for (const item of raw.slice(0, 256)) {
+		if (!item || typeof item !== 'object') { continue; }
+		const rec = item as { code?: unknown; file?: unknown; line?: unknown };
+		if (typeof rec.code === 'string' && VALID_FINDING_CODES.has(rec.code) && typeof rec.file === 'string' && rec.file.length > 0 && rec.file.length <= 512) {
+			findings.push({
+				code: rec.code as FindingCode,
+				file: rec.file,
+				...(typeof rec.line === 'number' && Number.isSafeInteger(rec.line) && rec.line >= 1 ? { line: rec.line } : {}),
+			});
+		}
+	}
+	return findings;
 }

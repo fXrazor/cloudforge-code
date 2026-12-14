@@ -1,0 +1,340 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseDeploymentProgress, parsePreparedDeployment, type DeploymentEvent, type PreparedDeployment } from '../src/deploy/deployment.ts';
+import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, redact, resourceTimings, stageTimeline } from '../src/deploy/deployObservability.ts';
+import { cancelledRun, canPlan, groupChanges, isDestructive, MAX_DETAILED_RUNS, MAX_RUNS, parseRunHistory, type RunRecord, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type ReviewedPlan } from '../src/deploy/deploymentCenterModel.ts';
+
+const id = 'a'.repeat(32);
+
+function plan(overrides: Record<string, unknown> = {}): PreparedDeployment {
+	const parsed = parsePreparedDeployment({
+		status: 'ready', deploymentId: id, engine: 'openTofu', engineVersion: '1.13.9', expiresInSeconds: 600,
+		summary: { create: 2, update: 1, replace: 1, delete: 0 },
+		resourceChanges: [
+			{ address: 'azurerm_resource_group.b', actionKind: 'create' },
+			{ address: 'azurerm_resource_group.a', actionKind: 'create' },
+			{ address: 'azurerm_virtual_network.main', actionKind: 'update' },
+			{ address: 'azurerm_linux_virtual_machine.vm', actionKind: 'replace' },
+			{ address: 'data.azurerm_client_config.me', actionKind: 'read' },
+		],
+		cloudTargets: [{ provider: 'azure', targetName: 'EXN-Dev', signedInAs: 'someone@example.com' }],
+		...overrides,
+	});
+	assert.ok(parsed);
+	return parsed;
+}
+
+test('readiness blocks without an architecture, unsaved canvas or dirty editors', () => {
+	assert.equal(canPlan(readinessChecks({ saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: [], unlinkedClouds: [] })), false);
+	const base = { architectureName: 'web', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: ['Azure: EXN-Dev'], unlinkedClouds: [] };
+	assert.equal(canPlan(readinessChecks(base)), true);
+	assert.equal(canPlan(readinessChecks({ ...base, canvasUnsaved: true })), false);
+	assert.equal(canPlan(readinessChecks({ ...base, editorsUnsaved: true })), false);
+	assert.equal(canPlan(readinessChecks({ ...base, saveInFlight: true })), false);
+	const noAccount = readinessChecks({ ...base, linkedAccounts: [], unlinkedClouds: ['Azure'] });
+	assert.equal(canPlan(noAccount), true, 'an unlinked cloud warns but does not block');
+	assert.equal(noAccount.find(check => check.id === 'accounts')?.tone, 'warn');
+});
+
+test('groups operations risk-first and sorts addresses', () => {
+	const groups = groupChanges(plan());
+	assert.deepEqual(groups.map(group => group.action), ['replace', 'create', 'update', 'read']);
+	assert.deepEqual(groups[1].addresses, ['azurerm_resource_group.a', 'azurerm_resource_group.b']);
+	assert.equal(isDestructive(plan()), true);
+	assert.equal(isDestructive(plan({ summary: { create: 1, update: 0, replace: 0, delete: 0 } })), false);
+});
+
+test('counts down the plan expiry', () => {
+	const reviewed: ReviewedPlan = { plan: plan(), architectureId: 'arch', architectureName: 'web', preparedAt: 1_000_000 };
+	assert.equal(secondsLeft(reviewed, 1_000_000), 600);
+	assert.equal(secondsLeft(reviewed, 1_000_000 + 590_500), 9);
+	assert.equal(secondsLeft(reviewed, 1_000_000 + 700_000), 0);
+	assert.equal(secondsLeft({ ...reviewed, plan: plan({ expiresInSeconds: undefined }) }, 0), undefined);
+});
+
+test('run records keep counts and the account name, never the signed-in user', () => {
+	const reviewed: ReviewedPlan = { plan: plan(), architectureId: 'arch', architectureName: 'web', preparedAt: 0 };
+	const progress = parseDeploymentProgress({ deploymentId: id, state: 'succeeded', durationMs: 27_000, changeSummary: { add: 2, change: 1, remove: 1 }, resources: [{ address: 'x.y', action: 'create', status: 'complete' }] });
+	const run = runFromProgress(reviewed, 5, 'azure: EXN-Dev', progress, 99);
+	assert.equal(run.state, 'succeeded');
+	assert.equal(run.add, 2);
+	assert.equal(run.durationMs, 27_000);
+	assert.equal(run.engine, 'OpenTofu 1.13.9');
+	assert.doesNotMatch(JSON.stringify(run), /example\.com/);
+	const lost = runFromProgress(reviewed, 5, '', undefined, 1005);
+	assert.equal(lost.state, 'lost');
+	assert.equal(lost.durationMs, 1000);
+});
+
+test('run history is validated, deduplicated and capped', () => {
+	const good = { id, architectureId: 'arch', architectureName: 'web', kind: 'deploy', state: 'succeeded', startedAt: 1, durationMs: 2, engine: 'OpenTofu', add: 1, change: 0, remove: 0, errors: 0, target: 'azure: x' };
+	assert.deepEqual(parseRunHistory('nope'), []);
+	assert.equal(parseRunHistory([good, { ...good, id: 'bad' }, { ...good, kind: 'apply' }, { ...good, state: 'weird' }, null]).length, 1);
+	let history = parseRunHistory([good]);
+	history = recordRun(history, { ...history[0], state: 'failed' });
+	assert.equal(history.length, 1);
+	assert.equal(history[0].state, 'failed');
+	for (let i = 0; i < MAX_RUNS + 5; i++) {
+		history = recordRun(history, { ...history[0], id: i.toString(16).padStart(32, '0') });
+	}
+	assert.equal(history.length, MAX_RUNS);
+});
+
+test('the view escapes service text and shows Deploy only for a reviewed plan', async () => {
+	// The page builder has no vscode import, so it loads under node --test.
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const state: DeploymentCenterState = {
+		phase: 'planned', architectureId: 'arch', now: 0, history: [],
+		checks: readinessChecks({ architectureName: '<img src=x>', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: [], unlinkedClouds: [] }),
+		reviewed: { plan: plan({ resourceChanges: [{ address: 'azurerm_resource_group.<b>', actionKind: 'create' }] }), architectureId: 'arch', architectureName: 'web', preparedAt: 0 },
+	};
+	const html = buildDeploymentCenterHtml(state, 'n0nce', 'vscode-resource:');
+	assert.doesNotMatch(html, /<img src=x>/);
+	assert.match(html, /&lt;img src=x&gt;/);
+	assert.match(html, /azurerm_resource_group\.&lt;b&gt;/);
+	assert.match(html, /data-action="confirm"/);
+	assert.match(html, /destroys or replaces resources/);
+	const idle = buildDeploymentCenterHtml({ ...state, phase: 'idle', reviewed: undefined }, 'n0nce', 'vscode-resource:');
+	assert.doesNotMatch(idle, /data-action="confirm"/);
+	assert.match(idle, /data-action="plan"/);
+});
+
+// ---- Plan graph (Deployment Studio tab) --------------------------------------------------
+
+import { buildPlanGraph, countCrossings, deploySteps, moduleOf, planTiles, resourceKey, runActivity, serviceOf } from '../src/deploy/deployPlanModel.ts';
+
+const graphPlan = parsePreparedDeployment({
+	status: 'ready', deploymentId: 'a'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', expiresInSeconds: 600,
+	summary: { create: 2, update: 0, replace: 1, delete: 0 },
+	resourceChanges: [
+		{ address: 'azurerm_subnet.app', actionKind: 'create' },
+		{ address: 'azurerm_linux_web_app.api', actionKind: 'create' },
+		{ address: 'azurerm_linux_virtual_machine.jump[0]', actionKind: 'replace' },
+		{ address: 'module.dns.azurerm_dns_zone.main', actionKind: 'create' },
+		{ address: 'data.azurerm_client_config.current', actionKind: 'read' },
+	],
+	cloudTargets: [{ provider: 'azure', targetName: 'Dev' }],
+})!;
+const archGraph = {
+	nodes: [
+		{ id: 'vnet', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'hub', label: 'hub' },
+		{ id: 'snet', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'app' },
+		{ id: 'api', kind: 'resource', resourceType: 'azurerm_linux_web_app', name: 'api', label: 'api' },
+		{ id: 'vm', kind: 'resource', resourceType: 'azurerm_linux_virtual_machine', name: 'jump', label: 'jump' },
+		{ id: 'far', kind: 'resource', resourceType: 'azurerm_resource_group', name: 'far', label: 'far' },
+	],
+	// Service reference edges point from the resource that refers to its dependency.
+	edges: [
+		{ fromId: 'snet', toId: 'vnet', kind: 'reference' },
+		{ fromId: 'api', toId: 'snet', kind: 'reference' },
+		{ fromId: 'vm', toId: 'snet', kind: 'reference' },
+		{ fromId: 'vnet', toId: 'far', kind: 'reference' },
+	],
+};
+
+test('plan graph: changed resources, direct context, dependencies first', () => {
+	assert.equal(resourceKey('module.dns.azurerm_dns_zone.main["a"]'), 'azurerm_dns_zone.main');
+	assert.equal(resourceKey('data.azurerm_client_config.current'), undefined);
+	const g = buildPlanGraph(graphPlan, archGraph, { includeContext: true, phase: 'planned' });
+	const byId = new Map(g.nodes.map(n => [n.id, n]));
+	assert.deepEqual([...byId.keys()].sort(), ['api', 'snet', 'vm', 'vnet'], 'reads are skipped; far (two hops) is not context');
+	assert.equal(byId.get('vnet')!.action, 'context');
+	assert.ok(byId.get('vnet')!.x < byId.get('snet')!.x && byId.get('snet')!.x < byId.get('api')!.x, 'dependencies sit left of what needs them');
+	assert.deepEqual(byId.get('api')!.dependsOn, ['azurerm_subnet.app']);
+	assert.deepEqual(byId.get('snet')!.neededBy, ['azurerm_linux_virtual_machine.jump[0]', 'azurerm_linux_web_app.api']);
+	assert.equal(g.operations.find(o => o.address.startsWith('module.'))!.inGraph, false, 'module resources are listed, not drawn');
+	assert.equal(g.operations.length, 4);
+	const bare = buildPlanGraph(graphPlan, archGraph, { includeContext: false, phase: 'planned' });
+	assert.equal(bare.nodes.some(n => n.action === 'context'), false);
+	assert.equal(buildPlanGraph(graphPlan, undefined, { includeContext: true, phase: 'planned' }).nodes.length, 0, 'no graph: list only');
+});
+
+test('plan graph: live status per resource; queued until the engine reports it', () => {
+	const progress = parseDeploymentProgress({ deploymentId: 'a'.repeat(32), state: 'running', durationMs: 5000, resources: [
+		{ address: 'azurerm_subnet.app', action: 'create', status: 'complete' },
+		{ address: 'azurerm_linux_web_app.api', action: 'create', status: 'running' },
+	] })!;
+	const g = buildPlanGraph(graphPlan, archGraph, { includeContext: true, phase: 'running', progress });
+	const status = Object.fromEntries(g.operations.map(o => [o.address, o.status]));
+	assert.equal(status['azurerm_subnet.app'], 'applied');
+	assert.equal(status['azurerm_linux_web_app.api'], 'applying');
+	assert.equal(status['azurerm_linux_virtual_machine.jump[0]'], 'queued');
+	assert.equal(g.edges.find(e => e.target === 'api')!.active, false, 'edge animates only while its source is applying');
+	const tiles = Object.fromEntries(planTiles(graphPlan, 'running', g.operations).map(t => [t.id, t.value]));
+	assert.deepEqual(tiles, { applied: 1, applying: 1, queued: 2, errored: 0 });
+	const events = runActivity({ phase: 'running', preparedAt: 1, startedAt: 2, progress });
+	assert.deepEqual(events.map(e => e.state), ['done', 'done', 'done', 'current']);
+	assert.match(events[2].title, /^Created azurerm_subnet\.app/);
+});
+
+test('deploy steps follow the phase and report failure on apply', () => {
+	assert.deepEqual(deploySteps('planned').map(s => s.state), ['done', 'current', 'todo', 'todo']);
+	assert.deepEqual(deploySteps('running').map(s => s.state), ['done', 'done', 'current', 'todo']);
+	const failed = parseDeploymentProgress({ deploymentId: 'a'.repeat(32), state: 'failed', durationMs: 1, resources: [] })!;
+	assert.deepEqual(deploySteps('finished', failed).map(s => s.state), ['done', 'done', 'failed', 'todo']);
+	const ok = parseDeploymentProgress({ deploymentId: 'a'.repeat(32), state: 'succeeded', durationMs: 1, resources: [] })!;
+	assert.deepEqual(deploySteps('finished', ok).map(s => s.state), ['done', 'done', 'done', 'done']);
+});
+
+// ---- Live observability (13 Dec) ------------------------------------------------------------
+
+test('poll reply: live events parse strictly and merge by sequence', () => {
+	const reply = parseDeploymentProgress({
+		deploymentId: 'a'.repeat(32), state: 'running', durationMs: 12000, startedAtUnixMs: 1_700_000_000_000, nextSeq: 3, cursorGap: false,
+		resources: [{ address: 'azurerm_subnet.app', action: 'create', status: 'running' }],
+		events: [
+			{ seq: 1, atMs: 0, kind: 'stage', stage: 'applying', status: 'started' },
+			{ seq: 2, atMs: 900, kind: 'resource', address: 'azurerm_subnet.app', action: 'create', status: 'running' },
+			{ seq: 3, atMs: 10900, kind: 'progress', address: 'azurerm_subnet.app', action: 'create', status: 'running', elapsedSeconds: 10 },
+			{ seq: 4, atMs: 1, kind: 'made-up' },
+			{ seq: 0, atMs: 1, kind: 'stage' },
+		],
+	})!;
+	assert.equal(reply.events!.length, 3, 'unknown kinds and bad sequence numbers are dropped');
+	assert.equal(reply.nextSeq, 3);
+	assert.equal(reply.startedAtUnixMs, 1_700_000_000_000);
+	const merged = mergeEvents(reply.events!.slice(0, 2), reply.events!);
+	assert.deepEqual(merged.map(e => e.seq), [1, 2, 3], 'no duplicates on overlap');
+	assert.equal(mergeEvents([], reply.events!, 2).length, 2, 'bounded');
+});
+
+const liveEvents: DeploymentEvent[] = [
+	{ seq: 1, atMs: 0, kind: 'stage', stage: 'applying', status: 'started' },
+	{ seq: 2, atMs: 1000, kind: 'resource', address: 'azurerm_subnet.app', action: 'create', status: 'running' },
+	{ seq: 3, atMs: 11000, kind: 'progress', address: 'azurerm_subnet.app', action: 'create', status: 'running', elapsedSeconds: 10 },
+	{ seq: 4, atMs: 14000, kind: 'resource', address: 'azurerm_subnet.app', action: 'create', status: 'complete', elapsedSeconds: 13 },
+	{ seq: 5, atMs: 15000, kind: 'resource', address: 'azurerm_linux_web_app.api', action: 'create', status: 'running' },
+	{ seq: 6, atMs: 20000, kind: 'resource', address: 'azurerm_linux_web_app.api', action: 'create', status: 'errored' },
+	{ seq: 7, atMs: 20001, kind: 'diagnostic', diagnostic: { severity: 'error', summary: 'Operation failed: QuotaExceeded for cores', address: 'azurerm_linux_web_app.api' } },
+	{ seq: 8, atMs: 20500, kind: 'stage', stage: 'applying', status: 'failed' },
+];
+
+test('resource timings and the structured log come only from reported events', () => {
+	const timings = resourceTimings(liveEvents);
+	const subnet = timings.get('azurerm_subnet.app')!;
+	assert.deepEqual([subnet.status, subnet.startedAtMs, subnet.endedAtMs, subnet.elapsedSeconds], ['complete', 1000, 14000, 13]);
+	assert.equal(timings.get('azurerm_linux_web_app.api')!.status, 'errored');
+	assert.equal(timings.has('azurerm_linux_virtual_machine.jump[0]'), false, 'nothing for a resource the engine never mentioned');
+	const log = logEntries(liveEvents);
+	assert.equal(log.length, 8);
+	assert.match(log[3].text, /^Created azurerm_subnet\.app after 13 s$/);
+	assert.equal(log.filter(e => e.level === 'error').length, 3);
+	assert.deepEqual(progressFromEvents(liveEvents).map(r => r.status), ['complete', 'errored']);
+});
+
+test('diagnostics keep the engine text apart from suggestions; redaction masks secrets', () => {
+	const [view] = diagnosticViews([{ severity: 'error', summary: 'QuotaExceeded: cores', detail: 'subscription 0b1f6471-1bf0-4dda-aec3-111122223333 password=hunter2' }]);
+	assert.equal(view.summary, 'QuotaExceeded: cores');
+	assert.match(view.suggestion!, /quota/i);
+	assert.ok(!view.detail!.includes('hunter2') && !view.detail!.includes('0b1f6471'), view.detail);
+	assert.equal(diagnosticViews([{ severity: 'warning', summary: 'Deprecated attribute' }])[0].suggestion, undefined, 'no suggestion on warnings');
+	assert.equal(redact('AccountKey=abc123;x'), '[redacted];x');
+	assert.equal(redact('token: "eyJabc"'), 'token:[redacted]');
+	const exported = buildRunExport({ architectureName: 'A', destroy: false, status: 'failed', target: 'azure: 0b1f6471-1bf0-4dda-aec3-111122223333', operations: [], diagnostics: [], events: [{ seq: 1, atMs: 0, kind: 'diagnostic', diagnostic: { severity: 'error', summary: 'client_secret=abc' } }] });
+	const text = JSON.stringify(exported);
+	assert.ok(!text.includes('abc"') && !text.includes('0b1f6471'), text);
+});
+
+test('stage timeline shows only observed times and the job status', () => {
+	const prepared = { ...graphPlan, durationMs: 42000 };
+	const planned = stageTimeline({ phase: 'planned', plan: prepared, planStartedAt: 1000, preparedAt: 43000, now: 50000 });
+	assert.deepEqual(planned.map(s => s.status), ['done', 'current', 'notRun', 'notRun']);
+	assert.equal(planned[0].durationMs, 42000);
+	assert.equal(planned[2].startedAt, undefined);
+	const failed = parseDeploymentProgress({ deploymentId: 'a'.repeat(32), state: 'failed', durationMs: 20500, startedAtUnixMs: 60000, finishedAtUnixMs: 80500, resources: [{ address: 'x.y', action: 'create', status: 'errored' }], diagnostics: [{ severity: 'error', summary: 'boom' }] })!;
+	const done = stageTimeline({ phase: 'finished', plan: prepared, preparedAt: 43000, startedAt: 59000, progress: failed, events: liveEvents, finalState: 'failed', now: 90000 });
+	assert.deepEqual(done.map(s => s.status), ['done', 'done', 'failed', 'failed']);
+	assert.deepEqual([done[2].startedAt, done[2].endedAt, done[2].durationMs, done[2].errors], [60000, 80500, 20500, 1], 'a failed resource and its diagnostic count once');
+	assert.equal(done[1].durationMs, 16000);
+	assert.equal(jobStatus('planned'), 'awaitingApproval');
+	assert.equal(jobStatus('finished', 'succeeded'), 'completed');
+	assert.equal(jobStatus('finished', 'lost'), 'interrupted');
+	assert.equal(jobStatus('idle', 'cancelled'), 'cancelled');
+	assert.equal(jobStatus('idle'), undefined);
+});
+
+test('layout: barycenter sweeps remove avoidable crossings; groups collapse into one node', () => {
+	// Two chains a1→b1, a2→b2, sorted so the first ordering would cross them.
+	const crossPlan = parsePreparedDeployment({ status: 'ready', deploymentId: 'b'.repeat(32), engine: 'terraform', engineVersion: '1.9', summary: { create: 4 },
+		resourceChanges: [
+			{ address: 'aws_vpc.a1', actionKind: 'delete' }, { address: 'aws_vpc.a2', actionKind: 'create' },
+			{ address: 'aws_subnet.b1', actionKind: 'create' }, { address: 'aws_subnet.b2', actionKind: 'delete' },
+		] })!;
+	const crossGraph = {
+		nodes: ['a1', 'a2'].map(n => ({ id: n, kind: 'resource', resourceType: 'aws_vpc', name: n, label: n })).concat(['b1', 'b2'].map(n => ({ id: n, kind: 'resource', resourceType: 'aws_subnet', name: n, label: n }))),
+		edges: [{ fromId: 'b1', toId: 'a1', kind: 'reference' }, { fromId: 'b2', toId: 'a2', kind: 'reference' }],
+	};
+	const laid = buildPlanGraph(crossPlan, crossGraph, { includeContext: false, phase: 'planned' });
+	assert.equal(countCrossings(laid), 0);
+
+	assert.equal(moduleOf('module.net.module.sub.azurerm_subnet.app[0]'), 'module.net.module.sub');
+	assert.equal(moduleOf('azurerm_subnet.app'), 'root');
+	assert.equal(serviceOf('azurerm_subnet'), 'Network');
+	assert.equal(serviceOf('aws_db_instance'), 'Data');
+	const grouped = buildPlanGraph(graphPlan, archGraph, { includeContext: true, phase: 'planned', groupBy: 'service', collapsed: new Set(['Network']) });
+	const group = grouped.nodes.find(n => n.action === 'group')!;
+	assert.equal(group.id, 'group:Network');
+	assert.equal(group.members, 2, 'subnet and vnet');
+	assert.ok(grouped.groups.find(g => g.key === 'Network')!.collapsed);
+	assert.ok(grouped.edges.every(e => e.source !== e.target), 'no self edges inside a group');
+	assert.ok(grouped.edges.some(e => e.source === 'group:Network' && e.target === 'api'));
+});
+
+test('history keeps events and operations for recent runs and records cancelled plans', () => {
+	const reviewed: ReviewedPlan = { plan: graphPlan, architectureId: 'arch', architectureName: 'Arch', preparedAt: 1000 };
+	const progress = parseDeploymentProgress({ deploymentId: 'a'.repeat(32), state: 'failed', durationMs: 20500, resources: [], diagnostics: [{ severity: 'error', summary: 'boom' }] })!;
+	const run = runFromProgress(reviewed, 2000, 'azure: Dev', progress, 30000, liveEvents);
+	assert.equal(run.events!.length, liveEvents.length);
+	assert.equal(run.operations!.length, 4);
+	const back = parseRunHistory(JSON.parse(JSON.stringify([run])));
+	assert.deepEqual(back[0].events, run.events);
+	assert.deepEqual(back[0].operations, run.operations);
+	const cancelled = cancelledRun({ ...reviewed, plan: { ...graphPlan, deploymentId: 'c'.repeat(32) } }, 'azure: Dev', 5000);
+	assert.equal(parseRunHistory([cancelled])[0].state, 'cancelled');
+	let history: RunRecord[] = [];
+	for (let i = 0; i < MAX_DETAILED_RUNS + 2; i++) { history = recordRun(history, { ...run, id: i.toString(16).padStart(32, '0') }); }
+	assert.equal(history.filter(r => r.events).length, MAX_DETAILED_RUNS, 'older runs keep only the summary');
+});
+
+test('scope blocks: resource group, nearest container, module, provider; ambiguous stays in the provider block', () => {
+	const plan = parsePreparedDeployment({ status: 'ready', deploymentId: 'c'.repeat(32), engine: 'openTofu', engineVersion: '1.13.9', summary: { create: 6 },
+		resourceChanges: ['azurerm_resource_group.main', 'azurerm_virtual_network.hub', 'azurerm_subnet.app', 'azurerm_key_vault.kv', 'azurerm_monitor_diagnostic_setting.diag', 'module.dns.azurerm_dns_zone.zone']
+			.map(address => ({ address, actionKind: 'create' })) })!;
+	const node = (id: string, resourceType: string, name: string) => ({ id, kind: 'resource', resourceType, name, label: name });
+	const graph = {
+		nodes: [node('rg', 'azurerm_resource_group', 'main'), node('shared', 'azurerm_resource_group', 'shared'), node('vnet', 'azurerm_virtual_network', 'hub'), node('snet', 'azurerm_subnet', 'app'),
+			node('kv', 'azurerm_key_vault', 'kv'), node('diag', 'azurerm_monitor_diagnostic_setting', 'diag'), node('zone', 'azurerm_dns_zone', 'zone')],
+		edges: [['vnet', 'rg'], ['snet', 'vnet'], ['kv', 'shared'], ['diag', 'vnet'], ['diag', 'kv'], ['zone', 'rg']].map(([fromId, toId]) => ({ fromId, toId, kind: 'reference' })),
+	};
+	const g = buildPlanGraph(plan, graph, { includeContext: true, phase: 'planned' });
+	const groupOf = (id: string) => g.nodes.find(n => n.id === id)?.group;
+	assert.equal(groupOf('rg'), 'scope:rg', 'a resource group is its own block');
+	assert.equal(groupOf('vnet'), 'scope:rg', 'direct reference');
+	assert.equal(groupOf('snet'), 'scope:rg', 'nearest container through the virtual network');
+	assert.equal(groupOf('kv'), 'scope:shared');
+	assert.equal(groupOf('diag'), 'provider:azure', 'two containers equally near: no guess');
+	assert.equal(groupOf('zone'), 'module.dns', 'module addresses win over references');
+	const lanes = new Map(g.lanes.map(l => [l.key, l]));
+	assert.equal(lanes.get('scope:rg')!.kind, 'resourceGroup');
+	assert.equal(lanes.get('scope:rg')!.label, 'Resource group · main');
+	assert.equal(lanes.get('module.dns')!.kind, 'module');
+	assert.equal(lanes.get('provider:azure')!.kind, 'provider');
+	// Blocks do not overlap and every node sits inside its block.
+	const ordered = [...g.lanes].sort((a, b) => a.y - b.y);
+	ordered.slice(1).forEach((lane, i) => assert.ok(lane.y >= ordered[i].y + ordered[i].height));
+	for (const n of g.nodes) {
+		const lane = lanes.get(n.group!)!;
+		assert.ok(n.y >= lane.y && n.y < lane.y + lane.height, n.id);
+	}
+
+	const collapsed = buildPlanGraph(plan, graph, { includeContext: true, phase: 'planned', collapsed: new Set(['scope:rg']) });
+	const summary = collapsed.nodes.find(n => n.id === 'group:scope:rg')!;
+	assert.equal(summary.members, 3);
+	assert.equal(summary.label, 'Resource group · main');
+	assert.ok(collapsed.lanes.find(l => l.key === 'scope:rg')!.collapsed);
+});

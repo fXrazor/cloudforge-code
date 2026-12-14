@@ -7,6 +7,7 @@
 	"view.resources.welcome": "Open a folder with [CloudForge: Open Workspace](command:cloudforge.openWorkspace) to inspect its resources.",
 	"command.cloneRepository": "Clone into Project…",
 	"command.createProject": "Create Project…",
+	"command.adoptProject": "Set Up Existing Terraform Folder as Project",
 	"command.openProjectInNewWindow": "Open Project in New Window…",
 	"command.createArchitecture": "New Architecture…",
 	"command.switchArchitecture": "Switch Architecture…",
@@ -180,5 +181,10 @@
 	"command.finops.clearPriceCache": "Clear Cached List Prices",
 	"config.pricing.awsRegion": "Region used to price AWS resources in the FinOps Center. AWS resources take their region from the provider block, which the estimate does not read.",
 	"config.pricing.aws": "Look up AWS list prices for the cost estimate with the signed-in AWS CLI (`aws pricing get-products`, read-only, needs `pricing:GetProducts`). AWS lists prices in USD only.",
-	"config.pricing.google": "Look up Google Cloud list prices for the cost estimate from the Cloud Billing Catalog API, using a `gcloud auth print-access-token` token (read-only)."
+	"config.pricing.google": "Look up Google Cloud list prices for the cost estimate from the Cloud Billing Catalog API, using a `gcloud auth print-access-token` token (read-only).",
+	"viewContainer.deploy": "Deployment Center",
+	"view.deploy": "Deployments",
+	"command.openDeploymentCenter": "Open Deployment Center",
+	"command.deploy.plan": "Plan Deployment",
+	"command.deploy.openPlanGraph": "Open Deployment Studio"
 }

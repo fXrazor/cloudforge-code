@@ -793,6 +793,7 @@ export interface RecoveryHistoryScope {
 }
 
 export type HostInboundMessage =
+	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
@@ -833,6 +834,7 @@ export type HostInboundMessage =
 	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
 	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
+	| { readonly type: 'clearLiveOfferings' }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -841,6 +843,7 @@ export type HostInboundMessage =
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
+	| { readonly type: 'deployContext'; readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }
 	| { readonly type: 'runValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string; readonly localOnly?: boolean }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'openExport' }
@@ -872,6 +875,7 @@ export interface HostStartContext {
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'requestRecoveryHistory' }
@@ -924,10 +928,11 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
+	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
+	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
-	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction }
+	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
