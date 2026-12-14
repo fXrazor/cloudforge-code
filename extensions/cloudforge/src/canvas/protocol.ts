@@ -192,7 +192,7 @@ export interface CanvasCloudRegion {
 }
 
 export interface CanvasCloudRegionsPayload {
-	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'unlinked' | 'changed' | 'timedOut';
+	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'signInRequired' | 'unlinked' | 'changed' | 'timedOut';
 	readonly provider: 'azure' | 'aws' | 'google';
 	readonly source: 'authenticatedScopeApi' | 'bundledPublicFallback';
 	readonly refreshedAt: string;
@@ -1351,7 +1351,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'chooseAzureSubscription' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
@@ -2319,6 +2319,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				: undefined;
 		}
 		case 'runHostAction':
+			if (value.action === 'chooseAzureSubscription') {
+				return Object.keys(value).length === 2 ? { type: 'runHostAction', action: 'chooseAzureSubscription' } : undefined;
+			}
 			if (
 				value.action !== 'formatArchitecture'
 				&& value.action !== 'exportPortableBundle'

@@ -1916,7 +1916,7 @@ export function activate(context: ExtensionContext): void {
 			const live = parseLiveRegions(raw, provider);
 			if (live) { return live; }
 			const status = raw && typeof raw === 'object' && 'status' in raw ? raw.status : undefined;
-			const discovery = status === 'unlinked' || status === 'credentials' || status === 'changed' || status === 'timedOut' ? status : 'failed';
+			const discovery = status === 'unlinked' || status === 'credentials' || status === 'signInRequired' || status === 'changed' || status === 'timedOut' ? status : 'failed';
 			const offline = await loadCloudRegions(provider);
 			return { provider, source: 'bundledPublicFallback', refreshedAt: '', stale: false, isFallback: true, regions: [], ...offline, discovery };
 		})().finally(() => { if (liveRegions.get(key) === request) { liveRegions.delete(key); } });
@@ -3112,6 +3112,11 @@ export function activate(context: ExtensionContext): void {
 					return;
 				case 'upgradeProvider':
 					await commands.executeCommand('cloudforge.upgradeProvider');
+					return;
+				case 'chooseAzureSubscription':
+					if (fromArchitecture && workspace.isTrusted) {
+						await commands.executeCommand('cloudforge.linkCloudConnection', 'azure', '', true);
+					}
 					return;
 				case 'openTemplateLibrary':
 					// From an architecture's tab the library adds there; from an unsaved drawing it creates one.

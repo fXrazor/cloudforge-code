@@ -619,13 +619,19 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 	 * Offers what the signed-in CLI can use (Azure subscriptions, AWS profiles, Google projects) as a
 	 * pick list. Returns the account, 'manual' to type the details, or undefined when cancelled.
 	 */
-	const pickAccount = async (workspaceId: string, provider: CloudProvider, title: string, current: Readonly<Record<string, string>>): Promise<CloudAccount | 'manual' | undefined> => {
+	const pickAccount = async (workspaceId: string, provider: CloudProvider, title: string, current: Readonly<Record<string, string>>, signedInOnly = false): Promise<CloudAccount | 'manual' | undefined> => {
 		const listed = await window.withProgress(
 			{ location: ProgressLocation.Window, title: l10n.t('Asking {0} for your accounts…', providerLabel(provider)) },
 			() => host.callService<unknown>('listCloudAccounts', { workspaceId, provider }));
 		if (data.workspaceId() !== workspaceId) { return undefined; }
 		const list = listed.ok ? parseCloudAccountList(listed.value, provider) : undefined;
 		if (!list || list.accounts.length === 0) {
+			if (signedInOnly) {
+				void window.showInformationMessage(list?.status === 'cliMissing'
+					? l10n.t('Install Azure CLI and sign in with az login to choose a subscription.')
+					: l10n.t('No subscriptions found. Sign in with az login and try again.'));
+				return undefined;
+			}
 			const tool = data.connections?.find(item => item.provider === provider)?.signIn ?? providerLabel(provider);
 			const reason = !list || list.status === 'failed' || list.status === 'timedOut'
 				? l10n.t('{0} could not list your accounts, so enter the details by hand.', tool)
@@ -636,11 +642,13 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			return 'manual';
 		}
 		type Row = { label: string; description?: string; kind?: QuickPickItemKind; account?: CloudAccount; manual?: boolean };
-		const rows: Row[] = [
-			...cloudAccountPickItems(list, current),
-			{ label: '', kind: QuickPickItemKind.Separator },
-			{ label: l10n.t('$(edit) Enter details manually…'), manual: true },
-		];
+		const rows: Row[] = [...cloudAccountPickItems(list, current)];
+		if (!signedInOnly) {
+			rows.push(
+				{ label: '', kind: QuickPickItemKind.Separator },
+				{ label: l10n.t('$(edit) Enter details manually…'), manual: true }
+			);
+		}
 		const picked = await window.showQuickPick(rows, {
 			title,
 			placeHolder: provider === 'azure' ? l10n.t('Pick the subscription this project deploys to') : provider === 'aws' ? l10n.t('Pick the AWS CLI profile') : l10n.t('Pick the Google Cloud project'),
@@ -651,7 +659,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 	};
 
 	/** Links an account to the project's default configuration, or with `alias` to that provider alias (`azurerm.west`). */
-	const linkConnection = async (value?: unknown, alias = '') => {
+	const linkConnection = async (value?: unknown, alias = '', signedInOnly = false) => {
 		const workspaceId = data.workspaceId();
 		if (!workspaceId) {
 			void window.showInformationMessage(l10n.t('Open a CloudForge project before linking a cloud account.'));
@@ -667,16 +675,14 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 			? l10n.t('Link {0} to {1}.{2}', providerLabel(provider), TERRAFORM_PROVIDER[provider], alias)
 			: l10n.t('Link {0} to this project', providerLabel(provider));
 		let binding: Record<string, string> | undefined;
-		const account = await pickAccount(workspaceId, provider, title, existing);
+		const account = await pickAccount(workspaceId, provider, title, existing, signedInOnly && provider === 'azure');
 		if (!account) {
 			return;
 		}
 		const picked = account === 'manual' ? undefined : account;
 		if (provider === 'azure') {
 			if (picked?.provider === 'azure') {
-				// 1-click link from live CLI list: auto-populate label from subscription name, no extra modal prompts.
-				const label = (existing.label || picked.name.slice(0, 128)).trim();
-				binding = { cloud: picked.cloud, tenantId: picked.tenantId, subscriptionId: picked.subscriptionId, ...(label ? { label } : {}) };
+				binding = bindingForAccount(picked);
 			} else {
 				const cloud = await window.showQuickPick(['AzureCloud', 'AzureUSGovernment', 'AzureChinaCloud'], { title, placeHolder: l10n.t('Azure cloud (sign in first with az login)') });
 				const tenantId = cloud && await ask(title, l10n.t('Tenant ID (from az account show)'), { validate: id => GUID.test(id), invalid: l10n.t('Enter a GUID.') });
@@ -737,6 +743,10 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
 		}
 		data.setConnections(result.value, provider, alias);
 		accounts.pending[provider] = accounts.pending[provider].filter(name => name !== alias);
+		if (signedInOnly && picked?.provider === 'azure') {
+			void window.showInformationMessage(l10n.t('This project now uses Azure subscription {0}.', picked.name));
+			return;
+		}
 		if (alias || accountsPanel?.visible) {
 			// The Cloud Accounts page shows the result; check the sign-in straight away (read-only).
 			void data.checkSignIn(provider, alias);

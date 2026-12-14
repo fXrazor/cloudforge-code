@@ -175,7 +175,7 @@ export interface HostCloudRegion {
 }
 
 export interface HostCloudRegionsPayload {
-	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'unlinked' | 'changed' | 'timedOut';
+	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'signInRequired' | 'unlinked' | 'changed' | 'timedOut';
 	readonly provider: 'azure' | 'aws' | 'google';
 	readonly source: 'authenticatedScopeApi' | 'bundledPublicFallback';
 	readonly refreshedAt: string;
@@ -907,7 +907,7 @@ export interface HostStartContext {
 	readonly moreArchitectures: number;
 }
 
-export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'chooseAzureSubscription' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }

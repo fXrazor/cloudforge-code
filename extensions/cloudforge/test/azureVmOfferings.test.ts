@@ -278,3 +278,11 @@ test('live regions accept only a known provider and do not pass account data int
 	assert.equal(parseLiveRegions({ ...reply, regions: [{ ...region, displayName: 'wrong' }] }, 'azure'), undefined);
 	assert.deepEqual(parseLiveRegions({ ...reply, regions: [] }, 'azure')?.regions, []);
 });
+
+test('Studio can open the subscription picker but cannot supply an account or a scope', () => {
+	const request = { type: 'runHostAction', action: 'chooseAzureSubscription' };
+	assert.deepEqual(parseWebviewMessage(request), request);
+	for (const key of ['subscriptionId', 'tenantId', 'command', 'workspaceId', 'varFile']) {
+		assert.equal(parseWebviewMessage({ ...request, [key]: 'unexpected' }), undefined);
+	}
+});

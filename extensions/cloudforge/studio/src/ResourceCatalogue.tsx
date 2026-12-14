@@ -22,7 +22,7 @@ const providerNames = { azure: 'Microsoft Azure', aws: 'Amazon Web Services', gc
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
-export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, selectedProvider, onDefaultRegion, cloudRegions }: {
+export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions }: {
  onAddPolicy?: (template: PolicyTemplate) => void;
  shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
@@ -37,6 +37,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  /** Provider of the canvas selection: the palette follows it so related types are one click away. */
  selectedProvider?: Provider;
  onDiscover?: (provider: Provider) => void;
+ onChooseSubscription?: () => void;
  choice?: Provider;
  setChoice: (provider?: Provider) => void;
  onDefaultRegion?: (provider: Provider, region: string) => void;
@@ -104,8 +105,9 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  const loading = source?.discovery === 'loading';
  const unavailable = !!source && !source.isFallback && !!region && !regions.includes(region);
  const regionSource = !source || source.isFallback ? 'Offline list' : source.stale ? 'Cached list' : 'Live account';
- const notice = loading ? 'Checking linked account…' : source?.discovery === 'unlinked' ? 'Link an account in Cloud Accounts.'
-  : source?.discovery === 'credentials' ? (provider === 'azure' ? 'SDK access needs a linked app and stored client secret.' : 'Check the linked SDK credentials.')
+ const notice = loading ? 'Checking linked account…' : source?.discovery === 'unlinked' ? (provider === 'azure' ? 'Choose a signed-in subscription.' : 'Link an account in Cloud Accounts.')
+  : source?.discovery === 'signInRequired' ? 'Sign in with az login, then choose your subscription.'
+  : source?.discovery === 'credentials' ? (provider === 'azure' ? 'Check the linked app credentials or choose a signed-in subscription.' : 'Check the linked SDK credentials.')
   : source?.discovery === 'changed' ? 'Account changed. Refresh regions.'
   : source?.discovery === 'timedOut' ? 'Request timed out. Try again.'
   : source?.discovery === 'failed' ? 'Check account permissions and retry.'
@@ -162,6 +164,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
    </label>
    <div className="lib-region-status">
     <span id="region-source" className="lib-docs" role="status">{regionSource} · {regions.length} {regions.length === 1 ? 'region' : 'regions'}{notice && <span>{notice}</span>}</span>
+    {provider === 'azure' && onChooseSubscription && <button type="button" className="quiet-button" onClick={onChooseSubscription} title="Choose the Azure subscription this project deploys to" aria-label="Choose Azure subscription">Subscription…</button>}
     {onDiscover && <button type="button" className="quiet-button" disabled={loading} onClick={() => onDiscover(provider)}>{source?.discovery === 'ok' ? 'Refresh' : 'Check live'}</button>}
    </div>
    <label className="lab-search"><Search size={14}/><input aria-label="Search resource library" placeholder="Search resources and icons" value={search} onChange={event=>{onSearch(event.target.value);setServiceKey('');setLimit(80);}}/></label>
