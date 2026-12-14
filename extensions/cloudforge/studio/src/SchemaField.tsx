@@ -16,6 +16,7 @@ import { resourceAddress, type InheritedReference } from './resourceHierarchy.ts
 import { resourceDefinition } from './fixture.ts';
 import type { Architecture, Resource } from './model.ts';
 import { fieldHelpLinks } from './fieldHelp.ts';
+import { FieldIssueMarker } from './FieldIssueMarker.tsx';
 
 export type FieldInheritance = { reference?: InheritedReference; available?: InheritedReference; onInherit: (enabled:boolean)=>void; onReveal?: (id:string)=>void };
 export type FieldList = { binding?: ResourceRefBinding; candidates: ResourceRefCandidate[]; issue?: string; onChange: (items: ListEntry[] | null) => void };
@@ -79,7 +80,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	return <div className="schema-field" data-field-path={path??name}>
 		<div className="schema-field-heading">
 			<div className="field-label-help">
-			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>{fieldLabel(name)}{definition?.required&&<span className="field-required" aria-hidden="true"> *</span>}</label>
+			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>{fieldLabel(name)}{definition?.required&&<span className="field-required" aria-hidden="true"> *</span>}</label><FieldIssueMarker path={path??name}/>
 			{definition?.writeOnly && <span className="field-meta-badge field-meta-writeonly" title="Write-only (ephemeral): sent on apply and not stored in Terraform state.">write-only</span>}
 			{definition?.deprecated && <span className="field-meta-badge field-meta-deprecated" title="Marked deprecated by the provider schema.">deprecated</span>}
 			{definition?.optionalComputed && <span className="field-meta-badge field-meta-default" title="Optional with a provider-assigned default when omitted.">provider default</span>}

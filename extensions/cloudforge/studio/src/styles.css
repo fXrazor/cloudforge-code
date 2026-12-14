@@ -245,6 +245,12 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .schema-field-error, .required-block-notice { color: var(--text); font-size: 11px; line-height: 1.5; }
 .required-block-notice { padding: 8px 0; border-bottom: 1px solid var(--border); }
 .schema-field-error::before { content: 'Review: '; font-weight: 600; }
+/* Issue marker: a dot after the label of a field (or block heading) that has an open check issue. */
+.field-issue-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; vertical-align: middle; background: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent); }
+.field-issue-dot.is-warning { background: var(--warning); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 22%, transparent); }
+.schema-field.is-issue-target, .nested-block.is-issue-target, .required-block-notice.is-issue-target { outline: 2px solid var(--danger); outline-offset: 3px; border-radius: 4px; animation: field-issue-flash 2.4s ease-out forwards; }
+@keyframes field-issue-flash { 0%, 70% { outline-color: var(--danger); } 100% { outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { .schema-field.is-issue-target, .nested-block.is-issue-target, .required-block-notice.is-issue-target { animation: none; } }
 .node-form-review { display: inline-flex; color: var(--accent); margin-left: 4px; }
 .connection-tools { position: absolute; z-index: 15; top: 12px; left: 64px; right: 68px; padding: 12px; background: var(--panel-solid); border: 1px solid var(--border); border-radius: 8px; color: var(--text); max-height: calc(100% - 88px); overflow: auto; }
 .connection-tools header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 12px; }

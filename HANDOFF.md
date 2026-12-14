@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Issues linked to resources and form fields — 14 December 2026
+
+Branch `claude/project-thread-zcoafn` (cloudforge-code), from main `192d4288`. Dale asked for issues in the VS Code panel to match the resource they are about, and for a click on an issue to show the form field, with a red dot next to it.
+
+- Problems panel: every CloudForge row now has a code that names the resource and field (`azurerm_subnet.app › address_prefixes`). The code is a link: clicking it opens Studio on that resource's form, scrolls to the field and outlines it briefly. The same action is a quick fix (Ctrl+. on the line in the .tf file: "Show address_prefixes in the Studio form"). Canvas checks send their field path to the host (`canvasChecks` finding `path`, validated, max 256). Graph diagnostics find their resource by file and line (the last block starting on or before the line); CLI validate diagnostics by address, then by file and line. Pure helpers: `extensions/cloudforge/src/canvas/issueLinks.ts` (+ `test/issueLinks.test.ts`). Command `cloudforge.showIssueInStudio` (args: architectureId, resourceId, fieldPath?), not in the palette.
+- Host to Studio: `selectNode` takes an optional `fieldPath`; Studio opens the form and runs the existing `focusResourceField`.
+- Studio form: a dot after the label of each field with an open check (red error, amber warning), with the messages as its accessible name and tooltip. A block heading gets the dot when a field inside it has one, so a collapsed block still shows it. `studio/src/fieldIssues.ts` (+ test), `FieldIssueMarker.tsx`, context provided around `ResourceFields` in `App.tsx`.
+- Studio Issues panel: inside Errors and Warnings, issues are grouped under a heading per resource with a count. Each card is titled with the field it is about.
+- Code OSS core (2 lines): Problems hover on a `command:` code link shows its label, not the encoded command (`markersTable.ts`, `markersTreeViewer.ts`).
+- Checks (Linux container): Studio `tsc --noEmit` clean, Studio `pnpm test` 569/569; extension `tsc --noEmit` clean, extension `node --test test/*.test.ts` 395 pass, 1 skipped. Code OSS core not compiled here. Not clicked through in the Windows app.
+- Overlaps: PR #77 touches `SchemaField.tsx`, `ResourceFields.tsx`, `App.tsx`, `styles.css`; whichever merges second may need a small conflict fix at the field label line.
+- Not done: draft resources with no .tf file still have no Problems row (VS Code needs a file); issues of another architecture say "open this architecture" instead of switching to it.
+
 ## Template store folder (Q10)
 
 Open templates folder now asks the service for the directory it already uses. `templateStorePath` returns `<service_data_dir>/templates` (created when missing) and the library opens that path. The extension does not guess the Rust cache path. If the running sidecar does not have the method, the button still opens the local data folder and says so. The library button says "Open templates folder".

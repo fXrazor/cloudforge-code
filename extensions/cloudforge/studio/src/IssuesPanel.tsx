@@ -8,6 +8,7 @@ import type { Architecture } from './model.ts';
 import { isStaleDiagnostic, type Diagnostic } from './diagnostics.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
+import { fieldLabel } from './fieldLabel.ts';
 import type { HostDependencyReport, HostEngineInitOfflineReport, HostEnginePlanReport, HostEngineValidateReport, HostExportAuditReport, HostOfflineMirrorReadiness, HostValidationRun } from './webviewBridge.ts';
 
 export type IssueSeverityFilter = 'all' | 'error' | 'warning';
@@ -120,8 +121,21 @@ export function IssuesPanel({ architecture, findings, onReveal, host, guidance, 
 			{host.availableEngine && host.onFormatArchitecture && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Format architecture .tf files with ' + (host.availableEngine === 'openTofu' ? 'OpenTofu' : 'Terraform') + ' fmt' : 'Open an architecture in CloudForge Project to format'} onClick={host.onFormatArchitecture}><Sparkles size={14} /><span>Format</span></button>}
 		</div>}
 		{!visibleCount && <p className="issues-clear"><CircleCheck size={16}/>{severityFilter === 'error' ? 'No errors found by current checks.' : severityFilter === 'warning' ? 'No warnings found by current checks.' : host?.engineReport?.valid ? 'CLI validation and local checks passed.' : 'No issues found by current checks.'}</p>}
-		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{group.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} host={host}/>)}</div>:null)}
+		{visibleGroups.map(group=>group.items.length?<div key={group.severity} className={'issues-group is-' + group.severity}><h3>{group.severity === 'error' ? <CircleAlert size={13} aria-hidden="true" /> : <TriangleAlert size={13} aria-hidden="true" />} {group.label} <span>{group.items.length}</span></h3>{byResource(group.items, resourceNameById).map(bucket=><div key={bucket.resourceId || 'architecture'} className="issues-resource" role="group" aria-label={bucket.name + ': ' + bucket.items.length + ' ' + (group.severity === 'error' ? 'error' : 'warning') + (bucket.items.length === 1 ? '' : 's')}><h4 title={bucket.name}><span>{bucket.name}</span><span className="issues-resource-count">{bucket.items.length}</span></h4>{bucket.items.map(item=><IssueEntry key={item.id} item={item} architecture={architecture} resourceNameById={resourceNameById} hostBusy={hostBusy} onReveal={onReveal} host={host}/>)}</div>)}</div>:null)}
 	</section>;
+}
+
+/** Issues under one resource heading each, so every problem with a resource is read and fixed together. */
+function byResource(items: readonly Diagnostic[], resourceNameById: ReadonlyMap<string, string>): { resourceId: string; name: string; items: Diagnostic[] }[] {
+	const buckets = new Map<string, { resourceId: string; name: string; items: Diagnostic[] }>();
+	for (const item of items) {
+		const resourceId = item.targets?.[0]?.resourceId ?? item.resourceId ?? '';
+		const name = resourceId ? resourceNameById.get(resourceId) ?? 'Missing resource' : 'Architecture';
+		const bucket = buckets.get(resourceId) ?? { resourceId, name, items: [] };
+		bucket.items.push(item);
+		buckets.set(resourceId, bucket);
+	}
+	return [...buckets.values()].sort((a, b) => (a.resourceId ? 1 : 0) - (b.resourceId ? 1 : 0) || a.name.localeCompare(b.name));
 }
 
 /**
@@ -133,7 +147,9 @@ function IssueEntry({item,architecture,resourceNameById,hostBusy,onReveal,host}:
 	const stale=isStaleDiagnostic(item,architecture,host?.sourceRevision);
 	const rerun=item.source==='cli'?host?.onRunEngineValidate:item.source==='validation'?host?.onRunValidation:undefined;
 	const targets=item.targets&&item.targets.length>1?item.targets:[];
-	const title=targets.length?targets.map(target=>name(target.resourceId)??'Missing resource').join(' and '):name(item.resourceId)??'Architecture';
+	// The resource is the heading above; the card names the field the issue is about.
+	const field=item.path?fieldLabel(item.path.split('.').at(-1)??item.path):undefined;
+	const title=targets.length?targets.map(target=>name(target.resourceId)??'Missing resource').join(' and '):field??(item.resourceId?'Resource':'Architecture');
 	const location=item.location?item.location.fileName+(item.location.line?':'+item.location.line:''):undefined;
 	return <div className={'issue-entry'+(stale?' stale':'')}>
 		<button className={'issue-card '+item.severity} onClick={()=>onReveal(item)} aria-describedby={stale?item.id+'-stale':undefined}>{item.severity==='error'?<CircleAlert size={15}/>:<TriangleAlert size={15}/>}<span><strong>{title}{item.source && item.source !== 'local' && <em className={'issue-source-tag source-' + item.source}>{sourceBadgeLabel[item.source]}</em>}{stale&&<em className="issue-source-tag issue-stale-tag" id={item.id+'-stale'}>Stale</em>}</strong><span>{item.message}</span>{item.remediation && <small>{item.remediation}</small>}{item.path&&!targets.length&&<code>{item.path}</code>}</span><ChevronRight size={14}/></button>
@@ -152,4 +168,9 @@ export function focusResourceField(root:ParentNode|null,path?:string) {
 	for(let ancestor:HTMLElement|null=element;ancestor;ancestor=ancestor.parentElement){if(ancestor instanceof HTMLDetailsElement){ancestor.open=true;}}
 	element.scrollIntoView({block:'center',behavior:'auto'});
 	(element.querySelector<HTMLElement>('input,select,textarea,button')??element).focus({preventScroll:true});
+	// A short outline shows which field the issue is about; the dot after its label stays until the issue is fixed.
+	element.classList.remove('is-issue-target');
+	void element.offsetWidth;
+	element.classList.add('is-issue-target');
+	window.setTimeout(()=>element.classList.remove('is-issue-target'),2400);
 }
