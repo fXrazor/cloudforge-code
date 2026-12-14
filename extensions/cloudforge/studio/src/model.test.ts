@@ -586,10 +586,10 @@ test('variable declaration and tfvars imports distinguish defaults, assigned val
  assert.deepEqual(historyReducer(replaced, { type: 'undo' }).present, initial.present);
 });
 
-test('variable imports refuse unsupported expressions, validations and structural types', () => {
+test('variable imports refuse unsupported expressions and structural types', () => {
  assert.throws(() => importVariableDraft('input_value = var.other', [], 'tfvars'), /Expression/);
  assert.throws(() => importVariableDraft('variable "x" {\n type = tuple([string, number])\n}', [], 'tf'), /structural type/);
- assert.throws(() => importVariableDraft('variable "x" {\n type = string\n validation {\n condition = true\n error_message = "bad"\n }\n}', [], 'tf'), /advanced attributes/);
+ assert.equal(importVariableDraft('variable "x" {\n type = string\n validation {\n condition = var.x != ""\n error_message = "bad"\n }\n}', [], 'tf')[0].validations?.[0].kind, 'custom', 'validation blocks import as custom rules');
 });
 
 test('sensitive resource properties are omitted from graph and Terraform projections', () => {

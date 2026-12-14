@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { validationFailure, validationRuleIssue } from './variableValidation.ts';
 import { VariableImport } from './VariableImport.tsx';
 import { InputContext, InputEditor } from './StudioInputs.tsx';
 import { useContext, useEffect, useId, useRef, useState, type Dispatch } from 'react';
@@ -121,6 +122,10 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 			if (onOpenTerraform && ((isSensitiveProperty(variable.name, variable.sensitive) && (defaultSet || valueSet)) || /PRIVATE KEY|-----BEGIN/i.test(defaultText + valueText))) { throw new Error('Remove the value, mark the declaration sensitive and bind a protected input.'); }
 			const problem = variableError(variable, variables);
 			if (problem) { throw new Error(problem); }
+			const ruleIssue = variable.validations?.map(validationRuleIssue).find(Boolean);
+			if (ruleIssue) { throw new Error('Rules: ' + ruleIssue); }
+			const ruleFailure = variable.defaultValue !== undefined ? validationFailure(variable.validations, variable.name, variable.defaultValue) : undefined;
+			if (ruleFailure) { throw new Error('The default breaks a rule: ' + ruleFailure); }
 			const previous = variables.find(item => item.id === variable.id);
 			if (previous && previous.name !== variable.name && onOpenTerraform && provenanceByName.get(previous.name)?.file) { throw new Error('Rename this Terraform declaration in its source file.'); }
 			if (previous && previous.name !== variable.name && uses.has(previous.name)) { throw new Error('Update the resource references before renaming this variable.'); }
