@@ -795,6 +795,13 @@ export interface RecoveryHistoryScope {
 	readonly source?: 'revisions' | 'operations';
 }
 
+/** FinOps list-price estimate per Terraform address for the saved files (host `costBadges`). */
+export interface HostCostBadges {
+	readonly sourceRevision: string;
+	readonly currency: string;
+	readonly items: Readonly<Record<string, { readonly monthly?: number; readonly partial: boolean; readonly free: boolean }>>;
+}
+
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'jumpToStep'; readonly index: number }
@@ -819,6 +826,7 @@ export type HostInboundMessage =
 	| { readonly type: 'catalogueTypes'; readonly types: readonly { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] }[] }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
+	| { readonly type: 'costBadges'; readonly data: HostCostBadges | null }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }

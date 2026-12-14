@@ -58,7 +58,7 @@ import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
 import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
-import { createHostBridge, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
+import { createHostBridge, type HostCostBadges, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import type { LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues, type FileVariable, type FileVariableSource } from './resourceValues.ts';
@@ -197,6 +197,7 @@ export function Studio() {
 	const [offlineRegions, setOfflineRegions] = useState<typeof hostCloudRegions>({});
 	const cloudRegions = useMemo(() => ({ ...offlineRegions, ...hostCloudRegions }), [offlineRegions, hostCloudRegions]);
 	const [azureVmSizesByLocation, setAzureVmSizesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmSizesPayload | null }>>({});
+	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
 	const [azureVmPricesByLocation, setAzureVmPricesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmPricesPayload | null }>>({});
 	const [azureAksVersionsByLocation, setAzureAksVersionsByLocation] = useState<Record<string, { loading: boolean; data: HostAzureAksVersionsPayload | null }>>({});
 	const [azureDiskSkusByLocation, setAzureDiskSkusByLocation] = useState<Record<string, { loading: boolean; data: HostAzureDiskSkusPayload | null }>>({});
@@ -995,6 +996,9 @@ export function Studio() {
 				case 'azureVmSizes':
 					if (!acceptOfferingResponse(`azureVmSizes:${incoming.data.location}`)) { break; }
 					setAzureVmSizesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
+					break;
+				case 'costBadges':
+					setCostBadges(incoming.data);
 					break;
 				case 'azureVmPrices':
 					setAzureVmPricesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
@@ -2453,7 +2457,7 @@ export function Studio() {
 							moduleInspections={hostBridge.isHosted && hostSnapshot ? moduleInspections : undefined}
 							onInspectModule={hostBridge.isHosted && hostSnapshot ? inspectModulePath : undefined}
 							plan={enginePlanReport ? { sourceRevision: enginePlanReport.sourceRevision, stale: enginePlanReport.sourceRevision !== hostSnapshot?.sourceRevision || (hostBaseline ? history.present !== hostBaseline : false), changes: enginePlanReport.resourceChanges } : undefined} /> :
-						<DesignCanvas architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
+						<DesignCanvas costBadges={costBadges} costRevision={hostSnapshot?.sourceRevision} architecture={architecture} mode={mode} theme={theme} onThemeChange={setTheme} selectedId={selectedId} selectedIds={selectedIds} onSelectionChange={setSelectedIds} dispatch={dispatchLiveCanvasEdit}
 							onSelect={id => { setSelectedId(id); if (id && inspectorCategory === 'resources' && !architecture.resources.some(resource => resource.id === id)) { setDetailTab('form'); } }} onOpen={openResource} onOpenDetails={openDetails} onInit={setFlow} viewports={viewport}
 							onOpenShapes={openShapes} ink={ink} onInkChange={setInk} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}

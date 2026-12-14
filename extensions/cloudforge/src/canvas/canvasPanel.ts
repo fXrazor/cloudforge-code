@@ -63,6 +63,7 @@ import {
 	type SaveAllFile,
 	type SaveAllPreviewResult,
 	type ExportFormat,
+	type CanvasCostBadges,
 	type ExtensionToWebviewMessage,
 	type WebviewToExtensionMessage
 } from './protocol';
@@ -810,6 +811,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 
 	private readonly offeringGeneration = { azure: 0, aws: 0, google: 0 };
 
+	private costBadges: CanvasCostBadges | null | undefined;
+
+	/** FinOps badges for this tab's saved files; kept so a reloaded webview gets them again. */
+	setCostBadges(data: CanvasCostBadges | null): void {
+		this.costBadges = data;
+		if (this.ready) {
+			this.post({ type: 'costBadges', data });
+		}
+	}
+
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const cloud of ['azure', 'aws', 'google'] as const) {
 			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; this.regionRequest[cloud]++; }
@@ -833,6 +844,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'ready':
 				this.ready = true;
 				this.postCurrentState();
+				if (this.costBadges !== undefined) {
+					this.post({ type: 'costBadges', data: this.costBadges });
+				}
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
 				}
@@ -2114,6 +2128,11 @@ export class CloudForgeCanvasTabs implements Disposable {
 		}
 		this.rebind(stale[0].scope, { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
 		return stale[0];
+	}
+
+	/** Sends FinOps badges to the tab showing this architecture, if one is open. */
+	setCostBadges(scope: ArchitectureScope, data: CanvasCostBadges | null): void {
+		this.tabs.get(this.key(scope))?.panel.setCostBadges(data);
 	}
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {

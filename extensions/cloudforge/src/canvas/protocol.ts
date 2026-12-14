@@ -14,6 +14,21 @@ import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 /** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
 export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
 
+export interface CanvasCostBadge {
+	/** Monthly list price in `currency`; undefined when no part of the resource has a price. */
+	readonly monthly?: number;
+	/** Some part could not be priced, so `monthly` is a lower bound. */
+	readonly partial: boolean;
+	readonly free: boolean;
+}
+
+export interface CanvasCostBadges {
+	readonly sourceRevision: string;
+	readonly currency: string;
+	/** Keyed by Terraform address (`type.name`, `module.name`). */
+	readonly items: Readonly<Record<string, CanvasCostBadge>>;
+}
+
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
 export type CanvasGridMode = 'lines' | 'dots' | 'none';
@@ -1168,6 +1183,8 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasCloudRegionsPayload;
 	}
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
+	/** FinOps list-price estimate per Terraform address for the saved files; `null` hides the badges. */
+	| { readonly type: 'costBadges'; readonly data: CanvasCostBadges | null }
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;

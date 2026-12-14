@@ -2581,6 +2581,7 @@ export function activate(context: ExtensionContext): void {
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
 	const heldBackups = new Set<string>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
+	const canvasReadyForBadges: { current?: () => void } = {};
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
@@ -3149,6 +3150,7 @@ export function activate(context: ExtensionContext): void {
 			const active = provider.getGraph();
 			if (active && active.workspaceId === readyGraph.workspaceId && active.architectureId === readyGraph.architectureId) {
 				scheduleLiveBufferProjection(active, false);
+				canvasReadyForBadges.current?.();
 			}
 		},
 	}, {
@@ -4014,6 +4016,45 @@ export function activate(context: ExtensionContext): void {
 	});
 	deployCosts = finops;
 	context.subscriptions.push(finops, finops.onDidChange(() => refreshDeployCenter()));
+
+	/**
+	 * FinOps badges on the design canvas: the list-price estimate of the open architecture's saved
+	 * files, per resource. Only an estimate made for the same source revision is shown, so a badge
+	 * never describes other files. Off with `cloudforge.finops.canvasCostBadges`.
+	 */
+	let lastBadgeKey: string | undefined;
+	canvasReadyForBadges.current = () => { lastBadgeKey = undefined; pushCanvasCostBadges(true); };
+	function pushCanvasCostBadges(build: boolean): void {
+		const graph = provider.getGraph();
+		if (!graph) { return; }
+		const scope = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('finops.canvasCostBadges', true)) {
+			lastBadgeKey = undefined;
+			canvas.setCostBadges(scope, null);
+			return;
+		}
+		const latest = finops.latest();
+		if (!latest || latest.estimate.sourceRevision !== graph.sourceRevision) {
+			// No estimate for these files yet: build one (catalogue price lookups only, cached 24 h).
+			if (build) { void finops.ensure(); }
+			return;
+		}
+		const key = JSON.stringify([scope.workspaceId, scope.architectureId, graph.sourceRevision, latest.currency, latest.estimate.createdAt]);
+		if (key === lastBadgeKey) { return; }
+		lastBadgeKey = key;
+		const items = Object.fromEntries([...costByAddress(latest.estimate, latest.currency)].map(([address, cost]) => [address, {
+			...(cost.monthly !== undefined ? { monthly: cost.monthly } : {}), partial: cost.partial, free: cost.free,
+		}]));
+		canvas.setCostBadges(scope, { sourceRevision: graph.sourceRevision, currency: latest.currency, items });
+	}
+	context.subscriptions.push(
+		finops.onDidChange(() => pushCanvasCostBadges(false)),
+		provider.onDidChangeGraph(() => { lastBadgeKey = undefined; pushCanvasCostBadges(true); }),
+		{ dispose: () => { canvasReadyForBadges.current = undefined; } },
+		workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('cloudforge.finops.canvasCostBadges') || event.affectsConfiguration('cloudforge.pricing')) { lastBadgeKey = undefined; pushCanvasCostBadges(true); }
+		}),
+	);
 
 	let reviewedProviders: readonly CloudProvider[] = [];
 	function onDeployAction(action: DeploymentCenterAction): void {

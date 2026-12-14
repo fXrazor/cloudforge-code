@@ -182,6 +182,7 @@
 	"config.pricing.awsRegion": "Region used to price AWS resources in the FinOps Center. AWS resources take their region from the provider block, which the estimate does not read.",
 	"config.pricing.aws": "Look up AWS list prices for the cost estimate with the signed-in AWS CLI (`aws pricing get-products`, read-only, needs `pricing:GetProducts`). AWS lists prices in USD only.",
 	"config.pricing.google": "Look up Google Cloud list prices for the cost estimate from the Cloud Billing Catalog API, using a `gcloud auth print-access-token` token (read-only).",
+	"config.finops.canvasCostBadges": "Show each resource's estimated monthly list price on the design canvas. The estimate is for the saved Terraform files; a resource with a part CloudForge cannot price shows \"at least\" the priced part.",
 	"viewContainer.deploy": "Deployment Center",
 	"view.deploy": "Deployments",
 	"command.openDeploymentCenter": "Open Deployment Center",
