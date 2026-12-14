@@ -118,17 +118,19 @@ const money = (amount: number, currency: string) => { try { return new Intl.Numb
 
 /** List-price cost of what the plan creates, from the FinOps estimate of the same saved files. */
 function PlanCostChip({ cost }: { cost: NonNullable<PlanGraphPage['cost']> }) {
-	const { creates, changes, destroys, currency } = cost;
+	const { creates, changes, destroys, currency, delta } = cost;
 	if (!creates.count && !changes.count && !destroys) { return null; }
+	const signed = (amount: number) => (amount > 0 ? '+' : amount < 0 ? '−' : '±') + money(Math.abs(amount), currency);
 	const lines = [
+		delta ? `Change since the last deploy (${new Date(delta.since).toLocaleString()}): ${signed(delta.monthly)} a month at list price${delta.unknown ? `, plus ${delta.unknown} change${delta.unknown === 1 ? '' : 's'} that could not be priced` : ''}.` : 'No estimate kept from a previous deploy here, so the change in cost is not known.',
 		creates.count ? `Creates ${creates.count} resource${creates.count === 1 ? '' : 's'}: ${money(creates.monthly, currency)} a month at list price${creates.unpriced ? ` plus ${creates.unpriced} not estimated` : ''}.` : '',
 		changes.count ? `Replaces or updates ${changes.count}: they cost ${money(changes.monthly, currency)} a month at list price now${changes.unpriced ? ` (${changes.unpriced} not estimated)` : ''}.` : '',
-		destroys ? `Destroys ${destroys}: no longer in the files, so not priced.` : '',
+		destroys && !delta ? `Destroys ${destroys}: no longer in the files, so not priced.` : '',
 		'From the FinOps estimate of these saved files. Not a bill.',
 	].filter(Boolean).join('\n');
 	return <span className="dp-cost-chip" title={lines}>
 		<Icon d="M12 3v18M16.5 7.5c-.7-1.3-2.4-2-4.5-2-2.6 0-4.3 1.2-4.3 3s1.6 2.6 4.3 3.1c2.8.5 4.5 1.4 4.5 3.3 0 1.9-1.9 3.1-4.5 3.1-2.3 0-4.1-.9-4.8-2.4" />
-		{creates.count ? <><b>+{money(creates.monthly, currency)}</b>/mo{creates.unpriced ? <span className="dp-cost-more"> + {creates.unpriced} not estimated</span> : null}</> : <span>{money(changes.monthly, currency)}/mo changed</span>}
+		{delta ? <><b>{signed(delta.monthly)}</b>/mo{delta.unknown ? <span className="dp-cost-more"> + {delta.unknown} not estimated</span> : null}</> : creates.count ? <><b>+{money(creates.monthly, currency)}</b>/mo{creates.unpriced ? <span className="dp-cost-more"> + {creates.unpriced} not estimated</span> : null}</> : <span>{money(changes.monthly, currency)}/mo changed</span>}
 	</span>;
 }
 

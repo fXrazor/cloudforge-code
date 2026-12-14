@@ -602,6 +602,13 @@ export interface PlanCost {
 	readonly changes: { readonly monthly: number; readonly count: number; readonly unpriced: number };
 	/** Resources it destroys are no longer in the files, so the estimate has no price for them. */
 	readonly destroys: number;
+	/**
+	 * Change in monthly list price against the estimate kept from the last successful deploy:
+	 * creates add their price, destroys take off what they cost then, updates and replaces add the
+	 * difference. `unknown` counts resources with a side that has no price. Absent without a baseline
+	 * in the same currency.
+	 */
+	readonly delta?: { readonly monthly: number; readonly unknown: number; readonly since: number };
 }
 
 /** `module.a.aws_instance.web[0]` → `module.a.aws_instance.web`: the estimate keys resources without the index. */
@@ -609,7 +616,35 @@ function baseAddress(address: string): string {
 	return address.replace(/\[[^\]]*\]$/, '');
 }
 
-export function planCost(operations: readonly PlanOperation[], costs: ReadonlyMap<string, { monthly?: number; partial: boolean; free: boolean }>, currency: string): PlanCost {
+type AddressCost = { monthly?: number; partial: boolean; free: boolean };
+
+/** A side of the delta: the monthly amount, or undefined when it has no complete price. */
+function known(cost: AddressCost | undefined): number | undefined {
+	if (!cost) { return undefined; }
+	if (cost.partial) { return undefined; }
+	if (cost.monthly !== undefined) { return cost.monthly; }
+	return cost.free ? 0 : undefined;
+}
+
+export function planCost(operations: readonly PlanOperation[], costs: ReadonlyMap<string, AddressCost>, currency: string, before?: { readonly currency: string; readonly recordedAt: number; readonly items: Readonly<Record<string, AddressCost>> }): PlanCost {
+	const result = planCostWithoutDelta(operations, costs, currency);
+	if (!before || before.currency !== currency) { return result; }
+	let monthly = 0; let unknown = 0;
+	const seen = new Set<string>();
+	for (const op of operations) {
+		if (op.action !== 'create' && op.action !== 'delete' && op.action !== 'update' && op.action !== 'replace') { continue; }
+		const base = baseAddress(op.address);
+		if (seen.has(base)) { continue; }
+		seen.add(base);
+		const after = op.action === 'delete' ? 0 : known(costs.get(op.address) ?? costs.get(base));
+		const was = op.action === 'create' ? 0 : known(before.items[op.address] ?? before.items[base]);
+		if (after === undefined || was === undefined) { unknown++; continue; }
+		monthly += after - was;
+	}
+	return { ...result, delta: { monthly, unknown, since: before.recordedAt } };
+}
+
+function planCostWithoutDelta(operations: readonly PlanOperation[], costs: ReadonlyMap<string, AddressCost>, currency: string): PlanCost {
 	const perAddress: Record<string, { monthly?: number; partial: boolean; free: boolean }> = {};
 	const creates = { monthly: 0, count: 0, unpriced: 0 };
 	const changes = { monthly: 0, count: 0, unpriced: 0 };

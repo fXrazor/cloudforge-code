@@ -40,6 +40,8 @@ import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
 import { CanvasNodeCache, designCanvasNodes } from './canvasProjection.ts';
 import type { Action, Architecture, BoardItem, DesignMode, Provider, ResourceKind, Position } from './model.ts';
 import { resourceDefinition, resourceTypes, providerNames } from './fixture.ts';
+import { costBadgeViews } from './costBadges.ts';
+import type { HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
 import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal } from 'lucide-react';
 
@@ -119,7 +121,7 @@ const canvasShortcuts = [
 /** Fit inside the floating chrome: tool rail (left), View options (top) and zoom controls (bottom). */
 const canvasFitPadding = { top: '64px', right: '28px', bottom: '84px', left: '84px' } as const;
 export const DesignCanvas = memo(function DesignCanvas({
-	architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, ink, onInkChange: setInk, onSaveSelectionAsTemplate
+	costBadges, costRevision, architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, ink, onInkChange: setInk, onSaveSelectionAsTemplate
 }: {
 	architecture: Architecture;
 	mode: DesignMode;
@@ -143,6 +145,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onInkChange: (ink: InkStyle) => void;
 	/** Hosted only: save the selected resources to My Library as a template. */
 	onSaveSelectionAsTemplate?: (ids: string[]) => void;
+	/** FinOps list-price badges for the saved files, and the revision the canvas shows. */
+	costBadges?: HostCostBadges | null;
+	costRevision?: string;
 }) {
 	const dispatch = useCallback((action: Action) => dispatchCanvasAction(mode, editArchitecture, action), [mode, editArchitecture]);
 	const [nodes, setNodes] = useNodesState<CanvasNode>([]);
@@ -264,8 +269,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 
 	// One pass over the model with map lookups; unchanged nodes keep their object, so they skip re-rendering.
 	const nodeCache = useRef(new CanvasNodeCache());
-	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, cache: nodeCache.current }),
-		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest]);
+	const costs = useMemo(() => costBadgeViews(architecture, costBadges, costRevision), [architecture, costBadges, costRevision]);
+	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, cache: nodeCache.current }),
+		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs]);
 	useEffect(() => { nodeCache.current.remember(displayNodes); }, [displayNodes]);
 
 	// Synchronise committed edits while React Flow owns transient drag positions.

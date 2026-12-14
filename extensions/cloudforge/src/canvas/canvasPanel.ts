@@ -64,6 +64,7 @@ import {
 	type SaveAllFile,
 	type SaveAllPreviewResult,
 	type ExportFormat,
+	type CanvasCostBadges,
 	type ExtensionToWebviewMessage,
 	type WebviewToExtensionMessage
 } from './protocol';
@@ -823,11 +824,22 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private readonly offeringGeneration = { azure: 0, aws: 0, google: 0 };
-	private costBadges: readonly { readonly address: string; readonly label: string }[] = [];
+	/** Inspector and architecture-list amounts (`resourceCosts`), separate from the canvas badges below. */
+	private resourceCosts: readonly { readonly address: string; readonly label: string }[] = [];
 
 	showCostBadges(badges: readonly { readonly address: string; readonly label: string }[]): void {
-		this.costBadges = badges;
-		this.post({ type: 'costBadges', badges });
+		this.resourceCosts = badges;
+		this.post({ type: 'resourceCosts', badges });
+	}
+
+	private costBadges: CanvasCostBadges | null | undefined;
+
+	/** FinOps badges for this tab's saved files; kept so a reloaded webview gets them again. */
+	setCostBadges(data: CanvasCostBadges | null): void {
+		this.costBadges = data;
+		if (this.ready) {
+			this.post({ type: 'costBadges', data });
+		}
 	}
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
@@ -853,8 +865,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'ready':
 				this.ready = true;
 				this.postCurrentState();
-				if (this.costBadges.length > 0) {
-					this.post({ type: 'costBadges', badges: this.costBadges });
+				if (this.resourceCosts.length > 0) {
+					this.post({ type: 'resourceCosts', badges: this.resourceCosts });
+				}
+				if (this.costBadges !== undefined) {
+					this.post({ type: 'costBadges', data: this.costBadges });
 				}
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
@@ -2144,11 +2159,16 @@ export class CloudForgeCanvasTabs implements Disposable {
 		return stale[0];
 	}
 
-	private costBadges: readonly { readonly address: string; readonly label: string }[] = [];
+	private resourceCosts: readonly { readonly address: string; readonly label: string }[] = [];
 
 	showCostBadges(badges: readonly { readonly address: string; readonly label: string }[]): void {
-		this.costBadges = badges;
+		this.resourceCosts = badges;
 		this.active().showCostBadges(badges);
+	}
+
+	/** Sends FinOps badges to the tab showing this architecture, if one is open. */
+	setCostBadges(scope: ArchitectureScope, data: CanvasCostBadges | null): void {
+		this.tabs.get(this.key(scope))?.panel.setCostBadges(data);
 	}
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
@@ -2179,7 +2199,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 		const panel = this.forGraph(graph);
 		panel.show(graph, preserveFocus);
 		if (graph && this.scope.isCurrent(graph)) {
-			panel.showCostBadges(this.costBadges);
+			panel.showCostBadges(this.resourceCosts);
 		}
 	}
 

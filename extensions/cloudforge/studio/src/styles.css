@@ -1457,3 +1457,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .expression-builder-error { margin: 0; font-size: 12px; line-height: 1.55; color: var(--danger, #d14343); }
 .expression-builder-actions { justify-content: flex-end; }
 .expression-raw-note { margin: 4px 0 0; font-size: 12px; line-height: 1.55; }
+
+/* FinOps list-price badge (saved files' estimate, not a bill). */
+.node-cost-badge { display: inline-block; max-width: 100%; margin-top: 2px; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 10px; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+.node-cost-badge.is-partial { border-style: dashed; }
+.node-cost-badge.is-free, .node-cost-badge.is-unpriced { opacity: .7; }
+.resource-container-heading .node-cost-badge { margin: 0 0 0 6px; flex: none; }

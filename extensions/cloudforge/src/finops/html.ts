@@ -13,6 +13,8 @@
 
 import { COST_CATEGORIES, HOURS_PER_MONTH, money, projectOverview, resourceTotals, scopeTotals, unpricedReasons, type ArchitectureCost, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
 import { COVERED_TYPES_NOTE } from './rules.ts';
+import { combinedTotal, type FxRates } from './fx.ts';
+import { COST_MANAGEMENT_SOURCE, monthToDateShare, type BilledSummary } from './billing.ts';
 import { PRICE_CURRENCY_NAMES, SUPPORTED_PRICE_CURRENCIES } from '../pricing/azureRetailPrices.ts';
 
 export function escapeHtml(value: string): string {
@@ -61,6 +63,10 @@ export interface FinOpsPage {
 	readonly architectures?: readonly ArchitectureCost[];
 	/** `*` = all architectures; otherwise the architecture the dashboard shows. */
 	readonly selected?: string;
+	/** Labelled currency conversion: off unless the person turns it on. */
+	readonly fx?: { readonly enabled: boolean; readonly rates?: FxRates; readonly issue?: string };
+	/** Observed month-to-date cost from Azure Cost Management, read only when the person asks. */
+	readonly billing?: { readonly state: 'off' | 'loading' | 'ready' | 'error'; readonly message?: string; readonly summary?: BilledSummary; readonly retrievedAt?: string; readonly subscription?: string };
 }
 
 function amount(value: number, currency: string, period: Period): string {
@@ -68,6 +74,36 @@ function amount(value: number, currency: string, period: Period): string {
 }
 
 const PER = (period: Period) => period === 'hour' ? '/h' : '/mo';
+
+function fxDate(date: string): string {
+	const d = new Date(`${date}T00:00:00Z`);
+	return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+/**
+ * Under per-currency totals: an offer to add an approximate combined total, or that total, always
+ * labelled as converted, with its rate date and source. Nothing when there is only one currency.
+ */
+export function fxBlock(totals: readonly { readonly currency: string; readonly monthly: number }[], page: FinOpsPage): string {
+	if (totals.length < 2) { return ''; }
+	const fx = page.fx;
+	if (!fx?.enabled) {
+		return `<p class="note fx">Totals stay per currency. <button type="button" class="link" data-action="convertOn">Show an approximate combined total</button> <span>(fetches the European Central Bank's public reference rates; nothing about you or your project is sent)</span></p>`;
+	}
+	const off = '<button type="button" class="link" data-action="convertOff">Turn off</button>';
+	if (!fx.rates) {
+		return fx.issue
+			? `<p class="note fx warn-text" role="status">No combined total: ${escapeHtml(fx.issue)} ${off}</p>`
+			: '<p class="note fx" role="status"><span class="spinner" aria-hidden="true"></span>Fetching reference rates…</p>';
+	}
+	const combined = combinedTotal(totals, page.currency, fx.rates);
+	if (!combined) { return ''; }
+	if (!combined.ok) {
+		return `<p class="note fx warn-text">No combined total: the ECB publishes no reference rate for ${escapeHtml(combined.missing.join(', '))}, and CloudForge does not add up part of it. ${off}</p>`;
+	}
+	return `<div class="fx-total" title="Approximate. Converted, not a list price."><span class="approx" aria-label="approximately">≈</span> <span class="fx-amount">${escapeHtml(amount(combined.monthly, combined.currency, page.period))}</span><span class="per">${PER(page.period)}</span> <span class="pill">converted</span></div>
+<p class="note fx">All currencies combined in ${escapeHtml(combined.currency)}, converting ${escapeHtml(combined.converted.join(', '))} at the ECB euro reference rates of ${escapeHtml(fxDate(combined.date))}. Approximate: your provider bills at its own exchange rate. Line items stay in their list currency. ${off}</p>`;
+}
 
 function palette(): string {
 	const decl = (set: readonly string[]) => set.map((hex, i) => `--series-${i + 1}: ${hex};`).join(' ');
@@ -184,7 +220,7 @@ export function buildFinOpsSidebarHtml(page: FinOpsPage, nonce: string, cspSourc
 		const top = total ? resourceTotals(estimate, total.currency).slice(0, 5) : [];
 		const unpriced = [...new Set(estimate.lines.filter(l => l.status === 'unpriced').map(l => l.address))];
 		const scopes = total ? scopeTotals(estimate, total.currency).slice(0, 6) : [];
-		body = `<section aria-label="Estimated total"><h2 class="first">${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${totals}${unpriced.length ? `<p class="note"><strong class="warn-text">At least this much:</strong> ${unpriced.length} resource${unpriced.length === 1 ? ' is' : 's are'} not in the total.</p>` : '<p class="note">List prices × quantities in your Terraform. Not a bill.</p>'}${bar}</section>
+		body = `<section aria-label="Estimated total"><h2 class="first">${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${totals}${fxBlock(estimate.totals, page)}${unpriced.length ? `<p class="note"><strong class="warn-text">At least this much:</strong> ${unpriced.length} resource${unpriced.length === 1 ? ' is' : 's are'} not in the total.</p>` : '<p class="note">List prices × quantities in your Terraform. Not a bill.</p>'}${bar}</section>
 ${scopes.length > 1 ? `<h2>By where it deploys</h2><ul class="top">${scopes.map(sc => `<li><span class="addr" title="${escapeHtml(sc.label)}">${escapeHtml(sc.label)}</span><span class="val">${sc.monthly > 0 ? escapeHtml(amount(sc.monthly, total!.currency, page.period)) : '—'}${sc.unpriced ? ` <span class="warn-text" title="${sc.unpriced} not estimated, so this is at least">+</span>` : ''}</span></li>`).join('')}</ul>` : ''}
 ${top.length ? `<h2>Top costs</h2><ul class="top">${top.map(r => `<li><span class="swatch s${categorySlot(r.category)}"></span><span class="addr" title="${escapeHtml(r.address)}">${escapeHtml(resourceLabel(r.address, r.resourceType).name)} <span class="note">${escapeHtml(resourceLabel(r.address, r.resourceType).kind)}</span></span><span class="val">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`).join('')}</ul>` : ''}
 <h2>Coverage</h2><p class="note">${estimate.pricedResources} of ${estimate.resources} resources priced${unpriced.length ? ` · <strong class="warn-text">${unpriced.length} not estimated</strong>` : ''}.</p>
@@ -205,6 +241,10 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 
 .total { display: flex; align-items: baseline; gap: 4px; }
 .big { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
 .big.muted { font-size: 14px; font-weight: 500; color: var(--vscode-descriptionForeground); }
+.fx-total { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; color: var(--vscode-descriptionForeground); }
+.fx-total .fx-amount { font-size: 16px; font-weight: 600; color: var(--vscode-foreground); }
+.fx-total .approx { font-weight: 600; }
+.link { background: none; border: 0; padding: 0; margin: 0 2px; font: inherit; color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .per { color: var(--vscode-descriptionForeground); }
 .stack { display: flex; gap: 2px; height: 8px; margin: 10px 0 6px; border-radius: 4px; overflow: hidden; }
 .seg { min-width: 2px; }
@@ -256,7 +296,7 @@ export function overviewBody(page: FinOpsPage): string {
 	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'} · ${overview.architectures} architecture${overview.architectures === 1 ? '' : 's'}</h2>
 	${overview.totals.length ? overview.totals.map(t => `<div class="hero-total"><span class="hero-amount">${escapeHtml(amount(t.monthly, t.currency, page.period))}</span><span class="per">${PER(page.period)}</span>${overview.totals.length > 1 ? `<span class="pill">${escapeHtml(t.currency)}</span>` : ''}</div>`).join('') : '<div class="hero-total"><span class="hero-amount muted">No priced architectures yet</span></div>'}
 	${overview.unpricedResources || pending ? `<p class="hero-note warn"><strong>At least this much.</strong> ${[overview.unpricedResources ? `${overview.unpricedResources} resource${overview.unpricedResources === 1 ? ' is' : 's are'} not estimated` : '', pending ? `${pending} architecture${pending === 1 ? ' is' : 's are'} not estimated yet` : ''].filter(Boolean).join(' and ')}, so the project costs more than this.</p>` : '<p class="hero-note">Every architecture is estimated, and every resource is priced or free at list price.</p>'}
-	${overview.totals.length > 1 ? '<p class="note">Totals stay per currency; CloudForge does not convert between them.</p>' : ''}</div>
+	${fxBlock(overview.totals, page)}</div>
 	<div class="hero-side"><h2>Coverage</h2>
 		<div class="coverage" role="img" aria-label="${overview.pricedResources} priced, ${overview.resources - overview.pricedResources - overview.unpricedResources} free, ${overview.unpricedResources} not estimated">${[['priced', overview.pricedResources], ['free', overview.resources - overview.pricedResources - overview.unpricedResources], ['unpriced', overview.unpricedResources]].filter(([, n]) => (n as number) > 0).map(([c, n]) => `<span class="cov-${c}" style="flex:${n}"></span>`).join('')}</div>
 		<ul class="cov-legend"><li><span class="cov-dot cov-priced"></span><b>${overview.pricedResources}</b> priced</li><li><span class="cov-dot cov-free"></span><b>${overview.resources - overview.pricedResources - overview.unpricedResources}</b> free</li><li><span class="cov-dot cov-unpriced"></span><b>${overview.unpricedResources}</b> not estimated</li></ul>
@@ -285,12 +325,56 @@ export function overviewBody(page: FinOpsPage): string {
 
 // ---- Dashboard ------------------------------------------------------------------------------
 
+/** The dashboard's way to enter a usage amount CloudForge cannot read from Terraform. */
+/**
+ * Billed so far this month (Azure Cost Management), next to the list-price estimate for the same
+ * days. Offered, never fetched on its own; says what it matched and what it cannot know.
+ */
+export function billingPanel(page: FinOpsPage, estimate: CostEstimate): string {
+	const billing = page.billing;
+	if (!billing || !estimate.lines.some(line => line.cloud === 'azure')) { return ''; }
+	const head = '<h2>Billed so far this month · Azure</h2>';
+	if (billing.state === 'off') {
+		return `<section class="panel billed" aria-label="Billed cost">${head}<p class="note">Compare this estimate with what Azure has actually billed this month for the resource groups in this architecture. Reads Azure Cost Management with your Azure CLI sign-in, only when you ask; nothing is changed or saved.</p><button type="button" class="secondary" data-action="billingLoad">Show billed cost</button></section>`;
+	}
+	if (billing.state === 'loading') {
+		return `<section class="panel billed" aria-label="Billed cost">${head}<p class="note" role="status"><span class="spinner" aria-hidden="true"></span>Reading Azure Cost Management…</p></section>`;
+	}
+	if (billing.state === 'error' || !billing.summary) {
+		return `<section class="panel billed" aria-label="Billed cost">${head}<p class="issue" role="alert">${escapeHtml(billing.message ?? 'Billed cost could not be read.')}</p><button type="button" class="secondary" data-action="billingRefresh">Try again</button></section>`;
+	}
+	const summary = billing.summary;
+	const at = billing.retrievedAt ? new Date(billing.retrievedAt) : new Date(page.now);
+	const mtd = monthToDateShare(at);
+	const list = (totals: readonly { currency: string; cost: number }[]) => totals.length ? totals.map(t => escapeHtml(money(t.cost, t.currency))).join(' + ') : '—';
+	// Only the Azure lines: billed cost here is Azure's, so AWS and Google estimates stay out of the comparison.
+	const azureMonthly = new Map<string, number>();
+	for (const line of estimate.lines) {
+		if (line.cloud === 'azure' && line.status === 'priced' && line.monthly !== undefined && line.price) { azureMonthly.set(line.price.currency, (azureMonthly.get(line.price.currency) ?? 0) + line.monthly); }
+	}
+	const sameDays = [...azureMonthly].map(([currency, monthly]) => money(monthly * mtd.share, currency)).join(' + ');
+	const rows = summary.groups.slice(0, 12).map(g => `<tr${g.inArchitecture ? ' class="mine"' : ''}><td class="mono">${escapeHtml(g.resourceGroup)}</td><td>${g.inArchitecture ? '<span class="pill">in this architecture</span>' : ''}</td><td class="num">${escapeHtml(money(g.cost, g.currency))}</td></tr>`).join('');
+	const matched = summary.matchable
+		? `<div class="billed-figures"><div><span class="label">Billed, this architecture's resource groups</span><span class="value">${list(summary.architecture)}</span></div><div><span class="label">Azure estimate for the same ${mtd.days} of ${mtd.daysInMonth} days</span><span class="value">${escapeHtml(sameDays || '—')}</span></div><div><span class="label">Whole subscription</span><span class="value">${list(summary.subscription)}</span></div></div>`
+		: `<div class="billed-figures"><div><span class="label">Whole subscription</span><span class="value">${list(summary.subscription)}</span></div></div><p class="note warn-text">This architecture gives no literal resource group name, so CloudForge cannot tell which billed cost is its own.</p>`;
+	return `<section class="panel billed" aria-label="Billed cost">${head}${matched}
+${summary.notBilled.length ? `<p class="note">No cost billed yet this month for ${escapeHtml(summary.notBilled.join(', '))} (new, empty or not deployed).</p>` : ''}
+${rows ? `<details class="why"><summary>By resource group (${summary.groups.length})</summary><table class="billed-groups"><tbody>${rows}</tbody></table>${summary.groups.length > 12 ? `<p class="note">and ${summary.groups.length - 12} more</p>` : ''}</details>` : ''}
+<p class="note">${escapeHtml(COST_MANAGEMENT_SOURCE)} for subscription ${escapeHtml(billing.subscription ?? '')}, read ${escapeHtml(at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }))}. Azure updates it a few times a day, so the last hours are missing. A resource group can hold resources this architecture does not deploy, and billed cost includes usage, discounts and tax rules the list-price estimate leaves out. <button type="button" class="link" data-action="billingRefresh">Refresh billed cost</button></p></section>`;
+}
+
+function usageButton(line: CostLine): string {
+	const usage = line.usage!;
+	const text = usage.value === undefined ? `Add ${usage.label}` : 'Edit';
+	return `<div class="usage-cell"><button type="button" class="link usage" data-usage="${escapeHtml(line.address)}" data-usage-key="${escapeHtml(usage.key)}" title="Enter ${escapeHtml(usage.label)} a month. Kept in this workspace only.">${escapeHtml(text)}</button></div>`;
+}
+
 function lineRow(line: CostLine, page: FinOpsPage): string {
 	const status = line.status === 'priced' && line.monthly !== undefined && line.price
 		? `<td class="num strong">${escapeHtml(amount(line.monthly, line.price.currency, page.period))}</td>`
 		: line.status === 'free' ? '<td class="num"><span class="pill free">Free</span></td>' : '<td class="num"><span class="pill unpriced">Not estimated</span></td>';
-	const qty = line.quantity !== undefined ? `${line.quantity}${line.unit === 'hour' ? ' h' : line.unit === 'GB-month' ? ' GB' : ''}` : '—';
-	const rate = line.price ? `${escapeHtml(line.price.rate)} ${escapeHtml(line.price.currency)}/${line.unit === 'hour' ? 'h' : line.unit === 'GB-month' ? 'GB-mo' : 'mo'}` : '—';
+	const qty = line.quantity !== undefined ? `${line.quantity}${line.unit === 'hour' ? ' h' : line.unit === 'GB-month' || line.unit === 'GB' ? ' GB' : ''}` : '—';
+	const rate = line.price ? `${escapeHtml(line.price.rate)} ${escapeHtml(line.price.currency)}/${line.unit === 'hour' ? 'h' : line.unit === 'GB-month' ? 'GB-mo' : line.unit === 'GB' ? 'GB' : 'mo'}` : '—';
 	const detail = [
 		...line.assumptions,
 		...(line.reason ? [line.reason] : []),
@@ -302,7 +386,7 @@ function lineRow(line: CostLine, page: FinOpsPage): string {
 <td><button type="button" class="mono addr linkish" data-reveal="${escapeHtml(line.address)}" title="Show on the canvas">${escapeHtml(line.address)}</button><div class="note">${escapeHtml(line.component)} · ${escapeHtml(line.service)}${line.scope ? ` · ${escapeHtml(line.scope.label)}` : ''}</div>${detail.length ? `<details class="why"><summary>Details</summary><ul>${detail.map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ul></details>` : ''}</td>
 <td>${escapeHtml(line.sku)}</td>
 <td>${line.region ? `${escapeHtml(line.region)}${line.regionAssumed ? ' <span class="pill" title="From the AWS region setting">assumed</span>' : ''}` : '<span class="note">—</span>'}</td>
-<td class="num">${escapeHtml(qty)}</td>
+<td class="num">${escapeHtml(qty)}${line.usage ? usageButton(line) : ''}</td>
 <td class="num">${line.multiplier ?? '—'}</td>
 <td class="num mono">${rate}</td>
 ${status}</tr>`;
@@ -327,7 +411,7 @@ ${page.usesAws ? `<label title="AWS resources take their region from the provide
 			? '<div class="skeleton" role="status" aria-label="Looking up list prices"><div></div><div></div><div></div></div>'
 			: `<p class="issue" role="${page.state === 'error' ? 'alert' : 'status'}">${escapeHtml(page.message ?? 'Open an architecture to estimate its cost.')}</p>`;
 	} else {
-		const multi = estimate.totals.length > 1 ? `<p class="note">Totals stay per currency (AWS lists USD only); CloudForge does not convert. Charts show ${escapeHtml(total!.currency)}.</p>` : '';
+		const multi = estimate.totals.length > 1 ? `<p class="note">Totals stay per currency (AWS lists USD only); line items and charts are not converted. Charts show ${escapeHtml(total!.currency)}.</p>` : '';
 		const categories = total
 			? `<table class="cats" aria-label="Totals by category"><tbody>${total.byCategory.map(c => `<tr><th scope="row"><span class="swatch" style="background: var(--series-${categorySlot(c.category)})"></span>${escapeHtml(c.category)}</th><td class="num">${escapeHtml(amount(c.monthly, total.currency, page.period))}<span class="per">${PER(page.period)}</span></td><td class="num share">${Math.round((c.monthly / total.monthly) * 1000) / 10}%</td></tr>`).join('')}</tbody>
 <tfoot>${estimate.totals.map(t => `<tr><th scope="row">Total${estimate.totals.length > 1 ? ` (${escapeHtml(t.currency)})` : ''}</th><td class="num grand">${escapeHtml(amount(t.monthly, t.currency, page.period))}<span class="per">${PER(page.period)}</span></td><td></td></tr>`).join('')}</tfoot></table>`
@@ -370,7 +454,7 @@ ${page.usesAws ? `<label title="AWS resources take their region from the provide
 		const gaps = reasons.length ? `<div class="panel gaps" id="gaps"><h2>Not in the total</h2><p class="note">Shown so nothing is silently counted as zero. Set the value in the resource, or add usage, to price it.</p><ul class="gap-list">${reasons.map(r => `<li><div class="gap-reason">${escapeHtml(r.reason)}</div><div class="gap-items">${r.addresses.slice(0, 12).map(a => { const t = estimate.lines.find(l => l.address === a)?.resourceType ?? ''; const nice = resourceLabel(a, t); return `<button type="button" class="res chiplike" data-reveal="${escapeHtml(a)}" title="Show ${escapeHtml(a)} on the canvas"><b>${escapeHtml(nice.name)}</b><span>${escapeHtml(nice.kind)}</span></button>`; }).join('')}${r.addresses.length > 12 ? `<span class="note">and ${r.addresses.length - 12} more</span>` : ''}</div></li>`).join('')}</ul></div>` : '';
 		body = `
 <section class="hero panel" aria-label="Estimated total">
-	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${headline}${truth}</div>
+	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${headline}${fxBlock(estimate.totals, page)}${truth}</div>
 	<div class="hero-side">
 		<h2>Coverage</h2>
 		<div class="coverage" role="img" aria-label="${escapeHtml(coverage.map(c => `${c.n} ${c.label}`).join(', '))}">${coverage.filter(c => c.n > 0).map(c => `<span class="cov-${c.cls}" style="flex:${c.n}"></span>`).join('')}</div>
@@ -378,6 +462,7 @@ ${page.usesAws ? `<label title="AWS resources take their region from the provide
 		${total && page.period === 'month' ? `<p class="note">${escapeHtml(amount(total.monthly / HOURS_PER_MONTH, total.currency, 'month'))} an hour · ${escapeHtml(amount(total.monthly * 12, total.currency, 'month'))} a year at these rates</p>` : ''}
 	</div>
 </section>
+${billingPanel(page, estimate)}
 <section class="panel breakdown" aria-label="Cost breakdown">
 	<div class="chart">${total ? donutSvg(total, page.period) : ''}<ul class="legend">${(total?.byCategory ?? []).map(c => `<li><span class="swatch" style="background: var(--series-${categorySlot(c.category)})"></span>${escapeHtml(c.category)}</li>`).join('')}</ul><p class="note">Inner ring: category. Outer ring: service. Hover a slice for its amount.</p></div>
 	<div class="totals"><h2>By category</h2>${multi}${categories}
@@ -436,7 +521,20 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 24px; margin: 16px 0 0; align-items: start; }
 .hero h2 { color: var(--vscode-descriptionForeground); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 .hero-total { display: flex; align-items: baseline; gap: 6px; }
+.usage-cell { margin-top: 2px; text-align: right; }
+.usage-cell .usage { font-size: 11px; }
+.billed .billed-figures { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 6px 0 8px; }
+.billed .billed-figures > div { display: flex; flex-direction: column; gap: 2px; }
+.billed .billed-figures .label { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.billed .billed-figures .value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.billed .billed-groups { width: auto; min-width: min(640px, 100%); border-collapse: collapse; margin-top: 4px; }
+.billed .billed-groups td { padding: 3px 6px; border-bottom: 1px solid var(--vscode-panel-border); }
+.billed .billed-groups tr.mine td:first-child { font-weight: 600; }
 .hero-amount { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
+.fx-total { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; color: var(--vscode-descriptionForeground); }
+.fx-total .fx-amount { font-size: 20px; font-weight: 600; color: var(--vscode-foreground); }
+.fx-total .approx { font-weight: 600; }
+.note.fx .link { margin: 0 2px; }
 .hero-amount.muted { font-size: 18px; color: var(--vscode-descriptionForeground); }
 .hero-note { margin: 8px 0 0; max-width: 60ch; color: var(--vscode-descriptionForeground); }
 .hero-note.warn { padding: 8px 10px; border-radius: 8px; border-left: 3px solid var(--vscode-editorWarning-foreground, #d29922); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 10%, transparent); color: var(--vscode-foreground); }
@@ -534,6 +632,7 @@ const vscode = acquireVsCodeApi();
 document.addEventListener('click', e => {
 	const a = e.target.closest('[data-action]'); if (a && !a.disabled) { vscode.postMessage({ type: a.dataset.action }); return; }
 	const arch = e.target.closest('[data-arch]'); if (arch) { vscode.postMessage({ type: 'selectArchitecture', value: arch.dataset.arch }); return; }
+	const u = e.target.closest('[data-usage]'); if (u) { vscode.postMessage({ type: 'setUsage', value: { address: u.dataset.usage, key: u.dataset.usageKey } }); return; }
 	const r = e.target.closest('[data-reveal]'); if (r) { vscode.postMessage({ type: 'reveal', value: r.dataset.reveal }); return; }
 	const p = e.target.closest('[data-period]'); if (p) { vscode.postMessage({ type: 'period', value: p.dataset.period }); return; }
 	const chip = e.target.closest('.chip'); if (chip) { chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true')); applyFilter(); return; }

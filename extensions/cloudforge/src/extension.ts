@@ -102,7 +102,7 @@ import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './h
 import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
 import { activateForgeHistory, type ForgeHistory } from './history/view';
 import { activateSidePanel } from './sidePanel/sidePanel';
-import { bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsSecretsPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureKeyVaultsPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, parseGcpSecretsPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsSecretsPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureKeyVaultsPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload, type GcpSecretsPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
@@ -189,6 +189,7 @@ import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCh
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
 import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
 import { costByAddress } from './finops/model';
+import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
 import type { FinOpsService } from './finops/view';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { scanWithTrivy } from './templates/trivyRunner';
@@ -2600,6 +2601,7 @@ export function activate(context: ExtensionContext): void {
 	const canvasBackups = new CanvasBackupStore(context.globalStorageUri);
 	const heldBackups = new Set<string>();
 	const sessionTimelineRef: { refresh?: () => void } = {};
+	const canvasReadyForBadges: { current?: () => void } = {};
 	const canvas: CloudForgeCanvasTabs = new CloudForgeCanvasTabs(context, {
 		onCanvasBackup(graph, files, recovered) {
 			const key = graph.workspaceId + '|' + graph.architectureId;
@@ -3173,6 +3175,7 @@ export function activate(context: ExtensionContext): void {
 			const active = provider.getGraph();
 			if (active && active.workspaceId === readyGraph.workspaceId && active.architectureId === readyGraph.architectureId) {
 				scheduleLiveBufferProjection(active, false);
+				canvasReadyForBadges.current?.();
 			}
 		},
 	}, {
@@ -3602,7 +3605,8 @@ export function activate(context: ExtensionContext): void {
 		const graphNow = provider.getGraph();
 		if (!latest || !graphNow || latest.estimate.sourceRevision !== graphNow.sourceRevision) { return undefined; }
 		const ops = operations ?? (deployReviewed ? deployReviewed.plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').map(c => ({ address: c.address, action: c.actionKind, status: 'planned' as const, inGraph: true })) : []);
-		return planCost(ops, costByAddress(latest.estimate, latest.currency), latest.currency);
+		const baseline = parseBaseline(context.workspaceState.get(baselineKey(deployReviewed?.architectureName ?? currentArchitectureName)));
+		return planCost(ops, costByAddress(latest.estimate, latest.currency), latest.currency, baseline ? { currency: baseline.currency, recordedAt: baseline.recordedAt, items: baseline.items } : undefined);
 	}
 
 	function deployCenterState(): DeploymentCenterState {
@@ -3872,7 +3876,7 @@ export function activate(context: ExtensionContext): void {
 		if (plan.status === 'failed') {
 			const first = plan.diagnostics[0]?.summary;
 			const text = first ? l10n.t('The deployment plan failed: {0}', first) : l10n.t('The deployment plan failed. Initialise providers and check the log.');
-			deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+			deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(), sourceRevision: graph.sourceRevision };
 			setDeployPhase('idle', { tone: 'error', text });
 			const openLog = l10n.t('Open Deploy Log');
 			void window.showErrorMessage(text, openLog).then(picked => { if (picked === openLog) { deployOutput.show(true); } });
@@ -3884,7 +3888,7 @@ export function activate(context: ExtensionContext): void {
 			void window.showInformationMessage(text);
 			return undefined;
 		}
-		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(), sourceRevision: graph.sourceRevision };
 		setDeployPhase('planned');
 		// Price the planned resources from the same saved files (list prices, cached for a day).
 		void deployCosts?.ensure();
@@ -4003,9 +4007,30 @@ export function activate(context: ExtensionContext): void {
 		void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
 		deployFinished = record;
 		deployReviewed = undefined;
+		void recordDeployedBaseline(reviewed, final?.state);
 		if (final) { deployProgress = final; }
 		setDeployPhase('finished');
 		await presentDeploymentResult(final, destroy, reviewed.architectureName);
+	}
+
+	/**
+	 * Keeps the list-price estimate of what was just applied, so the next plan shows its cost change.
+	 * A destroy leaves nothing deployed; a failed or interrupted run leaves it unknown, so it is forgotten.
+	 */
+	async function recordDeployedBaseline(reviewed: ReviewedPlan, state: string | undefined): Promise<void> {
+		const key = baselineKey(reviewed.architectureName);
+		if (state !== 'succeeded') { await context.workspaceState.update(key, undefined); return; }
+		const latest = deployCosts?.latest();
+		if (reviewed.plan.destroy) {
+			await context.workspaceState.update(key, makeBaseline(reviewed.sourceRevision ?? '', latest?.currency ?? workspace.getConfiguration('cloudforge').get<string>('pricing.currency', 'USD'), undefined, Date.now()));
+			return;
+		}
+		if (!latest || !reviewed.sourceRevision || latest.estimate.sourceRevision !== reviewed.sourceRevision) {
+			// No estimate of the applied files: an old baseline would describe other files.
+			await context.workspaceState.update(key, undefined);
+			return;
+		}
+		await context.workspaceState.update(key, makeBaseline(reviewed.sourceRevision, latest.currency, costByAddress(latest.estimate, latest.currency), Date.now()));
 	}
 
 	/** After a window reload: pick up a run the service may still be applying. */
@@ -4071,6 +4096,19 @@ export function activate(context: ExtensionContext): void {
 			const connections = listed.ok ? parseCloudConnections(listed.value) : undefined;
 			return connections?.find(connection => connection.provider === 'aws' && connection.linked)?.binding?.profile;
 		},
+		async azureSubscription(workspaceId) {
+			const listed = await callService<unknown>('listCloudConnections', { workspaceId });
+			const azure = (listed.ok ? parseCloudConnections(listed.value) : undefined)?.find(connection => connection.provider === 'azure' && connection.linked);
+			if (!azure?.binding) { return { ok: false, reason: l10n.t('Link an Azure subscription to this project in Cloud Accounts to compare with billed cost.') }; }
+			// The link shows a masked id; the full id comes from the Azure CLI account list it was made from.
+			const accounts = await callService<unknown>('listCloudAccounts', { workspaceId, provider: 'azure' });
+			const list = accounts.ok ? parseCloudAccountList(accounts.value, 'azure') : undefined;
+			const matches = (list?.accounts ?? []).filter(account => accountMatchesBinding(account, azure.binding));
+			const account = matches.length === 1 && matches[0].provider === 'azure' ? matches[0] : undefined;
+			if (!account) { return { ok: false, reason: l10n.t('The linked Azure subscription is not in your Azure CLI sign-in. Run az login with an account that can see it.') }; }
+			if (account.cloud !== 'AzureCloud') { return { ok: false, reason: l10n.t('Billed cost is only read for the Azure public cloud.') }; }
+			return { ok: true, subscriptionId: account.subscriptionId, name: account.name };
+		},
 		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
 		onCostBadges: badges => canvas.showCostBadges(badges),
 		onDidChangeProject: finopsProjectChanged.event,
@@ -4099,6 +4137,45 @@ export function activate(context: ExtensionContext): void {
 	});
 	deployCosts = finops;
 	context.subscriptions.push(finops, finops.onDidChange(() => refreshDeployCenter()));
+
+	/**
+	 * FinOps badges on the design canvas: the list-price estimate of the open architecture's saved
+	 * files, per resource. Only an estimate made for the same source revision is shown, so a badge
+	 * never describes other files. Off with `cloudforge.finops.canvasCostBadges`.
+	 */
+	let lastBadgeKey: string | undefined;
+	canvasReadyForBadges.current = () => { lastBadgeKey = undefined; pushCanvasCostBadges(true); };
+	function pushCanvasCostBadges(build: boolean): void {
+		const graph = provider.getGraph();
+		if (!graph) { return; }
+		const scope = { workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+		if (!workspace.getConfiguration('cloudforge').get<boolean>('finops.canvasCostBadges', true)) {
+			lastBadgeKey = undefined;
+			canvas.setCostBadges(scope, null);
+			return;
+		}
+		const latest = finops.latest();
+		if (!latest || latest.estimate.sourceRevision !== graph.sourceRevision) {
+			// No estimate for these files yet: build one (catalogue price lookups only, cached 24 h).
+			if (build) { void finops.ensure(); }
+			return;
+		}
+		const key = JSON.stringify([scope.workspaceId, scope.architectureId, graph.sourceRevision, latest.currency, latest.estimate.createdAt]);
+		if (key === lastBadgeKey) { return; }
+		lastBadgeKey = key;
+		const items = Object.fromEntries([...costByAddress(latest.estimate, latest.currency)].map(([address, cost]) => [address, {
+			...(cost.monthly !== undefined ? { monthly: cost.monthly } : {}), partial: cost.partial, free: cost.free,
+		}]));
+		canvas.setCostBadges(scope, { sourceRevision: graph.sourceRevision, currency: latest.currency, items });
+	}
+	context.subscriptions.push(
+		finops.onDidChange(() => pushCanvasCostBadges(false)),
+		provider.onDidChangeGraph(() => { lastBadgeKey = undefined; pushCanvasCostBadges(true); }),
+		{ dispose: () => { canvasReadyForBadges.current = undefined; } },
+		workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('cloudforge.finops.canvasCostBadges') || event.affectsConfiguration('cloudforge.pricing')) { lastBadgeKey = undefined; pushCanvasCostBadges(true); }
+		}),
+	);
 
 	let reviewedProviders: readonly CloudProvider[] = [];
 	function onDeployAction(action: DeploymentCenterAction): void {

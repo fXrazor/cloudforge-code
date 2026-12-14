@@ -64,6 +64,8 @@ export interface ReviewedPlan {
 	readonly architectureId: string;
 	readonly architectureName: string;
 	readonly preparedAt: number;
+	/** The saved files the plan was made from (for the FinOps deployed baseline). */
+	readonly sourceRevision?: string;
 }
 
 /** Seconds left before the service drops the saved plan, or undefined when it did not say. */
