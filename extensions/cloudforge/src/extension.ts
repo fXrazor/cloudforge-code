@@ -186,6 +186,7 @@ import { normalizeLintFindings } from './lint/tflintScan';
 import { describeTargets, formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import { varFileChoices } from './deploy/varFileChoice';
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
 import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
 import { costByAddress } from './finops/model';
@@ -844,6 +845,9 @@ export function activate(context: ExtensionContext): void {
 		return project?.workspaceId === target.workspaceId
 			&& project.architectures.some(item => item.architectureId === target.architectureId && item.source === 'repository');
 	}
+
+	/** Shown when a canvas action still has no scope after trying to recover its architecture. */
+	const lostProjectLinkMessage = () => l10n.t('This canvas lost its link to the open project, usually because CloudForge reconnected to the project folder. Reopen the architecture from the CloudForge panel, then try again.');
 
 	/** Runs a save call, retrying once against the recovered target after a SCOPE_DENIED. */
 	async function callWritable(target: WritableTarget, call: WritableCall): Promise<{ readonly result: ServiceResult<unknown>; readonly target: WritableTarget }> {
@@ -2061,16 +2065,18 @@ export function activate(context: ExtensionContext): void {
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
 	) {
-		const result = await callService<unknown>('runEngineValidate', {
-			workspaceId,
-			architectureId,
+		// A canvas opened before the service reconnected holds old ids: recover them the way saves do.
+		const { result } = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('runEngineValidate', {
+			...target,
 			expectedSourceRevision: sourceRevision,
 			...(engine ? { engine } : {}),
-		});
+		}));
 		if (!result.ok) {
 			const message = result.error.code === 'STALE_SOURCE'
 				? l10n.t(staleUserMessage(true))
-				: result.error.code === 'WORKSPACE_UNAVAILABLE'
+				: result.error.code === 'SCOPE_DENIED'
+					? lostProjectLinkMessage()
+					: result.error.code === 'WORKSPACE_UNAVAILABLE'
 					? l10n.t('No compatible local OpenTofu or Terraform CLI engine was found or validation returned unusable output.')
 					: result.error.code === 'LIMIT_EXCEEDED'
 						? l10n.t('CLI validation exceeded its time or output limit.')
@@ -2095,14 +2101,16 @@ export function activate(context: ExtensionContext): void {
 		retryInit = true
 	) {
 		const cloudProviders = cloud === 'linked' ? await linkedPlanProviders(workspaceId) : [];
-		const result = await callService<unknown>('runEnginePlan', {
-			workspaceId,
-			architectureId,
+		// A canvas opened before the service reconnected holds old ids: recover them the way saves do.
+		const { result, target } = await callWritable({ workspaceId, architectureId }, scope => callService<unknown>('runEnginePlan', {
+			...scope,
 			expectedSourceRevision: sourceRevision,
 			...(engine ? { engine } : {}),
 			...(cloudProviders.length ? { cloudProviders } : {}),
 			...(varFile ? { varFile } : {}),
-		});
+		}));
+		workspaceId = target.workspaceId;
+		architectureId = target.architectureId;
 		if (!result.ok) {
 			if (result.error.code === 'INVALID_STATE' && cloudProviders.length) {
 				return {
@@ -2113,7 +2121,9 @@ export function activate(context: ExtensionContext): void {
 			}
 			const message = result.error.code === 'STALE_SOURCE'
 				? l10n.t(staleUserMessage(true))
-				: result.error.code === 'WORKSPACE_UNAVAILABLE'
+				: result.error.code === 'SCOPE_DENIED'
+					? lostProjectLinkMessage()
+					: result.error.code === 'WORKSPACE_UNAVAILABLE'
 					? l10n.t('No compatible local OpenTofu or Terraform CLI engine was found or plan capture returned unusable output.')
 					: result.error.code === 'LIMIT_EXCEEDED'
 						? l10n.t('Local plan capture exceeded its time or output limit.')
@@ -4178,6 +4188,58 @@ export function activate(context: ExtensionContext): void {
 	);
 
 	let reviewedProviders: readonly CloudProvider[] = [];
+
+	/**
+	 * Asks which extra variables file the plan should use when the architecture folder has any
+	 * besides the auto-loaded ones (terraform.tfvars, *.auto.tfvars). The last choice is remembered
+	 * per architecture name. Resolves `false` when the picker is dismissed.
+	 */
+	async function chooseDeployVarFile(graph: ArchitectureGraph, destroy: boolean): Promise<string | undefined | false> {
+		const key = 'cloudforge.deploy.varFile.' + currentArchitectureName;
+		const { varFiles } = await loadArchitectureDeployContext(graph.workspaceId, graph.architectureId);
+		const choices = varFileChoices(varFiles, context.workspaceState.get<string>(key));
+		if (!choices.length) {
+			return undefined;
+		}
+		const none = l10n.t('No extra variables file');
+		const items = choices.map(choice => ({
+			label: choice.file ?? none,
+			description: choice.file ? undefined : l10n.t('terraform.tfvars and *.auto.tfvars still load'),
+			file: choice.file,
+			picked: choice.picked,
+		}));
+		const quickPick = window.createQuickPick<typeof items[number]>();
+		quickPick.title = destroy ? l10n.t('Variables for the destroy plan') : l10n.t('Variables for the deployment plan');
+		quickPick.placeholder = l10n.t('Choose a variables file for {0}', currentArchitectureName);
+		quickPick.items = items;
+		quickPick.activeItems = items.filter(item => item.picked);
+		const picked = await new Promise<typeof items[number] | undefined>(resolve => {
+			quickPick.onDidAccept(() => { resolve(quickPick.selectedItems[0] ?? quickPick.activeItems[0]); quickPick.hide(); });
+			quickPick.onDidHide(() => resolve(undefined));
+			quickPick.show();
+		});
+		quickPick.dispose();
+		if (!picked) {
+			return false;
+		}
+		await context.workspaceState.update(key, picked.file);
+		return picked.file;
+	}
+
+	let choosingVarFile = false;
+	async function planFromDeploymentCenter(graph: ArchitectureGraph, destroy: boolean): Promise<void> {
+		if (choosingVarFile) {
+			return;
+		}
+		choosingVarFile = true;
+		const varFile = await chooseDeployVarFile(graph, destroy).finally(() => { choosingVarFile = false; });
+		if (varFile === false) {
+			return;
+		}
+		const planned = await planDeployment(graph, destroy, varFile);
+		reviewedProviders = planned?.cloudProviders ?? [];
+	}
+
 	function onDeployAction(action: DeploymentCenterAction): void {
 		const graph = provider.getGraph();
 		if (action === 'graph') { void deployPlanPanel.show(); return; }
@@ -4199,7 +4261,7 @@ export function activate(context: ExtensionContext): void {
 		if (!graph) { setDeployPhase('idle', { tone: 'warn', text: l10n.t('Open an architecture first.') }); return; }
 		if (deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') { return; }
 		if (action === 'plan' || action === 'planDestroy') {
-			void planDeployment(graph, action === 'planDestroy').then(planned => { reviewedProviders = planned?.cloudProviders ?? []; });
+			void planFromDeploymentCenter(graph, action === 'planDestroy');
 		} else if (action === 'confirm' && deployReviewed) {
 			const gate = reviewGate(deployReviewed.plan, acknowledged());
 			if (gate.pending.length) {
@@ -4237,7 +4299,7 @@ export function activate(context: ExtensionContext): void {
 		workspace.onDidChangeTextDocument(event => { if (/\.tf(\.json)?$/i.test(event.document.fileName)) { refreshDeployCenter(); } }),
 		workspace.onDidSaveTextDocument(() => refreshDeployCenter()),
 		commands.registerCommand('cloudforge.openDeploymentCenter', () => commands.executeCommand('cloudforge.deploy.focus')),
-		commands.registerCommand('cloudforge.deploy.plan', () => { const graph = provider.getGraph(); if (graph) { void planDeployment(graph, false).then(planned => { reviewedProviders = planned?.cloudProviders ?? []; }); } }),
+		commands.registerCommand('cloudforge.deploy.plan', () => { const graph = provider.getGraph(); if (graph) { void planFromDeploymentCenter(graph, false); } }),
 	);
 
 	context.subscriptions.push(commands.registerCommand('cloudforge.deployArchitecture', async (varFileArg?: unknown) => {
