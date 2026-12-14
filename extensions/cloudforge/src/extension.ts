@@ -186,6 +186,7 @@ import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCh
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
 import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
 import { costByAddress } from './finops/model';
+import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
 import type { FinOpsService } from './finops/view';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { scanWithTrivy } from './templates/trivyRunner';
@@ -3538,7 +3539,8 @@ export function activate(context: ExtensionContext): void {
 		const graphNow = provider.getGraph();
 		if (!latest || !graphNow || latest.estimate.sourceRevision !== graphNow.sourceRevision) { return undefined; }
 		const ops = operations ?? (deployReviewed ? deployReviewed.plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').map(c => ({ address: c.address, action: c.actionKind, status: 'planned' as const, inGraph: true })) : []);
-		return planCost(ops, costByAddress(latest.estimate, latest.currency), latest.currency);
+		const baseline = parseBaseline(context.workspaceState.get(baselineKey(deployReviewed?.architectureName ?? currentArchitectureName)));
+		return planCost(ops, costByAddress(latest.estimate, latest.currency), latest.currency, baseline ? { currency: baseline.currency, recordedAt: baseline.recordedAt, items: baseline.items } : undefined);
 	}
 
 	function deployCenterState(): DeploymentCenterState {
@@ -3802,7 +3804,7 @@ export function activate(context: ExtensionContext): void {
 		if (plan.status === 'failed') {
 			const first = plan.diagnostics[0]?.summary;
 			const text = first ? l10n.t('The deployment plan failed: {0}', first) : l10n.t('The deployment plan failed. Initialise providers and check the log.');
-			deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+			deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(), sourceRevision: graph.sourceRevision };
 			setDeployPhase('idle', { tone: 'error', text });
 			const openLog = l10n.t('Open Deploy Log');
 			void window.showErrorMessage(text, openLog).then(picked => { if (picked === openLog) { deployOutput.show(true); } });
@@ -3814,7 +3816,7 @@ export function activate(context: ExtensionContext): void {
 			void window.showInformationMessage(text);
 			return undefined;
 		}
-		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(), sourceRevision: graph.sourceRevision };
 		setDeployPhase('planned');
 		// Price the planned resources from the same saved files (list prices, cached for a day).
 		void deployCosts?.ensure();
@@ -3921,9 +3923,30 @@ export function activate(context: ExtensionContext): void {
 		void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
 		deployFinished = record;
 		deployReviewed = undefined;
+		void recordDeployedBaseline(reviewed, final?.state);
 		if (final) { deployProgress = final; }
 		setDeployPhase('finished');
 		await presentDeploymentResult(final, destroy, reviewed.architectureName);
+	}
+
+	/**
+	 * Keeps the list-price estimate of what was just applied, so the next plan shows its cost change.
+	 * A destroy leaves nothing deployed; a failed or interrupted run leaves it unknown, so it is forgotten.
+	 */
+	async function recordDeployedBaseline(reviewed: ReviewedPlan, state: string | undefined): Promise<void> {
+		const key = baselineKey(reviewed.architectureName);
+		if (state !== 'succeeded') { await context.workspaceState.update(key, undefined); return; }
+		const latest = deployCosts?.latest();
+		if (reviewed.plan.destroy) {
+			await context.workspaceState.update(key, makeBaseline(reviewed.sourceRevision ?? '', latest?.currency ?? workspace.getConfiguration('cloudforge').get<string>('pricing.currency', 'USD'), undefined, Date.now()));
+			return;
+		}
+		if (!latest || !reviewed.sourceRevision || latest.estimate.sourceRevision !== reviewed.sourceRevision) {
+			// No estimate of the applied files: an old baseline would describe other files.
+			await context.workspaceState.update(key, undefined);
+			return;
+		}
+		await context.workspaceState.update(key, makeBaseline(reviewed.sourceRevision, latest.currency, costByAddress(latest.estimate, latest.currency), Date.now()));
 	}
 
 	/** After a window reload: pick up a run the service may still be applying. */
