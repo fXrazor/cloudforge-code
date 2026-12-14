@@ -723,4 +723,7 @@ test('the Studio reports unsaved canvas changes so the tab can show a dot', () =
 	assert.deepEqual(parseWebviewMessage({ type: 'dirtyState', dirty: true }), { type: 'dirtyState', dirty: true });
 	assert.deepEqual(parseWebviewMessage({ type: 'dirtyState', dirty: false }), { type: 'dirtyState', dirty: false });
 	assert.equal(parseWebviewMessage({ type: 'dirtyState', dirty: 'yes' }), undefined);
+	assert.deepEqual(parseWebviewMessage({ type: 'saveActivity', active: true }), { type: 'saveActivity', active: true });
+	assert.deepEqual(parseWebviewMessage({ type: 'saveActivity', active: false }), { type: 'saveActivity', active: false });
+	assert.equal(parseWebviewMessage({ type: 'saveActivity', active: 'yes' }), undefined);
 });

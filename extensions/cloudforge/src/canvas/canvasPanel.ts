@@ -240,6 +240,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private historyRequest = 0;
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
+	private saveActive = false;
 	private notice: CanvasNotice | null = null;
 	private pendingValidation: { readonly scope: 'architecture' | 'resource'; readonly nodeId?: string } | undefined;
 	private pendingSelectNodeId: string | undefined;
@@ -264,6 +265,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 	/** Studio edits not yet saved to Terraform. */
 	get hasUnsavedChanges(): boolean {
 		return this.dirty;
+	}
+
+	/** A save preview or apply has started and the canvas has not finished it. */
+	get hasSaveInFlight(): boolean {
+		return this.saveActive;
 	}
 
 	get isFocused(): boolean {
@@ -637,6 +643,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.settleLayoutRequests();
 				this.pendingValidation = undefined;
 				this.setDirty(false);
+				this.saveActive = false;
 				this.pendingSelectNodeId = undefined;
 				this.pendingOpenExport = false;
 				this.pendingOpenTemplates = false;
@@ -709,7 +716,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -779,6 +786,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			case 'dirtyState':
 				this.setDirty(message.dirty);
+				return;
+			case 'saveActivity':
+				this.saveActive = message.active;
 				return;
 			case 'viewState':
 				if (this.graph) {
@@ -1906,6 +1916,10 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	hasUnsavedChangesFor(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.hasUnsavedChanges === true;
+	}
+
+	hasSaveInFlight(scope: ArchitectureScope): boolean {
+		return this.tabs.get(this.key(scope))?.panel.hasSaveInFlight === true;
 	}
 
 	isOpenFor(scope: ArchitectureScope): boolean {

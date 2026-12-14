@@ -341,6 +341,21 @@ export function Studio() {
 	const [codeSyncMode, setCodeSyncMode] = useState<CodeSyncMode>(() => localStorage.getItem('cloudforge.studio.codeSyncMode') === 'auto' ? 'auto' : 'restricted');
 	type AutoSaveRequest = { architecture: Architecture; fileName: string; resourceId?: string; scopeKey?: string };
 	const autoCodeSaveRef = useRef<AutoSaveQueueState<AutoSaveRequest>>(createAutoSaveQueueState<AutoSaveRequest>());
+	const saveHoldReported = useRef(false);
+	const reportSaveHoldRef = useRef(() => undefined);
+	reportSaveHoldRef.current = () => {
+		if (!hostBridge.isHosted) {
+			return;
+		}
+		// Preview, apply, and the wait for the new revision all count. A finished idle queue does not.
+		const active = saving || autoCodeSaveRef.current.phase !== 'idle';
+		if (active === saveHoldReported.current) {
+			return;
+		}
+		saveHoldReported.current = active;
+		hostBridge.post({ type: 'saveActivity', active });
+	};
+	useEffect(() => { reportSaveHoldRef.current(); });
 	const autoSaveScopeKey = (snap: Pick<HostGraphSnapshot, 'workspaceId' | 'architectureId'> | null | undefined) => snap ? `${snap.workspaceId}|${snap.architectureId}` : undefined;
 	const architectureRef = useRef(history.present);
 	architectureRef.current = history.present;
@@ -1399,6 +1414,7 @@ export function Studio() {
 			autoCodeSaveRef.current = next;
 			startAutoCodeSave();
 		}
+		reportSaveHoldRef.current();
 	}, [hostSnapshot?.sourceRevision, startAutoCodeSave]);
 
 	const selectDraftSaveProjectFile = useCallback((nextFileName: string) => {

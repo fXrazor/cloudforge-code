@@ -244,6 +244,11 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 		if (choice !== proceed) {
 			return;
 		}
+		const blockedAgain = options.blockReason();
+		if (blockedAgain) {
+			void window.showWarningMessage(blockedAgain);
+			return;
+		}
 		const kept: { fileName: string; bytes: Uint8Array }[] = [];
 		for (const fileName of plan.deletes) {
 			const removed = await options.deleteCreatedFile(fileName);
