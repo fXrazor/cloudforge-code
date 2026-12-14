@@ -88,6 +88,7 @@ export interface VariableProvenanceEntry {
 	readonly nullable?: boolean;
 	readonly ephemeral?: boolean;
 	readonly defaultStatus: VariableDefaultStatus;
+	readonly duplicate?: boolean;
 	readonly effectiveStatus: 'unknown';
 	readonly effectiveSummary: string;
 }
@@ -127,6 +128,12 @@ function isTfvarsPath(path: string): boolean {
  */
 export function buildVariableProvenance(input: BuildVariableProvenanceInput): VariableProvenanceSummary {
 	const fileVarByName = new Map((input.fileVariables ?? []).map(v => [v.name, v]));
+	const duplicates = new Set<string>();
+	const declared = new Set<string>();
+	for (const entry of input.fileVariables ?? []) {
+		if (declared.has(entry.name)) { duplicates.add(entry.name); }
+		declared.add(entry.name);
+	}
 	const observedVariableFiles = input.variableFiles ?? [];
 	const unsavedVariableFileCandidates = (input.liveProjection?.dirtyFiles ?? []).filter(isTfvarsPath);
 
@@ -177,6 +184,7 @@ export function buildVariableProvenance(input: BuildVariableProvenanceInput): Va
 
 		entries.push({
 			name: variable.name,
+			...(duplicates.has(variable.name) ? { duplicate: true } : {}),
 			origin: fileVar ? 'source-declared' : 'studio-draft-only',
 			...(fileVar ? { file: fileVar.file } : {}),
 			typeLabel: fileVar?.type ?? variable.type,

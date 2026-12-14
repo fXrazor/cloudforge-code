@@ -9,6 +9,10 @@
 
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
+import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
+
+/** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
+export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
 
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
@@ -718,10 +722,40 @@ export interface CanvasEdgeSummary {
 	readonly kind: string;
 }
 
+/** Where the service found a graph diagnostic: a project-relative .tf file and a 1-based line. */
+export interface CanvasDiagnosticSource {
+	readonly file: string;
+	readonly line: number;
+	readonly column?: number;
+}
+
 export interface CanvasDiagnosticSummary {
 	readonly code: string;
 	readonly severity: string;
 	readonly message: string;
+	readonly source?: CanvasDiagnosticSource;
+}
+
+/** Reads the service's `source` range on a graph diagnostic; anything unsafe or malformed is dropped. */
+export function parseDiagnosticSource(raw: unknown): CanvasDiagnosticSource | undefined {
+	if (!raw || typeof raw !== 'object') {
+		return undefined;
+	}
+	const value = raw as { file?: unknown; line?: unknown; column?: unknown };
+	const line = value.line;
+	const column = value.column;
+	if (
+		typeof value.file !== 'string' || value.file.length > 255 || value.file.startsWith('.')
+		|| !/^[^<>:"/\\|?*\u0000-\u001f]+\.tf(\.json)?$/i.test(value.file)
+		|| typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1
+	) {
+		return undefined;
+	}
+	return {
+		file: value.file,
+		line,
+		...(typeof column === 'number' && Number.isSafeInteger(column) && column >= 1 ? { column } : {}),
+	};
 }
 
 export interface CanvasGraphSnapshot {
@@ -1017,6 +1051,7 @@ export function parseSessionPins(value: readonly unknown[]): CanvasSessionPin[] 
 }
 
 export type ExtensionToWebviewMessage =
+	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	/** Unsaved canvas edits kept from an earlier session; the Studio opens them in Save All for review. */
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly SaveAllFile[]; readonly savedMs: number }
 	| { readonly type: 'jumpToStep'; readonly index: number }
@@ -1127,9 +1162,14 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'cloudRegions';
 		readonly data: CanvasCloudRegionsPayload;
 	}
+	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
+	}
+	| {
+		readonly type: 'azureVmPrices';
+		readonly data: CanvasAzureVmPricesPayload;
 	}
 	| {
 		readonly type: 'azureAksVersions';
@@ -1196,6 +1236,9 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasGcpNetworksPayload;
 	}
 	| {
+		readonly type: 'clearLiveOfferings';
+	}
+	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -1236,6 +1279,11 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'engineInitOfflineReport';
 		readonly report: CanvasEngineInitOfflineReport | null;
 		readonly error?: string;
+	}
+	| {
+		readonly type: 'deployContext';
+		readonly varFiles: readonly string[];
+		readonly isLinkedRepository: boolean;
 	}
 	| {
 		readonly type: 'openExport';
@@ -1300,6 +1348,7 @@ export type ExtensionToWebviewMessage =
 export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'requestRecoveryHistory' }
 	/** Opens the Restore Center on this architecture, optionally on one revision. */
@@ -1340,6 +1389,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
@@ -1362,11 +1412,12 @@ export type WebviewToExtensionMessage =
 		readonly toKey: { readonly address: string; readonly version: string; readonly formatVersion: string; readonly sha256: string };
 	}
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
+	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
+	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
-	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction }
+	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
@@ -1902,6 +1953,22 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'renderResourceDraft', resourceId: value.resourceId, draft: draft as Record<string, unknown> };
 		}
+		case 'studioInput': {
+			const { requestId, sourceRevision, name, file, action, revision } = value;
+			if (typeof requestId !== 'string' || !/^[\w-]{1,64}$/.test(requestId) ||
+				typeof sourceRevision !== 'string' || !/^[a-f0-9]{64}$/.test(sourceRevision) ||
+				typeof name !== 'string' || !/^[a-zA-Z_][\w-]{0,127}$/.test(name)) { return undefined; }
+			const base = { type: 'studioInput' as const, requestId, sourceRevision, name };
+			if (action === 'store' || action === 'forget' || action === 'inventory') {
+				return value.value === undefined ? { ...base, action } : undefined;
+			}
+			if (typeof file !== 'string' || !/^[\w-][\w.-]{0,230}\.tfvars$/.test(file)) { return undefined; }
+			if (action === 'read') { return { ...base, action, file }; }
+			if (typeof revision !== 'string' || !/^(missing|[a-f0-9]{64})$/.test(revision)) { return undefined; }
+			if (action === 'clear') { return { ...base, action, file, revision }; }
+			if (action !== 'set' || value.value == null || JSON.stringify(value.value).length > 65536) { return undefined; }
+			return { ...base, action, file, revision, value: value.value };
+		}
 		case 'openSourceLocation': {
 			const position = (raw: unknown) => raw === undefined || (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1);
 			if (
@@ -2072,6 +2139,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			return { type: 'requestModule', modulePath };
 		}
 		case 'requestAzureVmSizes':
+		case 'requestAzureVmPrices':
 		case 'requestAzureAksVersions':
 		case 'requestAzureDiskSkus':
 		case 'requestAzureVmImages':
@@ -2150,7 +2218,20 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
 				return undefined;
 			}
-			return value.engine ? { type: 'requestEnginePlan', engine: value.engine } : { type: 'requestEnginePlan' };
+			if (value.varFile !== undefined && !isValidVarFileName(value.varFile)) {
+				return undefined;
+			}
+			return {
+				type: 'requestEnginePlan',
+				...(value.engine ? { engine: value.engine } : {}),
+				...(typeof value.varFile === 'string' ? { varFile: value.varFile } : {}),
+			};
+		}
+		case 'requestEngineInit': {
+			if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
+				return undefined;
+			}
+			return value.engine ? { type: 'requestEngineInit', engine: value.engine } : { type: 'requestEngineInit' };
 		}
 		case 'requestEngineInitOffline': {
 			if (value.engine !== undefined && value.engine !== 'openTofu' && value.engine !== 'terraform') {
@@ -2228,7 +2309,14 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			) {
 				return undefined;
 			}
-			return { type: 'runHostAction', action: value.action };
+			if (value.varFile !== undefined && !isValidVarFileName(value.varFile)) {
+				return undefined;
+			}
+			return {
+				type: 'runHostAction',
+				action: value.action,
+				...(typeof value.varFile === 'string' ? { varFile: value.varFile } : {}),
+			};
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }
@@ -2249,4 +2337,14 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 		default:
 			return undefined;
 	}
+}
+
+function isValidVarFileName(value: unknown): value is string {
+	return typeof value === 'string'
+		&& value.length > 0
+		&& value.length <= 255
+		&& !value.startsWith('.')
+		&& !value.includes('..')
+		&& !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
+		&& /\.tfvars(\.json)?$/i.test(value);
 }

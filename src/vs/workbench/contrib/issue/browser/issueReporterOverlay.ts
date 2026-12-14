@@ -2462,7 +2462,7 @@ export class IssueReporterOverlay {
 		rows.push(
 			['Target', this.getIssueSourceLabel()],
 			['Repository', this.getIssueRepositoryLabel()],
-			['VS Code Version', modelData.versionInfo?.vscodeVersion ?? product.version],
+			['Application Version', modelData.versionInfo?.vscodeVersion ?? product.cloudforgeVersion ?? product.version],
 			['OS Version', modelData.versionInfo?.os ?? modelData.systemInfo?.os],
 		);
 

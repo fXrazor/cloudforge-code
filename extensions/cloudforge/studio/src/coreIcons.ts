@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { kubernetesIcon } from '../../src/templates/kubernetesIcons.ts';
 /**
  * The curated core AWS and Google Cloud types in the provider snapshots carry the Azure
  * resource-group placeholder icon. Give them their own service icons. Current catalogue paths
@@ -39,6 +40,8 @@ export function catalogueIconsSnapshot() { return catalogueIconsVersion; }
 const isPlaceholder = (icon: string) => icon === placeholder || icon.endsWith('/' + placeholder);
 /** Current catalogue metadata repairs stale saved paths as well as the shared placeholder. */
 export function coreIcon(type: string, icon: string): string {
+	const kubernetes = kubernetesIcon(type);
+	if (kubernetes) { return kubernetes; }
 	const current = catalogueIcons.get(type);
 	if (current) { return current; }
 	if (!isPlaceholder(icon) || type === 'azurerm_resource_group') { return icon; }

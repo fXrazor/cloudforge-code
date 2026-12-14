@@ -1,5 +1,40 @@
 # Template levels and the built-in catalogue
 
+## Kubernetes audit on 13 December 2026
+
+These are Terraform configurations for an existing cluster. The service registers three built-ins and the offline copy of the official index supplies three more. None provisions a hosting cloud. All six use a kubeconfig path. Verify the intended [current context](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) before planning. Network isolation requires a [policy-enforcing network plugin](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+
+| Template | Source findings | Required checks before use |
+| --- | --- | --- |
+| App namespace | Namespace, quota, defaults, ConfigMap and deny-all ingress and egress. | Establish required DNS and application exceptions. Verify enforcement before relying on isolation. |
+| Multi-team namespaces | Group bindings, namespace roles, quotas, network policies and cluster-scoped priority classes. | Check group names, workload mutation rights, DNS namespace and priority class ownership across teams. |
+| Web app | Two replicas, readiness, resource requests, non-root nginx, TLS ingress, autoscaler and disruption budget. | Provide a namespace, ingress controller, matching TLS secret and metrics. Replace the mutable stable-alpine tag with an approved digest for deployment. |
+| Blue-green release | Two deployments and a service selector controlled by live_colour. Both default image tags are identical. | Supply distinguishable images, test health and rollback, check ingress and budget for both sets of replicas. |
+| Scheduled job | UTC schedule, concurrency forbidden, one-hour deadline, resource limits and service account token automount disabled. | Validate time zone support, idempotence, failure alerting, image provenance and job permissions. |
+| Stateful PostgreSQL | Single replica, secret reference, volume claim, readiness and liveness probes, network policies. | Supply the credentials secret in the intended namespace, verify storage class and restore a backup. Single-replica availability is unsuitable for an HA requirement. |
+
+All six passed backend-disabled Terraform validation. No cluster was contacted and no workload, authorization, admission policy, image vulnerability or recovery test was performed. Template availability does not imply native manifest editing or full Kubernetes provider support.
+
+On the test machine duplicate package sources initially produced nine Kubernetes cards. The gallery now renders one result per ID and version using the same source order as service lookup. Local source records remain available for management. A differing same-version local copy still requires explicit source-aware service support for independent preview. In the desktop test six cards had loaded logos and populated diagrams. Fourteen kinds use the bundled Apache-2.0 Kubernetes resource artwork. PodDisruptionBudget and PriorityClass use the bundled Kubernetes mark because there is no dedicated drawing in this library. User icon overrides take precedence. No new artwork or licences were imported.
+
+## Inventory recheck on 13 December 2026
+
+The 30 built-ins and 30 indexed packages have disjoint IDs. Together they represent 60 locally discoverable templates, comprising 21 Azure, 19 AWS, 14 Google and 6 Kubernetes. Two additional backend folders, azure-edge-perimeter and azure-secure-spoke, have no registration in builtin.rs and are excluded from that total. The separate Z:/cloudforge-templates checkout at 2d668e6f was six commits behind its tracked remote. No update was fetched.
+
+All 30 cached online archives matched their indexed SHA-256. The local copies match the checkout's Terraform and parameter schemas after newline normalization. Two local AWS packages differ from the online cache in main.tf, organisation-guardrails and serverless-web-app. Review the selected version before importing. No package was replaced.
+
+Backend-disabled initialization and Terraform validation passed in temporary copies for 32 backend directories, 30 catalogue directories and the two distinct cached variants. Local plugin initialization warned about platform-limited lock information. The temporary lock files are not release locks. The catalogue checker, format check and 15 tool tests passed. All 60 registered templates are **partially validated**. Zero have complete live deployment, cost and architecture evidence. No package fixes or deprecation clearance claimed.
+
+Built-in azure-linux-vm uses var.location and var.vm_size. The schema offers uksouth as an example and default. Its wizard generated eastus2 and Standard_D2s_v5 in a fixture check. Regional syntax and allowed values do not establish subscription availability. Verify [Azure SKU restrictions](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-sku-not-available) before deployment.
+
+| Architecture sample | Observed controls | Open review |
+| --- | --- | --- |
+| [Azure](https://learn.microsoft.com/en-us/azure/well-architected/pillars) key-vault | Purge protection and seven-day soft deletion. IP ranges enable public access. | Confirm permitted networks, recovery objectives and monitoring. |
+| [AWS](https://docs.aws.amazon.com/wellarchitected/2023-04-10/framework/the-pillars-of-the-framework.html) secure-s3-bucket | Public policy and ACL blocking, versioning configuration. | Exercise recovery and review retention costs. |
+| [Google](https://cloud.google.com/architecture/framework) storage-bucket | Uniform access, enforced public access prevention and force_destroy false. | Check IAM, lifecycle, location and recovery requirements. |
+
+These are source observations. A full review of operations, security, reliability, performance, cost and sustainability is outstanding for each workload.
+
 See [reference review and verification](#7-reference-review-and-verification) for the current implementation status and acceptance checks.
 
 Claude, 29 November 2026. Dale asked for research into reference architectures before the next build, and for Basic, Intermediate and Advanced to be clearly different levels in design complexity, usage and skill. This document is the brief for the next agent (Codex). It is a companion to [CLOUD-FORGE-TEMPLATE-LIBRARY-SPECIFICATION.md](CLOUD-FORGE-TEMPLATE-LIBRARY-SPECIFICATION.md).

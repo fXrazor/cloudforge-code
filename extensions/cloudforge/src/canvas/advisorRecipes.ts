@@ -295,7 +295,7 @@ export function evaluateRecipeSteps(
 				id: 'cost',
 				label: '3. Cost Estimate & Delta',
 				status: context.costEstimate.unknownCount > 0 ? 'warning' : 'passed',
-				detail: `$${context.costEstimate.projectedTotalUsd.toFixed(2)}/mo (delta ${context.costEstimate.deltaTotalUsd >= 0 ? '+' : ''}$${context.costEstimate.deltaTotalUsd.toFixed(2)}) · ${context.costEstimate.unknownCount} unknown`,
+				detail: context.costEstimate.knownCount ? `Offline subtotal $${context.costEstimate.projectedTotalUsd.toFixed(2)}/mo (delta ${context.costEstimate.deltaTotalUsd >= 0 ? '+' : ''}$${context.costEstimate.deltaTotalUsd.toFixed(2)}) · ${context.costEstimate.unknownCount} unknown` : 'Offline cost unavailable',
 				affectedNodeIds: context.costEstimate.lines.filter(l => (l.deltaMonthlyUsd ?? 0) !== 0).map(l => l.nodeId),
 			},
 			{
@@ -332,7 +332,7 @@ export function evaluateRecipeSteps(
 			id: 'policy',
 			label: '2. Security & Cost Gate',
 			status: policyStatus,
-			detail: `${context.policyFindings.length} finding(s) · Est. $${context.costEstimate.projectedTotalUsd.toFixed(2)}/mo`,
+			detail: `${context.policyFindings.length} finding(s) · ${context.costEstimate.knownCount ? 'Offline subtotal $' + context.costEstimate.projectedTotalUsd.toFixed(2) + '/mo' : 'Offline cost unavailable'}`,
 			affectedNodeIds: policyNodeIds,
 		},
 		{

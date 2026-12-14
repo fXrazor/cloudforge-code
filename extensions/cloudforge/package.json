@@ -48,6 +48,37 @@
 		"configuration": {
 			"title": "%displayName%",
 			"properties": {
+				"cloudforge.pricing.retailPrices": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.retailPrices%"
+				},
+				"cloudforge.pricing.currency": {
+					"type": "string",
+					"enum": [
+						"USD",
+						"GBP",
+						"EUR"
+					],
+					"default": "USD",
+					"markdownDescription": "%config.pricing.currency%"
+				},
+				"cloudforge.pricing.awsRegion": {
+					"type": "string",
+					"default": "us-east-1",
+					"pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+					"markdownDescription": "%config.pricing.awsRegion%"
+				},
+				"cloudforge.pricing.aws": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.aws%"
+				},
+				"cloudforge.pricing.google": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.google%"
+				},
 				"cloudforge.history.maxRevisions": {
 					"type": "integer",
 					"default": 500,
@@ -86,6 +117,7 @@
 					"description": "%config.ai.autoDiscoverLocal%"
 				},
 				"cloudforge.ai.providers": {
+					"scope": "application",
 					"type": "array",
 					"default": [],
 					"description": "%config.ai.providers%",
@@ -135,6 +167,7 @@
 					}
 				},
 				"cloudforge.ai.customModels": {
+					"scope": "application",
 					"type": "array",
 					"default": [],
 					"description": "%config.ai.customModels%",
@@ -362,6 +395,12 @@
 				"title": "%command.createProject%",
 				"category": "%displayName%",
 				"icon": "$(add)"
+			},
+			{
+				"command": "cloudforge.adoptProject",
+				"title": "%command.adoptProject%",
+				"category": "%displayName%",
+				"icon": "$(folder-opened)"
 			},
 			{
 				"command": "cloudforge.openProjectInNewWindow",
@@ -924,6 +963,41 @@
 				"command": "cloudforge.restoreCenter.copyRevisionId",
 				"title": "%command.restoreCenter.copyRevisionId%",
 				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.finops.openDashboard",
+				"title": "%command.finops.openDashboard%",
+				"category": "%displayName%",
+				"icon": "$(graph)"
+			},
+			{
+				"command": "cloudforge.finops.refresh",
+				"title": "%command.finops.refresh%",
+				"category": "%displayName%",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "cloudforge.finops.clearPriceCache",
+				"title": "%command.finops.clearPriceCache%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.openDeploymentCenter",
+				"title": "%command.openDeploymentCenter%",
+				"category": "%displayName%",
+				"icon": "resources/deploy/deploy-mark.svg"
+			},
+			{
+				"command": "cloudforge.deploy.plan",
+				"title": "%command.deploy.plan%",
+				"category": "%displayName%",
+				"icon": "$(checklist)"
+			},
+			{
+				"command": "cloudforge.deploy.openPlanGraph",
+				"title": "%command.deploy.openPlanGraph%",
+				"category": "%displayName%",
+				"icon": "$(type-hierarchy)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -1104,6 +1178,22 @@
 				{
 					"id": "cloudforge.account.google",
 					"name": "%view.account.google%"
+				}
+			],
+			"cloudforge-finops": [
+				{
+					"id": "cloudforge.finops",
+					"name": "%view.finops%",
+					"type": "webview",
+					"icon": "resources/finops/finops-mark.svg"
+				}
+			],
+			"cloudforge-deploy": [
+				{
+					"id": "cloudforge.deploy",
+					"name": "%view.deploy%",
+					"type": "webview",
+					"icon": "resources/deploy/deploy-mark.svg"
 				}
 			]
 		},
@@ -1593,6 +1683,36 @@
 					"command": "cloudforge.templates.refresh",
 					"when": "view == cloudforge.templates",
 					"group": "navigation@2"
+				},
+				{
+					"command": "cloudforge.finops.openDashboard",
+					"when": "view == cloudforge.finops",
+					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.finops.refresh",
+					"when": "view == cloudforge.finops",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.finops.clearPriceCache",
+					"when": "view == cloudforge.finops",
+					"group": "9_cache@1"
+				},
+				{
+					"command": "cloudforge.deploy.plan",
+					"when": "view == cloudforge.deploy",
+					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.deploy.openPlanGraph",
+					"when": "view == cloudforge.deploy",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.destroyDeployment",
+					"when": "view == cloudforge.deploy",
+					"group": "9_danger@1"
 				}
 			],
 			"view/item/context": [
@@ -1879,6 +1999,16 @@
 					"id": "cloudforge-restore",
 					"title": "%viewContainer.restore%",
 					"icon": "resources/history/restore-mark.svg"
+				},
+				{
+					"id": "cloudforge-finops",
+					"title": "%viewContainer.finops%",
+					"icon": "resources/finops/finops-mark.svg"
+				},
+				{
+					"id": "cloudforge-deploy",
+					"title": "%viewContainer.deploy%",
+					"icon": "resources/deploy/deploy-mark.svg"
 				},
 				{
 					"id": "cloudforge-providers",

@@ -36,6 +36,8 @@ export interface HostDiagnosticSummary {
 	readonly code: string;
 	readonly severity: string;
 	readonly message: string;
+	/** Where the service found it: a project-relative .tf file and a 1-based line. */
+	readonly source?: { readonly file: string; readonly line: number; readonly column?: number };
 }
 
 export interface HostGraphSnapshot {
@@ -200,6 +202,25 @@ export interface HostAzureVmSizesPayload {
 	readonly refreshedAt: string;
 	readonly skus: readonly HostAzureVmSkuInfo[];
 	readonly truncated: boolean;
+}
+
+export interface HostAzureVmSkuPrice {
+	readonly sku: string;
+	/** Hourly list rate, decimal string. */
+	readonly linuxHourly?: string;
+	readonly windowsHourly?: string;
+}
+
+/** Azure Retail Prices (pay-as-you-go list rates) for VM sizes in one region. Not a bill. */
+export interface HostAzureVmPricesPayload {
+	readonly status: 'ok' | 'partial' | 'unavailable' | 'disabled';
+	readonly detail?: string;
+	readonly location: string;
+	readonly currency: 'USD' | 'GBP' | 'EUR';
+	readonly retrievedAt: string;
+	readonly effectiveFrom?: string;
+	readonly source: string;
+	readonly prices: readonly HostAzureVmSkuPrice[];
 }
 
 export interface HostAzureAksVersionInfo {
@@ -772,6 +793,7 @@ export interface RecoveryHistoryScope {
 }
 
 export type HostInboundMessage =
+	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'jumpToStep'; readonly index: number }
 	| { readonly type: 'openSessionPin'; readonly id: string }
 	| { readonly type: 'recoverCanvasBackup'; readonly files: readonly { readonly fileName: string; readonly contents: string; readonly removeAddresses?: readonly string[]; readonly renames?: readonly { readonly from: string; readonly to: string }[]; readonly baseContents?: string }[]; readonly savedMs: number }
@@ -793,7 +815,9 @@ export type HostInboundMessage =
 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly steps?: readonly RecoveryHistoryStep[]; readonly scope?: RecoveryHistoryScope; readonly message?: string }
 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
+	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
+	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
 	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
 	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
@@ -810,6 +834,7 @@ export type HostInboundMessage =
 	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
 	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
+	| { readonly type: 'clearLiveOfferings' }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
@@ -818,6 +843,7 @@ export type HostInboundMessage =
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
+	| { readonly type: 'deployContext'; readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }
 	| { readonly type: 'runValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string; readonly localOnly?: boolean }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'openExport' }
@@ -849,6 +875,7 @@ export interface HostStartContext {
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type HostOutboundMessage =
+	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
 	| { readonly type: 'ready' }
 	| { readonly type: 'templateLayout'; readonly requestId: string; readonly layout: unknown }
 	| { readonly type: 'requestRecoveryHistory' }
@@ -883,6 +910,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
+	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureDiskSkus'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmImages'; readonly location: string; readonly refresh?: boolean }
@@ -900,10 +928,11 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestAwsVpcs'; readonly region: string; readonly refresh?: boolean }
 	| { readonly type: 'requestGcpNetworks'; readonly refresh?: boolean }
 	| { readonly type: 'requestEngineValidate'; readonly engine?: 'openTofu' | 'terraform' }
-	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform' }
+	| { readonly type: 'requestEnginePlan'; readonly engine?: 'openTofu' | 'terraform'; readonly varFile?: string }
+	| { readonly type: 'requestEngineInit'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
-	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction }
+	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };

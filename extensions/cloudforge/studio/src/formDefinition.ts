@@ -20,6 +20,7 @@ export interface BlockDefinition {
 	fields: Record<string, string>;
 	children: BlockDefinition[];
 	required?: boolean;
+	deprecated?: boolean;
 	description?: string;
 	helpUrl?: string;
 	attributes?: AttrDef[];

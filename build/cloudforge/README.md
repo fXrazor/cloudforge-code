@@ -1,5 +1,13 @@
 # CloudForge Windows x64 Installer
 
+## Desktop release version
+
+Use `cloudforgeVersion` in the repository root product.json as the single CloudForge release number. The current development release is 0.1.0. Use three decimal components. Bump the patch for fixes or the minor for a new pre-1.0 feature release. Moving to 1.0 requires a separate release decision.
+
+The root package.json version tracks Code OSS. Packaging retains it in the generated product.json version field for the extension API. The generated application package.json uses the CloudForge number, which also stamps the Windows executable. Setup takes its version from the staged product and rejects a mismatch. The packaging script checks these fields before staging the service. Extension, Terraform provider, template and Rust protocol versions have independent lifecycles.
+
+Treat migration from the former 1.148.0 label as an explicit upgrade test. Windows tools may order 0.1.0 below that earlier label. Preserve existing installation identity and profiles. Test an isolated upgrade, CLI version, About and extension activation before distribution. A development extension update alone cannot change shell branding.
+
 Use PowerShell 7 on Windows x64. Use the repository's pinned Node and pnpm and run `corepack pnpm install --frozen-lockfile` in this worktree. Install the C++ x64 build prerequisites and the Windows SDK listed in the baseline handoff. Use a short checkout path such as `Z:\CFStage\Code` because some native dependency builds still hit the Windows path limit.
 
 Build `cloudforge-service.exe` from a recorded CloudForge Rust commit using that repository's locked release build. Pass the exact commit and executable SHA-256 to the installer script.

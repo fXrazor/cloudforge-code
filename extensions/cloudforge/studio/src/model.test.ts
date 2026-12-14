@@ -1126,3 +1126,8 @@ test('default regions: architecture default wins, fallback otherwise, providers 
 	assert.equal(placementRegionFor(architecture, 'azure', group.id), group.region, 'parent region label used when no location setting');
 	assert.equal(placementRegionFor(architecture, 'azure'), 'UK South');
 });
+
+test('imports cannot seed sensitive assignments or private keys into draft history', () => {
+	assert.throws(() => importVariableDraft('password = "sample"', [], 'tfvars'), /protected/i);
+	assert.throws(() => importVariableDraft('public_key = "-----BEGIN PRIVATE KEY-----"', [], 'tfvars'), /protected/i);
+});

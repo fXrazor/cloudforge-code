@@ -9,6 +9,8 @@ import {
 	AI_PROVIDER_PRESETS,
 	buildAnthropicChatPayload,
 	buildOpenAiChatPayload,
+	estimateMessageTokens,
+	ownsCustomModelKey,
 	isLoopbackEndpoint,
 	parseAnthropicSseLine,
 	parseOllamaTagsResponse,
@@ -150,4 +152,17 @@ test('redactSensitiveText masks high-confidence secrets while preserving normal 
 	]);
 	assert.ok(!msgs[0].text.includes('sk-proj1234567890abcdefghijklmnop'));
 	assert.ok(!msgs[1].toolCalls![0].argumentsJson.includes('PlaintextPassword1!'));
+});
+
+test('tool calls and results consume estimated context even without assistant prose', () => {
+	assert.equal(estimateMessageTokens([{ role: 'assistant', text: '', toolCalls: [{ name: 'read', id: '1', argumentsJson: '{}' }] }, { role: 'tool', toolCallId: '1', text: 'data' }]), 3);
+});
+
+test('only a sole custom model without a configured provider owns its stored key', () => {
+	const models = sanitizeCustomModels([{ id: 'a', providerId: 'custom-a' }, { id: 'b', providerId: 'custom-a' }]);
+	assert.equal(ownsCustomModelKey(models.slice(0, 1), [], 'custom-a', 'a'), true);
+	assert.equal(ownsCustomModelKey(models, [], 'custom-a', 'a'), false);
+	assert.equal(ownsCustomModelKey(models, [], 'missing', 'a'), false);
+	assert.equal(ownsCustomModelKey([{ ...models[0], providerId: 'openai' }], [], 'openai', 'a'), false);
+	assert.equal(ownsCustomModelKey(models.slice(0, 1), sanitizeProvidersConfig([{ id: 'custom-a', name: 'Custom', baseUrl: 'https://example.org' }]), 'custom-a', 'a'), false);
 });

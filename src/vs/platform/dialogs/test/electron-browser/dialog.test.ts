@@ -22,6 +22,16 @@ suite('Dialog', () => {
 		cpus: []
 	};
 
+	test('About and Copy use the desktop release without changing the extension API version', () => {
+		const service: IProductService = { _serviceBrand: undefined, ...product, version: '1.148.0', cloudforgeVersion: '0.1.0' };
+		const { details, detailsToCopy } = createNativeAboutDialogDetails(service, osProperties);
+		for (const text of [details, detailsToCopy]) {
+			assert.match(text, /^Version: 0\.1\.0\b/);
+		}
+		assert.strictEqual(service.version, '1.148.0');
+		assert.match(createNativeAboutDialogDetails({ ...service, cloudforgeVersion: undefined }, osProperties).details, /^Version: 1\.148\.0\b/);
+	});
+
 	function getCopilotVersionLines(runtime: string, sdk: string): { details: string[]; detailsToCopy: string[] } {
 		const productService: IProductService = {
 			_serviceBrand: undefined,
