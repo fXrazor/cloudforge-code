@@ -63,3 +63,43 @@ const reconciled = reconcileFileVariables(architecture.variables, fileVariables,
 ```
 
 Always validate workspace grants, revisions and message shape in the appropriate layers. Obtain protocol approval before expanding the filename-only service contract. Never bypass the Rust service, evaluate arbitrary expressions in the UI, or put protected values in fixtures, logs, project data or history.
+
+## Deployment targets and state safety
+
+The owner approved this map and order on 14 December 2026. [Audit and evidence](../docs/cloudforge/deployment-scope-audit.md). The owner approved both safety specifications on 14 December 2026. The existing Backend Stage 13 design remains the orchestration baseline.
+
+| Order | Module | Outcome | Depends on |
+| --- | --- | --- | --- |
+| 1 | [deployment-targets](SPEC-deployment-targets.md) | Verify effective bindings, locations and input conflicts for one root | Existing run review and provider switching |
+| 2 | [deployment-state-safety](SPEC-deployment-state-safety.md) | Verify local state isolation and bind approval to the exact destination and saved plan | deployment-targets |
+| 3 | deployment-coordinator | Resume Stage 13 shared single-run ownership and Deployment Center | deployment-state-safety |
+| 4 | architecture-batches | Order independent roots by dependencies and approve each child | deployment-coordinator |
+
+### Shared requirements for the two deployment safety specifications
+
+Use the existing Windows Code OSS host, Node 24.22.1, pnpm 12.16.0, Studio React 19.3.1 and TypeScript 7.0.2, separate Rust 2024 service and protocol v1. Audit engines were Terraform 1.15.8 and OpenTofu 1.13.9. No new minimum engine version is implied.
+
+Run from CloudForge-Code for both modules, including adjacent Node test cases for the behavior under review.
+
+```powershell
+node --test extensions/cloudforge/test/cloudAccounts.test.ts extensions/cloudforge/test/deployment.test.ts extensions/cloudforge/test/deploymentCenter.test.ts extensions/cloudforge/studio/src/outputs.test.ts
+corepack pnpm --dir extensions/cloudforge/studio run check
+corepack pnpm --dir extensions/cloudforge/studio run test
+corepack pnpm --dir extensions/cloudforge/studio run build
+corepack pnpm --dir extensions/cloudforge/studio run dev
+```
+
+Run separately from CloudForge-Backend.
+
+```powershell
+node docs/protocol/fixtures/check-fixtures.mjs
+cargo test --manifest-path service/Cargo.toml
+```
+
+Keep typed host messages, tab indentation in the extension, Rust snake_case, bounded service responses and strict validation. Follow the existing reviewed-input pattern in `extension.ts`. The host forwards the service-issued revision unchanged.
+
+```ts
+const { review, reviewRevision } = inputs.value;
+```
+
+**Always** use Rust workspace grants, revalidate immutable evidence, sanitize error text and preserve keyboard access and focus. **Ask first** for canonical protocol or fixture changes, remote-state operations, new credential storage, live account testing or a change to approval scope. **Never** accept an arbitrary path or credential from the renderer, evaluate arbitrary Terraform in a webview, serialize secrets to logs or weaken engine locking and refresh. The two reviews do not authorize a release, live deployment or a new batch runner.

@@ -41,9 +41,21 @@ export function architectureProviders(architecture: Architecture): Provider[] {
 	return (Object.keys(providerRegions) as Provider[]).filter(provider => present.has(provider));
 }
 
-/** Region a new resource starts in: the architecture's chosen default, else the provider fallback. */
+/** A region inferred from existing resources is only safe when they agree. */
+export function projectRegion(architecture: Architecture, provider: Provider): string {
+	let region = '';
+	for (const resource of architecture.resources) {
+		if (resource.provider !== provider || resource.kind === 'module') { continue; }
+		const value = resource.settings.location || resource.settings.region || resource.region;
+		if (!value || !/^[a-z0-9][a-z0-9 -]*$/i.test(value)) { continue; }
+		if (region && listedRegion(value, [region]) !== region) { return ''; }
+		region = value;
+	}
+	return region;
+}
+
 export function defaultRegionFor(architecture: Architecture, provider: Provider): string {
-	return architecture.defaultRegions?.[provider] ?? providerRegions[provider][0];
+	return architecture.defaultRegions?.[provider] ?? (projectRegion(architecture, provider) || (provider === 'azure' ? '' : providerRegions[provider][0]));
 }
 
 /**
@@ -54,7 +66,7 @@ export function defaultRegionFor(architecture: Architecture, provider: Provider)
  */
 export function placementRegionFor(architecture: Architecture, provider: Provider, parentId?: string): string {
 	const parent = parentId ? architecture.resources.find(resource => resource.id === parentId) : undefined;
-	const inherited = parent?.settings.location || parent?.settings.region || parent?.region;
+	const inherited = parent?.provider === provider && (parent.settings.location || parent.settings.region || parent.region);
 	return inherited ? listedRegion(inherited, providerRegions[provider]) : defaultRegionFor(architecture, provider);
 }
 

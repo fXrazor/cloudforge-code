@@ -16,6 +16,7 @@ import { resourceAddress, type InheritedReference } from './resourceHierarchy.ts
 import { resourceDefinition } from './fixture.ts';
 import type { Architecture, Resource } from './model.ts';
 import { fieldHelpLinks } from './fieldHelp.ts';
+import { FieldIssueMarker } from './FieldIssueMarker.tsx';
 
 export type FieldInheritance = { reference?: InheritedReference; available?: InheritedReference; onInherit: (enabled:boolean)=>void; onReveal?: (id:string)=>void };
 export type FieldList = { binding?: ResourceRefBinding; candidates: ResourceRefCandidate[]; issue?: string; onChange: (items: ListEntry[] | null) => void };
@@ -79,7 +80,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 	return <div className="schema-field" data-field-path={path??name}>
 		<div className="schema-field-heading">
 			<div className="field-label-help">
-			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>{fieldLabel(name)}{definition?.required&&<span className="field-required" aria-hidden="true"> *</span>}</label>
+			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>{fieldLabel(name)}{definition?.required&&<span className="field-required" aria-hidden="true"> *</span>}</label><FieldIssueMarker path={path??name}/>
 			{definition?.writeOnly && <span className="field-meta-badge field-meta-writeonly" title="Write-only (ephemeral): sent on apply and not stored in Terraform state.">write-only</span>}
 			{definition?.deprecated && <span className="field-meta-badge field-meta-deprecated" title="Marked deprecated by the provider schema.">deprecated</span>}
 			{definition?.optionalComputed && <span className="field-meta-badge field-meta-default" title="Optional with a provider-assigned default when omitted.">provider default</span>}
@@ -91,7 +92,7 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
 				<VariablePicker onManageVariables={onManageVariables} sensitiveField={isSensitiveProperty(name,definition?.sensitive)} name={name} variables={variables} selectedId={binding?.variableId} selectedPath={binding?.path} definition={definition} onSelect={onBind}/>
 			</div>:<span className="schema-field-type">{definition?.type??'value'}</span>}
 		</div>
-		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><div className="terraform-configured-head"><strong>Configured in Terraform</strong><code className="terraform-configured-expr" title={terraform.expression}>{terraform.expression}</code></div><ConfiguredValue {...terraform} isName={definition?.name === 'name'}/><div className="terraform-configured-actions">{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}{terraform.onUnlink && <UnlinkTerraform expression={terraform.expression} onUnlink={terraform.onUnlink}/>}</div></div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
+		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><div className="terraform-configured-head"><strong>Calculated by Terraform</strong><code className="terraform-configured-expr" title={terraform.expression}>{terraform.expression}</code></div><ConfiguredValue {...terraform} isName={definition?.name === 'name'}/><div className="terraform-configured-actions">{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}{terraform.onUnlink && <UnlinkTerraform expression={terraform.expression} onUnlink={terraform.onUnlink}/>}</div></div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
 			<span className="inheritance-label"><CornerDownRight size={13}/>Inherited from container</span>
 			<button className="inheritance-source" onClick={()=>inheritance?.onReveal?.(reference.source.id)} title={reference.expression}><img src={'./assets/'+resourceDefinition(reference.source).icon} alt=""/><strong>{reference.source.label||reference.source.name}</strong><span>{reference.attribute}</span></button>
 			<code>{reference.expression}</code><button className="inheritance-override" onClick={fixed}>Use own value</button>

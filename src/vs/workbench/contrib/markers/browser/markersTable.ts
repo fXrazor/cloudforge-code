@@ -173,7 +173,8 @@ class MarkerCodeColumnRenderer implements ITableRenderer<MarkerTableItem, IMarke
 
 				templateData.codeLink.link = {
 					href: element.marker.code.target.toString(true),
-					title: element.marker.code.target.toString(true),
+					// CloudForge: a command link (open the Studio form) shows its label, not the encoded command.
+					title: element.marker.code.target.scheme === 'command' ? element.marker.code.value : element.marker.code.target.toString(true),
 					label: codeLinkLabel.element,
 				};
 			}

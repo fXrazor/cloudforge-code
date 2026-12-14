@@ -677,6 +677,22 @@ export function summarizeWorkingState(working: WorkingState, pendingChanges: rea
 	return { tone: 'clean', title: 'All changes saved', detail: 'Everything is in history.', files, canRecord: false, canvasUnsaved: false };
 }
 
+/**
+ * The history status bar entry (GitLens shows the current line's last change there; CloudForge
+ * shows whether the open architecture's work is in history). Text only, no service call.
+ */
+export function historyStatusBar(working: WorkingState, architectureName: string): { readonly text: string; readonly tooltip: string } {
+	if (working.canvasUnsaved || working.unsavedFiles.length) {
+		const count = working.unsavedFiles.length + (working.canvasUnsaved ? 1 : 0);
+		const what = working.canvasUnsaved && !working.unsavedFiles.length ? 'Canvas edits are' : `${count} unsaved ${count === 1 ? 'change is' : 'changes are'}`;
+		return { text: '$(history) Unsaved', tooltip: `${architectureName}: ${what} not saved yet, so not in history. Save to keep them. Click to open the Restore Center.` };
+	}
+	if (working.recording) {
+		return { text: '$(sync~spin) Adding to history', tooltip: `${architectureName}: saved. History is grouping your latest save into a revision in a moment. Click to open the Restore Center.` };
+	}
+	return { text: '$(history) In history', tooltip: `${architectureName}: everything saved is in history. Click to open the Restore Center.` };
+}
+
 /** What a history check found (`verifyArchitectureHistory`). */
 export interface HistoryHealth {
 	readonly revisions: number;

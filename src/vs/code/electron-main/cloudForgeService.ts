@@ -19,6 +19,9 @@ const maxResponseBytes = 8 * 1024 * 1024;
 const initializeTimeoutMs = 5000;
 const requestTimeoutMs = 30000;
 const shutdownTimeoutMs = 1500;
+const maxPendingRequests = 64;
+const maxTimedOutRequestIds = 128;
+const maxQueuedResponses = maxPendingRequests + maxTimedOutRequestIds;
 const headerEnd = Buffer.from('\r\n\r\n');
 const commitPattern = /^[0-9a-f]{40}$/;
 const hashPattern = /^[0-9a-f]{64}$/;
@@ -57,7 +60,7 @@ export type CloudForgeServiceMethod =
 	| 'startValidationRun' | 'pollValidationRun' | 'cancelValidationRun'
 	| 'previewDraftSave' | 'applyDraftSave' | 'previewFocusedSave' | 'applyFocusedSave' | 'studioInput' | 'readResourceValues' | 'projectEphemeralSnapshot'
 	| 'previewFocusedSaveBatch' | 'applyFocusedSaveBatch' | 'previewBlockMoves'
-	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts'
+	| 'summarizeState' | 'checkCredentialSafety' | 'listCloudConnections' | 'setCloudConnection' | 'storeCloudKey' | 'removeCloudConnection' | 'checkCloudSignIn' | 'listCloudAccounts' | 'listLiveCloudRegions'
 	| 'listProjectSecrets' | 'saveProjectSecret' | 'deleteProjectSecret'
 	| 'inspectDependencies' | 'listCloudRegions' | 'listAzureVmSizes' | 'listAzureAksVersions' | 'listAzureDiskSkus' | 'listAzureVmImages' | 'listAwsInstanceTypes' | 'listAwsEksVersions' | 'listGcpMachineTypes' | 'listGcpGkeVersions' | 'listAzurePostgresSkus' | 'listAwsRdsOfferings' | 'listGcpSqlTiers' | 'listAzureStorageSkus' | 'listAwsAvailabilityZones' | 'listGcpZones' | 'prepareCloudTerminal' | 'listAzureComputeQuotas' | 'listAwsComputeQuotas' | 'listGcpComputeQuotas' | 'listAzureResourceGroups' | 'listAwsVpcs' | 'listGcpNetworks' | 'listAzureKeyVaults' | 'listAzureKeyVaultSecrets' | 'listAwsSecrets' | 'listGcpSecrets' | 'readModule'
 	| 'diffCatalogueSnapshots' | 'auditExportReadiness' | 'exportPortableBundle'
@@ -257,6 +260,7 @@ export function safeServiceError(error: unknown): CloudForgeServiceError {
 
 class CloudForgeResponseReader {
 	private buffer = Buffer.alloc(0);
+	private readonly messages: Record<string, unknown>[] = [];
 	private readonly waiters: { resolve: (message: Record<string, unknown>) => void; reject: (error: Error) => void }[] = [];
 	private failure: Error | undefined;
 
@@ -270,6 +274,10 @@ class CloudForgeResponseReader {
 	}
 
 	readMessage(): Promise<Record<string, unknown>> {
+		const queued = this.messages.shift();
+		if (queued !== undefined) {
+			return Promise.resolve(queued);
+		}
 		if (this.failure) {
 			return Promise.reject(this.failure);
 		}
@@ -293,7 +301,7 @@ class CloudForgeResponseReader {
 
 	private parseFrames(): void {
 		try {
-			while (true) {
+			while (!this.failure) {
 				const delimiter = this.buffer.indexOf(headerEnd);
 				if (delimiter === -1) {
 					if (this.buffer.length >= maxHeaderBytes) {
@@ -318,10 +326,14 @@ class CloudForgeResponseReader {
 				this.buffer = this.buffer.subarray(frameLength);
 				const message = parseObject(body);
 				const waiter = this.waiters.shift();
-				if (!waiter) {
+				if (waiter) {
+					waiter.resolve(message);
+				} else if (this.messages.length < maxQueuedResponses) {
+					// Concurrent responses can coalesce in a single stdout chunk before the pump re-awaits.
+					this.messages.push(message);
+				} else {
 					throw new CloudForgeServiceError('UNEXPECTED_SERVICE_OUTPUT');
 				}
-				waiter.resolve(message);
 			}
 		} catch (error) {
 			this.fail(error instanceof Error ? error : new CloudForgeServiceError('INVALID_FRAME'));
@@ -333,12 +345,31 @@ class CloudForgeResponseReader {
 			return;
 		}
 		this.failure = error;
+		this.messages.length = 0;
 		for (const waiter of this.waiters.splice(0)) {
 			waiter.reject(error);
 		}
 		this.onFailure(error);
 	}
 }
+
+interface PendingRpc {
+	readonly resolve: (value: unknown) => void;
+	readonly reject: (error: Error) => void;
+	readonly timer: ReturnType<typeof setTimeout>;
+}
+
+type SpawnServiceProcess = (
+	command: string,
+	args: readonly string[],
+	options: {
+		readonly cwd: string;
+		readonly env: Record<string, string>;
+		readonly shell: false;
+		readonly windowsHide: true;
+		readonly stdio: ['pipe', 'pipe', 'pipe'];
+	}
+) => ChildProcessWithoutNullStreams;
 
 export class CloudForgeServiceProcess {
 	private child: ChildProcessWithoutNullStreams | undefined;
@@ -347,11 +378,16 @@ export class CloudForgeServiceProcess {
 	private startPromise: Promise<void> | undefined;
 	private stopPromise: Promise<void> | undefined;
 	private responseReader: CloudForgeResponseReader | undefined;
-	private requestQueue: Promise<void> = Promise.resolve();
+	private readonly pendingRequests = new Map<string, PendingRpc>();
+	private readonly timedOutRequestIds = new Set<string>();
 	private nextRequestId = 0;
 	private ready = false;
 
-	constructor(private readonly appRoot: string, private readonly logService: ILogService) { }
+	constructor(
+		private readonly appRoot: string,
+		private readonly logService: ILogService,
+		private readonly spawnProcess: SpawnServiceProcess = spawn
+	) { }
 
 	start(): Promise<void> {
 		return this.startPromise ??= this.startCore();
@@ -366,7 +402,7 @@ export class CloudForgeServiceProcess {
 				return;
 			}
 
-			const child = this.child = spawn(executable, [], {
+			const child = this.child = this.spawnProcess(executable, [], {
 				cwd: directory,
 				env: cloudForgeServiceEnvironment(process.env),
 				shell: false,
@@ -381,14 +417,16 @@ export class CloudForgeServiceProcess {
 				child.on('error', () => reject(new CloudForgeServiceError('SERVICE_SPAWN_FAILED')));
 			});
 
+			let reader: CloudForgeResponseReader | undefined;
 			await withTimeout((async () => {
 				await started;
 				if (this.stopping) {
 					return;
 				}
-				const reader = this.responseReader = new CloudForgeResponseReader(child.stdout, error => {
+				reader = this.responseReader = new CloudForgeResponseReader(child.stdout, error => {
 					if (!this.stopping) {
 						this.logService.error('[CloudForge Service] ' + (error instanceof CloudForgeServiceError ? error.code : 'SERVICE_PROTOCOL_FAILED'));
+						this.failAllPending(error);
 						void this.stop();
 					}
 				});
@@ -412,11 +450,12 @@ export class CloudForgeServiceProcess {
 					throw new CloudForgeServiceError('SERVICE_COMMIT_MISMATCH');
 				}
 			})(), initializeTimeoutMs, 'INITIALIZE_TIMEOUT');
-			if (this.stopping) {
+			if (this.stopping || !reader) {
 				return;
 			}
 
 			this.ready = true;
+			void this.pumpResponses(reader);
 			void this.closed.then(() => {
 				if (!this.stopping) {
 					this.logService.error('[CloudForge Service] SERVICE_EXITED');
@@ -431,13 +470,44 @@ export class CloudForgeServiceProcess {
 		}
 	}
 
-	call(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
-		const request = this.requestQueue.then(async () => {
-			await this.startPromise;
-			return this.performRequest(method, params, timeoutMs);
+	async call(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
+		await this.startPromise;
+		const child = this.child;
+		if (!this.ready || this.stopping || !child || !this.responseReader) {
+			throw new CloudForgeServiceError('SERVICE_UNAVAILABLE');
+		}
+		if (this.pendingRequests.size >= maxPendingRequests) {
+			throw new CloudForgeServiceError('LIMIT_EXCEEDED');
+		}
+		const id = 'request-' + (++this.nextRequestId);
+		const frame = frameRequest(id, method, params);
+		return new Promise<unknown>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				if (!this.pendingRequests.delete(id)) {
+					return;
+				}
+				this.recordTimedOutRequestId(id);
+				reject(new CloudForgeServiceError('REQUEST_TIMEOUT'));
+			}, timeoutMs);
+			this.pendingRequests.set(id, { resolve, reject, timer });
+			const onStdinFailure = (): void => {
+				if (!this.pendingRequests.delete(id)) {
+					return;
+				}
+				clearTimeout(timer);
+				void this.stop();
+				reject(new CloudForgeServiceError('SERVICE_STDIN_FAILED'));
+			};
+			try {
+				child.stdin.write(frame, error => {
+					if (error) {
+						onStdinFailure();
+					}
+				});
+			} catch {
+				onStdinFailure();
+			}
 		});
-		this.requestQueue = request.then(() => undefined, () => undefined);
-		return request;
 	}
 
 	stop(): Promise<void> {
@@ -445,42 +515,78 @@ export class CloudForgeServiceProcess {
 		return this.stopPromise ??= this.shutdown();
 	}
 
-	private async performRequest(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
-		const child = this.child;
-		const reader = this.responseReader;
-		if (!this.ready || this.stopping || !child || !reader) {
-			throw new CloudForgeServiceError('SERVICE_UNAVAILABLE');
-		}
-		const id = 'request-' + (++this.nextRequestId);
-		const frame = frameRequest(id, method, params);
-		const responsePromise = withTimeout(reader.readMessage(), timeoutMs, 'REQUEST_TIMEOUT');
+	private async pumpResponses(reader: CloudForgeResponseReader): Promise<void> {
 		try {
-			child.stdin.write(frame);
-		} catch {
-			await this.stop();
-			throw new CloudForgeServiceError('SERVICE_STDIN_FAILED');
-		}
-		let response: Record<string, unknown>;
-		try {
-			response = await responsePromise;
-		} catch (error) {
-			if (error instanceof CloudForgeServiceError && error.code === 'REQUEST_TIMEOUT') {
-				await this.stop();
+			while (!this.stopping) {
+				const response = await reader.readMessage();
+				if (
+					response.jsonrpc !== '2.0'
+					|| typeof response.id !== 'string'
+					|| (response.result === undefined) === (response.error === undefined)
+				) {
+					this.failProtocolError();
+					return;
+				}
+				const pending = this.pendingRequests.get(response.id);
+				if (pending) {
+					this.pendingRequests.delete(response.id);
+					clearTimeout(pending.timer);
+					if (response.error !== undefined) {
+						pending.reject(safeServiceError(response.error));
+					} else {
+						pending.resolve(response.result);
+					}
+					continue;
+				}
+				if (this.timedOutRequestIds.delete(response.id)) {
+					continue;
+				}
+				this.failProtocolError();
+				return;
 			}
-			throw error;
+		} catch (error) {
+			const failure = error instanceof Error ? error : new CloudForgeServiceError('SERVICE_PROTOCOL_FAILED');
+			this.failAllPending(failure);
+			if (!this.stopping) {
+				void this.stop();
+			}
 		}
-		if (response.jsonrpc !== '2.0' || response.id !== id || (response.result === undefined) === (response.error === undefined)) {
-			await this.stop();
-			throw new CloudForgeServiceError('INVALID_RPC_RESPONSE');
+	}
+
+	private failProtocolError(): void {
+		if (!this.stopping) {
+			this.logService.error('[CloudForge Service] INVALID_RPC_RESPONSE');
 		}
-		if (response.error !== undefined) {
-			throw safeServiceError(response.error);
+		this.failAllPending(new CloudForgeServiceError('INVALID_RPC_RESPONSE'));
+		void this.stop();
+	}
+
+	private failAllPending(error: Error): void {
+		if (this.pendingRequests.size === 0) {
+			return;
 		}
-		return response.result;
+		const entries = [...this.pendingRequests.values()];
+		this.pendingRequests.clear();
+		for (const pending of entries) {
+			clearTimeout(pending.timer);
+			pending.reject(error);
+		}
+	}
+
+	private recordTimedOutRequestId(id: string): void {
+		this.timedOutRequestIds.add(id);
+		if (this.timedOutRequestIds.size > maxTimedOutRequestIds) {
+			const oldest = this.timedOutRequestIds.values().next().value;
+			if (oldest !== undefined) {
+				this.timedOutRequestIds.delete(oldest);
+			}
+		}
 	}
 
 	private async shutdown(): Promise<void> {
 		this.ready = false;
+		this.failAllPending(new CloudForgeServiceError('SERVICE_STOPPED'));
+		this.timedOutRequestIds.clear();
 		this.responseReader?.dispose();
 		const { child, closed } = this;
 		if (!child || !closed) {

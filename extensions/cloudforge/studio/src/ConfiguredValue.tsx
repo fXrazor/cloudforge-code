@@ -194,9 +194,10 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 			<p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
 			{builderToggle}
 		</div>}
-		{suffix && dependencies ? <details className="expression-dependencies"><summary>Expression references</summary>{dependencies}</details> : dependencies}
+		{suffix && dependencies ? <details className="expression-dependencies"><summary>Where this value comes from</summary>{dependencies}</details> : dependencies}
 		{onChange && parsed.kind !== 'unsupported' && editing && (
 					<div className="expression-builder" role="region" aria-label="Structured Terraform expression builder">
+						<p className="field-help">An expression calculates a value from inputs or other resources. For example, <code>var.region</code> uses the region set in Variables.</p>
 						<div className="expression-builder-modes" role="group" aria-label="Expression form">
 							<button type="button" className="quiet-button" title={modeHelp.varRef} aria-pressed={draft.kind === 'varRef'} onClick={() => switchMode('varRef')}>Variable</button>
 							<button type="button" className="quiet-button" title={modeHelp.resourceAttrRef} aria-pressed={draft.kind === 'resourceAttrRef'} onClick={() => switchMode('resourceAttrRef')}>Resource attribute</button>
@@ -324,7 +325,7 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 					</div>
 		)}
 		{parsed.kind === 'unsupported' && (
-			<p className="field-help expression-raw-note">Complex Terraform expression — preserved verbatim; edit in the Terraform pane.</p>
+			<p className="field-help expression-raw-note">Edit this expression in the Terraform pane. Studio keeps the original code.</p>
 		)}
 	</div>;
 }

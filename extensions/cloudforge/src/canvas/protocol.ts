@@ -9,6 +9,7 @@
 
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
+import type { DeploymentView } from '../deploy/deployment';
 import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 
 /** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
@@ -191,6 +192,7 @@ export interface CanvasCloudRegion {
 }
 
 export interface CanvasCloudRegionsPayload {
+	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'signInRequired' | 'unlinked' | 'changed' | 'timedOut';
 	readonly provider: 'azure' | 'aws' | 'google';
 	readonly source: 'authenticatedScopeApi' | 'bundledPublicFallback';
 	readonly refreshedAt: string;
@@ -811,6 +813,8 @@ export interface CanvasLiveProjectionPayload {
 }
 
 export interface CanvasViewState {
+	readonly libraryProvider?: 'azure' | 'aws' | 'gcp';
+	readonly defaultRegions?: Partial<Record<'azure' | 'aws' | 'gcp', string>>;
 	readonly mode: CanvasViewMode;
 	readonly theme: CanvasTheme;
 	readonly grid: CanvasGridMode;
@@ -1072,6 +1076,8 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'selectNode';
 		readonly nodeId: string | null;
+		/** Opens the form on this field and marks it (a Problems row was clicked). */
+		readonly fieldPath?: string;
 	}
 	| {
 		readonly type: 'notice';
@@ -1130,7 +1136,7 @@ export type ExtensionToWebviewMessage =
 	}
 	| {
 		readonly type: 'catalogueTypes';
-		readonly types: CanvasCatalogueTypes;
+		readonly types: readonly CanvasCatalogueTypes[];
 	}
 	| {
 		/** Rust `readResourceValues` result for the current graph revision (passed through; Studio validates). */
@@ -1241,9 +1247,6 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasGcpNetworksPayload;
 	}
 	| {
-		readonly type: 'clearLiveOfferings';
-	}
-	| {
 		readonly type: 'dependencyReport';
 		readonly report: CanvasDependencyReport | null;
 	}
@@ -1275,6 +1278,11 @@ export type ExtensionToWebviewMessage =
 		readonly type: 'enginePlanReport';
 		readonly report: CanvasEnginePlanReport | null;
 		readonly error?: string;
+	}
+	| {
+		/** The latest state of this architecture's guarded deploy, for the Deployment Centre. */
+		readonly type: 'deployment';
+		readonly deployment: DeploymentView;
 	}
 	| {
 		readonly type: 'offlineMirrorReadiness';
@@ -1350,7 +1358,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'chooseAzureSubscription' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
@@ -1393,6 +1401,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestBlockMovePreview'; readonly moves: readonly { readonly address: string; readonly toFile: string }[] }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }
@@ -1518,6 +1527,8 @@ export interface CanvasCheckFinding {
 	readonly resourceId: string;
 	readonly severity: 'error' | 'warning';
 	readonly message: string;
+	/** The form field the check is about (`address_prefixes`, `security_rule.priority`), when it names one. */
+	readonly path?: string;
 }
 
 function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | undefined {
@@ -1530,7 +1541,12 @@ function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | unde
 			|| typeof item.message !== 'string' || !item.message || item.message.length > 2000) {
 			return undefined;
 		}
-		findings.push({ resourceId: item.resourceId, severity: item.severity, message: item.message });
+		if (item.path !== undefined && (typeof item.path !== 'string' || !item.path || item.path.length > 256)) {
+			return undefined;
+		}
+		findings.push(typeof item.path === 'string'
+			? { resourceId: item.resourceId, severity: item.severity, message: item.message, path: item.path }
+			: { resourceId: item.resourceId, severity: item.severity, message: item.message });
 	}
 	return findings;
 }
@@ -1629,6 +1645,15 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 	const focusedWorkspaceOpen = typeof value.focusedWorkspaceOpen === 'boolean' && selectedId !== null ? value.focusedWorkspaceOpen : false;
 	const inspectorOpen = typeof value.inspectorOpen === 'boolean' ? value.inspectorOpen : fallback.inspectorOpen;
 	const listOpen = typeof value.listOpen === 'boolean' ? value.listOpen : fallback.listOpen;
+	const defaultRegions: NonNullable<CanvasViewState['defaultRegions']> = {};
+	if (isRecord(value.defaultRegions)) {
+		for (const provider of ['azure', 'aws', 'gcp'] as const) {
+			const region = value.defaultRegions[provider];
+			if (typeof region === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9 ()_.-]{0,127}$/.test(region)) {
+				defaultRegions[provider] = region;
+			}
+		}
+	}
 	const snapToGrid = typeof value.snapToGrid === 'boolean' ? value.snapToGrid : fallback.snapToGrid;
 
 	const collapsedGroups: string[] = [];
@@ -1854,6 +1879,8 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		nodePositions,
 		checkpoints,
 		sampleContext,
+		...(value.libraryProvider === 'azure' || value.libraryProvider === 'aws' || value.libraryProvider === 'gcp' ? { libraryProvider: value.libraryProvider } : {}),
+		...(Object.keys(defaultRegions).length ? { defaultRegions } : {}),
 		...(graph ? { graph } : {}),
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
@@ -2143,6 +2170,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'requestModule', modulePath };
 		}
+		case 'requestLiveRegions':
+			return (value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google') && Object.keys(value).length === 2
+				? { type: 'requestLiveRegions', provider: value.provider } : undefined;
 		case 'requestAzureVmSizes':
 		case 'requestAzureVmPrices':
 		case 'requestAzureAksVersions':
@@ -2303,6 +2333,9 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				: undefined;
 		}
 		case 'runHostAction':
+			if (value.action === 'chooseAzureSubscription') {
+				return Object.keys(value).length === 2 ? { type: 'runHostAction', action: 'chooseAzureSubscription' } : undefined;
+			}
 			if (
 				value.action !== 'formatArchitecture'
 				&& value.action !== 'exportPortableBundle'

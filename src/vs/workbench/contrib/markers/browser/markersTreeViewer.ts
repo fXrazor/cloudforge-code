@@ -400,7 +400,9 @@ class MarkerWidget extends Disposable {
 					const container = dom.$('.marker-code');
 					const code = this.disposables.add(new HighlightedLabel(container));
 					const link = marker.code.target.toString(true);
-					this.disposables.add(new Link(parent, { href: link, label: container, title: link }, undefined, this._hoverService, this._openerService));
+					// CloudForge: a command link (open the Studio form) shows its label, not the encoded command.
+					const title = marker.code.target.scheme === 'command' ? marker.code.value : link;
+					this.disposables.add(new Link(parent, { href: link, label: container, title }, undefined, this._hoverService, this._openerService));
 					const codeMatches = filterData && filterData.codeMatches || [];
 					code.set(marker.code.value, codeMatches);
 				}
