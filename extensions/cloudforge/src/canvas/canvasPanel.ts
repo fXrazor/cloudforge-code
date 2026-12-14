@@ -303,6 +303,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private notice: CanvasNotice | null = null;
 	private pendingValidation: { readonly scope: 'architecture' | 'resource'; readonly nodeId?: string } | undefined;
 	private pendingSelectNodeId: string | undefined;
+	private pendingSelectFieldPath: string | undefined;
 	private pendingOpenExport = false;
 	private pendingOpenTemplates = false;
 	private studioRestoreRequest: { requestId: number; workspaceId: string; architectureId: string; planToken?: string } | undefined;
@@ -522,7 +523,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	/** Opens or reveals the Architecture Canvas and selects a specific resource node. */
-	revealNode(graph: CanvasGraphSnapshot | undefined, nodeId: string): void {
+	revealNode(graph: CanvasGraphSnapshot | undefined, nodeId: string, fieldPath?: string): void {
+		this.pendingSelectFieldPath = fieldPath;
 		if (!this.panel) {
 			this.pendingSelectNodeId = nodeId;
 			this.show(graph, false);
@@ -534,7 +536,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
 		if (this.ready) {
-			this.post({ type: 'selectNode', nodeId });
+			this.post(fieldPath ? { type: 'selectNode', nodeId, fieldPath } : { type: 'selectNode', nodeId });
+			this.pendingSelectFieldPath = undefined;
 		} else {
 			this.pendingSelectNodeId = nodeId;
 		}
@@ -738,6 +741,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.setDirty(false);
 				this.saveActive = false;
 				this.pendingSelectNodeId = undefined;
+				this.pendingSelectFieldPath = undefined;
 				this.pendingOpenExport = false;
 				this.pendingOpenTemplates = false;
 				if (!this.graph || !this.tab || this.tab.isCurrent(this.graph)) {
@@ -853,8 +857,10 @@ export class CloudForgeCanvasPanel implements Disposable {
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
+					const fieldPath = this.pendingSelectFieldPath;
 					this.pendingSelectNodeId = undefined;
-					this.post({ type: 'selectNode', nodeId: selectId });
+					this.pendingSelectFieldPath = undefined;
+					this.post(fieldPath ? { type: 'selectNode', nodeId: selectId, fieldPath } : { type: 'selectNode', nodeId: selectId });
 				}
 				if (this.host.onLoadCatalogueSnapshots) {
 					void this.host.onLoadCatalogueSnapshots().then(snapshots => {
@@ -2247,7 +2253,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
-	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
+	revealNode(graph: CanvasGraphSnapshot, nodeId: string, fieldPath?: string): void { this.forGraph(graph).revealNode(graph, nodeId, fieldPath); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
 	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }

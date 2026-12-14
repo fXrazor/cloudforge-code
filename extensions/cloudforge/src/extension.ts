@@ -6,7 +6,10 @@
 import { randomBytes } from 'node:crypto';
 import { selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
+import { issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND } from './canvas/issueLinks';
 import {
+	CodeAction,
+	CodeActionKind,
 	commands,
 	ConfigurationTarget,
 	Diagnostic,
@@ -860,6 +863,14 @@ export function activate(context: ExtensionContext): void {
 		return DiagnosticSeverity.Information;
 	}
 
+	/** The Problems code for a row about one resource: its address (and field), a link that opens the Studio form there. */
+	function issueCode(architectureId: string, node: GraphNode, fieldPath: string | undefined, fallback?: string): Diagnostic['code'] {
+		return {
+			value: fallback ? `${fallback} · ${issueCodeLabel(node, fieldPath)}` : issueCodeLabel(node, fieldPath),
+			target: Uri.parse(issueCommandLink({ architectureId, resourceId: node.id, fieldPath })),
+		};
+	}
+
 	let architectureDiagnosticsWorkspace: string | undefined;
 	const architectureDiagnosticsById = new Map<string, { readonly errors: number; readonly warnings: number }>();
 	const lintDiagnosticsByArchId = new Map<string, { readonly errors: number; readonly warnings: number }>();
@@ -932,7 +943,9 @@ export function activate(context: ExtensionContext): void {
 			// Each diagnostic sits where the service found it, so identical messages are not folded into one row.
 			const diag = new Diagnostic(d.source ? lineRange(d.source.line, d.source.column) : zeroRange, d.message, toVsSeverity(d.severity));
 			diag.source = 'CloudForge';
-			diag.code = d.code;
+			// Name the resource whose block holds the line, and link the row to its Studio form.
+			const owner = nodeForLocation(graph.nodes, d.source?.file, d.source?.line);
+			diag.code = owner ? issueCode(graph.architectureId, owner, undefined, d.code) : d.code;
 			// Without a file the diagnostic is still counted; it has no Problems row (as before).
 			pushDiag(d.source ? fileUri(d.source.file) : undefined, diag);
 		}
@@ -947,7 +960,10 @@ export function activate(context: ExtensionContext): void {
 				const msg = d.detail ? `${d.summary}: ${d.detail}` : d.summary;
 				const diag = new Diagnostic(range, msg, toVsSeverity(d.severity));
 				diag.source = cliReport.engine === 'openTofu' ? 'CloudForge (OpenTofu)' : 'CloudForge (Terraform)';
-				if (d.address) {
+				const owner = nodeForAddress(graph.nodes, d.address) ?? nodeForLocation(graph.nodes, d.filename, d.line);
+				if (owner) {
+					diag.code = issueCode(graph.architectureId, owner, undefined);
+				} else if (d.address) {
 					diag.code = d.address;
 				}
 				pushDiag(uri, diag);
@@ -993,9 +1009,12 @@ export function activate(context: ExtensionContext): void {
 			if (!folder || !rel || !isValidTfFileName(rel)) { continue; }
 			const uri = Uri.joinPath(folder, rel);
 			const line = node?.sourceLine && node.sourceLine > 0 ? node.sourceLine - 1 : 0;
-			const label = node ? (node.resourceType ? `${node.resourceType}.${node.name}` : node.name) : undefined;
-			const diag = new Diagnostic(new Range(line, 0, line, 0), label ? `${label}: ${finding.message}` : finding.message, finding.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
+			// The code names the resource and field; clicking it opens the Studio form on that field.
+			const diag = new Diagnostic(new Range(line, 0, line, 0), finding.message, finding.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning);
 			diag.source = 'CloudForge canvas';
+			if (node) {
+				diag.code = issueCode(architectureId, node, finding.path);
+			}
 			const bucket = byUri.get(uri.toString()) ?? { uri, list: [] };
 			bucket.list.push(diag);
 			byUri.set(uri.toString(), bucket);
@@ -3253,6 +3272,48 @@ export function activate(context: ExtensionContext): void {
 		const graph = provider.getGraph();
 		canvas.show(graph ? toCanvasSnapshot(graph, currentArchitectureName) : undefined, false);
 	}));
+	// A Problems row's code link (and the quick fix below) open the Studio form on the issue's field.
+	context.subscriptions.push(commands.registerCommand(SHOW_ISSUE_COMMAND, (...args: unknown[]) => {
+		const target = parseIssueTarget(args);
+		const graph = provider.getGraph();
+		if (!target) {
+			return;
+		}
+		if (!graph || graph.architectureId !== target.architectureId) {
+			void window.showInformationMessage(l10n.t('Open this architecture in CloudForge to see the issue in the Studio form.'));
+			return;
+		}
+		if (!graph.nodes.some(node => node.id === target.resourceId)) {
+			void window.showInformationMessage(l10n.t('This resource is no longer in the architecture. Run the checks again.'));
+			return;
+		}
+		canvas.revealNode(toCanvasSnapshot(graph, currentArchitectureName), target.resourceId, target.fieldPath);
+	}));
+	context.subscriptions.push(languages.registerCodeActionsProvider({ pattern: '**/*.{tf,tf.json}' }, {
+		provideCodeActions(_document, _range, codeActionContext) {
+			const actions: CodeAction[] = [];
+			const seen = new Set<string>();
+			for (const diagnostic of codeActionContext.diagnostics) {
+				const code = diagnostic.code;
+				if (typeof code !== 'object' || code.target.scheme !== 'command' || code.target.path !== SHOW_ISSUE_COMMAND) {
+					continue;
+				}
+				let args: unknown;
+				try { args = JSON.parse(code.target.query); } catch { continue; }
+				const target = Array.isArray(args) ? parseIssueTarget(args) : undefined;
+				const key = target && JSON.stringify(target);
+				if (!target || !key || seen.has(key)) {
+					continue;
+				}
+				seen.add(key);
+				const action = new CodeAction(target.fieldPath ? l10n.t('Show {0} in the Studio form', target.fieldPath) : l10n.t('Show this resource in the Studio form'), CodeActionKind.QuickFix);
+				action.diagnostics = [diagnostic];
+				action.command = { command: SHOW_ISSUE_COMMAND, title: action.title, arguments: args as unknown[] };
+				actions.push(action);
+			}
+			return actions;
+		},
+	}, { providedCodeActionKinds: [CodeActionKind.QuickFix] }));
 	context.subscriptions.push(commands.registerCommand('cloudforge.revealNodeInCanvas', async (arg?: unknown) => {
 		const graph = provider.getGraph();
 		if (!graph || graph.nodes.length === 0) {

@@ -1076,6 +1076,8 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'selectNode';
 		readonly nodeId: string | null;
+		/** Opens the form on this field and marks it (a Problems row was clicked). */
+		readonly fieldPath?: string;
 	}
 	| {
 		readonly type: 'notice';
@@ -1520,6 +1522,8 @@ export interface CanvasCheckFinding {
 	readonly resourceId: string;
 	readonly severity: 'error' | 'warning';
 	readonly message: string;
+	/** The form field the check is about (`address_prefixes`, `security_rule.priority`), when it names one. */
+	readonly path?: string;
 }
 
 function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | undefined {
@@ -1532,7 +1536,12 @@ function parseCanvasChecks(value: unknown): readonly CanvasCheckFinding[] | unde
 			|| typeof item.message !== 'string' || !item.message || item.message.length > 2000) {
 			return undefined;
 		}
-		findings.push({ resourceId: item.resourceId, severity: item.severity, message: item.message });
+		if (item.path !== undefined && (typeof item.path !== 'string' || !item.path || item.path.length > 256)) {
+			return undefined;
+		}
+		findings.push(typeof item.path === 'string'
+			? { resourceId: item.resourceId, severity: item.severity, message: item.message, path: item.path }
+			: { resourceId: item.resourceId, severity: item.severity, message: item.message });
 	}
 	return findings;
 }
