@@ -1,6 +1,12 @@
 # CloudForge Code OSS handoff
 
 
+### Resource form layout pass (14 December, branch `claude/project-thread-guyxdz`)
+
+- `studio/src/ResourceFields.tsx`: Basics "Required X of Y" is now a compact pill with a progress track (`.required-progress`, jumps to the next empty required field, says "Required done" when complete). Missing required blocks show a warning callout (`.required-block-callout`) with an "Add <block>" button instead of a disabled-looking text button.
+- `studio/src/editor-refinement.css` (end of file): Name field aligned to the section edge (14 px in the inspector, 0 in Configure), "Review Terraform" no longer wraps, Configure columns give parameters more room (code max 38vw, params min 420 px), Value/Variable toggle is a light pill.
+- Screenshots before/after: project files `forms/`. Studio 572 pass, tsc clean.
+
 ### Codex carry: palette, regions and forms (14 December, branch `claude/project-thread-guyxdz`)
 
 Carried from Codex's uncommitted worktree `C:\Users\dalep\.codex\worktrees\d3f9\CloudForge-Code` (pushed as-is to `claude/project-thread-0pwmil` ef32c20). Taken: resource palette per downloaded schema, per-architecture region defaults and library provider in view state, deferred catalogue/icon loading with shared in-flight reads, form field distinctions (cloud names, block labels, expressions), Check live regions (desktop side), and `invalidateOfferings` replacing `clearLiveOfferings`. Left out: the duplicate in-canvas Deployment Centre from 0pwmil (Dale chose the Deployment Studio on 13 Dec). **Check live needs the backend `listLiveCloudRegions` method, which is still uncommitted in Codex's backend worktree (`inputs-d3f9`, base f6256227).** Until that lands, Check live falls back to the offline list and says the lookup failed. Codex's notes follow.

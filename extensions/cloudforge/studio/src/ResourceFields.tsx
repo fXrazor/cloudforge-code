@@ -844,7 +844,8 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 				const scrollToBlocks = () => document.querySelector('.nested-blocks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 				return <>
 				<details className="form-section" open>
-					<summary>Basics{progress.total > 0 && <button type="button" className="quiet-button" disabled={progress.done === progress.total} onClick={event => {
+					<summary>Basics{progress.total > 0 && <button type="button" className={'required-progress' + (progress.done === progress.total ? ' is-complete' : '')} aria-label={progress.done === progress.total ? 'All required fields are filled' : 'Go to the next required field (' + progress.done + ' of ' + progress.total + ' filled)'} disabled={progress.done === progress.total} onClick={event => {
+							event.preventDefault();
 							const control = Array.from(event.currentTarget.closest('.resource-fields')!.querySelectorAll<HTMLInputElement>('[aria-required="true"]')).find(input => !input.value.trim());
 							if (control) {
 								for (let parent = control.parentElement; parent; parent = parent.parentElement) {
@@ -852,7 +853,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 								}
 								control.focus();
 							}
-						}}>Required {progress.done} of {progress.total}</button>}</summary>
+						}}><span className="required-progress-track" aria-hidden="true"><span style={{ width: Math.round(progress.done / progress.total * 100) + '%' }}/></span>{progress.done === progress.total ? 'Required done' : 'Required ' + progress.done + '/' + progress.total}</button>}</summary>
 					<div className="form-section-body">
 						{(regionField || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name={'Region'} value={listedRegion(currentRegion, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => {
 							dispatch({ type: 'update', id: resource.id, patch: regionPatch(resource.settings, regionField, value) });
@@ -867,7 +868,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
 							<div className="nested-block-body">{pool.map(([name, value]) => field(name, value))}</div>
 						</details>}
-						{requiredBlocks.map(definition => <button key={definition.type} type="button" className="quiet-button" onClick={scrollToBlocks}>{fieldLabel(definition.type)} — required block, add below</button>)}
+						{requiredBlocks.map(definition => <div key={definition.type} className="required-block-callout" role="note">
+							<span className="required-block-dot" aria-hidden="true"/>
+							<span className="required-block-text"><strong>{fieldLabel(definition.type)}</strong> is required before Terraform can plan this resource.</span>
+							<button type="button" className="required-block-action" onClick={scrollToBlocks}>Add {fieldLabel(definition.type)}</button>
+						</div>)}
 					</div>
 				</details>
 				{(architecture || connections.length > 0) && <details className="form-section" open={!!resource.parentId || sectionOpenState('recommended', sectionState(connections))}>
