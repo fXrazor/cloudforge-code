@@ -18,7 +18,7 @@ export interface VariableDefinition {
 	typeConstraint?: string;
 }
 const reserved = new Set(['source', 'version', 'providers', 'count', 'for_each', 'lifecycle', 'depends_on', 'locals']);
-const NON_SENSITIVE_PROPERTY = /(?:^(?:enable|disable)[_ ]|[_ ](?:enabled|disabled|ttl|id|ids)$|(?:^|[_ ])public[_ ]?key(?:$|[_ ]))/i;
+const NON_SENSITIVE_PROPERTY = /(?:^(?:enable|disable)[_ ]|[_ ](?:enabled|disabled|ttl|id|ids|arn|arns|arn_list|type|version)$|(?:^|[_ ])public[_ ]?key(?:$|[_ ]))/i;
 const SENSITIVE_PROPERTY = /(?:password|passwd|secret|token|private[_ ]?key|access[_ ]?key|api[_ ]?key|connection[_ ]?string|sas[_ ]|passphrase|shared[_ ]?key|raw[_ ]?key|custom[_ ]?data)/i;
 export const isSensitiveProperty = (name: string, declared = false): boolean => declared || (!NON_SENSITIVE_PROPERTY.test(name) && SENSITIVE_PROPERTY.test(name));
 const SENSITIVE_EXPR_PATTERN = /^(?:(?:var|local)\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*|(?:data\.[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*|azurerm_key_vault_secret\.[A-Za-z_][A-Za-z0-9_-]*)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+)$/;
@@ -120,7 +120,7 @@ function finiteJson(value: VariableValue): boolean {
  return value === null || typeof value === 'string' || typeof value === 'boolean';
 }
 
-function hclValue(value: VariableValue): string {
+export function hclValue(value: VariableValue): string {
  if (Array.isArray(value)) { return '[' + value.map(hclValue).join(', ') + ']'; }
  if (value !== null && typeof value === 'object') {
   return '{ ' + Object.entries(value).map(([key, item]) => `${hclValue(key)} = ${hclValue(item)}`).join(', ') + ' }';
@@ -173,6 +173,12 @@ export function importVariableDraft(source: string, current: VariableDefinition[
 	});
 	if (!imported.length) { throw new Error('No variable declarations or assignments were found.'); }
 	if (new Set(imported.map(variable => variable.name)).size !== imported.length) { throw new Error('The import contains duplicate variable names.'); }
+	for (const variable of imported) {
+		if ((isSensitiveProperty(variable.name, variable.sensitive) && (variable.value !== undefined || variable.defaultValue !== undefined))
+			|| /PRIVATE KEY|-----BEGIN/i.test(JSON.stringify([variable.defaultValue, variable.value]))) {
+			throw new Error('Remove protected values before import. Bind secrets in Variables.');
+		}
+	}
 	for (const variable of imported) { const error = variableError(variable, imported); if (error) { throw new Error(error); } }
 	return imported;
 }
