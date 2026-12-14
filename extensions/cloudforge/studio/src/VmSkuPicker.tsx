@@ -19,7 +19,7 @@ export function VmSkuPicker({ payload, value, onSelect, prices, os = 'linux' }: 
 	const ordered = cheapestFirst && hasPrices ? sortSkusByPrice(skus, prices, os) : skus;
 	const filteredSkus = filterAzureVmSkus(ordered, query, !hideRestricted, 50);
 	const notice = vmPricesNotice(prices, os);
-	return <ContextPopover label={'Choose VM size in ' + location} description={'Filter live sizes and select one to update this resource.'}>
+	return <ContextPopover label={'Browse sizes'} description={'Filter live sizes in ' + location + ' and select one to update this resource.'}>
 		<label className={'live-sku-toggle'}><input type={'checkbox'} checked={hideRestricted} onChange={event => setHideRestricted(event.target.checked)} /> Hide restricted</label>
 		{hasPrices && <label className={'live-sku-toggle'}><input type={'checkbox'} checked={cheapestFirst} onChange={event => setCheapestFirst(event.target.checked)} /> Cheapest first</label>}
 		<input type={'search'} className={'live-sku-search'} aria-label={'Filter Azure VM SKUs'} placeholder={'Filter SKUs (e.g. D2s_v5, B2s)'} value={query} onChange={event => setQuery(event.target.value)} />
