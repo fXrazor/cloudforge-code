@@ -63,6 +63,22 @@
 					"default": "USD",
 					"markdownDescription": "%config.pricing.currency%"
 				},
+				"cloudforge.pricing.awsRegion": {
+					"type": "string",
+					"default": "us-east-1",
+					"pattern": "^[a-z]{2}(-[a-z]+)+-\\d$",
+					"markdownDescription": "%config.pricing.awsRegion%"
+				},
+				"cloudforge.pricing.aws": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.aws%"
+				},
+				"cloudforge.pricing.google": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.pricing.google%"
+				},
 				"cloudforge.history.maxRevisions": {
 					"type": "integer",
 					"default": 500,
@@ -943,6 +959,23 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "cloudforge.finops.openDashboard",
+				"title": "%command.finops.openDashboard%",
+				"category": "%displayName%",
+				"icon": "$(graph)"
+			},
+			{
+				"command": "cloudforge.finops.refresh",
+				"title": "%command.finops.refresh%",
+				"category": "%displayName%",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "cloudforge.finops.clearPriceCache",
+				"title": "%command.finops.clearPriceCache%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.openDeploymentCenter",
 				"title": "%command.openDeploymentCenter%",
 				"category": "%displayName%",
@@ -1139,6 +1172,14 @@
 				{
 					"id": "cloudforge.account.google",
 					"name": "%view.account.google%"
+				}
+			],
+			"cloudforge-finops": [
+				{
+					"id": "cloudforge.finops",
+					"name": "%view.finops%",
+					"type": "webview",
+					"icon": "resources/finops/finops-mark.svg"
 				}
 			],
 			"cloudforge-deploy": [
@@ -1638,6 +1679,21 @@
 					"group": "navigation@2"
 				},
 				{
+					"command": "cloudforge.finops.openDashboard",
+					"when": "view == cloudforge.finops",
+					"group": "navigation@0"
+				},
+				{
+					"command": "cloudforge.finops.refresh",
+					"when": "view == cloudforge.finops",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.finops.clearPriceCache",
+					"when": "view == cloudforge.finops",
+					"group": "9_cache@1"
+				},
+				{
 					"command": "cloudforge.deploy.plan",
 					"when": "view == cloudforge.deploy",
 					"group": "navigation@0"
@@ -1918,6 +1974,11 @@
 					"id": "cloudforge-restore",
 					"title": "%viewContainer.restore%",
 					"icon": "resources/history/restore-mark.svg"
+				},
+				{
+					"id": "cloudforge-finops",
+					"title": "%viewContainer.finops%",
+					"icon": "resources/finops/finops-mark.svg"
 				},
 				{
 					"id": "cloudforge-deploy",

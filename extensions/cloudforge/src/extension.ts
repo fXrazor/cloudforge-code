@@ -92,6 +92,7 @@ import { isSafeHistoryFile } from './history/steps';
 import { architectureFolderName, historyViewScope, workingCopyFiles, workingCopyStatus } from './history/timeline';
 import { HistoryDiffProvider } from './history/historyDiff';
 import { activateHistoryExplorer } from './history/historyExplorer';
+import { activateFinOps } from './finops/view';
 import { checkpointBeforeChange, noteHistoryIntent, registerHistoryIntentHandlers } from './history/intents';
 import { RestoreCenterPanel } from './history/restoreCenterPanel';
 import { canvasHistoryDocument, studioHistorySteps } from './history/revisionModel';
@@ -3902,6 +3903,24 @@ export function activate(context: ExtensionContext): void {
 		const picked = await show(message, openLog);
 		if (picked === openLog) { deployOutput.show(true); }
 	}
+
+	// FinOps center (cost estimate): reads saved resource values and looks up list prices; never writes.
+	context.subscriptions.push(activateFinOps(context, {
+		current() {
+			const graph = provider.getGraph();
+			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId, sourceRevision: graph.sourceRevision, name: currentArchitectureName } : undefined;
+		},
+		async readResourceValues(workspaceId, architectureId, sourceRevision) {
+			const result = await callService<unknown>('readResourceValues', { workspaceId, architectureId, expectedSourceRevision: sourceRevision });
+			return result.ok ? result.value : undefined;
+		},
+		async awsProfile(workspaceId) {
+			const listed = await callService<unknown>('listCloudConnections', { workspaceId });
+			const connections = listed.ok ? parseCloudConnections(listed.value) : undefined;
+			return connections?.find(connection => connection.provider === 'aws' && connection.linked)?.binding?.profile;
+		},
+		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
+	}));
 
 	let reviewedProviders: readonly CloudProvider[] = [];
 	function onDeployAction(action: DeploymentCenterAction): void {
