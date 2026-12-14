@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { app, BrowserWindow, desktopCapturer, globalShortcut, powerMonitor, protocol, screen as electronScreen, session, Session, systemPreferences, WebFrameMain } from 'electron';
+import * as fs from 'fs';
 import { addUNCHostToAllowlist, disableUNCAccessRestrictions } from '../../base/node/unc.js';
 import { validatedIpcMain } from '../../base/parts/ipc/electron-main/ipcMain.js';
 import { hostname, release } from 'os';
@@ -1414,7 +1415,19 @@ export class CodeApplication extends Disposable {
 				this.logService,
 				accessor.get(IWindowsMainService),
 				accessor.get(IWorkspacesManagementMainService),
-				accessor.get(IDialogMainService)
+				accessor.get(IDialogMainService),
+				undefined,
+				async () => {
+					// New projects go to Documents\CloudForge unless the person picks another folder.
+					try {
+						const folder = join(app.getPath('documents'), 'CloudForge');
+						await fs.promises.mkdir(folder, { recursive: true });
+						return folder;
+					} catch (error) {
+						this.logService.warn('CloudForge: could not prepare Documents\\CloudForge', error);
+						return undefined;
+					}
+				}
 			);
 			mainProcessElectronServer.registerChannel('cloudforge', broker);
 		}

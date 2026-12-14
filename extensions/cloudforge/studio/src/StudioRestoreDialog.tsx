@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useRef, useState } from 'react';
+import { History, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import type { StudioHostBridge, StudioRestorePlan, StudioRestoreScope } from './webviewBridge.ts';
 
 const scopes = [
@@ -45,36 +46,61 @@ export function StudioRestoreDialog({ bridge, revisionId, onClose }: { bridge: S
 		requestId.current = ++nextRequestId;
 		bridge.post({ type: 'requestStudioRestore', requestId: requestId.current, revisionId, scope, files: selectedFiles });
 	}, [bridge, revisionId, scope, selectedFiles, attempt]);
+	const ops = plan?.fileOperations ?? [];
+	const deletes = ops.filter(file => file.op === 'delete').length;
+	const busy = applying;
 	return <dialog ref={dialog} className="draft-save-dialog studio-restore-dialog" aria-labelledby="studio-restore-heading" onCancel={event => { event.preventDefault(); if (!applying) { onClose(); } }}>
-		<h2 id="studio-restore-heading">{plan ? `Restore ${plan.targetLabel}` : 'Restore revision'}</h2>
-		<fieldset disabled={applying}>
-			<legend>What to restore</legend>
-			{scopes.map(([value, label, hint]) => <label key={value}><input type="radio" name="studio-restore-scope" checked={scope === value} onChange={() => { requestId.current = 0; setPlan(undefined); setScope(value); }} /><strong>{label}</strong><span>{hint}</span></label>)}
-			{scope === 'files' && choices.map(file => <label className="studio-restore-file" key={file}><input type="checkbox" checked={selectedFiles.includes(file)} onChange={event => {
-				requestId.current = 0;
-				setPlan(undefined);
-				setSelectedFiles(current => event.target.checked ? [...current, file] : current.filter(name => name !== file));
-			}} />{file}</label>)}
-		</fieldset>
-		{error ? <p role="alert">{error} <button type="button" className="quiet-button" onClick={() => setAttempt(value => value + 1)}>Refresh plan</button></p>
-			: !plan ? <p role="status">{scope === 'files' && !selectedFiles.length ? 'Tick the files to restore.' : 'Working out what this restore would change…'}</p>
-				: <>
-					<p>{plan.sentence}</p>
-					{plan.fileOperations.length > 0 && <details open><summary>Files this changes ({plan.fileOperations.length})</summary><ul>{plan.fileOperations.map(file => <li key={file.name}>
-						<strong>{file.op}</strong> <code>{file.name}</code>{file.addedLines || file.removedLines ? ` +${file.addedLines} −${file.removedLines}` : ''}
-						{file.op !== 'delete' && <button type="button" className="quiet-button" disabled={applying} onClick={() => bridge.post({ type: 'compareHistoryFile', fileName: file.name, stepId: revisionId })}>Compare</button>}
-					</li>)}</ul></details>}
-					{plan.resourceChanges.length > 0 && <details open={plan.resourceChanges.length <= 12}><summary>Resources this changes ({plan.resourceChanges.length})</summary><ul>{plan.resourceChanges.map(resource => <li key={resource.address}>{resource.change} <code>{resource.address}</code></li>)}</ul></details>}
-					{plan.findings.map((finding, index) => <p key={index} role={finding.severity === 'blocking' ? 'alert' : undefined}>{finding.message}{finding.address ? ` (${finding.address})` : ''}{finding.file ? ` — ${finding.file}` : ''}</p>)}
-				</>}
-		<p>Your current files are saved as a checkpoint before the restore. Terraform is never run.</p>
-		<div className="studio-restore-actions">
-			<button type="button" className="quiet-button" disabled={applying} onClick={onClose}>Cancel</button>
-			<button type="button" className="primary-button" disabled={!plan || plan.blocked || applying} onClick={() => {
+		<header className="draft-save-header">
+			<div>
+				<h2 id="studio-restore-heading"><History size={16} aria-hidden="true" /><span>{plan ? <>Restore <q>{plan.targetLabel}</q></> : 'Restore revision'}</span></h2>
+				<p>Puts this project back to an earlier revision on this computer. Terraform is never run and nothing is deployed.</p>
+			</div>
+			<button type="button" className="quiet-button" aria-label="Close restore" disabled={busy} onClick={onClose}><X size={16} /></button>
+		</header>
+		<div className="draft-save-body">
+			<fieldset className="srd-scopes" disabled={busy}>
+				<legend>What to restore</legend>
+				{scopes.map(([value, label, hint]) => <label key={value} className={scope === value ? 'is-selected' : undefined}>
+					<input type="radio" name="studio-restore-scope" checked={scope === value} onChange={() => { requestId.current = 0; setPlan(undefined); setScope(value); }} />
+					<strong>{label}</strong><span>{hint}</span>
+				</label>)}
+			</fieldset>
+			{scope === 'files' && <fieldset className="srd-files" disabled={busy}>
+				<legend>Files to restore</legend>
+				{choices.map(file => <label key={file}><input type="checkbox" checked={selectedFiles.includes(file)} onChange={event => {
+					requestId.current = 0;
+					setPlan(undefined);
+					setSelectedFiles(current => event.target.checked ? [...current, file] : current.filter(name => name !== file));
+				}} /><code>{file}</code></label>)}
+			</fieldset>}
+			{error ? <div className="draft-save-alert" role="alert"><TriangleAlert size={15} /><div><strong>Could not plan this restore</strong><span>{error}</span><button type="button" className="quiet-button" onClick={() => setAttempt(value => value + 1)}>Refresh plan</button></div></div>
+				: !plan ? <p className="srd-status" role="status">{scope === 'files' && !selectedFiles.length ? 'Tick the files to restore.' : 'Working out what this restore would change…'}</p>
+					: <>
+						<p className="srd-sentence">{plan.sentence}</p>
+						{deletes > 0 && <div className="draft-save-alert srd-warn" role="note"><TriangleAlert size={15} /><div><strong>{deletes} {deletes === 1 ? 'file is' : 'files are'} removed</strong><span>These files did not exist in this revision. They are kept in the checkpoint, so Undo restore brings them back.</span></div></div>}
+						{plan.findings.map((finding, index) => <div key={index} className={`draft-save-alert ${finding.severity === 'blocking' ? '' : 'srd-warn'}`} role={finding.severity === 'blocking' ? 'alert' : 'note'}><TriangleAlert size={15} /><div><span>{finding.message}{finding.address ? ` (${finding.address})` : ''}{finding.file ? ` · ${finding.file}` : ''}</span></div></div>)}
+						{ops.length > 0 && <section className="srd-section" aria-label="Files this changes">
+							<h3>Files this changes <span>{ops.length}</span></h3>
+							<ul className="srd-files-list">{ops.map(file => <li key={file.name}>
+								<span className={`srd-op srd-op-${file.op}`}>{file.op === 'create' ? 'Add' : file.op === 'replace' ? 'Rewrite' : 'Remove'}</span>
+								<code title={file.name}>{file.name}</code>
+								<span className="srd-lines">{file.addedLines > 0 && <ins>+{file.addedLines}</ins>}{file.removedLines > 0 && <del>−{file.removedLines}</del>}</span>
+								{file.op !== 'delete' ? <button type="button" className="quiet-button" disabled={busy} onClick={() => bridge.post({ type: 'compareHistoryFile', fileName: file.name, stepId: revisionId })}>Compare</button> : <span />}
+							</li>)}</ul>
+						</section>}
+						{plan.resourceChanges.length > 0 && <details className="srd-section" open={plan.resourceChanges.length <= 12}>
+							<summary><h3>Resources this changes <span>{plan.resourceChanges.length}</span></h3></summary>
+							<ul className="srd-resources">{plan.resourceChanges.map(resource => <li key={resource.address}><span className="srd-change">{resource.change}</span><code>{resource.address}</code></li>)}</ul>
+						</details>}
+					</>}
+		</div>
+		<footer className="draft-save-footer">
+			<button type="button" className="quiet-button" disabled={busy} onClick={onClose}>Cancel</button>
+			<button type="button" className="primary-button" disabled={!plan || plan.blocked || busy} onClick={() => {
 				if (!plan) { return; }
 				setApplying(true);
 				bridge.post({ type: 'applyStudioRestore', requestId: requestId.current, planToken: plan.planToken });
-			}}>{applying ? 'Restoring…' : plan?.blocked ? 'Cannot restore' : 'Restore now'}</button>
-		</div>
+			}}><RotateCcw size={14} aria-hidden="true" />{applying ? 'Restoring…' : plan?.blocked ? 'Cannot restore' : 'Restore now'}</button>
+		</footer>
 	</dialog>;
 }

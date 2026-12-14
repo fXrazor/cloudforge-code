@@ -64,6 +64,8 @@ export interface ReviewedPlan {
 	readonly architectureId: string;
 	readonly architectureName: string;
 	readonly preparedAt: number;
+	/** The saved files the plan was made from (for the FinOps deployed baseline). */
+	readonly sourceRevision?: string;
 }
 
 /** Seconds left before the service drops the saved plan, or undefined when it did not say. */
@@ -310,4 +312,77 @@ export interface DeploymentCenterState {
 	/** One-line note under the actions (an error, a cancel, "nothing to deploy"). */
 	readonly notice?: { readonly tone: 'info' | 'warn' | 'error'; readonly text: string };
 	readonly now: number;
+	/** Replaced or destroyed addresses marked reviewed for the current plan. */
+	readonly acknowledged?: readonly string[];
+	/** Design dependents of each replaced or destroyed resource. */
+	readonly impact?: readonly import('./deployPlanModel.ts').RiskImpact[];
+	/** List-price cost of the plan from the FinOps estimate of the same saved files. */
+	readonly cost?: import('./deployPlanModel.ts').PlanCost;
+}
+
+// ---- Review aids (14 Dec): plan check, risky-change review, run stats ----------------------
+
+type Counts = { create: number; update: number; replace: number; delete: number };
+
+export interface PlanCheck {
+	/** The summary the engine reported. */
+	readonly summary: Counts;
+	/** The same counts taken from the listed resource operations. */
+	readonly listed: Counts;
+	readonly matches: boolean;
+}
+
+/** Re-counts the listed operations and compares them with the engine's summary, so a list that misses changes is visible. */
+export function planCheck(plan: PreparedDeployment): PlanCheck {
+	const listed = { create: 0, update: 0, replace: 0, delete: 0 };
+	for (const change of plan.changes) {
+		if (change.actionKind in listed) { listed[change.actionKind as keyof Counts]++; }
+	}
+	const summary = { ...plan.summary };
+	return { summary, listed, matches: (Object.keys(listed) as (keyof Counts)[]).every(k => listed[k] === summary[k]) };
+}
+
+/** Addresses a plan replaces or destroys. A destroy plan is reviewed as a whole in its own flow, so it has none here. */
+export function riskyChanges(plan: PreparedDeployment): string[] {
+	if (plan.destroy) { return []; }
+	return [...new Set(plan.changes.filter(c => c.actionKind === 'replace' || c.actionKind === 'delete').map(c => c.address))].sort();
+}
+
+export interface ReviewGate {
+	readonly total: number;
+	readonly reviewed: number;
+	readonly pending: readonly string[];
+}
+
+/** Each replaced or destroyed resource must be marked reviewed before Deploy. The native confirmation still follows. */
+export function reviewGate(plan: PreparedDeployment, acknowledged: ReadonlySet<string>): ReviewGate {
+	const risky = riskyChanges(plan);
+	const pending = risky.filter(address => !acknowledged.has(address));
+	return { total: risky.length, reviewed: risky.length - pending.length, pending };
+}
+
+export interface RunStats {
+	readonly runs: number;
+	readonly succeeded: number;
+	readonly failed: number;
+	readonly cancelled: number;
+	/** Median duration of succeeded runs (only runs that applied). */
+	readonly medianMs?: number;
+	readonly lastSuccessAt?: number;
+}
+
+/** Counts from recorded runs only (newest `limit`), nothing inferred. */
+export function runStats(history: readonly RunRecord[], limit = 20): RunStats {
+	const recent = [...history].sort((a, b) => b.startedAt - a.startedAt).slice(0, limit);
+	const ok = recent.filter(r => r.state === 'succeeded');
+	const durations = ok.map(r => r.durationMs).filter(ms => ms > 0).sort((a, b) => a - b);
+	const median = durations.length ? (durations.length % 2 ? durations[(durations.length - 1) / 2] : Math.round((durations[durations.length / 2 - 1] + durations[durations.length / 2]) / 2)) : undefined;
+	return {
+		runs: recent.length,
+		succeeded: ok.length,
+		failed: recent.filter(r => r.state === 'failed' || r.state === 'lost' || r.state === 'interrupted').length,
+		cancelled: recent.filter(r => r.state === 'cancelled').length,
+		...(median !== undefined ? { medianMs: median } : {}),
+		...(ok.length ? { lastSuccessAt: ok[0].startedAt } : {}),
+	};
 }

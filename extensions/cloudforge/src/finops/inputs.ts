@@ -27,6 +27,21 @@ export interface CostInput {
 	readonly count?: number;
 	readonly region?: string;
 	readonly regionFrom: 'resource' | 'resourceGroup' | 'variable' | 'zone' | 'assumed' | 'missing';
+	/** Where Terraform deploys it, the same blocks the Deployment Studio draws. */
+	readonly scope: CostScope;
+	/** Usage amounts entered in the FinOps dashboard for this resource, by metric key. */
+	readonly usage?: Readonly<Record<string, number>>;
+}
+
+/**
+ * A deploy scope: a module (from the address), the resource group / VPC / project the resource
+ * names, or the provider account when it names none. Read only from references and literals in
+ * the files; a resource that names an existing group by a literal keeps that literal name.
+ */
+export interface CostScope {
+	readonly key: string;
+	readonly label: string;
+	readonly kind: 'module' | 'resourceGroup' | 'network' | 'project' | 'provider';
 }
 
 export interface InputsResult {
@@ -133,6 +148,50 @@ export function parseCostInputs(value: unknown): InputsResult | undefined {
 		}
 	}
 
+	const rgByName = new Map<string, string>();
+	for (const raw of raws) {
+		if (raw.type === 'azurerm_resource_group') {
+			const name = resolve(raw.attrs.get('name'));
+			if (typeof name === 'string') { rgByName.set(name.toLowerCase(), raw.address); }
+		}
+	}
+	const refTo = (raw: RawResource, path: string, type: string): string | undefined => {
+		const entry = raw.attrs.get(path);
+		const match = entry?.kind === 'expression' ? new RegExp(`^\\s*((?:module\\.[A-Za-z_][A-Za-z0-9_-]*\\.)*${type}\\.[A-Za-z_][A-Za-z0-9_-]*)(?:\\[[^\\]]*\\])?\\.(?:name|id)\\s*$`).exec(entry.text) : null;
+		return match?.[1];
+	};
+	const byAddress = new Map(raws.map(raw => [raw.address, raw]));
+	const shortName = (address: string) => address.replace(/\[.*\]$/, '').split('.').pop() ?? address;
+	const scopeOf = (raw: RawResource): CostScope => {
+		const mod = /^((?:module\.[^.]+\.)+)/.exec(raw.address)?.[1]?.slice(0, -1);
+		if (mod) { return { key: mod, label: `Module · ${mod.replace(/module\./g, '').replace(/\./g, ' › ')}`, kind: 'module' }; }
+		const cloud = cloudOf(raw.type);
+		if (cloud === 'azure') {
+			const group = raw.type === 'azurerm_resource_group' ? raw.address : refTo(raw, 'resource_group_name', 'azurerm_resource_group');
+			if (group) { return { key: group, label: `Resource group · ${shortName(group)}`, kind: 'resourceGroup' }; }
+			const literal = resolve(raw.attrs.get('resource_group_name'));
+			if (typeof literal === 'string' && literal.trim()) {
+				const known = rgByName.get(literal.toLowerCase());
+				return known ? { key: known, label: `Resource group · ${shortName(known)}`, kind: 'resourceGroup' } : { key: `rg:${literal.toLowerCase()}`, label: `Resource group · ${literal}`, kind: 'resourceGroup' };
+			}
+			return { key: 'provider:azure', label: 'Azure · subscription', kind: 'provider' };
+		}
+		if (cloud === 'aws') {
+			let vpc = raw.type === 'aws_vpc' ? raw.address : refTo(raw, 'vpc_id', 'aws_vpc');
+			if (!vpc) {
+				const subnet = refTo(raw, 'subnet_id', 'aws_subnet');
+				const subnetRaw = subnet ? byAddress.get(subnet) : undefined;
+				vpc = subnetRaw ? refTo(subnetRaw, 'vpc_id', 'aws_vpc') : undefined;
+			}
+			return vpc ? { key: vpc, label: `VPC · ${shortName(vpc)}`, kind: 'network' } : { key: 'provider:aws', label: 'AWS · account', kind: 'provider' };
+		}
+		if (cloud === 'google') {
+			const project = resolve(raw.attrs.get('project'));
+			return typeof project === 'string' && project.trim() ? { key: `project:${project}`, label: `Project · ${project}`, kind: 'project' } : { key: 'provider:google', label: 'Google Cloud · project', kind: 'provider' };
+		}
+		return { key: 'provider:other', label: 'Other providers', kind: 'provider' };
+	};
+
 	const inputs: CostInput[] = raws.map(raw => {
 		const values = new Map<string, Scalar>();
 		const expressions = new Set<string>();
@@ -164,7 +223,7 @@ export function parseCostInputs(value: unknown): InputsResult | undefined {
 			const fromZone = typeof zone === 'string' ? regionOfZone(zone.trim().toLowerCase()) : undefined;
 			if (fromZone) { region = fromZone; regionFrom = 'zone'; }
 		}
-		return { address: raw.address, type: raw.type, cloud, values, expressions, ...(count !== undefined ? { count } : {}), ...(region ? { region } : {}), regionFrom };
+		return { address: raw.address, type: raw.type, cloud, values, expressions, ...(count !== undefined ? { count } : {}), ...(region ? { region } : {}), regionFrom, scope: scopeOf(raw) };
 	});
 	return { sourceRevision: value.sourceRevision, inputs, truncated: value.truncated === true };
 }

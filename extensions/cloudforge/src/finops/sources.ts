@@ -53,7 +53,7 @@ export function azureQueryUrl(ref: Extract<PriceRef, { cloud: 'azure' }>, curren
 
 /** Picks one rate from validated retail items: wanted unit, OS, no Spot/Low Priority/DevTest, primary meter region, then lowest. */
 export function pickAzureItem(items: readonly unknown[], ref: Extract<PriceRef, { cloud: 'azure' }>, currency: string, retrievedAt: string): PriceLookup {
-	type Candidate = { rate: string; primary: boolean; meter: string; effective?: string };
+	type Candidate = { rate: string; primary: boolean; meter: string; tier: number; effective?: string };
 	const candidates: Candidate[] = [];
 	for (const raw of items.slice(0, 5000)) {
 		if (!isRecord(raw)) { continue; }
@@ -68,11 +68,16 @@ export function pickAzureItem(items: readonly unknown[], ref: Extract<PriceRef, 
 		const rate = decimalOf(raw.retailPrice);
 		if (rate === undefined) { continue; }
 		const effective = s('effectiveStartDate');
-		candidates.push({ rate, primary: raw.isPrimaryMeterRegion !== false, meter: `${s('productName')} · ${s('meterName')}`.slice(0, 200), ...(effective && !Number.isNaN(Date.parse(effective)) ? { effective } : {}) });
+		const tier = typeof raw.tierMinimumUnits === 'number' && Number.isFinite(raw.tierMinimumUnits) && raw.tierMinimumUnits >= 0 ? raw.tierMinimumUnits : 0;
+		candidates.push({ rate, primary: raw.isPrimaryMeterRegion !== false, tier, meter: `${s('productName')} · ${s('meterName')}`.slice(0, 200), ...(effective && !Number.isNaN(Date.parse(effective)) ? { effective } : {}) });
 	}
 	if (!candidates.length) { return { issue: 'No matching Azure list price for this SKU and region.' }; }
-	candidates.sort((a, b) => Number(b.primary) - Number(a.primary) || Number(a.rate) - Number(b.rate));
-	const best = candidates[0];
+	// Tiered meters list volume rates (cheaper above 50 TB) and free allowances (0 for the first 5 GB):
+	// use the first paid tier, never a volume rate nobody reaches and never the free allowance.
+	const paid = candidates.filter(c => Number(c.rate) > 0);
+	const pool = paid.length ? paid : candidates;
+	pool.sort((a, b) => a.tier - b.tier || Number(b.primary) - Number(a.primary) || Number(a.rate) - Number(b.rate));
+	const best = pool[0];
 	return { price: { rate: best.rate, currency, source: AZURE_SOURCE, retrievedAt, meter: best.meter, ...(best.effective ? { effectiveFrom: best.effective } : {}) } };
 }
 

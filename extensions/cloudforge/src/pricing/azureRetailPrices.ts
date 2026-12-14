@@ -13,7 +13,10 @@
 export const AZURE_RETAIL_PRICES_ENDPOINT = 'https://prices.azure.com/api/retail/prices';
 export const AZURE_RETAIL_PRICES_API_VERSION = '2023-01-01-preview';
 export const AZURE_RETAIL_PRICES_SOURCE = 'Azure Retail Prices API (pay-as-you-go list rates)';
-export const SUPPORTED_PRICE_CURRENCIES = ['USD', 'GBP', 'EUR'] as const;
+/** Every currency the Azure Retail Prices API lists (Microsoft, April 2021). Google's catalogue accepts any ISO 4217 code, so these all work there too; AWS lists USD only. */
+export const SUPPORTED_PRICE_CURRENCIES = ['USD', 'AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'DKK', 'EUR', 'GBP', 'INR', 'JPY', 'KRW', 'NOK', 'NZD', 'RUB', 'SEK', 'TWD'] as const;
+/** Currency names for menus (English). */
+export const PRICE_CURRENCY_NAMES: Readonly<Record<string, string>> = { USD: 'US dollar', AUD: 'Australian dollar', BRL: 'Brazilian real', CAD: 'Canadian dollar', CHF: 'Swiss franc', CNY: 'Chinese yuan', DKK: 'Danish krone', EUR: 'Euro', GBP: 'British pound', INR: 'Indian rupee', JPY: 'Japanese yen', KRW: 'South Korean won', NOK: 'Norwegian krone', NZD: 'New Zealand dollar', RUB: 'Russian ruble', SEK: 'Swedish krona', TWD: 'New Taiwan dollar' };
 export type PriceCurrency = typeof SUPPORTED_PRICE_CURRENCIES[number];
 
 const LOCATION_RE = /^[a-z0-9]{2,40}$/;

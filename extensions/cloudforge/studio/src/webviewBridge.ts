@@ -219,7 +219,7 @@ export interface HostAzureVmPricesPayload {
 	readonly status: 'ok' | 'partial' | 'unavailable' | 'disabled';
 	readonly detail?: string;
 	readonly location: string;
-	readonly currency: 'USD' | 'GBP' | 'EUR';
+	readonly currency: string;
 	readonly retrievedAt: string;
 	readonly effectiveFrom?: string;
 	readonly source: string;
@@ -827,6 +827,13 @@ export interface RecoveryHistoryScope {
 	readonly source?: 'revisions' | 'operations';
 }
 
+/** FinOps list-price estimate per Terraform address for the saved files (host `costBadges`). */
+export interface HostCostBadges {
+	readonly sourceRevision: string;
+	readonly currency: string;
+	readonly items: Readonly<Record<string, { readonly monthly?: number; readonly partial: boolean; readonly free: boolean }>>;
+}
+
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'jumpToStep'; readonly index: number }
@@ -836,6 +843,12 @@ export type HostInboundMessage =
 	| { readonly type: 'selectNode'; readonly nodeId: string | null; readonly fieldPath?: string }
 	| { readonly type: 'notice'; readonly notice: HostNotice | null }
 	| { readonly type: 'empty'; readonly message: string; readonly start?: HostStartContext; readonly clear?: boolean }
+	| { readonly type: 'sketchList'; readonly sketches: readonly HostSketchSummary[]; readonly deleted: readonly HostSketchSummary[] }
+	| { readonly type: 'sketchSaved'; readonly sketch: HostSketchSummary }
+	| { readonly type: 'sketchSaveFailed'; readonly message: string }
+	| { readonly type: 'sketchLoaded'; readonly sketch: HostSketchSummary; readonly architecture: unknown }
+	| { readonly type: 'startIntent'; readonly intent: HostStartIntent }
+	| { readonly type: 'projectSetupResult'; readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }
 	| { readonly type: 'validationRunUpdate'; readonly run: HostValidationRun }
 	| { readonly type: 'draftSavePreview'; readonly result: { readonly ok: true; readonly preview: HostDraftSavePreview } | { readonly ok: false; readonly error: HostDraftSaveError } }
 	| { readonly type: 'draftSaveApplied'; readonly result: { readonly ok: true; readonly applied: HostDraftSaveApplied } | { readonly ok: false; readonly error: HostDraftSaveError } }
@@ -851,9 +864,10 @@ export type HostInboundMessage =
 	| { readonly type: 'catalogueTypes'; readonly types: readonly { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] }[] }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
+	| { readonly type: 'costBadges'; readonly data: HostCostBadges | null }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
-	| { readonly type: 'costBadges'; readonly badges: readonly { readonly address: string; readonly label: string }[] }
+	| { readonly type: 'resourceCosts'; readonly badges: readonly { readonly address: string; readonly label: string }[] }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
 	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
 	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }
@@ -906,6 +920,32 @@ export interface HostStartContext {
 	readonly projectName?: string;
 	readonly architectures: readonly { readonly architectureId: string; readonly name: string }[];
 	readonly moreArchitectures: number;
+	/** The sketch that was open when the canvas last closed. */
+	readonly resumeSketchId?: string;
+}
+
+export type HostStartIntent = 'newProject' | 'newSketch';
+
+/** A quick sketch kept on this computer by the host. */
+export interface HostSketchSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly createdAt: number;
+	readonly updatedAt: number;
+	readonly resources: number;
+	readonly drawings: number;
+	readonly movedTo?: string;
+	readonly deletedAt?: number;
+}
+
+/** The New project setup page. Never a path: Documents\CloudForge or a folder picked natively at Create. */
+export interface HostProjectSetup {
+	readonly name: string;
+	readonly location: 'documents' | 'choose';
+	readonly startFrom: 'blank' | 'template' | 'sketch' | 'existing';
+	readonly sketchId?: string;
+	readonly files?: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout?: unknown;
 }
 
 export type HostCanvasAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'chooseAzureSubscription' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
@@ -923,6 +963,13 @@ export type HostOutboundMessage =
 	| { readonly type: 'compareHistoryFile'; readonly fileName: string; readonly stepId?: string }
 	| { readonly type: 'saveSelectionAsTemplate'; readonly addresses: readonly string[] }
 	| { readonly type: 'startAction'; readonly action: HostStartAction; readonly architectureId?: string }
+	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly close?: true; readonly architecture: unknown }
+	| { readonly type: 'sketchOpen'; readonly sketchId: string }
+	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
+	| { readonly type: 'sketchDelete'; readonly sketchId: string }
+	| { readonly type: 'sketchRestore'; readonly sketchId: string }
+	| { readonly type: 'sketchClose' }
+	| { readonly type: 'createProjectFromSetup'; readonly setup: HostProjectSetup }
 	| { readonly type: 'selectNode'; readonly nodeId: string | null }
 	| { readonly type: 'openSource'; readonly nodeId: string }
 	| { readonly type: 'dirtyState'; readonly dirty: boolean }

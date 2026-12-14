@@ -16,7 +16,7 @@
 
 import type { DeploymentActionKind, DeploymentProgress, PreparedDeployment } from './deployment.ts';
 import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from './deployObservability.ts';
-import { ACTION_LABEL, type DeploymentPhase, type RunRecord } from './deploymentCenterModel.ts';
+import { ACTION_LABEL, type DeploymentPhase, type PlanCheck, type RunRecord, type RunStats } from './deploymentCenterModel.ts';
 
 export type StepState = 'done' | 'current' | 'failed' | 'todo';
 
@@ -570,6 +570,16 @@ export interface PlanGraphPage {
 	readonly viewingHistory?: string;
 	/** True when the page has a run worth exporting. */
 	readonly canExport: boolean;
+	/** List-price cost from the FinOps estimate of the same saved files, when one exists. */
+	readonly cost?: PlanCost;
+	/** The engine summary re-counted from the listed operations. */
+	readonly check?: PlanCheck;
+	/** Replaced or destroyed resources and which of them are marked reviewed. Deploy waits for all. */
+	readonly review?: { readonly total: number; readonly reviewed: number; readonly pending: readonly string[]; readonly acknowledged: readonly string[] };
+	/** What depends on each replaced or destroyed resource in the design. */
+	readonly impact?: readonly RiskImpact[];
+	/** Recorded runs for this architecture. */
+	readonly stats?: RunStats;
 }
 
 export interface HistoryItem {
@@ -580,4 +590,144 @@ export interface HistoryItem {
 	readonly durationMs: number;
 	readonly counts: string;
 	readonly detailed: boolean;
+}
+
+/** What the plan's resources cost at list price, from the FinOps estimate (never billed cost). */
+export interface PlanCost {
+	readonly currency: string;
+	readonly perAddress: Readonly<Record<string, { readonly monthly?: number; readonly partial: boolean; readonly free: boolean }>>;
+	/** Resources this plan creates: their priced monthly total and how many could not be priced. */
+	readonly creates: { readonly monthly: number; readonly count: number; readonly unpriced: number };
+	/** Resources it replaces or updates in place: their current list price (it does not change by planning). */
+	readonly changes: { readonly monthly: number; readonly count: number; readonly unpriced: number };
+	/** Resources it destroys are no longer in the files, so the estimate has no price for them. */
+	readonly destroys: number;
+	/**
+	 * Change in monthly list price against the estimate kept from the last successful deploy:
+	 * creates add their price, destroys take off what they cost then, updates and replaces add the
+	 * difference. `unknown` counts resources with a side that has no price. Absent without a baseline
+	 * in the same currency.
+	 */
+	readonly delta?: { readonly monthly: number; readonly unknown: number; readonly since: number };
+}
+
+/** `module.a.aws_instance.web[0]` → `module.a.aws_instance.web`: the estimate keys resources without the index. */
+function baseAddress(address: string): string {
+	return address.replace(/\[[^\]]*\]$/, '');
+}
+
+type AddressCost = { monthly?: number; partial: boolean; free: boolean };
+
+/** A side of the delta: the monthly amount, or undefined when it has no complete price. */
+function known(cost: AddressCost | undefined): number | undefined {
+	if (!cost) { return undefined; }
+	if (cost.partial) { return undefined; }
+	if (cost.monthly !== undefined) { return cost.monthly; }
+	return cost.free ? 0 : undefined;
+}
+
+export function planCost(operations: readonly PlanOperation[], costs: ReadonlyMap<string, AddressCost>, currency: string, before?: { readonly currency: string; readonly recordedAt: number; readonly items: Readonly<Record<string, AddressCost>> }): PlanCost {
+	const result = planCostWithoutDelta(operations, costs, currency);
+	if (!before || before.currency !== currency) { return result; }
+	let monthly = 0; let unknown = 0;
+	const seen = new Set<string>();
+	for (const op of operations) {
+		if (op.action !== 'create' && op.action !== 'delete' && op.action !== 'update' && op.action !== 'replace') { continue; }
+		const base = baseAddress(op.address);
+		if (seen.has(base)) { continue; }
+		seen.add(base);
+		const after = op.action === 'delete' ? 0 : known(costs.get(op.address) ?? costs.get(base));
+		const was = op.action === 'create' ? 0 : known(before.items[op.address] ?? before.items[base]);
+		if (after === undefined || was === undefined) { unknown++; continue; }
+		monthly += after - was;
+	}
+	return { ...result, delta: { monthly, unknown, since: before.recordedAt } };
+}
+
+function planCostWithoutDelta(operations: readonly PlanOperation[], costs: ReadonlyMap<string, AddressCost>, currency: string): PlanCost {
+	const perAddress: Record<string, { monthly?: number; partial: boolean; free: boolean }> = {};
+	const creates = { monthly: 0, count: 0, unpriced: 0 };
+	const changes = { monthly: 0, count: 0, unpriced: 0 };
+	let destroys = 0;
+	// The estimate prices a resource block once for all its instances (count × size), so
+	// `web[0]`, `web[1]` share one price and are summed once.
+	const counted = new Set<string>();
+	for (const op of operations) {
+		if (op.action === 'delete') { destroys++; continue; }
+		const bucket = op.action === 'create' ? creates : op.action === 'replace' || op.action === 'update' ? changes : undefined;
+		if (!bucket) { continue; }
+		const base = baseAddress(op.address);
+		const cost = costs.get(op.address) ?? costs.get(base);
+		if (cost) { perAddress[op.address] = cost; }
+		if (counted.has(base)) { continue; }
+		counted.add(base);
+		bucket.count++;
+		if (!cost) { bucket.unpriced++; continue; }
+		if (cost.monthly !== undefined) { bucket.monthly += cost.monthly; }
+		if (cost.partial || (cost.monthly === undefined && !cost.free)) { bucket.unpriced++; }
+	}
+	return { currency, perAddress, creates, changes, destroys };
+}
+
+// ---- Impact of risky changes -----------------------------------------------------------------
+
+export interface RiskImpact {
+	readonly address: string;
+	readonly action: 'replace' | 'delete';
+	/** Resources in the design that depend on it, directly or through others (`type.name`). */
+	readonly dependents: readonly string[];
+	/** Of those, the ones this plan does not already change. */
+	readonly untouched: readonly string[];
+}
+
+/**
+ * For each replaced or destroyed resource, the design resources that depend on it, from the
+ * architecture's own references. This is what the design says, not a prediction: Terraform decides
+ * whether a dependent changes, and the plan already lists those that do.
+ */
+export function riskImpact(plan: PreparedDeployment, graph: ArchitectureGraphInput | undefined, limit = 40): RiskImpact[] {
+	if (!graph || plan.destroy) { return []; }
+	const byKey = new Map<string, string>();
+	const keyById = new Map<string, string>();
+	for (const node of graph.nodes) {
+		if (!node.resourceType || node.kind === 'data') { continue; }
+		const key = `${node.resourceType}.${node.name}`;
+		if (!byKey.has(key)) { byKey.set(key, node.id); }
+		keyById.set(node.id, key);
+	}
+	const dependents = new Map<string, string[]>();
+	for (const edge of graph.edges) {
+		if (edge.fromId === edge.toId) { continue; }
+		const kind = edge.kind.toLowerCase();
+		const reference = kind === 'reference' || kind === 'explicit' || kind === 'depends_on' || kind === 'dependson';
+		const [from, to] = reference ? [edge.toId, edge.fromId] : [edge.fromId, edge.toId];
+		dependents.set(from, [...(dependents.get(from) ?? []), to]);
+	}
+	const changed = new Set(plan.changes.filter(c => c.actionKind !== 'noOp' && c.actionKind !== 'read').map(c => resourceKey(c.address)).filter((k): k is string => !!k));
+	const out: RiskImpact[] = [];
+	for (const change of plan.changes) {
+		if (change.actionKind !== 'replace' && change.actionKind !== 'delete') { continue; }
+		const key = resourceKey(change.address);
+		const start = key ? byKey.get(key) : undefined;
+		const found: string[] = [];
+		if (start) {
+			const seen = new Set([start]);
+			let frontier = [start];
+			while (frontier.length && found.length < limit) {
+				const next: string[] = [];
+				for (const id of frontier) {
+					for (const dep of dependents.get(id) ?? []) {
+						if (seen.has(dep)) { continue; }
+						seen.add(dep);
+						const k = keyById.get(dep);
+						if (k && found.length < limit) { found.push(k); }
+						next.push(dep);
+					}
+				}
+				frontier = next;
+			}
+		}
+		out.push({ address: change.address, action: change.actionKind, dependents: found, untouched: found.filter(k => !changed.has(k)) });
+	}
+	return out;
 }

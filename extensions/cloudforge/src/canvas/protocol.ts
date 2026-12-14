@@ -15,6 +15,21 @@ import type { AzureVmPricesPayload } from '../pricing/azureRetailPrices';
 /** Azure retail (list) prices for VM sizes in one region; see `pricing/azureRetailPrices.ts`. */
 export type CanvasAzureVmPricesPayload = AzureVmPricesPayload;
 
+export interface CanvasCostBadge {
+	/** Monthly list price in `currency`; undefined when no part of the resource has a price. */
+	readonly monthly?: number;
+	/** Some part could not be priced, so `monthly` is a lower bound. */
+	readonly partial: boolean;
+	readonly free: boolean;
+}
+
+export interface CanvasCostBadges {
+	readonly sourceRevision: string;
+	readonly currency: string;
+	/** Keyed by Terraform address (`type.name`, `module.name`). */
+	readonly items: Readonly<Record<string, CanvasCostBadge>>;
+}
+
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
 export type CanvasGridMode = 'lines' | 'dots' | 'none';
@@ -840,6 +855,8 @@ export interface CanvasViewState {
 	readonly appearance?: Readonly<Record<string, CanvasResourceAppearance>>;
 	/** Resource id → Terraform address when the state was written, so the Studio can follow renumbered node ids. */
 	readonly addresses?: Readonly<Record<string, string>>;
+	/** 'template' while the layout is still the one a template placed; the Studio may repair its containment once. */
+	readonly layoutOrigin?: 'template' | 'user';
 }
 
 export interface CanvasResourceAppearance {
@@ -856,7 +873,7 @@ const MAX_APPEARANCE_ENTRIES = 2048;
 const isIconPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 200 && /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg$/.test(value) && !value.includes('..');
 
 /** Keeps only well-formed icon paths, sizes and kinds; unknown keys are dropped. */
-const TERRAFORM_ADDRESS = /^(?:module\.[A-Za-z_][A-Za-z0-9_-]{0,127}|[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})$/;
+const TERRAFORM_ADDRESS = /^(?:module\.[A-Za-z_][A-Za-z0-9_-]{0,127}|(?:data\.)?[A-Za-z][A-Za-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})$/;
 
 /** At most 512 `id → type.name` / `module.name` pairs; anything else is dropped. */
 export function sanitizeResourceAddresses(value: unknown): Record<string, string> | undefined {
@@ -1091,6 +1108,14 @@ export type ExtensionToWebviewMessage =
 		/** The drawing on the start canvas was saved as an architecture: start from blank again. */
 		readonly clear?: boolean;
 	}
+	/** Recent and deleted quick sketches, sent after the start screen and after every sketch change. */
+	| { readonly type: 'sketchList'; readonly sketches: readonly CanvasSketchSummary[]; readonly deleted: readonly CanvasSketchSummary[] }
+	| { readonly type: 'sketchSaved'; readonly sketch: CanvasSketchSummary }
+	| { readonly type: 'sketchSaveFailed'; readonly message: string }
+	| { readonly type: 'sketchLoaded'; readonly sketch: CanvasSketchSummary; readonly architecture: Readonly<Record<string, unknown>> }
+	/** A command asked the start canvas to open the setup page or a new sketch. */
+	| { readonly type: 'startIntent'; readonly intent: CanvasStartIntent }
+	| { readonly type: 'projectSetupResult'; readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }
 	| {
 		readonly type: 'runValidation';
 		readonly scope: 'architecture' | 'resource';
@@ -1169,6 +1194,8 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasCloudRegionsPayload;
 	}
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
+	/** FinOps list-price estimate per Terraform address for the saved files; `null` hides the badges. */
+	| { readonly type: 'costBadges'; readonly data: CanvasCostBadges | null }
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1179,7 +1206,7 @@ export type ExtensionToWebviewMessage =
 	}
 	| {
 		/** Catalogue estimate for priced resources. Empty clears the inspector amounts. */
-		readonly type: 'costBadges';
+		readonly type: 'resourceCosts';
 		readonly badges: readonly { readonly address: string; readonly label: string }[];
 	}
 	| {
@@ -1431,6 +1458,15 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
+	/** Quick sketches: the webview never names a file, only a sketch id the host gave it. */
+	| { readonly type: 'sketchSave'; readonly sketchId?: string; readonly name?: string; readonly close?: boolean; readonly architecture: Readonly<Record<string, unknown>> }
+	| { readonly type: 'sketchOpen'; readonly sketchId: string }
+	| { readonly type: 'sketchRename'; readonly sketchId: string; readonly name: string }
+	| { readonly type: 'sketchDelete'; readonly sketchId: string }
+	| { readonly type: 'sketchRestore'; readonly sketchId: string }
+	/** The sketch was put away (back to the start screen): do not reopen it next time. */
+	| { readonly type: 'sketchClose' }
+	| { readonly type: 'createProjectFromSetup'; readonly setup: CanvasProjectSetup }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
@@ -1447,6 +1483,86 @@ export interface CanvasStartContext {
 	readonly projectName?: string;
 	readonly architectures: readonly { readonly architectureId: string; readonly name: string }[];
 	readonly moreArchitectures: number;
+	/** The sketch that was open when the canvas last closed; the start canvas reopens it. */
+	readonly resumeSketchId?: string;
+}
+
+export type CanvasStartIntent = 'newProject' | 'newSketch';
+
+export interface CanvasSketchSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly createdAt: number;
+	readonly updatedAt: number;
+	readonly resources: number;
+	readonly drawings: number;
+	readonly movedTo?: string;
+	readonly deletedAt?: number;
+}
+
+/** The New project setup page. Files are what the canvas generated (a sketch, or cloud starter files). */
+export interface CanvasProjectSetup {
+	readonly name: string;
+	readonly location: 'documents' | 'choose';
+	readonly startFrom: 'blank' | 'template' | 'sketch' | 'existing';
+	readonly sketchId?: string;
+	readonly files?: readonly { readonly fileName: string; readonly contents: string }[];
+	readonly layout?: Readonly<Record<string, unknown>>;
+}
+
+const MAX_SKETCH_MESSAGE_CHARS = 8 * 1024 * 1024;
+const SKETCH_ID = /^[a-f0-9]{16}$/;
+const PROJECT_SETUP_STARTS: ReadonlySet<string> = new Set(['blank', 'template', 'sketch', 'existing']);
+
+function parseSketchCanvas(value: unknown): Readonly<Record<string, unknown>> | undefined {
+	if (!isRecord(value) || typeof value.name !== 'string' || !Array.isArray(value.resources) || !Array.isArray(value.items) || !Array.isArray(value.connections)) {
+		return undefined;
+	}
+	return JSON.stringify(value).length <= MAX_SKETCH_MESSAGE_CHARS ? value : undefined;
+}
+
+function parseProjectSetup(value: unknown): CanvasProjectSetup | undefined {
+	if (!isRecord(value) || typeof value.name !== 'string' || !isWindowsFolderName(value.name.trim())) {
+		return undefined;
+	}
+	if ((value.location !== 'documents' && value.location !== 'choose') || typeof value.startFrom !== 'string' || !PROJECT_SETUP_STARTS.has(value.startFrom)) {
+		return undefined;
+	}
+	if (value.sketchId !== undefined && (typeof value.sketchId !== 'string' || !SKETCH_ID.test(value.sketchId))) {
+		return undefined;
+	}
+	let files: CanvasProjectSetup['files'];
+	if (value.files !== undefined) {
+		const parsed = parseWebviewMessage({ type: 'requestSaveAllPreview', files: value.files });
+		if (parsed?.type !== 'requestSaveAllPreview') {
+			return undefined;
+		}
+		files = parsed.files.map(file => ({ fileName: file.fileName, contents: file.contents }));
+	}
+	let layout: CanvasProjectSetup['layout'];
+	if (value.layout !== undefined) {
+		if (!isRecord(value.layout) || JSON.stringify(value.layout).length > MAX_TEMPLATE_LAYOUT_BYTES) {
+			return undefined;
+		}
+		layout = value.layout;
+	}
+	return {
+		name: value.name.trim(),
+		location: value.location,
+		startFrom: value.startFrom as CanvasProjectSetup['startFrom'],
+		...(value.sketchId ? { sketchId: value.sketchId as string } : {}),
+		...(files ? { files } : {}),
+		...(layout ? { layout } : {}),
+	};
+}
+
+/** One Windows folder name: what the service accepts for a project. */
+function isWindowsFolderName(value: string): boolean {
+	return value.length > 0
+		&& value.length <= 200
+		&& !/[\u0000-\u001f<>:"/\\|?*]/.test(value)
+		&& !/[. ]$/.test(value)
+		&& !/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(value);
 }
 
 const MAX_COLLAPSED_GROUPS = 256;
@@ -1618,7 +1734,7 @@ function sanitizeNodePositionMap(value: unknown): Readonly<Record<string, Canvas
 }
 
 /** The layout parts a Restore Center canvas restore owns (the same keys `canvasHistoryDocument` keeps). */
-const RESTORABLE_LAYOUT_KEYS = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph'] as const;
+const RESTORABLE_LAYOUT_KEYS = ['nodePositions', 'frames', 'annotations', 'appearance', 'addresses', 'collapsedGroups', 'hiddenLayers', 'board', 'graph', 'layoutOrigin'] as const;
 
 /**
  * The view state after a Restore Center canvas restore. The revision's layout replaces the current one
@@ -1884,6 +2000,7 @@ export function sanitizeViewState(value: unknown): CanvasViewState {
 		...(graph ? { graph } : {}),
 		...(appearance ? { appearance } : {}),
 		...(addresses ? { addresses } : {}),
+		...(value.layoutOrigin === 'template' || value.layoutOrigin === 'user' ? { layoutOrigin: value.layoutOrigin } : {}),
 	};
 }
 
@@ -2355,6 +2472,36 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				action: value.action,
 				...(typeof value.varFile === 'string' ? { varFile: value.varFile } : {}),
 			};
+		case 'sketchSave': {
+			const architecture = parseSketchCanvas(value.architecture);
+			if (!architecture || (value.sketchId !== undefined && (typeof value.sketchId !== 'string' || !SKETCH_ID.test(value.sketchId)))) {
+				return undefined;
+			}
+			if ((value.name !== undefined && (typeof value.name !== 'string' || value.name.length > 200)) || (value.close !== undefined && value.close !== true)) {
+				return undefined;
+			}
+			return {
+				type: 'sketchSave',
+				architecture,
+				...(typeof value.sketchId === 'string' ? { sketchId: value.sketchId } : {}),
+				...(typeof value.name === 'string' && value.name.trim() ? { name: value.name } : {}),
+				...(value.close === true ? { close: true } : {}),
+			};
+		}
+		case 'sketchOpen':
+		case 'sketchDelete':
+		case 'sketchRestore':
+			return typeof value.sketchId === 'string' && SKETCH_ID.test(value.sketchId) ? { type: value.type, sketchId: value.sketchId } : undefined;
+		case 'sketchRename':
+			return typeof value.sketchId === 'string' && SKETCH_ID.test(value.sketchId) && typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 200
+				? { type: 'sketchRename', sketchId: value.sketchId, name: value.name }
+				: undefined;
+		case 'sketchClose':
+			return { type: 'sketchClose' };
+		case 'createProjectFromSetup': {
+			const setup = parseProjectSetup(value.setup);
+			return setup ? { type: 'createProjectFromSetup', setup } : undefined;
+		}
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }

@@ -57,8 +57,22 @@
 					"type": "string",
 					"enum": [
 						"USD",
+						"AUD",
+						"BRL",
+						"CAD",
+						"CHF",
+						"CNY",
+						"DKK",
+						"EUR",
 						"GBP",
-						"EUR"
+						"INR",
+						"JPY",
+						"KRW",
+						"NOK",
+						"NZD",
+						"RUB",
+						"SEK",
+						"TWD"
 					],
 					"default": "USD",
 					"markdownDescription": "%config.pricing.currency%"
@@ -78,6 +92,16 @@
 					"type": "boolean",
 					"default": true,
 					"markdownDescription": "%config.pricing.google%"
+				},
+				"cloudforge.finops.canvasCostBadges": {
+					"type": "boolean",
+					"default": true,
+					"markdownDescription": "%config.finops.canvasCostBadges%"
+				},
+				"cloudforge.finops.convertCurrencies": {
+					"type": "boolean",
+					"default": false,
+					"markdownDescription": "%config.finops.convertCurrencies%"
 				},
 				"cloudforge.history.maxRevisions": {
 					"type": "integer",
@@ -395,6 +419,17 @@
 				"title": "%command.createProject%",
 				"category": "%displayName%",
 				"icon": "$(add)"
+			},
+			{
+				"command": "cloudforge.createProjectQuick",
+				"title": "%command.createProjectQuick%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.newSketch",
+				"title": "%command.newSketch%",
+				"category": "%displayName%",
+				"icon": "$(edit)"
 			},
 			{
 				"command": "cloudforge.adoptProject",

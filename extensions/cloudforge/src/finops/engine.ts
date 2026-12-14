@@ -143,7 +143,7 @@ export async function estimateCost(rawInputs: readonly CostInput[], options: Est
 		return toLine({
 			address: input.address, resourceType: input.type, cloud: input.cloud,
 			...(input.region ? { region: input.region } : {}), regionAssumed: input.regionFrom === 'assumed',
-			spec, ...(price ? { price } : {}), ...(issue ? { priceIssue: issue } : {}),
+			spec, ...(price ? { price } : {}), ...(issue ? { priceIssue: issue } : {}), scope: input.scope,
 		});
 	});
 	return buildEstimate(options.architectureName, options.sourceRevision, lines, issues, options.truncated ?? false, now());
