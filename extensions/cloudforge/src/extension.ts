@@ -183,7 +183,9 @@ import { describeTargets, formatDeploymentResult, formatPreparedDeployment, pars
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
-import { buildPlanGraph, deploySteps, planTiles, runActivity, type GroupBy, type PlanGraphPage } from './deploy/deployPlanModel';
+import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, runActivity, type GroupBy, type PlanGraphPage } from './deploy/deployPlanModel';
+import { costByAddress } from './finops/model';
+import type { FinOpsService } from './finops/view';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
 import { scanWithTrivy } from './templates/trivyRunner';
 
@@ -3460,6 +3462,8 @@ export function activate(context: ExtensionContext): void {
 	 * never reaches this path. The Command Palette commands run the same steps in one go.
 	 */
 	const DEPLOY_RUNS_KEY = 'cloudforge.deploy.runs';
+	/** Set once the FinOps center is active; the Deployment Studio reads list-price costs from it. */
+	let deployCosts: FinOpsService | undefined;
 	let deployPhase: DeploymentPhase = 'idle';
 	let deployReviewed: ReviewedPlan | undefined;
 	let deployProgress: DeploymentProgress | undefined;
@@ -3558,6 +3562,13 @@ export function activate(context: ExtensionContext): void {
 			...(applyStartedAt ? { applyStartedAt } : {}),
 			history,
 			canExport: deployPhase === 'running' || deployPhase === 'finished',
+			...(() => {
+				// Only an estimate of the same saved files is shown; otherwise none (never a stale price).
+				const latest = deployCosts?.latest();
+				const graphNow = provider.getGraph();
+				if (!latest || !planDetails || !graphNow || latest.estimate.sourceRevision !== graphNow.sourceRevision) { return {}; }
+				return { cost: planCost(planDetails.operations, costByAddress(latest.estimate, latest.currency), latest.currency) };
+			})(),
 		};
 	}
 
@@ -3750,6 +3761,8 @@ export function activate(context: ExtensionContext): void {
 		}
 		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
 		setDeployPhase('planned');
+		// Price the planned resources from the same saved files (list prices, cached for a day).
+		void deployCosts?.ensure();
 		return { reviewed: deployReviewed, cloudProviders };
 	}
 
@@ -3905,7 +3918,7 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	// FinOps center (cost estimate): reads saved resource values and looks up list prices; never writes.
-	context.subscriptions.push(activateFinOps(context, {
+	const finops = activateFinOps(context, {
 		current() {
 			const graph = provider.getGraph();
 			return graph ? { workspaceId: graph.workspaceId, architectureId: graph.architectureId, sourceRevision: graph.sourceRevision, name: currentArchitectureName } : undefined;
@@ -3920,7 +3933,16 @@ export function activate(context: ExtensionContext): void {
 			return connections?.find(connection => connection.provider === 'aws' && connection.linked)?.binding?.profile;
 		},
 		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
-	}));
+		revealAddress(address) {
+			const graph = provider.getGraph();
+			const key = resourceKey(address);
+			const node = key ? graph?.nodes.find(n => n.resourceType && `${n.resourceType}.${n.name}` === key) : undefined;
+			if (node) { void commands.executeCommand('cloudforge.revealNodeInCanvas', node.id); }
+			else { void window.showInformationMessage(l10n.t('{0} is not drawn on the canvas (module or generated resource).', address)); }
+		},
+	});
+	deployCosts = finops;
+	context.subscriptions.push(finops, finops.onDidChange(() => refreshDeployCenter()));
 
 	let reviewedProviders: readonly CloudProvider[] = [];
 	function onDeployAction(action: DeploymentCenterAction): void {

@@ -11,7 +11,7 @@
 
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { commands, Disposable, l10n, Uri, ViewColumn, window, workspace, type Event, type ExtensionContext, type WebviewPanel, type WebviewView } from 'vscode';
+import { commands, Disposable, EventEmitter, l10n, Uri, ViewColumn, window, workspace, type Event, type ExtensionContext, type WebviewPanel, type WebviewView } from 'vscode';
 import { estimateCost, type EngineIo, type PriceCache } from './engine.ts';
 import { buildFinOpsDashboardHtml, buildFinOpsSidebarHtml, type FinOpsPage, type Period } from './html.ts';
 import { parseCostInputs } from './inputs.ts';
@@ -26,6 +26,17 @@ export interface FinOpsHost {
 	/** The AWS CLI profile linked to this project, if any. */
 	awsProfile(workspaceId: string): Promise<string | undefined>;
 	readonly onDidChangeArchitecture: Event<void>;
+	/** Selects the resource on the architecture canvas. */
+	revealAddress?(address: string): void;
+}
+
+/** What other views (the Deployment Studio) read from the FinOps center. */
+export interface FinOpsService extends Disposable {
+	/** The latest estimate, if one was built, and the currency it is shown in. */
+	latest(): { readonly estimate: CostEstimate; readonly currency: string } | undefined;
+	/** Builds an estimate for the open architecture if there is none for its saved files yet. */
+	ensure(): Promise<void>;
+	readonly onDidChange: Event<void>;
 }
 
 const CACHE_KEY = 'cloudforge.finops.priceCache';
@@ -71,7 +82,7 @@ function run(command: string, args: readonly string[], timeout: number): Promise
 	});
 }
 
-export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Disposable {
+export function activateFinOps(context: ExtensionContext, host: FinOpsHost): FinOpsService {
 	const cache = globalCache(context);
 	let sidebar: WebviewView | undefined;
 	let panel: WebviewPanel | undefined;
@@ -81,6 +92,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 	let message: string | undefined;
 	let period: Period = context.globalState.get<Period>('cloudforge.finops.period') === 'hour' ? 'hour' : 'month';
 	let generation = 0;
+	const changed = new EventEmitter<void>();
 
 	const config = () => workspace.getConfiguration('cloudforge.pricing');
 	const currency = () => { const c = String(config().get('currency', 'USD')).toUpperCase(); return ['USD', 'GBP', 'EUR'].includes(c) ? c : 'USD'; };
@@ -138,6 +150,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 			}, io);
 			if (mine !== generation) { return; }
 			estimate = result; estimateFor = key; state = 'ready';
+			changed.fire();
 		} catch (error) {
 			if (mine !== generation) { return; }
 			state = 'error'; message = error instanceof Error ? error.message : String(error);
@@ -161,6 +174,9 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 	async function onMessage(msg: { type?: unknown; value?: unknown }): Promise<void> {
 		switch (msg?.type) {
 			case 'openDashboard': openDashboard(); return;
+			case 'reveal':
+				if (typeof msg.value === 'string' && msg.value.length > 0 && msg.value.length <= 512) { host.revealAddress?.(msg.value); }
+				return;
 			case 'refresh': await refresh(true); return;
 			case 'exportCsv': await exportAs('csv'); return;
 			case 'exportJson': await exportAs('json'); return;
@@ -207,5 +223,11 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 		host.onDidChangeArchitecture(() => { if (sidebar?.visible || panel) { void refresh(); } }),
 		workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cloudforge.pricing')) { void refresh(); } }),
 	];
-	return Disposable.from(...disposables);
+	const disposable = Disposable.from(changed, ...disposables);
+	return {
+		dispose: () => disposable.dispose(),
+		latest: () => estimate ? { estimate, currency: currency() } : undefined,
+		ensure: () => refresh(),
+		onDidChange: changed.event,
+	};
 }

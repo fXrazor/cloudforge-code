@@ -570,6 +570,8 @@ export interface PlanGraphPage {
 	readonly viewingHistory?: string;
 	/** True when the page has a run worth exporting. */
 	readonly canExport: boolean;
+	/** List-price cost from the FinOps estimate of the same saved files, when one exists. */
+	readonly cost?: PlanCost;
 }
 
 export interface HistoryItem {
@@ -580,4 +582,46 @@ export interface HistoryItem {
 	readonly durationMs: number;
 	readonly counts: string;
 	readonly detailed: boolean;
+}
+
+/** What the plan's resources cost at list price, from the FinOps estimate (never billed cost). */
+export interface PlanCost {
+	readonly currency: string;
+	readonly perAddress: Readonly<Record<string, { readonly monthly?: number; readonly partial: boolean; readonly free: boolean }>>;
+	/** Resources this plan creates: their priced monthly total and how many could not be priced. */
+	readonly creates: { readonly monthly: number; readonly count: number; readonly unpriced: number };
+	/** Resources it replaces or updates in place: their current list price (it does not change by planning). */
+	readonly changes: { readonly monthly: number; readonly count: number; readonly unpriced: number };
+	/** Resources it destroys are no longer in the files, so the estimate has no price for them. */
+	readonly destroys: number;
+}
+
+/** `module.a.aws_instance.web[0]` → `module.a.aws_instance.web`: the estimate keys resources without the index. */
+function baseAddress(address: string): string {
+	return address.replace(/\[[^\]]*\]$/, '');
+}
+
+export function planCost(operations: readonly PlanOperation[], costs: ReadonlyMap<string, { monthly?: number; partial: boolean; free: boolean }>, currency: string): PlanCost {
+	const perAddress: Record<string, { monthly?: number; partial: boolean; free: boolean }> = {};
+	const creates = { monthly: 0, count: 0, unpriced: 0 };
+	const changes = { monthly: 0, count: 0, unpriced: 0 };
+	let destroys = 0;
+	// The estimate prices a resource block once for all its instances (count × size), so
+	// `web[0]`, `web[1]` share one price and are summed once.
+	const counted = new Set<string>();
+	for (const op of operations) {
+		if (op.action === 'delete') { destroys++; continue; }
+		const bucket = op.action === 'create' ? creates : op.action === 'replace' || op.action === 'update' ? changes : undefined;
+		if (!bucket) { continue; }
+		const base = baseAddress(op.address);
+		const cost = costs.get(op.address) ?? costs.get(base);
+		if (cost) { perAddress[op.address] = cost; }
+		if (counted.has(base)) { continue; }
+		counted.add(base);
+		bucket.count++;
+		if (!cost) { bucket.unpriced++; continue; }
+		if (cost.monthly !== undefined) { bucket.monthly += cost.monthly; }
+		if (cost.partial || (cost.monthly === undefined && !cost.free)) { bucket.unpriced++; }
+	}
+	return { currency, perAddress, creates, changes, destroys };
 }

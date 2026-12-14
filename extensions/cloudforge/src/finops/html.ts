@@ -11,7 +11,7 @@
  * palette, light and dark steps), and every mark also carries a text label or legend entry.
  */
 
-import { COST_CATEGORIES, HOURS_PER_MONTH, money, resourceTotals, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
+import { COST_CATEGORIES, HOURS_PER_MONTH, money, resourceTotals, scopeTotals, unpricedReasons, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
 import { COVERED_TYPES_NOTE } from './rules.ts';
 
 export function escapeHtml(value: string): string {
@@ -27,6 +27,25 @@ export function categorySlot(category: CostCategory): number {
 }
 
 export type Period = 'month' | 'hour';
+
+const TYPE_PREFIX = /^(azurerm|azuread|azapi|aws|google)_/;
+/** `azurerm_linux_virtual_machine.web[0]` → `web` and `Linux virtual machine`. */
+export function resourceLabel(address: string, type: string): { name: string; kind: string } {
+	const bare = address.replace(/\[[^\]]*\]$/, '');
+	const words = type.replace(TYPE_PREFIX, '').replace(/_/g, ' ');
+	return { name: bare.slice(bare.lastIndexOf('.') + 1) + (bare === address ? '' : address.slice(bare.length)), kind: words ? words[0].toUpperCase() + words.slice(1) : type };
+}
+
+const SCOPE_ICON: Record<string, string> = {
+	module: 'M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Zm0 0v18M4 7.5l8 4.5 8-4.5',
+	resourceGroup: 'M3.5 7.5A1.5 1.5 0 0 1 5 6h4.2l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5V17A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17Z',
+	network: 'M4 7h16M4 12h16M4 17h16M8 4v16M16 4v16',
+	project: 'M4 6h16v12H4zM4 10h16',
+	provider: 'M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.6-1.5A4.5 4.5 0 0 1 17 18Z',
+};
+function scopeIcon(kind: string): string {
+	return `<svg class="scope-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${SCOPE_ICON[kind] ?? SCOPE_ICON.provider}"/></svg>`;
+}
 
 export interface FinOpsPage {
 	readonly state: 'empty' | 'loading' | 'ready' | 'error';
@@ -140,8 +159,10 @@ export function buildFinOpsSidebarHtml(page: FinOpsPage, nonce: string, cspSourc
 <ul class="cats">${total.byCategory.map(c => `<li><span class="swatch s${categorySlot(c.category)}"></span><span class="name">${escapeHtml(c.category)}</span><span class="val">${escapeHtml(amount(c.monthly, total.currency, page.period))}</span></li>`).join('')}</ul>` : '';
 		const top = total ? resourceTotals(estimate, total.currency).slice(0, 5) : [];
 		const unpriced = [...new Set(estimate.lines.filter(l => l.status === 'unpriced').map(l => l.address))];
-		body = `<section aria-label="Estimated total">${totals}<p class="note">List prices × quantities in your Terraform. Not a bill.</p>${bar}</section>
-${top.length ? `<h2>Top costs</h2><ul class="top">${top.map(r => `<li><span class="swatch s${categorySlot(r.category)}"></span><span class="mono addr" title="${escapeHtml(r.address)}">${escapeHtml(r.address)}</span><span class="val">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`).join('')}</ul>` : ''}
+		const scopes = total ? scopeTotals(estimate, total.currency).slice(0, 6) : [];
+		body = `<section aria-label="Estimated total"><h2 class="first">${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${totals}${unpriced.length ? `<p class="note"><strong class="warn-text">At least this much:</strong> ${unpriced.length} resource${unpriced.length === 1 ? ' is' : 's are'} not in the total.</p>` : '<p class="note">List prices × quantities in your Terraform. Not a bill.</p>'}${bar}</section>
+${scopes.length > 1 ? `<h2>By where it deploys</h2><ul class="top">${scopes.map(sc => `<li><span class="addr" title="${escapeHtml(sc.label)}">${escapeHtml(sc.label)}</span><span class="val">${sc.monthly > 0 ? escapeHtml(amount(sc.monthly, total!.currency, page.period)) : '—'}${sc.unpriced ? ` <span class="warn-text" title="${sc.unpriced} not estimated, so this is at least">+</span>` : ''}</span></li>`).join('')}</ul>` : ''}
+${top.length ? `<h2>Top costs</h2><ul class="top">${top.map(r => `<li><span class="swatch s${categorySlot(r.category)}"></span><span class="addr" title="${escapeHtml(r.address)}">${escapeHtml(resourceLabel(r.address, r.resourceType).name)} <span class="note">${escapeHtml(resourceLabel(r.address, r.resourceType).kind)}</span></span><span class="val">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`).join('')}</ul>` : ''}
 <h2>Coverage</h2><p class="note">${estimate.pricedResources} of ${estimate.resources} resources priced${unpriced.length ? ` · <strong class="warn-text">${unpriced.length} not estimated</strong>` : ''}.</p>
 ${unpriced.length ? `<details><summary>Not estimated</summary><ul class="top">${unpriced.slice(0, 20).map(a => `<li><span class="mono addr" title="${escapeHtml(a)}">${escapeHtml(a)}</span></li>`).join('')}</ul></details>` : ''}
 ${estimate.sourceIssues.map(issue => `<p class="issue">${escapeHtml(issue)}</p>`).join('')}
@@ -154,6 +175,7 @@ body { display: flex; flex-direction: column; }
 main { flex: 1; overflow: auto; padding: 8px 12px 12px; }
 footer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border)); }
 footer .primary { flex: 1; }
+h2.first { margin-top: 8px; }
 h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 16px 0 4px; color: var(--vscode-sideBarTitle-foreground, var(--vscode-foreground)); }
 .lead { margin: 8px 0 4px; }
 .total { display: flex; align-items: baseline; gap: 4px; }
@@ -191,10 +213,10 @@ function lineRow(line: CostLine, page: FinOpsPage): string {
 		...(line.reason ? [line.reason] : []),
 		...(line.price ? [`${line.price.source}${line.price.meter ? ` · ${line.price.meter}` : ''}${line.price.effectiveFrom ? ` · effective ${line.price.effectiveFrom.slice(0, 10)}` : ''}`] : []),
 	];
-	const search = [line.address, line.service, line.sku, line.region ?? '', line.category, line.component].join(' ').toLowerCase();
+	const search = [line.address, line.service, line.sku, line.region ?? '', line.category, line.component, line.scope?.label ?? ''].join(' ').toLowerCase();
 	return `<tr data-cat="${escapeHtml(line.category)}" data-status="${line.status}" data-search="${escapeHtml(search)}">
 <td><span class="swatch" style="background: var(--series-${categorySlot(line.category)})"></span></td>
-<td><div class="mono addr" title="${escapeHtml(line.address)}">${escapeHtml(line.address)}</div><div class="note">${escapeHtml(line.component)} · ${escapeHtml(line.service)}</div>${detail.length ? `<details class="why"><summary>Details</summary><ul>${detail.map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ul></details>` : ''}</td>
+<td><button type="button" class="mono addr linkish" data-reveal="${escapeHtml(line.address)}" title="Show on the canvas">${escapeHtml(line.address)}</button><div class="note">${escapeHtml(line.component)} · ${escapeHtml(line.service)}${line.scope ? ` · ${escapeHtml(line.scope.label)}` : ''}</div>${detail.length ? `<details class="why"><summary>Details</summary><ul>${detail.map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ul></details>` : ''}</td>
 <td>${escapeHtml(line.sku)}</td>
 <td>${line.region ? `${escapeHtml(line.region)}${line.regionAssumed ? ' <span class="pill" title="From the AWS region setting">assumed</span>' : ''}` : '<span class="note">—</span>'}</td>
 <td class="num">${escapeHtml(qty)}</td>
@@ -229,17 +251,52 @@ ${page.usesAws ? `<label title="AWS resources take their region from the provide
 		const max = top[0]?.monthly ?? 0;
 		const bars = top.length ? `<ol class="bars" aria-label="Top resources by cost">${top.map(r => {
 			const label = `${r.address}: ${amount(r.monthly, total!.currency, page.period)}${PER(page.period)}`;
-			return `<li data-tip="${escapeHtml(label)}"><span class="mono addr" title="${escapeHtml(r.address)}">${escapeHtml(r.address)}</span><span class="track"><span class="fill" style="width:${Math.max(1, (r.monthly / max) * 100).toFixed(2)}%; background: var(--series-${categorySlot(r.category)})"></span></span><span class="num">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`;
+			const nice = resourceLabel(r.address, r.resourceType);
+			return `<li data-tip="${escapeHtml(label)}"><button type="button" class="res" data-reveal="${escapeHtml(r.address)}" title="Show ${escapeHtml(r.address)} on the canvas"><b>${escapeHtml(nice.name)}</b><span>${escapeHtml(nice.kind)}</span></button><span class="track"><span class="fill" style="width:${Math.max(1, (r.monthly / max) * 100).toFixed(2)}%; background: var(--series-${categorySlot(r.category)})"></span></span><span class="num">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`;
 		}).join('')}</ol>` : '';
 		const unpricedCount = new Set(estimate.lines.filter(l => l.status === 'unpriced').map(l => l.address)).size;
 		const usedCats = COST_CATEGORIES.filter(c => estimate.lines.some(l => l.category === c));
 		const sources = [...new Set(estimate.lines.flatMap(l => l.price ? [`${l.price.source}${l.price.effectiveFrom ? `, effective ${l.price.effectiveFrom.slice(0, 10)}` : ''}`] : []))];
+		const resourcesFree = estimate.resources - estimate.pricedResources - estimate.unpricedResources;
+		const coverage = [
+			{ cls: 'priced', n: estimate.pricedResources, label: 'priced' },
+			{ cls: 'free', n: resourcesFree, label: 'free' },
+			{ cls: 'unpriced', n: estimate.unpricedResources, label: 'not estimated' },
+		];
+		const headline = estimate.totals.length
+			? estimate.totals.map(t => `<div class="hero-total"><span class="hero-amount">${escapeHtml(amount(t.monthly, t.currency, page.period))}</span><span class="per">${PER(page.period)}</span>${estimate.totals.length > 1 ? `<span class="pill">${escapeHtml(t.currency)}</span>` : ''}</div>`).join('')
+			: '<div class="hero-total"><span class="hero-amount muted">No priced resources yet</span></div>';
+		const truth = estimate.unpricedResources
+			? `<p class="hero-note warn"><strong>At least this much.</strong> ${estimate.unpricedResources} resource${estimate.unpricedResources === 1 ? ' is' : 's are'} not in the total (usage-billed services or values CloudForge could not read), so the real cost is higher.</p>`
+			: `<p class="hero-note">Every resource is priced or free at list price. Usage such as data transfer is not included.</p>`;
+		const scopes = total ? scopeTotals(estimate, total.currency) : [];
+		const scopeMax = Math.max(0, ...scopes.map(sc => sc.monthly));
+		const scopePanel = scopes.length > 0 ? `<div class="panel scopes"><h2>By where it deploys</h2><p class="note">The same blocks as the Deployment Studio: resource group, VPC, project, module or provider account.</p><ul class="scope-list">${scopes.map(sc => `<li>
+	<div class="scope-head">${scopeIcon(sc.kind)}<span class="scope-name" title="${escapeHtml(sc.label)}">${escapeHtml(sc.label)}</span><span class="num strong">${sc.monthly > 0 ? escapeHtml(amount(sc.monthly, total!.currency, page.period)) : '<span class="note">—</span>'}</span></div>
+	<div class="scope-bar" role="img" aria-label="${escapeHtml(sc.byCategory.map(c => `${c.category} ${amount(c.monthly, total!.currency, page.period)}`).join(', ') || 'No priced cost')}" style="width:${scopeMax > 0 ? Math.max(sc.monthly > 0 ? 2 : 0, (sc.monthly / scopeMax) * 100).toFixed(2) : 0}%">${sc.byCategory.map(c => `<span style="flex:${c.monthly.toFixed(4)}; background: var(--series-${categorySlot(c.category)})" data-tip="${escapeHtml(`${c.category}: ${amount(c.monthly, total!.currency, page.period)}`)}"></span>`).join('')}</div>
+	<div class="note">${sc.resources} resource${sc.resources === 1 ? '' : 's'}${sc.unpriced ? ` · <span class="warn-text">${sc.unpriced} not estimated</span>` : ''}</div>
+</li>`).join('')}</ul></div>` : '';
+		const reasons = unpricedReasons(estimate);
+		const gaps = reasons.length ? `<div class="panel gaps" id="gaps"><h2>Not in the total</h2><p class="note">Shown so nothing is silently counted as zero. Set the value in the resource, or add usage, to price it.</p><ul class="gap-list">${reasons.map(r => `<li><div class="gap-reason">${escapeHtml(r.reason)}</div><div class="gap-items">${r.addresses.slice(0, 12).map(a => { const t = estimate.lines.find(l => l.address === a)?.resourceType ?? ''; const nice = resourceLabel(a, t); return `<button type="button" class="res chiplike" data-reveal="${escapeHtml(a)}" title="Show ${escapeHtml(a)} on the canvas"><b>${escapeHtml(nice.name)}</b><span>${escapeHtml(nice.kind)}</span></button>`; }).join('')}${r.addresses.length > 12 ? `<span class="note">and ${r.addresses.length - 12} more</span>` : ''}</div></li>`).join('')}</ul></div>` : '';
 		body = `
+<section class="hero panel" aria-label="Estimated total">
+	<div class="hero-main"><h2>${page.period === 'hour' ? 'Known cost per hour' : 'Known monthly cost'}</h2>${headline}${truth}</div>
+	<div class="hero-side">
+		<h2>Coverage</h2>
+		<div class="coverage" role="img" aria-label="${escapeHtml(coverage.map(c => `${c.n} ${c.label}`).join(', '))}">${coverage.filter(c => c.n > 0).map(c => `<span class="cov-${c.cls}" style="flex:${c.n}"></span>`).join('')}</div>
+		<ul class="cov-legend">${coverage.map(c => `<li><span class="cov-dot cov-${c.cls}"></span><b>${c.n}</b> ${c.label}</li>`).join('')}</ul>
+		${total && page.period === 'month' ? `<p class="note">${escapeHtml(amount(total.monthly / HOURS_PER_MONTH, total.currency, 'month'))} an hour · ${escapeHtml(amount(total.monthly * 12, total.currency, 'month'))} a year at these rates</p>` : ''}
+	</div>
+</section>
 <section class="summary">
-	<div class="panel totals"><h2>Budget by category</h2>${multi}${categories}
-		<p class="note">${estimate.pricedResources} of ${estimate.resources} resources priced${unpricedCount ? ` · <button type="button" class="link" data-show="unpriced">${unpricedCount} not estimated</button>` : ''}</p></div>
+	<div class="panel totals"><h2>By category</h2>${multi}${categories}
+		${unpricedCount ? `<p class="note"><button type="button" class="link" data-show="unpriced">${unpricedCount} not estimated</button> · not in these totals</p>` : ''}</div>
 	<div class="panel chart">${total ? donutSvg(total, page.period) : ''}<ul class="legend">${(total?.byCategory ?? []).map(c => `<li><span class="swatch" style="background: var(--series-${categorySlot(c.category)})"></span>${escapeHtml(c.category)}</li>`).join('')}</ul><p class="note">Inner ring: category. Outer ring: service.</p></div>
+	${scopePanel}
+</section>
+<section class="summary two">
 	${bars ? `<div class="panel"><h2>Top resources</h2>${bars}</div>` : ''}
+	${gaps}
 </section>
 ${estimate.sourceIssues.map(issue => `<p class="issue" role="note">${escapeHtml(issue)}</p>`).join('')}
 ${estimate.truncated ? '<p class="issue">The architecture is larger than the service returns values for; some resources are missing from this estimate.</p>' : ''}
@@ -264,6 +321,38 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 .seg-toggle { display: inline-flex; border: 1px solid var(--vscode-panel-border); border-radius: 4px; overflow: hidden; }
 .seg-toggle button { background: transparent; color: inherit; border: 0; padding: 4px 10px; cursor: pointer; }
 .seg-toggle button[aria-pressed="true"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 24px; margin: 16px 0 0; align-items: start; }
+.hero h2 { color: var(--vscode-descriptionForeground); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.hero-total { display: flex; align-items: baseline; gap: 6px; }
+.hero-amount { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
+.hero-amount.muted { font-size: 18px; color: var(--vscode-descriptionForeground); }
+.hero-note { margin: 8px 0 0; max-width: 60ch; color: var(--vscode-descriptionForeground); }
+.hero-note.warn { padding: 8px 10px; border-radius: 8px; border-left: 3px solid var(--vscode-editorWarning-foreground, #d29922); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 10%, transparent); color: var(--vscode-foreground); }
+.coverage { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; margin: 4px 0 8px; background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); }
+.cov-priced { background: var(--vscode-charts-green, #3fb950); }
+.cov-free { background: color-mix(in srgb, var(--vscode-foreground) 35%, transparent); }
+.cov-unpriced { background: repeating-linear-gradient(135deg, var(--vscode-editorWarning-foreground, #d29922) 0 4px, color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 45%, transparent) 4px 7px); }
+.cov-legend { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.cov-legend li { display: flex; align-items: center; gap: 6px; }
+.cov-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.summary.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-top: 0; }
+@media (max-width: 860px) { .hero, .summary.two { grid-template-columns: 1fr; } }
+.scope-list, .gap-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px; }
+.scope-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.scope-icon { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--vscode-descriptionForeground); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.scope-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope-bar { display: flex; gap: 2px; height: 8px; margin: 5px 0 3px; border-radius: 4px; overflow: hidden; min-width: 0; }
+.scope-bar span { min-width: 2px; }
+.gap-reason { font-size: 12px; margin-bottom: 6px; }
+.gap-items { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.res { display: inline-flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; font: inherit; }
+.res b { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res span { font-size: 11px; color: var(--vscode-descriptionForeground); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res:hover b { color: var(--vscode-textLink-foreground); text-decoration: underline; }
+.res.chiplike { padding: 4px 10px; border-radius: 8px; border: 1px solid var(--vscode-panel-border); }
+.linkish { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
+.linkish:hover { color: var(--vscode-textLink-foreground); text-decoration: underline; }
+.warn-text { color: var(--vscode-editorWarning-foreground, #d29922); }
 .summary { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(260px, 300px) minmax(280px, 1.2fr); gap: 16px; margin: 16px 0; align-items: start; }
 @media (max-width: 980px) { .summary { grid-template-columns: 1fr 1fr; } .summary > :last-child { grid-column: 1 / -1; } }
 @media (max-width: 640px) { .summary { grid-template-columns: 1fr; } }
@@ -323,9 +412,10 @@ select, input { color: var(--vscode-input-foreground); background: var(--vscode-
 const vscode = acquireVsCodeApi();
 document.addEventListener('click', e => {
 	const a = e.target.closest('[data-action]'); if (a && !a.disabled) { vscode.postMessage({ type: a.dataset.action }); return; }
+	const r = e.target.closest('[data-reveal]'); if (r) { vscode.postMessage({ type: 'reveal', value: r.dataset.reveal }); return; }
 	const p = e.target.closest('[data-period]'); if (p) { vscode.postMessage({ type: 'period', value: p.dataset.period }); return; }
 	const chip = e.target.closest('.chip'); if (chip) { chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true')); applyFilter(); return; }
-	const show = e.target.closest('[data-show]'); if (show) { document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.status === 'unpriced'))); applyFilter(); document.querySelector('.items').scrollIntoView({ behavior: 'smooth' }); }
+	const show = e.target.closest('[data-show]'); if (show) { document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.status === 'unpriced'))); applyFilter(); document.querySelector('.items').scrollIntoView({ behavior: 'smooth' }); return; }
 });
 const currency = document.getElementById('currency'); if (currency) { currency.addEventListener('change', () => vscode.postMessage({ type: 'currency', value: currency.value })); }
 const region = document.getElementById('awsRegion'); if (region) { region.addEventListener('change', () => vscode.postMessage({ type: 'awsRegion', value: region.value.trim() })); }

@@ -79,6 +79,8 @@ export interface CostLine {
 	readonly price?: ResolvedPrice;
 	readonly assumptions: readonly string[];
 	readonly reason?: string;
+	/** Where Terraform deploys the resource (resource group, VPC, project, module or provider). */
+	readonly scope?: { readonly key: string; readonly label: string; readonly kind: string };
 }
 
 export interface CurrencyTotal {
@@ -128,6 +130,7 @@ export interface LineInput {
 	readonly spec: ComponentSpec;
 	readonly price?: ResolvedPrice;
 	readonly priceIssue?: string;
+	readonly scope?: CostLine['scope'];
 }
 
 export function toLine(input: LineInput): CostLine {
@@ -139,6 +142,7 @@ export function toLine(input: LineInput): CostLine {
 		...(spec.quantity !== undefined ? { quantity: spec.quantity } : {}),
 		...(spec.multiplier !== undefined ? { multiplier: spec.multiplier } : {}),
 		assumptions: spec.assumptions,
+		...(input.scope ? { scope: input.scope } : {}),
 	};
 	if (spec.free) {
 		return { ...base, status: 'free' };
@@ -222,4 +226,73 @@ export function estimateCsv(estimate: CostEstimate): string {
 		line.price?.source, line.price?.effectiveFrom, line.assumptions.join('; '), line.reason,
 	].map(csvCell).join(','));
 	return [`# CloudForge cost estimate for ${csvCell(estimate.architectureName)}: list prices x stated quantities, not a bill. Created ${estimate.createdAt}.`, header.join(','), ...rows].join('\n') + '\n';
+}
+
+export interface ScopeTotal {
+	readonly key: string;
+	readonly label: string;
+	readonly kind: string;
+	/** Priced amount in the chosen currency. */
+	readonly monthly: number;
+	readonly resources: number;
+	/** Resources in the scope with at least one part that could not be estimated. */
+	readonly unpriced: number;
+	readonly byCategory: readonly { readonly category: CostCategory; readonly monthly: number }[];
+}
+
+/**
+ * Cost per deploy scope in one currency, largest first. A scope whose resources are all free or
+ * unpriced still appears (with 0 priced and its unpriced count), so it is never hidden.
+ */
+export function scopeTotals(estimate: CostEstimate, currency: string): ScopeTotal[] {
+	const map = new Map<string, { key: string; label: string; kind: string; monthly: number; resources: Set<string>; unpriced: Set<string>; categories: Map<CostCategory, number> }>();
+	for (const line of estimate.lines) {
+		const scope = line.scope ?? { key: 'unknown', label: 'Not placed', kind: 'provider' };
+		const entry = map.get(scope.key) ?? { ...scope, monthly: 0, resources: new Set<string>(), unpriced: new Set<string>(), categories: new Map<CostCategory, number>() };
+		entry.resources.add(line.address);
+		if (line.status === 'unpriced') { entry.unpriced.add(line.address); }
+		if (line.status === 'priced' && line.monthly !== undefined && line.price?.currency === currency) {
+			entry.monthly += line.monthly;
+			entry.categories.set(line.category, (entry.categories.get(line.category) ?? 0) + line.monthly);
+		}
+		map.set(scope.key, entry);
+	}
+	return [...map.values()]
+		.map(e => ({ key: e.key, label: e.label, kind: e.kind, monthly: e.monthly, resources: e.resources.size, unpriced: e.unpriced.size, byCategory: COST_CATEGORIES.filter(c => e.categories.has(c)).map(category => ({ category, monthly: e.categories.get(category)! })) }))
+		.sort((a, b) => b.monthly - a.monthly || b.resources - a.resources || a.label.localeCompare(b.label));
+}
+
+/** Why resources were not estimated, grouped by reason, so the gap is visible and explained. */
+export function unpricedReasons(estimate: CostEstimate): { reason: string; addresses: string[] }[] {
+	const map = new Map<string, Set<string>>();
+	for (const line of estimate.lines) {
+		if (line.status !== 'unpriced') { continue; }
+		const reason = line.reason ?? 'Not estimated.';
+		map.set(reason, (map.get(reason) ?? new Set()).add(line.address));
+	}
+	return [...map.entries()].map(([reason, set]) => ({ reason, addresses: [...set] })).sort((a, b) => b.addresses.length - a.addresses.length);
+}
+
+/** Per-resource cost in one currency for other views (Deployment Studio, canvas). */
+export interface ResourceCost {
+	readonly monthly?: number;
+	readonly currency?: string;
+	/** True when some part of the resource could not be estimated, so `monthly` is a lower bound. */
+	readonly partial: boolean;
+	readonly free: boolean;
+}
+
+export function costByAddress(estimate: CostEstimate, currency: string): Map<string, ResourceCost> {
+	const out = new Map<string, { monthly?: number; currency?: string; partial: boolean; free: boolean }>();
+	for (const line of estimate.lines) {
+		const entry = out.get(line.address) ?? { partial: false, free: true };
+		if (line.status !== 'free') { entry.free = false; }
+		if (line.status === 'unpriced') { entry.partial = true; }
+		if (line.status === 'priced' && line.monthly !== undefined && line.price) {
+			// Currencies are never mixed: a part priced in another currency makes the total partial.
+			if (line.price.currency === currency) { entry.monthly = (entry.monthly ?? 0) + line.monthly; entry.currency = currency; } else { entry.partial = true; }
+		}
+		out.set(line.address, entry);
+	}
+	return out;
 }

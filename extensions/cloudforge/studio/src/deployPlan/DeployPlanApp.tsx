@@ -114,6 +114,24 @@ function SummaryChips({ tiles }: { tiles: readonly PlanTile[] }) {
 	</div>;
 }
 
+const money = (amount: number, currency: string) => { try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, maximumFractionDigits: amount < 100 ? 2 : 0 }).format(amount); } catch { return `${amount.toFixed(2)} ${currency}`; } };
+
+/** List-price cost of what the plan creates, from the FinOps estimate of the same saved files. */
+function PlanCostChip({ cost }: { cost: NonNullable<PlanGraphPage['cost']> }) {
+	const { creates, changes, destroys, currency } = cost;
+	if (!creates.count && !changes.count && !destroys) { return null; }
+	const lines = [
+		creates.count ? `Creates ${creates.count} resource${creates.count === 1 ? '' : 's'}: ${money(creates.monthly, currency)} a month at list price${creates.unpriced ? ` plus ${creates.unpriced} not estimated` : ''}.` : '',
+		changes.count ? `Replaces or updates ${changes.count}: they cost ${money(changes.monthly, currency)} a month at list price now${changes.unpriced ? ` (${changes.unpriced} not estimated)` : ''}.` : '',
+		destroys ? `Destroys ${destroys}: no longer in the files, so not priced.` : '',
+		'From the FinOps estimate of these saved files. Not a bill.',
+	].filter(Boolean).join('\n');
+	return <span className="dp-cost-chip" title={lines}>
+		<Icon d="M12 3v18M16.5 7.5c-.7-1.3-2.4-2-4.5-2-2.6 0-4.3 1.2-4.3 3s1.6 2.6 4.3 3.1c2.8.5 4.5 1.4 4.5 3.3 0 1.9-1.9 3.1-4.5 3.1-2.3 0-4.1-.9-4.8-2.4" />
+		{creates.count ? <><b>+{money(creates.monthly, currency)}</b>/mo{creates.unpriced ? <span className="dp-cost-more"> + {creates.unpriced} not estimated</span> : null}</> : <span>{money(changes.monthly, currency)}/mo changed</span>}
+	</span>;
+}
+
 function StageRail({ stages, page }: { stages: readonly StageRow[]; page: PlanGraphPage }) {
 	const tone = (s: StageRow['status']) => s === 'done' ? 'done' : s === 'failed' ? 'error' : s === 'current' ? 'running' : 'neutral';
 	const ops = page.graph?.operations.length ?? 0;
@@ -139,6 +157,7 @@ function StageRail({ stages, page }: { stages: readonly StageRow[]; page: PlanGr
 			<span className="dp-muted">{done + failed} of {ops} operations finished</span>
 			<span className="dp-bar" aria-hidden="true"><span className="is-done" style={{ width: `${(done / ops) * 100}%` }} /><span className="is-failed" style={{ width: `${(failed / ops) * 100}%` }} /></span>
 		</div> : null}
+		{page.cost ? <PlanCostChip cost={page.cost} /> : null}
 		{page.tiles.length ? <SummaryChips tiles={page.tiles} /> : null}
 	</section>;
 }
@@ -396,6 +415,13 @@ function Inspector({ page, node, operation, timing, onClose, onReveal }: { page:
 		<dl className="dp-facts">
 			{node?.resourceType ? <div><dt>Type</dt><dd><code>{node.resourceType}</code></dd></div> : null}
 			{scope && scope.kind !== 'none' ? <div><dt>Block</dt><dd>{scope.label}</dd></div> : null}
+			{page.cost && action !== 'group' && action !== 'context' && action !== 'delete' ? <div><dt>List price</dt><dd>{(() => {
+				const c = page.cost!.perAddress[address];
+				if (!c) { return <span className="dp-muted">Not estimated</span>; }
+				if (c.free) { return 'Free'; }
+				if (c.monthly === undefined) { return <span className="dp-muted">Not estimated</span>; }
+				return <span title="For every instance of this resource, at list price. Not a bill.">{money(c.monthly, page.cost!.currency)} / month{c.partial ? ' or more' : ''}</span>;
+			})()}</dd></div> : null}
 			<div><dt>Before</dt><dd>{change.prior}</dd></div>
 			<div><dt>After</dt><dd>{change.result}</dd></div>
 			{node?.memberActions ? <div><dt>Members</dt><dd>{Object.entries(node.memberActions).map(([a, n]) => <span key={a}>{n} to {ACTION_LABEL[a]?.toLowerCase()}</span>)}</dd></div> : null}

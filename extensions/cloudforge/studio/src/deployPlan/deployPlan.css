@@ -351,3 +351,7 @@ h2, h3 { margin: 0; }
 	.react-flow__edge.animated path { animation: none; }
 }
 .dp-reveal { margin-top: 14px; }
+.dp-cost-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--dp-cyan) 40%, var(--dp-border)); background: color-mix(in srgb, var(--dp-cyan) 9%, var(--dp-card)); color: var(--dp-muted); font-size: 12px; white-space: nowrap; flex: none; }
+.dp-cost-chip b { color: var(--dp-fg); font-weight: 700; }
+.dp-cost-chip .dp-svg { width: 13px; height: 13px; color: var(--dp-cyan); }
+.dp-cost-more { color: var(--dp-update); }

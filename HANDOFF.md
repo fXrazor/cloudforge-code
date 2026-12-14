@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+
+### FinOps refinement (14 December, branch `claude/project-thread-guyxdz`)
+
+Dale: "well integrated with architecture cost and gives true representation".
+- `finops/inputs.ts`: each input has a deploy `scope` (module, resource group by reference or literal name, AWS VPC directly or through its subnet, Google project, else provider account).
+- `finops/model.ts`: lines carry `scope`; `scopeTotals`, `unpricedReasons`, `costByAddress` (one currency, never mixed; partial when any part is unpriced).
+- `finops/html.ts`: dashboard hero "Known monthly cost" + coverage bar + "At least this much" note; "By where it deploys"; "Not in the total" by reason; friendly names; click any resource to reveal it on the canvas (`reveal` → `host.revealAddress` → `cloudforge.revealNodeInCanvas`). Sidebar matches.
+- `activateFinOps` now returns a `FinOpsService` (`latest`, `ensure`, `onDidChange`). After a plan, the Deployment Studio asks for an estimate and shows `planCost` (deployPlanModel): what the plan creates per month, changes, destroys; and "List price" per resource. Shown only when the estimate's source revision matches the open architecture.
+- Screenshots: project files `finops/refined/`. Checklist steps 25-30.
+
 ## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026
 
 Branch `claude/project-thread-guyxdz-finops` (cloudforge-code), stacked on PR #74 (`claude/project-thread-96auw9`, Azure VM prices in the picker). Dale asked for a Datadog/Cloudcraft-style cost center with a graph estimate and a price breakdown from the cloud price APIs. Layout Dale chose: sidebar summary in its own activity bar item (Dale's dollar-cycle icon) plus a full dashboard in an editor tab.
