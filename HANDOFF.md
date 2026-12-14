@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Bug and upgrade pass — 14 December 2026
+
+Branch `claude/project-thread-do628f` (cloudforge-code, off main `75e34647`), paired with cloudforge-backend `claude/project-thread-do628f` (PR #40). Explored with grep/git in a cloud container; CodeGraph is only on Dale's PC.
+
+- **Validate and Plan recover a stale canvas like saves do** (open gap from the 25 Nov Rust spec checklist, section 8). `runArchitectureEngineValidate` and `runArchitectureEnginePlan` in `src/extension.ts` now go through `callWritable`, so a `SCOPE_DENIED` after the service reconnected maps the canvas to the architecture's new ids, selects it and retries once. If that still fails, the message says to reopen the architecture instead of "could not complete".
+- **Deployment Center Plan asks for a variables file** (gap noted on PR #75). `src/deploy/varFileChoice.ts` lists the architecture folder's `.tfvars` / `.tfvars.json` files, minus the auto-loaded ones (`terraform.tfvars`, `*.auto.tfvars`). With none, Plan runs as before. With some, a picker offers "No extra variables file" first and preselects the last choice (workspaceState `cloudforge.deploy.varFile.<architecture name>`). Dismissing the picker cancels the plan. Studio's own Deploy button already passed a file and is unchanged.
+- Backend PR #40: the 4 `project_secrets` test failures seen on Windows were parallel tests racing on `CLOUDFORGE_SERVICE_DATA_DIR`; a shared test-only lock fixes them.
+- Checks (Linux): extension `tsc --noEmit` clean; `node --test extensions/cloudforge/test/*.test.ts` 393 pass, 0 fail (new `varFileChoice.test.ts`). Backend `cargo clippy --tests --target x86_64-pc-windows-gnu` clean. Not run: Windows `cargo test`, the built app.
+- Still open, not touched here: PR #77 (FinOps/Deployment, awaiting Dale's review), #70 and #71 (need a rebase onto main and a Windows test), #64/#66 (superseded by #73, can be closed), backend #38 (Windows cargo test) and #34/#35 (conflict with main, likely superseded). Upgrades still to do: AWS/Google prices in the SDK pickers, cancel during apply, live regions (`listLiveCloudRegions` only exists in Codex's uncommitted backend worktree), KQL (on hold).
+
 ## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026
 
 Branch `claude/project-thread-guyxdz-finops` (cloudforge-code), stacked on PR #74 (`claude/project-thread-96auw9`, Azure VM prices in the picker). Dale asked for a Datadog/Cloudcraft-style cost center with a graph estimate and a price breakdown from the cloud price APIs. Layout Dale chose: sidebar summary in its own activity bar item (Dale's dollar-cycle icon) plus a full dashboard in an editor tab.
