@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Save-hold and review fixes merged onto current main
+
+`fXrazor/snipefish` was one commit ahead of an older main and far behind `origin/main` `75e346471432` (FinOps, Deployment Studio, live canvas sync). That commit is now merged in.
+
+Current main already holds history and deploy while a canvas save is in flight (`bd6a0e7`). This merge keeps that, plus session steps, canvas backup, Deployment Studio, and FinOps. From the older branch it keeps two things main did not have: "Apply reviewed changes" follows the reviewed Terraform source and the editor text, not the architecture object (`extensions/cloudforge/studio/src/codeReview.ts`). The template library button says "Open data folder" and does not claim to open the service package store.
+
+Checks this merge: extension `tsc --noEmit` clean, Studio `tsc --noEmit` clean, `codeReview.test.ts` passed. The full suites were not rerun. Not clicked through in the app.
+
+Next code, in this order:
+
+1. Template packages (Q10) still have no user-visible store. Do not guess the Rust cache path. Next step is a service method that returns the store path, or a chosen export folder.
+2. FinOps on this main still has no observed billing, no usage-based estimates, no canvas cost badges, no plan-review cost delta, and no currency conversion. That is the newest product gap.
+3. Q15–Q18 stay manual: the caret case, a live save, a screen reader pass, and the Windows installer. The old Auto/Restricted check is stale. Main removed that sync mode.
+
 ## Native SDK region discovery — 14 December 2026
 
 Codex coordinated the same two codex/build-20261213 worktrees listed below. Desktop base 6012865b7945e43603e6358808899afb250f3b67 includes the pending merge in the working files. Backend base f6256227c0a86836806f92a5f35eeeaba11f5485 has uncommitted protocol 1, Cargo, credentials and test changes. The native SDK request is listLiveCloudRegions. The offline listCloudRegions contract remains read-only and unchanged.
