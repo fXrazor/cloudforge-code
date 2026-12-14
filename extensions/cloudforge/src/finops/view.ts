@@ -15,6 +15,7 @@ import { commands, Disposable, EventEmitter, l10n, Uri, ViewColumn, window, work
 import { estimateCost, type EngineIo, type PriceCache } from './engine.ts';
 import { buildFinOpsDashboardHtml, buildFinOpsSidebarHtml, type FinOpsPage, type Period } from './html.ts';
 import { parseCostInputs } from './inputs.ts';
+import { isUsageAmount, parseUsage, usageFingerprint, withUsage, type UsageByAddress } from './usage.ts';
 import { estimateCsv, type CostEstimate } from './model.ts';
 import { estimateOutcome } from './records.ts';
 import type { PriceLookup } from './sources.ts';
@@ -105,7 +106,10 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 	const config = () => workspace.getConfiguration('cloudforge.pricing');
 	const currency = (): string => normalizePriceCurrency(config().get('currency', 'USD'));
 	const awsRegion = () => { const r = String(config().get('awsRegion', 'us-east-1')).trim().toLowerCase(); return /^[a-z]{2}(-[a-z]+)+-\d$/.test(r) ? r : 'us-east-1'; };
-	const keyOf = (architectureId: string, revision: string) => `${architectureId}@${revision}|${currency()}|${awsRegion()}`;
+	/** Usage amounts entered in the dashboard, per architecture, kept in this workspace only. */
+	const usageKey = (architectureId: string) => `cloudforge.finops.usage.${architectureId}`;
+	const usageOf = (architectureId: string): UsageByAddress => parseUsage(context.workspaceState.get(usageKey(architectureId)));
+	const keyOf = (architectureId: string, revision: string) => `${architectureId}@${revision}|${usageFingerprint(usageOf(architectureId))}|${currency()}|${awsRegion()}`;
 	const settings = () => `|${currency()}|${awsRegion()}`;
 
 	type Target = { readonly workspaceId: string; readonly architectureId: string; readonly name: string; readonly open: boolean };
@@ -183,8 +187,10 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 			const values = await host.readResourceValues(target.workspaceId, target.architectureId, revision);
 			const parsed = parseCostInputs(values);
 			if (!parsed) { throw new Error(l10n.t('CloudForge could not read the resource values for this architecture. Save it and try again.')); }
+			const usage = usageOf(target.architectureId);
+			const inputs = parsed.inputs.map(input => usage[input.address] ? { ...input, usage: usage[input.address] } : input);
 			const enabled = config().get<boolean>('retailPrices', true);
-			const result = await estimateCost(parsed.inputs, {
+			const result = await estimateCost(inputs, {
 				architectureName: target.name, sourceRevision: parsed.sourceRevision, currency: currency(), awsRegion: awsRegion(),
 				awsProfile: await host.awsProfile(target.workspaceId),
 				enabled: { azure: enabled, aws: enabled && config().get<boolean>('aws', true), google: enabled && config().get<boolean>('google', true) },
@@ -232,6 +238,27 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 		void window.showInformationMessage(l10n.t('Saved the cost estimate to {0}.', target.fsPath));
 	}
 
+	/** Asks for a usage amount for one resource line and re-estimates with it. Empty clears it. */
+	async function editUsage(value: unknown): Promise<void> {
+		const id = shownId();
+		const request = value && typeof value === 'object' ? value as { address?: unknown; key?: unknown } : {};
+		const estimate = current(id);
+		const line = estimate?.lines.find(item => item.address === request.address && item.usage?.key === request.key);
+		if (!id || !line?.usage) { return; }
+		const metric = line.usage;
+		const answer = await window.showInputBox({
+			title: l10n.t('Usage for {0}', line.address),
+			prompt: l10n.t('{0} a month. Leave empty to remove it. Kept in this workspace only; nothing is sent anywhere.', metric.label),
+			value: metric.value !== undefined ? String(metric.value) : '',
+			validateInput: text => text.trim() === '' || isUsageAmount(Number(text.trim())) ? undefined : l10n.t('Enter a number of 0 or more.'),
+		});
+		if (answer === undefined) { return; }
+		const stored = usageOf(id);
+		const next = withUsage(stored, line.address, metric.key, answer.trim() === '' ? undefined : Number(answer.trim()));
+		await context.workspaceState.update(usageKey(id), Object.keys(next).length ? next : undefined);
+		await refresh();
+	}
+
 	async function onMessage(msg: { type?: unknown; value?: unknown }): Promise<void> {
 		switch (msg?.type) {
 			case 'openDashboard': openDashboard(); return;
@@ -245,6 +272,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Fin
 					await refresh();
 				}
 				return;
+			case 'setUsage': await editUsage(msg.value); return;
 			case 'estimateAll': await refresh(false, true); return;
 			case 'refresh': await refresh(true); return;
 			case 'exportCsv': await exportAs('csv'); return;

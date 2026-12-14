@@ -32,6 +32,44 @@ function usage(label: string, category: CostCategory, service: string, needs: st
 	return { label, category, service, sku: 'Usage-based', unit: 'month', assumptions: [], unpricedReason: `Billed by usage: needs ${needs}. Not estimated.` };
 }
 
+const TIER_NOTE = 'First paid tier list rate; free allowances and volume discounts are not applied.';
+
+/**
+ * A usage-billed part that can be priced from an amount entered in the FinOps dashboard
+ * (`GB stored`, `GB ingested`). Without an amount it stays unpriced and asks for one; it is never
+ * guessed. Only this metric is priced: operations, requests and egress stay out of the total.
+ */
+function metered(input: CostInput, label: string, category: CostCategory, service: string, sku: string, unit: 'GB-month' | 'GB', metric: { key: string; label: string }, price: PriceRef | undefined, others: string): ComponentSpec {
+	const value = input.usage?.[metric.key];
+	const entered = value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
+	const base = { label, category, service, sku, unit, usage: { ...metric, ...(entered !== undefined ? { value: entered } : {}) } };
+	if (entered === undefined) {
+		return { ...base, assumptions: [], unpricedReason: `Billed by usage: enter ${metric.label} a month in the FinOps dashboard to estimate it.` };
+	}
+	const region = noRegion(input);
+	return {
+		...base, quantity: entered, multiplier: 1,
+		assumptions: [`${entered} ${metric.label} a month (entered in FinOps)`, TIER_NOTE, `${others} are not estimated`],
+		...(region || !price ? { unpricedReason: region ?? 'No list price reference for this option.' } : { price }),
+	};
+}
+
+const AZURE_REPLICATION: Readonly<Record<string, string>> = { LRS: 'LRS', ZRS: 'ZRS', GRS: 'GRS', RAGRS: 'RA-GRS', GZRS: 'GZRS', RAGZRS: 'RA-GZRS' };
+
+function azureBlobStorage(input: CostInput): ComponentSpec {
+	const kind = (str(input, 'account_kind') ?? 'StorageV2').toLowerCase();
+	const tierRaw = (str(input, 'access_tier') ?? 'Hot').toLowerCase();
+	const tier = tierRaw === 'cool' ? 'Cool' : tierRaw === 'cold' ? 'Cold' : tierRaw === 'hot' ? 'Hot' : undefined;
+	const replication = AZURE_REPLICATION[(str(input, 'account_replication_type') ?? '').toUpperCase()];
+	const supported = kind === 'storagev2' && tier && replication && (str(input, 'account_tier') ?? 'Standard').toLowerCase() === 'standard';
+	const sku = supported ? `${tier} ${replication} · Block blob` : 'Usage-based';
+	const price: PriceRef | undefined = supported && input.region
+		? { cloud: 'azure', serviceName: 'Storage', region: input.region, eq: { productName: 'General Block Blob v2', skuName: `${tier} ${replication}`, meterName: `${tier} ${replication} Data Stored` }, unitOfMeasure: '1 GB/Month' }
+		: undefined;
+	const spec = metered(input, 'Data stored', 'Storage', 'Storage Accounts', sku, 'GB-month', { key: 'storedGb', label: 'GB stored' }, price, 'Operations and egress');
+	return supported || spec.quantity === undefined ? spec : { ...spec, price: undefined, unpricedReason: 'Only Standard StorageV2 accounts with a literal replication type are priced from usage.' } as ComponentSpec;
+}
+
 function noRegion(input: CostInput): string | undefined {
 	return input.region ? undefined : 'No region: set a literal location/region (or a variable default) to price it.';
 }
@@ -196,9 +234,10 @@ function azureRules(input: CostInput): ComponentSpec[] | undefined {
 			};
 			return [compute, storage];
 		}
-		case 'azurerm_storage_account': return [usage('Storage', 'Storage', 'Storage Accounts', 'stored GB, operations and egress')];
+		case 'azurerm_storage_account': return [azureBlobStorage(input)];
 		case 'azurerm_key_vault': return [usage('Operations', 'Security', 'Key Vault', 'operations per month')];
-		case 'azurerm_log_analytics_workspace': return [usage('Ingestion', 'Monitoring', 'Log Analytics', 'GB ingested per month')];
+		case 'azurerm_log_analytics_workspace': return [metered(input, 'Ingestion', 'Monitoring', 'Log Analytics', 'Analytics Logs · pay-as-you-go', 'GB', { key: 'ingestedGb', label: 'GB ingested' },
+			input.region ? { cloud: 'azure', serviceName: 'Log Analytics', region: input.region, eq: { meterName: 'Analytics Logs Data Ingestion' }, unitOfMeasure: '1 GB' } : undefined, 'Retention beyond the included period and queries')];
 		case 'azurerm_application_insights': return [usage('Ingestion', 'Monitoring', 'Application Insights', 'GB ingested per month')];
 		case 'azurerm_monitor_diagnostic_setting': return [usage('Logs', 'Monitoring', 'Azure Monitor', 'GB of logs routed')];
 		default: return undefined;
@@ -275,9 +314,11 @@ function awsRules(input: CostInput): ComponentSpec[] | undefined {
 			return [hourly('Nodes', 'Containers', 'EKS', `${type} · Linux`, { cloud: 'aws', serviceCode: 'AmazonEC2', region, filters: { instanceType: type, operatingSystem: 'Linux', tenancy: 'Shared', preInstalledSw: 'NA', capacitystatus: 'Used', licenseModel: 'No License required' }, unit: 'Hrs' }, mult,
 				[...(str(input, 'instance_types[0]') ? [] : ['instance_types not set: assumed t3.medium (EKS default)']), nodes !== undefined ? `${nodes} nodes (desired)` : 'Desired size is not a literal'])];
 		}
-		case 'aws_s3_bucket': return [usage('Storage', 'Storage', 'S3', 'stored GB, requests and egress')];
+		case 'aws_s3_bucket': return [metered(input, 'Data stored', 'Storage', 'S3', 'S3 Standard', 'GB-month', { key: 'storedGb', label: 'GB stored' },
+			input.region ? { cloud: 'aws', serviceCode: 'AmazonS3', region: input.region, filters: { productFamily: 'Storage', storageClass: 'General Purpose', volumeType: 'Standard' }, unit: 'GB-Mo' } : undefined, 'Requests and egress')];
 		case 'aws_lambda_function': return [usage('Invocations', 'Compute', 'Lambda', 'requests and GB-seconds per month')];
-		case 'aws_cloudwatch_log_group': return [usage('Logs', 'Monitoring', 'CloudWatch', 'GB ingested and stored')];
+		case 'aws_cloudwatch_log_group': return [metered(input, 'Ingestion', 'Monitoring', 'CloudWatch Logs', 'Standard log class', 'GB', { key: 'ingestedGb', label: 'GB ingested' },
+			input.region ? { cloud: 'aws', serviceCode: 'AmazonCloudWatch', region: input.region, filters: { productFamily: 'Data Payload', group: 'Ingested Logs' }, unit: 'GB', descriptionIncludes: 'Standard log class' } : undefined, 'Storage and queries')];
 		case 'aws_dynamodb_table': return [usage('Table', 'Database', 'DynamoDB', 'read/write units or requests and stored GB')];
 		default: return undefined;
 	}

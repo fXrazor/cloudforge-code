@@ -19,7 +19,7 @@ export type CostCategory = typeof COST_CATEGORIES[number];
 
 export const HOURS_PER_MONTH = 730;
 
-export type PriceUnit = 'hour' | 'month' | 'GB-month';
+export type PriceUnit = 'hour' | 'month' | 'GB-month' | 'GB';
 
 export type PriceRef =
 	| { readonly cloud: 'azure'; readonly serviceName: string; readonly region: string; readonly eq: Readonly<Record<string, string>>; readonly unitOfMeasure: string; readonly os?: 'linux' | 'windows' }
@@ -46,6 +46,17 @@ export interface ComponentSpec {
 	readonly free?: true;
 	/** Why it cannot be estimated, when it cannot. */
 	readonly unpricedReason?: string;
+	/** A usage amount the person can enter in the FinOps dashboard to price this part. */
+	readonly usage?: UsageMetric;
+}
+
+/** A usage quantity CloudForge cannot read from Terraform, entered per resource in the dashboard. */
+export interface UsageMetric {
+	readonly key: string;
+	/** What to enter, as a person reads it (`GB stored`). */
+	readonly label: string;
+	/** The amount entered, when there is one. */
+	readonly value?: number;
 }
 
 export interface ResolvedPrice {
@@ -81,6 +92,8 @@ export interface CostLine {
 	readonly reason?: string;
 	/** Where Terraform deploys the resource (resource group, VPC, project, module or provider). */
 	readonly scope?: { readonly key: string; readonly label: string; readonly kind: string };
+	/** The usage amount this line is priced from, or can be priced from once entered. */
+	readonly usage?: UsageMetric;
 }
 
 export interface CurrencyTotal {
@@ -146,6 +159,7 @@ export function toLine(input: LineInput): CostLine {
 		...(spec.multiplier !== undefined ? { multiplier: spec.multiplier } : {}),
 		assumptions: spec.assumptions,
 		...(input.scope ? { scope: input.scope } : {}),
+		...(spec.usage ? { usage: spec.usage } : {}),
 	};
 	if (spec.free) {
 		return { ...base, status: 'free' };

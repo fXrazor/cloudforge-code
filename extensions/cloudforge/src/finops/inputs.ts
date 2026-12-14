@@ -29,6 +29,8 @@ export interface CostInput {
 	readonly regionFrom: 'resource' | 'resourceGroup' | 'variable' | 'zone' | 'assumed' | 'missing';
 	/** Where Terraform deploys it, the same blocks the Deployment Studio draws. */
 	readonly scope: CostScope;
+	/** Usage amounts entered in the FinOps dashboard for this resource, by metric key. */
+	readonly usage?: Readonly<Record<string, number>>;
 }
 
 /**

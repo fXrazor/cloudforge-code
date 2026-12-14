@@ -285,12 +285,19 @@ export function overviewBody(page: FinOpsPage): string {
 
 // ---- Dashboard ------------------------------------------------------------------------------
 
+/** The dashboard's way to enter a usage amount CloudForge cannot read from Terraform. */
+function usageButton(line: CostLine): string {
+	const usage = line.usage!;
+	const text = usage.value === undefined ? `Add ${usage.label}` : 'Edit';
+	return `<div><button type="button" class="linkish usage" data-usage="${escapeHtml(line.address)}" data-usage-key="${escapeHtml(usage.key)}" title="Enter ${escapeHtml(usage.label)} a month. Kept in this workspace only.">${escapeHtml(text)}</button></div>`;
+}
+
 function lineRow(line: CostLine, page: FinOpsPage): string {
 	const status = line.status === 'priced' && line.monthly !== undefined && line.price
 		? `<td class="num strong">${escapeHtml(amount(line.monthly, line.price.currency, page.period))}</td>`
 		: line.status === 'free' ? '<td class="num"><span class="pill free">Free</span></td>' : '<td class="num"><span class="pill unpriced">Not estimated</span></td>';
-	const qty = line.quantity !== undefined ? `${line.quantity}${line.unit === 'hour' ? ' h' : line.unit === 'GB-month' ? ' GB' : ''}` : '—';
-	const rate = line.price ? `${escapeHtml(line.price.rate)} ${escapeHtml(line.price.currency)}/${line.unit === 'hour' ? 'h' : line.unit === 'GB-month' ? 'GB-mo' : 'mo'}` : '—';
+	const qty = line.quantity !== undefined ? `${line.quantity}${line.unit === 'hour' ? ' h' : line.unit === 'GB-month' || line.unit === 'GB' ? ' GB' : ''}` : '—';
+	const rate = line.price ? `${escapeHtml(line.price.rate)} ${escapeHtml(line.price.currency)}/${line.unit === 'hour' ? 'h' : line.unit === 'GB-month' ? 'GB-mo' : line.unit === 'GB' ? 'GB' : 'mo'}` : '—';
 	const detail = [
 		...line.assumptions,
 		...(line.reason ? [line.reason] : []),
@@ -302,7 +309,7 @@ function lineRow(line: CostLine, page: FinOpsPage): string {
 <td><button type="button" class="mono addr linkish" data-reveal="${escapeHtml(line.address)}" title="Show on the canvas">${escapeHtml(line.address)}</button><div class="note">${escapeHtml(line.component)} · ${escapeHtml(line.service)}${line.scope ? ` · ${escapeHtml(line.scope.label)}` : ''}</div>${detail.length ? `<details class="why"><summary>Details</summary><ul>${detail.map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ul></details>` : ''}</td>
 <td>${escapeHtml(line.sku)}</td>
 <td>${line.region ? `${escapeHtml(line.region)}${line.regionAssumed ? ' <span class="pill" title="From the AWS region setting">assumed</span>' : ''}` : '<span class="note">—</span>'}</td>
-<td class="num">${escapeHtml(qty)}</td>
+<td class="num">${escapeHtml(qty)}${line.usage ? usageButton(line) : ''}</td>
 <td class="num">${line.multiplier ?? '—'}</td>
 <td class="num mono">${rate}</td>
 ${status}</tr>`;
@@ -534,6 +541,7 @@ const vscode = acquireVsCodeApi();
 document.addEventListener('click', e => {
 	const a = e.target.closest('[data-action]'); if (a && !a.disabled) { vscode.postMessage({ type: a.dataset.action }); return; }
 	const arch = e.target.closest('[data-arch]'); if (arch) { vscode.postMessage({ type: 'selectArchitecture', value: arch.dataset.arch }); return; }
+	const u = e.target.closest('[data-usage]'); if (u) { vscode.postMessage({ type: 'setUsage', value: { address: u.dataset.usage, key: u.dataset.usageKey } }); return; }
 	const r = e.target.closest('[data-reveal]'); if (r) { vscode.postMessage({ type: 'reveal', value: r.dataset.reveal }); return; }
 	const p = e.target.closest('[data-period]'); if (p) { vscode.postMessage({ type: 'period', value: p.dataset.period }); return; }
 	const chip = e.target.closest('.chip'); if (chip) { chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true')); applyFilter(); return; }

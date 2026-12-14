@@ -53,7 +53,7 @@ function lineRecord(line: CostLine, period: ReturnType<typeof monthPeriod>, crea
 	const resourceId = contractId(line.address);
 	const ageMs = Date.parse(createdAt) - Date.parse(line.price.retrievedAt);
 	const assumptions = [
-		...(line.quantity !== undefined ? [{ name: line.unit === 'hour' ? 'hours-per-month' : line.unit === 'GB-month' ? 'gigabytes' : 'units-per-month', value: contractDecimal(line.quantity), unit: { status: 'canonical', id: line.unit === 'hour' ? 'hour' : line.unit === 'GB-month' ? 'gigabyte' : 'month' }, origin: 'approved-default' }] : []),
+		...(line.quantity !== undefined ? [{ name: line.unit === 'hour' ? 'hours-per-month' : line.unit === 'GB-month' || line.unit === 'GB' ? 'gigabytes' : 'units-per-month', value: contractDecimal(line.quantity), unit: { status: 'canonical', id: line.unit === 'hour' ? 'hour' : line.unit === 'GB-month' || line.unit === 'GB' ? 'gigabyte' : 'month' }, origin: 'approved-default' }] : []),
 		...(line.multiplier !== undefined ? [{ name: 'instance-count', value: contractDecimal(line.multiplier), unit: { status: 'canonical', id: 'count' }, origin: 'user' }] : []),
 	];
 	return {
