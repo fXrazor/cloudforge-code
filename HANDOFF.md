@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Deployment scope audit · 14 December 2026
+
+Codex owns integration on `codex/build-20261213`. Desktop `C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code` at `c417c3d269352c3c83b58517c0ed5c86aecf46b3` owns the audit, capability map, two review specs, and desktop handoff. Backend `C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend` at `a13cf00d3a51dc2226600401a03eadcd9d1dfb1e` owns this service boundary and backend handoff. Only documentation changed. No protocol, runtime, merge or installer change in this audit.
+
+[Deployment audit](docs/cloudforge/deployment-scope-audit.md) · [Approved order and review documents](spec/capability-map.md#deployment-targets-and-state-safety)
+
+Current Stage 15 runs one writable architecture per window service. Stage 13 has an approved design and fixture baseline only. Before resuming `tasks/plan.md` in Backend, reconcile effective provider/alias selection, omitted input review fields in the Stage 15 table, ordered file precedence in Stage 13, and physical state ownership. A label or selected tfvars file cannot isolate a deployment.
+
+36 desktop tests and the protocol fixture checker passed. Disposable probes on Terraform 1.15.8 and OpenTofu 1.13.9 reproduced a missing linked alias in review and file precedence over an environment binding. Local default, custom path and qa workspace plans reached ready, stale input and declared S3 cases were rejected. The debug service carried stamp `7ddaee2b4deaeb7056c0d081da8afc3b6b02999c`. No cloud execution, apply or cross-window recovery testing. Local evidence in `C:/Users/dalep/.codex/cloudforge-source-20261214/deployment-audit`.
+
+The owner approved the map and both desktop specifications on 14 December 2026. Implement `spec/SPEC-deployment-targets.md` first, then `spec/SPEC-deployment-state-safety.md`. The next agent owns implementation planning and verification across both worktrees. Plan review and any required protocol or durable storage approval remain open. Shared orchestration and architecture batches are deferred.
+
+[Copy the handoff prompt for the implementation agent](docs/cloudforge/deployment-safety-agent-prompt.md). Start from the current `main` of both repositories. The worktree paths and revisions above identify the audit baseline. Local probe scripts are optional.
+
 ## Azure subscription switching and Studio handoff — 14 December 2026
 
 Codex integrated the desktop and Rust service on codex/build-20261213 for local main. The paired source commits are ec0111e24918ab3eb5164e2d0c843a8acb97527d in CloudForge-Code and 7d87263467bfc95ca3706def26e8d900a343b7d3 in CloudForge-Backend. They include desktop upstream 57a7d278eb30 and backend upstream 90a74cb. The previous merge conflicts are resolved. Protocol 1 adds the signInRequired status to listLiveCloudRegions.
