@@ -10,11 +10,14 @@ import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessag
 import {
 	defaultCanvasViewState,
 	parseWebviewMessage,
+	restoredViewState,
 	sanitizeViewState,
 	type CanvasCatalogueSnapshot,
 	type CanvasCatalogueTypes,
 	type CanvasHistoryScope,
 	type CanvasHistoryStep,
+	type CanvasSessionPin,
+	type CanvasSessionStep,
 	type CanvasRecoverySnapshot,
 	type CanvasSchemaPreview,
 	type CanvasStartAction,
@@ -36,6 +39,7 @@ import {
 	type CanvasGcpNetworksPayload,
 	type CanvasAzureVmImagesPayload,
 	type CanvasAzureVmSizesPayload,
+	type CanvasAzureVmPricesPayload,
 	type CanvasCloudRegionsPayload,
 	type CanvasDependencyReport,
 	type CanvasDetectedEngine,
@@ -51,6 +55,7 @@ import {
 	type CanvasOfflineMirrorReadiness,
 	type CanvasSchemaDiffReport,
 	type CanvasViewState,
+	type CanvasCheckFinding,
 	type DraftSaveApplyResult,
 	type DraftSaveError,
 	type DraftSavePreviewResult,
@@ -58,7 +63,8 @@ import {
 	type SaveAllFile,
 	type SaveAllPreviewResult,
 	type ExportFormat,
-	type ExtensionToWebviewMessage
+	type ExtensionToWebviewMessage,
+	type WebviewToExtensionMessage
 } from './protocol';
 import type { FormSchema } from './schemaForm';
 import type { ValidationRun } from './validationRunner';
@@ -69,11 +75,29 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
+	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
+	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
+	/** The canvas step list changed (for the Timeline's session view). */
+	onSessionSteps?(): void;
+	/** Studio unsaved-edit state changed (Restore Center shows unsaved work apart from history). */
+	onDirtyChanged?(graph: CanvasGraphSnapshot | undefined, dirty: boolean): void;
+	/** The canvas tab closed; pending history for it is recorded now. */
+	onCanvasClosed?(graph: CanvasGraphSnapshot): void;
+	/** Studio Auto mode is about to write; history groups the session. */
+	onAutoWrite?(graph: CanvasGraphSnapshot): void;
+	/** Unsaved canvas edits changed: keep them as a local backup (an empty list deletes it). */
+	onCanvasBackup?(graph: CanvasGraphSnapshot, files: readonly SaveAllFile[], recovered?: boolean): void;
+	/** A backup of unsaved edits from an earlier session that the person chose to review, if any. */
+	takeCanvasBackup?(graph: CanvasGraphSnapshot): Promise<{ readonly files: readonly SaveAllFile[]; readonly savedMs: number } | undefined>;
+	/** Publish Studio checks for this architecture. */
+	onCanvasChecks?(graph: CanvasGraphSnapshot, findings: readonly CanvasCheckFinding[]): void;
 	onOpenSource(workspaceId: string, architectureId: string, sourceRevision: string, nodeId: string): Promise<string | undefined>;
 	/** Opens a diagnostic's file and line; `sourceRevision` is the revision the check ran against. */
 	onOpenSourceLocation?(workspaceId: string, architectureId: string, sourceRevision: string, fileName: string, line?: number, column?: number): Promise<string | undefined>;
 	/** Opens a diff of one saved step, or the current file when the row is not a saved step. Writes nothing. */
 	onCompareHistoryFile?(workspaceId: string, architectureId: string, fileName: string, stepId?: string): Promise<void>;
+	onPlanStudioRestore?(ref: { workspaceId: string; architectureId: string }, revisionId: string, scope: 'full' | 'code' | 'canvas' | 'files', files: readonly string[]): Promise<{ plan?: { planToken: string }; error?: string }>;
+	onApplyStudioRestore?(ref: { workspaceId: string; architectureId: string }, planToken: string): Promise<boolean>;
 	onRefresh(workspaceId: string, architectureId: string): Promise<void>;
 	onRequestValidation?(
 		graph: CanvasGraphSnapshot,
@@ -90,7 +114,8 @@ export interface CanvasPanelHost {
 		contents: string,
 		removeAddresses?: readonly string[],
 		renames?: readonly { readonly from: string; readonly to: string }[],
-		baseContents?: string
+		baseContents?: string,
+		focusedOnly?: true
 	): Promise<{ readonly ok: true; readonly preview: DraftSavePreviewResult } | { readonly ok: false; readonly error: DraftSaveError }>;
 	onApplyDraftSave?(
 		workspaceId: string,
@@ -125,6 +150,7 @@ export interface CanvasPanelHost {
 	onLoadCatalogueTypes?(): Promise<readonly CanvasCatalogueTypes[]>;
 	onLoadResourceSchema?(kind: 'resource' | 'dataSource', typeName: string): Promise<FormSchema | null>;
 	/** Attribute values written in the architecture's files (Rust `readResourceValues`). */
+	onStudioInput?(graph: CanvasGraphSnapshot, request: Extract<WebviewToExtensionMessage, { type: 'studioInput' }>): Promise<unknown>;
 	onReadResourceValues?(workspaceId: string, architectureId: string, sourceRevision: string): Promise<unknown>;
 	/** Renders and checks one canvas resource against its pinned provider schema in Rust. */
 	onRenderResourceDraft?(resourceId: string, draft: Readonly<Record<string, unknown>>): Promise<CanvasSchemaPreview | null>;
@@ -134,6 +160,8 @@ export interface CanvasPanelHost {
 	onRestoreRecoverySnapshot?(snapshotId: string): Promise<void>;
 	onLoadCloudRegions?(provider: 'azure' | 'aws' | 'google'): Promise<CanvasCloudRegionsPayload | undefined>;
 	onLoadAzureVmSizes?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmSizesPayload>;
+	/** Public Azure list prices for VM sizes in a region. Needs no sign-in or workspace. */
+	onLoadAzureVmPrices?(location: string, refresh?: boolean): Promise<CanvasAzureVmPricesPayload>;
 	onLoadAzureAksVersions?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureAksVersionsPayload>;
 	onLoadAzureDiskSkus?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureDiskSkusPayload>;
 	onLoadAzureVmImages?(workspaceId: string, location: string, refresh?: boolean): Promise<CanvasAzureVmImagesPayload>;
@@ -176,19 +204,30 @@ export interface CanvasPanelHost {
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string,
-		engine?: 'openTofu' | 'terraform'
+		engine?: 'openTofu' | 'terraform',
+		varFile?: string
 	): Promise<{ readonly ok: true; readonly report: CanvasEnginePlanReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onCheckOfflineMirrorReadiness?(
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string
 	): Promise<CanvasOfflineMirrorReadiness | undefined>;
+	onRunEngineInit?(
+		workspaceId: string,
+		architectureId: string,
+		sourceRevision: string,
+		engine?: 'openTofu' | 'terraform'
+	): Promise<{ readonly ok: true; readonly report: CanvasEngineInitOfflineReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
 	onRunEngineInitOffline?(
 		workspaceId: string,
 		architectureId: string,
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
 	): Promise<{ readonly ok: true; readonly report: CanvasEngineInitOfflineReport } | { readonly ok: false; readonly message: string; readonly code?: string }>;
+	onLoadDeployContext?(
+		workspaceId: string,
+		architectureId: string
+	): Promise<{ readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }>;
 	onExportArtifact?(
 		format: ExportFormat,
 		suggestedFileName: string,
@@ -199,7 +238,8 @@ export interface CanvasPanelHost {
 	startContext?(): CanvasStartContext | undefined;
 	/** Runs one start-screen button through its fixed command. */
 	onStartAction?(action: CanvasStartAction, architectureId?: string): Promise<void>;
-	onRunHostAction?(action: CanvasHostAction): Promise<void>;
+	/** `fromArchitecture` is true when the tab shows a saved architecture, not an unsaved drawing. */
+	onRunHostAction?(action: CanvasHostAction, fromArchitecture: boolean, varFile?: string): Promise<void>;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
 	/** Creates an architecture from a canvas drawn before any architecture was open. */
@@ -241,11 +281,27 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
 	private saveActive = false;
+	private session: { readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[] } = { steps: [], pins: [] };
+
+	/** The canvas step list and pins this session, as the Studio last reported them. */
+	get sessionSteps(): { readonly steps: readonly CanvasSessionStep[]; readonly pins: readonly CanvasSessionPin[]; readonly architectureName?: string } {
+		return { ...this.session, architectureName: this.graph?.architectureName };
+	}
+
+	jumpToStep(index: number): void {
+		this.post({ type: 'jumpToStep', index });
+	}
+
+	openSessionPin(id: string): void {
+		this.post({ type: 'openSessionPin', id });
+	}
+	private backupOffered = false;
 	private notice: CanvasNotice | null = null;
 	private pendingValidation: { readonly scope: 'architecture' | 'resource'; readonly nodeId?: string } | undefined;
 	private pendingSelectNodeId: string | undefined;
 	private pendingOpenExport = false;
 	private pendingOpenTemplates = false;
+	private studioRestoreRequest: { requestId: number; workspaceId: string; architectureId: string; planToken?: string } | undefined;
 	private readonly disposables: Disposable[] = [];
 	/** JSON documents opened from a resource argument, by file URI. */
 	private readonly jsonDocuments = new Map<string, { readonly nodeId: string; readonly attribute: string }>();
@@ -265,6 +321,20 @@ export class CloudForgeCanvasPanel implements Disposable {
 	/** Studio edits not yet saved to Terraform. */
 	get hasUnsavedChanges(): boolean {
 		return this.dirty;
+	}
+
+	/** Offers a backup of unsaved edits once per tab, after the Studio has the graph. */
+	private offerBackup(): void {
+		const graph = this.graph;
+		if (this.backupOffered || !graph || !this.ready || !this.host.takeCanvasBackup) {
+			return;
+		}
+		this.backupOffered = true;
+		void this.host.takeCanvasBackup(graph).then(backup => {
+			if (backup && this.ready && this.isSameArchitecture(graph)) {
+				this.post({ type: 'recoverCanvasBackup', files: backup.files, savedMs: backup.savedMs });
+			}
+		}, () => { });
 	}
 
 	/** A save preview or apply has started and the canvas has not finished it. */
@@ -300,6 +370,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			return;
 		}
 		this.dirty = dirty;
+		this.host.onDirtyChanged?.(this.graph, dirty);
 		if (this.panel) {
 			this.panel.title = this.panelTitle(this.graph);
 			if (this.panel.active) {
@@ -348,6 +419,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
 	}
 
+	/** Clears cached live cloud offerings/inventory in the Studio webview after an account switch. */
+	clearLiveOfferings(): void {
+		if (this.panel && this.ready) {
+			this.post({ type: 'clearLiveOfferings' });
+		}
+	}
+
 	/** Re-sends imported-schema palette types, for example after a provider schema import. */
 	refreshCatalogueTypes(): void {
 		if (!this.panel || !this.ready || !this.host.onLoadCatalogueTypes) {
@@ -394,6 +472,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 		if (!this.panel) {
 			return;
 		}
+		this.offerBackup();
 		this.panel.title = this.panelTitle(graph);
 		if (this.ready) {
 			this.postCurrentState();
@@ -593,6 +672,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	organiseImportedFile(architectureId: string, fileName: string): void {
+		if (this.graph?.architectureId !== architectureId || !this.panel) { return; }
+		this.panel.reveal(undefined, false);
+		this.post({ type: 'organiseImportedFile', fileName });
+	}
+
 	/** Cancels the active validation run in both the Rust service and the Architecture Canvas Webview. */
 	cancelValidation(): void {
 		this.pendingValidation = undefined;
@@ -634,10 +719,15 @@ export class CloudForgeCanvasPanel implements Disposable {
 			}
 		});
 		const disposeListener = panel.onDidDispose(() => {
+			if (this.graph) { this.host.onCanvasChecks?.(this.graph, []); }
 			messageListener.dispose();
 			visibilityListener.dispose();
 			disposeListener.dispose();
 			if (this.panel === panel) {
+				if (this.graph) {
+					this.host.onCanvasClosed?.(this.graph);
+					this.backupOffered = false;
+				}
 				this.panel = undefined;
 				this.ready = false;
 				this.settleLayoutRequests();
@@ -711,12 +801,21 @@ export class CloudForgeCanvasPanel implements Disposable {
 			&& this.graph?.architectureId === graph.architectureId;
 	}
 
+	private readonly offeringGeneration = { azure: 0, aws: 0, google: 0 };
+
+	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
+		for (const cloud of ['azure', 'aws', 'google'] as const) {
+			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; }
+		}
+		this.post({ type: 'invalidateOfferings', provider });
+	}
+
 	private async handleMessage(raw: unknown): Promise<void> {
 		const message = parseWebviewMessage(raw);
 		if (!message) {
 			return;
 		}
-		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'saveActivity' && message.type !== 'viewState' && message.type !== 'templateLayout') {
+		if (message.type !== 'ready' && message.type !== 'dirtyState' && message.type !== 'canvasChecks' && message.type !== 'saveActivity' && message.type !== 'sessionSteps' && message.type !== 'canvasBackup' && message.type !== 'viewState' && message.type !== 'templateLayout') {
 			const ready = this.ensureActiveScope();
 			if (ready !== true && !await ready) {
 				return;
@@ -729,6 +828,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
 				}
+				this.offerBackup();
 				this.post({ type: 'focusModeChanged', active: !!this.host.isFocusModeActive?.() });
 				if (this.pendingSelectNodeId) {
 					const selectId = this.pendingSelectNodeId;
@@ -790,9 +890,24 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'saveActivity':
 				this.saveActive = message.active;
 				return;
+			case 'sessionSteps':
+				this.session = { steps: message.steps, pins: message.pins };
+				this.host.onSessionSteps?.();
+				return;
+			case 'canvasBackup':
+				if (this.graph) {
+					this.host.onCanvasBackup?.(this.graph, message.files, message.recovered === true);
+				}
+				return;
+			case 'canvasChecks':
+				if (this.graph) {
+					this.host.onCanvasChecks?.(this.graph, message.findings);
+				}
+				return;
 			case 'viewState':
 				if (this.graph) {
 					await this.saveViewState(this.graph, message.state);
+					this.host.onViewStateSaved?.(this.graph, message.state);
 				}
 				return;
 			case 'refresh':
@@ -858,7 +973,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 					message.contents,
 					message.removeAddresses,
 					message.renames,
-					message.baseContents
+					message.baseContents,
+					message.focusedOnly
 				);
 				if (!this.isSameArchitecture(graph)) {
 					return;
@@ -879,6 +995,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Guarded draft save is not available in this window.') } },
 					});
 					return;
+				}
+				if (message.auto) {
+					this.host.onAutoWrite?.(graph);
 				}
 				const result = await this.host.onApplyDraftSave(
 					graph.workspaceId,
@@ -1034,6 +1153,17 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				return;
 			}
+			case 'requestAzureVmPrices': {
+				if (!this.host.onLoadAzureVmPrices) {
+					return;
+				}
+				const graph = this.graph;
+				const payload = await this.host.onLoadAzureVmPrices(message.location, message.refresh);
+				if (!graph || this.isSameGraph(graph)) {
+					this.post({ type: 'azureVmPrices', data: payload });
+				}
+				return;
+			}
 			case 'requestAzureVmSizes': {
 				const graph = this.graph;
 				if (!graph || !this.host.onLoadAzureVmSizes) {
@@ -1050,8 +1180,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureVmSizes(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureVmSizes', data: payload });
 				}
 				return;
@@ -1072,8 +1203,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureAksVersions(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureAksVersions', data: payload });
 				}
 				return;
@@ -1094,8 +1226,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureDiskSkus(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureDiskSkus', data: payload });
 				}
 				return;
@@ -1116,8 +1249,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureVmImages(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureVmImages', data: payload });
 				}
 				return;
@@ -1138,8 +1272,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsInstanceTypes(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsInstanceTypes', data: payload });
 				}
 				return;
@@ -1160,8 +1295,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsEksVersions(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsEksVersions', data: payload });
 				}
 				return;
@@ -1182,8 +1318,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpMachineTypes(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpMachineTypes', data: payload });
 				}
 				return;
@@ -1204,8 +1341,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpGkeVersions(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpGkeVersions', data: payload });
 				}
 				return;
@@ -1227,8 +1365,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzurePostgresSkus(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azurePostgresSkus', data: payload });
 				}
 				return;
@@ -1251,8 +1390,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsRdsOfferings(graph.workspaceId, message.region, message.engine, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsRdsOfferings', data: payload });
 				}
 				return;
@@ -1273,8 +1413,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpSqlTiers(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpSqlTiers', data: payload });
 				}
 				return;
@@ -1295,8 +1436,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureStorageSkus(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureStorageSkus', data: payload });
 				}
 				return;
@@ -1317,8 +1459,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsAvailabilityZones(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsAvailabilityZones', data: payload });
 				}
 				return;
@@ -1339,8 +1482,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpZones(graph.workspaceId, message.location, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpZones', data: payload });
 				}
 				return;
@@ -1354,8 +1498,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.azure;
 				const payload = await this.host.onLoadAzureResourceGroups(graph.workspaceId, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
 					this.post({ type: 'azureResourceGroups', data: payload });
 				}
 				return;
@@ -1369,8 +1514,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.aws;
 				const payload = await this.host.onLoadAwsVpcs(graph.workspaceId, message.region, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
 					this.post({ type: 'awsVpcs', data: payload });
 				}
 				return;
@@ -1384,8 +1530,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 					});
 					return;
 				}
+				const generation = this.offeringGeneration.google;
 				const payload = await this.host.onLoadGcpNetworks(graph.workspaceId, message.refresh);
-				if (this.isSameGraph(graph)) {
+				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
 					this.post({ type: 'gcpNetworks', data: payload });
 				}
 				return;
@@ -1459,7 +1606,8 @@ export class CloudForgeCanvasPanel implements Disposable {
 					graph.workspaceId,
 					graph.architectureId,
 					graph.sourceRevision,
-					message.engine
+					message.engine,
+					message.varFile
 				);
 				if (!this.isSameArchitecture(graph)) {
 					return;
@@ -1475,6 +1623,35 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'enginePlanReport', report: outcome.report });
 				} else {
 					this.post({ type: 'enginePlanReport', report: null, error: outcome.message });
+				}
+				return;
+			}
+			case 'requestEngineInit': {
+				const graph = this.graph;
+				if (!graph || !this.host.onRunEngineInit) {
+					this.post({ type: 'engineInitOfflineReport', report: null, error: l10n.t('Provider initialization is not available in this window.') });
+					return;
+				}
+				const outcome = await this.host.onRunEngineInit(
+					graph.workspaceId,
+					graph.architectureId,
+					graph.sourceRevision,
+					message.engine
+				);
+				if (!this.isSameArchitecture(graph)) {
+					return;
+				}
+				if (!outcome.ok && outcome.code === 'STALE_SOURCE') {
+					const notice = await this.refreshAfterStaleSource(graph);
+					if (notice) {
+						this.post({ type: 'engineInitOfflineReport', report: null, error: notice });
+					}
+					return;
+				}
+				if (outcome.ok) {
+					this.post({ type: 'engineInitOfflineReport', report: outcome.report });
+				} else {
+					this.post({ type: 'engineInitOfflineReport', report: null, error: outcome.code === 'CANCELLED' ? undefined : outcome.message });
 				}
 				return;
 			}
@@ -1528,7 +1705,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				return;
 			}
 			case 'runHostAction': {
-				await this.host.onRunHostAction?.(message.action);
+				await this.host.onRunHostAction?.(message.action, !!this.graph, message.varFile);
 				return;
 			}
 			case 'templateLayout': {
@@ -1576,12 +1753,44 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.postRecoveryHistory();
 				return;
 			}
+			case 'openRestoreCenter': {
+				const graph = this.graph;
+				if (graph) {
+					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.revisionId);
+				}
+				return;
+			}
 			case 'revertHistoryStep': {
 				const graph = this.graph;
 				if (!graph) {
 					return;
 				}
+				if (/^[0-9a-f]{32}$/.test(message.stepId)) {
+					// A Restore Center revision: open its restore plan; nothing is written until confirmed.
+					await commands.executeCommand('cloudforge.restoreCenter.open', graph.architectureId, message.stepId, true);
+					return;
+				}
 				await commands.executeCommand('cloudforge.history.jumpToStep', message.stepId, graph.architectureId, graph.architectureName);
+				await this.postRecoveryHistory();
+				return;
+			}
+			case 'requestStudioRestore': {
+				const graph = this.graph;
+				if (!graph || !this.host.onPlanStudioRestore) { return; }
+				const request = { requestId: message.requestId, workspaceId: graph.workspaceId, architectureId: graph.architectureId };
+				this.studioRestoreRequest = request;
+				const result = await this.host.onPlanStudioRestore(request, message.revisionId, message.scope, message.files);
+				if (this.studioRestoreRequest !== request || this.graph?.workspaceId !== request.workspaceId || this.graph.architectureId !== request.architectureId) { return; }
+				this.studioRestoreRequest = { ...request, planToken: result.plan?.planToken };
+				this.post({ type: 'studioRestorePlan', requestId: request.requestId, result });
+				return;
+			}
+			case 'applyStudioRestore': {
+				const request = this.studioRestoreRequest;
+				if (!request || request.requestId !== message.requestId || request.planToken !== message.planToken || this.graph?.workspaceId !== request.workspaceId || this.graph.architectureId !== request.architectureId) { return; }
+				this.studioRestoreRequest = undefined;
+				const ok = await this.host.onApplyStudioRestore?.(request, message.planToken) ?? false;
+				this.post({ type: 'studioRestoreApplied', requestId: request.requestId, ok });
 				await this.postRecoveryHistory();
 				return;
 			}
@@ -1600,6 +1809,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				await this.host.onRestoreRecoverySnapshot(message.snapshotId);
 				await this.postRecoveryHistory();
+				return;
+			}
+			case 'studioInput': {
+				const graph = this.graph;
+				const result = graph && graph.sourceRevision === message.sourceRevision && this.host.onStudioInput
+					? await this.host.onStudioInput(graph, message)
+					: { error: 'Reload Studio and try again.' };
+				if (graph && this.isSameArchitecture(graph)) {
+					this.post({ type: 'studioInputResult', requestId: message.requestId, result });
+				}
 				return;
 			}
 			case 'openSourceLocation': {
@@ -1723,6 +1942,14 @@ export class CloudForgeCanvasPanel implements Disposable {
 			void this.host.onCheckOfflineMirrorReadiness(snapshot.workspaceId, snapshot.architectureId, snapshot.sourceRevision).then(report => {
 				if (this.isSameGraph(snapshot)) {
 					this.post({ type: 'offlineMirrorReadiness', report: report ?? null });
+				}
+			}).catch(() => { });
+		}
+		if (this.host.onLoadDeployContext) {
+			const snapshot = this.graph;
+			void this.host.onLoadDeployContext(snapshot.workspaceId, snapshot.architectureId).then(context => {
+				if (this.isSameGraph(snapshot)) {
+					this.post({ type: 'deployContext', varFiles: context.varFiles, isLinkedRepository: context.isLinkedRepository });
 				}
 			}).catch(() => { });
 		}
@@ -1885,6 +2112,19 @@ export class CloudForgeCanvasTabs implements Disposable {
 		return stale[0];
 	}
 
+	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
+		for (const { panel } of this.tabs.values()) { panel.invalidateOfferings(provider); }
+	}
+
+	/** The canvas the Timeline's session view follows: the focused one, else the current architecture's. */
+	sessionPanel(): CloudForgeCanvasPanel | undefined {
+		for (const { panel } of this.tabs.values()) {
+			if (panel.isFocused) { return panel; }
+		}
+		const scope = this.scope.current();
+		return scope ? this.tabs.get(this.key(scope))?.panel : undefined;
+	}
+
 	private active(): CloudForgeCanvasPanel {
 		const scope = this.scope.current();
 		return (scope && this.tabs.get(this.key(scope))?.panel) || this.start;
@@ -1916,6 +2156,38 @@ export class CloudForgeCanvasTabs implements Disposable {
 
 	hasUnsavedChangesFor(scope: ArchitectureScope): boolean {
 		return this.tabs.get(this.key(scope))?.panel.hasUnsavedChanges === true;
+	}
+
+	/** The saved layout of an architecture (id first, then name), for Restore Center records. */
+	viewStateFor(architectureId: string, architectureName: string): Record<string, unknown> | undefined {
+		const map = this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {});
+		const value = map[architectureId] ?? map[`name:${architectureName}`];
+		return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+	}
+
+	/**
+	 * Restore Center: puts a historical layout (positions, frames, notes, drawings, icons) back into
+	 * the saved view state, keeping presentation (theme, zoom, selection). An open tab of that
+	 * architecture is closed so it reopens from the restored layout instead of keeping the old one.
+	 * Returns true when a tab was closed and should be reopened.
+	 */
+	async restoreLayout(scope: ArchitectureScope, architectureName: string, layout: Record<string, unknown>): Promise<boolean> {
+		// Close the tab first, so a last save of its old layout cannot land on top of the restored one.
+		const entry = this.tabs.get(this.key(scope));
+		if (entry) {
+			this.tabs.delete(this.key(scope));
+			entry.panel.dispose();
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+		const current = { ...this.context.workspaceState.get<Record<string, unknown>>(VIEW_STATE_KEY, {}) };
+		const previous = (current[scope.architectureId] ?? current[`name:${architectureName}`] ?? {}) as Record<string, unknown>;
+		const merged = restoredViewState(previous, layout);
+		for (const key of [scope.architectureId, `name:${architectureName}`]) {
+			delete current[key];
+			current[key] = merged;
+		}
+		await this.context.workspaceState.update(VIEW_STATE_KEY, current);
+		return entry !== undefined;
 	}
 
 	hasSaveInFlight(scope: ArchitectureScope): boolean {
@@ -1952,12 +2224,17 @@ export class CloudForgeCanvasTabs implements Disposable {
 	setFocusMode(active: boolean): void { this.active().setFocusMode(active); }
 	cancelValidation(): void { this.active().cancelValidation(); }
 	refreshCatalogueTypes(): void { this.active().refreshCatalogueTypes(); }
+	clearLiveOfferings(): void {
+		for (const { panel } of this.tabs.values()) { panel.clearLiveOfferings(); }
+		this.start.clearLiveOfferings();
+	}
 	refreshStartScreen(clear = false): void { this.start.refreshStartScreen(clear); }
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string): void { this.forGraph(graph).revealNode(graph, nodeId); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
 	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void { (this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed); }
+	organiseImportedFile(architectureId: string, fileName: string): void { (this.byArchitecture(architectureId) ?? this.start).organiseImportedFile(architectureId, fileName); }
 	requestTemplateLayout(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined> {
 		return this.byArchitecture(architectureId)?.requestTemplateLayout(architectureId, addresses) ?? Promise.resolve(undefined);
 	}

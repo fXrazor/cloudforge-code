@@ -6,6 +6,7 @@ import type { HostNotice } from './webviewBridge.ts';
 import type { LiveProjectionState } from './liveProjectionState.ts';
 import { formatLiveProjectionPillSuffix } from './liveProjectionState.ts';
 import { ArchitectureNameField } from './ArchitectureNameField.tsx';
+import { architectureProviders } from './fixture.ts';
 
 export interface TopbarHostProps {
 	readonly isHosted: boolean;
@@ -44,6 +45,8 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
  host?: TopbarHostProps;
 }) {
  const [environment, setEnvironment] = useState('Development');
+ const providersPresent = architectureProviders(architecture);
+ const providerBadge = providersPresent.length > 1 ? providersPresent.map(provider => provider === 'azure' ? 'Azure' : provider === 'aws' ? 'AWS' : 'GCP').join(' + ') : undefined;
  const bundleInput = useRef<HTMLInputElement>(null);
  const closeMenus = (target: Element) => { const menu = target.closest('details'); if (menu) { (menu as HTMLDetailsElement).open = false; } };
  const liveSuffix = host?.liveProjection ? formatLiveProjectionPillSuffix(host.liveProjection) : undefined;
@@ -65,6 +68,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
   <span className="shell-breadcrumb">Platform <span>›</span></span>
   <select aria-label="Environment label" value={environment} onChange={event => setEnvironment(event.target.value)}><option>Development</option><option>Test</option><option>Production</option></select>
   <span className="shell-breadcrumb">›</span><ArchitectureNameField name={name} onCommit={onRename} />
+  {providerBadge && <span className="schema-type" title="This architecture contains resources from multiple providers">{providerBadge}</span>}
   <span className="shell-count">{architecture.resources.length} in design</span>
   <span className={pillClass} title={pillTitle}>{revisionLabel}</span>
   <div className="shell-diagnostics" aria-label={host?.isHosted ? 'Checks and validation' : 'Local checks'}><button className={errors?'has-errors':'checks-clear'} onClick={() => onIssues(errors ? 'error' : 'all')} title={host?.isHosted ? 'Review errors from validation and local checks' : 'Review local errors; Terraform validation has not run'}>{errors?errors+(errors===1?' error':' errors'):(host?.isHosted ? 'No errors' : 'No local errors')}</button>{!!warnings&&<button className="has-warnings" onClick={() => onIssues('warning')} title="Review warnings separately from errors">{warnings} {warnings===1?'warning':'warnings'}</button>}</div>
@@ -85,7 +89,7 @@ export function VisualTopbar({ mode, onMode, architecture, name, onRename, onTec
    </div>
    <button aria-label="Toggle light or dark theme" onClick={onTheme}>{theme === 'dark' ? <Sun /> : <Moon />}</button>
    <details className="shell-export"><summary aria-label="Export architecture"><Download /><span>Export</span></summary><div>
-    {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button title="Export a portable, reproducible Terraform/OpenTofu zip bundle via the CloudForge service" onClick={event => { closeMenus(event.currentTarget); host.onExportPortableBundle?.(); }}>Portable Terraform bundle…</button>}
+    {host?.isHosted && host.sourceRevision && host.onExportPortableBundle && <button title="Export a secret-free portable Terraform/OpenTofu ZIP archive, CloudForge Project ZIP, or folder via the CloudForge service" onClick={event => { closeMenus(event.currentTarget); host.onExportPortableBundle?.(); }}>Portable Terraform export…</button>}
     {onExportBundle && <button title="Terraform, canvas layout, drawings, variables and diagram in one portable .zip" onClick={event => { closeMenus(event.currentTarget); onExportBundle(); }}>Project bundle (.zip)</button>}
     {onImportBundle && <button title="Open a CloudForge project bundle (.cloudforge.zip)" onClick={event => { closeMenus(event.currentTarget); bundleInput.current?.click(); }}>Import project bundle…</button>}
     {host?.onOrganiseFiles && <button title="Split a large .tf file into files by purpose (network.tf, compute.tf…), keeping comments" onClick={event => { closeMenus(event.currentTarget); host.onOrganiseFiles?.(); }}>Organise Terraform files…</button>}

@@ -1,23 +1,23 @@
 {
   "azure": {
-    "version": "5.14.0",
-    "entries": 1109,
-    "indexSha256": "c67fa4e68a91cb4b9aa87ec9aed25e5fcd6877e08129f6686c5731385ddedcc9",
-    "schemaSha256": "9c6bc63fa88b2a62871f499e081b1cf71488d0d39f969e76c1bc5b7811d31d9f",
+    "version": "5.16.0",
+    "entries": 1115,
+    "indexSha256": "3dea14d1d447c5228ba36ff46faad9718d39b3c75b4a6ee395ebc7e555d627a1",
+    "schemaSha256": "2d726eabbacd753a81de179765ea2acd376c1146e299f03d0c874efa05d5c442",
     "documentationDeclaredVersion": "5.14.0"
   },
   "aws": {
-    "version": "6.73.0",
-    "entries": 1766,
-    "indexSha256": "c64a764323ef8c71f250e9112d9930b0cde0bc0dfabb97b81e362f866679cd98",
-    "schemaSha256": "3096ef28fdfa927743d7abc82ff6bdcf417278cb0f0dbcd3634dadee6f24a06a",
+    "version": "6.75.0",
+    "entries": 1775,
+    "indexSha256": "9c18c6fa4e423dc7f4d5374824891291677194d794d4acf9a482a2f81a7f6a9e",
+    "schemaSha256": "f159a5da4a92cc7206b4539e4d65c05c310a2457300a1bcf4e9ef0779e25cc3f",
     "documentationDeclaredVersion": "6.73.1"
   },
   "gcp": {
-    "version": "8.10.0",
-    "entries": 1396,
-    "indexSha256": "0cf531700915638d86907b61ad9a7935a21a31bfda7931a7492d729753da6afd",
-    "schemaSha256": "6071d9c47455d0a394e3d24b8036493e4573b647683ff86321ab4d1da85827e7",
+    "version": "8.12.0",
+    "entries": 1423,
+    "indexSha256": "421e787f4481d69263cb35e7fa3a77e7410c98b15ccc13e31a809b7e94274c4c",
+    "schemaSha256": "d02ac2b77b36f86e5487e1ce6dc3fdbb9c6e3e93d62b2165c782bf8710b5ed8d",
     "documentationDeclaredVersion": "8.10.0"
   }
 }

@@ -58,6 +58,32 @@ export interface CloudAliasLink {
 /** A Terraform provider alias, as the service accepts it. */
 export const PROVIDER_ALIAS = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
+export const PROJECT_SECRET_TYPES = ['password', 'apiKey', 'token', 'privateKey', 'connectionString', 'generic'] as const;
+export type ProjectSecretType = typeof PROJECT_SECRET_TYPES[number];
+export const PROJECT_SECRET_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+
+/** Metadata-only summary of a DPAPI-encrypted project secret from `listProjectSecrets`. Never holds values. */
+export interface ProjectSecretMeta {
+	readonly secretId: string;
+	readonly varName: string;
+	readonly label: string;
+	readonly secretType: ProjectSecretType;
+	readonly createdAt: string;
+	readonly updatedAt: string;
+	readonly available: boolean;
+}
+
+export function secretTypeLabel(secretType: ProjectSecretType): string {
+	switch (secretType) {
+		case 'password': return 'Password';
+		case 'apiKey': return 'API key';
+		case 'token': return 'Token';
+		case 'privateKey': return 'Private key';
+		case 'connectionString': return 'Connection string';
+		case 'generic': return 'Generic';
+	}
+}
+
 export type SignInStatus = 'ok' | 'mismatch' | 'notSignedIn' | 'noAccess' | 'expired' | 'noProfile' | 'failed' | 'cliMissing' | 'timedOut';
 const SIGN_IN_STATUSES: readonly SignInStatus[] = ['ok', 'mismatch', 'notSignedIn', 'noAccess', 'expired', 'noProfile', 'failed', 'cliMissing', 'timedOut'];
 
@@ -188,8 +214,8 @@ export function parseCloudConnections(value: unknown): CloudConnection[] | undef
 	return rows;
 }
 
-export function parseSignInCheck(value: unknown): SignInCheck | undefined {
-	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || !SIGN_IN_STATUSES.includes(value.status as SignInStatus)) {
+export function parseSignInCheck(value: unknown, expectedProvider?: CloudProvider): SignInCheck | undefined {
+	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || (expectedProvider && value.provider !== expectedProvider) || !SIGN_IN_STATUSES.includes(value.status as SignInStatus)) {
 		return undefined;
 	}
 	const signedInAs = text(value.signedInAs, 128);
@@ -233,8 +259,8 @@ function displayName(value: unknown, fallback: string): string {
 }
 
 /** Validates a `listCloudAccounts` result; entries that would not make a valid binding are dropped. */
-export function parseCloudAccountList(value: unknown): CloudAccountList | undefined {
-	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || !ACCOUNT_LIST_STATUSES.includes(value.status as string)) {
+export function parseCloudAccountList(value: unknown, expectedProvider?: CloudProvider): CloudAccountList | undefined {
+	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || (expectedProvider && value.provider !== expectedProvider) || !ACCOUNT_LIST_STATUSES.includes(value.status as string)) {
 		return undefined;
 	}
 	const provider = value.provider as CloudProvider;
@@ -545,7 +571,7 @@ export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource
 			return `<li class="connection"><div><strong>${escapeHtml(providerLabel(connection.provider))}</strong> <span class="muted">${escapeHtml(describeConnection(connection))}</span>${warn}${checked}</div>
 				<div class="actions"><button data-message="linkConnection" data-provider="${connection.provider}">${connection.linked ? 'Change' : 'Link'}</button>${key}${checkButton}${installButton}</div></li>`;
 		}).join('');
-		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Keys you store go to Windows Credential Manager and are never shown again.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
+		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Windows protects saved keys for this user.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
 	}
 
 	return `<!DOCTYPE html>
@@ -880,6 +906,39 @@ export function describeCredentialCheck(check: CredentialCheck): string {
 	return [high ? `${high} to fix` : '', warning ? `${warning} to review` : ''].filter(Boolean).join(' · ');
 }
 
+export function parseProjectSecrets(value: unknown): ProjectSecretMeta[] | undefined {
+	if (!isRecord(value) || !Array.isArray(value.secrets)) {
+		return undefined;
+	}
+	const rows: ProjectSecretMeta[] = [];
+	for (const item of value.secrets.slice(0, 64)) {
+		if (!isRecord(item)) {
+			continue;
+		}
+		const secretId = text(item.secretId, 256);
+		const varName = text(item.varName, 64);
+		const label = text(item.label, 120);
+		if (
+			!secretId || hasControl(secretId) ||
+			!varName || !PROJECT_SECRET_VAR_NAME.test(varName) || varName.startsWith('TF_VAR_') ||
+			!label || hasControl(label) ||
+			!(PROJECT_SECRET_TYPES as readonly unknown[]).includes(item.secretType)
+		) {
+			continue;
+		}
+		rows.push({
+			secretId,
+			varName,
+			label,
+			secretType: item.secretType as ProjectSecretType,
+			createdAt: text(item.createdAt, 64) ?? '',
+			updatedAt: text(item.updatedAt, 64) ?? '',
+			available: item.available === true,
+		});
+	}
+	return rows;
+}
+
 export type CloudAccountsMessage =
 	| { readonly type: 'refresh' }
 	| { readonly type: 'selectProvider'; readonly provider: CloudProvider }
@@ -899,7 +958,10 @@ export type CloudAccountsMessage =
 	| { readonly type: 'deleteKey'; readonly provider: CloudProvider }
 	| { readonly type: 'checkCredentials' }
 	| { readonly type: 'openFinding'; readonly index: number }
-	| { readonly type: 'copyIgnoreRules' };
+	| { readonly type: 'copyIgnoreRules' }
+	| { readonly type: 'addProjectSecret' }
+	| { readonly type: 'replaceProjectSecret'; readonly secretId: string }
+	| { readonly type: 'deleteProjectSecret'; readonly secretId: string };
 
 const isProvider = (value: unknown): value is CloudProvider => value === 'azure' || value === 'aws' || value === 'google';
 const aliasOf = (value: unknown): string | undefined => value === undefined || value === null || value === '' ? '' : typeof value === 'string' && PROVIDER_ALIAS.test(value) ? value : undefined;
@@ -910,8 +972,14 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 		return undefined;
 	}
 	const message = value as Record<string, unknown>;
-	if (message.type === 'refresh' || message.type === 'checkCredentials' || message.type === 'copyIgnoreRules') {
+	if (message.type === 'refresh' || message.type === 'checkCredentials' || message.type === 'copyIgnoreRules' || message.type === 'addProjectSecret') {
 		return { type: message.type };
+	}
+	if (message.type === 'replaceProjectSecret' || message.type === 'deleteProjectSecret') {
+		const secretId = typeof message.secretId === 'string' && message.secretId.length > 0 && message.secretId.length <= 256 && !hasControl(message.secretId)
+			? message.secretId
+			: undefined;
+		return secretId ? { type: message.type, secretId } : undefined;
 	}
 	if (message.type === 'openFinding') {
 		const index = typeof message.index === 'string' ? Number(message.index) : message.index;
@@ -929,8 +997,9 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage 
 		case 'installCli':
 		case 'openTerminal':
 			return { type: message.type, provider };
-		case 'storeKey':
 		case 'deleteKey':
+			return { type: message.type, provider };
+		case 'storeKey':
 			return provider === 'google' ? undefined : { type: message.type, provider };
 		case 'chooseFor':
 		case 'unlink':
@@ -982,6 +1051,8 @@ export interface CloudAccountsPageInput {
 	/** The open architecture's credential safety check; undefined when no architecture is open. */
 	readonly credentials?: CredentialCheck | 'checking' | 'failed';
 	readonly architectureName?: string;
+	/** Project-scoped DPAPI-encrypted secret metadata (never values). */
+	readonly projectSecrets?: readonly ProjectSecretMeta[];
 }
 
 const tail = (id: string) => '…' + id.slice(-4);
@@ -1031,7 +1102,7 @@ function logo(input: CloudAccountsPageInput, provider: CloudProvider, size: 'sma
 	return `<img class="logo ${size}" src="${escapeHtml(input.logos[provider])}" alt="">`;
 }
 
-export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: string, cspSource: string): string {
+export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: string, cspSource: string, viewId = 0): string {
 	const provider = input.provider;
 	const label = providerLabel(provider);
 	const connection = input.connections?.find(item => item.provider === provider);
@@ -1184,7 +1255,32 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 		return `<section class="card"><header><h2>Sign in &amp; Cloud CLI</h2>${openShell}</header><p class="muted">CloudForge launches a Guarded Cloud Terminal with your verified external CLI and non-secret project context only. Stored keys are never exported to terminals.</p>${install}<ul class="signin">${rows.join('')}</ul></section>`;
 	})();
 
-	const keys = input.projectOpen && provider !== 'google' && connection?.linked
+	const projectSecrets = (() => {
+		if (!input.projectOpen) {
+			return '';
+		}
+		const list = input.projectSecrets;
+		const explanation = '<p class="muted">Encrypted in your Windows profile (DPAPI). Injected as <code>TF_VAR_&lt;name&gt;</code> only during plan/apply and never written to <code>.tf</code> files, exports, or webviews.</p>';
+		const addBtn = button('Add secret…', { message: 'addProjectSecret' }, { primary: !list?.length });
+		if (list === undefined) {
+			return `<section class="card" id="project-secrets"><header><h2>Project Secrets (Encrypted Local Store)</h2>${addBtn}</header>${explanation}<p class="muted">Loading…</p></section>`;
+		}
+		if (list.length === 0) {
+			return `<section class="card" id="project-secrets"><header><h2>Project Secrets (Encrypted Local Store)</h2>${addBtn}</header>${explanation}<p class="muted">No project secrets stored yet.</p></section>`;
+		}
+		const rows = list.map(secret => {
+			const statusChip = secret.available
+				? '<span class="chip ok">Ready</span>'
+				: '<span class="tag warn">Missing</span>';
+			const updated = secret.updatedAt ? ` · Updated ${escapeHtml(secret.updatedAt)}` : '';
+			return `<li class="target"><div class="who"><div><code>var.${escapeHtml(secret.varName)}</code> <span class="tag">${escapeHtml(secretTypeLabel(secret.secretType))}</span>${statusChip}</div><div class="muted">${escapeHtml(secret.label)}${updated}</div></div><div class="actions">${button('Replace…', { message: 'replaceProjectSecret', 'secret-id': secret.secretId })}${button('Delete', { message: 'deleteProjectSecret', 'secret-id': secret.secretId })}</div></li>`;
+		}).join('');
+		return `<section class="card" id="project-secrets"><header><h2>Project Secrets (Encrypted Local Store)</h2>${addBtn}</header>${explanation}<ul class="targets">${rows}</ul></section>`;
+	})();
+
+	const keys = input.projectOpen && provider === 'google' && connection?.keyStored
+		? `<section class="card"><h2>Stored key</h2><p class="muted">Windows protects the service account key for this user with DPAPI. Deleting it keeps the project link and does not revoke the key in Google Cloud.</p><div class="actions">${button('Delete key', { message: 'deleteKey', provider })}</div></section>`
+		: input.projectOpen && provider !== 'google' && connection?.linked
 		? `<section class="card"><h2>Stored key <span class="tag warn">Not recommended</span></h2><p class="muted">${connection.keyStored ? 'A key is stored for this project in Windows Credential Manager. It is never shown again.' : `No key is stored. CloudForge uses your ${escapeHtml(connection.signIn)} sign-in, which is safer than a long-lived ${provider === 'azure' ? 'client secret' : 'access key'}.`}</p><div class="actions">${button(connection.keyStored ? 'Replace key…' : 'Store a key…', { message: 'storeKey', provider })}${connection.keyStored ? button('Delete key', { message: 'deleteKey', provider }) : ''}</div></section>`
 		: '';
 
@@ -1193,7 +1289,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
 <li>CloudForge stores only which account each project uses (subscription, profile or project) in your Windows profile, never in the project folder or its Git repository. IDs are masked on screen.</li>
 <li>Before a plan, CloudForge checks that the CLI is signed in to exactly the linked account. If it is not, nothing runs.</li>
 <li>Provider aliases read their account from variables CloudForge sets only for the plan, so account IDs stay out of your Terraform files.</li>
-<li>A key you choose to store goes to Windows Credential Manager for your Windows user only, and is never shown again.</li>
+<li>Azure and AWS keys use Windows Credential Manager. Google service account keys use Windows DPAPI. Unlinking the default removes its local key. Unlinking an alias removes only that link. Neither action revokes cloud credentials or signs out of the CLI.</li>
 <li>The credential check reads your project files on this PC and reports where a secret, key file or unprotected state is, never its value.</li>
 <li>Guarded Cloud Terminals verify the external CLI path (refusing any CLI inside the project folder), never export stored keys, and can be disabled via <code>cloudforge.cloudTerminal.enabled</code>.</li>
 </ul></details>`;
@@ -1265,6 +1361,7 @@ button:disabled { opacity: 0.6; cursor: default; } button:focus-visible { outlin
 <div class="head">${logo(input, provider, 'large')}<div><h1>${escapeHtml(label)}</h1><div class="muted">${escapeHtml(cliLine)}</div></div>${button('Refresh', { message: 'refresh' })}</div>
 <p class="purpose">${escapeHtml(PURPOSE[provider])}</p>
 ${project}
+${projectSecrets}
 ${credentials}
 ${accounts}
 ${signIn}
@@ -1277,8 +1374,8 @@ const vscode = acquireVsCodeApi();
 document.addEventListener('click', event => {
 	const button = event.target instanceof Element ? event.target.closest('button[data-message]') : null;
 	if (!button || button.disabled) { return; }
-	const message = { type: button.dataset.message };
-	for (const key of ['provider', 'alias', 'index', 'command']) {
+	const message = { type: button.dataset.message, viewId: ${viewId} };
+	for (const key of ['provider', 'alias', 'index', 'command', 'secretId']) {
 		if (button.dataset[key] !== undefined) { message[key] = button.dataset[key]; }
 	}
 	vscode.postMessage(message);

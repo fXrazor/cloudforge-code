@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { elementEndpoint } from './connectionEndpoints.ts';
+import { listedRegion } from './regionMatch.ts';
 import { coreIcon } from './coreIcons.ts';
 import type { Architecture, Resource, ResourceKind, Provider } from './model.ts';
 import { catalogueIconFor } from './catalogue.ts';
@@ -33,6 +34,29 @@ export const providerRegions: Record<Provider, string[]> = {
 	aws: ['eu-west-2', 'eu-west-1', 'eu-central-1', 'us-east-1'],
 	gcp: ['europe-west2', 'europe-west1', 'us-central1', 'us-east1']
 };
+
+/** Providers actually present in an architecture, in display order. */
+export function architectureProviders(architecture: Architecture): Provider[] {
+	const present = new Set(architecture.resources.map(resource => resource.provider));
+	return (Object.keys(providerRegions) as Provider[]).filter(provider => present.has(provider));
+}
+
+/** Region a new resource starts in: the architecture's chosen default, else the provider fallback. */
+export function defaultRegionFor(architecture: Architecture, provider: Provider): string {
+	return architecture.defaultRegions?.[provider] ?? providerRegions[provider][0];
+}
+
+/**
+ * Region for a resource placed inside a container: the container's own location/region
+ * (settings win over its region label, normalised to a listed label when possible),
+ * else the architecture default. Placement inside a West Europe group must not silently
+ * start in UK South.
+ */
+export function placementRegionFor(architecture: Architecture, provider: Provider, parentId?: string): string {
+	const parent = parentId ? architecture.resources.find(resource => resource.id === parentId) : undefined;
+	const inherited = parent?.settings.location || parent?.settings.region || parent?.region;
+	return inherited ? listedRegion(inherited, providerRegions[provider]) : defaultRegionFor(architecture, provider);
+}
 
 const alternateResources: Record<Exclude<Provider, 'azure'>, Record<ResourceKind, [string, string, string]>> = {
 	aws: {

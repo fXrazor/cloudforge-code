@@ -17,6 +17,32 @@ const MAX_ENTRIES = 512;
 const MAX_ENTRY_BYTES = 16 * 1024 * 1024;
 /** `createArchitecture` accepts at most 16 starter files. */
 export const MAX_BUNDLE_TERRAFORM_FILES = 16;
+/** `importArchitectureFiles` limits for generic / Brainboard Terraform ZIP archives. */
+export const MAX_ZIP_IMPORT_FILES = 256;
+export const MAX_ZIP_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_ZIP_IMPORT_TOTAL_BYTES = 8 * 1024 * 1024;
+
+export interface TerraformZipFile {
+	readonly relativePath: string;
+	readonly contents: string;
+}
+
+export interface TerraformZipArchive {
+	readonly kind: 'terraform-zip';
+	readonly suggestedName: string;
+	readonly files: readonly TerraformZipFile[];
+	readonly tfvarsFiles: readonly TerraformZipFile[];
+	readonly skippedCount: number;
+}
+
+export type ZipArchiveImportResult =
+	| {
+		readonly kind: 'cloudforge-bundle';
+		readonly bundle: BundleContents;
+		/** Present when the bundle has nested modules or >16 files and should use `importArchitectureFiles`. */
+		readonly allTerraformFiles?: readonly TerraformZipFile[];
+	}
+	| TerraformZipArchive;
 
 export interface BundleContents {
 	readonly name: string;
@@ -158,4 +184,152 @@ export function bundleArchitectureName(name: string, taken: ReadonlySet<string>)
 	let candidate = base;
 	for (let suffix = 2; taken.has(candidate.toLowerCase()); suffix++) { candidate = `${base}-${suffix}`; }
 	return candidate;
+}
+
+const TERRAFORM_CONFIG_RE = /\.(tf|tf\.json|tofu|tofu\.json)$/i;
+const TFVARS_RE = /\.tfvars(\.json)?$/i;
+const SUPPORTED_IMPORT_RE = /\.(tf|tf\.json|tofu|tofu\.json|md|tftpl|tpl|sh|ps1|yaml|yml)$/i;
+const FORBIDDEN_FILE_RE = /(\.tfstate(\.|$)|^\.env(\.|$)|\.(pem|key|p12|pfx|jks|kdbx|p8|crt)$|^id_(rsa|ed25519|ecdsa|dsa)(\.|$))/i;
+
+function isForbiddenZipPath(relativePath: string): boolean {
+	const segments = relativePath.split('/');
+	for (let i = 0; i < segments.length; i++) {
+		const lower = segments[i].toLowerCase();
+		if (lower === '__macosx' || lower === '.git' || lower === '.terraform' || lower === '.hg' || lower === '.svn') {
+			return true;
+		}
+		if (i < segments.length - 1 && lower.startsWith('.')) {
+			return true;
+		}
+	}
+	const fileName = segments[segments.length - 1];
+	const lowerFile = fileName.toLowerCase();
+	if (lowerFile === '.terraform.lock.hcl') {
+		return false;
+	}
+	if (lowerFile.startsWith('.')) {
+		return true;
+	}
+	return FORBIDDEN_FILE_RE.test(fileName);
+}
+
+function stripCommonTopLevelFolder(paths: readonly string[]): { readonly prefix?: string; readonly mapPath: (p: string) => string } {
+	if (paths.length === 0) {
+		return { mapPath: p => p };
+	}
+	const firstSlash = paths[0].indexOf('/');
+	if (firstSlash <= 0) {
+		return { mapPath: p => p };
+	}
+	const candidate = paths[0].slice(0, firstSlash);
+	const prefixWithSlash = candidate + '/';
+	if (paths.every(p => p.startsWith(prefixWithSlash) && p.length > prefixWithSlash.length)) {
+		return { prefix: candidate, mapPath: p => p.slice(prefixWithSlash.length) };
+	}
+	return { mapPath: p => p };
+}
+
+function stripZipExtension(fileName: string): string {
+	const base = fileName.replace(/^.*[\\/]/, '');
+	return base.replace(/\.cloudforge\.zip$/i, '').replace(/\.zip$/i, '').trim() || 'imported-archive';
+}
+
+/**
+ * Inspects a `.zip` archive (CloudForge project bundle, Brainboard export, or generic Terraform ZIP).
+ * - If `cloudforge-project.json` and `architecture.json` exist, parses as a CloudForge bundle.
+ * - Otherwise extracts Terraform & supporting files, strips a single common wrapper folder,
+ *   separates `.tfvars` files for opt-in, skips state/secrets/metadata, and enforces size/count limits.
+ */
+export function readTerraformZipArchive(bytes: Uint8Array, fileName: string): ZipArchiveImportResult {
+	const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	const entries = readZipEntries(buffer);
+
+	if (entries.has('cloudforge-project.json') && entries.has('architecture.json')) {
+		const bundle = readProjectBundle(buffer);
+		let allTerraformFiles: TerraformZipFile[] | undefined;
+		if (bundle.skippedFiles.length > 0) {
+			const collected: TerraformZipFile[] = [];
+			let totalBytes = 0;
+			for (const [path, data] of [...entries].sort(([a], [b]) => a.localeCompare(b))) {
+				if (!path.startsWith('terraform/')) { continue; }
+				const rel = path.slice('terraform/'.length);
+				if (!isSafePath(rel) || isForbiddenZipPath(rel)) { continue; }
+				const lower = rel.toLowerCase();
+				const fileBase = lower.split('/').pop() ?? lower;
+				if (!SUPPORTED_IMPORT_RE.test(fileBase) && !TFVARS_RE.test(fileBase) && fileBase !== '.terraform.lock.hcl') { continue; }
+				if (data.length > MAX_ZIP_IMPORT_FILE_BYTES) { continue; }
+				if (collected.length >= MAX_ZIP_IMPORT_FILES || totalBytes + data.length > MAX_ZIP_IMPORT_TOTAL_BYTES) { break; }
+				totalBytes += data.length;
+				collected.push({ relativePath: rel, contents: data.toString('utf8') });
+			}
+			if (collected.length > bundle.terraformFiles.length) {
+				allTerraformFiles = collected;
+			}
+		}
+		return {
+			kind: 'cloudforge-bundle',
+			bundle,
+			...(allTerraformFiles ? { allTerraformFiles } : {}),
+		};
+	}
+
+	const rawPaths = [...entries.keys()].sort((a, b) => a.localeCompare(b));
+	const { prefix, mapPath } = stripCommonTopLevelFolder(rawPaths);
+
+	const files: TerraformZipFile[] = [];
+	const tfvarsFiles: TerraformZipFile[] = [];
+	let skippedCount = 0;
+	let totalBytes = 0;
+	let hasTerraformConfig = false;
+
+	for (const rawPath of rawPaths) {
+		const data = entries.get(rawPath)!;
+		const relativePath = mapPath(rawPath);
+		if (!isSafePath(relativePath)) {
+			throw new BundleReadError('The archive contains an unsafe path.');
+		}
+		if (isForbiddenZipPath(relativePath)) {
+			skippedCount++;
+			continue;
+		}
+		const baseName = relativePath.split('/').pop() ?? relativePath;
+		const lowerBase = baseName.toLowerCase();
+		const isTfvars = TFVARS_RE.test(lowerBase);
+		const isSupported = lowerBase === '.terraform.lock.hcl' || SUPPORTED_IMPORT_RE.test(lowerBase);
+		if (!isTfvars && !isSupported) {
+			skippedCount++;
+			continue;
+		}
+		if (data.length > MAX_ZIP_IMPORT_FILE_BYTES) {
+			throw new BundleReadError(`"${relativePath}" exceeds the 2 MB per-file import limit.`);
+		}
+		if (files.length + tfvarsFiles.length >= MAX_ZIP_IMPORT_FILES) {
+			throw new BundleReadError(`This ZIP archive exceeds the ${MAX_ZIP_IMPORT_FILES}-file import limit.`);
+		}
+		totalBytes += data.length;
+		if (totalBytes > MAX_ZIP_IMPORT_TOTAL_BYTES) {
+			throw new BundleReadError('This ZIP archive exceeds the 8 MB total import limit.');
+		}
+		const contents = data.toString('utf8');
+		if (isTfvars) {
+			tfvarsFiles.push({ relativePath, contents });
+		} else {
+			if (TERRAFORM_CONFIG_RE.test(lowerBase)) {
+				hasTerraformConfig = true;
+			}
+			files.push({ relativePath, contents });
+		}
+	}
+
+	if (!hasTerraformConfig) {
+		throw new BundleReadError('This ZIP archive does not contain any Terraform (.tf, .tf.json, .tofu) files.');
+	}
+
+	return {
+		kind: 'terraform-zip',
+		suggestedName: prefix ?? stripZipExtension(fileName),
+		files,
+		tfvarsFiles,
+		skippedCount,
+	};
 }

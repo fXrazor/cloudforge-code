@@ -12,7 +12,7 @@ import { canConnect, connectionAnchor } from './designConnections.ts';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
-import { applyUniformSpacing, layoutSelection, type Alignment } from './selectionGeometry.ts';
+import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
 import { CanvasActionMenu, SelectionControls, resizable, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
 import { InkCapture } from './InkCapture.tsx';
@@ -46,6 +46,10 @@ import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
 const multiSelectKeys = ['Control', 'Meta'];
+
+function isCanvasContainer(node: CanvasNode): boolean {
+	return node.type === 'resource' ? isResourceContainer(node.data.resource) : node.data.item.kind === 'frame';
+}
 
 function minimapNodeClass(node: CanvasNode): string {
 	if (node.type === 'resource') { return isResourceContainer(node.data.resource) ? 'minimap-outline' : 'minimap-resource'; }
@@ -296,8 +300,13 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const result = alignmentGuides(boxes, movingIds, flow?.getZoom() ?? 1);
 		return { nodes: next.map(node => result.roots.has(node.id) ? { ...node, position: { x: node.position.x + result.dx, y: node.position.y + result.dy } } : node), lines: result.lines };
 	}
+	const marqueeActive = useRef(false);
+	const marqueeOrigin = useRef<Position | undefined>(undefined);
 	const onNodesChange: OnNodesChange<CanvasNode> = changes => {
 		let next = changes.applyTo(nodes);
+		if (marqueeActive.current) {
+			next = next.map(node => node.selected && isCanvasContainer(node) ? { ...node, selected: false } : node);
+		}
 		const positions = [...changes].filter(change => change.type === 'position' && change.position && change.dragging !== undefined);
 		if (positions.length && guides && !snap) {
 			const result = guidedNodes(next, positions.map(change => change.id)); next = result.nodes;
@@ -607,6 +616,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={handleKeys}
 			onPointerDownCapture={event => {
 				// The canvas handles touch gestures directly and may suppress the click used for dismissal.
+				marqueeOrigin.current = event.isPrimary && event.button === 0 ? flow?.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false }) : undefined;
 				if (viewOpen && event.pointerType === 'touch' && event.target instanceof Element && event.target.closest('.react-flow')) {
 					viewDismissedByTouch.current = true;
 					setViewOpen(false);
@@ -696,7 +706,23 @@ export const DesignCanvas = memo(function DesignCanvas({
 				}}
 				isValidConnection={connection => mode === 'visual' && !freeDrop.current && canConnect(architecture, connection.source, connection.target)}
 				minZoom={0.1} maxZoom={20}
-				onSelectionEnd={() => requestAnimationFrame(() => onSelectionChange(expandGroups(architecture, (flow?.getNodes() ?? []).filter(node => node.selected).map(node => node.id))))}
+				onSelectionStart={() => { marqueeActive.current = true; }}
+				onSelectionEnd={event => {
+					marqueeActive.current = false;
+					const start = marqueeOrigin.current && flow?.flowToScreenPosition(marqueeOrigin.current);
+					const end = { x: event.clientX, y: event.clientY };
+					const containers: string[] = [];
+					if (start && bounds.current) {
+						for (const outline of bounds.current.querySelectorAll('.container-border-hit')) {
+							const node = outline.closest<HTMLElement>('.react-flow__node');
+							const header = node?.querySelector('.resource-container-heading, .frame-label');
+							if (node?.dataset.id && marqueeHitsContainer(start, end, outline.getBoundingClientRect(), header?.getBoundingClientRect())) {
+								containers.push(node.dataset.id);
+							}
+						}
+					}
+					requestAnimationFrame(() => onSelectionChange(expandGroups(architecture, [...(flow?.getNodes() ?? []).filter(node => node.selected && !isCanvasContainer(node)).map(node => node.id), ...containers])));
+				}}
 				onNodeClick={(event, node) => {
 					if (!creatingConnection) {
 						setSelectedConnectionId('');

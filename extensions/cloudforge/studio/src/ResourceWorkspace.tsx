@@ -3,13 +3,13 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { endpointElementId, type DesignEndpoint } from './connectionEndpoints.ts';
-import { useEffect, useRef, useState, type CSSProperties, type Dispatch } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowLeft, Code2, PanelRight, Variable, X, SlidersHorizontal, CircleCheck, TriangleAlert, Layers, ChevronRight, CircleHelp, FileCode2 } from 'lucide-react';
 import type { Action, Architecture, Resource } from './model.ts';
 import { providerNames, resourceDefinition } from './fixture.ts';
 import { ResourceFields, type AwsAzOfferingsProps, type AwsEksOfferingsProps, type AwsInstanceTypeOfferingsProps, type AwsRdsOfferingsProps, type AzureAksOfferingsProps, type AzureDiskOfferingsProps, type AzurePostgresOfferingsProps, type AzureStorageOfferingsProps, type AzureVmImageOfferingsProps, type AzureVmOfferingsProps, type GcpGkeOfferingsProps, type GcpMachineTypeOfferingsProps, type GcpSqlOfferingsProps, type GcpZoneOfferingsProps, type LiveInventoryOfferingsProps, type ResourceModuleInspectionProps } from './ResourceFields.tsx';
-import { CodePanel, type CodeSyncMode } from './CodePanel.tsx';
+import { CodePanel } from './CodePanel.tsx';
 import { VariablePanel } from './VariablePanel.tsx';
 import type { Diagnostic } from './diagnostics.ts';
 import { visualParentId } from './resourceHierarchy.ts';
@@ -25,14 +25,16 @@ import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
 import type { VariableProvenanceSummary } from './variableProvenance.ts';
 
 /** One resource, one form and one architecture; code and context are computed projections. */
-export function ResourceWorkspace({ resource, architecture, dispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, syncMode, onAutoApply, onSyncModeChange }: {
-	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; open: boolean;
+export function ResourceWorkspace({ resource, architecture, dispatch, formDispatch, open, onClose, onNavigate, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, diagnostics, hasSource, onOpenSource, onSaveFile, schemaPreview, onRequestSchemaPreview, guidance, onGuidanceAction, variableProvenance, onAutoApply, saveFeedback, onOpenTerraform }: {
+	resource: Resource; architecture: Architecture; dispatch: Dispatch<Action>; formDispatch: Dispatch<Action>; open: boolean;
 	onClose: () => void; onNavigate: (id: string) => void;
 	liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; diagnostics: readonly Diagnostic[]; hasSource?: boolean; onOpenSource?: () => void; onSaveFile?: (fileName: string) => void;
 	schemaPreview?: SchemaPreview | null; onRequestSchemaPreview?: (resourceId: string, draft: ResourceDraft) => void;
 	guidance?: NextStepGuidance; onGuidanceAction?: (action: GuidanceAction) => void;
 	variableProvenance?: VariableProvenanceSummary;
-	syncMode?: CodeSyncMode; onAutoApply?: (architecture: Architecture, fileName: string, resourceId?: string) => void; onSyncModeChange?: (mode: CodeSyncMode) => void;
+	onAutoApply?: (architecture: Architecture, fileName: string, resourceId?: string) => void;
+	saveFeedback?: ReactNode;
+	onOpenTerraform?: (fileName: string) => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const backdropPress = useRef(false);
@@ -116,13 +118,14 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 			</div>
 			<button type="button" className="workspace-close" aria-label="Close resource details" title="Close resource details (Escape)" onClick={onClose}><X size={18} /></button>
 		</header>
+		{saveFeedback}
 		<p className="sr-only" id="resource-workspace-description">Edit this resource's Terraform and parameters. Close with Escape, the close button, or the background. Closing preserves edits and unapplied code.</p>
 		<div className="workspace-mobile-tabs" role="group" aria-label="Node details view">{['code', 'parameters', 'context'].map(tab => <button key={tab} aria-pressed={mobileTab === tab} onClick={() => { setMobileTab(tab); if (tab === 'code') { setCodeOpen(true); } if (tab === 'context') { setContextOpen(true); } }}>{tab === 'code' ? 'Terraform' : tab === 'parameters' ? 'Parameters' : 'Context'}</button>)}</div>
 		<div className="workspace-columns">
-			<section className="workspace-code" aria-label="Node Terraform pane"><CodePanel resource={resource} architecture={architecture} dispatch={dispatch} compact hidden={!open || !codeOpen} hasSource={hasSource} onOpenSource={onOpenSource} onSaveFile={onSaveFile} liveSchema={liveSchemas?.[metadata.type]} schemaPreview={schemaPreview} onRequestSchemaPreview={onRequestSchemaPreview} reveal={reveal} syncMode={syncMode} onAutoApply={onAutoApply} onSyncModeChange={onSyncModeChange}/><PaneResizeHandle side="workspace-code" width={codeWidth} minimum={280} onCommit={setCodeWidth} /></section>
+			<section className="workspace-code" aria-label="Node Terraform pane"><CodePanel resource={resource} architecture={architecture} dispatch={dispatch} compact hidden={!open || !codeOpen} hasSource={hasSource} onOpenSource={onOpenSource} onSaveFile={onSaveFile} liveSchema={liveSchemas?.[metadata.type]} schemaPreview={schemaPreview} onRequestSchemaPreview={onRequestSchemaPreview} reveal={reveal} onAutoApply={onAutoApply}/><PaneResizeHandle side="workspace-code" width={codeWidth} minimum={280} onCommit={setCodeWidth} /></section>
 			<section className="workspace-parameters" aria-label="Node parameters">
-				<div className="workspace-pane-heading"><SlidersHorizontal size={17} /><div><h3>Parameters</h3><p>Changes update this resource and its Terraform draft.</p></div></div>
-				<ResourceFields resource={resource} architecture={architecture} dispatch={dispatch} compactMetadata liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={azureVmOfferings} azureAksOfferings={azureAksOfferings} azureDiskOfferings={azureDiskOfferings} azureVmImageOfferings={azureVmImageOfferings} awsInstanceTypeOfferings={awsInstanceTypeOfferings} awsEksOfferings={awsEksOfferings} gcpMachineTypeOfferings={gcpMachineTypeOfferings} gcpGkeOfferings={gcpGkeOfferings} azurePostgresOfferings={azurePostgresOfferings} awsRdsOfferings={awsRdsOfferings} gcpSqlOfferings={gcpSqlOfferings} azureStorageOfferings={azureStorageOfferings} awsAzOfferings={awsAzOfferings} gcpZoneOfferings={gcpZoneOfferings} liveInventoryOfferings={liveInventoryOfferings} moduleInspection={moduleInspection} hasSource={hasSource} onOpenSource={onOpenSource} onRevealResource={onNavigate} onConfigureTerraform={configureTerraform} onManageVariables={() => { showContext('variables'); requestAnimationFrame(() => variablesTab.current?.focus()); }} />
+				<div className="workspace-pane-heading"><SlidersHorizontal size={17} /><div><h3>Parameters</h3><p>Changes update this resource and its Terraform draft. Save uses the guarded file review.</p></div><button type="button" className="quiet-button" onClick={() => configureTerraform()}><Code2 size={14} aria-hidden="true" />Review Terraform</button></div>
+				<ResourceFields resource={resource} architecture={architecture} dispatch={formDispatch} compactMetadata liveSchemas={liveSchemas} cloudRegions={cloudRegions} azureVmOfferings={azureVmOfferings} azureAksOfferings={azureAksOfferings} azureDiskOfferings={azureDiskOfferings} azureVmImageOfferings={azureVmImageOfferings} awsInstanceTypeOfferings={awsInstanceTypeOfferings} awsEksOfferings={awsEksOfferings} gcpMachineTypeOfferings={gcpMachineTypeOfferings} gcpGkeOfferings={gcpGkeOfferings} azurePostgresOfferings={azurePostgresOfferings} awsRdsOfferings={awsRdsOfferings} gcpSqlOfferings={gcpSqlOfferings} azureStorageOfferings={azureStorageOfferings} awsAzOfferings={awsAzOfferings} gcpZoneOfferings={gcpZoneOfferings} liveInventoryOfferings={liveInventoryOfferings} moduleInspection={moduleInspection} hasSource={hasSource} onOpenSource={onOpenSource} onRevealResource={onNavigate} onConfigureTerraform={configureTerraform} onManageVariables={() => { showContext('variables'); requestAnimationFrame(() => variablesTab.current?.focus()); }} />
 			</section>
 			<aside className="workspace-context" aria-label="Node context"><Tabs.Root className="workspace-context-root" value={contextTab} onValueChange={setContextTab}>
 				<Tabs.List className="workspace-context-tabs" aria-label="Node context tabs"><Tabs.Trigger value="links">Connections</Tabs.Trigger><Tabs.Trigger value="variables" ref={variablesTab}>Variables</Tabs.Trigger><Tabs.Trigger value="checks">Checks{issues.length ? <span className="workspace-tab-count">{issues.length}</span> : null}</Tabs.Trigger></Tabs.List>
@@ -133,7 +136,7 @@ export function ResourceWorkspace({ resource, architecture, dispatch, open, onCl
 					{!!boundIds.size && <section className="workspace-context-section"><h3>Bound inputs</h3>{architecture.variables?.filter(variable => boundIds.has(variable.id)).map(variable => <button className="bound-input" key={variable.id} onClick={() => showContext('variables')}><Variable size={14} /><span>{variable.name}</span><small>{variable.type}</small><ChevronRight size={13} /></button>)}</section>}
 					<details className="workspace-context-guide"><summary><CircleHelp size={14} />Understand connections</summary><p>A container can supply values such as location to its children. A variable supplies a reusable input. Design links help explain your diagram.</p></details>
 				</Tabs.Content>
-				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel architecture={architecture} dispatch={dispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} provenance={variableProvenance} /></Tabs.Content>
+				<Tabs.Content value="variables" forceMount hidden={contextTab !== 'variables'}><VariablePanel onNavigate={onNavigate} architecture={architecture} dispatch={formDispatch} code={false} azureRegions={cloudRegions?.azure} selectedIds={[resource.id]} provenance={variableProvenance} onOpenTerraform={onOpenTerraform} /></Tabs.Content>
 				<Tabs.Content value="checks">
 					{guidance && <NextStepGuidanceCard guidance={guidance} onAction={handleResourceGuidanceAction} />}
 					<h3>Local configuration checks</h3>

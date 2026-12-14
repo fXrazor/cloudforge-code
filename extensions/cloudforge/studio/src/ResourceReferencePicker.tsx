@@ -58,8 +58,9 @@ export function ResourceReferencePicker({ name, definition, candidates, selected
 			onSelect(next.length ? next : undefined);
 		} else {
 			onSelect(isSelected ? undefined : [{ resourceId: candidate.resource.id, attribute: candidate.attribute }]);
-			setOpen(false);
 		}
+		// Picking closes the dialog so the updated field is immediately visible (reopen to add more).
+		setOpen(false);
 	}
 
 	return <Dialog.Root modal={false} open={open} onOpenChange={changeOpen}>

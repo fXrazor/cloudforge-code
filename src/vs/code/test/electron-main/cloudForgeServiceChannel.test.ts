@@ -237,6 +237,39 @@ suite('CloudForgeServiceChannel', () => {
 		assert.deepStrictEqual(rejected.map(params => validateCloudForgeServiceParams('createArchitecture', params)), rejected.map(() => undefined));
 	});
 
+	test('validates Restore Center history calls and drops anything the service would refuse', () => {
+		const scope = { workspaceId: 'workspace-1', architectureId: 'architecture-1' };
+		const revision = '0123456789abcdef0123456789abcdef';
+		assert.deepStrictEqual(validateCloudForgeServiceParams('getArchitectureHistory', { ...scope, limit: 400 }), { ...scope, limit: 400 });
+		assert.strictEqual(validateCloudForgeServiceParams('getArchitectureHistory', { ...scope, limit: 5000 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('getArchitectureHistory', { ...scope, rootPath: process.cwd() }), undefined);
+		assert.ok(validateCloudForgeServiceParams('readHistoryFile', { ...scope, revisionId: revision, fileName: 'network.tf' }));
+		assert.ok(validateCloudForgeServiceParams('readHistoryFile', { ...scope, revisionId: revision, fileName: 'main.tf.json' }));
+		for (const fileName of ['terraform.tfstate', '..\\escape.tf', 'secrets.tfvars', 'C:\\x.tf']) {
+			assert.strictEqual(validateCloudForgeServiceParams('readHistoryFile', { ...scope, revisionId: revision, fileName }), undefined, fileName);
+		}
+		assert.strictEqual(validateCloudForgeServiceParams('getHistoryRevision', { ...scope, revisionId: '../../etc' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('compareHistoryRevisions', { ...scope, from: revision, to: 'working' }));
+		assert.deepStrictEqual(
+			validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'ai', operation: 'ai-change', label: 'Added a firewall', agent: { source: 'Learn', task: 'firewall' }, subsystems: ['code'], maxRevisions: 500 }),
+			{ ...scope, origin: 'ai', operation: 'ai-change', label: 'Added a firewall', agent: { source: 'Learn', task: 'firewall' }, subsystems: ['code'], maxRevisions: 500 }
+		);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'ai', agent: { source: 'Learn', apiKey: 'sk-123' } }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'user', subsystems: ['cloud'] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'user', maxRevisions: 5 }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('recordHistoryRevision', { ...scope, origin: 'user', canvas: 'x'.repeat(1536 * 1024 + 1) }), undefined);
+		assert.ok(validateCloudForgeServiceParams('planHistoryRestore', { ...scope, revisionId: revision, scope: 'files', files: ['a.tf'], expectedHeadRevisionId: revision }));
+		assert.strictEqual(validateCloudForgeServiceParams('planHistoryRestore', { ...scope, revisionId: revision, scope: 'state' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('planHistoryRestore', { ...scope, revisionId: revision, scope: 'files', files: ['terraform.tfstate'] }), undefined);
+		assert.ok(validateCloudForgeServiceParams('applyHistoryRestore', { ...scope, planToken: `hist-${revision}` }));
+		assert.strictEqual(validateCloudForgeServiceParams('applyHistoryRestore', { ...scope, planToken: 'hist-guess' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('recoverHistoryRestore', { ...scope, mode: 'rollback' }));
+		assert.strictEqual(validateCloudForgeServiceParams('recoverHistoryRestore', { ...scope, mode: 'apply' }), undefined);
+		assert.ok(validateCloudForgeServiceParams('nameHistoryRevision', { ...scope, revisionId: revision, name: null }));
+		assert.deepStrictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', scope), scope);
+		assert.strictEqual(validateCloudForgeServiceParams('verifyArchitectureHistory', { ...scope, repair: true }), undefined);
+	});
+
 	test('accepts summarizeArchitectures with only the workspace id', () => {
 		assert.deepStrictEqual(validateCloudForgeServiceParams('summarizeArchitectures', { workspaceId }), { workspaceId });
 		assert.strictEqual(validateCloudForgeServiceParams('summarizeArchitectures', {}), undefined);
@@ -542,6 +575,9 @@ suite('CloudForgeServiceChannel', () => {
 		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', binding: { profile: { nested: true } } }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', key: { a: 'b' } }), undefined);
 		assert.ok(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'azure', key: { clientSecret: 'abcdefgh' } }));
+		assert.ok(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'google', key: { serviceAccountJson: 'x'.repeat(16 * 1024) } }));
+		assert.strictEqual(validateCloudForgeServiceParams('storeCloudKey', { workspaceId, provider: 'google', key: { serviceAccountJson: 'x'.repeat(16 * 1024 + 1) } }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('setCloudConnection', { workspaceId, provider: 'aws', binding: { profile: 'x'.repeat(513) } }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'google', keyOnly: true }), { workspaceId, provider: 'google', keyOnly: true });
 		assert.strictEqual(validateCloudForgeServiceParams('removeCloudConnection', { workspaceId, provider: 'google', binding: {} }), undefined);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('checkCloudSignIn', { workspaceId, provider: 'azure' }), { workspaceId, provider: 'azure' });

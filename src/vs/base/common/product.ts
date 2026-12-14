@@ -97,6 +97,8 @@ export interface IDictationRuntimeProductConfig {
 }
 
 export interface IProductConfiguration {
+	/** Desktop release. Keep version as the Code OSS extension compatibility level. */
+	readonly cloudforgeVersion?: string;
 	readonly version: string;
 	readonly date?: string;
 	readonly quality?: string;

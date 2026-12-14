@@ -37,12 +37,15 @@ import {
 	AI_PROVIDER_PRESETS,
 	buildAnthropicChatPayload,
 	buildOpenAiChatPayload,
+	estimateMessageTokens,
 	findPreset,
+	ownsCustomModelKey,
 	isLoopbackEndpoint,
 	parseAnthropicSseLine,
 	parseOllamaTagsResponse,
 	parseOpenAiModelsResponse,
 	parseOpenAiSseLine,
+	redactNormalizedMessages,
 	sanitizeCustomModels,
 	sanitizeProvidersConfig,
 	validateProviderEndpointUrl,
@@ -169,6 +172,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 	}
 
 	private notifyChanged(): void {
+		this.resolvedTargets.clear();
 		this.changeEmitter.fire();
 		this.stateChangeEmitter.fire();
 	}
@@ -361,11 +365,21 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		this.notifyChanged();
 	}
 
-	async removeCustomModel(providerId: string, modelId: string): Promise<void> {
-		const cfg = workspace.getConfiguration('cloudforge.ai');
-		const remaining = this.getCustomModels().filter(m => !(m.providerId === providerId && m.id === modelId));
-		await cfg.update('customModels', remaining, ConfigurationTarget.Global);
+	async removeCustomModel(providerId: string, modelId: string): Promise<boolean> {
+		const models = this.getCustomModels();
+		const remaining = models.filter(m => !(m.providerId === providerId && m.id === modelId));
+		if (remaining.length === models.length) { return false; }
+		const exclusive = ownsCustomModelKey(models, this.configuredProviders(), providerId, modelId);
+		const confirm = l10n.t('Remove');
+		const detail = exclusive ? l10n.t('Any stored key for this model will also be deleted.') : l10n.t('The provider and any shared key will be retained.');
+		if (await window.showWarningMessage(l10n.t('Remove model {0}?', modelId), { modal: true, detail }, confirm) !== confirm) { return false; }
+		if (JSON.stringify(models) !== JSON.stringify(this.getCustomModels()) || exclusive !== ownsCustomModelKey(models, this.configuredProviders(), providerId, modelId)) {
+			throw new Error(l10n.t('Model configuration changed. Try again.'));
+		}
+		if (exclusive) { await this.context.secrets.delete(secretKeyFor(providerId)); }
+		await workspace.getConfiguration('cloudforge.ai').update('customModels', remaining, ConfigurationTarget.Global);
 		this.notifyChanged();
+		return true;
 	}
 
 	async promptAddCustomModel(): Promise<string | undefined> {
@@ -505,6 +519,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		// 3. User-added custom & local models from `cloudforge.ai.customModels`.
 		for (const custom of this.getCustomModels()) {
 			const provider = providerMap.get(custom.providerId);
+			if (provider && !provider.enabled) { continue; }
 			const baseUrl = custom.baseUrl ?? provider?.baseUrl;
 			if (!baseUrl) {
 				continue;
@@ -539,12 +554,15 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		if (!target) {
 			throw new Error(`CloudForge model "${model.id}" is no longer configured.`);
 		}
+		if (token.isCancellationRequested) { return; }
 		const secret = await this.resolveBearerOrKey(target.providerId, target.authKind, true);
+		if (token.isCancellationRequested) { return; }
+		if (this.resolvedTargets.get(model.id) !== target) { throw new Error(l10n.t('Model configuration changed. Select the model again.')); }
 		if (target.authKind !== 'none' && !secret) {
 			throw new Error(`Authentication required for ${target.displayName}. Connect it in CloudForge Learning Studio → AI Models.`);
 		}
 
-		const normalizedMessages = normalizeMessages(messages);
+		const normalizedMessages = redactNormalizedMessages(normalizeMessages(messages));
 		const normalizedTools = normalizeTools(options);
 		const controller = new AbortController();
 		const cancelSub = token.onCancellationRequested(() => controller.abort());
@@ -711,13 +729,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
 		if (typeof text === 'string') {
 			return Math.ceil(text.length / 4);
 		}
-		let chars = 0;
-		for (const part of text.content) {
-			if (part instanceof LanguageModelTextPart) {
-				chars += part.value.length;
-			}
-		}
-		return Math.ceil(chars / 4);
+		return estimateMessageTokens(normalizeMessages([text]));
 	}
 
 	dispose(): void {

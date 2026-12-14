@@ -25,6 +25,8 @@ export interface HistoryGraphNode {
 	readonly changed?: readonly string[];
 	/** Git-style count such as `+2` or `~3`, beside the plain-language detail. */
 	readonly badge?: string;
+	/** Restore Center kind or origin, such as Snapshot or AI. */
+	readonly tag?: string;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -64,6 +66,11 @@ export function formatHistoryAge(at: number, now: number): string {
 
 /** `+2` and `~3` stay as the badge. The line under the label says what they mean. */
 export function explainHistoryDetail(detail: string): string {
+	const split = detail.indexOf(' · ');
+	if (split > 0 && /^[+~]/.test(detail)) {
+		// Restore Center steps: `+1 ~2 · You · canvas` keeps who made the change after the counts.
+		return `${explainHistoryDetail(detail.slice(0, split))} · ${detail.slice(split + 3)}`;
+	}
 	const created = /^\+(\d+)/.exec(detail);
 	const changed = /~(\d+)/.exec(detail);
 	if (!created && !changed) {
@@ -168,6 +175,7 @@ export function historyGraph(
 			undoId: step.id,
 			added: step.added,
 			changed: step.changed,
+			...(step.tag ? { tag: step.tag } : {}),
 		});
 	}
 	return nodes;

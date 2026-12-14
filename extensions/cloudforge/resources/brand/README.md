@@ -18,7 +18,7 @@ SVGs in this folder and re-run the generator, then rebuild the product.
 | Empty-window watermark (large faded logo) | `cloudforge-fire4-white.svg` (recoloured per theme) | `src/vs/workbench/browser/parts/editor/media/letterpress-{light,dark,hcLight,hcDark}.svg` (**core — needs full rebuild**) |
 | Welcome / walkthrough large logo | `cloudforge-fire4-purple.svg` | `extensions/cloudforge-welcome/media/cloudforge.png` (rendered 512px) |
 | Activity bar / sidebar mark | **old "F" mark** (theme `currentColor`) | `extensions/cloudforge/resources/cloudforge-activity.svg` |
-| Restore activity bar | Gauge silhouette. The workbench masks it, so idle follows the theme. Checked uses brand purple: `#5B21FF` light, `#b29aff` dark | `extensions/cloudforge/resources/history/restore-mark.svg`, `restore-mark-open.svg`, `restore-mark-open-dark.svg` |
+| Restore activity bar | Clock-and-arrow mark, viewBox cropped to the glyph so it fills the slot. The workbench masks it and paints it the canvas tab violet `#8B5CF6` in every state (idle at 85% opacity); the Restore Center editor tab uses the same file unmasked | `extensions/cloudforge/resources/history/restore-mark.svg` |
 | App tray / desktop taskbar / app icons | **old icons** (unchanged) | `resources/win32/code.ico`, `resources/darwin/code.icns`, `resources/linux/code.png` |
 | Extension marketplace icon | (existing) | `extensions/cloudforge/resources/cloudforge-icon.png` |
 

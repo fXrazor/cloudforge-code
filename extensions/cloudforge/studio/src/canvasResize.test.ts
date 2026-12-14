@@ -6,7 +6,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHistory, historyReducer, type Architecture, type BoardItem } from './model.ts';
 import { resizeAnchorPoint, resizeAnchors } from './canvasOperations.ts';
-import { dragScale, scaledSelectionBounds } from './selectionGeometry.ts';
+import { dragScale, marqueeHitsContainer, scaledSelectionBounds } from './selectionGeometry.ts';
+
+test('marquee selects container outlines and headers while leaving empty interiors transparent', () => {
+	const outline = { left: 20, top: 20, right: 220, bottom: 180 };
+	const header = { ...outline, bottom: 54 };
+	assert.equal(marqueeHitsContainer({ x: 40, y: 70 }, { x: 180, y: 150 }, outline, header), false);
+	assert.equal(marqueeHitsContainer({ x: 10, y: 80 }, { x: 55, y: 110 }, outline, header), true);
+	assert.equal(marqueeHitsContainer({ x: 120, y: 52 }, { x: 55, y: 33 }, outline, header), true);
+	assert.equal(marqueeHitsContainer({ x: 240, y: 70 }, { x: 280, y: 110 }, outline, header), false);
+});
 
 const item = (id: string, x: number, y: number, width: number, height: number, extra: Partial<BoardItem> = {}): BoardItem => ({ id, kind: 'shape', text: id, positions: { visual: { x, y }, technical: { x, y } }, width, height, members: [], ...extra });
 const board = (items: BoardItem[]): Architecture => ({ name: 'Board', resources: [], items, connections: [] });

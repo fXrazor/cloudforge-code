@@ -1,0 +1,132 @@
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { publicKeyFingerprint, requestInput, type InputReply } from './inputFiles.ts';
+import { parseVariableInput } from './variableInputs.ts';
+import { hclValue, isSensitiveProperty, type VariableDefinition, type VariableValue } from './variables.ts';
+import type { HostGraphSnapshot, StudioHostBridge } from './webviewBridge.ts';
+
+export function useStudioInputs(bridge: StudioHostBridge, graph: HostGraphSnapshot | null, active: boolean) {
+	const scope = graph ? graph.workspaceId + '/' + graph.architectureId : '';
+	const [snapshot, setSnapshot] = useState<{ scope: string; inventory: InputReply }>();
+	const inventory: InputReply = snapshot?.scope === scope ? snapshot.inventory : {};
+	const [generation, setGeneration] = useState(0);
+	const request = useCallback((action: Parameters<typeof requestInput>[2]) => requestInput(bridge, graph!.sourceRevision, action), [bridge, graph]);
+	useEffect(() => {
+		if (!graph || !active) { return; }
+		let current = true;
+		void request({ action: 'inventory', name: 'inputs' }).then(reply => { if (current) { setSnapshot({ scope, inventory: reply }); } });
+		return () => { current = false; };
+	}, [request, active, generation, graph, scope]);
+	return graph ? { inventory, request, refresh: () => setGeneration(n => n + 1), scope } : null;
+}
+
+export const InputContext = createContext<ReturnType<typeof useStudioInputs>>(null);
+
+export function InputEditor({ variable, ephemeral }: { variable: VariableDefinition; ephemeral?: boolean }) {
+	const context = useContext(InputContext)!;
+	const { request, inventory, refresh } = context;
+	const { name, type } = variable;
+	const projectBound = inventory.projectBindings?.includes(name);
+	const stored = inventory.stored?.includes(name);
+	const files = inventory.files ?? [];
+	const sources = files.filter(item => item.names.includes(name));
+	const [file, setFile] = useState('');
+	const [read, setRead] = useState<InputReply>();
+	const [text, setText] = useState('');
+	const [modified, setModified] = useState(false);
+	const [status, setStatus] = useState('');
+	const [busy, setBusy] = useState(false);
+	const [ssh, setSsh] = useState(/public_?key/i.test(name));
+	const [review, setReview] = useState<{ value?: VariableValue; fingerprint?: string }>();
+	const destination = files.find(item => item.file === file);
+	const changed = !!read && (destination?.revision ?? 'missing') !== read.revision;
+	const unsupported = type === 'object' || type === 'any';
+	const protectedInput = variable.sensitive || ephemeral || stored || isSensitiveProperty(name);
+
+	// Refresh previously approved public values only. Never replace a local edit.
+	useEffect(() => {
+		if (!changed || modified || busy || !read || !destination || protectedInput) { return; }
+		let current = true;
+		void request({ action: 'read', file, name }).then(reply => {
+			if (!current) { return; }
+			if (!reply.revision) { setStatus(reply.error ?? 'Reload the assignment.'); return; }
+			setRead(reply);
+			setReview(undefined);
+			setText(!reply.assigned ? '' : typeof reply.value === 'string' ? reply.value : JSON.stringify(reply.value));
+			setStatus('Updated from ' + file);
+		});
+		return () => { current = false; };
+	}, [destination?.revision, file, name, modified, protectedInput, request]);
+
+	async function run(action: 'read' | 'store' | 'forget' | 'set' | 'clear') {
+		setBusy(true);
+		const reply = await request({ action, name, file: file || undefined, revision: read?.revision, value: action === 'set' ? review?.value : undefined });
+		setBusy(false);
+		if (reply.error) { setStatus(reply.error); return; }
+		if (reply.revision) {
+			setModified(false);
+			setRead(reply);
+			setText(!reply.assigned ? '' : typeof reply.value === 'string' ? reply.value : JSON.stringify(reply.value));
+		}
+		setReview(undefined);
+		setStatus(action === 'read' ? (reply.assigned ? 'Loaded from ' + file : 'No assignment in this file.') : action === 'forget' ? 'Binding removed.' : action === 'store' ? 'Protected input stored.' : 'Saved to ' + file);
+		refresh();
+	}
+	async function preview() {
+		try {
+			setBusy(true);
+			const value = parseVariableInput(text, type);
+			if (value === null || /PRIVATE KEY|-----BEGIN/i.test(text)) { throw new Error('Use a public literal. Choose Remove assignment to clear it.'); }
+			const fingerprint = ssh || /^ssh-/.test(text) ? await publicKeyFingerprint(text) : undefined;
+			setReview({ value, fingerprint });
+			setStatus('');
+		} catch (error) { setStatus((error as Error).message); }
+		finally { setBusy(false); }
+	}
+	if (projectBound && !stored) {
+		return <p className="input-destination">Managed in Project Secrets</p>;
+	}
+	return <details className="input-destination">
+		<summary>{protectedInput ? (stored ? 'Protected · stored' : 'Protected input') : sources.length ? 'Assignments · ' + sources.map(item => item.file).join(', ') : 'Set in .tfvars'}</summary>
+		<fieldset disabled={busy || !inventory.files}>
+			{protectedInput ? <>
+				{!projectBound && !ephemeral && variable.sensitive && type === 'string' && variable.defaultValue === undefined
+					? <button type="button" onClick={() => run('store')}>{stored ? 'Replace secret' : 'Set secret'}</button>
+					: <p>Declare a sensitive string without a default in Terraform to bind a secret.</p>}
+				{stored && <button type="button" onClick={() => run('forget')}>Forget secret</button>}
+				<p>Local to this Windows account and workspace <strong>{inventory.environment ?? '…'}</strong>. Terraform may retain values in plans and state.</p>
+				{sources.length > 0 && <p role="alert">Check file assignments in {sources.map(item => item.file).join(', ')} before running.</p>}
+			</> : <>
+				{unsupported && <p>Use code for complex types. Only compatible literals can be edited here.</p>}
+				<label>Public assignment file<select value={file} onChange={event => { setModified(false); setFile(event.target.value); setRead(undefined); setReview(undefined); setText(''); setStatus(''); }}>
+					<option value="">Choose a destination…</option>
+					{[...new Set([...files.map(item => item.file), 'terraform.tfvars'])].map(path => <option key={path}>{path}</option>)}
+				</select></label>
+				{file && (file.endsWith('.json') ? <p>JSON assignments are read-only. Edit them in code.</p> : <>
+					<p>{destination && !destination.autoLoaded ? 'Custom file. Include it explicitly when running Terraform.' : 'Terraform loads this file automatically.'} Only load public values.</p>
+					<button type="button" onClick={() => run('read')}>{read ? 'Reload from disk' : 'Load public assignment'}</button>
+					{changed && <p role="alert">The file changed. Reload before saving. Reload replaces your draft.</p>}
+					{read && <>
+						{type === 'string' && <label><input type="checkbox" checked={ssh} onChange={event => { setSsh(event.target.checked); setReview(undefined); }} /> SSH public key</label>}
+						{type === 'bool' ? <label>{name}<select value={text} onChange={event => { setText(event.target.value); setReview(undefined); setModified(true); }}>
+							<option value="">Choose a value…</option><option value="true">True</option><option value="false">False</option>
+						</select></label> : <label>{ssh ? 'Paste SSH public key' : name + ' · ' + type}
+							<textarea spellCheck={false} rows={3} value={text} onChange={event => {
+								setReview(undefined);
+								if (/PRIVATE KEY|-----BEGIN/i.test(event.target.value)) { setStatus('Private keys cannot be used here.'); return; }
+								setModified(true); setText(event.target.value); setStatus('');
+							}} />
+						</label>}
+						<button type="button" disabled={changed} onClick={preview}>Review assignment</button>
+						{read.assigned && <button type="button" disabled={changed} onClick={() => { setModified(true); setReview({}); }}>Remove assignment</button>}
+						{review && !changed && <>
+							{review.fingerprint && <output>{review.fingerprint}</output>}
+							<pre>{read.assigned && read.value !== undefined ? '− ' + name + ' = ' + hclValue(read.value) + '\n' : ''}{review.value === undefined ? 'Fallback depends on other input sources.' : '+ ' + name + ' = ' + hclValue(review.value)}</pre>
+							<button type="button" className="primary-button" onClick={() => run(review.value === undefined ? 'clear' : 'set')}>Save to {file}</button>
+						</>}
+					</>}
+				</>)}
+			</>}
+			<span role="status">{busy ? 'Working…' : status}</span>
+		</fieldset>
+	</details>;
+}

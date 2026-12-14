@@ -12,7 +12,7 @@ import { shapeDefinitions } from './shapes.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHistory, historyReducer, checkDraft } from './model.ts';
-import { sampleArchitecture } from './fixture.ts';
+import { architectureProviders, defaultRegionFor, placementRegionFor, sampleArchitecture } from './fixture.ts';
 import { additionalBlocks, blockDefinitions, fieldIssue, resourceFormIssues } from './formDefinition.ts';
 import { connectionDash, connectionPath } from './connectionGeometry.ts';
 import { canConnect, connectionAnchor, connectableElements } from './designConnections.ts';
@@ -322,13 +322,14 @@ test('node form findings derive from current nested block values and clear with 
 });
 
 test('nested schema preserves required flags, recursive cardinality and typed defaults', () => {
-	const blocks = blockDefinitions([{ name: 'pool', type: 'block', required: true, repeat: true, description: 'Pool', children: [
+	const blocks = blockDefinitions([{ name: 'pool', type: 'block', required: true, repeat: true, description: 'Pool', helpUrl: 'https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/pool#pool', children: [
 		{ name: 'enabled', type: 'bool', default: false, description: 'Enabled' },
 		{ name: 'size', type: 'number', default: 0, description: 'Size' },
 		{ name: 'optional', type: 'string', description: 'Optional' },
 		{ name: 'child', type: 'block', description: 'Child', children: [] }
 	] }]);
 	assert.equal(blocks[0].required, true); assert.equal(blocks[0].max, Infinity);
+	assert.equal(blocks[0].helpUrl, 'https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/pool#pool');
 	assert.deepEqual(blocks[0].fields, { enabled: 'false', size: '0' });
 	assert.equal(blocks[0].children[0].max, 1);
 	assert.deepEqual(blocks[0].children[0].fields, {});
@@ -357,7 +358,7 @@ test('semantic edits and resource positions share one history across both render
 	assert.equal(renamed.present.resources[0].name, 'renamed-network');
 	assert.deepEqual(renamed.present.resources[0].positions.visual, {x:900,y:10});
 	assert.deepEqual(renamed.present.resources[0].positions.technical, renamed.present.resources[0].positions.visual);
-	assert.deepEqual(historyReducer(renamed, { type: 'undo' }), { ...moved, future: [renamed.present] });
+	assert.deepEqual(historyReducer(renamed, { type: 'undo' }), { ...moved, future: [renamed.present], steps: { past: moved.steps!.past, future: renamed.steps!.past.slice(-1) } });
 	assert.deepEqual(historyReducer(historyReducer(renamed, { type: 'undo' }), { type: 'redo' }).present, renamed.present);
 	assert.equal(initial.present.resources[0].name, 'vnet-production');
 });
@@ -387,7 +388,10 @@ test('connections reject dangling, self and duplicate links without adding histo
 
 test('draft name findings are derived from current edits and clear after correction', () => {
 	const initial = createHistory(sampleArchitecture());
-	const duplicate = historyReducer(initial, { type: 'update', id: 'subnet', patch: { name: 'VNET-PRODUCTION' } });
+	const repeatedName = historyReducer(initial, { type: 'update', id: 'subnet', patch: { name: 'vnet-production' } });
+	assert.deepEqual(checkDraft(repeatedName.present), []);
+	const original = initial.present.resources[0];
+	const duplicate = { present: { ...initial.present, resources: [...initial.present.resources, { ...original, id: 'duplicate' }] } };
 	assert.equal(checkDraft(duplicate.present).length, 1);
 	assert.deepEqual(checkDraft(initial.present), []);
 });
@@ -1099,4 +1103,31 @@ test('duplicating preserves the form association of additional Terraform inside 
 	assert.equal(vm.terraformExtras.blocks[0].resourceBlockId, 'outer');
 	assert.match(terraformCode(result, 'copy'), /setting\s*=\s*"preserved"/);
 	assert.match(terraformCode(result, 'vm'), /setting\s*=\s*"preserved"/);
+});
+
+test('default regions: architecture default wins, fallback otherwise, providers summarised', () => {
+	const architecture = sampleArchitecture();
+	assert.deepEqual(architectureProviders(architecture), ['azure']);
+	assert.equal(defaultRegionFor(architecture, 'azure'), 'UK South');
+	assert.equal(defaultRegionFor(architecture, 'aws'), 'eu-west-2');
+	let history = historyReducer(createHistory(architecture), { type: 'setDefaultRegion', provider: 'azure', region: 'West Europe' });
+	assert.equal(history.present.defaultRegions?.azure, 'West Europe');
+	assert.equal(defaultRegionFor(history.present, 'azure'), 'West Europe');
+	assert.equal(historyReducer(history, { type: 'setDefaultRegion', provider: 'azure', region: 'West Europe' }), history);
+	history = historyReducer(history, { type: 'setDefaultRegion', provider: 'azure' });
+	assert.equal(history.present.defaultRegions?.azure, undefined);
+	assert.deepEqual(historyReducer(history, { type: 'undo' }).present.defaultRegions, { azure: 'West Europe' });
+	const mixed = { ...architecture, resources: [...architecture.resources, { ...architecture.resources[0], id: 'aws-vpc', provider: 'aws' as const }] };
+	assert.deepEqual(architectureProviders(mixed), ['azure', 'aws']);
+	const group = architecture.resources.find(resource => resource.id === 'resource-group')!;
+	const inGroup = { ...architecture, resources: architecture.resources.map(resource => resource.id === 'resource-group' ? { ...resource, settings: { ...resource.settings, location: 'westeurope' } } : resource) };
+	assert.equal(placementRegionFor(inGroup, 'azure', 'resource-group'), 'West Europe', 'parent location wins and normalises to its listed label');
+	assert.equal(placementRegionFor(inGroup, 'azure', 'missing'), 'UK South');
+	assert.equal(placementRegionFor(architecture, 'azure', group.id), group.region, 'parent region label used when no location setting');
+	assert.equal(placementRegionFor(architecture, 'azure'), 'UK South');
+});
+
+test('imports cannot seed sensitive assignments or private keys into draft history', () => {
+	assert.throws(() => importVariableDraft('password = "sample"', [], 'tfvars'), /protected/i);
+	assert.throws(() => importVariableDraft('public_key = "-----BEGIN PRIVATE KEY-----"', [], 'tfvars'), /protected/i);
 });

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	accountMatchesBinding, aliasProviderBlock, aliasVariables, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, CREDENTIAL_IGNORE_RULES, declaredAliases, describeCredentialCheck, describeCredentialFinding, parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseCredentialCheck, parseSignInCheck,
+	accountMatchesBinding, aliasProviderBlock, aliasVariables, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, CREDENTIAL_IGNORE_RULES, declaredAliases, describeCredentialCheck, describeCredentialFinding, parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseCredentialCheck, parseProjectSecrets, parseSignInCheck,
 	type CloudAccountsPageInput,
 } from '../src/sidePanel/model.ts';
 
@@ -77,6 +77,11 @@ test('the page shows the default and alias links masked, and explains what linki
 		accounts, target: 'west', checks: { 'azure:west': parseSignInCheck({ provider: 'azure', alias: 'west', status: 'ok', detail: '', signedInAs: 'd…@contoso.com' })! }, checking: [],
 		logos: { azure: 'https://x/azure.svg', aws: 'https://x/aws.svg', awsDark: 'https://x/aws-dark.svg', google: 'https://x/google.svg' },
 	};
+	const google = buildCloudAccountsHtml({ ...input, provider: 'google', accounts: undefined, target: '', connections: connections.map(row => row.provider === 'google' ? { ...row, linked: true, keyStored: true } : row) }, 'n', 'c');
+	assert.match(google, /DPAPI/);
+	assert.match(google, /data-message="deleteKey"/);
+	assert.doesNotMatch(google, /data-message="storeKey"/);
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'deleteKey', provider: 'google' }), { type: 'deleteKey', provider: 'google' });
 	const html = buildCloudAccountsHtml(input, 'n0nce', 'vscode-resource:');
 	assert.ok(!html.includes('<script>x</script>'));
 	assert.ok(!html.includes('<b>Prod</b>'));
@@ -187,4 +192,45 @@ test('credential problems are sorted by line within a file', async () => {
 		truncated: false,
 	});
 	assert.deepEqual(problems.get('main.tf')!.map(p => p.line), [2, 10, 19]);
+});
+
+test('project secrets metadata is parsed strictly, rendered without values, and accepts only valid actions', () => {
+	const secrets = parseProjectSecrets({
+		secrets: [
+			{ secretId: 'sec-01', varName: 'db_password', label: 'Primary DB <b>pwd</b>', secretType: 'password', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-10T14:00:00Z', available: true, value: 'MUST_NEVER_APPEAR' },
+			{ secretId: 'sec-02', varName: 'api_key', label: 'Partner API', secretType: 'apiKey', createdAt: '2026-12-02T10:00:00Z', updatedAt: '2026-12-03T10:00:00Z', available: false },
+			{ secretId: 'sec-bad-prefix', varName: 'TF_VAR_oops', label: 'Bad', secretType: 'password', createdAt: '', updatedAt: '', available: true },
+			{ secretId: 'sec-bad-type', varName: 'good_name', label: 'Bad', secretType: 'plaintext', createdAt: '', updatedAt: '', available: true },
+		],
+	});
+	assert.ok(secrets);
+	assert.equal(secrets.length, 2);
+	assert.equal('value' in secrets[0], false);
+	assert.equal(secrets[0].available, true);
+	assert.equal(secrets[1].available, false);
+
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'addProjectSecret' }), { type: 'addProjectSecret' });
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'replaceProjectSecret', secretId: 'sec-01' }), { type: 'replaceProjectSecret', secretId: 'sec-01' });
+	assert.deepEqual(parseCloudAccountsMessage({ type: 'deleteProjectSecret', secretId: 'sec-02' }), { type: 'deleteProjectSecret', secretId: 'sec-02' });
+	assert.equal(parseCloudAccountsMessage({ type: 'deleteProjectSecret', secretId: 'bad\nid' }), undefined);
+	assert.equal(parseCloudAccountsMessage({ type: 'replaceProjectSecret', secretId: '' }), undefined);
+
+	const base: CloudAccountsPageInput = {
+		provider: 'azure', projectOpen: true, connections: [], usedProviders: [], target: '', checks: {}, checking: [],
+		logos: { azure: 'a', aws: 'b', awsDark: 'c', google: 'd' }, projectSecrets: secrets,
+	};
+	const html = buildCloudAccountsHtml(base, 'n', 'c');
+	assert.match(html, /Project Secrets \(Encrypted Local Store\)/);
+	assert.match(html, /Encrypted in your Windows profile \(DPAPI\)/);
+	assert.match(html, /<code>var\.db_password<\/code>/);
+	assert.match(html, /Primary DB &lt;b&gt;pwd&lt;\/b&gt;/);
+	assert.match(html, />Ready<\/span>/);
+	assert.match(html, />Missing<\/span>/);
+	assert.match(html, /data-message="addProjectSecret"/);
+	assert.match(html, /data-message="replaceProjectSecret" data-secret-id="sec-01"/);
+	assert.match(html, /data-message="deleteProjectSecret" data-secret-id="sec-02"/);
+	assert.ok(!html.includes('MUST_NEVER_APPEAR'));
+
+	const closed = buildCloudAccountsHtml({ ...base, projectOpen: false }, 'n', 'c');
+	assert.doesNotMatch(closed, /id="project-secrets"/);
 });

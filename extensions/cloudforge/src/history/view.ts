@@ -75,6 +75,8 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 	readonly onChanged: () => Promise<void>;
 	/** Architecture that owns a Terraform file, including one that is not the open canvas. */
 	readonly findArchitecture?: (filePath: string) => ForgeHistoryScope | undefined;
+	/** False when the Stage 17 Timeline is registered instead. */
+	readonly registerTimeline?: boolean;
 }): ForgeHistory {
 	const filesChanged = new EventEmitter<Uri | undefined>();
 	const workspaceChanged = new EventEmitter<void>();
@@ -339,8 +341,12 @@ export function activateForgeHistory(context: ExtensionContext, options: {
 
 	context.subscriptions.push(
 		options.onDidChangeScope(() => publish()),
-		workspace.registerTimelineProvider('cloudforge.architectureFiles', 'CloudForge', ['file'], fileProvider),
-		workspace.registerWorkspaceTimelineProvider('cloudforge.architecture', 'CloudForge', workspaceProvider),
+		// The Timeline now reads Restore Center revisions (history/revisionTimeline.ts). These Stage 16
+		// providers stay only for the Studio fallback when the service has no Stage 17 history.
+		...(options.registerTimeline === false ? [] : [
+			workspace.registerTimelineProvider('cloudforge.architectureFiles', 'CloudForge', ['file'], fileProvider),
+			workspace.registerWorkspaceTimelineProvider('cloudforge.architecture', 'CloudForge', workspaceProvider),
+		]),
 		commands.registerCommand('cloudforge.history.jumpToStep', (targetId?: unknown, architectureId?: unknown, architectureName?: unknown) => jump(
 			typeof targetId === 'string' ? targetId : undefined,
 			'one',

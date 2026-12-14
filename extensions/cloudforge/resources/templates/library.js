@@ -22,7 +22,7 @@
 	const keyOf = t => t.id + '@' + t.version;
 	const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 	const P = { azure: 'Azure', aws: 'AWS', gcp: 'Google Cloud', kubernetes: 'Kubernetes', other: 'Other', multi: 'Multi-cloud' };
-	const PROVIDER_MARK = { azure: 'provider-azure.svg', aws: 'provider-aws.svg', gcp: 'provider-gcp.svg' };
+	const PROVIDER_MARK = { azure: 'provider-azure.svg', aws: 'provider-aws.svg', gcp: 'provider-gcp.svg', kubernetes: 'icon-library/thesvg/kubernetes.svg' };
 	const TRUST = { official: 'Official', verified: 'Verified', community: 'Community', local: 'My Library' };
 	const SOURCE = { builtin: 'Built in', local: 'My Library', remote: 'Downloaded' };
 	const LEVEL = { beginner: 1, intermediate: 2, advanced: 3 };
@@ -60,6 +60,17 @@
 	}
 	const templates = () => (S.page && S.page.templates) || [];
 	const byKey = key => templates().find(t => keyOf(t) === key);
+	// The service resolves previews by id and version, in source order. Keep
+	// separate library management entries but show each preview only once.
+	function galleryTemplates() {
+		const entries = new Map();
+		for (const template of templates()) {
+			const key = keyOf(template);
+			if (!entries.has(key)) { entries.set(key, template); }
+		}
+		return [...entries.values()];
+	}
+	const clusterNote = t => t.providers.includes('kubernetes') ? '<p class="note">These Terraform resources run inside a Kubernetes cluster. Verify the current kubeconfig context, namespace and permissions before planning.</p>' : '';
 	const providerOf = t => t.providers.length > 1 ? 'multi' : (P[t.providers[0]] ? t.providers[0] : 'other');
 	const constraintText = t => Object.entries(t.compatibility).map(([address, range]) => address.split('/').pop() + ' ' + range).join(', ');
 
@@ -403,7 +414,7 @@
 		return providerOf(t) === S.provider;
 	}
 	function filtered(skipFacet, level = S.level) {
-		return templates().filter(t => matchesQuery(t) && matchesProvider(t) && (level === 'all' || t.difficulty === level) && FACETS.every(([key, , get]) => key === skipFacet || S.facets[key].size === 0 || get(t).some(v => S.facets[key].has(v))));
+		return (S.provider === 'mine' ? templates() : galleryTemplates()).filter(t => matchesQuery(t) && matchesProvider(t) && (level === 'all' || t.difficulty === level) && FACETS.every(([key, , get]) => key === skipFacet || S.facets[key].size === 0 || get(t).some(v => S.facets[key].has(v))));
 	}
 	function sorted(list) {
 		const l = list.slice();
@@ -417,7 +428,7 @@
 	const isFiltering = () => !!S.q || S.provider !== 'all' || S.level !== 'all' || facetCount() > 0;
 	function providerBadge(t, size) {
 		const p = providerOf(t), mark = PROVIDER_MARK[p];
-		return '<span class="pbadge s' + size + '" title="' + esc(P[p] || p) + '">' + (mark && S.assets ? '<img src="' + esc(iconUrl(mark)) + '" alt="">' : '<svg viewBox="0 0 16 16" aria-hidden="true">' + glyph(p === 'kubernetes' ? 'wheel' : 'cloud', 0, 0, 1) + '</svg>') + '</span>';
+		return '<span class="pbadge s' + size + '" title="' + esc(p === 'kubernetes' ? 'Kubernetes workloads · verify cluster access and kubeconfig context before planning' : P[p] || p) + '">' + (mark && S.assets ? '<img src="' + esc(iconUrl(mark)) + '" alt="">' : '<svg viewBox="0 0 16 16" aria-hidden="true">' + glyph(p === 'kubernetes' ? 'wheel' : 'cloud', 0, 0, 1) + '</svg>') + '</span>';
 	}
 	const levelHtml = d => '<span class="lvl" title="' + esc(LEVEL_MEANING[d]) + '"><span class="bars" aria-hidden="true">' + [1, 2, 3].map(i => '<i' + (i <= (LEVEL[d] || 0) ? ' class="on"' : '') + '></i>').join('') + '</span>' + esc(LEVEL_LABEL[d]) + '</span>';
 	function cardLabel(t) {
@@ -494,7 +505,7 @@
 		return parts.filter(Boolean).map(p => '<span>' + p + '</span>').join('');
 	}
 	function renderLibrary() {
-		const all = templates();
+		const all = galleryTemplates();
 		const view = $('#view');
 		if (S.loading && !S.page) {
 			view.innerHTML = '<div class="lib"><div class="lib-hero"><div class="t">' + libraryHeading + '<p>Loading templates…</p></div></div><div class="grid">' + [1, 2, 3, 4, 5, 6].map(() => '<div class="card"><div class="preview"><div class="skel"></div></div><div class="card-body"><div class="skel">&nbsp;</div><div class="skel">&nbsp;</div></div></div>').join('') + '</div></div>';
@@ -506,7 +517,7 @@
 		}
 		const shown = filtered();
 		const chip = (key, label) => {
-			const n = key === 'all' ? all.filter(matchesQuery).length : all.filter(t => matchesQuery(t) && (key === 'mine' ? t.source === 'local' : providerOf(t) === key)).length;
+			const n = key === 'mine' ? templates().filter(t => t.source === 'local' && matchesQuery(t)).length : all.filter(t => matchesQuery(t) && (key === 'all' || providerOf(t) === key)).length;
 			if (n === 0 && key !== 'all' && key !== 'mine' && S.provider !== key) { return ''; }
 			return '<button type="button" class="chip" data-chip="' + key + '" aria-pressed="' + (S.provider === key) + '"' + (n === 0 && key !== 'all' && S.provider !== key ? ' disabled' : '') + '>' + esc(label) + '<span class="n">' + n + '</span></button>';
 		};
@@ -547,7 +558,7 @@
 				return entries.length ? '<section class="shelf"><div class="shelf-head"><h2>' + LEVEL_SHELF[level] + '</h2><span class="sub">' + LEVEL_LABEL[level] + '</span><span class="n">' + entries.length + '</span></div>' + collection(entries) + '</section>' : '';
 			}).join('');
 			// One card per template in My Library: the highest version, with a count of the others.
-			const mine = latestPerId(all.filter(t => t.source === 'local'));
+			const mine = latestPerId(templates().filter(t => t.source === 'local'));
 			const saveMine = S.project && S.project.activeName ? '<button type="button" class="btn secondary shelf-action" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '';
 			const downloaded = all.filter(t => t.source === 'remote');
 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
@@ -802,7 +813,7 @@
 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
 		const info = '<aside class="det-info">' +
 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
-			'<p>' + esc(t.summary) + '</p>' +
+			'<p>' + esc(t.summary) + '</p>' + clusterNote(t) +
 			'<div class="det-actions">' + (active
 				? '<button type="button" class="btn primary" data-add="' + esc(S.key) + '" title="' + esc(addTip()) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>' + createButton('secondary', 'New architecture')
 				: createButton('primary', 'Create architecture') + '<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (S.project && S.project.activeName ? ' title="' + esc(addTip()) + '"' : '') + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>') +
@@ -873,7 +884,7 @@
 	function quickHtml(t) {
 		const d = S.details[keyOf(t)];
 		return '<div class="m-head"><div class="top"><h2 id="m-title">' + esc(t.name) + '</h2>' + trustPill(t) + '<button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>' +
-			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p></div>' +
+			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p>' + clusterNote(t) + '</div>' +
 			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button>' + useButtonHtml(t) + '</div>';
 	}
 	const NAME_BAD = /[<>:"/\\|?*\u0000-\u001f]/;

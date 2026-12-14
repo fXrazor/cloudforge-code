@@ -2,13 +2,13 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowUpRight, Braces, Plus, SlidersHorizontal, Trash2, Variable } from 'lucide-react';
 import type { Architecture, Resource } from './model.ts';
 import { terraformIdentifier } from './resourceHierarchy.ts';
 import type { VariableDefinition, VariableValue } from './variables.ts';
 import { describeExpression, expressionParts, expressionPreview, replaceReference, sameTypeResources, variableCurrentValue } from './terraformExpression.ts';
-import { formatStructuredExpression, parseStructuredExpression, validateStructuredExpression, type StructuredExpression, type TemplateSegment } from './structuredExpression.ts';
+import { editableNameSuffix, formatStructuredExpression, parseStructuredExpression, validateStructuredExpression, type StructuredExpression, type TemplateSegment } from './structuredExpression.ts';
 import { resourceDefinition } from './fixture.ts';
 import { resourceIdentity } from './resourceIdentity.ts';
 
@@ -24,6 +24,7 @@ function resourceOptionKey(resource: Resource): string {
 
 export interface ConfiguredValueProps {
 	readonly expression: string;
+	readonly isName?: boolean;
 	readonly architecture?: Pick<Architecture, 'resources' | 'variables'>;
 	readonly onRevealResource?: (id: string) => void;
 	/** Writes a new expression for the field (another resource of the same type, or structured builder Apply). */
@@ -32,15 +33,37 @@ export interface ConfiguredValueProps {
 	readonly onManageVariables?: () => void;
 }
 
+function NameSuffix({ suffix, onChange }: { suffix: NonNullable<ReturnType<typeof editableNameSuffix>>; onChange: (expression: string) => void }) {
+	const [draft, setDraft] = useState<string>();
+	const hintId = useId();
+	return <div className="expression-name-suffix">
+		<p id={hintId}>Terraform prefix <code>{suffix.prefix}</code></p>
+		<label>Name suffix<input spellCheck={false} aria-describedby={hintId} value={draft ?? suffix.value}
+			onChange={event => setDraft(event.target.value)}
+			onBlur={() => {
+				if (draft !== undefined && draft !== suffix.value) { onChange(suffix.replace(draft)); }
+			}}
+			onKeyDown={event => {
+				if (event.nativeEvent.isComposing) { return; }
+				if (event.key === 'Escape') { event.stopPropagation(); setDraft(undefined); }
+				if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+			}} /></label>
+	</div>;
+}
+
 /**
  * What a Terraform-configured field does, in the form's own terms: the resources it uses (open one,
  * or use another of the same type), the variables it reads (edit their values here), and an opt-in
  * bounded structured expression builder for supported reference and string-template constructs.
  */
-export function ConfiguredValue({ expression, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps) {
-	const parsed = parseStructuredExpression(expression);
+export function ConfiguredValue({ expression, isName, architecture, onRevealResource, onChange, onSaveVariable, onManageVariables }: ConfiguredValueProps) {
+	const parsed = useMemo(() => parseStructuredExpression(expression), [expression]);
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState<StructuredExpression>(parsed);
+	const architectureResources = architecture?.resources;
+	const architectureVariables = architecture?.variables;
+	const variables = useMemo(() => [...(architectureVariables ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [architectureVariables]);
+	const resources = useMemo(() => (architectureResources ?? []).filter(item => item.kind !== 'module').sort((a, b) => choiceLabel(a).localeCompare(choiceLabel(b)) || resourceOptionKey(a).localeCompare(resourceOptionKey(b))), [architectureResources]);
 
 	useEffect(() => {
 		setDraft(parseStructuredExpression(expression));
@@ -50,8 +73,7 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 	if (!architecture) { return null; }
 	const parts = expressionParts(expression, architecture);
 	const preview = expressionPreview(expression, architecture.variables);
-	const variables = architecture.variables ?? [];
-	const resources = architecture.resources.filter(item => item.kind !== 'module');
+	const suffix = isName && onChange ? editableNameSuffix(expression, parsed) : undefined;
 	const defaultVarName = variables[0]?.name ?? 'prefix';
 	const defaultResource = resources[0];
 	const defaultResourceType = defaultResource ? resourceDefinition(defaultResource).type : 'azurerm_resource_group';
@@ -104,15 +126,32 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 	const draftError = editing ? validateStructuredExpression(draft) : undefined;
 	const draftFormatted = editing && !draftError ? formatStructuredExpression(draft) : undefined;
 	const draftPreview = draftFormatted ? expressionPreview(draftFormatted, architecture.variables) : undefined;
+	// One plain-language helper per builder mode, in the low-code "formula" style: what it reads, when it changes.
+	const modeHelp = {
+		varRef: 'A value owned by Variables — change it once, every field using it follows.',
+		resourceAttrRef: 'A live attribute of another resource, so this field follows when that resource changes.',
+		stringTemplate: 'Text joined from literal pieces and values, e.g. "${var.prefix}-vnet".',
+	} as const;
+	const builderToggle = onChange && parsed.kind !== 'unsupported' ? <button
+		type="button"
+		className="quiet-button expression-builder-toggle"
+		aria-expanded={editing}
+		onClick={() => {
+			if (!editing) { setDraft(parsed); }
+			setEditing(value => !value);
+		}}
+	>
+		<SlidersHorizontal size={13} aria-hidden="true" />
+		<span>{editing ? 'Hide expression builder' : 'Edit expression'}</span>
+	</button> : null;
 
-	return <div className="configured-value">
-		<p className="configured-summary">{describeExpression(expression, parts)}</p>
-		{preview !== undefined && <p className="configured-preview">Value: <strong>{preview || 'Empty text'}</strong></p>}
-		{parts.length > 0 && <ul className="configured-parts" aria-label="What this value uses">
+	const dependencies = parts.length > 0 && <ul className="configured-parts" aria-label="What this value uses">
 			{parts.map(part => {
 				if (part.kind === 'resource') {
 					const target = part.resource;
-					const alternatives = target ? sameTypeResources(architecture, target, target) : [];
+					const addressOf = (resource: Resource) => (part.data ? 'data.' : '') + resourceIdentity(resource);
+					const alternatives = target ? sameTypeResources(architecture, target, target).sort((a, b) => choiceLabel(a).localeCompare(choiceLabel(b))) : [];
+					const canReplace = alternatives.length > 0 && replaceReference(expression, part.address, addressOf(alternatives[0])) !== expression;
 					return <li key={'r:' + part.address} className="configured-part">
 						<div className="configured-part-main">
 							{target ? <img src={'./assets/' + resourceDefinition(target).icon} alt="" /> : <Braces size={14} aria-hidden="true" />}
@@ -121,11 +160,11 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 								{onRevealResource && <button type="button" className="quiet-button" title={'Open ' + part.address + ' in the form'} onClick={() => onRevealResource(target.id)}>Open<ArrowUpRight size={12} aria-hidden="true" /></button>}
 							</> : <small className="configured-missing">Not on the canvas</small>}
 						</div>
-						{target && onChange && alternatives.length > 0 && <label className="configured-part-alternative">
+						{target && onChange && canReplace && <label className="configured-part-alternative">
 							<span>Use another {resourceDefinition(target).label}</span>
 							<select aria-label={'Use another ' + resourceDefinition(target).label} onChange={event => {
 								const next = alternatives.find(item => item.id === event.target.value);
-								if (next) { onChange(replaceReference(expression, part.address, (part.data ? 'data.' : '') + resourceIdentity(next))); }
+								if (next) { onChange(replaceReference(expression, part.address, addressOf(next))); }
 							}}><option value="">Choose a resource…</option>{alternatives.map(item => <option key={item.id} value={item.id}>{choiceLabel(item)}</option>)}</select>
 						</label>}
 					</li>;
@@ -136,7 +175,7 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 					const scalar = variable && !variable.sensitive && (variable.type === 'string' || variable.type === 'number' || variable.type === 'bool' || variable.type === 'any' && (typeof current === 'string' || typeof current === 'number'));
 					return <li key={'v:' + part.name} className="configured-part is-variable">
 						<Variable size={14} aria-hidden="true" />
-						<span className="configured-part-name"><strong>var.{part.name}</strong>{variable && <small>{variable.value !== undefined ? 'value' : 'default'}</small>}</span>
+						<span className="configured-part-name"><strong>var.{part.name}</strong>{variable && <small>{scalar && onSaveVariable ? 'Studio preview' : variable.value !== undefined ? 'value' : 'default'}</small>}</span>
 						{!variable ? <small className="configured-missing">Not declared in variables</small>
 							: variable.sensitive ? <small>Sensitive value</small>
 							: scalar && onSaveVariable ? variable.type === 'bool'
@@ -149,28 +188,21 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 				}
 				return <li key={'l:' + part.name} className="configured-part is-local"><Braces size={14} aria-hidden="true" /><span className="configured-part-name"><strong>local.{part.name}</strong><small>Defined in a locals block</small></span></li>;
 			})}
-		</ul>}
-		{onChange && parsed.kind !== 'unsupported' && (
-			<div className="expression-builder-wrap">
-				<button
-					type="button"
-					className="quiet-button expression-builder-toggle"
-					aria-expanded={editing}
-					onClick={() => {
-						if (!editing) { setDraft(parsed); }
-						setEditing(value => !value);
-					}}
-				>
-					<SlidersHorizontal size={13} aria-hidden="true" />
-					<span>{editing ? 'Hide expression builder' : 'Edit expression'}</span>
-				</button>
-				{editing && (
+		</ul>;
+	return <div className="configured-value">
+		{suffix && onChange ? <><NameSuffix key={expression} suffix={suffix} onChange={onChange} />{builderToggle && <div className="configured-head-actions">{builderToggle}</div>}</> : <div className="configured-head">
+			<p className="configured-summary">{describeExpression(expression, parts)}{preview !== undefined && <span className="configured-preview"> → Value: <strong>{preview || 'Empty text'}</strong></span>}</p>
+			{builderToggle}
+		</div>}
+		{suffix && dependencies ? <details className="expression-dependencies"><summary>Expression references</summary>{dependencies}</details> : dependencies}
+		{onChange && parsed.kind !== 'unsupported' && editing && (
 					<div className="expression-builder" role="region" aria-label="Structured Terraform expression builder">
 						<div className="expression-builder-modes" role="group" aria-label="Expression form">
-							<button type="button" className="quiet-button" aria-pressed={draft.kind === 'varRef'} onClick={() => switchMode('varRef')}>Variable</button>
-							<button type="button" className="quiet-button" aria-pressed={draft.kind === 'resourceAttrRef'} onClick={() => switchMode('resourceAttrRef')}>Resource attribute</button>
-							<button type="button" className="quiet-button" aria-pressed={draft.kind === 'stringTemplate'} onClick={() => switchMode('stringTemplate')}>Text template</button>
+							<button type="button" className="quiet-button" title={modeHelp.varRef} aria-pressed={draft.kind === 'varRef'} onClick={() => switchMode('varRef')}>Variable</button>
+							<button type="button" className="quiet-button" title={modeHelp.resourceAttrRef} aria-pressed={draft.kind === 'resourceAttrRef'} onClick={() => switchMode('resourceAttrRef')}>Resource attribute</button>
+							<button type="button" className="quiet-button" title={modeHelp.stringTemplate} aria-pressed={draft.kind === 'stringTemplate'} onClick={() => switchMode('stringTemplate')}>Text template</button>
 						</div>
+						{draft.kind !== 'unsupported' && <p className="expression-builder-help">{modeHelp[draft.kind]}</p>}
 						{draft.kind === 'varRef' && (
 							<div className="expression-builder-row">
 								<label>
@@ -215,41 +247,47 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 							<div className="expression-builder-segments">
 								{draft.segments.map((segment, index) => (
 									<div key={index} className="expression-segment-row">
-										{segment.kind === 'text' && (
-											<input aria-label={`Text segment ${index + 1}`} value={segment.value} placeholder="Literal text (e.g. -prod)" spellCheck={false} onChange={event => updateSegment(index, { kind: 'text', value: event.target.value })} />
-										)}
-										{segment.kind === 'var' && (
-											<>
-												{variables.length > 0 && (
-													<select aria-label={`Variable segment ${index + 1}`} value={variables.some(v => v.name === segment.name) ? segment.name : ''} onChange={event => { if (event.target.value) { updateSegment(index, { kind: 'var', name: event.target.value }); } }}>
-														{!variables.some(v => v.name === segment.name) && <option value="">var.{segment.name}</option>}
-														{variables.map(v => <option key={v.id} value={v.name}>var.{v.name}</option>)}
-													</select>
-												)}
-												<input aria-label={`Variable name ${index + 1}`} value={segment.name} spellCheck={false} placeholder="prefix" onChange={event => updateSegment(index, { kind: 'var', name: event.target.value.trim() })} />
-											</>
-										)}
-										{segment.kind === 'resourceAttr' && (
-											<>
-												{resources.length > 0 && (
-													<select
-														aria-label={`Resource segment ${index + 1}`}
-														value={resources.some(r => resourceDefinition(r).type === segment.resourceType && terraformIdentifier(r) === segment.resourceName) ? `${segment.resourceType}.${segment.resourceName}` : ''}
-														onChange={event => {
-															const picked = resources.find(r => resourceOptionKey(r) === event.target.value);
-															if (picked) { updateSegment(index, { ...segment, resourceType: resourceDefinition(picked).type, resourceName: terraformIdentifier(picked) }); }
-														}}
-													>
-														{!resources.some(r => resourceDefinition(r).type === segment.resourceType && terraformIdentifier(r) === segment.resourceName) && (
-															<option value="">{segment.resourceType}.{segment.resourceName}</option>
-														)}
-														{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r)}</option>)}
-													</select>
-												)}
-												<input aria-label={`Resource attribute ${index + 1}`} value={segment.attribute} spellCheck={false} placeholder="name" onChange={event => updateSegment(index, { ...segment, attribute: event.target.value.trim() })} />
-											</>
-										)}
-										<button type="button" className="quiet-button" aria-label={`Remove segment ${index + 1}`} onClick={() => removeSegment(index)}><Trash2 size={12} aria-hidden="true" /></button>
+										<div className="expression-segment-head">
+											<span className="expression-segment-label">{segment.kind === 'text' ? 'Text' : segment.kind === 'var' ? 'Variable' : segment.kind === 'local' ? 'Local value' : 'Resource attribute'}</span>
+											<button type="button" className="quiet-button expression-segment-remove" aria-label={`Remove segment ${index + 1}`} title={`Remove segment ${index + 1}`} onClick={() => removeSegment(index)}><Trash2 size={12} aria-hidden="true" /></button>
+										</div>
+										<div className="expression-segment-controls">
+											{segment.kind === 'text' && (
+												<input aria-label={`Text segment ${index + 1}`} value={segment.value} placeholder="Literal text (e.g. -prod)" spellCheck={false} onChange={event => updateSegment(index, { kind: 'text', value: event.target.value })} />
+											)}
+											{segment.kind === 'var' && (
+												<>
+													{variables.length > 0 && (
+														<select aria-label={`Variable segment ${index + 1}`} value={variables.some(v => v.name === segment.name) ? segment.name : ''} onChange={event => { if (event.target.value) { updateSegment(index, { kind: 'var', name: event.target.value }); } }}>
+															{!variables.some(v => v.name === segment.name) && <option value="">var.{segment.name}</option>}
+															{variables.map(v => <option key={v.id} value={v.name}>var.{v.name}</option>)}
+														</select>
+													)}
+													<input aria-label={`Variable name ${index + 1}`} value={segment.name} spellCheck={false} placeholder="prefix" onChange={event => updateSegment(index, { kind: 'var', name: event.target.value.trim() })} />
+												</>
+											)}
+											{segment.kind === 'resourceAttr' && (
+												<>
+													{resources.length > 0 && (
+														<select
+															aria-label={`Resource segment ${index + 1}`}
+															value={resources.some(r => resourceDefinition(r).type === segment.resourceType && terraformIdentifier(r) === segment.resourceName) ? `${segment.resourceType}.${segment.resourceName}` : ''}
+															onChange={event => {
+																const picked = resources.find(r => resourceOptionKey(r) === event.target.value);
+																if (picked) { updateSegment(index, { ...segment, resourceType: resourceDefinition(picked).type, resourceName: terraformIdentifier(picked) }); }
+															}}
+														>
+															{!resources.some(r => resourceDefinition(r).type === segment.resourceType && terraformIdentifier(r) === segment.resourceName) && (
+																<option value="">{segment.resourceType}.{segment.resourceName}</option>
+															)}
+															{resources.map(r => <option key={r.id} value={resourceOptionKey(r)}>{choiceLabel(r)}</option>)}
+														</select>
+													)}
+													<input aria-label={`Resource attribute ${index + 1}`} value={segment.attribute} spellCheck={false} placeholder="name" onChange={event => updateSegment(index, { ...segment, attribute: event.target.value.trim() })} />
+												</>
+											)}
+											{segment.kind === 'local' && <code>local.{segment.name}</code>}
+										</div>
 									</div>
 								))}
 								<div className="expression-builder-add-row">
@@ -280,12 +318,10 @@ export function ConfiguredValue({ expression, architecture, onRevealResource, on
 									}
 								}}
 							>
-								Apply expression
+								Update expression
 							</button>
 						</div>
 					</div>
-				)}
-			</div>
 		)}
 		{parsed.kind === 'unsupported' && (
 			<p className="field-help expression-raw-note">Complex Terraform expression — preserved verbatim; edit in the Terraform pane.</p>

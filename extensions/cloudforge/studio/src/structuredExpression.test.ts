@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+	editableNameSuffix,
 	formatStructuredExpression,
 	isValidTerraformIdentifier,
 	parseStructuredExpression,
@@ -29,6 +30,20 @@ test('parses and round-trips direct variable and resource attribute references',
 	});
 	assert.equal(formatStructuredExpression(attrAst), 'azurerm_resource_group.main.name');
 	assert.equal(validateStructuredExpression(attrAst), undefined);
+});
+
+test('edits a name suffix while preserving the original Terraform prefix and spacing', () => {
+	const source = ' "${ var.prefix }-${local.team}-old"  ';
+	const suffix = editableNameSuffix(source, parseStructuredExpression(source));
+	assert.equal(suffix?.prefix, '${ var.prefix }-${local.team}');
+	assert.equal(suffix?.value, '-old');
+	const edited = suffix?.replace('-new%{text}-${text}');
+	assert.equal(edited, ' "${ var.prefix }-${local.team}-new%%{text}-$${text}"  ');
+	assert.equal(editableNameSuffix(edited!, parseStructuredExpression(edited!))?.value, '-new%{text}-${text}');
+	const withoutSuffix = suffix!.replace('');
+	assert.equal(editableNameSuffix(withoutSuffix, parseStructuredExpression(withoutSuffix))?.replace('-new'), ' "${ var.prefix }-${local.team}-new"  ');
+	const complex = '"${lower(var.prefix)}-app"';
+	assert.equal(editableNameSuffix(complex, parseStructuredExpression(complex)), undefined);
 });
 
 test('parses and round-trips string interpolation templates with escaping and literal $${', () => {

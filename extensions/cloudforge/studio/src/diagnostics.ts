@@ -17,6 +17,7 @@ import { extraFieldValue } from './additionalTerraform.ts';
 import { addressFindings, addressRanges, parentNetwork } from './networkAddressing.ts';
 import { providerFormFindings } from './providerFormRules.ts';
 import { retiredMessage } from './providerRules.ts';
+import { isSensitiveExpression, isSensitiveProperty, type VariableValue } from './variables.ts';
 
 /** One place a diagnostic points at: a resource and, when known, the inspector field path. */
 export type DiagnosticTarget = {resourceId:string;path?:string};
@@ -37,9 +38,52 @@ export function isStaleDiagnostic(finding:Diagnostic, architecture:Architecture,
 }
 const ranges = addressRanges;
 
+const regionKeyOf = (value?: string): string => (value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** A resource's effective location: its own setting, then the nearest container's, then its region label. */
+export function effectiveLocation(architecture: Architecture, resource: Resource): string {
+	const seen = new Set<string>();
+	let current: Resource | undefined = resource;
+	while (current && !seen.has(current.id)) {
+		seen.add(current.id);
+		const value = current.settings.location || current.settings.region;
+		if (value) { return value; }
+		current = current.parentId ? architecture.resources.find(item => item.id === current!.parentId) : undefined;
+	}
+	return resource.region ?? '';
+}
+
+/**
+ * Cross-region mismatches a container hierarchy would otherwise hide: an Azure child whose
+ * explicit location differs from its container's, and a GCP instance whose zone is outside
+ * its parent subnetwork's region. Inherited locations never warn (they cannot differ).
+ */
+export function regionMismatchFindings(architecture: Architecture): { resourceId: string; path: string; message: string }[] {
+	const findings: { resourceId: string; path: string; message: string }[] = [];
+	for (const resource of architecture.resources) {
+		const parent = resource.parentId ? architecture.resources.find(item => item.id === resource.parentId) : undefined;
+		if (!parent) { continue; }
+		if (resource.provider === 'azure' && resource.settings.location) {
+			const parentLocation = effectiveLocation(architecture, parent);
+			if (parentLocation && regionKeyOf(parentLocation) !== regionKeyOf(resource.settings.location)) {
+				findings.push({ resourceId: resource.id, path: 'location', message: `Location ${resource.settings.location} differs from parent ${parent.name} location ${parentLocation}. Resources in a container must share its region.` });
+			}
+			continue;
+		}
+		if (resourceDefinition(resource).type === 'google_compute_instance' && resource.settings.zone) {
+			const zoneRegion = resource.settings.zone.replace(/-[a-z]$/, '');
+			const subnetRegion = parent.settings.region;
+			if (subnetRegion && zoneRegion !== subnetRegion) {
+				findings.push({ resourceId: resource.id, path: 'zone', message: `Zone ${resource.settings.zone} is not in subnetwork region ${subnetRegion}. The instance zone must be inside the subnetwork's region.` });
+			}
+		}
+	}
+	return findings;
+}
+
 /** Deterministic local feedback; this never represents a Terraform/provider validation run. */
 export function architectureDiagnostics(architecture:Architecture, liveSchemas?: LiveSchemaMap):Diagnostic[] {
-	const out:Diagnostic[]=[]; const add=(resourceId:string,severity:Diagnostic['severity'],message:string,path?:string)=>out.push({id:[resourceId,path??'',severity,message].join(':'),resourceId,severity,message,path,source:'local'});
+	const out:Diagnostic[]=[]; const add=(resourceId:string,severity:Diagnostic['severity'],message:string,path?:string,extra?:{code?:string;remediation?:string})=>out.push({id:[resourceId,path??'',severity,extra?.code??message].join(':'),resourceId,severity,message,path,source:'local',...(extra?.code?{code:extra.code}:{}),...(extra?.remediation?{remediation:extra.remediation}:{})});
 	for(const finding of checkDraft(architecture)){add(finding.resourceId,'error',finding.message,'name');}
 	for(const resource of architecture.resources){
 		const typeName = resourceDefinition(resource).type;
@@ -73,9 +117,11 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 			for(const item of ranges(resource,architecture)){if(item.range&&outer.length&&!outer.some(range=>range.start<=item.range!.start&&range.end>=item.range!.end)){add(resource.id,'error','Subnet range '+item.value+' is outside the network\'s address space ('+ranges(parent!,architecture).map(entry=>entry.value).join(', ')+'). Use a range inside it.',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}
 		}
 	}
+	for(const finding of regionMismatchFindings(architecture)){add(finding.resourceId,'warning',finding.message,finding.path);}
 	for(const finding of addressFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of providerFormFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of securityRuleFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
+	for(const finding of securityPostureFindings(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path,{code:finding.code,remediation:finding.remediation});}
 	for(const finding of policyDiagnostics(architecture)){add(finding.resourceId,finding.severity,finding.message,finding.path);}
 	for(const finding of outputFindings(architecture,liveSchemas)){if(finding.resourceId){add(finding.resourceId,finding.severity,finding.message,'outputs');}}
 	const networks=architecture.resources.filter(resource=>['azurerm_virtual_network','aws_vpc'].includes(resourceDefinition(resource).type));
@@ -345,5 +391,240 @@ export function securityRuleFindings(architecture: Architecture): { resourceId: 
 		});
 		if (separate.length) { out.push({ resourceId: resource.id, severity: 'warning', message: 'Inline ' + style.inline.join('/') + ' blocks and ' + separate.length + ' separate rule resource' + (separate.length === 1 ? '' : 's') + ' (' + separate.map(other => other.name).join(', ') + ') both manage these rules. Terraform keeps overwriting one with the other: use one style.', path: style.inline[0] }); }
 	}
+	return out;
+}
+
+export interface SecurityPostureFinding {
+	code: string;
+	resourceId: string;
+	severity: Diagnostic['severity'];
+	path: string;
+	message: string;
+	remediation: string;
+}
+
+const DEPRECATED_TLS_VERSIONS = new Set(['tls1_0', 'tls1_1']);
+const TF_RESOURCE_OR_EPHEMERAL_REF = /^(?:ephemeral\.)?[a-z][a-z0-9_]*\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+$/;
+const TF_INTERPOLATION_REF = /\$\{\s*(?:var|local|data|ephemeral|[a-z][a-z0-9_]*)\.[A-Za-z_]/;
+
+function hasNonEmptyDefaultValue(value: VariableValue | undefined): boolean {
+	if (value === undefined || value === null) { return false; }
+	if (typeof value === 'string') { return value.trim().length > 0; }
+	if (Array.isArray(value)) { return value.length > 0; }
+	if (typeof value === 'object') { return Object.keys(value).length > 0; }
+	return true;
+}
+
+function isSecretReferenceExpression(value: string): boolean {
+	const trimmed = value.trim();
+	if (!trimmed || trimmed === '<sensitive value omitted>') { return true; }
+	return isSensitiveExpression(trimmed) || TF_RESOURCE_OR_EPHEMERAL_REF.test(trimmed) || TF_INTERPOLATION_REF.test(trimmed);
+}
+
+function parseBoolSetting(value: string | boolean | undefined): boolean | undefined {
+	if (typeof value === 'boolean') { return value; }
+	if (typeof value !== 'string') { return undefined; }
+	const normalized = value.trim().toLowerCase();
+	if (normalized === 'true') { return true; }
+	if (normalized === 'false') { return false; }
+	return undefined;
+}
+
+function isSettingBound(resource: Resource, key: string): boolean {
+	const target = { kind: 'setting' as const, name: key };
+	return extraFieldValue(resource, target) !== undefined
+		|| Boolean(resource.fieldBindings?.[bindingKey(target)])
+		|| hasRefBinding(resource.resourceRefs?.[bindingKey(target)]);
+}
+
+function collectBlocksByType(blocks: readonly Resource['blocks'][number][], blockType: string, prefix = ''): Array<{ block: Resource['blocks'][number]; path: string }> {
+	const found: Array<{ block: Resource['blocks'][number]; path: string }> = [];
+	for (const block of blocks) {
+		const path = prefix ? `${prefix}.${block.type}` : block.type;
+		if (block.type === blockType) { found.push({ block, path }); }
+		if (block.blocks.length) { found.push(...collectBlocksByType(block.blocks, blockType, path)); }
+	}
+	return found;
+}
+
+function authorizedNetworksIncludesAllIpv4(ipConfig: Resource['blocks'][number]): boolean {
+	for (const child of ipConfig.blocks) {
+		if (child.type !== 'authorized_networks') { continue; }
+		if (ruleValuesList(child.values.value).includes('0.0.0.0/0')) { return true; }
+	}
+	const raw = ipConfig.values.authorized_networks?.trim();
+	if (!raw) { return false; }
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (Array.isArray(parsed)) {
+			return parsed.some(entry =>
+				(typeof entry === 'string' && entry.trim() === '0.0.0.0/0')
+				|| (typeof entry === 'object' && entry !== null && String((entry as Record<string, unknown>).value ?? '').trim() === '0.0.0.0/0')
+			);
+		}
+	} catch { /* plain text */ }
+	return ruleValuesList(raw).includes('0.0.0.0/0');
+}
+
+/**
+ * Deterministic, zero-false-positive multi-cloud security and Terraform secret-safety checks.
+ * Feeds Studio's Checks & validation tab and Security lens without mutating the architecture.
+ */
+export function securityPostureFindings(architecture: Architecture): SecurityPostureFinding[] {
+	const out: SecurityPostureFinding[] = [];
+
+	// Phase 5: Sensitive variable defaults
+	for (const variable of architecture.variables ?? []) {
+		if ((variable.sensitive || isSensitiveProperty(variable.name)) && hasNonEmptyDefaultValue(variable.defaultValue)) {
+			out.push({
+				code: 'CF-SEC-001',
+				resourceId: '',
+				severity: 'error',
+				path: `variables.${variable.name}`,
+				message: `Sensitive variable "${variable.name}" has a literal default value. Sensitive defaults must not be committed in .tf files.`,
+				remediation: `Remove the default value and supply "${variable.name}" via CloudForge Project Secrets (TF_VAR_${variable.name}) or an external secret data source.`,
+			});
+		}
+	}
+
+	for (const resource of architecture.resources) {
+		const type = resourceDefinition(resource).type;
+
+		// Phase 5: Hardcoded literal on sensitive resource settings
+		for (const [key, value] of Object.entries(resource.settings)) {
+			if (/_wo_version$/i.test(key) || !isSensitiveProperty(key)) { continue; }
+			if (isSettingBound(resource, key)) { continue; }
+			if (typeof value !== 'string' || !value.trim() || isSecretReferenceExpression(value)) { continue; }
+			const path = fieldTargetPath(resource, { kind: 'setting', name: key }).join('.');
+			out.push({
+				code: 'CF-SEC-002',
+				resourceId: resource.id,
+				severity: 'error',
+				path,
+				message: `Sensitive property "${key}" uses a hardcoded literal value instead of a secret reference.`,
+				remediation: `Replace the literal with var.<name>, a write-only (_wo) argument, or an external secret data source.`,
+			});
+		}
+
+		// Phase 7: Azure Storage Account
+		if (type === 'azurerm_storage_account') {
+			if (!isSettingBound(resource, 'allow_nested_items_to_be_public') && parseBoolSetting(resource.settings.allow_nested_items_to_be_public) === true) {
+				out.push({
+					code: 'CF-SEC-003',
+					resourceId: resource.id,
+					severity: 'warning',
+					path: 'allow_nested_items_to_be_public',
+					message: 'Public blob and container access is enabled (allow_nested_items_to_be_public = true).',
+					remediation: 'Set allow_nested_items_to_be_public to false unless intentionally serving public static assets.',
+				});
+			}
+			for (const httpsKey of ['https_traffic_only_enabled', 'enable_https_traffic_only'] as const) {
+				if (!isSettingBound(resource, httpsKey) && parseBoolSetting(resource.settings[httpsKey]) === false) {
+					out.push({
+						code: 'CF-SEC-004',
+						resourceId: resource.id,
+						severity: 'warning',
+						path: httpsKey,
+						message: `HTTPS-only transport is disabled (${httpsKey} = false).`,
+						remediation: `Set ${httpsKey} to true to enforce encrypted HTTPS traffic.`,
+					});
+				}
+			}
+			if (!isSettingBound(resource, 'min_tls_version')) {
+				const tls = resource.settings.min_tls_version?.trim();
+				if (tls && DEPRECATED_TLS_VERSIONS.has(tls.toLowerCase())) {
+					out.push({
+						code: 'CF-SEC-005',
+						resourceId: resource.id,
+						severity: 'warning',
+						path: 'min_tls_version',
+						message: `Deprecated TLS version "${tls}" is configured for min_tls_version.`,
+						remediation: 'Set min_tls_version to TLS1_2 to disable deprecated TLS protocols.',
+					});
+				}
+			}
+		}
+
+		// Phase 7: Azure Linux VM / VMSS
+		if (type === 'azurerm_linux_virtual_machine' || type === 'azurerm_linux_virtual_machine_scale_set') {
+			if (!isSettingBound(resource, 'disable_password_authentication') && parseBoolSetting(resource.settings.disable_password_authentication) === false) {
+				out.push({
+					code: 'CF-SEC-006',
+					resourceId: resource.id,
+					severity: 'warning',
+					path: 'disable_password_authentication',
+					message: 'Password SSH authentication is enabled (disable_password_authentication = false).',
+					remediation: 'Set disable_password_authentication to true and use SSH keys or Microsoft Entra ID login.',
+				});
+			}
+		}
+
+		// Phase 7: Azure PostgreSQL Flexible Server & AWS RDS
+		if (type === 'azurerm_postgresql_flexible_server') {
+			if (!isSettingBound(resource, 'public_network_access_enabled') && parseBoolSetting(resource.settings.public_network_access_enabled) === true) {
+				out.push({
+					code: 'CF-SEC-007',
+					resourceId: resource.id,
+					severity: 'warning',
+					path: 'public_network_access_enabled',
+					message: 'PostgreSQL Flexible Server has public network access enabled (public_network_access_enabled = true).',
+					remediation: 'Set public_network_access_enabled to false and use private VNet integration or Private Endpoints.',
+				});
+			}
+		}
+		if (type === 'aws_db_instance') {
+			if (!isSettingBound(resource, 'publicly_accessible') && parseBoolSetting(resource.settings.publicly_accessible) === true) {
+				out.push({
+					code: 'CF-SEC-007',
+					resourceId: resource.id,
+					severity: 'warning',
+					path: 'publicly_accessible',
+					message: 'RDS database instance is publicly accessible (publicly_accessible = true).',
+					remediation: 'Set publicly_accessible to false and restrict access to private subnets.',
+				});
+			}
+			if (!isSettingBound(resource, 'storage_encrypted') && parseBoolSetting(resource.settings.storage_encrypted) === false) {
+				out.push({
+					code: 'CF-SEC-008',
+					resourceId: resource.id,
+					severity: 'warning',
+					path: 'storage_encrypted',
+					message: 'RDS storage encryption is disabled (storage_encrypted = false).',
+					remediation: 'Set storage_encrypted to true to encrypt database storage at rest.',
+				});
+			}
+		}
+
+		// Phase 7: AWS EBS Volume
+		if (type === 'aws_ebs_volume') {
+			if (!isSettingBound(resource, 'encrypted') && parseBoolSetting(resource.settings.encrypted) === false) {
+				out.push({
+					code: 'CF-SEC-009',
+					resourceId: resource.id,
+					severity: 'warning',
+					path: 'encrypted',
+					message: 'EBS volume encryption is disabled (encrypted = false).',
+					remediation: 'Set encrypted to true to protect volume data at rest.',
+				});
+			}
+		}
+
+		// Phase 7: GCP Cloud SQL
+		if (type === 'google_sql_database_instance') {
+			for (const { block: ipConfig, path } of collectBlocksByType(resource.blocks, 'ip_configuration')) {
+				if (parseBoolSetting(ipConfig.values.ipv4_enabled) === true && authorizedNetworksIncludesAllIpv4(ipConfig)) {
+					out.push({
+						code: 'CF-SEC-010',
+						resourceId: resource.id,
+						severity: 'error',
+						path: `${path}.authorized_networks`,
+						message: 'Cloud SQL instance enables public IPv4 and authorizes 0.0.0.0/0.',
+						remediation: 'Remove 0.0.0.0/0 from authorized_networks, restrict to trusted CIDR ranges, or use Private IP / Cloud SQL Auth Proxy.',
+					});
+				}
+			}
+		}
+	}
+
 	return out;
 }

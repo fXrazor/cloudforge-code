@@ -1,5 +1,243 @@
 # CloudForge Code OSS handoff
 
+## Save-hold and review fixes merged onto current main
+
+`fXrazor/snipefish` was one commit ahead of an older main and far behind `origin/main` `75e346471432` (FinOps, Deployment Studio, live canvas sync). That commit is now merged in.
+
+Current main already holds history and deploy while a canvas save is in flight (`bd6a0e7`). This merge keeps that, plus session steps, canvas backup, Deployment Studio, and FinOps. From the older branch it keeps two things main did not have: "Apply reviewed changes" follows the reviewed Terraform source and the editor text, not the architecture object (`extensions/cloudforge/studio/src/codeReview.ts`). The template library button says "Open data folder" and does not claim to open the service package store.
+
+Checks this merge: extension `tsc --noEmit` clean, Studio `tsc --noEmit` clean, `codeReview.test.ts` passed. The full suites were not rerun. Not clicked through in the app.
+
+Next code, in this order:
+
+1. Template packages (Q10) still have no user-visible store. Do not guess the Rust cache path. Next step is a service method that returns the store path, or a chosen export folder.
+2. FinOps on this main still has no observed billing, no usage-based estimates, no canvas cost badges, no plan-review cost delta, and no currency conversion. That is the newest product gap.
+3. Q15–Q18 stay manual: the caret case, a live save, a screen reader pass, and the Windows installer. The old Auto/Restricted check is stale. Main removed that sync mode.
+
+## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026
+
+Branch `claude/project-thread-guyxdz-finops` (cloudforge-code), stacked on PR #74 (`claude/project-thread-96auw9`, Azure VM prices in the picker). Dale asked for a Datadog/Cloudcraft-style cost center with a graph estimate and a price breakdown from the cloud price APIs. Layout Dale chose: sidebar summary in its own activity bar item (Dale's dollar-cycle icon) plus a full dashboard in an editor tab.
+- Codex's cost-data contract carried from his local worktree (`98eb351`, `Z:/CloudForge-Code.worktrees/finops-cost-data-contracts`): `studio/src/costData.ts` + tests + fixtures (fixture SHA-256 match his record with CRLF). Every export from the estimate passes its strict parser (`test/finops.test.ts`).
+- `extensions/cloudforge/src/finops/`: `inputs.ts` (reads `readResourceValues`: literals, variable defaults, resource group location, zone→region, count/for_each; redacted values never read), `rules.ts` (Azure/AWS/Google resource → priced components; usage-billed types are "Not estimated" with a reason, never zero), `sources.ts` (Azure Retail Prices, AWS Price List via `aws pricing get-products` with the linked profile, Google Cloud Billing Catalog via `gcloud auth print-access-token`), `engine.ts` (dedupe, 4 workers, 24 h price cache in global state), `model.ts` (per-currency totals, never summed across currencies; CSV export formula-safe), `records.ts` (contract `estimate` records + collection outcome), `html.ts` (sidebar + dashboard: category budget table, two-ring donut category/service, top resources, filterable line items, skeleton loading), `view.ts`.
+- Commands `cloudforge.finops.openDashboard`, `.refresh`, `.clearPriceCache`; settings `cloudforge.pricing.aws`, `cloudforge.pricing.google`, `cloudforge.pricing.awsRegion` (plus #74's `currency`, `retailPrices`). Only catalogue queries leave the machine (service, SKU, region); no resource names, paths, credentials or billing data.
+- Not done: observed/actual billing costs (Cost Management / CUR / BigQuery export), usage-based estimates (storage GB, egress, Log Analytics ingestion) need user-entered usage, Studio canvas cost badges per node, plan-review cost delta (`planReview.ts` still static rates), currency conversion (AWS is USD only; mixed currencies show separately). Live calls to the three price APIs not run here (prices.azure.com and cloudbilling blocked in the container).
+- Checks (Linux container): extension `node --test test/*.test.ts` all pass (finops 10/10), extension tsc clean; Studio costData + vmPrices tests pass (full Studio suite needs its node_modules, not installed here).
+
+## Deployment Center (rocket in the activity bar) — 13 December 2026
+
+Branch `claude/project-thread-guyxdz` (cloudforge-code, off `main` `b9dff4b0`). Desktop only; the backend Stage 15 methods (`prepareDeployment`, `startDeployment`, `pollDeployment`) are unchanged. Stage 13 (app-scoped coordinator) is still not implemented; this view is list-first so it can move onto Stage 13's paged operations later.
+
+- New activity bar container `cloudforge-deploy` with Dale's rocket (`resources/deploy/deploy-mark.svg`, viewBox cropped) and webview view `cloudforge.deploy` ("Deployments").
+- Flow split in `extension.ts`: `planDeployment` (refresh plan with locking, kept for review) then `applyReviewedPlan` (native confirm in Electron main, apply, poll every 3 s). The view shows readiness (architecture, canvas saved, editors saved, linked account per cloud), the plan (Create/Update/Replace/Destroy tiles that filter, risk-first operation list with search, plan expiry countdown, destroy/replace warning), live per-resource progress, the result, and run history (last 30 per project in workspace state: counts, duration, engine, account display name; never the signed-in user or outputs). Destroy lives in a collapsed Danger zone.
+- Command Palette Deploy/Destroy and the Studio Deploy tab still run plan + confirm in one go, and now report into the view.
+- Files: `src/deploy/deploymentCenterModel.ts`, `deploymentCenterHtml.ts`, `deploymentCenterView.ts`, `test/deploymentCenter.test.ts`, `package.json`/`package.nls.json`, `extension.ts`.
+- Checks (Linux container): extension `node --test test/*.test.ts` 357 pass, 1 skipped; extension `tsc --noEmit` clean. Not run in the Windows app. Test list: project files `deployment-center/TEST-CHECKLIST.md`.
+- Next: Windows test; then Stage 13 coordinator (shared runs across windows, cursor-paged operations) when approved.
+
+
+### Deployment Studio tab (same branch, 13 December evening)
+
+Dale picked "add graph + steps" for the 1 Dec v5 mockup (copy in project files `deployment-center/mockups/`; written design in backend `docs/superpowers/specs/2026-12-01-app-scoped-run-orchestration-design.md`) and asked for his control-tower reference styling.
+- `src/deploy/deployPlanModel.ts` (no `vscode`): `deploySteps` (Plan → Approve → Apply → Verify), `buildPlanGraph` (changed resources + direct neighbours from the architecture graph, dependencies left of dependents, longest-path layout, live status per resource, module/data resources listed but not drawn), `planTiles`, `runActivity` (only reported events, no made-up percentages).
+- `studio/src/deployPlan/` React Flow page, built as a second Studio entry (`media/studio/deploy-plan.js/.css`, `studio/build.ts`). `src/deploy/deployPlanPanel.ts` opens it as the "Deployment Studio" editor tab; actions go back through the same guarded host flow as the sidebar.
+- Sidebar: step bar and an "Open Deployment Studio" link; command `cloudforge.deploy.openPlanGraph` (view title button).
+- Checks: extension 360 pass (1 skipped), tsc clean; Studio 545/545, Studio tsc clean, bundle built.
+
+### Deployment Studio redesign (same branch, 13 December late)
+
+Dale: "less cramped, better layout and visibility", circular nodes, blocks for what Terraform deploys into. Dale chose PR 75 + backend #39 over the PC branch `claude/project-thread-0pwmil` (not merged; its "Show in design", per-block progress, Collapse all and engine per-resource times were ported here).
+- `deployPlanModel.ts`: default `groupBy: 'scope'`; lanes (`PlanLane`) for module / resource group, VPC, project (nearest container among dependencies; a tie stays in the provider lane) / provider account. Layout is lane-major, then barycenter sweeps inside each lane. ROW_HEIGHT 132, COLUMN_WIDTH 230, NODE_WIDTH 168.
+- `studio/src/deployPlan/DeployPlanApp.tsx` + `deployPlan.css` rewritten: full-height graph, top bar, stage rail with counts, banner strip, floating toolbar, legend, inspector / history drawer, console dock. Readable-zoom fit (0.9 floor). Container-to-member edges hidden unless the container is selected.
+- `onReveal` (panel message `reveal`) runs `cloudforge.revealNodeInCanvas`.
+- Resource results may carry `elapsedSeconds`; `resourceTimings(events, resources)` fills gaps.
+- Screenshots: project files `deployment-center/redesign/`. Checklist steps 32–34, 36, 46–47.
+
+### Live observability (same branch, 13 December night)
+
+Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" brief. Findings, rules and gaps: `docs/cloudforge/deployment-observability.md`. Paired backend PR cloudforge-backend #39 (branch `claude/project-thread-guyxdz`): `pollDeployment` streams `apply -json` events with `afterSeq` / `nextSeq` / `cursorGap`.
+- Electron main (`cloudForgeServiceChannel.ts`) allows `afterSeq` / `maxEvents` on `pollDeployment`.
+- `src/deploy/deployObservability.ts` (no `vscode`): job status, stage timeline, resource timings, structured/raw/diagnostic log views, redaction, export. `deployment.ts` parses events. `deploymentCenterModel.ts`: history keeps events/operations for the 10 newest runs, Cancelled runs.
+- `extension.ts`: `followDeployment` (2 s cursor polling, falls back without events on an older service), reconnect after reload (`cloudforge.deploy.active`), history view, export.
+- `deployPlanModel.ts`: barycenter crossing reduction, group by module/service with collapse, `countCrossings`. Last step renamed Result (no post-apply verification exists).
+- Studio page rebuilt: stage timeline, icons, inspector, console, history, minimap.
+- Not done: cancel during apply, SDK enrichment adapter, durable runs across service restarts (Stage 13). Windows `cargo test` for #39 not run.
+
+## VM size list prices in the Studio picker — 13 December 2026
+
+Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `b9dff4b035`). Dale asked for prices beside SKUs when choosing sizes (FinOps audit FO-01–03, regional and SKU-specific rates). Azure VMs first.
+- `extensions/cloudforge/src/pricing/azureRetailPrices.ts`: reads the public Azure Retail Prices API for one region (`serviceName eq 'Virtual Machines'`, `priceType eq 'Consumption'`), all pages up to 25, next links only back to prices.azure.com, drops Spot/Low Priority/non-hourly meters, one Linux and one Windows rate per SKU (primary meter, then lowest). Amounts stay decimal strings. Failure gives `partial` or `unavailable`, never zero prices.
+- Host: `loadAzureVmPrices` in `extension.ts` (in-flight dedupe, 24 h cache in global state keyed by region and currency, nothing in the project). Message `requestAzureVmPrices` → `azureVmPrices` (`protocol.ts`, `canvasPanel.ts`). Settings `cloudforge.pricing.retailPrices` (default on) and `cloudforge.pricing.currency` (USD/GBP/EUR).
+- Studio: `vmPrices.ts` (exact hourly × 730 with BigInt, cheapest-first sort, notice text), `VmSkuPicker.tsx` (price column, Cheapest first, note), `ResourceFields.tsx` (fetches once per region when a VM is shown; price of the chosen size under the field, also without az sign-in; Retry prices).
+- Boundary note: this is a public, unauthenticated catalogue call from the extension host, not the Rust service the FinOps baseline proposes for provider adapters. No credentials, account or project data are involved; only the region and currency leave the machine. Moving it behind a service method is a later protocol change if wanted.
+- Not done yet: AWS and Google Cloud prices (AWS Price List needs signed requests, Google Billing Catalog needs an API key), disks/AKS/other SKUs, and feeding these rates into the plan cost estimate (`planReview.ts` still uses static type-level rates).
+- Checks (Linux container): Studio 549/549, Studio tsc clean, Studio bundle (`node build.ts`) ok; extension 359 pass (1 skipped), extension tsc clean. Not run: a live call to prices.azure.com (blocked here), Windows app.
+
+## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 13 December 2026
+
+- **Installer path (overwritten per user request):** `Z:\CFStage\CloudForgeSetup-x64.exe` (`338,585,358` bytes)
+- **Installer SHA-256:** `5f5cbbd6bd2c279e315a20105ca8e5b431dc52f5659489e87a4ec7b6ed13c11c`
+- **Desktop commit (`cloudforge-code:main`):** `ecbca87b88f404d665ff301358732066dd51e267` (`ecbca87b88f4`, staged in `Z:\CFStage\code-1c230e4`, log: `Z:\CFStage\code-ecbca87-package.log`)
+- **Service commit (`cloudforge-backend:main`):** `45c4f18942b5f9a484463d0864330287569bc415` (`45c4f18`, protocol `cloudforge-service-v1` version `1`, x64, staged at `Z:\CFStage\service-45c4f18\cloudforge-service.exe`, `12,174,848` bytes, log: `Z:\CFStage\svc-45c4f18-release.log`)
+- **Service SHA-256:** `196e4c0723c311b557f282ba2ce4545f7898e4cd751c422bfe75f230c63abf21`
+- **Bundled extensions:** `ms-vscode.js-debug@1.140.1` (`7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`), `AykutSarac.jsoncrack-vscode@5.1.0` (`7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`), plus built-in `cloudforge`.
+- **Includes:** All 13 Dec merged work — CF-SDK-002 (Phases 1–8), Existing Terraform / Brainboard ZIP Import, Same-Folder Adoption, Detection Fidelity, True ZIP Export, Guarded Init/tfvars (Slices 1–5), Studio inputs & form refinement, checkbox alignment, Restore Center, and 0.1.0 release identity.
+
+## Studio checkbox alignment — 13 December 2026
+
+Same desktop worktree and base revision as below. CSS only in `editor-refinement.css` and `cloudlab-layout.css`. Shared native choice sizing prevents the inspector and resource workspace text-field rules stretching checkboxes. Browser measurements on representative markup in light and dark at 320, 480 and 900 px confirmed 15 px squares and aligned labels. Built variable configurator checks confirmed three 15 px checkboxes at each width, Space and label toggling. Impeccable reported pre-existing policy status borders. No backend change. Next verify native high-DPI rendering in the paired desktop.
+
+## Studio inputs and form refinement — 13 December 2026
+
+Integration owner Codex. Desktop worktree `C:\Users\dalep\.codex\worktrees\d3f9\CloudForge-Code` on `codex/studio-inputs` based on `c9b96250a97709c3c0ae900e78e718869401578a`. Paired Rust checkout `C:\Users\dalep\.codex\worktrees\inputs-d3f9\CloudForge-Backend` on `codex/studio-inputs` at `9897393a47f38d8a59caf1e5bfd08796d6204bf8`. User approved the [map and five specs](spec/capability-map.md#studio-inputs-and-form-refinement), [plan](tasks/studio-inputs-plan.md), scoped protocol extension and implementation. Existing untracked directories left alone.
+
+Desktop owns Studio forms, selection menu, variable source hydration, public file editor, SSH validation, extension host prompts and file watcher, deployment review, Electron broker and tests. Rust owns guarded input operations, local credentials and deployment invalidation. Pair these changes for any build. See [verification checklist](tasks/studio-inputs-todo.md).
+
+Before integration, checks passed with pinned toolchain, Studio build and type check, 544 Studio tests, extension type check and 347 host tests (one skipped). Bundled Electron validator smoke accepted the six operations and rejected a path escape. Impeccable changed-file scan returned no findings. Browser test used built Studio, a test webview transport and real debug service on disposable roots. Verified declaration creation, refresh without duplicates, external declaration, file load, reviewed update, clean reload and conflicting draft preservation. Checked variable panel widths 320, 480 and 900 px and light/dark renders. The Rust suite passed 382 tests, one ignored, with isolated data. Both local engines reached ready with synthetic protected input and no resource changes. Rotation invalidated the prior review.
+
+Next verify in a full Code OSS window with the paired service, including native dialogs, canvas keyboard placement, 200% zoom and project switching. No package, installer, live deployment or apply. JSON assignments are read-only. Managed deployment includes the selected custom variable file. Architecture bindings are reserved for deployment plans. Complex expressions remain in source. Base IDs are not release hashes.
+
+Integration with current main preserved live schema hydration, region handling, project secrets and custom variable file selection. The deployment review includes the selected file and project bindings. Desktop checks passed with 556 Studio tests and 356 extension tests, one skipped, plus build, both type checks, broker validation and browser round trips with the debug service. Both local engines reached ready using prod.tfvars and a temporary project secret. Run merged Rust tests with isolated service data and one test thread because project secret tests share process environment.
+
+## Existing Terraform Import, Same-Folder Adoption, Brainboard ZIP, Detection Fidelity, ZIP Export & Guarded Init (Slices 1–5) — 13 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`), paired with `cloudforge-backend` `main`. Protocol `cloudforge-service-v1` version `1` (additive).
+- **What changed:**
+  - **Slice 1 — Same-Folder Adoption & `Open Folder` Auto-Setup (`d799177cf30f`):** Allowlisted `adoptProject` across `cloudForgeService.ts`, `cloudForgeServiceChannel.ts` (trusted active-window scope or native folder picker), and `cloudForgeService.contribution.ts`. Added `cloudforge.adoptProject` command; `ProjectController.doConnect()` now detects Terraform (`.tf`/`.tf.json`/`.tofu`/`.tofu.json`) in raw folders and prompts **"Set Up Project & Open Canvas"**; `createProject()` on `ALREADY_EXISTS` offers 1-click adoption of the existing folder.
+  - **Slice 2 — Generic / Brainboard `.zip` Import (`d799177cf30f`):** Allowlisted `importArchitectureFiles` (1..=256 files, <= 8 MiB total, Zip-Slip safe); added `readTerraformZipArchive` in `extensions/cloudforge/src/project/projectBundle.ts` auto-detecting `.cloudforge.zip` vs plain/Brainboard Terraform `.zip` (strips single wrapper dir, keeps nested modules & companion assets `.tftpl`/`.tpl`/`.sh`/`.ps1`/`.yaml`, separates `.tfvars` for opt-in, skips state/secret/metadata files).
+  - **Slice 3 — Detection Engine & Canvas Fidelity (`9cfe4e8d8ee1`):** First-class `blockKind?: 'resource' | 'data'` in `studio/src/` (`model.ts`, `serviceAdapter.ts`, `resourceHierarchy.ts`, `resourceIdentity.ts`, `terraformProjection.ts`) so `data` sources keep their identity, never turn into container groups, and round-trip as `data` blocks; `dominantCloudProvider` inference + neutral icons for third-party providers (`random_*`, `tls_*`, `kubernetes_*`, `helm_*`, `cloudflare_*`); `liveSchemas` fallback hydration in `resourceValues.ts` for uncatalogued imported resources.
+  - **Slice 4 — True ZIP Export (`d799177cf30f`):** Fixed `VisualTopbar.tsx` tooltip and updated `cloudforge.exportPortableBundle` with QuickPick for **Portable Terraform ZIP (`.zip`)**, **CloudForge Project ZIP (`.zip`)** (`includeCloudForgeProject: true`), and **Portable Terraform Folder**.
+  - **Slice 5 — Guarded `Init Providers` & `.tfvars` Selection (`d799177cf30f`):** Allowlisted `runEngineInit` and optional `varFile` on `runEnginePlan` / `prepareDeployment`; added user-confirmed **Init Providers** button, optional `.tfvars` selector, linked-repo remediation guidance, and non-blocking heuristic warnings in `DeployPanel.tsx`.
+- **Checks run here (fresh):**
+  - Extension tests: **356/356 passed** (including IPC parity test & Brainboard/Zip-Slip tests).
+  - Studio tests: **552/552 passed**.
+  - `tsc --noEmit` (core `src/tsconfig.json` `cloudForgeService*`, extension, Studio): **0 errors**.
+- **Next:** Stage a clean Windows x64 installer in `Z:\CFStage` when the user confirms the destination.
+
+## CF-SDK-002: Cloud Intelligence Optimisation, Unified Secret Management, Workflow Completion & Security Hardening — 13 December 2026
+
+- **Worktree & branch:** `E:\Orca\CloudForge-Code\swordtail` (`main`), paired with `cloudforge-backend` `main` (`fb7ce22` + handoff). Protocol `cloudforge-service-v1` version `1` (additive).
+- **What changed (Phases 1–8):**
+  - **Phase 1 (Audit) & Hotfix (`fc7a561b6d3`):** Audited all SDK, auth, secret, Studio, AI/MCP, and IPC paths; fixed missing 13 V4–V7 & `prepareCloudTerminal` RPCs in `src/vs/workbench/electron-browser/cloudForgeService.contribution.ts` with a permanent Electron-main ↔ workbench bridge parity regression test in `extensions/cloudforge/test/cloudTerminal.test.ts`.
+  - **Phase 2 (`0b6741e9ade` — Critical Security Remediation):** Sanitized `startCanvasDraft` via `exportableArchitecture` before `localStorage` write; expanded unanchored `isSensitiveProperty` + `liveSchemas` projection in `terraformProjection.ts` + Studio sensitive-field guard (`SchemaField.tsx`/`ResourceFields.tsx`, blocking plaintext literals from React state/undo history with 1-click `var.<name>` binding); switched MCP grant handoff from CLI `--grant` argv to `CLOUDFORGE_MCP_GRANT` env var (`mcpProvider.ts`); added outbound secret redaction to BYOK AI (`providerRuntime.ts`); aligned `storeCloudKey` 16 KiB limit in `cloudForgeServiceChannel.ts`.
+  - **Phase 4 (`63f5dabf5d66` — Workflow, Account Linking, Caching & Schema Coverage):** Auto-load `listCloudAccounts` when opening Cloud Accounts for an unlinked provider with CLI found; added 1-click **`Link <CLI default>`** button on Cloud Ops cards, renamed `Sign In` → `CLI Sign-In`, and disambiguated `Cloud: Not linked` / `Cloud: CLI ready`; added `TimedCache<T>` (5 min SKUs / 60 s inventory & quotas, in-flight deduplication, generation invalidation) + Studio `clearLiveOfferings` invalidation + Request-ID race guards + per-field `skuQueries` + stale-region warnings + Cloud Ops `usedProviders` diff guard; preserved `writeOnly`, `optionalComputed`, and `deprecated` badges through `serviceAdapters.ts` → `SchemaField.tsx`; wired VMSS (`azurerm_*_virtual_machine_scale_set`) to `azureVmOfferings` & `azureVmImageOfferings`.
+  - **Phases 3, 5, 6 & 7 (Unified Project Secrets, External Secrets & Security Diagnostics):** Allowlisted all 7 new Backend RPCs (`listProjectSecrets`, `saveProjectSecret`, `deleteProjectSecret`, `listAzureKeyVaults`, `listAzureKeyVaultSecrets`, `listAwsSecrets`, `listGcpSecrets`) across `cloudForgeService.ts`, `cloudForgeServiceChannel.ts`, and `cloudForgeService.contribution.ts`; added **Project Secrets (Encrypted Local Store)** card in Cloud Accounts using native `showInputBox({ password: true })` (plaintext never enters webview DOM); added metadata-only **Azure Key Vaults / AWS Secrets / GCP Secrets** tables with `Copy data` Terraform blocks in `CloudForge Cloud` bottom panel; added deterministic `CF-SEC-001`..`CF-SEC-010` secret-safety & multi-cloud posture checks in `studio/src/diagnostics.ts` (feeding existing `Checks & validation` tab & `Security` lens, zero redundant panels).
+- **Checks run here (fresh):**
+  - Extension tests (`node --experimental-strip-types --test extensions/cloudforge/test/*.test.ts`): **354/354 passed**.
+  - Studio tests (`npm --prefix extensions/cloudforge/studio test`): **549/549 passed**.
+  - `tsc --noEmit` (extension, Studio, and core `cloudForgeService*`): **0 errors**.
+- **Remaining backlog / next action:** Optional async worker pool for slow CLI RPCs in Rust `main.rs`, provider-alias-aware Studio offerings, and clean Windows x64 installer packaging in `Z:\CFStage` (confirm destination with user before building/overwriting).
+
+## Carry-over from integrate and unmerged branches — 13 December 2026
+
+Branch `claude/project-thread-96auw9` (cloudforge-code, off `main` `e42eba9a1f`) and the same name in cloudforge-backend (off `main` `adfe6d5`). Audit of `integrate/2026-12-08`, every branch ahead of `main`, and the local branches and worktrees in `Z:\CloudForge-Code` (Codex's work): everything Codex did locally is already on `main` under other commits. Not yet on `main` and carried here:
+- `a836177e` (was PR #66): the last canvas move is sent at once on window close or reload.
+- `8c751de6` (last commit of PR #64): Templates from an unsaved drawing opens the library in create mode.
+- `e675c047` (`claude/project-thread-gqeq3v`): graph diagnostics keep the service's file and line. Adapted to `main`: a diagnostic without a resolvable file is counted but gets no Problems row, as `main` already does (no main.tf fallback). Plus an import fix (`./protocol.ts`) so `node --test` can load it.
+- `3bb27416` + `d103960e` (`claude/project-thread-jaxrcu`): long Architecture card values show two lines with View/edit (was in the 9 Dec installer only).
+- Backend `dabd6f9` (`claude/project-thread-gqeq3v`): `DUPLICATE_DECLARATION` code for a block declared twice.
+- Already on `main` (no action): `80a7e00` canvas checks in Problems (Codex reworked it), `claude/project-thread-m6m9oi` (superseded by #69), the `integrate` handoff notes. PRs #70 and #71 were rebased onto `main` separately on 13 Dec.
+- Checks (Linux container): Studio `node --test src/*.test.ts` 543/543, Studio `tsc --noEmit` clean; extension `node --test test/*.test.ts` 347 pass (1 skipped), extension `tsc --noEmit` clean. Backend: not built here (Windows-only service code); run `cargo test` on the PC.
+
+## 13 December 2026 — CloudForge 0.1.0 release identity and Kubernetes follow-up
+
+Same desktop worktree, branch, integration owner and base as the audit below. 0.1.0 is the working pre-release product number chosen for this change. The former installed 1.148.0 label came from Code OSS. The old installed binary remains unchanged. Product identity now comes from product.json cloudforgeVersion. The root package and the extension host retain the engine version. See [packaging](build/cloudforge/README.md) before any upgrade.
+
+Changes cover product metadata, Gulp packaging and Windows staging checks, About, CLI, issue reporting, diagnostics, the shared Kubernetes type-to-icon mapping, gallery, Studio rendering, technical graph and regression tests. Entra is recorded for later evaluation in [provider coverage](docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md). The Rust and template trees were read only.
+
+Fresh checks supersede the initial counts below. Extension 351 and Studio 542 passed, plus 12 About tests run through a Node harness with Electron globals supplied. Client, build, extension and Studio TypeScript checks passed, as did layer checks, JS syntax, PowerShell parsing, Studio and extension bundles. Development extension loaded in the installed shell with a disposable profile. Six Kubernetes cards displayed six previews, including provider logos. All 49 Kubernetes resource blocks across 16 types resolved to staged artwork. See [template audit](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md). Expanded lint across 48 files still fails with 889 warnings and one no-new-JavaScript error on the existing library.js. No lint rule was disabled.
+
+Next release check is a clean short-path Windows package in Z:/CFStage, followed by an isolated upgrade from the previously mislabeled 1.148.0 installer. Verify About, CLI, the executable, installed apps entry and extension activation together. No installer was built or copied here. Live cloud, cluster and model checks below remain open.
+
+## 13 December 2026 — desktop workflow audit, functionally partial
+
+Codex owns the integration in CloudForge-Code at C:/Users/dalep/.codex/worktrees/1682/CloudForge-Code, branch `codex/cloudforge-audit-1213`, base `e42eba9a1f40483a4d8cc5a8bb31c9771c18c3b9`. The installed 1.148.0 desktop reports 11 December and the same base. Its x64 protocol 1 service matches Z:/CloudForge-Backend main `d950a55e7b81ad5215b5665688e049b3d7ba282d`, SHA-256 `85bd5308d79456f4ac68218b69baf00f9ae5e22d2de46759f0f5f65f24240ffa`. No release, installer or service change. Existing backend service/target-esh/ and template checkout AGENTS.md left alone.
+
+Desktop ownership covers extensions/cloudforge package settings, AI runtime and Learning panel, Cloud Accounts, canvas host and protocol, cost reports, template parameters, Studio picker, region state, bridge and tests. See [verification and gaps](docs/cloudforge/app-audit-2026-12-10.md). Node 24.22.1 and pnpm 12.16.0. Studio 542 and extension 350 passed. Backend library 311 passed, one manual benchmark ignored, stdio 8 passed. Both TypeScript checks and extension, webview and Studio builds passed. Full frozen install failed in remote windows-process-tree with MSB6003 path length even via subst. Targeted oxlint reported 558 warnings. No clean full-shell build claimed.
+
+Next, use a disposable signed-in subscription in the development extension, open the Linux VM template and change the location after loading sizes. Switch the subscription during discovery, verify old prices and offerings cannot be used, inspect generated Terraform, then reopen the project. Obtain a regional price source before using cost to approve an architecture.
+
+## VM Disk Chain Fix Across All Providers — 11 December 2026
+
+Branch `fXrazor/particle-2` (pushed to origin). Fixes the complete VM → disk → snapshot → image → encryption chain for Azure, AWS, and Google Cloud in the curated catalogue (`extensions/cloudforge/studio/src/cloudlab-core/catalog/`).
+
+**Azure** (`azure.ts`):
+- `azurerm_linux_virtual_machine`: `os_disk` gains `managed_disk_id` (→ `azurerm_managed_disk`), `disk_encryption_set_id` (→ `azurerm_disk_encryption_set`), `source_image_id` (→ `azurerm_image`); new repeatable `data_disk` block with `managed_disk_id`, `disk_encryption_set_id`, `source_snapshot_id`
+- New resources: `azurerm_managed_disk` (refs to snapshot/image/encryption set), `azurerm_snapshot` (ref to managed disk), `azurerm_image` (ref to VM), `azurerm_disk_encryption_set` (ref to Key Vault key)
+
+**AWS** (`aws.ts`):
+- `aws_instance`: new required `root_block_device` with `kms_key_id` (→ `aws_kms_key`), `snapshot_id` (→ `aws_ebs_snapshot`); new repeatable `ebs_block_device` with same refs
+- New resources: `aws_ebs_volume` (refs to snapshot/encryption key), `aws_ebs_snapshot` (ref to volume), `aws_ami` (ref to instance), `aws_kms_key`
+
+**Google Cloud** (`google.ts`):
+- `google_compute_instance`: `boot_disk.initialize_params` gains `source_image` (→ `google_compute_image`), `source_snapshot` (→ `google_compute_snapshot`), `disk_encryption_key.kms_key_self_link` (→ `google_kms_crypto_key`); new repeatable `attached_disk` with `source` (→ `google_compute_disk`)
+- New resources: `google_compute_disk` (refs to snapshot/image/encryption key), `google_compute_snapshot` (ref to disk), `google_compute_image` (ref to disk), `google_kms_crypto_key` (ref to key ring), `google_kms_key_ring`
+
+All attributes include full 10-field metadata (`refTypes`, `refAttr`, `refInferred`, etc.) matching the NIC pattern. Validation: `pnpm check` clean, 318/318 Studio tests pass. Icon search in resource sidebar also delivered (separate commit).
+
+---
+
+## Canvas containers across providers — 11 December 2026
+
+Follow-up to local desktop main `27b7f5eca180`, verified in the `canvas-code-sync` Studio preview. The shared marquee behavior was checked against Azure resource groups, virtual networks and subnets, AWS VPCs and subnets, Google Cloud networks and subnetworks, Kubernetes namespaces, drawing Group boxes, and a resource displayed as a custom-sized container. An inside drag selects the covered child, an outside drag can select both the container and child, and an outline-only drag selects the container. `cloudlab-layout.css` resets the bottom inset on drawing titles so their rendered text has a selectable area. Studio type check and all 533 tests passed. Windows installer verification is pending.
+
+## Studio restore, variables and container hit targets — 11 December 2026
+
+Desktop worktree `canvas-code-sync`, branch `codex/app-audit-dec10`, was based on `aa24a6f745fe` before the follow-up fixes. Studio owns the restore modal, variable entry points, and canvas hit targets. The desktop history host owns guarded restore planning and application. See [verification and remaining native checks](docs/cloudforge/app-audit-2026-12-10.md#studio-restore-variables-and-nested-selection).
+
+## Studio save status, session steps and template imports — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in the canvas-code-sync worktree, based on `de63c9e2e14c`. Studio owns live-save feedback and the session list. The desktop extension owns template file planning and routes the post-import Organise action to the existing Studio dialog. See the [audit and remaining Windows checks](docs/cloudforge/app-audit-2026-12-10.md#studio-live-save-session-steps-and-template-imports).
+
+## Revision breakdown and history retention — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in the canvas-code-sync worktree, based on `230130b86cb4`. `restoreCenterPage.ts` separates changed files and resource values from stored revision content. `historyExplorer.ts` exposes the existing retention setting, with its effective target supplied by `revisionService.ts`. See the [verification and Studio follow-up](docs/cloudforge/app-audit-2026-12-10.md#revision-breakdown-and-retention).
+
+## Restore Center graph and History Explorer — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10`, based on layout rollback `c6e4f4178235`. The [audit handoff](docs/cloudforge/app-audit-2026-12-10.md#graph-clarity-and-history-explorer) records the graph rendering changes, Explorer revision navigation, and browser checks. The original column order and backend restore sequence remain in use.
+
+## Restore Center layout rollback and Terraform form audit — 10 December 2026
+
+Desktop branch `codex/app-audit-dec10` in `C:/Users/dalep/.codex/worktrees/canvas-code-sync/CloudForge-Code`, based on main `c8be90cda1e6`. The Restore Center page is restored to its version at `a6361fe27aff`. The Terraform form and live-save changes from `4bc7641d39c6` are still present. See the [audit and Windows verification checklist](docs/cloudforge/app-audit-2026-12-10.md#restore-center-and-terraform-forms). The paired Backend source is `adfe6d5126e4`.
+
+## Restore Center: architecture history, revision graph and restore (Stage 17) — 8 December 2026
+
+Branch `claude/project-thread-tvkh1z` (from main fc7a561b), paired with cloudforge-backend `claude/project-thread-tvkh1z`. Spec: [docs/cloudforge/restore-center.md](docs/cloudforge/restore-center.md). Protocol: Stage 17 in the backend protocol.
+
+- 9 Dec (spec 11.11): folded in 9767260 from claude/project-thread-jaxrcu (icon, full-height History tab and History Explorer, day groups, restore guide); added Restore Center guide button, activity minimap and Open File at Revision.
+- 10 Dec (spec 11.13): template/canvas revisions wait for the canvas layout before recording; canvas restore replaces layout keys outright (`restoredViewState`); session pins in the step list.
+- Session step list (8 Dec night, spec 11.10): Studio History tab starts with "Steps this session", a Photoshop-style list of every canvas step; click to jump (`jumpTo`). Names come from `studio/src/stepLabels.ts`; metadata rides in `History.steps`. Not saved; saved history stays in the Restore Center.
+- Replaces the old Restore sidebar (`restoreCenter.ts`, `restoreHtml.ts`, `restoreModel.ts`, deleted) with: the **History Explorer** view (`history/historyExplorer.ts`) in the `cloudforge-restore` container, and the **Restore Center** editor (`history/restoreCenterPanel.ts`, `restoreCenterPage.ts`): virtualised revision graph, Revision Inspector, compare, plan → confirm → restore. Ctrl+Alt+H opens it.
+- `history/revisionService.ts`: typed Stage 17 calls and `ChangeRecorder` (one revision per finished operation; writes 0.7 s, layout 4 s). `intentForServiceWrite` labels guarded writes. `history/intents.ts`: AI and template imports note their intent and take a checkpoint first (`learningPanel.ts`, template apply in `extension.ts`).
+- `canvasPanel.ts`: `onViewStateSaved` feeds layout changes to the recorder; `restoreLayout` closes the canvas tab, writes the restored layout into view state and lets the panel reopen it.
+- Bridge: 10 methods added to the renderer allowlist (`cloudForgeService.contribution.ts`), the method union (`cloudForgeService.ts`) and `validateHistoryParams` (`cloudForgeServiceChannel.ts`). Plan/apply/recover only for the active architecture.
+- Settings: `cloudforge.history.maxRevisions` (500), `cloudforge.history.recordLayoutChanges` (true).
+- Studio History tab now lists Restore Center revisions (`studioHistorySteps` in `revisionModel.ts`, `onListRecoveryHistory` in `extension.ts`), with tags (Snapshot, AI, Restore, Checkpoint, Import, Layout) and a Restore Center button. A revision's Restore… opens its plan in the Restore Center (`openRestoreCenter` webview message, `revertHistoryStep` with a 32-hex id); a file click diffs that revision's file with disk. With no Stage 17 history it falls back to the old ForgeHistory steps and one-step Undo.
+- Kept as is: ForgeHistory for the VS Code Timeline view, and Stage 16 file backups ("Older file backups" link in the explorer).
+- Checks (Linux container): extension `tsc --noEmit` clean; `node --test extensions/cloudforge/test/*.test.ts` 324 pass, including the new `restoreCenter.test.ts`. The channel test in `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts` was added but not run (no node_modules here).
+- Not run: Windows build, the installed Workbench, Playwright. Dale's checklist: project files `restore-center/TEST-CHECKLIST.md`.
+- Save lifecycle (spec section 11): history records only what is on disk, so unsaved or discarded text never becomes a revision. VS Code hot exit and Studio drafts keep unsaved work. One status vocabulary (Unsaved changes / All changes saved / Everything is in history) in the toolbar, the History Explorer and a GitLens-style working row. Auto-save writes group into one revision after 15 s of quiet (at most 2 min). Pending history flushes on canvas close and on deactivate; the panel survives reload through a serializer.
+- GitLens look (from Z:\vscode-gitlens): 24 px rows; columns Graph / Tags / Revision / By / Lines / When / Id; lane palette per theme; carved nodes, dotted WIP ring and restore links; ref-pill tags; author avatars; changes bar.
+- Diff view: Open changes (revision vs its parent), Compare with current files, and Open all in diff view (any two revisions) use VS Code's multi-file diff editor (`vscode.changes`) with read-only `cloudforge-history:/rev/...` URIs (`historyDiff.ts`, LRU 64). Double-click a row also opens its changes.
+- Unsaved canvas backup (spec 11.7): `canvas/canvasBackup.ts` + `canvasBackupModel.ts`; Studio posts `canvasBackup`, the host offers *Review and save* / *Discard* on reopen and sends `recoverCanvasBackup`, which opens Save All. A save in flight blocks restore, undo and deploy (`saveActivity`, ported from branch `claude/project-thread-m6m9oi`). That branch's other fixes (history for closed architectures, per-architecture caps, rename) are covered by the Stage 17 store; leave it and its backend branch `claude/editor-save-history` unmerged.
+- Recovery hardening (spec 11.8): Timeline on Stage 17 (`history/revisionTimeline.ts`, `revisionTimelineModel.ts`), Load older revisions paging, Check history (`verifyArchitectureHistory`, repairs from current files, Damaged tag), Stage 17 fixtures in the backend.
+- Backend robustness (spec 11.9): history error kinds pass through `safeServiceError` and the channel; the recorder retries `HISTORY_BUSY`.
+- Next: Dale's Windows test; then move the VS Code Timeline onto Stage 17 and add Stage 17 fixtures.
+
+The "Restore graph: lane, side inspector, and activity icon" entry below describes the replaced sidebar; its icon is still used.
+
+## Published Windows x64 Installer (`Z:\CFStage\CloudForgeSetup-x64.exe`) — 8 December 2026
+
+- **Installer path (overwrote latest per user instruction):** `Z:\CFStage\CloudForgeSetup-x64.exe`
+  - **Size:** `337,987,233` bytes
+  - **Installer SHA-256:** `de2c6e98e3d37692c0b86362453356995e9baea547ffeb28d68b4a227bcfcc1a`
+- **Packaged commits & artifacts (all staged in `Z:\CFStage`):**
+  - **Desktop (`fXrazor/cloudforge-code:main`):** `6f5635e235f1d5bb0db448c2dd1c933ed70d6f5a` (staged in `Z:\CFStage\code-1c230e4`, log `Z:\CFStage\code-6f5635e-package.log`)
+  - **Backend (`fXrazor/cloudforge-backend:main`):** `269bf5c0c9a84e4cfd11b629fb5d88f3b1f12cfc` (protocol `1`, `x64`, staged at `Z:\CFStage\service-269bf5c\cloudforge-service.exe`, SHA-256 `66e65e74a38725d57ca4aa120ec03b4f6385e8a746861159ff124c374d8c897b`)
+  - **Bundled extensions:** `cloudforge` VSIX SHA-256 `7accf7857ea4f4717b6211a2b75f5b434faf477033203a8919b6d26b6abc1897`, `jsoncrack` VSIX SHA-256 `7c7bb618e8e7834b9674953206d1e44a1fcb94c10676e2c4ab97121342134753`.
+- **Includes:** Full CF-SDK-001 V1–V8 (21 hardened live Cloud SDK & Cloud Operations RPCs, Guarded Cloud Terminal, `CloudForge Cloud` bottom panel, Status Bar sign-in + PROD safety badges, Studio inline RG/VPC/Network pickers, 1-click account linking) plus all latest `main` merges (Studio performance sweep, Restore graph lane/inspector, local `delete_architecture` fix, subnet header alignment).
+- **Upgrade note:** Close any running CloudForge Desktop window and run `Z:\CFStage\CloudForgeSetup-x64.exe` directly — no uninstall needed (Inno Setup user-setup upgrades cleanly in place and preserves your settings & linked cloud accounts).
+
 ## Studio Hot-Path, Alignment, Reference-Picker & TechnicalGraph Performance Sweep — 8 December 2026
 
 - **Workspace & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (atop `21b0d545773`, rebased onto `origin/main` `d2ec28625ed`). Desktop Studio only; zero Rust backend or canonical protocol changes, and zero overlap with active sibling worktrees (`murex`, `swordtail`, `danio`, `snipefish`).
@@ -3672,3 +3910,59 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
 - Checks: Studio TypeScript passed; focused `providerForms.test.ts` and `attributeBlocks.test.ts` passed 18/18; `git diff --check` passed. These suites cover HCL preservation, schema guards and code application; the Review button has not been exercised in a running webview.
 - Outstanding source-audit findings in `App.tsx`: one global latest request can discard a pending edit to a different file; queued preview/apply work does not recheck Auto/Restricted mode; a successful apply can return to idle before its new source revision refresh. These remain separate follow-up work, not fixes in this slice.
 - Next action: exercise Review with existing and newly added additional Terraform in Auto mode in the hosted Studio, then prioritize the multi-file save queue and mode/revision races above.
+
+## 10 December 2026 live Terraform Windows verification candidate
+Branch codex/live-terraform-windows based on 0b6741e9ade0, in the canvas-code-sync worktree. Ported e0eb38a55633 onto current main while retaining the newer queue scope, saved revision and native buffer guards. Files include extension.ts plus Studio App, CodePanel, ResourceWorkspace, and the old selector style. The extension and Studio webview built, and Studio typecheck and all 518 tests passed. The installed executable activated the candidate using an isolated development profile and two-file bench project. Native accessibility was unavailable and the capture showed the foreground game, so neither the Problems click nor the live edit round trip was verified. Verify both in the isolated Windows window before merging. The installed extension files were left as shipped.
+
+## 10 December 2026 Windows live-edit smoke
+Branch codex/live-terraform-windows, based on 97ba0633067f. The packaged executable ran the staged extension and Studio in the isolated cf-live-win-8899f70e fixture. The main inspector was still using the draft dispatcher. App.tsx now routes its ResourceFields edits through the shared live dispatcher. Typecheck and production webview build passed.
+- Native Problems opened architectures/bench/problems-fixture.tf at line 2 column 1 after OpenTofu reported an unsupported block. Renaming the test file out of the Terraform directory cleared the native Problems row.
+- Editing the resource group Name in the inspector immediately changed the Canvas node. Editing the Studio Terraform name then updated the Canvas and form, and app.tf on disk contained rg-code-live.
+- Merge gate remains open. During the follow-up native unsaved-buffer check, a transient name reached the Canvas, but replacing the buffer with valid rg-native-live left the earlier transient name projected and Studio showed a source conflict. Disk retained rg-code-live. Reproduce consecutive unsaved native generations on a clean project after a Studio save and determine whether local draft rebasing mistakes an older native projection for a Studio edit. Verify the corrected round trip before merging.
+
+## Windows verification of Canvas Problems and native live projection
+Branch codex/live-terraform-windows, based on e50efb4dc470 and remote main 0b6741e9ade0. Ported the CloudForge canvas checks publication from installed revision d103960eea01's lineage without its unrelated features. Native Problems resolve against the local architecture folder and an existing file. Studio rebases successive native editor projections against the last accepted projection while keeping the disk baseline separate.
+Verified with installed Windows executable d103960eea01 and the candidate extension loaded in an isolated development profile. Clicking the CloudForge canvas invalid IPv4 CIDR entry opened architectures/bench/network.tf at line 1 column 1. Two consecutive unsaved edits to app.tf reached the Canvas in order without a source conflict. The file on disk still held rg-code-live. Studio typecheck, 518 Studio tests, the Canvas checks protocol test and both builds passed. The production installation was not replaced.
+
+## 10 December 2026 app audit
+Branch codex/app-audit-dec10 in the canvas-code-sync worktree, based on Desktop c8be90cda1e6 and Backend adfe6d5126e4. Fixed Restore Center flush waiting, independent Terraform save queue progress, and Studio duplicate Terraform addresses. See [app audit handoff](docs/cloudforge/app-audit-2026-12-10.md) for file ownership, red/green evidence, test results, and the Windows validation backlog. Next test the two races and Problems using the regular installed app after a new package is available.
+
+## Editable Forms Expansion A1-A4 + catalogue audit fixes + form layout refinement — 11 December 2026
+
+- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`), merged to `main`: audit fixes `c64d2efd15f6`, provider comparison + curated Batch 2 `fd6dc1b59875`, form layout refinement `df539a023edf`. Specs: `spec/SPEC-catalogue-audit-fixes.md`, `spec/SPEC-form-layout-refinement.md`; evidence: `CLOUD-AUDIT-REPORT.md`, `docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md`, `docs/cloudforge/HANDOFF-editable-forms-expansion.md`.
+- Curated catalogue: **110 resources** (48 azurerm / 35 aws / 27 google) with 9-field A1 metadata on top-level attrs, official-docs tutorial links on every AWS/GCP resource, complete ref chains (0 broken), disk/EBS/compute chains fixed. Generated catalogue (4,271 types) remains the full-schema source via `ensureTypes()`.
+- Form layout: Basics (placement, region, required progress, required-block anchors) → Connections → Recommended → Advanced → Blocks → Terraform & source → Presentation. `riskGuidance` inline; descriptions inline only for Essential. Fixed latent bug where Recommended/Advanced sections were unreachable after the tier IIFE return.
+- Cross-region diagnostics (Azure container location, GCP zone vs subnet region) with tests; GCP zone resources get a Region picker; VMSS `sku` uses live Azure VM offerings.
+- Block/nested help links: all 72 block definitions now carry `helpUrl`, plumbed through `BlockDefinition` and rendered as a docs link in block summaries.
+- Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 538/538 on merged `main`.
+- Remaining gaps: provider schema recapture at latest registry versions (azurerm 5.16.0 / aws 6.75.0 / google 8.12.0; pipeline needs `Z:\CLOUDLAB FORGE 3.0` source + terraform binary, both present), per-architecture default-region UI, Rust host payloads for EBS/GCP disk-type pickers, Workbench visual pass (icons, keyboard, narrow widths).
+- Next action: run the schema recapture + import pipeline against `Z:\CLOUDLAB FORGE 3.0`, then re-run `PROVIDER-COVERAGE-COMPARISON.md` generation and the Studio test suite.
+
+## Provider schema recapture + provider-switching/deployment workflow — 11 December 2026
+
+- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`), merged to `main` after the entry above. Specs: `spec/SPEC-provider-switching-workflow.md`.
+- **Schema recapture done:** generated catalogues regenerated at azurerm **5.16.0** (1,115 resources), aws **6.75.0** (1,775), google **8.12.0** (1,423) — 4,313 total, via `capture-provider-schemas.mjs` (terraform 1.15.8) + `import-provider-forms.mjs --source Z:\CLOUDLAB FORGE 3.0`. Icon seed regenerated; 42 `unreviewed` provider-intelligence records added for new types; provider pins in `catalog/index.ts` updated; `fieldImpact` pins extended to the new versions. Comparison regenerated in `docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md`.
+- **Provider workflow:** palette follows canvas selection; per-architecture `defaultRegions` (model field + `setDefaultRegion` undoable action + `defaultRegionFor` helper) used at all placement sites and editable from the palette provider popover; mixed-provider badge in the top bar (`architectureProviders` helper).
+- **Deployment pre-flight:** DeployPanel shows workspace/engine/local-checks readiness from the same findings App computes; Deploy is disabled while local errors exist (host native confirmation unchanged).
+- Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 524/524 on branch, 538/538+ on merged `main` (main also carries sessionSteps suites).
+- Remaining gaps: Workbench visual pass (icons, keyboard, narrow widths), Rust host payloads for EBS/GCP disk-type pickers, registry-module palette (backend), IAM-variant curation (generated-only by design).
+- Next action: packaged-build smoke of provider switching + deploy pre-flight in the hosted app.
+
+## Editable Forms Expansion — handoff complete, merged to main (11 December 2026)
+
+- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`) is fully merged to `main` and fast-forward synced. Merge chain on `main`: audit fixes `c64d2efd15f6`, Batch 2 + comparison `fd6dc1b59875`, form layout refinement `df539a023edf`, block help links `b9780fa839d3`, schema recapture + provider workflow `6f41c075040e`, chore untrack `e3d631600e23`.
+- **Catalogue:** 110 curated resources (48 azurerm / 35 aws / 27 google) with A1 metadata, official-docs tutorial links on every AWS/GCP resource, complete ref chains (0 broken), disk/EBS/compute chains fixed. Generated catalogue recaptured at azurerm **5.16.0** (1,115), aws **6.75.0** (1,775), google **8.12.0** (1,423) = 4,313 types; icon seed + provider-intelligence records regenerated.
+- **Forms:** Basics → Connections → Recommended → Advanced → Blocks → Terraform & source → Presentation; inline risk guidance; tier-aware hints; region picker for GCP zone resources; VMSS live SKUs; catalogue-loading state. Latent unreachable Recommended/Advanced bug fixed.
+- **Provider workflow:** palette follows canvas selection; per-architecture `defaultRegions` (undoable `setDefaultRegion`); mixed-provider top-bar badge; Deploy pre-flight checklist with Deploy gated on local errors.
+- **Checks (newly verified 11 Dec 2026):** Studio `tsc --noEmit` clean; `pnpm test` 540/540 on merged `main` (before this docs-only entry).
+- **Remaining gaps (unchanged):** Workbench visual pass (icons, keyboard, narrow widths); Rust host payloads for EBS/GCP disk-type pickers; registry-module palette (backend); IAM-variant curation (generated-only by design); next provider recapture when registry latest advances beyond 5.16.0/6.75.0/8.12.0.
+- **Next action:** packaged-build smoke of provider switching, form layout, and deploy pre-flight in the hosted app; then delete this branch.
+
+## Expression editor compact cards — 11 December 2026
+
+- Branch `fXrazor/docs-handoff-investigation-findings` (worktree `E:\Orca\CloudForge-Code\basketstar`), merged to `main`.
+- Completed Terraform expressions now render as a small card: head row (label + raw-expression chip), one-line summary with the resolved value inline and the Edit-expression toggle on the same row, referenced resources/variables as small grid cards, and one actions row with **Edit in Terraform** and **Set value in form instead** side by side (previously stacked full-width rows; the raw expression was its own full-width row). No expression logic, bindings, or describeExpression wording changed.
+- Builder (expanded on demand only, low-code formula style): per-mode helper line — Variable ("change it once, every field using it follows"), Resource attribute ("live attribute… follows when that resource changes"), Text template ("text joined from literal pieces and values") — also as button tooltips; template segments are small cards (label + remove in a header row, controls below); HCL and preview share one baseline row.
+- Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 540/540; server render of a hydrated-style NSG reference field confirmed head/summary/actions order, both code actions inside the actions row, and the builder hidden by default.
+- Type/target sizes follow the existing form scale (12px form text, 28–30px controls/buttons); the height saving comes from co-locating rows and the card grid, not smaller text. The raw-expression chip wraps in full rather than truncating.
+- Remaining gap: packaged-build visual check at narrow inspector widths.

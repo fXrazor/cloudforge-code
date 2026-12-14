@@ -17,7 +17,7 @@ import {
 	type Event,
 	type McpServerDefinitionProvider
 } from 'vscode';
-import { parseIssuedMcpGrant } from './model';
+import { buildMcpServerLaunchConfig, parseIssuedMcpGrant } from './model';
 
 export const CLOUDFORGE_MCP_PROVIDER_ID = 'cloudforge.mcp';
 
@@ -112,9 +112,10 @@ export class CloudForgeMcpProvider implements McpServerDefinitionProvider<McpStd
 		}
 		this.activeAutoGrant = { grantId: grant.grantId, architectureId: scope.architectureId };
 		this.host.onDidChangeGrants?.();
-		server.command = grant.mcpCommand;
-		server.args = [...grant.mcpArgs];
-		server.env = {};
+		const launch = buildMcpServerLaunchConfig(grant, server.env);
+		server.command = launch.command;
+		server.args = launch.args;
+		server.env = launch.env;
 		return server;
 	}
 

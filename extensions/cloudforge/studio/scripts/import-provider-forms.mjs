@@ -17,7 +17,7 @@ if (sourceFlag < 0 || !process.argv[sourceFlag + 1]) { throw new Error('Usage: n
 const source = path.resolve(process.argv[sourceFlag + 1]);
 const capturesFlag = process.argv.indexOf('--schema-captures');
 const captures = path.resolve(capturesFlag < 0 ? path.join(studio, 'output/provider-schema-capture') : process.argv[capturesFlag + 1]);
-const schemaVersions = { azurerm: '5.14.0', aws: '6.73.0', google: '8.10.0' };
+const schemaVersions = { azurerm: '5.16.0', aws: '6.75.0', google: '8.12.0' };
 const genericIcons = { azurerm: 'catalog-icons/azure/azure-key-vaults.svg', aws: 'catalog-icons/aws/aws-management-console.svg', google: 'catalog-icons/gcp/gcp-cloud-generic.svg' };
 const catalog = path.join(source, 'apps/web/public/catalog');
 const output = path.join(studio, 'assets/provider-forms');

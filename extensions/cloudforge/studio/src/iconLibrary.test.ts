@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { isLibraryIconPath, libraryIconPath, searchIcons, type IconLibraryIndex, type LibraryIcon } from './iconLibrary.ts';
+import { isLibraryIconPath, libraryIconPath, searchIconStrip, searchIcons, type IconLibraryIndex, type LibraryIcon } from './iconLibrary.ts';
 import { resourceGraphic } from './resourceGraphic.ts';
 import { resourceTypes } from './fixture.ts';
 import { presentationSvg } from './exportPresentation.ts';
@@ -32,6 +32,15 @@ test('search ranks title matches first and requires every word', () => {
 	assert.deepEqual(searchIcons(icons, { query: 'aks' }).map(entry => entry.slug), ['azure-kubernetes-services']);
 	assert.deepEqual(searchIcons(icons, { query: 'pod kubernetes' }).map(entry => entry.slug), ['k8s-pod']);
 	assert.equal(searchIcons(icons, { query: 'nothing here' }).length, 0);
+});
+
+test('the resource search offers a short ranked icon strip only while searching', () => {
+	assert.deepEqual(searchIconStrip(icons, 'kubernetes').map(entry => entry.slug).slice(0, 2), ['kubernetes', 'azure-kubernetes-services']);
+	assert.deepEqual(searchIconStrip(icons, 'kubernetes', 1).map(entry => entry.slug), ['kubernetes']);
+	assert.deepEqual(searchIconStrip(icons, 'aks').map(entry => entry.slug), ['azure-kubernetes-services']);
+	assert.equal(searchIconStrip(icons, '   ').length, 0);
+	assert.equal(searchIconStrip(icons, 'nothing here').length, 0);
+	assert.equal(searchIconStrip(icons, 'kubernetes', 0).length, 0);
 });
 
 test('collection and category filters narrow the results', () => {

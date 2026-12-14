@@ -47,6 +47,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+data.resource.name} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
 	if(isResourceContainer(data.resource)){
 		return <div className={'resource-container '+data.mode+(selected?' is-selected':'')}>
+			<ContainerBorderHit />
 			<NodeResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
 			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{issueButton}</header>
@@ -79,6 +80,13 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	);
 });
 
+/** The outline is a hit target while the empty interior belongs to the canvas pane. */
+function ContainerBorderHit() {
+	return <svg className="container-border-hit" width="100%" height="100%" aria-hidden="true">
+		<rect width="100%" height="100%" rx="8" fill="none" stroke="transparent" strokeWidth="8" vectorEffect="non-scaling-stroke" />
+	</svg>;
+}
+
 /** Four connection points per element, as in Miro. In loose connection mode any point can start or end a line. */
 function Ports({ label, className }: { label: string; className?: string }) {
 	return <>{([['input', Position.Left], ['output', Position.Right], ['top', Position.Top], ['bottom', Position.Bottom]] as const).map(([id, position]) =>
@@ -95,6 +103,7 @@ export const BoardNode = memo(function BoardNode({ data, selected }: NodeProps<B
 				onResizeEnd={(_, size) => dispatch({ type: 'resizeItem', id: item.id, mode: data.mode, position: { x: size.x, y: size.y }, width: size.width, height: size.height })} />
 		<div className={'board-item ' + item.kind + (scopeIcon ? ' has-scope' : '') + (selected ? ' is-selected' : '')}
    style={{ rotate: rotation ? rotation + 'deg' : undefined, background: item.kind === 'shape' || item.kind === 'ink' || item.kind === 'icon' ? undefined : item.fill, opacity: item.opacity ?? 1, ...(item.kind !== 'shape' && item.kind !== 'text' && item.kind !== 'ink' && item.kind !== 'icon' ? { borderColor: item.strokeColor, borderWidth: item.strokeWidth, borderStyle: item.strokeStyle } : {}) }}>
+   {item.kind === 'frame' && <ContainerBorderHit />}
    {item.kind !== 'frame' && <Ports label="Drawing connection" className="drawing-port"/>}
    {scopeIcon && <img className="frame-scope-icon" src={'./assets/' + scopeIcon} alt="" title="Subscription" draggable={false}/>}
 			{item.kind === 'shape' && <svg className="board-shape-geometry" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={shapeDefinition(item.shape).path} fill={item.fill ?? '#eef2ff'} stroke={item.strokeColor ?? '#7565bd'} strokeWidth={item.strokeWidth ?? 1.5} strokeDasharray={shapeStrokeDash(item.strokeStyle, item.strokeWidth)} strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>}

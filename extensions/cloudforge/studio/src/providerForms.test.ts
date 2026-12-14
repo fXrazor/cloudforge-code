@@ -46,7 +46,7 @@ test('all provider documentation paths reach the shared form, including hosted p
 	await ensureTypes(definitions.map(definition => definition.type));
 	assert.equal(JSON.stringify(history), before, 'metadata must not mutate Architecture or undo/Modified state');
 	assert.equal(terraformCode(history.present, 'vmss').replace(/^#.*\n/gm, ''), beforeCode.replace(/^#.*\n/gm, ''), 'metadata must not invent a provider location or change Terraform arguments');
-	assert.equal(definitions.length, 4271);
+	assert.equal(definitions.length, 4313);
 	for (const definition of definitions) {
 		const resource = probe(definition.type);
 		const actual = new Set([...editableFields(resource).map(field => field.name), ...blockPaths(additionalBlocks(resource))]);
@@ -127,8 +127,10 @@ test('each provider form payload matches its documented provenance digest and pr
 	assert.equal(provenance.providers.aws.declaredVersionTagAvailable, false, 'missing version evidence cannot become a verified schema');
 });
 
-test('resource Terraform adds ordinary fields to forms and preserves dynamic blocks in the same undo history', async () => {
+test('resource Terraform adds ordinary fields to forms and preserves dynamic blocks in the same undo history', async t => {
 	await ensureTypes([vmssType]);
+	// Two separate code applies, a while apart (quick live typing on one resource joins into one step).
+	t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
 	const resource = { ...probe(vmssType), settings: { sku: 'Standard_D4_v5' } };
 	const architecture = { name: 'Test', resources: [resource], items: [], connections: [] };
 	const source = terraformCode(architecture, resource.id);
@@ -146,6 +148,7 @@ test('resource Terraform adds ordinary fields to forms and preserves dynamic blo
 		.replace('var.interfaces', 'var.updated_interfaces')
 		.replace('name = network_interface.value.name', 'name = network_interface.value.name\n      settings = { api_key = "test-value", enabled = true }');
 	const updated = applyTerraformDraft(history.present, updatedCode, resource.id, { allowAdditional: true });
+	t.mock.timers.tick(10_000);
 	history = historyReducer(history, { type: 'applyResourceCode', resources: updated });
 	const preview = additionalTerraformItems(history.present.resources[0])[0].preview!;
 	assert.match(preview, /for_each = var\.updated_interfaces/);

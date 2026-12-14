@@ -99,7 +99,7 @@ export function formatReadinessReportText(params: {
 	const cost = params.costEstimate;
 	lines.push(
 		`Offline Cost Estimate (${cost.pricingCatalog}):`,
-		`  Estimated baseline: $${cost.baselineTotalUsd.toFixed(2)}/mo USD (region: ${cost.region})`,
+		cost.knownCount ? `  Catalogued baseline subtotal: $${cost.baselineTotalUsd.toFixed(2)}/mo USD (region: ${cost.region})` : '  Baseline unavailable',
 		`  Coverage: ${cost.knownCount} catalogued, ${cost.unknownCount} unknown (not priced offline)`,
 	);
 	for (const line of cost.lines) {

@@ -65,6 +65,23 @@ Added to `AttrDef` in `extensions/cloudforge/studio/src/cloudlab-core/catalog/ty
 
 ---
 
+### ✅ Audit Fixes Implemented (11 December 2026) — `SPEC-catalogue-audit-fixes.md`
+
+Evidence-based re-audit (`CLOUD-AUDIT-REPORT.md` §7) found the curated catalogue had grown
+to **75 resources** (34/23/18) on `main`, but metadata coverage was overstated. Implemented:
+
+- **Curated the 4 missing ref targets** — `azurerm_key_vault_key`, `azurerm_application_security_group`, `aws_kms_key`, `google_kms_crypto_key`. Broken curated `refTypes`: **7 → 0**.
+- **Metadata sweep #2:** `helpUrl` on every top-level curated attribute (49% → 78% of all attrs; the rest are nested/block children, deferred); `tutorialUrl` to official AWS (`docs.aws.amazon.com`) / GCP (`cloud.google.com`) docs on every AWS/GCP resource's primary field — AWS/GCP had **zero** before.
+- **Enum fix:** `storage_account_type` options now include `StandardSSD_ZRS`, `Premium_ZRS`, `UltraSSD_LRS` (7 places).
+- **Cross-region diagnostics** (`diagnostics.ts`): Azure child-vs-container location mismatch and GCP instance-zone vs subnetwork-region mismatch warn locally; silent when inherited/consistent. +2 tests (`regionDiagnostics.test.ts`, registered in `package.json`).
+- **GCP Region picker** for zone-only resources (drives live zone offerings); **VMSS `sku`** now uses live Azure VM-size offerings; catalogue-loading hint distinguishes loading vs loaded.
+- **Version pins:** azurerm verifiedAgainst → v5.14.0 generated capture; AWS labelled 6.73.0 capture / 6.73.1 declared-unavailable.
+
+Deferred (in spec): per-architecture default region UI, block-parent helpUrls, new Rust offerings payloads (EBS/GCP disk types), Workbench visual pass.
+Checks: `pnpm check` clean; `pnpm test` **520/520 pass**.
+
+---
+
 ### 🔗 Critical Reference Gaps — NOW FIXED
 
 **Azure VM Disk Chain — NOW WORKING:**

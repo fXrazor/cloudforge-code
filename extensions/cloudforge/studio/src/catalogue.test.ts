@@ -41,8 +41,8 @@ test('captured provider types replace aggregate documentation names and invalid 
  assert.equal(names.has('google_compute_instance_iam'),false);
  for(const name of ['google_compute_instance_iam_policy','google_compute_instance_iam_binding','google_compute_instance_iam_member']) {assert.ok(names.has(name),name);}
  const aws=JSON.parse(readFileSync(new URL('../assets/catalogue/aws.json',import.meta.url),'utf8'));
- assert.equal(aws.version,'6.73.0');
- assert.equal(google.entries.length,1396);
+ assert.equal(aws.version,'6.75.0');
+ assert.equal(google.entries.length,1423);
 });
 
 test('service grouping merges parenthetical names and favours the curated representative icon', () => {

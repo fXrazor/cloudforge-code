@@ -128,6 +128,31 @@ test('Stage 3 catalogue adapters parse snapshots, pick newest provider version, 
 	assert.equal(adapted.blocks[1].path, 'blob_properties.delete_retention_policy');
 	assert.equal(adapted.blocks[1].attributes[0].valueType, 'number');
 	assert.ok(adapted.outputs.some(o => o.name === 'primary_access_key' && o.knownAtApply));
+
+	// Phase 4A: preserve writeOnly, optionalComputed, and deprecated on attributes and blocks
+	const withMeta = mapRustFormSchemaToCanvasFormSchema({
+		key: { address: 'registry.terraform.io/hashicorp/azurerm', version: '5.14.0', formatVersion: '1.0', sha256: shaB },
+		form: {
+			kind: 'resource',
+			typeName: 'azurerm_key_vault_secret',
+			block: {
+				attributes: [
+					{ name: 'value_wo', path: 'value_wo', access: 'optional', editor: 'secret', writeOnly: true, sensitive: true },
+					{ name: 'content_type', path: 'content_type', access: 'optionalComputed', editor: 'text' },
+					{ name: 'legacy_flag', path: 'legacy_flag', access: 'optional', editor: 'checkbox', deprecated: true },
+				],
+				blocks: [
+					{ name: 'legacy_block', path: 'legacy_block', deprecated: true, block: { attributes: [], blocks: [] } },
+				],
+			},
+		},
+	});
+	assert.ok(withMeta);
+	assert.equal(withMeta.attributes[0].writeOnly, true);
+	assert.equal(withMeta.attributes[1].access, 'optional');
+	assert.equal(withMeta.attributes[1].optionalComputed, true);
+	assert.equal(withMeta.attributes[2].deprecated, true);
+	assert.equal(withMeta.blocks[0].deprecated, true);
 });
 
 test('Stage 4 validation runner adapter projects Rust poll response with cycle/blocker states into ValidationRun', () => {

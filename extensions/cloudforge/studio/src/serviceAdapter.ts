@@ -91,9 +91,9 @@ const KNOWN_TYPE_TO_KIND: Readonly<Record<string, ResourceKind>> = {
 	google_sql_database_instance: 'database',
 };
 
-export function inferProvider(resourceType: string | null): Provider {
+function explicitCloudProvider(resourceType: string | null | undefined): Provider | undefined {
 	if (!resourceType) {
-		return 'azure';
+		return undefined;
 	}
 	if (resourceType.startsWith('aws_')) {
 		return 'aws';
@@ -101,7 +101,46 @@ export function inferProvider(resourceType: string | null): Provider {
 	if (resourceType.startsWith('google_')) {
 		return 'gcp';
 	}
+	if (resourceType.startsWith('azurerm_') || resourceType.startsWith('azuread_') || resourceType.startsWith('azapi_')) {
+		return 'azure';
+	}
+	return undefined;
+}
+
+export function dominantCloudProvider(nodes: readonly Pick<HostNodeSummary, 'resourceType'>[]): Provider {
+	const counts: Record<Provider, number> = { azure: 0, aws: 0, gcp: 0 };
+	for (const node of nodes) {
+		const provider = explicitCloudProvider(node.resourceType);
+		if (provider) {
+			counts[provider]++;
+		}
+	}
+	if (counts.aws > counts.azure && counts.aws >= counts.gcp) {
+		return 'aws';
+	}
+	if (counts.gcp > counts.azure && counts.gcp > counts.aws) {
+		return 'gcp';
+	}
 	return 'azure';
+}
+
+export function inferProvider(resourceType: string | null, defaultProvider: Provider = 'azure'): Provider {
+	return explicitCloudProvider(resourceType) ?? defaultProvider;
+}
+
+const UTILITY_PROVIDER_PREFIXES = ['random_', 'tls_', 'null_', 'time_', 'local_'];
+
+function thirdPartyFallbackIcon(resourceType: string): string | undefined {
+	if (resourceType.startsWith('helm_')) {
+		return 'icon-library/thesvg/helm.svg';
+	}
+	if (resourceType.startsWith('cloudflare_')) {
+		return 'icon-library/thesvg/cloudflare.svg';
+	}
+	if (UTILITY_PROVIDER_PREFIXES.some(prefix => resourceType.startsWith(prefix))) {
+		return 'icon-library/thesvg/terraform.svg';
+	}
+	return undefined;
 }
 
 /**
@@ -129,6 +168,10 @@ function defaultIconFor(provider: Provider, resourceType: string | null): { read
 	if (palette) {
 		return { icon: palette, fallback: false };
 	}
+	const thirdParty = resourceType ? thirdPartyFallbackIcon(resourceType) : undefined;
+	if (thirdParty) {
+		return { icon: thirdParty, fallback: true };
+	}
 	return { icon: FALLBACK_ICONS[provider], fallback: true };
 }
 
@@ -145,12 +188,15 @@ function friendlyLabelForType(resourceType: string): string {
 		.join(' ');
 }
 
-function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Position, preserved?: Resource): Resource {
-	const provider = inferProvider(node.resourceType);
+function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Position, preserved?: Resource, defaultProvider: Provider = 'azure'): Resource {
+	const provider = inferProvider(node.resourceType, defaultProvider);
 	const isModule = node.kind === 'module';
+	const isData = node.kind === 'data';
 	const mappedKind: ResourceKind = isModule
 		? 'module'
-		: (node.resourceType && KNOWN_TYPE_TO_KIND[node.resourceType]) || 'generic';
+		: isData
+			? 'generic'
+			: (node.resourceType && KNOWN_TYPE_TO_KIND[node.resourceType]) || 'generic';
 	const def = node.resourceType ? getDef(node.resourceType) : undefined;
 	const icon = node.resourceType ? defaultIconFor(provider, node.resourceType) : undefined;
 	// A resource placed from the palette keeps the palette's entry (icon, label, fields) across saves.
@@ -197,6 +243,7 @@ function createResourceFromNode(node: HostNodeSummary, fallbackPosition: Positio
 	return {
 		id: node.id,
 		kind: mappedKind,
+		...(isData ? { blockKind: 'data' as const } : {}),
 		...(catalogue ? { catalogue } : {}),
 		provider,
 		name: node.name,
@@ -427,6 +474,9 @@ function resourceIdentityKey(resource: Resource): string {
 	if (resource.kind === 'module') {
 		return `module:${name}`;
 	}
+	if (resource.blockKind === 'data') {
+		return `data:${resourceDefinition(resource).type}.${name}`;
+	}
 	return `resource:${resourceDefinition(resource).type}.${name}`;
 }
 
@@ -435,6 +485,9 @@ function isCompatiblePrevious(node: HostNodeSummary, candidate: Resource): boole
 		return candidate.kind === 'module';
 	}
 	if (candidate.kind === 'module') {
+		return false;
+	}
+	if ((node.kind === 'data') !== (candidate.blockKind === 'data')) {
 		return false;
 	}
 	return !!node.resourceType && resourceDefinition(candidate).type === node.resourceType;
@@ -595,6 +648,7 @@ export function projectGraphSnapshotToArchitecture(
 	const hasSourceById: Record<string, boolean> = {};
 	const preservedIds = new Set<string>();
 
+	const defaultProvider = dominantCloudProvider(snapshot.nodes);
 	const resources: Resource[] = snapshot.nodes.map((node, index) => {
 		hasSourceById[node.id] = node.hasSource;
 		const previous = matchedPrevious.get(node.id);
@@ -609,7 +663,7 @@ export function projectGraphSnapshotToArchitecture(
 		const fallback: Position = savedPos
 			? { x: savedPos.x, y: savedPos.y }
 			: { x: 80 + (index % 4) * 260, y: 80 + Math.floor(index / 4) * 190 };
-		const resource = createResourceFromNode(node, fallback, previous);
+		const resource = createResourceFromNode(node, fallback, previous, defaultProvider);
 		if (resource.visualParentId && typeof resource.visualParentId === 'string') {
 			resource.visualParentId = oldIdToNewId.get(resource.visualParentId) ?? resource.visualParentId;
 		}
@@ -847,6 +901,15 @@ function resolveResourceIdByAddress(architecture: Architecture, address: string 
 	return exact?.id ?? architecture.resources[0]?.id ?? '';
 }
 
+/** Codes the service gives graph (parser) diagnostics; a validation run reports the same ones again. */
+const GRAPH_DIAGNOSTIC_CODES: ReadonlySet<string> = new Set(['INVALID_TERRAFORM', 'DUPLICATE_DECLARATION', 'UNRESOLVED_REFERENCE', 'GRAPH_LIMIT', 'STATIC_ANALYSIS_WARNING']);
+
+/** The resource whose block starts on that line of that file, if the canvas has it. */
+function resourceIdAtLine(architecture: Architecture, file: string, line: number): string | undefined {
+	const name = file.toLowerCase();
+	return architecture.resources.find(resource => resource.sourceLine === line && resource.sourceFile?.toLowerCase() === name)?.id;
+}
+
 /**
  * Unify Rust graph diagnostics, Stage 3/5 ValidationRun findings, and Stage 9A CLI `validate -json`
  * diagnostics into Studio's Diagnostic model without losing source provenance.
@@ -862,14 +925,16 @@ export function projectHostDiagnostics(
 
 	if (snapshot) {
 		snapshot.diagnostics.forEach((diag, index) => {
+			const at = diag.source;
 			out.push({
-				id: `graph:${index}:${diag.code}`,
-				resourceId: fallbackResourceId,
+				id: `graph:${index}:${diag.code}${at ? `:${at.file}:${at.line}` : ''}`,
+				resourceId: at ? resourceIdAtLine(architecture, at.file, at.line) ?? fallbackResourceId : fallbackResourceId,
 				severity: diag.severity === 'error' ? 'error' : 'warning',
 				code: diag.code,
 				message: diag.message,
 				source: 'graph',
 				sourceRevision: snapshot.sourceRevision,
+				...(at ? { location: { fileName: at.file, line: at.line, ...(at.column ? { column: at.column } : {}) } } : {}),
 			});
 		});
 	}
@@ -877,6 +942,10 @@ export function projectHostDiagnostics(
 	if (validationRun) {
 		for (const nodeResult of Object.values(validationRun.nodeResults)) {
 			for (const finding of nodeResult.findings) {
+				// A validation run repeats the graph's own diagnostics; the graph already listed them once.
+				if (snapshot && GRAPH_DIAGNOSTIC_CODES.has(finding.code)) {
+					continue;
+				}
 				out.push({
 					id: `validation:${finding.id}`,
 					resourceId: finding.nodeId ?? nodeResult.nodeId ?? fallbackResourceId,

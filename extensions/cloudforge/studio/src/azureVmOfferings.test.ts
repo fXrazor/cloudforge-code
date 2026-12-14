@@ -10,6 +10,7 @@ import {
 	aksVersionsStatusNotice,
 	applyVmImageToBlocks,
 	availableZonesForSku,
+	azureVmSkuFieldName,
 	diskSkuRestrictionWarning,
 	diskSkusStatusNotice,
 	filterAzureVmSkus,
@@ -40,7 +41,14 @@ test('normalizeAzureLocation, isAzureVmType, and formatSkuSpecs work cleanly', (
 	assert.equal(normalizeAzureLocation('eastus2'), 'eastus2');
 	assert.equal(isAzureVmType('azurerm_linux_virtual_machine'), true);
 	assert.equal(isAzureVmType('azurerm_windows_virtual_machine'), true);
+	assert.equal(isAzureVmType('azurerm_linux_virtual_machine_scale_set'), true);
+	assert.equal(isAzureVmType('azurerm_windows_virtual_machine_scale_set'), true);
 	assert.equal(isAzureVmType('aws_instance'), false);
+	assert.equal(azureVmSkuFieldName('azurerm_linux_virtual_machine'), 'size');
+	assert.equal(azureVmSkuFieldName('azurerm_windows_virtual_machine'), 'size');
+	assert.equal(azureVmSkuFieldName('azurerm_linux_virtual_machine_scale_set'), 'sku');
+	assert.equal(azureVmSkuFieldName('azurerm_windows_virtual_machine_scale_set'), 'sku');
+	assert.equal(azureVmSkuFieldName('aws_instance'), undefined);
 	assert.equal(formatSkuSpecs(sampleSkus[0]), '2 vCPU · 4 GB · Zones 1,2,3');
 	assert.equal(formatSkuSpecs(sampleSkus[1]), '2 vCPU · 8 GB · Zones 1,2');
 	assert.deepEqual(availableZonesForSku(sampleSkus[1]), ['1', '2']);
@@ -102,4 +110,12 @@ test('disk SKU warnings and applyVmImageToBlocks work cleanly for Azure disks an
 	const updated = applyVmImageToBlocks(added, { ...image, sku: '24_04-lts-gen2' }, 'img-2');
 	assert.equal(updated.length, 1);
 	assert.equal(updated[0].values.sku, '24_04-lts-gen2');
+});
+
+test('regional changes flag unlisted sizes and zones without rejecting expressions or claiming capacity', () => {
+	const regional = { ...okPayload, location: 'eastus2', truncated: true };
+	assert.match(vmSkuRestrictionWarning(regional, 'Standard_D99') ?? '', /eastus2.*partial result/);
+	assert.match(vmSkuRestrictionWarning(regional, 'Standard_B2s', '4') ?? '', /not listed in zone 4/);
+	assert.equal(vmSkuRestrictionWarning(regional, 'var.size'), undefined);
+	assert.equal(vmSkuRestrictionWarning(regional, 'Standard_B2s', 'var.zone'), undefined);
 });

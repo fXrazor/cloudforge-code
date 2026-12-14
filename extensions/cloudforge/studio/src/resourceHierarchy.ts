@@ -10,7 +10,7 @@ import { bindingTarget, fieldTargetPath } from './fieldBindings.ts';
 import { forgetReferenceIndex } from './exclusiveReferences.ts';
 
 const containerCache = new WeakMap<Resource, boolean>();
-const isTerraformContainer = (resource: Resource) => !!getDef(resourceDefinition(resource).type)?.container;
+const isTerraformContainer = (resource: Resource) => resource.blockKind !== 'data' && !!getDef(resourceDefinition(resource).type)?.container;
 /** Cached per resource object: resources are immutable, and this sits on every canvas hot path. */
 export const isResourceContainer = (resource: Resource) => {
 	let value = containerCache.get(resource);
@@ -18,7 +18,7 @@ export const isResourceContainer = (resource: Resource) => {
 	return value;
 };
 export const terraformIdentifier = (resource: Resource) => resource.terraformName ?? resource.name.replace(/[^A-Za-z0-9_-]/g, '_').replace(/^(?=[^A-Za-z_])/, '_');
-export const resourceAddress = (resource: Resource) => resourceDefinition(resource).type + '.' + terraformIdentifier(resource);
+export const resourceAddress = (resource: Resource) => (resource.blockKind === 'data' ? 'data.' : '') + resourceDefinition(resource).type + '.' + terraformIdentifier(resource);
 
 /**
  * Lookups over one resources array, built once and cached by array identity. Every edit makes a new

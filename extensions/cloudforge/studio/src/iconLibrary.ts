@@ -63,6 +63,12 @@ export interface IconFilter { readonly query?: string; readonly collection?: str
  * Ranked search: exact title, then title prefix, then word prefix, then substring of title,
  * aliases, slug or categories. Every word of the query must match somewhere.
  */
+/** A short, ranked strip of icons to offer beside the resource search results. */
+export function searchIconStrip(icons: readonly LibraryIcon[], query: string, limit = 8): LibraryIcon[] {
+	const trimmed = query.trim();
+	return trimmed && limit > 0 ? searchIcons(icons, { query: trimmed }).slice(0, limit) : [];
+}
+
 export function searchIcons(icons: readonly LibraryIcon[], filter: IconFilter): LibraryIcon[] {
 	const words = (filter.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
 	const scoped = icons.filter(icon => (!filter.collection || icon.collection === filter.collection) && (!filter.category || icon.categories.includes(filter.category)));

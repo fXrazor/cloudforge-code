@@ -1,0 +1,347 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/**
+ * FinOps center pages: the sidebar summary and the cost dashboard tab (Cloudcraft-style budget:
+ * category totals, a category/service donut, top resources and line items). No `vscode` import,
+ * so tests load it. All text from the files or the price APIs is escaped; the pages only post
+ * named actions back. Categorical colours follow COST_CATEGORIES in a fixed order (validated
+ * palette, light and dark steps), and every mark also carries a text label or legend entry.
+ */
+
+import { COST_CATEGORIES, HOURS_PER_MONTH, money, resourceTotals, type CostCategory, type CostEstimate, type CostLine, type CurrencyTotal } from './model.ts';
+import { COVERED_TYPES_NOTE } from './rules.ts';
+
+export function escapeHtml(value: string): string {
+	return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' })[character] ?? character);
+}
+
+/** Slot order = COST_CATEGORIES order. Light / dark steps of the validated categorical palette. */
+const SERIES_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const SERIES_DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+
+export function categorySlot(category: CostCategory): number {
+	return COST_CATEGORIES.indexOf(category) + 1;
+}
+
+export type Period = 'month' | 'hour';
+
+export interface FinOpsPage {
+	readonly state: 'empty' | 'loading' | 'ready' | 'error';
+	readonly estimate?: CostEstimate;
+	readonly message?: string;
+	readonly period: Period;
+	readonly currency: string;
+	readonly awsRegion: string;
+	readonly usesAws: boolean;
+	readonly now: number;
+}
+
+function amount(value: number, currency: string, period: Period): string {
+	return period === 'hour' ? money(value / HOURS_PER_MONTH, currency, 4) : money(value, currency);
+}
+
+const PER = (period: Period) => period === 'hour' ? '/h' : '/mo';
+
+function palette(): string {
+	const decl = (set: readonly string[]) => set.map((hex, i) => `--series-${i + 1}: ${hex};`).join(' ');
+	return `body { ${decl(SERIES_LIGHT)} } body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) { ${decl(SERIES_DARK)} }`;
+}
+
+const BASE_CSS = `
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { margin: 0; font: var(--vscode-font-size)/1.45 var(--vscode-font-family); color: var(--vscode-foreground); font-variant-numeric: tabular-nums; }
+::selection { background: var(--vscode-editor-selectionBackground); }
+button, select, input { font: inherit; }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.note { color: var(--vscode-descriptionForeground); font-size: 12px; margin: 2px 0; }
+.mono { font-family: var(--vscode-editor-font-family); font-size: 12px; }
+.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 1px solid transparent; border-radius: 2px; padding: 4px 12px; cursor: pointer; }
+.primary:hover { background: var(--vscode-button-hoverBackground); }
+.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid transparent; border-radius: 2px; padding: 4px 12px; cursor: pointer; }
+.secondary:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-secondaryBackground)); }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.pill { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 16px; border: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.pill.unpriced { color: var(--vscode-editorWarning-foreground, #d29922); border-color: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 50%, transparent); }
+.pill.free { color: var(--vscode-descriptionForeground); }
+.issue { padding: 6px 8px; margin: 8px 0; border-radius: 4px; font-size: 12px; border: 1px solid color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 45%, transparent); background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #d29922) 10%, transparent); }
+.spinner { width: 12px; height: 12px; border: 2px solid var(--vscode-progressBar-background); border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; display: inline-block; vertical-align: -2px; margin-right: 6px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+`;
+
+function head(nonce: string, cspSource: string, css: string): string {
+	return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<style nonce="${nonce}">${palette()}${BASE_CSS}${css}</style></head>`;
+}
+
+function primaryTotal(estimate: CostEstimate | undefined, currency: string): CurrencyTotal | undefined {
+	return estimate?.totals.find(total => total.currency === currency) ?? estimate?.totals[0];
+}
+
+// ---- Donut ----------------------------------------------------------------------------------
+
+function arc(cx: number, cy: number, r0: number, r1: number, a0: number, a1: number): string {
+	const p = (r: number, a: number) => `${(cx + r * Math.sin(a)).toFixed(2)} ${(cy - r * Math.cos(a)).toFixed(2)}`;
+	const large = a1 - a0 > Math.PI ? 1 : 0;
+	return `M${p(r1, a0)}A${r1} ${r1} 0 ${large} 1 ${p(r1, a1)}L${p(r0, a1)}A${r0} ${r0} 0 ${large} 0 ${p(r0, a0)}Z`;
+}
+
+/** Inner ring: categories. Outer ring: services inside each category, same hue. 2px surface gaps. */
+export function donutSvg(total: CurrencyTotal, period: Period, size = 220): string {
+	if (total.monthly <= 0) { return ''; }
+	const c = size / 2;
+	const gap = 0.012;
+	let a = 0;
+	const inner: string[] = [];
+	const outer: string[] = [];
+	for (const cat of total.byCategory) {
+		const span = (cat.monthly / total.monthly) * Math.PI * 2;
+		const slot = categorySlot(cat.category);
+		const share = Math.round((cat.monthly / total.monthly) * 1000) / 10;
+		const label = `${cat.category}: ${amount(cat.monthly, total.currency, period)}${PER(period)} (${share}%)`;
+		inner.push(`<path d="${arc(c, c, c * 0.42, c * 0.68, a + gap, a + Math.max(span - gap, gap * 1.5))}" fill="var(--series-${slot})" data-tip="${escapeHtml(label)}" tabindex="0" role="img" aria-label="${escapeHtml(label)}"><title>${escapeHtml(label)}</title></path>`);
+		let b = a;
+		for (const service of total.byService.filter(s => s.category === cat.category)) {
+			const sSpan = (service.monthly / total.monthly) * Math.PI * 2;
+			const sLabel = `${service.service}: ${amount(service.monthly, total.currency, period)}${PER(period)}`;
+			outer.push(`<path d="${arc(c, c, c * 0.72, c * 0.96, b + gap, b + Math.max(sSpan - gap, gap * 1.5))}" fill="var(--series-${slot})" fill-opacity="0.62" data-tip="${escapeHtml(sLabel)}"><title>${escapeHtml(sLabel)}</title></path>`);
+			b += sSpan;
+		}
+		a += span;
+	}
+	// Fit the total inside the hole (about 0.6 em per tabular digit), never past 18px.
+	const centre = amount(total.monthly, total.currency, period);
+	const centreFont = Math.min(18, Math.floor((c * 0.42 * 2 * 0.78) / (centre.length * 0.6)));
+	return `<svg class="donut" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="group" aria-label="Cost share by category (inner ring) and service (outer ring)">${outer.join('')}${inner.join('')}<text x="${c}" y="${c - 4}" text-anchor="middle" class="donut-total" font-size="${centreFont}">${escapeHtml(centre)}</text><text x="${c}" y="${c + 14}" text-anchor="middle" class="donut-sub">${period === 'hour' ? 'per hour' : 'per month'}</text></svg>`;
+}
+
+// ---- Sidebar --------------------------------------------------------------------------------
+
+export function buildFinOpsSidebarHtml(page: FinOpsPage, nonce: string, cspSource: string): string {
+	const estimate = page.estimate;
+	const total = primaryTotal(estimate, page.currency);
+	let body: string;
+	if (page.state === 'empty') {
+		body = `<p class="lead">Open an architecture to estimate what it costs to run.</p><p class="note">CloudForge reads sizes, tiers and counts from your Terraform and looks up list prices for each region.</p>`;
+	} else if (page.state === 'loading' && !estimate) {
+		body = `<p class="status" role="status"><span class="spinner" aria-hidden="true"></span>Looking up list prices…</p>`;
+	} else if (page.state === 'error' && !estimate) {
+		body = `<p class="issue" role="alert">${escapeHtml(page.message ?? 'The estimate could not be built.')}</p>`;
+	} else if (estimate) {
+		const totals = estimate.totals.length
+			? estimate.totals.map(t => `<div class="total"><span class="big">${escapeHtml(amount(t.monthly, t.currency, page.period))}</span><span class="per">${PER(page.period)}</span></div>`).join('')
+			: '<div class="total"><span class="big muted">No priced resources</span></div>';
+		const bar = total && total.monthly > 0 ? `<div class="stack" role="img" aria-label="${escapeHtml(total.byCategory.map(c => `${c.category} ${amount(c.monthly, total.currency, page.period)}`).join(', '))}">${total.byCategory.map(c => `<span style="flex:${c.monthly.toFixed(4)}" class="seg s${categorySlot(c.category)}" title="${escapeHtml(`${c.category}: ${amount(c.monthly, total.currency, page.period)}`)}"></span>`).join('')}</div>
+<ul class="cats">${total.byCategory.map(c => `<li><span class="swatch s${categorySlot(c.category)}"></span><span class="name">${escapeHtml(c.category)}</span><span class="val">${escapeHtml(amount(c.monthly, total.currency, page.period))}</span></li>`).join('')}</ul>` : '';
+		const top = total ? resourceTotals(estimate, total.currency).slice(0, 5) : [];
+		const unpriced = [...new Set(estimate.lines.filter(l => l.status === 'unpriced').map(l => l.address))];
+		body = `<section aria-label="Estimated total">${totals}<p class="note">List prices × quantities in your Terraform. Not a bill.</p>${bar}</section>
+${top.length ? `<h2>Top costs</h2><ul class="top">${top.map(r => `<li><span class="swatch s${categorySlot(r.category)}"></span><span class="mono addr" title="${escapeHtml(r.address)}">${escapeHtml(r.address)}</span><span class="val">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`).join('')}</ul>` : ''}
+<h2>Coverage</h2><p class="note">${estimate.pricedResources} of ${estimate.resources} resources priced${unpriced.length ? ` · <strong class="warn-text">${unpriced.length} not estimated</strong>` : ''}.</p>
+${unpriced.length ? `<details><summary>Not estimated</summary><ul class="top">${unpriced.slice(0, 20).map(a => `<li><span class="mono addr" title="${escapeHtml(a)}">${escapeHtml(a)}</span></li>`).join('')}</ul></details>` : ''}
+${estimate.sourceIssues.map(issue => `<p class="issue">${escapeHtml(issue)}</p>`).join('')}
+${page.state === 'loading' ? '<p class="note" role="status"><span class="spinner" aria-hidden="true"></span>Refreshing…</p>' : ''}`;
+	} else {
+		body = '';
+	}
+	return `${head(nonce, cspSource, `
+body { display: flex; flex-direction: column; }
+main { flex: 1; overflow: auto; padding: 8px 12px 12px; }
+footer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border)); }
+footer .primary { flex: 1; }
+h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 16px 0 4px; color: var(--vscode-sideBarTitle-foreground, var(--vscode-foreground)); }
+.lead { margin: 8px 0 4px; }
+.total { display: flex; align-items: baseline; gap: 4px; }
+.big { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+.big.muted { font-size: 14px; font-weight: 500; color: var(--vscode-descriptionForeground); }
+.per { color: var(--vscode-descriptionForeground); }
+.stack { display: flex; gap: 2px; height: 8px; margin: 10px 0 6px; border-radius: 4px; overflow: hidden; }
+.seg { min-width: 2px; }
+${COST_CATEGORIES.map((_, i) => `.s${i + 1} { background: var(--series-${i + 1}); }`).join(' ')}
+ul { list-style: none; margin: 0; padding: 0; }
+.cats li, .top li { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
+.name { flex: 1; } .val { margin-left: auto; white-space: nowrap; }
+.addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.warn-text { color: var(--vscode-editorWarning-foreground, #d29922); font-weight: 500; }
+summary { cursor: pointer; font-size: 12px; color: var(--vscode-descriptionForeground); margin: 4px 0; }
+.status { display: flex; align-items: center; }
+`)}<body><main>${body}</main>
+<footer><button type="button" class="primary" data-action="openDashboard"${page.state === 'empty' ? ' disabled' : ''}>Open cost dashboard</button><button type="button" class="secondary" data-action="refresh" title="Look up prices again"${page.state === 'empty' ? ' disabled' : ''}>Refresh</button></footer>
+<script nonce="${nonce}">
+const vscode = acquireVsCodeApi();
+document.addEventListener('click', e => { const t = e.target.closest('[data-action]'); if (t && !t.disabled) { vscode.postMessage({ type: t.dataset.action }); } });
+</script></body></html>`;
+}
+
+// ---- Dashboard ------------------------------------------------------------------------------
+
+function lineRow(line: CostLine, page: FinOpsPage): string {
+	const status = line.status === 'priced' && line.monthly !== undefined && line.price
+		? `<td class="num strong">${escapeHtml(amount(line.monthly, line.price.currency, page.period))}</td>`
+		: line.status === 'free' ? '<td class="num"><span class="pill free">Free</span></td>' : '<td class="num"><span class="pill unpriced">Not estimated</span></td>';
+	const qty = line.quantity !== undefined ? `${line.quantity}${line.unit === 'hour' ? ' h' : line.unit === 'GB-month' ? ' GB' : ''}` : '—';
+	const rate = line.price ? `${escapeHtml(line.price.rate)} ${escapeHtml(line.price.currency)}/${line.unit === 'hour' ? 'h' : line.unit === 'GB-month' ? 'GB-mo' : 'mo'}` : '—';
+	const detail = [
+		...line.assumptions,
+		...(line.reason ? [line.reason] : []),
+		...(line.price ? [`${line.price.source}${line.price.meter ? ` · ${line.price.meter}` : ''}${line.price.effectiveFrom ? ` · effective ${line.price.effectiveFrom.slice(0, 10)}` : ''}`] : []),
+	];
+	const search = [line.address, line.service, line.sku, line.region ?? '', line.category, line.component].join(' ').toLowerCase();
+	return `<tr data-cat="${escapeHtml(line.category)}" data-status="${line.status}" data-search="${escapeHtml(search)}">
+<td><span class="swatch" style="background: var(--series-${categorySlot(line.category)})"></span></td>
+<td><div class="mono addr" title="${escapeHtml(line.address)}">${escapeHtml(line.address)}</div><div class="note">${escapeHtml(line.component)} · ${escapeHtml(line.service)}</div>${detail.length ? `<details class="why"><summary>Details</summary><ul>${detail.map(d => `<li>${escapeHtml(d)}</li>`).join('')}</ul></details>` : ''}</td>
+<td>${escapeHtml(line.sku)}</td>
+<td>${line.region ? `${escapeHtml(line.region)}${line.regionAssumed ? ' <span class="pill" title="From the AWS region setting">assumed</span>' : ''}` : '<span class="note">—</span>'}</td>
+<td class="num">${escapeHtml(qty)}</td>
+<td class="num">${line.multiplier ?? '—'}</td>
+<td class="num mono">${rate}</td>
+${status}</tr>`;
+}
+
+export function buildFinOpsDashboardHtml(page: FinOpsPage, nonce: string, cspSource: string): string {
+	const estimate = page.estimate;
+	const total = primaryTotal(estimate, page.currency);
+	const controls = `<div class="controls" role="toolbar" aria-label="Estimate options">
+<div class="seg-toggle" role="group" aria-label="Period"><button type="button" data-period="month" aria-pressed="${page.period === 'month'}">Monthly</button><button type="button" data-period="hour" aria-pressed="${page.period === 'hour'}">Hourly</button></div>
+<label>Currency <select id="currency">${['USD', 'GBP', 'EUR'].map(c => `<option${c === page.currency ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+${page.usesAws ? `<label title="AWS resources take their region from the provider block, which CloudForge does not read for prices">AWS region <input id="awsRegion" class="mono" value="${escapeHtml(page.awsRegion)}" size="12" spellcheck="false"></label>` : ''}
+<button type="button" class="secondary" data-action="refresh">Refresh prices</button>
+<button type="button" class="secondary" data-action="exportCsv"${estimate ? '' : ' disabled'}>Export CSV</button>
+<button type="button" class="secondary" data-action="exportJson"${estimate ? '' : ' disabled'} title="Estimate records in the CloudForge cost-data contract">Export JSON</button>
+</div>`;
+	let body: string;
+	if (!estimate) {
+		body = page.state === 'loading'
+			? '<div class="skeleton" role="status" aria-label="Looking up list prices"><div></div><div></div><div></div></div>'
+			: `<p class="issue" role="${page.state === 'error' ? 'alert' : 'status'}">${escapeHtml(page.message ?? 'Open an architecture to estimate its cost.')}</p>`;
+	} else {
+		const multi = estimate.totals.length > 1 ? `<p class="note">Totals stay per currency (AWS lists USD only); CloudForge does not convert. Charts show ${escapeHtml(total!.currency)}.</p>` : '';
+		const categories = total
+			? `<table class="cats" aria-label="Totals by category"><tbody>${total.byCategory.map(c => `<tr><th scope="row"><span class="swatch" style="background: var(--series-${categorySlot(c.category)})"></span>${escapeHtml(c.category)}</th><td class="num">${escapeHtml(amount(c.monthly, total.currency, page.period))}<span class="per">${PER(page.period)}</span></td><td class="num share">${Math.round((c.monthly / total.monthly) * 1000) / 10}%</td></tr>`).join('')}</tbody>
+<tfoot>${estimate.totals.map(t => `<tr><th scope="row">Total${estimate.totals.length > 1 ? ` (${escapeHtml(t.currency)})` : ''}</th><td class="num grand">${escapeHtml(amount(t.monthly, t.currency, page.period))}<span class="per">${PER(page.period)}</span></td><td></td></tr>`).join('')}</tfoot></table>`
+			: '<p class="lead">Nothing in this architecture has a list price yet.</p>';
+		const top = total ? resourceTotals(estimate, total.currency).slice(0, 8) : [];
+		const max = top[0]?.monthly ?? 0;
+		const bars = top.length ? `<ol class="bars" aria-label="Top resources by cost">${top.map(r => {
+			const label = `${r.address}: ${amount(r.monthly, total!.currency, page.period)}${PER(page.period)}`;
+			return `<li data-tip="${escapeHtml(label)}"><span class="mono addr" title="${escapeHtml(r.address)}">${escapeHtml(r.address)}</span><span class="track"><span class="fill" style="width:${Math.max(1, (r.monthly / max) * 100).toFixed(2)}%; background: var(--series-${categorySlot(r.category)})"></span></span><span class="num">${escapeHtml(amount(r.monthly, total!.currency, page.period))}</span></li>`;
+		}).join('')}</ol>` : '';
+		const unpricedCount = new Set(estimate.lines.filter(l => l.status === 'unpriced').map(l => l.address)).size;
+		const usedCats = COST_CATEGORIES.filter(c => estimate.lines.some(l => l.category === c));
+		const sources = [...new Set(estimate.lines.flatMap(l => l.price ? [`${l.price.source}${l.price.effectiveFrom ? `, effective ${l.price.effectiveFrom.slice(0, 10)}` : ''}`] : []))];
+		body = `
+<section class="summary">
+	<div class="panel totals"><h2>Budget by category</h2>${multi}${categories}
+		<p class="note">${estimate.pricedResources} of ${estimate.resources} resources priced${unpricedCount ? ` · <button type="button" class="link" data-show="unpriced">${unpricedCount} not estimated</button>` : ''}</p></div>
+	<div class="panel chart">${total ? donutSvg(total, page.period) : ''}<ul class="legend">${(total?.byCategory ?? []).map(c => `<li><span class="swatch" style="background: var(--series-${categorySlot(c.category)})"></span>${escapeHtml(c.category)}</li>`).join('')}</ul><p class="note">Inner ring: category. Outer ring: service.</p></div>
+	${bars ? `<div class="panel"><h2>Top resources</h2>${bars}</div>` : ''}
+</section>
+${estimate.sourceIssues.map(issue => `<p class="issue" role="note">${escapeHtml(issue)}</p>`).join('')}
+${estimate.truncated ? '<p class="issue">The architecture is larger than the service returns values for; some resources are missing from this estimate.</p>' : ''}
+<section class="panel items"><div class="items-head"><h2>Line items</h2>
+<div class="filters"><input type="search" id="filter" placeholder="Filter by resource, SKU, region" aria-label="Filter line items">
+<div class="chips" role="group" aria-label="Category">${usedCats.map(c => `<button type="button" class="chip" data-cat="${escapeHtml(c)}" aria-pressed="false"><span class="swatch" style="background: var(--series-${categorySlot(c)})"></span>${escapeHtml(c)}</button>`).join('')}<button type="button" class="chip" data-status="unpriced" aria-pressed="false">Not estimated</button></div></div></div>
+<div class="table-wrap"><table class="lines"><thead><tr><th aria-label="Category"></th><th>Resource</th><th>SKU</th><th>Region</th><th class="num">Qty / mo</th><th class="num">Count</th><th class="num">List rate</th><th class="num">${page.period === 'hour' ? 'Per hour' : 'Per month'}</th></tr></thead>
+<tbody>${estimate.lines.map(line => lineRow(line, page)).join('')}</tbody></table><p class="note" id="no-rows" hidden>No line items match.</p></div></section>
+<footer class="sources"><p class="note"><strong>How this is calculated.</strong> List (pay-as-you-go) rates × the quantities in your Terraform: ${HOURS_PER_MONTH} hours a month for always-on resources, sizes and counts as written. Not included: discounts, reservations and savings plans, credits, taxes, support, data transfer and usage you have not stated. Usage-billed services are listed as not estimated, never as zero.</p>
+${sources.length ? `<p class="note">Prices: ${escapeHtml(sources.join('; '))}. Looked up ${escapeHtml(new Date(estimate.createdAt).toLocaleString())}; cached for 24 hours.</p>` : ''}
+<p class="note">${escapeHtml(COVERED_TYPES_NOTE)}</p></footer>`;
+	}
+	return `${head(nonce, cspSource, `
+body { padding: 0 24px 24px; max-width: 1280px; margin: 0 auto; box-sizing: border-box; }
+header.top { position: sticky; top: 0; z-index: 2; background: var(--vscode-editor-background); padding: 16px 0 12px; border-bottom: 1px solid var(--vscode-panel-border); display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.sub { margin: 2px 0 0; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.controls label { display: flex; align-items: center; gap: 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
+select, input { color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 2px; padding: 3px 6px; }
+.seg-toggle { display: inline-flex; border: 1px solid var(--vscode-panel-border); border-radius: 4px; overflow: hidden; }
+.seg-toggle button { background: transparent; color: inherit; border: 0; padding: 4px 10px; cursor: pointer; }
+.seg-toggle button[aria-pressed="true"] { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.summary { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(260px, 300px) minmax(280px, 1.2fr); gap: 16px; margin: 16px 0; align-items: start; }
+@media (max-width: 980px) { .summary { grid-template-columns: 1fr 1fr; } .summary > :last-child { grid-column: 1 / -1; } }
+@media (max-width: 640px) { .summary { grid-template-columns: 1fr; } }
+.panel { padding: 16px; border-radius: 12px; background: var(--vscode-sideBar-background, var(--vscode-editorWidget-background)); }
+.cats { width: 100%; border-collapse: collapse; }
+.cats th { text-align: left; font-weight: 400; padding: 6px 0; display: flex; align-items: center; gap: 8px; }
+.cats td { padding: 6px 0 6px 12px; }
+.cats tbody tr + tr th, .cats tbody tr + tr td { border-top: 1px solid var(--vscode-panel-border); }
+.cats td.num:not(.share) { font-size: 16px; font-weight: 600; }
+.cats .share { color: var(--vscode-descriptionForeground); font-size: 12px; width: 48px; }
+.cats tfoot th, .cats tfoot td { border-top: 2px solid var(--vscode-foreground); padding-top: 10px; font-weight: 600; }
+.grand { font-size: 22px !important; }
+.per { font-size: 12px; font-weight: 400; color: var(--vscode-descriptionForeground); margin-left: 2px; }
+.num { text-align: right; white-space: nowrap; }
+.chart { display: flex; flex-direction: column; align-items: center; }
+.donut path { stroke: var(--vscode-sideBar-background, var(--vscode-editorWidget-background)); stroke-width: 1; cursor: default; }
+.donut path:hover, .donut path:focus { fill-opacity: 1; filter: brightness(1.08); outline: none; }
+.donut-total { font-weight: 600; fill: var(--vscode-foreground); }
+.donut-sub { font-size: 11px; fill: var(--vscode-descriptionForeground); }
+.legend { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: center; font-size: 12px; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.bars { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.bars li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(60px, 1fr) auto; gap: 8px; align-items: center; }
+.track { height: 8px; background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); border-radius: 4px; overflow: hidden; }
+.fill { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+.addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.items { margin-top: 16px; padding: 0; }
+.items-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 16px 8px; }
+.items-head h2 { margin: 0; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.filters input { width: 220px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--vscode-panel-border); background: transparent; color: inherit; cursor: pointer; font-size: 12px; }
+.chip[aria-pressed="true"] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); border-color: var(--vscode-focusBorder); }
+.table-wrap { overflow-x: auto; padding: 0 0 8px; }
+.lines { width: 100%; border-collapse: collapse; font-size: 12px; }
+.lines th { text-align: left; font-weight: 600; color: var(--vscode-descriptionForeground); padding: 6px 8px; border-bottom: 1px solid var(--vscode-panel-border); position: sticky; top: 0; background: var(--vscode-sideBar-background, var(--vscode-editorWidget-background)); }
+.lines th.num { text-align: right; }
+.lines td { padding: 8px; border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); vertical-align: top; }
+.lines td:first-child { padding-right: 0; width: 10px; } .lines td:first-child .swatch { margin-top: 4px; }
+.lines td:nth-child(2) { max-width: 360px; }
+.lines tr:hover td { background: var(--vscode-list-hoverBackground); }
+.strong { font-weight: 600; font-size: 13px; }
+.why summary { cursor: pointer; color: var(--vscode-textLink-foreground); font-size: 11px; margin-top: 2px; }
+.why ul { margin: 4px 0 0 16px; padding: 0; color: var(--vscode-descriptionForeground); }
+.link { background: none; border: 0; padding: 0; color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.lead { margin: 8px 0; }
+.sources { margin-top: 16px; }
+.skeleton { display: grid; grid-template-columns: 1fr 300px 1.2fr; gap: 16px; margin: 16px 0; }
+.skeleton div { height: 220px; border-radius: 12px; background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); }
+#tip { position: fixed; pointer-events: none; z-index: 5; padding: 4px 8px; border-radius: 4px; font-size: 12px; background: var(--vscode-editorHoverWidget-background); color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-editorHoverWidget-border); box-shadow: 0 2px 8px rgba(0,0,0,.24); }
+`)}<body>
+<header class="top"><div><h1>Cost estimate${estimate ? ` · ${escapeHtml(estimate.architectureName)}` : ''}</h1><p class="sub">List prices for each resource's region and SKU. An estimate, not a bill.${page.state === 'loading' && estimate ? ' <span class="spinner" aria-hidden="true"></span>Refreshing…' : ''}</p></div>${controls}</header>
+<main>${body}</main>
+<div id="tip" role="tooltip" hidden></div>
+<script nonce="${nonce}">
+const vscode = acquireVsCodeApi();
+document.addEventListener('click', e => {
+	const a = e.target.closest('[data-action]'); if (a && !a.disabled) { vscode.postMessage({ type: a.dataset.action }); return; }
+	const p = e.target.closest('[data-period]'); if (p) { vscode.postMessage({ type: 'period', value: p.dataset.period }); return; }
+	const chip = e.target.closest('.chip'); if (chip) { chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true')); applyFilter(); return; }
+	const show = e.target.closest('[data-show]'); if (show) { document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.status === 'unpriced'))); applyFilter(); document.querySelector('.items').scrollIntoView({ behavior: 'smooth' }); }
+});
+const currency = document.getElementById('currency'); if (currency) { currency.addEventListener('change', () => vscode.postMessage({ type: 'currency', value: currency.value })); }
+const region = document.getElementById('awsRegion'); if (region) { region.addEventListener('change', () => vscode.postMessage({ type: 'awsRegion', value: region.value.trim() })); }
+const filter = document.getElementById('filter');
+function applyFilter() {
+	const q = (filter && filter.value || '').trim().toLowerCase();
+	const cats = [...document.querySelectorAll('.chip[data-cat][aria-pressed="true"]')].map(c => c.dataset.cat);
+	const unpricedOnly = !!document.querySelector('.chip[data-status="unpriced"][aria-pressed="true"]');
+	let shown = 0;
+	document.querySelectorAll('.lines tbody tr').forEach(tr => { const ok = (!q || tr.dataset.search.includes(q)) && (!cats.length || cats.includes(tr.dataset.cat)) && (!unpricedOnly || tr.dataset.status === 'unpriced'); tr.hidden = !ok; if (ok) { shown++; } });
+	const none = document.getElementById('no-rows'); if (none) { none.hidden = shown > 0; }
+}
+if (filter) { filter.addEventListener('input', applyFilter); }
+const tip = document.getElementById('tip');
+document.addEventListener('pointermove', e => { const t = e.target.closest && e.target.closest('[data-tip]'); if (!t) { tip.hidden = true; return; } tip.textContent = t.dataset.tip; tip.hidden = false; const x = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px'; });
+document.addEventListener('focusin', e => { const t = e.target.closest && e.target.closest('[data-tip]'); if (t) { const r = t.getBoundingClientRect(); tip.textContent = t.dataset.tip; tip.hidden = false; tip.style.left = r.left + 'px'; tip.style.top = (r.bottom + 6) + 'px'; } });
+document.addEventListener('focusout', () => { tip.hidden = true; });
+</script></body></html>`;
+}

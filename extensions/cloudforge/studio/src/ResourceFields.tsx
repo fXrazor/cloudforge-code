@@ -2,9 +2,11 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { listedRegion } from './regionMatch.ts';
-import { Code2, Trash2 } from 'lucide-react';
-import { useState, type Dispatch } from 'react';
+import { listedRegion, regionPatch } from './regionMatch.ts';
+import { Code2, ExternalLink, Trash2 } from 'lucide-react';
+import { VmSkuPicker } from './VmSkuPicker.tsx';
+import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
+import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { ResourceIconPicker } from './ResourceIconPicker.tsx';
@@ -28,10 +30,10 @@ export type AddChildResourceOptions = {
 	variableId?: string;
 	availabilityZone?: string;
 };
-import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
-import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
-import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, filterAzureVmSkus, formatSkuSpecs, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
+import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmPricesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
+import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
 import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, filterAwsRdsClasses, filterAzurePostgresSkus, filterGcpSqlTiers, formatAzurePostgresSkuSpecs, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
@@ -39,12 +41,12 @@ import { AWS_AZ_RESOURCE_TYPES, GCP_ZONE_RESOURCE_TYPES, awsAzsStatusNotice, azu
 import { awsVpcsNotice, azureResourceGroupsNotice, filterAwsVpcs, filterAzureResourceGroups, filterGcpNetworks, gcpNetworksNotice } from './inventoryOfferings.ts';
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
-import { getDef, indexedVersion } from './cloudlab-core/catalog/index.ts';
+import { catalogRevision, getDef, indexedVersion, providerIndexLoaded, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { providerFormEvidence } from './providerCatalogue.ts';
 import { fieldLabel } from './fieldLabel.ts';
-import { classifyFieldTier, groupFieldsByTier, type FormTier } from './formTiers.ts';
+import { classifyFieldTier, groupFieldsByTier, isConnectionField, requiredProgress, sectionOpenState, type FormTier } from './formTiers.ts';
 import { additionalTerraformItems, dynamicBlockConfigured, extraFieldValue, terraformValueText, withExtraFieldValue, withoutExtraFieldValue } from './additionalTerraform.ts';
-import type { VariableDefinition } from './variables.ts';
+import { isSensitiveExpression, isSensitiveProperty, type VariableDefinition } from './variables.ts';
 
 // Visibility only: leave optional capacity unset until the user supplies a value.
 const primaryParameters: Readonly<Record<string, readonly string[]>> = {
@@ -68,6 +70,9 @@ export interface ResourceModuleInspectionProps {
 export interface AzureVmOfferingsProps {
 	readonly byLocation: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmSizesPayload | null }>>;
 	readonly onLoad: (location: string, refresh?: boolean) => void;
+	/** Public list prices per region; optional so offline Studio keeps working without them. */
+	readonly pricesByLocation?: Readonly<Record<string, { readonly loading: boolean; readonly data: HostAzureVmPricesPayload | null }>>;
+	readonly onLoadPrices?: (location: string, refresh?: boolean) => void;
 }
 
 export interface AzureAksOfferingsProps {
@@ -177,8 +182,9 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
 export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
-	const [skuQuery, setSkuQuery] = useState('');
-	const [hideRestrictedSkus, setHideRestrictedSkus] = useState(false);
+	const [skuQueries, setSkuQueries] = useState<Record<string, string>>({});
+	const queryFor = (key: string) => skuQueries[key] ?? '';
+	const setQueryFor = (key: string, value: string) => setSkuQueries(prev => ({ ...prev, [key]: value }));
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[typeName];
 	const properties = editableFields(resource, liveSchemas);
@@ -186,17 +192,33 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const formEvidence = providerFormEvidence(typeName);
 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
+	const regionField = regionAttribute(resource);
+	const currentRegion = (regionField && resource.settings[regionField]) || resource.region;
 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
-	const vmLocation = isAzureVmType(typeName) ? normalizeAzureLocation(resource.region) : '';
+	useSyncExternalStore(subscribeCatalog, catalogRevision);
+	const catalogueLoaded = providerIndexLoaded(resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : 'aws');
+	const vmSkuField = azureVmSkuFieldName(typeName);
+	const vmLocation = isAzureVmType(typeName) ? normalizeAzureLocation(currentRegion) : '';
 	const vmOfferingState = vmLocation && azureVmOfferings ? azureVmOfferings.byLocation[vmLocation] : undefined;
 	const vmOfferingPayload = vmOfferingState?.data ?? undefined;
-	const selectedVmSize = (resource.settings.size ?? resource.settings.Size ?? '').trim();
+	const selectedVmSize = (vmSkuField ? (resource.settings[vmSkuField] ?? resource.settings.Size ?? '') : '').trim();
 	const selectedVmZone = (resource.settings.zone ?? resource.settings.Zone ?? '').trim();
 	const matchedVmSku = vmOfferingPayload?.status === 'ok' && selectedVmSize
 		? vmOfferingPayload.skus.find(sku => sku.name.toLowerCase() === selectedVmSize.toLowerCase())
 		: undefined;
 	const liveVmZones = availableZonesForSku(matchedVmSku);
 	const vmRestrictionWarning = vmSkuRestrictionWarning(vmOfferingPayload, selectedVmSize, selectedVmZone);
+	const vmPriceState = vmLocation && azureVmOfferings?.pricesByLocation ? azureVmOfferings.pricesByLocation[vmLocation] : undefined;
+	const vmPrices = vmPriceState?.data ?? null;
+	const vmOs = vmPriceOs(typeName);
+	const selectedVmPrice = vmSkuPrice(vmPrices, selectedVmSize, vmOs);
+	const loadVmPrices = azureVmOfferings?.onLoadPrices;
+	// List prices are public and need no sign-in, so fetch them once per region as soon as a VM is shown.
+	useEffect(() => {
+		if (vmLocation && loadVmPrices && !vmPriceState) {
+			loadVmPrices(vmLocation);
+		}
+	}, [vmLocation, loadVmPrices, vmPriceState]);
 	function binding(target: FieldTarget) {
 		return fieldState(resource,architecture,target,dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform);
 	}
@@ -208,16 +230,35 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
   const path = fieldTargetPath(resource,{kind:'setting',name}).join('.');
   const definition = path === 'zone' && liveVmZones.length > 0 && baseDefinition ? { ...baseDefinition, options: liveVmZones } : baseDefinition;
   if (isComputedField(liveSchema, path, resource)) { return <ProviderOutput key={name} name={name} value={value}/>; }
+  const sensitiveField = isSensitiveProperty(definition?.name ?? name, definition?.sensitive) || isSensitiveProperty(name, definition?.sensitive);
   const unset=()=>{const settings={...resource.settings};delete settings[name];dispatch({type:'update',id:resource.id,patch:{settings}});};
-  const update=(value:string)=>{if(!value.trim()&&definition?.type!=='string'){unset();return;}dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[name]:value}}});};
+  const update=(value:string)=>{if(sensitiveField&&value.trim()&&!isSensitiveExpression(value)){return;}if(!value.trim()&&definition?.type!=='string'){unset();return;}dispatch({type:'update',id:resource.id,patch:{settings:{...resource.settings,[name]:value}}});};
   let display = value;
   if (!resource.catalogue && definition?.type === 'list') { try { JSON.parse(value); } catch { display = JSON.stringify([value]); } }
   if (!resource.catalogue && definition?.type === 'bool' && ['Enabled','Disabled'].includes(value)) { display = value === 'Enabled' ? 'true' : 'false'; }
   const address = addressHint(architecture, resource, path);
   const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
-  const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} {...binding({kind:'setting',name})} />;
-  if (path === 'size' && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
-   const filteredSkus = vmOfferingPayload?.status === 'ok' ? filterAzureVmSkus(vmOfferingPayload.skus, skuQuery, !hideRestrictedSkus, 50) : [];
+  const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} compactHint={!primaryParameters[typeName]?.includes(path) && classifyFieldTier(baseDefinition) !== 'essential'} {...binding({kind:'setting',name})} />;
+  const staleRegionWarning = (() => {
+   const val = display.trim();
+   if (!val || /\$\{|^(var|local|data|module)\./i.test(val)) { return undefined; }
+   if (path === 'availability_zone' && typeName.startsWith('aws_')) {
+    const awsRegion = normalizeAwsRegion(currentRegion);
+    if (awsRegion && !val.toLowerCase().startsWith(awsRegion)) {
+     return `Availability zone "${val}" does not match region "${awsRegion}". Choose a zone in ${awsRegion} or update the resource region.`;
+    }
+   }
+   if (path === 'zone' && typeName.startsWith('google_')) {
+    const gcpLoc = normalizeGcpLocation(currentRegion);
+    const gcpRegion = gcpLoc.replace(/-[a-z]$/, '');
+    if (gcpRegion && !val.toLowerCase().startsWith(gcpRegion + '-')) {
+     return `Zone "${val}" does not match region "${gcpRegion}". Choose a zone in ${gcpRegion} or update the resource region.`;
+    }
+   }
+   return undefined;
+  })();
+  const fieldQuery = queryFor(path);
+  if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
     <div className="live-sku-panel">
@@ -225,27 +266,14 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       <button type="button" className="quiet-button" disabled={!!vmOfferingState?.loading} onClick={() => azureVmOfferings.onLoad(vmLocation, !!vmOfferingPayload)}>
        {vmOfferingState?.loading ? 'Loading live SKUs…' : vmOfferingPayload ? 'Refresh live SKUs (' + vmLocation + ')' : 'Load live SKUs (' + vmLocation + ')'}
       </button>
-      {vmOfferingPayload?.status === 'ok' && (
-       <label className="live-sku-toggle"><input type="checkbox" checked={hideRestrictedSkus} onChange={event => setHideRestrictedSkus(event.target.checked)} /> Hide restricted</label>
-      )}
      </div>
+     {selectedVmPrice && <p className="field-help live-sku-selected-price" title={vmPricesNotice(vmPrices, vmOs)}>{selectedVmSize}: about {selectedVmPrice.label} list price ({vmOs === 'windows' ? 'Windows' : 'Linux'}, pay-as-you-go, {vmLocation})</p>}
+     {!selectedVmPrice && vmPrices && selectedVmSize && (vmPrices.status === 'ok' || vmPrices.status === 'partial') && <p className="field-help">No list price found for {selectedVmSize} in {vmLocation}.</p>}
+     {vmPrices && (vmPrices.status === 'unavailable' || vmPrices.status === 'disabled') && <p className="field-help">{vmPricesNotice(vmPrices, vmOs)}{vmPrices.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
      {vmOfferingPayload && <p className="field-help">{vmSizesStatusNotice(vmOfferingPayload)}</p>}
      {vmOfferingPayload?.status === 'ok' && (
-      <>
-       <input type="search" className="live-sku-search" aria-label="Filter Azure VM SKUs" placeholder="Filter SKUs (e.g. D2s_v5, B2s)" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} />
-       <ul className="live-sku-list" aria-label={'Azure VM SKUs in ' + vmLocation}>
-        {filteredSkus.map(sku => (
-         <li key={sku.name}>
-          <button type="button" className={'live-sku-item' + (sku.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(sku.name)}>
-           <span className="live-sku-name">{sku.name}{sku.restricted && <em className="live-sku-badge">Restricted</em>}</span>
-           <span className="live-sku-specs">{formatSkuSpecs(sku) || (sku.family ?? '')}</span>
-          </button>
-         </li>
-        ))}
-        {filteredSkus.length === 0 && <li className="field-help">No SKUs match "{skuQuery}".</li>}
-       </ul>
-      </>
+      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} prices={vmPrices} os={vmOs} />
      )}
     </div>
    </div>;
@@ -319,7 +347,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const ec2State = awsRegion ? awsInstanceTypeOfferings.byRegion[awsRegion] : undefined;
    const ec2Payload = ec2State?.data ?? undefined;
    if (awsRegion) {
-    const filteredTypes = ec2Payload?.status === 'ok' ? filterAwsInstanceTypes(ec2Payload.instanceTypes, skuQuery, 50) : [];
+    const filteredTypes = ec2Payload?.status === 'ok' ? filterAwsInstanceTypes(ec2Payload.instanceTypes, fieldQuery, 50) : [];
     return <div key={name} className="vm-size-field-wrap">
      {fieldNode}
      <div className="live-sku-panel">
@@ -332,7 +360,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       {ec2Payload?.status === 'ok' && ec2Payload.instanceTypes.length > 0 && (
        <>
         <div className="live-sku-controls">
-         <input type="search" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} placeholder="Filter instance types (e.g. t3, m6i, c7g)…" aria-label="Filter live AWS EC2 instance types" />
+         <input type="search" value={fieldQuery} onChange={event => setQueryFor(path, event.target.value)} placeholder="Filter instance types (e.g. t3, m6i, c7g)…" aria-label="Filter live AWS EC2 instance types" />
         </div>
         <ul className="live-sku-list" aria-label={'AWS EC2 instance types in ' + awsRegion}>
          {filteredTypes.map(item => (
@@ -391,7 +419,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const mtState = gcpLoc ? gcpMachineTypeOfferings.byLocation[gcpLoc] : undefined;
    const mtPayload = mtState?.data ?? undefined;
    if (gcpLoc) {
-    const filteredTypes = mtPayload?.status === 'ok' ? filterGcpMachineTypes(mtPayload.machineTypes, skuQuery, 50) : [];
+    const filteredTypes = mtPayload?.status === 'ok' ? filterGcpMachineTypes(mtPayload.machineTypes, fieldQuery, 50) : [];
     return <div key={name} className="vm-size-field-wrap">
      {fieldNode}
      <div className="live-sku-panel">
@@ -404,7 +432,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       {mtPayload?.status === 'ok' && mtPayload.machineTypes.length > 0 && (
        <>
         <div className="live-sku-controls">
-         <input type="search" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} placeholder="Filter machine types (e.g. e2, n2, c3)…" aria-label="Filter live GCP machine types" />
+         <input type="search" value={fieldQuery} onChange={event => setQueryFor(path, event.target.value)} placeholder="Filter machine types (e.g. e2, n2, c3)…" aria-label="Filter live GCP machine types" />
         </div>
         <ul className="live-sku-list" aria-label={'GCP machine types in ' + gcpLoc}>
          {filteredTypes.map(item => (
@@ -473,9 +501,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       {pgPayload && <p className="field-help">{azurePostgresStatusNotice(pgPayload)}</p>}
       {path === 'sku_name' && pgPayload?.status === 'ok' && pgPayload.skus.length > 0 && (
        <>
-        <input type="search" className="live-sku-search" aria-label="Filter Azure PostgreSQL SKUs" placeholder="Filter SKUs (e.g. B1ms, D2ds, GeneralPurpose)…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+        <input type="search" className="live-sku-search" aria-label="Filter Azure PostgreSQL SKUs" placeholder="Filter SKUs (e.g. B1ms, D2ds, GeneralPurpose)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
         <ul className="live-sku-list" aria-label={'Azure PostgreSQL SKUs in ' + pgLoc}>
-         {filterAzurePostgresSkus(pgPayload.skus, skuQuery).map(sku => (
+         {filterAzurePostgresSkus(pgPayload.skus, fieldQuery).map(sku => (
           <li key={sku.skuName}>
            <button type="button" className={'live-sku-item' + (sku.skuName === display.trim() ? ' is-selected' : '')} onClick={() => update(sku.skuName)}>
             <span className="live-sku-name">{sku.skuName}</span>
@@ -518,9 +546,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       {rdsPayload && <p className="field-help">{awsRdsStatusNotice(rdsPayload)}</p>}
       {path === 'instance_class' && rdsPayload?.status === 'ok' && rdsPayload.instanceClasses.length > 0 && (
        <>
-        <input type="search" className="live-sku-search" aria-label="Filter AWS RDS instance classes" placeholder="Filter classes (e.g. db.t4g, db.m6g)…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+        <input type="search" className="live-sku-search" aria-label="Filter AWS RDS instance classes" placeholder="Filter classes (e.g. db.t4g, db.m6g)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
         <ul className="live-sku-list" aria-label={`AWS RDS ${rdsEngine} classes in ${rdsRegion}`}>
-         {filterAwsRdsClasses(rdsPayload.instanceClasses, skuQuery).map(cls => (
+         {filterAwsRdsClasses(rdsPayload.instanceClasses, fieldQuery).map(cls => (
           <li key={cls.name}>
            <button type="button" className={'live-sku-item' + (cls.name === display.trim() ? ' is-selected' : '')} onClick={() => update(cls.name)}>
             <span className="live-sku-name">
@@ -564,9 +592,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       {sqlPayload && <p className="field-help">{gcpSqlTiersStatusNotice(sqlPayload)}</p>}
       {sqlPayload?.status === 'ok' && sqlPayload.tiers.length > 0 && (
        <>
-        <input type="search" className="live-sku-search" aria-label="Filter GCP Cloud SQL tiers" placeholder="Filter tiers (e.g. db-f1-micro, db-custom)…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+        <input type="search" className="live-sku-search" aria-label="Filter GCP Cloud SQL tiers" placeholder="Filter tiers (e.g. db-f1-micro, db-custom)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
         <ul className="live-sku-list" aria-label={'GCP Cloud SQL tiers in ' + sqlLoc}>
-         {filterGcpSqlTiers(sqlPayload.tiers, skuQuery).map(tier => (
+         {filterGcpSqlTiers(sqlPayload.tiers, fieldQuery).map(tier => (
           <li key={tier.name}>
            <button type="button" className={'live-sku-item' + (tier.name === display.trim() ? ' is-selected' : '')} onClick={() => update(tier.name)}>
             <span className="live-sku-name">{tier.name}</span>
@@ -597,9 +625,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       {stPayload && <p className="field-help">{azureStorageSkusStatusNotice(stPayload)}</p>}
       {stPayload?.status === 'ok' && stPayload.skus.length > 0 && (
        <>
-        <input type="search" className="live-sku-search" aria-label="Filter Azure Storage SKUs" placeholder="Filter SKUs (e.g. LRS, ZRS, GRS, StorageV2)…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+        <input type="search" className="live-sku-search" aria-label="Filter Azure Storage SKUs" placeholder="Filter SKUs (e.g. LRS, ZRS, GRS, StorageV2)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
         <ul className="live-sku-list" aria-label={'Azure Storage SKUs in ' + stLoc}>
-         {filterAzureStorageSkus(stPayload.skus, path === 'account_replication_type' ? resource.settings.account_tier : undefined, resource.settings.account_kind, skuQuery).map(sku => (
+         {filterAzureStorageSkus(stPayload.skus, path === 'account_replication_type' ? resource.settings.account_tier : undefined, resource.settings.account_kind, fieldQuery).map(sku => (
           <li key={sku.name + ':' + sku.kind}>
            <button type="button" className={'live-sku-item' + ((path === 'account_replication_type' ? sku.replication : sku.tier) === display.trim() ? ' is-selected' : '')} onClick={() => update(path === 'account_replication_type' ? sku.replication : sku.tier)}>
             <span className="live-sku-name">
@@ -630,6 +658,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
         {azState?.loading ? 'Loading AZs…' : azPayload ? 'Refresh AZs (' + azRegion + ')' : 'Load live AZs (' + azRegion + ')'}
        </button>
       </div>
+      {staleRegionWarning && <p className="live-sku-warning" role="status">{staleRegionWarning}</p>}
       {azPayload && <p className="field-help">{awsAzsStatusNotice(azPayload)}</p>}
       {azPayload?.status === 'ok' && azPayload.zones.length > 0 && (
        <ul className="live-sku-list" aria-label={'AWS availability zones in ' + azRegion}>
@@ -660,6 +689,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
         {gzState?.loading ? 'Loading GCP zones…' : gzPayload ? 'Refresh GCP zones (' + gzLoc + ')' : 'Load live GCP zones (' + gzLoc + ')'}
        </button>
       </div>
+      {staleRegionWarning && <p className="live-sku-warning" role="status">{staleRegionWarning}</p>}
       {gzPayload && <p className="field-help">{gcpZonesStatusNotice(gzPayload)}</p>}
       {gzPayload?.status === 'ok' && gzPayload.zones.length > 0 && (
        <ul className="live-sku-list" aria-label={'GCP zones in ' + gzLoc}>
@@ -691,9 +721,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
      {rgPayload && <p className="field-help">{azureResourceGroupsNotice(rgPayload)}</p>}
      {rgPayload?.status === 'ok' && rgPayload.groups.length > 0 && (
       <>
-       <input type="search" className="live-sku-search" aria-label="Filter Azure Resource Groups" placeholder="Filter by name or location…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+       <input type="search" className="live-sku-search" aria-label="Filter Azure Resource Groups" placeholder="Filter by name or location…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
        <ul className="live-sku-list" aria-label="Existing Azure Resource Groups">
-        {filterAzureResourceGroups(rgPayload.groups, skuQuery).map(g => (
+        {filterAzureResourceGroups(rgPayload.groups, fieldQuery).map(g => (
          <li key={g.name}>
           <button type="button" className={'live-sku-item' + (g.name === display.trim() ? ' is-selected' : '')} onClick={() => update(g.name)}>
            <span className="live-sku-name">{g.name}</span>
@@ -723,9 +753,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
       {vpcPayload && <p className="field-help">{awsVpcsNotice(vpcPayload)}</p>}
       {vpcPayload?.status === 'ok' && vpcPayload.vpcs.length > 0 && (
        <>
-        <input type="search" className="live-sku-search" aria-label="Filter AWS VPCs" placeholder="Filter by VPC ID, name, or CIDR…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+        <input type="search" className="live-sku-search" aria-label="Filter AWS VPCs" placeholder="Filter by VPC ID, name, or CIDR…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
         <ul className="live-sku-list" aria-label={'Existing AWS VPCs in ' + vpcRegion}>
-         {filterAwsVpcs(vpcPayload.vpcs, skuQuery).map(v => (
+         {filterAwsVpcs(vpcPayload.vpcs, fieldQuery).map(v => (
           <li key={v.vpcId}>
            <button type="button" className={'live-sku-item' + (v.vpcId === display.trim() ? ' is-selected' : '')} onClick={() => update(v.vpcId)}>
             <span className="live-sku-name">
@@ -757,9 +787,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
      {netPayload && <p className="field-help">{gcpNetworksNotice(netPayload)}</p>}
      {netPayload?.status === 'ok' && netPayload.networks.length > 0 && (
       <>
-       <input type="search" className="live-sku-search" aria-label="Filter GCP Networks" placeholder="Filter by name or routing mode…" value={skuQuery} onChange={e => setSkuQuery(e.target.value)} />
+       <input type="search" className="live-sku-search" aria-label="Filter GCP Networks" placeholder="Filter by name or routing mode…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
        <ul className="live-sku-list" aria-label="Existing GCP VPC Networks">
-        {filterGcpNetworks(netPayload.networks, skuQuery).map(n => (
+        {filterGcpNetworks(netPayload.networks, fieldQuery).map(n => (
          <li key={n.name}>
           <button type="button" className={'live-sku-item' + (n.name === display.trim() ? ' is-selected' : '')} onClick={() => update(n.name)}>
            <span className="live-sku-name">{n.name}</span>
@@ -773,13 +803,26 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
     </div>
    </div>;
   }
+  if (staleRegionWarning) {
+   return <div key={name} className="vm-size-field-wrap">
+    {fieldNode}
+    <p className="live-sku-warning" role="status">{staleRegionWarning}</p>
+   </div>;
+  }
   return fieldNode;
  }
 
 	const poolFields = resource.kind === 'cluster' ? ['Node count', 'VM size'] : [];
 	const settings = Object.entries(resource.settings);
 	const paths = new Set(settings.map(([name])=>fieldTargetPath(resource,{kind:'setting',name}).join('.')));
-	for (const property of properties) { if ((property.required || primaryParameters[typeName]?.includes(property.name)) && !['name','location','region'].includes(property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
+	for (const property of properties) {
+		if (['name', 'location', 'region'].includes(property.name) || paths.has(property.name)) { continue; }
+		const configured = !property.readOnly && extraFieldValue(resource, { kind: 'setting', name: property.name }) !== undefined;
+		if (property.required || primaryParameters[typeName]?.includes(property.name) || configured) {
+			settings.push([property.name, '']);
+			paths.add(property.name);
+		}
+	}
 	for (const property of properties) { if (!property.readOnly && policyKind(typeName,property.name) && !paths.has(property.name)) { settings.push([property.name,'']); paths.add(property.name); } }
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
 	return (
@@ -787,60 +830,61 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 			<div className="resource-primary-name">
 				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name the cloud gives this resource (Terraform name = "..."). While the resource is not yet saved, its Terraform identifier follows this name.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
 			</div>
-			<details className="form-section">
-				<summary>Graphics</summary>
-				<div className="form-section-body">
-					<ResourceIconPicker resource={resource} dispatch={dispatch}/>
-					<label>Canvas label (optional)<input value={resource.label ?? ''} placeholder={resource.name} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value } })} /></label>
-					{!isResourceContainer(resource)&&<label>Icon size<input aria-label="Resource icon size" type="number" min={24} max={160} step={4} disabled={resource.canvasLocked} value={resource.iconSize ?? 48} onChange={event => { const iconSize = Number(event.target.value); if (iconSize >= 24 && iconSize <= 160) { dispatch({ type: 'resizeResource', id: resource.id, position: resource.positions.visual, iconSize }); } }}/></label>}
-				</div>
-			</details>
-			<details className="form-section" open={!compactMetadata}>
-				<summary>Metadata<span className="schema-type">{resourceDefinition(resource).type}</span></summary>
-				<div className="form-section-body">
-					<label>Project Terraform file
-						<div className="source-file-row">
-							<input readOnly value={(resource.sourceFile ?? 'main.tf') + (resource.sourceLine ? ':' + resource.sourceLine : '')} />
-							{hasSource && onOpenSource && <button type="button" className="quiet-button source-file-open" title={'Open ' + (resource.sourceFile ?? 'main.tf') + ' in Code OSS editor'} onClick={onOpenSource}>Open</button>}
-						</div>
-					</label>
-					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label>
-					<label>Visual container<select aria-label="Visual resource container" value={visualParentId(resource)??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,visualParentId:event.target.value||null,mode:'visual'})}><option value="">Canvas</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=><option key={parent.id} value={parent.id} disabled={!visualResourcePlacement(architecture,resource,parent.id).ok}>{parent.name} · {resourceDefinition(parent).label}</option>)}</select></label><p className="field-help">Visual grouping can differ from inheritance. Resource references determine network attachments.</p></>}
-					<details className="form-section form-subsection-advanced">
-						<summary>Advanced: Terraform identifier</summary>
-						<div className="form-section-body">
-							<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
-						</div>
-					</details>
-					<details className="field-change-guide"><summary>Before changing existing infrastructure</summary><p>Provider rules and the current state determine whether a change updates, restarts or replaces a resource. Review a Terraform plan before applying. The diagram does not evaluate replacement impact.</p><a href="https://developer.hashicorp.com/terraform/cli/commands/plan" target="_blank" rel="noreferrer">Understand Terraform plans</a></details>
-				</div>
-			</details>
 			{(() => {
 				const ordered = settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b));
 				const tierOf = (name: string): FormTier => primaryParameters[typeName]?.includes(fieldTargetPath(resource, { kind: 'setting', name }).join('.')) ? 'essential' : classifyFieldTier(fieldDefinition(resource, { kind: 'setting', name }, liveSchemas));
-				const grouped = groupFieldsByTier(ordered.map(([name, value]) => ({ tier: tierOf(name), value: { name, value } })));
+				const defOf = (name: string) => fieldDefinition(resource, { kind: 'setting', name }, liveSchemas);
+				const connections = ordered.filter(([name]) => isConnectionField(defOf(name)));
+				const grouped = groupFieldsByTier(ordered.filter(([name]) => !isConnectionField(defOf(name))).map(([name, value]) => ({ tier: tierOf(name), value: { name, value } })));
 				const pool = settings.filter(([name]) => poolFields.includes(name));
 				const hasAny = ordered.length > 0 || pool.length > 0;
-				return <details className="form-section" open>
-					<summary>Essential Parameters</summary>
+				const progress = requiredProgress(ordered.map(([name, value]) => ({ required: defOf(name)?.required, value })));
+				const sectionState = (entries: readonly (readonly [string, string])[]) => ({ hasErrors: entries.some(([name, value]) => fieldIssue(value, defOf(name)) != null), hasConfigured: entries.some(([, value]) => value.trim().length > 0) });
+				const requiredBlocks = additionalBlocks(resource, liveSchemas).filter(definition => definition.required && !resource.blocks.some(block => block.type === definition.type));
+				const scrollToBlocks = () => document.querySelector('.nested-blocks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+				return <>
+				<details className="form-section" open>
+					<summary>Basics{progress.total > 0 && <button type="button" className="quiet-button" disabled={progress.done === progress.total} onClick={event => {
+							const control = Array.from(event.currentTarget.closest('.resource-fields')!.querySelectorAll<HTMLInputElement>('[aria-required="true"]')).find(input => !input.value.trim());
+							if (control) {
+								for (let parent = control.parentElement; parent; parent = parent.parentElement) {
+									if (parent instanceof HTMLDetailsElement) { parent.open = true; }
+								}
+								control.focus();
+							}
+						}}>Required {progress.done} of {progress.total}</button>}</summary>
 					<div className="form-section-body">
-						{regionAttribute(resource)&&<SchemaField name="Region" value={listedRegion(resource.region, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
-						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
+						{(regionField || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name={'Region'} value={listedRegion(currentRegion, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => {
+							dispatch({ type: 'update', id: resource.id, patch: regionPatch(resource.settings, regionField, value) });
+							const next = normalizeAzureLocation(value);
+							if (vmOfferingState && azureVmOfferings && next && next !== vmLocation && !azureVmOfferings.byLocation[next]) {
+								azureVmOfferings.onLoad(next);
+							}
+						}} {...(regionField ? binding({kind:'region'}) : {})}/>}
+						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.' : 'Loading documented provider fields… Existing source is preserved.'}</p>}
 						{grouped.essential.map(({ name, value }) => field(name, value))}
 						{pool.length > 0 && <details className="nested-block" open>
 							<summary>Default Node Pool<span>{pool.length} fields</span></summary>
 							<div className="nested-block-body">{pool.map(([name, value]) => field(name, value))}</div>
 						</details>}
+						{requiredBlocks.map(definition => <button key={definition.type} type="button" className="quiet-button" onClick={scrollToBlocks}>{fieldLabel(definition.type)} — required block, add below</button>)}
 					</div>
 				</details>
-				{grouped.recommended.length > 0 && <details className="form-section" open>
+				{(architecture || connections.length > 0) && <details className="form-section" open={!!resource.parentId || sectionOpenState('recommended', sectionState(connections))}>
+					<summary>Connections &amp; references<span className="schema-type">{connections.length}</span></summary>
+					<div className="form-section-body">
+					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label><p className="field-help">Inherited settings come from this parent. References below control attachments.</p></>}
+						{connections.map(([name, value]) => field(name, value))}</div>
+				</details>}
+				{grouped.recommended.length > 0 && <details className="form-section" open={sectionOpenState('recommended', sectionState(grouped.recommended.map(entry => [entry.name, entry.value] as const)))}>
 					<summary>Recommended Configuration<span className="schema-type">{grouped.recommended.length}</span></summary>
 					<div className="form-section-body">{grouped.recommended.map(({ name, value }) => field(name, value))}</div>
 				</details>}
-				{grouped.advanced.length > 0 && <details className="form-section">
+				{grouped.advanced.length > 0 && <details className="form-section" open={sectionOpenState('advanced', sectionState(grouped.advanced.map(entry => [entry.name, entry.value] as const)))}>
 					<summary>Advanced Configuration<span className="schema-type">{grouped.advanced.length}</span></summary>
 					<div className="form-section-body">{grouped.advanced.map(({ name, value }) => field(name, value))}</div>
 				</details>}
+				</>;
 			})()}
 			{resource.kind === 'module' && moduleInspection && (
 				<details className="form-section module-inspection-section" open>
@@ -921,10 +965,36 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 					{formEvidence?.exampleHcl && <details className="provider-example"><summary>Provider documentation example</summary><p className="field-help">Captured from the recorded provider documentation and parsed locally. This example has not been executed or adapted to your resource; its compatibility with the selected schema has not been established.</p><pre>{formEvidence.exampleHcl}</pre></details>}
 				</div>
 			</details>}
+			<details className="form-section">
+				<summary>Terraform &amp; source<span className="schema-type">{resourceDefinition(resource).type}</span></summary>
+				<div className="form-section-body">
+					<label>Project Terraform file
+						<div className="source-file-row">
+							<input readOnly value={(resource.sourceFile ?? 'main.tf') + (resource.sourceLine ? ':' + resource.sourceLine : '')} />
+							{hasSource && onOpenSource && <button type="button" className="quiet-button source-file-open" title={'Open ' + (resource.sourceFile ?? 'main.tf') + ' in Code OSS editor'} onClick={onOpenSource}>Open</button>}
+						</div>
+					</label>
+					<details className="form-section form-subsection-advanced">
+						<summary>Advanced: Terraform identifier</summary>
+						<div className="form-section-body">
+							<TerraformIdentifierField resource={resource} architecture={architecture} dispatch={dispatch} sourceBacked={!!hasSource} onOpenSource={onOpenSource} />
+						</div>
+					</details>
+					<details className="field-change-guide"><summary>Before changing existing infrastructure</summary><p>Provider rules and the current state determine whether a change updates, restarts or replaces a resource. Review a Terraform plan before applying. The diagram does not evaluate replacement impact.</p><a href="https://developer.hashicorp.com/terraform/cli/commands/plan" target="_blank" rel="noreferrer">Understand Terraform plans</a></details>
+				</div>
+			</details>
    {!liveSchema && formEvidence && <details className="form-coverage form-coverage-gaps"><summary>{formEvidence.unmappedArgumentNames.length || !formEvidence.argumentSectionRecognized ? 'Documentation differences from captured schema' : 'Documentation source and version'}</summary><p>{formEvidence.matchesDeclaredVersionTag ? 'Documentation matches the declared catalogue version.' : 'Documentation version applicability is unverified. Import the matching provider schema before relying on these fields.'}</p>{formEvidence.url && <a href={formEvidence.url} target="_blank" rel="noreferrer">Open recorded provider documentation</a>}{formEvidence.unmappedArgumentNames.length > 0 && <ul>{formEvidence.unmappedArgumentNames.map(name => <li key={name}><code>{name}</code> · absent from this captured provider schema</li>)}</ul>}</details>}
    {liveSchema?.coverage && (coverageGaps.length === 0
     ? <p className="form-coverage">No reported editable paths need a code-only editor · {liveSchema.coverage.paths} schema paths{liveSchema.coverage.readOnly ? ', ' + liveSchema.coverage.readOnly + ' read-only outputs' : ''}.</p>
     : <details className="form-coverage form-coverage-gaps"><summary>Schema details unavailable for {coverageGaps.length} {coverageGaps.length === 1 ? 'path' : 'paths'}</summary><p>Import the matching provider schema to establish the field types and nesting. These paths are not verified as code-only configuration.</p><ul>{coverageGaps.map(gap => <li key={gap.path}><code>{gap.path}</code> {gap.reason}</li>)}</ul></details>)}
+			<details className="form-section">
+				<summary>Presentation</summary>
+				<div className="form-section-body">
+					<ResourceIconPicker resource={resource} dispatch={dispatch}/>
+					<label>Canvas label (optional)<input value={resource.label ?? ''} placeholder={resource.name} onChange={event => dispatch({ type: 'update', id: resource.id, patch: { label: event.target.value } })} /></label>
+					{!isResourceContainer(resource)&&<label>Icon size<input aria-label="Resource icon size" type="number" min={24} max={160} step={4} disabled={resource.canvasLocked} value={resource.iconSize ?? 48} onChange={event => { const iconSize = Number(event.target.value); if (iconSize >= 24 && iconSize <= 160) { dispatch({ type: 'resizeResource', id: resource.id, position: resource.positions.visual, iconSize }); } }}/></label>}
+				</div>
+			</details>
 		</div>
 	);
 }
@@ -974,7 +1044,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 	const isAzureSubnet = !parentBlockId && resourceDefinition(resource).type === 'azurerm_subnet';
 	const hasDelegation = isAzureSubnet && blocks.some(block => block.type === 'delegation');
 	const isAzureVm = !parentBlockId && isAzureVmType(resourceDefinition(resource).type);
-	const vmImageLocation = isAzureVm ? normalizeAzureLocation(resource.region) : '';
+	const vmImageLocation = isAzureVm ? normalizeAzureLocation(resource.settings.location || resource.region) : '';
 	const vmImageState = vmImageLocation && azureVmImageOfferings ? azureVmImageOfferings.byLocation[vmImageLocation] : undefined;
 	const vmImagePayload = vmImageState?.data ?? undefined;
 	const isGcpSql = !parentBlockId && resourceDefinition(resource).type === 'google_sql_database_instance';
@@ -1216,13 +1286,17 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 				const required = !!definition && blocks.filter(item => item.type === block.type).length <= requiredBlockCount(definition);
 				const removeTitle = required ? label + ' is required by the provider' : 'Remove ' + label;
 				return <details key={block.id} className="nested-block" data-block-type={block.type} open>
-					<summary>{label}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<button type="button" className="block-remove-icon" aria-label={'Remove ' + label} title={removeTitle} disabled={required} onClick={event => { event.preventDefault(); event.stopPropagation(); onChange(blocks.filter(item => item.id !== block.id)); }}><Trash2 size={13} aria-hidden="true"/></button><span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
+					<summary><button type="button" className="block-remove-icon" aria-label={'Remove ' + label} title={removeTitle} disabled={required} onClick={event => { event.preventDefault(); event.stopPropagation(); onChange(blocks.filter(item => item.id !== block.id)); }}><Trash2 size={13} aria-hidden="true"/></button>{label}{definition?.helpUrl && <a href={definition.helpUrl} target="_blank" rel="noopener noreferrer" aria-label={'Provider documentation for ' + label} title="Provider documentation" onClick={event => event.stopPropagation()}><ExternalLink size={12}/></a>}{block.values.name && <em className="nested-block-name">{block.values.name}</em>}<span>{blocks.filter(item => item.type === block.type).length > 1 ? '#' + (blocks.filter(item => item.type === block.type).indexOf(block) + 1) + ' · ' : ''}{missing ? missing + ' to review' : fields.length + ' fields'}</span></summary>
 					<div className="nested-block-body">
 						{blockHints[block.type] ? <p className="field-help block-hint">{blockHints[block.type]}</p> : definition?.description && <p className="field-help">{definition.description}</p>}
 						{!definition && <p className="field-help">Schema unavailable. Existing values are preserved; review against your provider version.</p>}
-						{fields.map(name => isComputedField(liveSchemas?.[resourceDefinition(resource).type], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
-							? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
-							: <SchemaField key={name} name={name} value={block.values[name] ?? ''} definition={definition?.attributes?.find(field => field.name === name)} onChange={value => update({ ...block, values: { ...block.values, [name]: value } })} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>)}
+						{fields.map(name => {
+							const blockAttr = definition?.attributes?.find(field => field.name === name);
+							const blockSensitive = isSensitiveProperty(blockAttr?.name ?? name, blockAttr?.sensitive) || isSensitiveProperty(name, blockAttr?.sensitive);
+							return isComputedField(liveSchemas?.[resourceDefinition(resource).type], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
+								? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
+								: <SchemaField key={name} name={name} value={block.values[name] ?? ''} definition={blockAttr} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>;
+						})}
 						<NestedBlocks blocks={block.blocks} definitions={definition?.children ?? []} scope={label} parentBlockId={block.id}
 								resource={resource} architecture={architecture} dispatch={dispatch} onManageVariables={onManageVariables} onRevealResource={onRevealResource} liveSchemas={liveSchemas} onConfigureTerraform={onConfigureTerraform} onChange={children => update({ ...block, blocks: children })} />
 						<button type="button" className="remove-block code-action" disabled={required} title={removeTitle} onClick={() => onChange(blocks.filter(item => item.id !== block.id))}><Trash2 size={13} aria-hidden="true"/>{required ? label + ' is required' : 'Remove ' + label}</button>

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isArchitectureSourceName, planTemplateImport, setVariableDefault } from '../src/templates/importPlan.ts';
+import { isArchitectureSourceName, planTemplateImport, setVariableDefault, templateDraftFiles } from '../src/templates/importPlan.ts';
 
 const EXISTING = [
 	{
@@ -139,6 +139,29 @@ test('import planner reuses matching variables, renames colliding resources and 
 	assert.match(added, /var\.location/);
 	assert.ok(result.cidrConflicts.some(item => item.from === '10.0.1.0/24' && item.to === '10.0.2.0/24'));
 	assert.match(added, /address_prefixes\s*=\s*\["10\.0\.2\.0\/24"\]/);
+});
+
+test('fresh template drafts consolidate root HCL and keep override and parameter files intact', () => {
+	const files = templateDraftFiles([
+		{ fileName: 'template-vnet.tf', contents: '# Network\nresource "azurerm_virtual_network" "hub" {}\n' },
+		{ fileName: 'outputs.tf', contents: 'output "name" { value = azurerm_virtual_network.hub.name }\n' },
+		{ fileName: 'config_override.tf', contents: '# Terraform loads overrides separately\n' },
+		{ fileName: 'terraform.tfvars', contents: 'location = "uksouth"\n' },
+		{ fileName: 'modules/vnet/main.tf', contents: '# Child module\n' },
+	]);
+	assert.deepEqual(files.map(file => file.fileName), ['main.tf', 'config_override.tf', 'terraform.tfvars', 'modules/vnet/main.tf']);
+	assert.match(files[0].contents, /# Network[\s\S]*output "name"/);
+	assert.equal(files[2].contents, 'location = "uksouth"\n');
+});
+
+test('add to an empty or scaffold-only architecture uses main.tf', () => {
+	for (const existing of [[], [{ fileName: 'versions.tf', contents: 'terraform { required_version = ">= 1.0" }' }]]) {
+		const result = planTemplateImport({
+			architectureName: 'new', templateId: 'test.network', templateName: 'Network', templateVersion: '1', existing,
+			template: [{ fileName: 'template-network.tf', contents: 'resource "azurerm_virtual_network" "hub" {}' }],
+		});
+		assert.equal(result.files[0].fileName, 'main.tf');
+	}
 });
 
 test('import planner keeps free names and does not invent remaps', () => {

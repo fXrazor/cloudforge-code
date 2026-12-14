@@ -12,10 +12,23 @@ import type { HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzureVm
 export const AZURE_VM_RESOURCE_TYPES = new Set([
 	'azurerm_linux_virtual_machine',
 	'azurerm_windows_virtual_machine',
+	'azurerm_linux_virtual_machine_scale_set',
+	'azurerm_windows_virtual_machine_scale_set',
 ]);
 
 export function isAzureVmType(typeName: string): boolean {
 	return AZURE_VM_RESOURCE_TYPES.has(typeName);
+}
+
+/** Attribute name holding the VM SKU for an Azure VM (`size`) or VMSS (`sku`) resource. */
+export function azureVmSkuFieldName(typeName: string): 'size' | 'sku' | undefined {
+	if (typeName === 'azurerm_linux_virtual_machine' || typeName === 'azurerm_windows_virtual_machine') {
+		return 'size';
+	}
+	if (typeName === 'azurerm_linux_virtual_machine_scale_set' || typeName === 'azurerm_windows_virtual_machine_scale_set') {
+		return 'sku';
+	}
+	return undefined;
 }
 
 /** Normalizes an Azure region string into the compact CLI location form (`UK South` -> `uksouth`). */
@@ -76,15 +89,18 @@ export function vmSkuRestrictionWarning(
 	if (!payload || payload.status !== 'ok' || !selectedSize?.trim()) { return undefined; }
 	const needle = selectedSize.trim().toLowerCase();
 	const match = payload.skus.find(sku => sku.name.toLowerCase() === needle);
-	if (!match) { return undefined; }
+	if (!match) {
+		if (!/^standard_[a-z0-9_-]+$/i.test(needle)) { return undefined; }
+		return selectedSize.trim() + ' was not listed for ' + payload.location + (payload.truncated ? ' in this partial result' : '') + '. Refresh or verify availability before deploying.';
+	}
 	const reason = match.restrictionReason ? ' (' + match.restrictionReason + ')' : '';
 	if (match.restricted) {
 		return match.name + ' is reported restricted in ' + payload.location + reason + '. Choose another size or verify subscription quota before deploying.';
 	}
 	const zone = selectedZone?.trim();
-	if (zone && match.restrictedZones?.includes(zone)) {
+	if (zone && /^\d+$/.test(zone) && (match.restrictedZones?.includes(zone) || (match.zones.length > 0 && !match.zones.includes(zone)))) {
 		const avail = availableZonesForSku(match);
-		return match.name + ' is reported restricted in zone ' + zone + ' of ' + payload.location + reason + (avail.length ? '. Available zones: ' + avail.join(', ') + '.' : '.');
+		return match.name + (match.restrictedZones?.includes(zone) ? ' is reported restricted in zone ' : ' is not listed in zone ') + zone + ' of ' + payload.location + reason + (avail.length ? '. Available zones: ' + avail.join(', ') + '.' : '.');
 	}
 	return undefined;
 }
