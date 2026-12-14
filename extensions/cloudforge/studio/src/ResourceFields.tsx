@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { FieldIssueMarker } from './FieldIssueMarker.tsx';
 import { listedRegion, regionPatch } from './regionMatch.ts';
-import { Code2, ExternalLink, Trash2 } from 'lucide-react';
+import { Code2, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
 import { VmSkuPicker } from './VmSkuPicker.tsx';
 import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
 import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
@@ -34,7 +34,7 @@ export type AddChildResourceOptions = {
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmPricesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
-import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
+import { aksVersionPreviewWarning, formatSkuSpecs, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
 import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
 import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
 import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, filterAwsRdsClasses, filterAzurePostgresSkus, filterGcpSqlTiers, formatAzurePostgresSkuSpecs, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
@@ -215,6 +215,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const selectedVmPrice = vmSkuPrice(vmPrices, selectedVmSize, vmOs);
 	const loadVmPrices = azureVmOfferings?.onLoadPrices;
 	// List prices are public and need no sign-in, so fetch them once per region as soon as a VM is shown.
+	// Live VM sizes load once per region on their own, so the size list is ready without pressing a button.
+	const loadVmSizes = vmSkuField ? azureVmOfferings?.onLoad : undefined;
+	useEffect(() => {
+		if (vmLocation && loadVmSizes && !vmOfferingState) {
+			loadVmSizes(vmLocation, false);
+		}
+	}, [vmLocation, loadVmSizes, vmOfferingState]);
 	useEffect(() => {
 		if (vmLocation && loadVmPrices && !vmPriceState) {
 			loadVmPrices(vmLocation);
@@ -263,19 +270,20 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
     <div className="live-sku-panel">
-     <div className="live-sku-bar">
-      <button type="button" className="quiet-button" disabled={!!vmOfferingState?.loading} onClick={() => azureVmOfferings.onLoad(vmLocation, !!vmOfferingPayload)}>
-       {vmOfferingState?.loading ? 'Loading live SKUs…' : vmOfferingPayload ? 'Refresh live SKUs (' + vmLocation + ')' : 'Load live SKUs (' + vmLocation + ')'}
-      </button>
+     <div className="live-sku-bar vm-size-bar">
+      {vmOfferingPayload?.status === 'ok' ? <>
+       <select className="vm-size-select" aria-label={'VM size in ' + vmLocation} value={vmOfferingPayload.skus.some(sku => sku.name.toLowerCase() === display.trim().toLowerCase()) ? vmOfferingPayload.skus.find(sku => sku.name.toLowerCase() === display.trim().toLowerCase())!.name : ''} onChange={event => { if (event.target.value) { update(event.target.value); } }}>
+        <option value="">{display.trim() ? display.trim() + ' (not in the live list)' : 'Choose a size…'}</option>
+        {vmOfferingPayload.skus.map(sku => { const price = vmPrices && (vmPrices.status === 'ok' || vmPrices.status === 'partial') ? vmSkuPrice(vmPrices, sku.name, vmOs) : undefined; return <option key={sku.name} value={sku.name}>{sku.name} · {formatSkuSpecs(sku) || sku.family || ''}{price ? ' · ' + price.label : ''}{sku.restricted ? ' · restricted' : ''}</option>; })}
+       </select>
+       <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} prices={vmPrices} os={vmOs} />
+      </> : <span className="field-help">{vmOfferingState?.loading || !vmOfferingPayload ? 'Loading sizes for ' + vmLocation + '…' : vmSizesStatusNotice(vmOfferingPayload)}</span>}
+      <button type="button" className="icon-button vm-size-refresh" disabled={!!vmOfferingState?.loading} onClick={() => azureVmOfferings.onLoad(vmLocation, true)} aria-label={'Refresh live VM sizes for ' + vmLocation} title={'Refresh live VM sizes for ' + vmLocation}><RefreshCw size={13} aria-hidden="true"/></button>
      </div>
      {selectedVmPrice && <p className="field-help live-sku-selected-price" title={vmPricesNotice(vmPrices, vmOs)}>{selectedVmSize}: about {selectedVmPrice.label} list price ({vmOs === 'windows' ? 'Windows' : 'Linux'}, pay-as-you-go, {vmLocation})</p>}
      {!selectedVmPrice && vmPrices && selectedVmSize && (vmPrices.status === 'ok' || vmPrices.status === 'partial') && <p className="field-help">No list price found for {selectedVmSize} in {vmLocation}.</p>}
      {vmPrices && (vmPrices.status === 'unavailable' || vmPrices.status === 'disabled') && <p className="field-help">{vmPricesNotice(vmPrices, vmOs)}{vmPrices.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
-     {vmOfferingPayload && <p className="field-help">{vmSizesStatusNotice(vmOfferingPayload)}</p>}
-     {vmOfferingPayload?.status === 'ok' && (
-      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} prices={vmPrices} os={vmOs} />
-     )}
     </div>
    </div>;
   }

@@ -269,7 +269,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 
 	// One pass over the model with map lookups; unchanged nodes keep their object, so they skip re-rendering.
 	const nodeCache = useRef(new CanvasNodeCache());
-	const costs = useMemo(() => costBadgeViews(architecture, costBadges, costRevision), [architecture, costBadges, costRevision]);
+	// Per-resource prices are no longer drawn on the canvas (Dale, 14 Dec); costs live in the FinOps view.
+	const costs = useMemo(() => new Map<string, ReturnType<typeof costBadgeViews> extends ReadonlyMap<string, infer V> ? V : never>(), []);
+	void costBadges; void costRevision;
 	const displayNodes = useMemo(() => designCanvasNodes(architecture, mode, selectedIds, { dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs, cache: nodeCache.current }),
 		[architecture, mode, selectedIds, dependencies, diagnostics, relationships, dispatch, onOpen, onOpenDetails, editRequest, costs]);
 	useEffect(() => { nodeCache.current.remember(displayNodes); }, [displayNodes]);

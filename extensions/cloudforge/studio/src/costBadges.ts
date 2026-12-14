@@ -73,5 +73,7 @@ export function costBadgeViews(architecture: Architecture, badges: HostCostBadge
 		const item = own.get(resource.id);
 		if (item) { out.set(resource.id, view(item.monthly, item.partial, item.free, badges.currency)); }
 	}
+	// A "Free" badge adds noise on every network and group (Dale, 14 Dec): only priced or unknown costs show.
+	for (const [id, badge] of out) { if (badge.tone === 'free') { out.delete(id); } }
 	return out;
 }
