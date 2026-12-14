@@ -1122,7 +1122,7 @@ test('default regions: architecture default wins, fallback otherwise, providers 
 	const group = architecture.resources.find(resource => resource.id === 'resource-group')!;
 	const inGroup = { ...architecture, resources: architecture.resources.map(resource => resource.id === 'resource-group' ? { ...resource, settings: { ...resource.settings, location: 'westeurope' } } : resource) };
 	assert.equal(placementRegionFor(inGroup, 'azure', 'resource-group'), 'West Europe', 'parent location wins and normalises to its listed label');
-	assert.equal(placementRegionFor(inGroup, 'azure', 'missing'), 'UK South');
+	assert.equal(placementRegionFor(inGroup, 'azure', 'missing'), '', 'mixed regions require a choice outside a known parent');
 	assert.equal(placementRegionFor(architecture, 'azure', group.id), group.region, 'parent region label used when no location setting');
 	assert.equal(placementRegionFor(architecture, 'azure'), 'UK South');
 });

@@ -50,13 +50,6 @@ export function loadIconLibrary(): Promise<IconLibraryIndex> {
 /** The icon library index, once it has been read. */
 export function iconLibraryReady(): IconLibraryIndex | undefined { return readyIndex; }
 
-/** Read the local icon index after the first paint. The canvas does not wait. */
-export function warmIconLibrary(): void {
-	const run = () => { void loadIconLibrary().catch(() => undefined); };
-	if (typeof requestIdleCallback === 'function') { requestIdleCallback(run); return; }
-	setTimeout(run, 0);
-}
-
 export interface IconFilter { readonly query?: string; readonly collection?: string; readonly category?: string }
 
 /**

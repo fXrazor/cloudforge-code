@@ -9,11 +9,11 @@ import { liveSchemaAttributes, liveSchemaBlocks, liveSchemaOutputs, type HostFor
 import { additionalBlocks, editableFields } from './formDefinition.ts';
 import { architectureDiagnostics, isStaleDiagnostic } from './diagnostics.ts';
 import { sourceChanges, buildDraftSavePayload, changedFilePayloads, planSaveAllBatch, SAVE_ALL_BATCH_LIMIT, savePreviewMatchesDisk, baselineAfterEmptySavePreview, continuesArchitecture, newArchitectureFiles, refreshPrevious, adoptSavedFiles, buildHostViewState, defaultTargetTfFile, FALLBACK_ICONS, projectGraphSnapshotToArchitecture, projectHostDiagnostics, resolveProviderRegions } from './serviceAdapter.ts';
-import { projectResourceFiles, terraformCode, terraformCode as codeFor } from './terraformProjection.ts';
+import { applyTerraformDraft, projectResourceFiles, terraformCode, terraformCode as codeFor } from './terraformProjection.ts';
 import { describeMerge } from './draftSaveMerge.ts';
 import { buildResourceDraft, parseSchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues } from './resourceValues.ts';
-import { resourceDefinition, sampleArchitecture as schemaSample } from './fixture.ts';
+import { defaultRegionFor, placementRegionFor, resourceDefinition, sampleArchitecture as schemaSample } from './fixture.ts';
 import { catalogueIconFor, recordCatalogueIcons } from './catalogue.ts';
 import type { Architecture } from './model.ts';
 import { explicitResourceReferences, inheritedDependencies, isResourceContainer, visualAncestors } from './resourceHierarchy.ts';
@@ -379,7 +379,9 @@ test('resolveProviderRegions merges live Rust Stage 6 cloudRegions with fallback
 	assert.equal(regions[0], 'Sweden Central');
 	assert.equal(regions.includes('UK South'), true);
 	assert.equal(regions.filter(r => r === 'UK South').length, 1, 'no duplicate regions');
-	assert.equal(regions.includes('West Europe'), true, 'fallback regions preserved');
+	assert.equal(regions.includes('West Europe'), false, 'an account list must not inherit offline regions');
+	assert.deepEqual(resolveProviderRegions('azure', { azure: { ...azurePayload, regions: [] } }), []);
+	assert.ok(resolveProviderRegions('azure', { azure: { ...azurePayload, isFallback: true } }).includes('West Europe'));
 
 	const gcpFallback = resolveProviderRegions('gcp', { azure: azurePayload });
 	assert.equal(gcpFallback.includes('europe-west2'), true);
@@ -1404,4 +1406,31 @@ test('hydrateResourceValues hydrates uncatalogued resources using liveSchemas', 
 	assert.equal(fw.blocks.length, 1);
 	assert.equal(fw.blocks[0].type, 'ip_configuration');
 	assert.equal(fw.blocks[0].values.name, 'cfg-1');
+});
+
+test('new resources follow the architecture region on refresh and reopen without leaking to another project', () => {
+	const snapshot: HostGraphSnapshot = {
+		workspaceId: 'ws-1', architectureId: 'arch-a', architectureName: 'Network', sourceRevision: 'b'.repeat(64),
+		status: 'complete', nodes: [], edges: [], diagnostics: [],
+	};
+	const architecture = { ...schemaSample(), defaultRegions: { azure: 'Sweden Central', aws: 'us-west-2' } };
+	const viewState = buildHostViewState({ architecture, libraryProvider: 'aws', mode: 'visual', theme: 'light', selectedId: '', inspectorOpen: true, libraryOpen: true, focusedWorkspaceOpen: false });
+	assert.equal(viewState.libraryProvider, 'aws');
+	const reopened = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+	const refreshed = projectGraphSnapshotToArchitecture(snapshot, { previousArchitecture: reopened }).architecture;
+	assert.equal(defaultRegionFor(refreshed, 'azure'), 'Sweden Central');
+	assert.equal(placementRegionFor(refreshed, 'aws'), 'us-west-2');
+	assert.equal(defaultRegionFor(projectGraphSnapshotToArchitecture({ ...snapshot, architectureId: 'arch-b' }).architecture, 'azure'), '');
+});
+
+test('a sole project region is suggested and changing a provider region in Terraform round trips', () => {
+	const sample = schemaSample();
+	const group = { ...sample.resources.find(resource => resource.kind === 'group')!, region: 'Sweden Central' };
+	const architecture = { ...sample, resources: [group] };
+	assert.equal(defaultRegionFor(architecture, 'azure'), 'Sweden Central');
+	const code = terraformCode(architecture, group.id);
+	assert.ok(code.includes('"swedencentral"'));
+	const resources = applyTerraformDraft(architecture, code.replace('"swedencentral"', '"australiaeast"'), group.id);
+	assert.ok(terraformCode({ ...architecture, resources }, group.id).includes('"australiaeast"'));
+	assert.equal(defaultRegionFor({ ...architecture, resources: [group, { ...group, id: 'other', region: 'Canada Central' }] }, 'azure'), '');
 });

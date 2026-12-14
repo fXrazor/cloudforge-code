@@ -173,7 +173,12 @@
 .studio .lab-tabs .lib-count { padding-right:0; font-size:10.5px; }
 .spacer { flex:1; }.faint { color:var(--faint); }
 .studio .cat-head { display:grid; gap:8px; padding:12px 10px 10px; flex-shrink:0; }
-.studio .cat-head .lib-docs { margin-top:-2px; padding-left:2px; }
+.studio .cat-head .lib-docs { margin-top:-2px; padding-left:2px; white-space:normal; color:var(--muted); line-height:1.4; }
+.studio .cat-head .lib-region { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px; font-size:12px; }
+.studio .lib-region-status {display:flex; gap:8px; align-items:baseline; justify-content:space-between;}
+.studio .lib-region-status .quiet-button {flex:none; min-height:24px;}
+.studio .lib-region-status .lib-docs span {display:block; margin-top:3px;}
+.studio .lib-region select { width:100%; min-width:0; min-height:30px; padding:4px 8px; }
 .studio .lib-provider select { min-height:30px; padding:4px 9px; }
 .studio .lib-version { align-items:center; justify-content:center; display:flex; padding:0 8px; border:1px solid var(--border-strong); border-radius:6px; width:95px; font:11px Consolas,monospace; }
 .studio .lab-search { position:relative; display:flex; align-items:center; }

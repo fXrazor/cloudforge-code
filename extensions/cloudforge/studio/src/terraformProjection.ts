@@ -254,7 +254,11 @@ export function applyTerraformDraft(architecture: Architecture, code: string, re
 			if (value === undefined || value === null || isExpr(value) || isRef(value)) { throw new Error('Removing fields or changing expressions requires the typed configuration contract. Your draft is retained.'); }
 			const text = typeof value === 'string' ? value : JSON.stringify(value);
 			if (field.target === 'name') { if (typeof value !== 'string') { throw new Error('Resource name must be text.'); } next.name = value; }
-			else if (field.target === 'region') { const region = providerRegions[resource.provider].find(region => regionCode(region) === value); if (!region) { throw new Error('Choose a supported region in the block form.'); } next.region = region; }
+			else if (field.target === 'region') {
+				if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,126}$/.test(value)) { throw new Error('Enter a region code such as swedencentral.'); }
+				next.region = providerRegions[resource.provider].find(region => regionCode(region) === value) ?? value;
+				if (Object.hasOwn(next.settings, field.key)) { next.settings[field.key] = value; }
+			}
 			else if (field.target === 'setting') { next.settings[field.key] = text; }
 			else { findBlock(next.blocks, field.blockId!)!.values[field.key] = text; }
 		}

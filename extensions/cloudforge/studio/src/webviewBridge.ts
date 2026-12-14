@@ -114,6 +114,8 @@ export interface HostViewport {
 }
 
 export interface HostViewState {
+	readonly libraryProvider?: 'azure' | 'aws' | 'gcp';
+	readonly defaultRegions?: Partial<Record<'azure' | 'aws' | 'gcp', string>>;
 	readonly mode: 'visual' | 'technical';
 	readonly theme: 'workbench' | 'light' | 'dark';
 	readonly grid: 'lines' | 'dots' | 'none';
@@ -173,6 +175,7 @@ export interface HostCloudRegion {
 }
 
 export interface HostCloudRegionsPayload {
+	readonly discovery?: 'loading' | 'ok' | 'failed' | 'credentials' | 'unlinked' | 'changed' | 'timedOut';
 	readonly provider: 'azure' | 'aws' | 'google';
 	readonly source: 'authenticatedScopeApi' | 'bundledPublicFallback';
 	readonly refreshedAt: string;
@@ -713,6 +716,38 @@ export interface HostEnginePlanOutputChange {
 	readonly sensitive: boolean;
 }
 
+/** Mirrors `DeploymentView` in the extension's deploy/deployment.ts. */
+export type HostDeploymentStage = 'planning' | 'planFailed' | 'noChanges' | 'awaitingApproval' | 'cancelled' | 'planExpired' | 'applying' | 'succeeded' | 'failed' | 'interrupted' | 'lost';
+export interface HostDeploymentDiagnostic { readonly severity: string; readonly summary: string; readonly detail?: string; readonly address?: string }
+export interface HostDeploymentResource { readonly address: string; readonly action: string; readonly status: 'running' | 'complete' | 'errored'; readonly startedAt?: string; readonly finishedAt?: string; readonly elapsedSeconds?: number }
+export interface HostDeploymentEvent { readonly seq: number; readonly kind: 'running' | 'complete' | 'errored' | 'diagnostic' | 'summary'; readonly at?: string; readonly address?: string; readonly action?: string; readonly elapsedSeconds?: number; readonly severity?: string; readonly summary?: string }
+export interface HostDeploymentProgress {
+	readonly deploymentId: string;
+	readonly state: 'running' | 'succeeded' | 'failed' | 'interrupted';
+	readonly destroy: boolean;
+	readonly durationMs: number;
+	readonly resources: readonly HostDeploymentResource[];
+	readonly changeSummary?: { readonly add: number; readonly change: number; readonly remove: number };
+	readonly outputs: readonly { readonly name: string; readonly sensitive: boolean }[];
+	readonly diagnostics: readonly HostDeploymentDiagnostic[];
+	readonly events: readonly HostDeploymentEvent[];
+	readonly truncated: boolean;
+}
+export interface HostDeploymentView {
+	readonly architectureId: string;
+	readonly architectureName: string;
+	readonly destroy: boolean;
+	readonly stage: HostDeploymentStage;
+	readonly engine?: string;
+	readonly engineVersion?: string;
+	readonly deploymentId?: string;
+	readonly targets: readonly { readonly provider: string; readonly alias?: string; readonly targetName?: string }[];
+	readonly changes: readonly { readonly address: string; readonly actionKind: 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp' }[];
+	readonly planDiagnostics: readonly HostDeploymentDiagnostic[];
+	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
+	readonly progress?: HostDeploymentProgress;
+}
+
 export interface HostEnginePlanReport {
 	readonly sourceRevision: string;
 	readonly engine: 'openTofu' | 'terraform';
@@ -813,7 +848,7 @@ export type HostInboundMessage =
 	| { readonly type: 'liveProjection'; readonly projection: HostLiveProjectionPayload }
 	| { readonly type: 'resourceDraftRendered'; readonly resourceId: string; readonly preview: unknown }
 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly steps?: readonly RecoveryHistoryStep[]; readonly scope?: RecoveryHistoryScope; readonly message?: string }
-	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
+	| { readonly type: 'catalogueTypes'; readonly types: readonly { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] }[] }
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
@@ -834,13 +869,13 @@ export type HostInboundMessage =
 	| { readonly type: 'azureResourceGroups'; readonly data: HostAzureResourceGroupsPayload }
 	| { readonly type: 'awsVpcs'; readonly data: HostAwsVpcsPayload }
 	| { readonly type: 'gcpNetworks'; readonly data: HostGcpNetworksPayload }
-	| { readonly type: 'clearLiveOfferings' }
 	| { readonly type: 'dependencyReport'; readonly report: HostDependencyReport | null }
 	| { readonly type: 'exportAuditReport'; readonly report: HostExportAuditReport | null }
 	| { readonly type: 'moduleInspection'; readonly modulePath: readonly string[]; readonly inspection: HostModuleInspection | null; readonly error?: string }
 	| { readonly type: 'detectedEngines'; readonly engines: readonly HostDetectedEngine[] }
 	| { readonly type: 'engineValidateReport'; readonly report: HostEngineValidateReport | null; readonly error?: string }
 	| { readonly type: 'enginePlanReport'; readonly report: HostEnginePlanReport | null; readonly error?: string }
+	| { readonly type: 'deployment'; readonly deployment: HostDeploymentView }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
 	| { readonly type: 'deployContext'; readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }
@@ -909,6 +944,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'applySaveAll'; readonly previewToken: string }
 	| { readonly type: 'requestSchema'; readonly kind: 'resource' | 'dataSource'; readonly typeName: string }
 	| { readonly type: 'requestModule'; readonly modulePath: readonly string[] }
+	| { readonly type: 'requestLiveRegions'; readonly provider: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'requestAzureVmSizes'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureVmPrices'; readonly location: string; readonly refresh?: boolean }
 	| { readonly type: 'requestAzureAksVersions'; readonly location: string; readonly refresh?: boolean }

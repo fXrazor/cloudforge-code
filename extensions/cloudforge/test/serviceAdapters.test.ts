@@ -503,8 +503,10 @@ test('palette uses the newest imported snapshot per provider and validates its t
 		snap('registry.terraform.io/hashicorp/azurerm', '5.15.0'),
 		snap('registry.terraform.io/hashicorp/aws', '6.73.0'),
 		snap('registry.terraform.io/hashicorp/random', '3.6.0'),
+		snap('registry.terraform.io/unrelated/aws', '99.0.0'),
+		snap('registry.terraform.io/hashicorp/google', '7.0.1'),
 	]);
-	assert.deepEqual(newest.map(item => [item.provider, item.snapshot.version]).sort(), [['aws', '6.73.0'], ['azure', '5.15.0']]);
+	assert.deepEqual(newest.map(item => [item.provider, item.snapshot.version]).sort(), [['aws', '6.73.0'], ['azure', '5.15.0'], ['gcp', '7.0.1']]);
 	assert.deepEqual(parseCatalogueTypes({ resources: ['azurerm_new_thing', 'Bad Type', 7] }, 'azure', '5.15.0'), { provider: 'azure', version: '5.15.0', resources: ['azurerm_new_thing'] });
 	assert.equal(parseCatalogueTypes({}, 'azure', '5.15.0'), undefined);
 	assert.deepEqual(parseFormCoverage({ complete: false, paths: 12, readOnly: 2, gaps: [{ path: 'a.b', reason: 'dynamic' }, { path: 3 }] }), { complete: false, paths: 12, readOnly: 2, gaps: [{ path: 'a.b', reason: 'dynamic' }] });
