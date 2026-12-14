@@ -499,6 +499,9 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .inspector-title { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
 .inspector-title img { height: 28px; width: 28px; }
 .inspector-title span { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
+.inspector-estimate { margin: -16px 0 16px; font-size: 12px; color: var(--text); }
+.inspector-estimate small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); font-weight: 400; }
+.visual .inspector-estimate { margin: 0; padding: 8px 16px 4px; }
 .resource-fields { display: grid; gap: 16px; }
 .resource-fields label { display: grid; gap: 8px; font-size: 12px; font-weight: 550; }
 .resource-fields input, .resource-fields select { font-weight: 400; }

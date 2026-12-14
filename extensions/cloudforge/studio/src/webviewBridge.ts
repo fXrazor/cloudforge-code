@@ -818,6 +818,7 @@ export type HostInboundMessage =
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
+	| { readonly type: 'costBadges'; readonly badges: readonly { readonly address: string; readonly label: string }[] }
 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
 	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
 	| { readonly type: 'azureVmImages'; readonly data: HostAzureVmImagesPayload }

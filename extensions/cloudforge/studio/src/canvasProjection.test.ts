@@ -15,6 +15,7 @@ import { fieldExpression } from './fieldBindings.ts';
 import { infrastructureRelationships } from './infrastructureRelationships.ts';
 import type { Architecture } from './model.ts';
 import type { CanvasNode } from './ResourceNode.tsx';
+import { catalogueEstimate, resourceIdentity } from './resourceIdentity.ts';
 
 function shape(node: CanvasNode) {
 	const base = { id: node.id, type: node.type, parentId: node.parentId, position: node.position, style: node.style, selected: node.selected, draggable: node.draggable, zIndex: node.zIndex, ariaLabel: node.ariaLabel };
@@ -30,6 +31,16 @@ const samples: [string, () => Architecture][] = [
 	['sample', sampleArchitecture], ['hub-spoke', hubSpokeArchitecture], ['estate', estateArchitecture],
 	['nested estate', () => fitResourceContainers(largeEstateArchitecture(1))], ['two nested estates', () => fitResourceContainers(largeEstateArchitecture(2))],
 ];
+test('a catalogue estimate matches only the resource with that address', () => {
+	const architecture = sampleArchitecture();
+	const resource = architecture.resources[0];
+	const other = architecture.resources.find(item => item.id !== resource.id)!;
+	const costs = new Map([[resourceIdentity(resource), '£3.65/mo'], ['other.missing', '£1.00/mo']]);
+	assert.equal(catalogueEstimate(costs, resource), '£3.65/mo');
+	assert.equal(catalogueEstimate(costs, other), undefined);
+	assert.equal(catalogueEstimate(undefined, resource), undefined);
+});
+
 for (const [name, build] of samples) {
 	test('the projection matches the previous canvas nodes: ' + name, () => {
 		const architecture = build();

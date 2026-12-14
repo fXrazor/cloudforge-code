@@ -802,6 +802,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	private readonly offeringGeneration = { azure: 0, aws: 0, google: 0 };
+	private costBadges: readonly { readonly address: string; readonly label: string }[] = [];
+
+	showCostBadges(badges: readonly { readonly address: string; readonly label: string }[]): void {
+		this.costBadges = badges;
+		this.post({ type: 'costBadges', badges });
+	}
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const cloud of ['azure', 'aws', 'google'] as const) {
@@ -825,6 +831,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 			case 'ready':
 				this.ready = true;
 				this.postCurrentState();
+				if (this.costBadges.length > 0) {
+					this.post({ type: 'costBadges', badges: this.costBadges });
+				}
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
 				}
@@ -2112,6 +2121,13 @@ export class CloudForgeCanvasTabs implements Disposable {
 		return stale[0];
 	}
 
+	private costBadges: readonly { readonly address: string; readonly label: string }[] = [];
+
+	showCostBadges(badges: readonly { readonly address: string; readonly label: string }[]): void {
+		this.costBadges = badges;
+		this.active().showCostBadges(badges);
+	}
+
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const { panel } of this.tabs.values()) { panel.invalidateOfferings(provider); }
 	}
@@ -2136,7 +2152,11 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	show(graph: CanvasGraphSnapshot | undefined, preserveFocus: boolean): void {
-		this.forGraph(graph).show(graph, preserveFocus);
+		const panel = this.forGraph(graph);
+		panel.show(graph, preserveFocus);
+		if (graph && this.scope.isCurrent(graph)) {
+			panel.showCostBadges(this.costBadges);
+		}
 	}
 
 	updateIfOpen(graph: CanvasGraphSnapshot, options?: { readonly historyCheckpoint?: boolean }): void {

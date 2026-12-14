@@ -3920,6 +3920,7 @@ export function activate(context: ExtensionContext): void {
 			return connections?.find(connection => connection.provider === 'aws' && connection.linked)?.binding?.profile;
 		},
 		onDidChangeArchitecture: listener => provider.onDidChangeGraph(listener),
+		onCostBadges: badges => canvas.showCostBadges(badges),
 	}));
 
 	let reviewedProviders: readonly CloudProvider[] = [];

@@ -15,7 +15,7 @@ import { commands, Disposable, l10n, Uri, ViewColumn, window, workspace, type Ev
 import { estimateCost, type EngineIo, type PriceCache } from './engine.ts';
 import { buildFinOpsDashboardHtml, buildFinOpsSidebarHtml, type FinOpsPage, type Period } from './html.ts';
 import { parseCostInputs } from './inputs.ts';
-import { estimateCsv, type CostEstimate } from './model.ts';
+import { costBadges, estimateCsv, type CostEstimate } from './model.ts';
 import { estimateOutcome } from './records.ts';
 import type { PriceLookup } from './sources.ts';
 
@@ -26,6 +26,8 @@ export interface FinOpsHost {
 	/** The AWS CLI profile linked to this project, if any. */
 	awsProfile(workspaceId: string): Promise<string | undefined>;
 	readonly onDidChangeArchitecture: Event<void>;
+	/** Priced resources for the open canvas. Empty when there is no estimate. */
+	onCostBadges(badges: readonly { readonly address: string; readonly label: string }[]): void;
 }
 
 const CACHE_KEY = 'cloudforge.finops.priceCache';
@@ -84,6 +86,7 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 
 	const config = () => workspace.getConfiguration('cloudforge.pricing');
 	const currency = () => { const c = String(config().get('currency', 'USD')).toUpperCase(); return ['USD', 'GBP', 'EUR'].includes(c) ? c : 'USD'; };
+	const publishBadges = (next: CostEstimate | undefined) => host.onCostBadges(next ? costBadges(next, currency()) : []);
 	const awsRegion = () => { const r = String(config().get('awsRegion', 'us-east-1')).trim().toLowerCase(); return /^[a-z]{2}(-[a-z]+)+-\d$/.test(r) ? r : 'us-east-1'; };
 
 	function page(): FinOpsPage {
@@ -118,11 +121,12 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 		const current = host.current();
 		if (!current) {
 			estimate = undefined; estimateFor = undefined; state = 'empty'; message = undefined; render();
+			publishBadges(undefined);
 			return;
 		}
 		const key = `${current.architectureId}@${current.sourceRevision}|${currency()}|${awsRegion()}`;
-		if (!force && estimateFor === key && estimate) { return; }
-		if (estimate && estimate.architectureName !== current.name) { estimate = undefined; }
+		if (!force && estimateFor === key && estimate) { publishBadges(estimate); return; }
+		if (estimate && estimate.architectureName !== current.name) { estimate = undefined; publishBadges(undefined); }
 		const mine = ++generation;
 		state = 'loading'; message = undefined; render();
 		try {
@@ -138,9 +142,11 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 			}, io);
 			if (mine !== generation) { return; }
 			estimate = result; estimateFor = key; state = 'ready';
+			publishBadges(result);
 		} catch (error) {
 			if (mine !== generation) { return; }
 			state = 'error'; message = error instanceof Error ? error.message : String(error);
+			if (!estimate) { publishBadges(undefined); }
 		}
 		render();
 	}
@@ -204,7 +210,11 @@ export function activateFinOps(context: ExtensionContext, host: FinOpsHost): Dis
 		commands.registerCommand('cloudforge.finops.openDashboard', openDashboard),
 		commands.registerCommand('cloudforge.finops.refresh', () => refresh(true)),
 		commands.registerCommand('cloudforge.finops.clearPriceCache', () => { cache.clear(); return refresh(true); }),
-		host.onDidChangeArchitecture(() => { if (sidebar?.visible || panel) { void refresh(); } }),
+		host.onDidChangeArchitecture(() => {
+			if (sidebar?.visible || panel) { void refresh(); return; }
+			estimate = undefined; estimateFor = undefined;
+			publishBadges(undefined);
+		}),
 		workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration('cloudforge.pricing')) { void refresh(); } }),
 	];
 	return Disposable.from(...disposables);

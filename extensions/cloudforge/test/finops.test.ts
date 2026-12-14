@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { estimateCost, type EngineIo } from '../src/finops/engine.ts';
 import { buildFinOpsDashboardHtml, buildFinOpsSidebarHtml } from '../src/finops/html.ts';
 import { parseCostInputs, regionOfZone } from '../src/finops/inputs.ts';
-import { estimateCsv, resourceTotals } from '../src/finops/model.ts';
+import { costBadges, estimateCsv, resourceTotals, type CostEstimate, type CostLine } from '../src/finops/model.ts';
 import { contractDecimal, contractId, estimateOutcome, estimateRecords } from '../src/finops/records.ts';
 import { parseCollectionOutcome, parseCostRecord } from '../studio/src/costData.ts';
 import { appServiceSkuName, azureDiskTier, componentsFor, gcpMachineShape, postgresFlexibleSku } from '../src/finops/rules.ts';
@@ -120,6 +120,20 @@ function fakeIo(calls: string[]): EngineIo {
 		gcpToken: async () => 'ya29.synthetic-token-for-tests',
 	};
 }
+
+test('canvas badges keep one currency and skip free or unpriced resources', () => {
+	const line = (address: string, status: CostLine['status'], monthly?: number, currency = 'GBP'): CostLine => ({
+		address, resourceType: 'azurerm_public_ip', cloud: 'azure', regionAssumed: false, component: 'IP', category: 'Networking', service: 'IP', sku: 'Standard', unit: 'hour', status, monthly, assumptions: [],
+		...(monthly !== undefined ? { price: { rate: '0.005', currency, source: 'test', retrievedAt: '2026-12-14T00:00:00Z' } } : {}),
+	});
+	const estimate: CostEstimate = {
+		architectureName: 'web', sourceRevision: 'rev', createdAt: '2026-12-14T00:00:00Z',
+		lines: [line('azurerm_public_ip.lb', 'priced', 3.65), line('azurerm_virtual_network.hub', 'free'), line('azurerm_storage_account.logs', 'unpriced'), line('aws_instance.app', 'priced', 7.59, 'USD')],
+		totals: [], resources: 4, pricedResources: 2, unpricedResources: 1, sourceIssues: [], truncated: false,
+	};
+	assert.deepEqual(costBadges(estimate, 'GBP'), [{ address: 'azurerm_public_ip.lb', label: '£3.65/mo' }]);
+	assert.deepEqual(costBadges(estimate, 'USD'), [{ address: 'aws_instance.app', label: 'US$7.59/mo' }]);
+});
 
 test('estimates an architecture end to end with per-currency totals', async () => {
 	const parsed = parseCostInputs(VALUES)!;

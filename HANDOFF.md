@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Canvas cost badges
+
+Opening the Cost view puts the catalogue monthly estimate in the inspector, not on the canvas. The architecture list shows the amount on each priced resource, and the open resource shows it under its name. Free and unpriced resources stay blank. The amount is the same estimate as the FinOps center, in the selected currency only, and it says it is not a bill. Switching architecture clears the amounts until that architecture is estimated. Observed billing, usage estimates, the plan-review delta, and currency conversion are still open.
+
+Not clicked through. The studio webview has to be rebuilt before a running window shows the amounts.
+
 ## Template store folder (Q10)
 
 Open templates folder now asks the service for the directory it already uses. `templateStorePath` returns `<service_data_dir>/templates` (created when missing) and the library opens that path. The extension does not guess the Rust cache path. If the running sidecar does not have the method, the button still opens the local data folder and says so. The library button says "Open templates folder".
@@ -17,7 +23,7 @@ Checks this merge: extension `tsc --noEmit` clean, Studio `tsc --noEmit` clean, 
 Next code, in this order:
 
 1. Template packages (Q10) still have no user-visible store. Do not guess the Rust cache path. Next step is a service method that returns the store path, or a chosen export folder.
-2. FinOps on this main still has no observed billing, no usage-based estimates, no canvas cost badges, no plan-review cost delta, and no currency conversion. That is the newest product gap.
+2. FinOps still has no observed billing, no usage-based estimates, no plan-review cost delta, and no currency conversion. The catalogue estimate is shown in the inspector, not on the canvas.
 3. Q15–Q18 stay manual: the caret case, a live save, a screen reader pass, and the Windows installer. The old Auto/Restricted check is stale. Main removed that sync mode.
 
 ## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026

@@ -27,6 +27,11 @@ export function resourceIdentity(resource: Resource): string {
 	return (resource.blockKind === 'data' ? 'data.' : '') + resourceDefinition(resource).type + '.' + terraformIdentifier(resource);
 }
 
+/** Catalogue monthly label for one resource. An address that was not priced stays blank. */
+export function catalogueEstimate(costs: ReadonlyMap<string, string> | undefined, resource: Resource): string | undefined {
+	return costs?.get(resourceIdentity(resource));
+}
+
 /**
  * Old Studio id → snapshot id, for every resource whose address the snapshot still has under another id.
  * The most recent architecture wins (unsaved renames), then older ones (the address the files last had).

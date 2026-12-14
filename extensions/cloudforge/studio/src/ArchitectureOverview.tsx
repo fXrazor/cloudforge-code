@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Maximize2, X } from 'lucide-react';
 import type { Architecture } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
+import { catalogueEstimate } from './resourceIdentity.ts';
 import { fieldExpression, fieldDefinition } from './fieldBindings.ts';
 import { isSensitiveProperty } from './variables.ts';
 import { CodeEditor } from './CodeEditor.tsx';
@@ -50,7 +51,7 @@ function ValueDialog({ open, onSave, onClose, onConfigure }: { open: OpenValue; 
 }
 
 /** CloudLab Forge overview markup adapted to the shared Studio architecture model. */
-export function ArchitectureOverview({ architecture, onSelect, onUpdateSetting }: { architecture: Architecture; onSelect: (id: string) => void; onUpdateSetting?: (id: string, name: string, value: string) => void }) {
+export function ArchitectureOverview({ architecture, onSelect, onUpdateSetting, costByAddress }: { architecture: Architecture; onSelect: (id: string) => void; onUpdateSetting?: (id: string, name: string, value: string) => void; costByAddress?: ReadonlyMap<string, string> }) {
  const [query, setQuery] = useState('');
  const [openValue, setOpenValue] = useState<OpenValue | undefined>();
  const [limit, setLimit] = useState(pageSize);
@@ -82,12 +83,13 @@ export function ArchitectureOverview({ architecture, onSelect, onUpdateSetting }
   {!resources.length && <p className="overview-empty">No matching resources.</p>}
   {resources.slice(0, limit).map(resource => {
    const definition = resourceDefinition(resource);
+   const estimate = catalogueEstimate(costByAddress, resource);
    const parent = (resource.parentId ? resourceNameById.get(resource.parentId) : undefined) ?? frameTextByMemberId.get(resource.id);
    const fields: [string, string, boolean][] = [['Name', fieldExpression(resource,{kind:'name'},architecture.variables,architecture)??resource.name, false], ['Region', fieldExpression(resource,{kind:'region'},architecture.variables,architecture)??resource.region, false], ...Object.entries(resource.settings).map(([name,value]):[string,string,boolean]=>{const expression=fieldExpression(resource,{kind:'setting',name},architecture.variables,architecture);return [name,expression??value,expression===undefined&&!!onUpdateSetting];})];
    const rows = fields.slice(0,6);
    return <article className="resource-summary" key={resource.id}>
-    <button type="button" className="summary-heading" aria-label={'Configure ' + resource.name} onClick={() => onSelect(resource.id)}>
-     <img src={'./assets/' + definition.icon} alt="" /><span className="grow"><strong>{resource.name || 'Unnamed resource'}</strong><span className="summary-type">{definition.label}</span></span><ChevronRight size={13} />
+    <button type="button" className="summary-heading" aria-label={'Configure ' + resource.name + (estimate ? ', catalogue estimate ' + estimate : '')} onClick={() => onSelect(resource.id)}>
+     <img src={'./assets/' + definition.icon} alt="" /><span className="grow"><strong>{resource.name || 'Unnamed resource'}</strong><span className="summary-type">{definition.label}</span></span>{estimate && <span className="summary-cost" title="Estimated from catalogue prices. This is not a bill.">{estimate}</span>}<ChevronRight size={13} />
     </button>
     <dl>{rows.map(([name,value,editable]) => {
      const sensitive = isSensitiveProperty(name,fieldDefinition(resource,{kind:'setting',name})?.sensitive);

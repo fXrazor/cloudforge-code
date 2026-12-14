@@ -1172,6 +1172,11 @@ export type ExtensionToWebviewMessage =
 		readonly data: CanvasAzureVmPricesPayload;
 	}
 	| {
+		/** Catalogue estimate for priced resources. Empty clears the inspector amounts. */
+		readonly type: 'costBadges';
+		readonly badges: readonly { readonly address: string; readonly label: string }[];
+	}
+	| {
 		readonly type: 'azureAksVersions';
 		readonly data: CanvasAzureAksVersionsPayload;
 	}

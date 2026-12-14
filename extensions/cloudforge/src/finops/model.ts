@@ -194,6 +194,14 @@ export function buildEstimate(architectureName: string, sourceRevision: string, 
 	};
 }
 
+/** One priced resource for the inspector. Free and unpriced resources are left off, and currencies are not mixed. */
+export function costBadges(estimate: CostEstimate, currency: string): { readonly address: string; readonly label: string }[] {
+	return resourceTotals(estimate, currency).slice(0, 500).map(entry => ({
+		address: entry.address,
+		label: money(entry.monthly, currency) + '/mo',
+	}));
+}
+
 /** Per-resource monthly totals in one currency, largest first (the "top costs" list and bar chart). */
 export function resourceTotals(estimate: CostEstimate, currency: string): { address: string; resourceType: string; category: CostCategory; monthly: number; unpriced: boolean }[] {
 	const map = new Map<string, { address: string; resourceType: string; category: CostCategory; monthly: number; unpriced: boolean }>();
