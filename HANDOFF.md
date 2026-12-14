@@ -1,5 +1,9 @@
 # CloudForge Code OSS handoff
 
+## Installer build — 14 December 2026
+
+Installer Z:\CFStage\CloudForgeSetup-x64.exe (342,307,522 bytes, also at C:\CFStage), SHA-256 866f8189b9267ec7816dafc78727a351ad882cdbca9d825fb0fdaaa353b8ccd9. Desktop e1d3be20a235add3b7e50ffcee008be481424a46 (main after PR #80), staged in C:\CFStage\code-e1d3be20. Service c685007e119f85bc39addae53771ee37c950ab9b, protocol 1, x64, unsigned, 27,812,352 bytes, SHA-256 aa83908a310d28f8d1843fa5c977af6eb6d5e9c71b5ce807331a277f408b7520. Built on C: (Z: had disk errors) with a clean CARGO_HOME and target dir; bundled js-debug 1.140.1, JSON Crack 5.1.0 and cloudforge. Packaging gates passed. Not installed; installed smoke test not run. Logs: C:\CFStage\svc-c685007-release.log, code-e1d3be20-install.log, code-e1d3be20-package.log. The previous Z: installer was kept at C:\CFStage\previous-installer-20261214\ (SHA-256 763d68bf…).
+
 ## Canvas cost badges
 
 Opening the Cost view puts the catalogue monthly estimate in the inspector, not on the canvas. The architecture list shows the amount on each priced resource, and the open resource shows it under its name. Free and unpriced resources stay blank. The amount is the same estimate as the FinOps center, in the selected currency only, and it says it is not a bill. Switching architecture clears the amounts until that architecture is estimated. Observed billing, usage estimates, the plan-review delta, and currency conversion are still open.
