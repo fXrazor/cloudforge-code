@@ -277,4 +277,45 @@ test('library page messages for My Library actions are checked', async () => {
 	assert.deepEqual(parseLibraryMessage({ type: 'createFromArchitecture' }), { type: 'createFromArchitecture' });
 	assert.deepEqual(parseLibraryMessage({ type: 'downloadOnline', templateId: 'example.team.net', version: '2.0.0' }), { type: 'downloadOnline', templateId: 'example.team.net', version: '2.0.0' });
 	assert.equal(parseLibraryMessage({ type: 'downloadOnline', templateId: '../etc', version: '2.0.0' }), undefined);
+	assert.deepEqual(parseLibraryMessage({ type: 'openExternal', url: 'https://learn.microsoft.com/en-us/azure/architecture/' }), { type: 'openExternal', url: 'https://learn.microsoft.com/en-us/azure/architecture/' });
+	assert.equal(parseLibraryMessage({ type: 'openExternal', url: 'http://example.com' }), undefined);
+	assert.equal(parseLibraryMessage({ type: 'openExternal', url: 'javascript:alert(1)' }), undefined);
+	assert.equal(parseLibraryMessage({ type: 'openExternal', url: 'https://user:pass@example.com' }), undefined);
+});
+
+test('parseTemplateDetails extracts safe HTTPS documentation references and drops unsafe URLs', async () => {
+	const { parseTemplateDetails, isSafeDocsUrl } = await import('../src/templates/model.ts');
+	assert.equal(isSafeDocsUrl('https://docs.aws.amazon.com/vpc/latest/userguide/'), true);
+	assert.equal(isSafeDocsUrl('http://docs.aws.amazon.com/'), false);
+	assert.equal(isSafeDocsUrl('file:///etc/passwd'), false);
+	const details = parseTemplateDetails({
+		summary: {
+			id: 'cloudforge.azure.basic-vnet', name: 'Azure Basic VNet', version: '1.0.0', summary: 'VNet',
+			templateType: 'component', providers: ['azure'], categories: ['networking'], difficulty: 'beginner',
+			certifications: [], tags: ['vnet'], lifecycle: 'stable', publisher: 'CloudForge', license: 'MIT',
+			resourceCount: 1, compatibility: { 'registry.terraform.io/hashicorp/azurerm': '~> 4.0' },
+			source: 'builtin', trust: 'official', hasLayout: true, hasParameters: true, highRiskFindings: 0,
+		},
+		manifest: {
+			'x-estimatedCost': 'Traffic only.',
+			source: {
+				references: [
+					{ title: 'Azure VNet docs', url: 'https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-overview', relationship: 'documentation' },
+					{ title: 'Bad link', url: 'javascript:alert(1)' },
+					{ title: 'Duplicate', url: 'https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-overview' },
+				],
+			},
+		},
+		archiveSha256: 'a'.repeat(64),
+		terraformFiles: [{ fileName: 'main.tf', contents: 'resource "azurerm_resource_group" "rg" {}' }],
+		addresses: ['azurerm_resource_group.rg'],
+		variables: [],
+		problems: [],
+		findings: [],
+		usable: true,
+	});
+	assert.equal(details?.estimatedCost, 'Traffic only.');
+	assert.deepEqual(details?.references, [
+		{ title: 'Azure VNet docs', url: 'https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-overview', relationship: 'documentation' },
+	]);
 });

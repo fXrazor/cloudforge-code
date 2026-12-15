@@ -385,3 +385,14 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--code-bg); border: 1p
 .vacts { white-space: nowrap; }
 .vacts .btn { height: 24px; padding: 0 8px; }
 .tbl tr[aria-current="true"] td { background: var(--hover); }
+
+/* ---------- Guides & official docs ---------- */
+.lib-guide { border: 1px solid var(--border); border-radius: 6px; background: var(--sunk); }
+.lib-guide > summary { padding: 7px 12px; cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--fg-strong); list-style-position: inside; }
+.lib-guide > summary:hover { background: var(--hover); }
+.lib-guide-body { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); }
+.guide-steps { margin: 10px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--fg); }
+.doc-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.doc-chip { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--raised); font-size: 12px; }
+.doc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.doc-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }

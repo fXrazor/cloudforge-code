@@ -1,5 +1,24 @@
 # CloudForge Code OSS handoff
 
+## Deploy panel refinement, Template Library speed/stability/guides & 10 new templates — 15 December 2026
+
+- **Desktop worktree & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (base `d93093851b45`).
+- **Paired Backend worktree & branch:** `E:\Orca\CloudForge-Backend\doliolid-templates`, branch `fXrazor/templates-expansion` (base `7b3764f`; preserves uncommitted changes in `Z:\CloudForge-Backend`).
+- **Deploy panel (`extensions/cloudforge/studio/src/DeployPanel.tsx`, `deployCopy.ts`, `deployCopy.test.ts`, `editor-refinement.css`):**
+  - Added status-toned header pill and pre-flight row tones (`deployPreflightStatus`), explicit no-engine and linked-repository callouts, separated primary actions (`Deploy…`, preview plan, Deployment Centre) from maintenance/destructive actions (`Init Providers`, danger-tinted `Destroy…`), stale preview plan detection (`isPlanStale` against `sourceRevision`), and colored resource-change chips with explicit zero-change copy.
+- **Template Library speed, ordering stability, guides & verified docs (`extensions/cloudforge/src/templates/{model.ts,libraryProtocol.ts,store.ts,libraryPanel.ts}`, `resources/templates/{library.js,library.css}`, `studio/src/App.tsx`, `test/templateLibraryModel.test.ts`):**
+  - **Fast load:** `retainContextWhenHidden: true` on the Template Library panel, synchronous `TemplateStore.cachedView()` + batched `previewBatch` delivery, deduplicated `sentPreviews` per panel session (avoiding full preview restarts on background online catalogue updates), preserved immutable built-in views across `store.load(true)` refreshes, and `cardSvgCache` in `library.js`.
+  - **No shifting after restarts/refreshes:** Added deterministic tie-breakers (`name`, `id`, `version`, `source`) in `library.js` `sorted()` / `latestPerId()` (paired with deterministic Rust `list_templates` sorting), and immediate `viewState` flush (`flushViewStateNowRef`) in Studio `App.tsx` right after `applyTemplateLayout` commits.
+  - **Guides & verified links:** Parsed `manifest.source.references` (strictly `https://` via `isSafeDocsUrl`), forwarded `references`, `estimatedCost`, and `levelMetrics` in `pageDetails()`, added strict `openExternal` webview message handling, made Markdown links clickable, added a collapsible "Quick guide & official docs" disclosure in the library header (canvas-first), and added an "Official documentation & guides" card in Overview and Docs tabs. All 20 official documentation URLs verified HTTP 200.
+- **Fresh checks (15 December 2026):**
+  - `corepack pnpm --dir extensions/cloudforge/studio check`: pass (`tsc --noEmit`).
+  - `corepack pnpm --dir extensions/cloudforge/studio build:webview`: pass.
+  - `corepack pnpm --dir extensions/cloudforge/studio test`: **588 / 588 pass**.
+  - `node --test extensions/cloudforge/studio/src/deployCopy.test.ts`: **3 / 3 pass**.
+  - `corepack pnpm exec tsc --noEmit -p extensions/cloudforge/tsconfig.json` & `node extensions/cloudforge/esbuild.mts`: pass.
+  - `extensions/cloudforge/test/*.test.ts` (with `CLOUDFORGE_REPO=E:\Orca\CloudForge-Backend\doliolid-templates`): **442 / 442 pass**.
+- **Next action:** Review, commit/merge both `fXrazor/doliolid` (Desktop) and `fXrazor/templates-expansion` (Backend), and ask the user for destination before staging any installer under `Z:\CFStage`.
+
 ## Installer build — 14 December 2026
 
 ### FinOps product gaps (14 December late, branch `claude/project-thread-do628f-finops`, stacked on PR 77)

@@ -473,6 +473,7 @@ export function Studio() {
 	const viewport = useRef<Partial<Record<DesignMode, Viewport>>>({});
 	// The latest view-state send that has not gone out yet (see the view-state effect).
 	const pendingViewStateRef = useRef<(() => void) | null>(null);
+	const flushViewStateNowRef = useRef(false);
 	const variablesButton = useRef<HTMLButtonElement>(null);
 	const architecture = history.present;
 	const postSketchSave = useCallback((close = false) => {
@@ -539,6 +540,7 @@ export function Studio() {
 		}
 		pendingTemplateLayouts.current = keep;
 		if (next !== history.present) {
+			flushViewStateNowRef.current = true;
 			dispatch({ type: 'applyContent', architecture: next });
 			setMessage(notes.join(' '));
 			requestAnimationFrame(() => requestAnimationFrame(() => { void flow?.fitView({ padding: 0.18 }); }));
@@ -1552,6 +1554,11 @@ export function Studio() {
 		};
 		// The send is kept so a window that hides, reloads or closes can flush it at once (see the effect below).
 		pendingViewStateRef.current = send;
+		if (flushViewStateNowRef.current) {
+			flushViewStateNowRef.current = false;
+			send();
+			return undefined;
+		}
 		const timer = setTimeout(send, 350);
 		return () => clearTimeout(timer);
 	}, [hostBridge, hostSnapshot, architecture, mode, theme, selectedId, workspaceOpen, inspectorOpen, libraryOpen, libraryProvider, graphPresentation]);

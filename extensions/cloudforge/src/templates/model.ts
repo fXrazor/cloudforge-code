@@ -197,6 +197,12 @@ export interface TemplateLevelMetrics {
 	readonly privateDns: boolean;
 }
 
+export interface TemplateReference {
+	readonly title: string;
+	readonly url: string;
+	readonly relationship?: string;
+}
+
 export interface TemplateDetails {
 	readonly summary: TemplateSummary;
 	readonly archiveSha256: string;
@@ -205,6 +211,7 @@ export interface TemplateDetails {
 	readonly changelog?: string;
 	readonly estimatedCost?: string;
 	readonly levelMetrics?: TemplateLevelMetrics;
+	readonly references?: readonly TemplateReference[];
 	readonly terraformFiles: readonly TemplateFile[];
 	readonly addresses: readonly string[];
 	readonly variables: readonly string[];
@@ -453,6 +460,39 @@ function parseLevelMetrics(value: unknown): TemplateLevelMetrics | undefined {
 	return { resources, networks, crossNetworkLinks, firewall, policy, logging, privateDns };
 }
 
+export function isSafeDocsUrl(value: unknown): value is string {
+	if (!str(value, 512) || !value.startsWith('https://')) {
+		return false;
+	}
+	try {
+		const parsed = new URL(value);
+		return parsed.protocol === 'https:' && !parsed.username && !parsed.password && parsed.hostname.includes('.');
+	} catch {
+		return false;
+	}
+}
+
+function parseReferences(manifest: unknown): readonly TemplateReference[] | undefined {
+	if (!isRecord(manifest) || !isRecord(manifest.source) || !Array.isArray(manifest.source.references)) {
+		return undefined;
+	}
+	const out: TemplateReference[] = [];
+	const seen = new Set<string>();
+	for (const raw of manifest.source.references.slice(0, 16)) {
+		if (!isRecord(raw) || !isSafeDocsUrl(raw.url) || seen.has(raw.url)) {
+			continue;
+		}
+		seen.add(raw.url);
+		const title = str(raw.title, 160) && raw.title.trim() ? raw.title.trim() : raw.url;
+		out.push({
+			title,
+			url: raw.url,
+			...(str(raw.relationship, 64) && raw.relationship.trim() ? { relationship: raw.relationship.trim() } : {}),
+		});
+	}
+	return out.length ? out : undefined;
+}
+
 export function parseTemplateDetails(value: unknown): TemplateDetails | undefined {
 	if (!isRecord(value) || !SHA256.test(String(value.archiveSha256)) || !Array.isArray(value.terraformFiles) || value.terraformFiles.length > MAX_FILES || typeof value.usable !== 'boolean') {
 		return undefined;
@@ -467,6 +507,7 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 	}
 	const levelMetrics = parseLevelMetrics(value.levelMetrics);
 	const estimatedCost = isRecord(value.manifest) ? value.manifest['x-estimatedCost'] : undefined;
+	const references = parseReferences(value.manifest);
 	const terraformFiles: TemplateFile[] = [];
 	for (const f of value.terraformFiles) {
 		if (!isRecord(f) || !str(f.fileName, 128) || !/^[A-Za-z0-9_.-]+\.tf(\.json)?$/.test(f.fileName) || !str(f.contents, MAX_FILE_CHARS)) {
@@ -481,6 +522,7 @@ export function parseTemplateDetails(value: unknown): TemplateDetails | undefine
 		...(str(value.changelog, 200_000) ? { changelog: value.changelog } : {}),
 		...(str(estimatedCost, 1600) ? { estimatedCost } : {}),
 		...(levelMetrics ? { levelMetrics } : {}),
+		...(references ? { references } : {}),
 		terraformFiles,
 		addresses,
 		variables,

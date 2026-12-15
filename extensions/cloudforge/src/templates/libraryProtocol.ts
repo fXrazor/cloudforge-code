@@ -6,7 +6,7 @@
 // Messages from the Template Library webview. Everything the page sends is checked here before
 // the extension acts on it; anything that does not match is dropped. Zero vscode imports.
 
-import { isTemplateId, isTemplateVersion } from './model.ts';
+import { isSafeDocsUrl, isTemplateId, isTemplateVersion } from './model.ts';
 
 export type LibraryMessage =
 	| { readonly type: 'ready' | 'refresh' | 'importFile' | 'createFromArchitecture' | 'openFolder' }
@@ -14,6 +14,7 @@ export type LibraryMessage =
 	| { readonly type: 'validate' | 'planAdd' | 'applyAdd'; readonly templateId: string; readonly version: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'create'; readonly templateId: string; readonly version: string; readonly name: string; readonly values: Readonly<Record<string, string>> }
 	| { readonly type: 'openFile'; readonly templateId: string; readonly version: string; readonly fileName: string }
+	| { readonly type: 'openExternal'; readonly url: string }
 	| { readonly type: 'copy'; readonly text: string };
 
 const MAX_VALUES = 64;
@@ -65,6 +66,8 @@ export function parseLibraryMessage(value: unknown): LibraryMessage | undefined 
 			return { type: value.type };
 		case 'copy':
 			return typeof value.text === 'string' && value.text.length > 0 && value.text.length <= 512 ? { type: 'copy', text: value.text } : undefined;
+		case 'openExternal':
+			return isSafeDocsUrl(value.url) ? { type: 'openExternal', url: value.url } : undefined;
 	}
 	if (!isTemplateId(value.templateId) || !isTemplateVersion(value.version)) {
 		return undefined;
