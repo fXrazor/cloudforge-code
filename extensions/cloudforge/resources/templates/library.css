@@ -162,7 +162,7 @@ textarea.input { width: 100%; height: auto; min-height: 64px; padding: 6px 8px; 
 @container view (min-width: 2200px) { .grid { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); } }
 
 /* Cards */
-.card { border: 1px solid var(--border); border-radius: 10px; background: var(--raised); cursor: pointer; display: flex; flex-direction: column; overflow: hidden; text-align: left; padding: 0; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.card { border: 1px solid var(--border); border-radius: 10px; background: var(--raised); cursor: pointer; display: flex; flex-direction: column; overflow: hidden; text-align: left; padding: 0; content-visibility: auto; contain-intrinsic-size: 280px 320px; transition: border-color .15s, box-shadow .15s, transform .15s; }
 .card:hover { border-color: var(--border-strong); box-shadow: var(--card-shadow); transform: translateY(-2px); }
 .card:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .preview { position: relative; overflow: hidden; aspect-ratio: 16 / 10; width: 100%; display: block; border-bottom: 1px solid var(--border); background-color: var(--sunk); background-image: radial-gradient(var(--dot) 1px, transparent 1.3px); background-size: 14px 14px; }

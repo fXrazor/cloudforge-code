@@ -231,3 +231,30 @@ test('the existing-container nesting fix is provider-generic (AWS subnet→VPC, 
 		assert.equal(placed.visualParentId, 'parent-live', `${childAddress} nests in the pre-existing ${parentAddress}`);
 	}
 });
+
+test('template positions stay exact (0px shift) across restart (renumbered ids) and in-session refresh', () => {
+	const sample = sampleArchitecture();
+	const layout = buildTemplateLayout(sample, new Set([VNET, SUBNET, VM, NIC]));
+	const added = freshlyLoaded({ ...sample, resources: sample.resources.filter(r => ['network', 'subnet', 'vm', 'nic'].includes(r.id)) });
+	let n = 0;
+	const applied = applyTemplateLayout({ name: 'T', items: [], connections: [], resources: added.resources }, layout, { placement: 'asIs', newId: () => 'tpl-' + n++ }).architecture;
+	const viewState = buildHostViewState({ architecture: applied, mode: 'visual', theme: 'dark', selectedId: '', focusedWorkspaceOpen: false, inspectorOpen: false, libraryOpen: false });
+
+	// Simulate restart with renumbered graph ids from the Rust service.
+	const nodes = applied.resources.map((resource, i) => ({ id: 'restart-' + i, kind: 'resource' as const, resourceType: resourceDefinition(resource).type, name: resource.name, label: resource.name, hasSource: true }));
+	const snapshot: HostGraphSnapshot = { workspaceId: 'ws-tpl', architectureId: 'arch-tpl', architectureName: 'T', sourceRevision: 'f'.repeat(64), status: 'complete', nodes, edges: [], diagnostics: [] };
+	const reopened = projectGraphSnapshotToArchitecture(snapshot, { viewState }).architecture;
+	for (const before of applied.resources) {
+		const addr = resourceIdentity(before);
+		const after = reopened.resources.find(r => resourceIdentity(r) === addr)!;
+		assert.deepEqual(after.positions.visual, before.positions.visual, `${addr} visual position stays exact on restart`);
+	}
+
+	// Simulate an in-session refresh while the architecture is already open.
+	const refreshed = projectGraphSnapshotToArchitecture(snapshot, { previousArchitecture: reopened, viewState }).architecture;
+	for (const before of reopened.resources) {
+		const addr = resourceIdentity(before);
+		const after = refreshed.resources.find(r => resourceIdentity(r) === addr)!;
+		assert.deepEqual(after.positions.visual, before.positions.visual, `${addr} visual position stays exact on refresh`);
+	}
+});

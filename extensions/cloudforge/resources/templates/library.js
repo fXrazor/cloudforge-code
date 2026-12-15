@@ -81,7 +81,7 @@
 		facets: { templateType: new Set(), categories: new Set(), difficulty: new Set(), trust: new Set(), source: new Set() },
 		drawer: false, menu: false, previews: {}, details: {}, compat: {}, wizard: undefined, quick: undefined, heroVB: undefined,
 		modal: undefined, pending: undefined, creatingKey: undefined,
-		catalogue: [], catalogueTotal: 0, fetching: undefined,
+		catalogue: [], catalogueTotal: 0, fetching: undefined, guideOpen: false, listSig: '',
 	};
 	function remember() {
 		try { vscode.setState({ route: S.route, key: S.key, detailTab: S.detailTab, sort: S.sort, layout: S.layout }); } catch { /* ignore */ }
@@ -608,7 +608,7 @@
 				levelShelves;
 		}
 		const activeChip = S.provider;
-		const quickGuide = '<details class="lib-guide"><summary>Quick guide &amp; official docs</summary><div class="lib-guide-body">' +
+		const quickGuide = '<details class="lib-guide"' + (S.guideOpen ? ' open' : '') + '><summary>Quick guide &amp; official docs</summary><div class="lib-guide-body">' +
 			'<ol class="guide-steps"><li><strong>Pick a level:</strong> Start with <em>Basic</em> for one focused component, <em>Intermediate</em> for a production workload, or <em>Advanced</em> for multi-network landing zones.</li>' +
 			'<li><strong>Create or add safely:</strong> <em>Use template</em> creates a new architecture folder; <em>Add to architecture</em> previews renamed addresses and variables first. Nothing is ever run.</li>' +
 			'<li><strong>Configure &amp; validate:</strong> Fill required parameters in <code>terraform.tfvars</code>, inspect on the canvas, then run a credential-free preview plan in the Deploy panel.</li></ol>' +
@@ -1183,7 +1183,14 @@
 	}
 
 	/* ---------- Routing and render ---------- */
+	function listSignature(page, catalogue, catalogueTotal) {
+		const ts = page && Array.isArray(page.templates) ? page.templates.map(t => t.id + '@' + t.version + ':' + t.source).join('|') : '';
+		const cat = (catalogue || []).map(c => c.templateId + '@' + c.version).join('|');
+		return ts + '#' + cat + '#' + catalogueTotal;
+	}
 	function render() {
+		const guide = $('.lib-guide');
+		if (guide) { S.guideOpen = guide.open; }
 		const q = $('#q');
 		const typing = q && document.activeElement === q;
 		const pos = typing ? q.selectionStart : null;
@@ -1231,7 +1238,8 @@
 				render();
 				if (S.modal) { refreshModal(); }
 				break;
-			case 'list':
+			case 'list': {
+				const wasLoading = S.loading;
 				S.loading = false;
 				if (m.page) { S.page = m.page; S.error = undefined; } else { S.error = m.error || 'Unknown error.'; }
 				S.online = m.online || undefined; S.refreshing = !!m.refreshing;
@@ -1242,8 +1250,17 @@
 				// With an architecture open, each card shows whether the template fits it.
 				templates().slice(0, 60).forEach(t => needCompat(keyOf(t)));
 				if (S.pendingFocus) { const f = S.pendingFocus; S.pendingFocus = undefined; applyFocus(f); }
-				render();
+				const nextSig = listSignature(S.page, S.catalogue, S.catalogueTotal);
+				const sameList = !wasLoading && S.route === 'library' && nextSig === S.listSig && !S.error && $('.lib');
+				S.listSig = nextSig;
+				if (sameList) {
+					const freshEl = $('.fresh');
+					if (freshEl) { freshEl.innerHTML = freshness() + (S.project && S.project.activeName ? '<span>' + st('info', 'Fit is checked against ' + S.project.activeName) + '</span>' : ''); }
+				} else {
+					render();
+				}
 				break;
+			}
 			case 'preview':
 				S.previews[m.key] = m.diagram || null;
 				cardSvgCache.delete(m.key + '|' + S.assets);
