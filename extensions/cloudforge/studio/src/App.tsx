@@ -1,3 +1,7 @@
+import { IdentityReviewDialog } from './IdentityReviewDialog.tsx';
+import { patternResources, type IdentityPattern } from './identityPatterns.ts';
+import { directoryLookup } from './identityCatalogue.ts';
+import { identityReview } from './identityReview.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -65,7 +69,7 @@ import { templateAttribute, templateName, type PolicyTemplate } from './policyTe
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
 import { createHostBridge, type HostDeploymentView, type HostCostBadges, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
-import type { LiveSchemaMap } from './liveSchema.ts';
+import { schemaKey, type LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
 import { hydrateResourceValues, parseResourceValues, type FileResourceValues, type FileVariable, type FileVariableSource } from './resourceValues.ts';
 import type { FileOutput } from './outputs.ts';
@@ -187,6 +191,7 @@ export function Studio() {
 	const hostBaselineRef = useRef<Architecture | null>(null);
 	/** The canvas state and file names of the last successful save, adopted into the next baseline. */
 	const savedFilesRef = useRef<{ readonly state: Architecture; readonly files: ReadonlySet<string> } | null>(null);
+	const [directoryPick,setDirectoryPick] = useState<{architectureId:string;sourceRevision:string;typeName:string;selector:string;version:string}>();
 	const hostGraphRef = useRef<HostGraphSnapshot | null>(null);
 	/** Resolves the top-bar rename once the host answers (`architectureRenamed`). */
 	const renameReplyRef = useRef<((failure: string | undefined) => void) | null>(null);
@@ -610,6 +615,7 @@ export function Studio() {
 					setLiveSchemas({});
 					setSchemaPreviews({});
 					requestedSchemasRef.current.clear();
+					setIdentityReviewAction(undefined);
 					const sameArch = hostArchitectureIdRef.current === incoming.graph.architectureId || continuesArchitecture(hostGraphRef.current, incoming.graph);
 					if (!sameArch) {
 						setWorkspaceOpen(false);
@@ -904,6 +910,7 @@ export function Studio() {
 						setSetupError(incoming.message ?? 'CloudForge could not create the project.');
 					}
 					break;
+				case 'directoryLookup': setDirectoryPick(incoming); break;
 				case 'catalogueTypes':
 					registerServiceTypes(incoming.types);
 					break;
@@ -1043,15 +1050,17 @@ export function Studio() {
 					}
 					break;
 				}
-				case 'liveSchema':
+				case 'liveSchema': {
+					const key = schemaKey(incoming.typeName, incoming.kind ?? incoming.schema?.kind);
 					if (incoming.schema) {
 						registerLiveFormSchema(incoming.schema);
-						setLiveSchemas(prev => ({ ...prev, [incoming.typeName]: incoming.schema! }));
+						setLiveSchemas(prev => ({ ...prev, [key]: incoming.schema! }));
 					} else {
-						clearFormAttributes(incoming.typeName);
-						setLiveSchemas(prev => { const next = { ...prev }; delete next[incoming.typeName]; return next; });
+						if (incoming.kind !== 'dataSource') { clearFormAttributes(incoming.typeName); }
+						setLiveSchemas(prev => { const next = { ...prev }; delete next[key]; return next; });
 					}
 					break;
+				}
 				case 'cloudRegions':
 					if (incoming.data.discovery) {
 						setHostCloudRegions(prev => ({ ...prev, [incoming.data.provider]: incoming.data }));
@@ -1511,11 +1520,12 @@ export function Studio() {
 			return;
 		}
 		const typeName = resourceDefinition(selected).type;
-		if (!typeName || typeName === 'resource' || liveSchemas[typeName] || requestedSchemasRef.current.has(typeName)) {
+		const key = schemaKey(typeName, selected.blockKind);
+		if (!typeName || typeName === 'resource' || liveSchemas[key] || requestedSchemasRef.current.has(key)) {
 			return;
 		}
-		requestedSchemasRef.current.add(typeName);
-		hostBridge.post({ type: 'requestSchema', kind: 'resource', typeName });
+		requestedSchemasRef.current.add(key);
+		hostBridge.post({ type: 'requestSchema', kind: selected.blockKind === 'data' ? 'dataSource' : 'resource', typeName });
 	}, [hostBridge, selected, liveSchemas, hostSnapshot]);
 
 	// Mirror selection back to the extension host's native CloudForge Graph tree.
@@ -1698,19 +1708,24 @@ export function Studio() {
 		hostBridge.post({ type: 'runHostAction', action: 'exportPortableBundle' });
 	}, [hostBridge]);
 
+	const [identityReviewAction,setIdentityReviewAction] = useState<'deployArchitecture'|'destroyDeployment'>();
+	const requestDeployment = (action: 'deployArchitecture'|'destroyDeployment') => {
+		if (identityReview(architecture).length) { setIdentityReviewAction(action); return; }
+		hostBridge.post({type:'runHostAction',action,...(selectedVarFile ? {varFile:selectedVarFile}: {})});
+	};
 	const runHostDeploy = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
-		hostBridge.post({ type: 'runHostAction', action: 'deployArchitecture', ...(selectedVarFile ? { varFile: selectedVarFile } : {}) });
-	}, [hostBridge, selectedVarFile]);
+		requestDeployment('deployArchitecture');
+	}, [hostBridge, selectedVarFile, architecture]);
 
 	const runHostDestroy = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
-		hostBridge.post({ type: 'runHostAction', action: 'destroyDeployment', ...(selectedVarFile ? { varFile: selectedVarFile } : {}) });
-	}, [hostBridge, selectedVarFile]);
+		requestDeployment('destroyDeployment');
+	}, [hostBridge, selectedVarFile, architecture]);
 
 	const runHostUpgradeProvider = useCallback(() => {
 		if (!hostBridge.isHosted) {
@@ -2447,12 +2462,23 @@ export function Studio() {
   const bounds = document.querySelector('.canvas')?.getBoundingClientRect();
   const placed = position ?? (flow && bounds ? flow.screenToFlowPosition({ x: bounds.x+bounds.width/2, y:bounds.y+bounds.height/2 }) : { x:100,y:100 });
   const settings = Object.fromEntries(entry.fields.filter(field=>field.required && !['name','location','region'].includes(field.name)).map(field=>[field.name, field.default === undefined ? '' : String(field.default)]).concat(Object.entries(initialSettings ?? {})));
-  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, name:initialName?.trim() || (entry.type.replace(/^(azurerm|aws|google)_/,'')+'_'+id.slice(0,4)), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:availableRegion(placementRegionFor(architecture, provider, parentId), cloudRegions[provider === 'gcp' ? 'google' : provider]), settings, blocks:[], ...(initialResourceRefs ? { resourceRefs: initialResourceRefs } : {}), ...(initialFieldBindings ? { fieldBindings: initialFieldBindings } : {}), positions:{visual:placed,technical:placed} };
-  resource.blocks=requiredBlockInstances(additionalBlocks(resource));
+  const directory = entry.type.startsWith('azuread_');
+  const resource:Resource={ id, kind:'generic', catalogue:entry, provider, ...(entry.blockKind==='data'?{blockKind:'data' as const}:{}), name:initialName?.trim() || (entry.type.replace(/^(azurerm|azuread|aws|google)_/,'')+'_'+id.slice(0,4)), ...(hostSnapshot ? { sourceFile: newResourceFile(architecture, { kind:'generic', provider, catalogue:entry }) } : {}), region:directory || /^(aws_iam_|google_service_account|google_project_iam_|azurerm_role_)/.test(entry.type) ? '' : availableRegion(placementRegionFor(architecture, provider, parentId), cloudRegions[provider === 'gcp' ? 'google' : provider]), settings, blocks:[], ...(initialResourceRefs ? { resourceRefs: initialResourceRefs } : {}), ...(initialFieldBindings ? { fieldBindings: initialFieldBindings } : {}), positions:{visual:placed,technical:placed} };
+  resource.blocks=requiredBlockInstances(additionalBlocks(resource,liveSchemasRef.current));
+  if(directory) parentId=undefined;
   const placement=visualResourcePlacement(architecture,resource,parentId);if(!placement.ok){setMessage(placement.reason);return;}resource.parentId=placement.parentId;if(parentId&&parentId!==placement.parentId){resource.visualParentId=parentId;}dispatch({type:'add',resource});
   setSelectedId(id); setOverview(false); setInspectorOpen(true); setInspectorCategory('resources'); setDetailTab('form');
   });
  },[flow,architecture,cloudRegions,hostSnapshot]);
+
+ useEffect(()=>{
+  if (!directoryPick) return;
+  setDirectoryPick(undefined);
+  const graph=hostGraphRef.current;
+  if(graph?.architectureId!==directoryPick.architectureId||graph.sourceRevision!==directoryPick.sourceRevision) return;
+  const pick=directoryLookup(directoryPick.typeName,directoryPick.selector,directoryPick.version);
+  if(pick) addCatalogueResource(pick.entry,'azure',undefined,undefined,pick.settings);
+ },[directoryPick,addCatalogueResource]);
 
  /** A library policy becomes its resource (a definition, IAM policy, role or resource policy) with the policy filled in. */
  const addPolicy = useCallback((template: PolicyTemplate) => {
@@ -2487,6 +2513,20 @@ export function Studio() {
   }).catch(() => setMessage('Unable to load the provider catalogue.'));
  }, [architecture]);
 
+ function insertIdentityPattern(pattern:IdentityPattern,entries:CatalogueEntry[]) {
+  if (modeRef.current!=='visual') {setMessage('Switch to Architecture to insert a pattern.');return;}
+  const target=hostGraphRef.current;
+  void ensureTypes(pattern.types).then(()=>{
+   if(hostGraphRef.current!==target) return;
+   const current=architectureRef.current;
+   const bounds=document.querySelector('.canvas')?.getBoundingClientRect();
+   const point=flow&&bounds?flow.screenToFlowPosition({x:bounds.x+bounds.width/2-150,y:bounds.y+bounds.height/2}):undefined;
+   const incoming=patternResources(pattern,entries,current,point);
+   dispatch({type:'mergeArchitecture',architecture:incoming});
+   setSelectedId(incoming.resources[0].id); setOverview(false); setInspectorOpen(true); setDetailTab('form');
+   setMessage('Added '+pattern.title+'. Review resources and required inputs before planning.');
+  }).catch(()=>setMessage('Check the pattern provider definitions and try again.'));
+ }
  function addTemplate(kind:'network'|'platform'|'workflow') {
   if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a template.'); return; }
   if(kind==='workflow'){
@@ -2575,6 +2615,10 @@ export function Studio() {
 		<InputContext.Provider value={studioInputs}>
 		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
+			 {identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
+				setIdentityReviewAction(undefined);
+				if (accepted) hostBridge.post({type:'runHostAction',action:identityReviewAction,...(selectedVarFile?{varFile:selectedVarFile}:{})});
+			}}/>}
 			<VisualTopbar architecture={architecture} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
      libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={errorCount} warnings={warningCount} onIssues={showIssues} onDeployPanel={showDeploy}
      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
@@ -2604,7 +2648,7 @@ export function Studio() {
 					onSaveAsTemplate: () => hostBridge.post({ type: 'runHostAction', action: 'saveAsTemplate' }),
 				} : undefined} />
 			<div className="studio-body">
-				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
+				<ResourceCatalogue key={hostSnapshot?.architectureId} architecture={architecture} liveSchemas={liveSchemas} choice={libraryProvider} setChoice={setLibraryProvider} selectedProvider={selected?.provider} onPattern={insertIdentityPattern} onBrowseIdentities={hostSnapshot ? () => hostBridge.post({type:'runHostAction',action:'browseIdentities'}) : undefined} onIdentityDiscovery={hostSnapshot ? () => hostBridge.post({ type:'runHostAction', action:'discoverIdentities' }) : undefined} onChooseSubscription={hostSnapshot ? () => hostBridge.post({ type: 'runHostAction', action: 'chooseAzureSubscription' }) : undefined} onDiscover={hostSnapshot ? provider => hostBridge.post({ type: 'requestLiveRegions', provider: provider === 'gcp' ? 'google' : provider }) : undefined} cloudRegions={cloudRegions} onDefaultRegion={(provider, region) => dispatch({ type: 'setDefaultRegion', provider, region })} onAdd={addResource} onAddCatalogue={addCatalogueResource} onAddPolicy={addPolicy} onTemplate={addTemplate} onOpenTemplates={hostBridge.isHosted ? () => hostBridge.post({ type: 'runHostAction', action: 'openTemplateLibrary' }) : undefined} search={search} onSearch={setSearch} onImportModule={setModuleProvider}
 					shapesOpen={shapesOpen} onShapesOpen={openShapes} onShapesBack={() => setShapesOpen(false)}
 					tab={libraryTab} onTabChange={setLibraryTab}
      visible={libraryOpen && !centreShown} onClose={() => setLibraryOpen(false)}
@@ -2706,7 +2750,7 @@ export function Studio() {
      </>}
      <div className="variable-container" hidden={inspectorCategory !== 'variables' || detailTab === 'issues' || detailTab === 'deploy' || detailTab === 'history'}><VariablePanel onNavigate={openResource} architecture={architecture} dispatch={dispatchLiveCanvasEdit} code={detailTab === 'code'} azureRegions={cloudRegions.azure} selectedIds={selectedIds} provenance={variableProvenance} onOpenTerraform={hostSnapshot ? fileName => hostBridge.post({ type: 'openSourceLocation', fileName, sourceRevision: hostSnapshot.sourceRevision }) : undefined}/></div>
      {inspectorCategory === 'outputs' && detailTab !== 'issues' && detailTab !== 'deploy' && detailTab !== 'history' && outputsProvenance && <OutputsPanel provenance={outputsProvenance} />}
-     <CodePanel reveal={codeReveal} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[resourceDefinition(selected).type] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} />
+     <CodePanel reveal={codeReveal} resource={selected} architecture={architecture} dispatch={dispatch} liveSchema={selected ? liveSchemas[schemaKey(resourceDefinition(selected).type, selected.blockKind)] : undefined} schemaPreview={selected ? schemaPreviews[selected.id] : undefined} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} hidden={!inspectorOpen || detailTab !== 'code' || inspectorCategory !== 'resources'} hasSource={hostBridge.isHosted && !!selected && !!hasSourceById[selected.id]} onOpenSource={hostBridge.isHosted && selected ? () => hostBridge.post({ type: 'openSource', nodeId: selected.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onAutoApply={hostBridge.isHosted && hostSnapshot ? autoApplyCode : undefined} />
      </div>
 				</aside>
 			</div>

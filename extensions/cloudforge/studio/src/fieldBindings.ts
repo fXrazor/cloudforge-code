@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import type { Architecture, Resource, ResourceBlock } from './model.ts';
+import { identityField, identityPort } from './identityPorts.ts';
+import { schemaKey } from './liveSchema.ts';
 import { withInferredReferenceTypes } from './referenceInference.ts';
 import { exclusiveReferenceHolder } from './exclusiveReferences.ts';
 import { isExpr, type Value } from './cloudlab-core/model.ts';
@@ -89,15 +91,16 @@ export function canBindField(resource: Resource, target: FieldTarget): boolean {
 export function fieldDefinition(resource: Resource, target: FieldTarget, liveSchemas?: LiveSchemaMap): AttrDef | undefined {
 	const typeName = resourceDefinition(resource).type;
 	const curatedAttrs = getDef(typeName)?.attributes ?? [];
-	const live = liveSchemas?.[typeName];
+	const live = liveSchemas?.[schemaKey(typeName,resource.blockKind)];
 	const attrs: AttrDef[] = live
 		? liveSchemaDefinitionTree(live, curatedAttrs)
 		: curatedAttrs;
 	const lookup = (attributes: AttrDef[], path: string[]): AttrDef | undefined => { const field = attributes.find(item => item.name === path[0]); return path.length > 1 ? lookup(field?.children ?? [], path.slice(1)) : field; };
 	if (target.kind === 'name' || target.kind === 'region') { return { name: target.kind, type: 'string', description: '' }; }
-	if (target.kind === 'setting') { const field = resource.catalogue ? lookup(attrs, [target.name]) ?? lookup(attrs, fieldPath(target.name)) : lookup(attrs, fieldPath(target.name)); const descriptor = resource.catalogue?.fields.find(field => field.name === target.name); return withInferredReferenceTypes(typeName, field ?? (!live && descriptor ? { ...descriptor, description: descriptor.description ?? '' } : undefined)); }
+	if (target.kind === 'setting') { const field = resource.catalogue ? lookup(attrs, [target.name]) ?? lookup(attrs, fieldPath(target.name)) : lookup(attrs, fieldPath(target.name)); const descriptor = resource.catalogue?.fields.find(field => field.name === target.name); const actual = field ?? (!live && descriptor ? { ...descriptor, description: descriptor.description ?? '' } : undefined);
+		return withInferredReferenceTypes(typeName, resource.blockKind === 'data' || (live && !field) ? actual : identityField(typeName,target.name,actual)); }
 	const visit = (blocks: ResourceBlock[], attributes: AttrDef[]): AttrDef | undefined => {
-		for (const block of blocks) { const definition = attributes.find(item => item.name === block.type); if (block.id === target.blockId) { return withInferredReferenceTypes(typeName, lookup(definition?.children ?? [], fieldPath(target.name))); } const found = visit(block.blocks, definition?.children ?? []); if (found) { return found; } }
+		for (const block of blocks) { const definition = attributes.find(item => item.name === block.type); if (block.id === target.blockId) { return withInferredReferenceTypes(typeName, identityField(typeName,target.name, lookup(definition?.children ?? [], fieldPath(target.name)))); } const found = visit(block.blocks, definition?.children ?? []); if (found) { return found; } }
 		return undefined;
 	};
 	return visit(resource.blocks, attrs);
@@ -184,18 +187,22 @@ export function wouldCreateReferenceCycle(architecture: Architecture, consumerId
 
 export function eligibleReferenceTargets(architecture: Architecture, resource: Resource, definition?: AttrDef, liveSchemas?: LiveSchemaMap): ResourceRefCandidate[] {
 	if (!definition?.refTypes?.length || isSensitiveProperty(definition.name, definition.sensitive)) { return []; }
-	const attribute = definition.refAttr ?? 'id';
+	const mapping = identityPort(resourceDefinition(resource).type,definition.name);
+	const output = (target:Resource) => mapping?.attributes[resourceDefinition(target).type] ?? definition.refAttr ?? 'id';
 	let cyclic: ReadonlySet<string> | undefined;
 	return architecture.resources
 		.filter(candidate => {
 			if (candidate.id === resource.id || candidate.kind === 'module' || candidate.provider !== resource.provider) { return false; }
 			const candidateType = resourceDefinition(candidate).type;
 			if (!definition.refTypes!.includes(candidateType)) { return false; }
-			if (!referenceableAttribute(candidateType, attribute, definition, liveSchemas)) { return false; }
+			const pinned = liveSchemas?.[schemaKey(candidateType,candidate.blockKind)];
+			if (mapping && pinned && !liveSchemaOutputs(pinned).includes(output(candidate))) { return false; }
+			if (!mapping && !referenceableAttribute(candidateType, output(candidate), definition, liveSchemas)) { return false; }
 			cyclic ??= cyclicReferenceTargets(architecture, resource.id);
 			return !cyclic.has(candidate.id);
 		})
 		.map(candidate => {
+			const attribute = output(candidate);
 			const inUseBy = exclusiveReferenceHolder(architecture, resource, definition.name, candidate);
 			return {
 				resource: candidate,
@@ -266,7 +273,8 @@ export function resourceRefBindingIssue(binding: ResourceRefBinding | undefined,
 		if (!definition.refTypes.includes(targetType) || target.provider !== resource.provider) {
 			return 'The referenced resource type does not match this field.';
 		}
-		if (!referenceableAttribute(targetType, entry.attribute, definition)) {
+		const mapping = identityPort(resourceDefinition(resource).type,definition.name);
+		if (mapping ? mapping.attributes[targetType] !== entry.attribute : !referenceableAttribute(targetType, entry.attribute, definition)) {
 			return 'The referenced attribute is not exported by this resource.';
 		}
 		const holder = exclusiveReferenceHolder(architecture, resource, definition.name, target);

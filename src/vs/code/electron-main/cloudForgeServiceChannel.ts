@@ -40,7 +40,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'previewDraftSave', 'applyDraftSave', 'previewFocusedSave', 'applyFocusedSave',
 	'previewFocusedSaveBatch', 'applyFocusedSaveBatch', 'previewBlockMoves',
 	'inspectDependencies', 'studioInput', 'readResourceValues', 'projectEphemeralSnapshot', 'listCloudRegions', 'listAzureVmSizes', 'listAzureAksVersions', 'listAzureDiskSkus', 'listAzureVmImages', 'listAwsInstanceTypes', 'listAwsEksVersions', 'listGcpMachineTypes', 'listGcpGkeVersions', 'listAzurePostgresSkus', 'listAwsRdsOfferings', 'listGcpSqlTiers', 'listAzureStorageSkus', 'listAwsAvailabilityZones', 'listGcpZones', 'prepareCloudTerminal', 'listAzureComputeQuotas', 'listAwsComputeQuotas', 'listGcpComputeQuotas', 'listAzureResourceGroups', 'listAwsVpcs', 'listGcpNetworks', 'listAzureKeyVaults', 'listAzureKeyVaultSecrets', 'listAwsSecrets', 'listGcpSecrets', 'readModule',
-	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts', 'listLiveCloudRegions',
+	'summarizeState', 'checkCredentialSafety', 'listCloudConnections', 'setCloudConnection', 'storeCloudKey', 'removeCloudConnection', 'checkCloudSignIn', 'listCloudAccounts', 'listLiveCloudRegions', 'listCloudIdentities',
 	'listProjectSecrets', 'saveProjectSecret', 'deleteProjectSecret',
 	'diffCatalogueSnapshots', 'auditExportReadiness', 'exportPortableBundle',
 	'previewProviderUpgrade', 'applyProviderUpgrade', 'recoverUpgradeJournal',
@@ -985,6 +985,10 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 			return validateCloudForgeServiceParams('readResourceValues', value);
 		case 'listCloudConnections':
 			return hasOnlyKeys(value, ['workspaceId']) && isOpaqueId(value.workspaceId) ? { workspaceId: value.workspaceId } : undefined;
+		case 'listCloudIdentities':
+			return hasOnlyKeys(value, ['workspaceId', 'provider']) && isOpaqueId(value.workspaceId)
+				&& typeof value.provider === 'string' && ['azuread', 'applications', 'azure', 'aws', 'google'].includes(value.provider)
+				? { workspaceId: value.workspaceId, provider: value.provider } : undefined;
 		case 'checkCloudSignIn':
 		case 'listCloudAccounts':
 		case 'listLiveCloudRegions':

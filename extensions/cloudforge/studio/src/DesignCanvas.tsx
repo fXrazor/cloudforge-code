@@ -1,3 +1,4 @@
+import { identityPort } from './identityPorts.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -169,6 +170,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const [selectedConnectionId, setSelectedConnectionId] = useState('');
 	const [dependencyPick, setDependencyPick] = useState<{ id: string; left: number; top: number }>();
 	const [showConnections, setShowConnections] = useState(true);
+	const [showIdentityLinks,setShowIdentityLinks] = useState(true);
 	const [allDependencies, setAllDependencies] = useState(true);
 	const [dropFeedback, setDropFeedback] = useState<{target?:string;ok:boolean;reason:string}>();
 	const [showLabels, setShowLabels] = useState(false);
@@ -261,7 +263,14 @@ export const DesignCanvas = memo(function DesignCanvas({
 		focusMatch(findMatches[next]);
 	}, [findMatches, findIndex, focusMatch]);
 	const diagnostics = useMemo(() => architectureDiagnostics(architecture), [architecture]);
-	const dependencies = useMemo(() => inheritedDependencies(architecture), [architecture]);
+	const dependencies = useMemo(() => {
+		const types = new Map(architecture.resources.map(r => [r.id,resourceDefinition(r).type]));
+		return inheritedDependencies(architecture).map(edge => {
+			const type = types.get(edge.target) ?? '';
+			const relations = new Set(edge.fields.map(path => identityPort(type,path.split('.').at(-1)!)?.relation).filter(Boolean));
+			return {...edge, relationship:[...relations].join(' / ')};
+		});
+	}, [architecture]);
 	const relationships = useMemo(() => infrastructureRelationships(architecture), [architecture]);
 	const selectedDependency = dependencyPick && dependencies.find(dependency => dependency.id === dependencyPick.id);
 	// The Technical Graph is a separate renderer (TechnicalGraph.tsx); this canvas only authors the design.
@@ -351,9 +360,10 @@ export const DesignCanvas = memo(function DesignCanvas({
 		};
 	}), ...dependencies.flatMap(dependency => {
 		const look = edgePresentation.dependencies.get(dependency.id);
-		if (!look) { return []; }
-		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),routing:'curve' as const,...dependencyStyle(architecture,dependency.id),label:dependency.fields.join(', '),endArrow:false},showLabel:showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:'Inherited dependency: '+dependency.fields.join(', ')}];
-		})], [architecture, selectedConnectionId, showLabels, dependencies, edgePresentation, selectedDependency]);
+		if (!look || (dependency.relationship && !showIdentityLinks)) { return []; }
+		const label = (dependency.relationship ? dependency.relationship + ' · ' : '') + dependency.fields.join(', ');
+		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),routing:'curve' as const,...dependencyStyle(architecture,dependency.id),...(dependency.relationship ? {pattern:'dashed' as const}:{}),label,endArrow:!!dependency.relationship},showLabel:!!dependency.relationship||showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:dependency.relationship ? label : 'Inherited dependency: '+label}];
+		})], [architecture, selectedConnectionId, showLabels, showIdentityLinks, dependencies, edgePresentation, selectedDependency]);
 
 	function createItem(kind: BoardItem['kind'], shape?: ShapeId) {
 		if (mode !== 'visual') { return; }
@@ -814,6 +824,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 						</fieldset>
 						<fieldset>
 							<legend>Visibility</legend>
+							<label>Identity relationships<input type="checkbox" checked={showIdentityLinks} onChange={event=>setShowIdentityLinks(event.target.checked)}/></label>
 							<label>Connections<input type="checkbox" checked={showConnections} onChange={event => setShowConnections(event.target.checked)} /></label>
 							<label title="When off, Terraform references appear for selected resources.">Terraform dependencies<input type="checkbox" checked={allDependencies} onChange={event => setAllDependencies(event.target.checked)} /></label>
 							<label title="Show automatic and Terraform dependency labels.">Connection labels<input type="checkbox" checked={showLabels} onChange={event => setShowLabels(event.target.checked)} /></label>

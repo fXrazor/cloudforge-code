@@ -160,3 +160,7 @@ export interface EdgeProvenanceSummary {
 
 1. **Relationship evidence list default state:** Keep the **Relationship evidence (N)** list inside `WhyPanel` **collapsed by default** (recommended — matches `Trace path to…` right above it and keeps the drawer compact per the canvas-first rule), or expanded by default whenever a node is selected?
 2. **Membership edges (`azurerm_resource_group` scope membership) in the node evidence list:** Exclude resource-group membership edges by default unless the user toggled **Membership** on (recommended — matches the visible graph), or always include them in the list?
+
+## Identity extension
+
+The [approved identity modules](capability-map.md#independent-identity-providers-and-identity--access) extend the original scope. See [Identity & Access](../docs/cloudforge/identity-and-access.md) for provider activation, supported modes and ownership boundaries.

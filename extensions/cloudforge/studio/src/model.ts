@@ -27,6 +27,7 @@ export interface CatalogueField {
  description?: string; default?: string | number | boolean; options?: string[]; sensitive?: boolean;
 }
 export interface CatalogueEntry {
+ blockKind?: 'data' | 'resource';
  type: string; label: string; service: string; category: string; icon: string; fields: CatalogueField[]; curated?: boolean; iconMatch?: string;
  providerVersion?: string; providerSource?: string;
 }

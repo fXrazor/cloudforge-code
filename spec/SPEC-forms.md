@@ -16,3 +16,7 @@ Help a user configure a resource without accidentally changing its canvas positi
 ## Evidence required
 
 Extend formTiers and placement tests. Verify empty, invalid and populated forms in both themes at 320, 480 and 900 px pane widths and 200% zoom. Tab order follows reading order. No clipped actions, horizontal form scrolling or focus hidden under footers. Compare HCL before and after moving a resource. No new permanent toolbar or renderer changes.
+
+## Identity extension
+
+The [approved identity modules](capability-map.md#independent-identity-providers-and-identity--access) extend the original scope. See [Identity & Access](../docs/cloudforge/identity-and-access.md) for provider activation, supported modes and ownership boundaries.

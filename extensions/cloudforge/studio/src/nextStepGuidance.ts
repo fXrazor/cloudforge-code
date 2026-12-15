@@ -1,3 +1,4 @@
+import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -399,7 +400,7 @@ export function evaluateResourceGuidance(input: ResourceGuidanceInput): NextStep
 
 	// 5. Schema provenance (live pinned vs. bundled vs. unavailable)
 	const typeName = resourceDefinition(resource).type;
-	const liveSchema = input.liveSchemas?.[typeName];
+	const liveSchema = input.liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const bundled = getDef(typeName);
 	if (!liveSchema && !bundled && resource.kind !== 'module') {
 		return {

@@ -7,7 +7,7 @@ import { liveSchemaDefinitionTree, type HostFormSchema } from './liveSchema.ts';
 
 export function registerLiveFormSchema(schema: HostFormSchema): void {
 	if (schema.kind !== 'resource') { return; }
-	const provider = schema.typeName.startsWith('azurerm_') ? 'azurerm' : schema.typeName.startsWith('aws_') ? 'aws' : schema.typeName.startsWith('google_') ? 'google' : undefined;
+	const provider = schema.typeName.startsWith('azuread_') ? 'azuread' : schema.typeName.startsWith('azurerm_') ? 'azurerm' : schema.typeName.startsWith('aws_') ? 'aws' : schema.typeName.startsWith('google_') ? 'google' : undefined;
 	if (provider) { registerFormAttributes(schema.typeName, provider, liveSchemaDefinitionTree(schema, getDef(schema.typeName)?.attributes)); }
 }
 

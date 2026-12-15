@@ -1,3 +1,4 @@
+import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -147,7 +148,7 @@ export interface ExportedAttribute {
 export function exportedAttributes(resource: Resource, liveSchemas?: LiveSchemaMap): ExportedAttribute[] {
 	if (resource.kind === 'module') { return []; }
 	const type = resourceDefinition(resource).type;
-	const live = liveSchemas?.[type];
+	const live = liveSchemas?.[schemaKey(type, resource.blockKind)];
 	const def = getDef(type);
 	// Arguments the configuration sets; anything else a resource exports is known after apply.
 	const argumentNames = new Set<string>([

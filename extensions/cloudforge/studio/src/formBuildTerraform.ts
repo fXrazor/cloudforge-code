@@ -32,6 +32,12 @@ export function formResource(entry: CatalogueEntry, provider: Provider, fill = f
 			const field = entry.fields.find(item => item.name === name) ?? (attribute ? { name, type: attribute.type, element: elementKind(attribute), format: attribute.format, example: attribute.example, options: attribute.options, itemOptions: attribute.itemOptions, description: '' } as unknown as CatalogueField : undefined);
 			if (field && !settings[name]) { settings[name] = placeholder(field); }
 		}
+		// A sample trust must be a concrete issuer, audience and subject, not generic placeholders.
+		if (entry.type === 'azurerm_federated_identity_credential') {
+			settings.issuer = 'https://issuer.example.invalid/cluster';
+			settings.subject = 'system:serviceaccount:sample:worker';
+			settings.audience = JSON.stringify(['api://AzureADTokenExchange']);
+		}
 		// Identity policies (attached to a user, role or group) carry no Principal.
 		if (/^aws_(iam_(group_|role_|user_)?policy|iot_policy|ssoadmin_permission_set_inline_policy)$/.test(entry.type)) { const key = settings.policy !== undefined ? 'policy' : 'inline_policy'; if (settings[key] !== undefined) settings[key] = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 'example:Read', Resource: '*' }] }); }
 		// A listed value must come from the curated list when there is one.

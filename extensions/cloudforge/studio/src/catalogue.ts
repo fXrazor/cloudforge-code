@@ -91,15 +91,15 @@ export function groupServices(entries: CatalogueEntry[]) {
 }
 
 /** Resource types listed by an imported provider schema snapshot (`listCatalogueTypes` via the host). */
-export interface ServiceCatalogueTypes { provider: Provider; version: string; resources: readonly string[]; }
+export interface ServiceCatalogueTypes { provider: Provider | 'azuread'; dataSources?: readonly string[]; readonly configurationFields?: readonly string[]; version: string; resources: readonly string[]; }
 
 const genericIcons: Record<Provider, string> = {
  azure: 'catalog-icons/azure/azure-key-vaults.svg',
  aws: 'catalog-icons/aws/aws-management-console.svg',
  gcp: 'catalog-icons/gcp/gcp-cloud-generic.svg',
 };
-const typePrefixes: Record<string, string> = { azure: 'azurerm_', aws: 'aws_', gcp: 'google_' };
-const serviceTypes = new Map<Provider, ServiceCatalogueTypes>();
+const typePrefixes: Record<string, string> = { azuread: 'azuread_', azure: 'azurerm_', aws: 'aws_', gcp: 'google_' };
+const serviceTypes = new Map<ServiceCatalogueTypes['provider'], ServiceCatalogueTypes>();
 const listeners = new Set<() => void>();
 let serviceTypesVersion = 0;
 
@@ -113,13 +113,14 @@ export function registerServiceTypes(inventory: readonly ServiceCatalogueTypes[]
   const prefix = typePrefixes[value.provider];
   if (!prefix) { continue; }
   const resources = [...new Set(value.resources.filter(type => /^[a-z0-9_]{1,128}$/.test(type) && type.startsWith(prefix)).slice(0, 5000))];
-  if (resources.length) { serviceTypes.set(value.provider, { ...value, resources }); }
+  const dataSources = value.dataSources?.filter(type => /^[a-z0-9_]{1,128}$/.test(type) && type.startsWith(prefix)).slice(0, 5000);
+  if (resources.length || dataSources?.length) { serviceTypes.set(value.provider, { ...value, resources, ...(dataSources ? { dataSources } : {}) }); }
  }
  serviceTypesVersion++;
  for (const listener of listeners) { listener(); }
 }
 
-export function downloadedCatalogue(provider: Provider) { return serviceTypes.get(provider); }
+export function downloadedCatalogue(provider: ServiceCatalogueTypes['provider']) { return serviceTypes.get(provider); }
 
 /** Use curated labels and icons only for types the installed schema actually exposes. */
 export function paletteEntries(provider: Provider, bundled: readonly CatalogueEntry[]): readonly CatalogueEntry[] {

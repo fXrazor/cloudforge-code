@@ -581,6 +581,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	/** Triggers a validation run inside the Architecture Canvas Webview. */
+	postDirectoryLookup(architectureId:string, sourceRevision:string, typeName:string, selector:string, version:string): void {
+		if (this.ready && this.graph?.architectureId === architectureId && this.graph.sourceRevision === sourceRevision) {
+			this.post({ type: 'directoryLookup', architectureId, sourceRevision, typeName, selector, version });
+		}
+	}
+
 	postDeployment(deployment: DeploymentView): void {
 		this.deployment = deployment;
 		if (this.ready) {
@@ -1204,12 +1210,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 				const request = (this.schemaRequests.get(key) ?? 0) + 1;
 				this.schemaRequests.set(key, request);
 				if (!this.host.onLoadResourceSchema) {
-					this.post({ type: 'liveSchema', typeName: message.typeName, schema: null });
+					this.post({ type: 'liveSchema', kind: message.kind, typeName: message.typeName, schema: null });
 					return;
 				}
 				const schema = await this.host.onLoadResourceSchema(message.kind, message.typeName);
 				if (this.panel && this.ready && this.graph === graph && this.schemaRequests.get(key) === request) {
-					this.post({ type: 'liveSchema', typeName: message.typeName, schema });
+					this.post({ type: 'liveSchema', kind: message.kind, typeName: message.typeName, schema });
 				}
 				return;
 			}
@@ -2395,6 +2401,9 @@ export class CloudForgeCanvasTabs implements Disposable {
 	openExport(graph: CanvasGraphSnapshot): void { this.forGraph(graph).openExport(graph); }
 	revealNode(graph: CanvasGraphSnapshot, nodeId: string, fieldPath?: string): void { this.forGraph(graph).revealNode(graph, nodeId, fieldPath); }
 	triggerValidation(graph: CanvasGraphSnapshot, scope: 'architecture' | 'resource', nodeId?: string): void { this.forGraph(graph).triggerValidation(graph, scope, nodeId); }
+	postDirectoryLookup(architectureId:string, sourceRevision:string, typeName:string, selector:string, version:string): void {
+		this.byArchitecture(architectureId)?.postDirectoryLookup(architectureId, sourceRevision, typeName, selector, version);
+	}
 	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
 	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void { (this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed); }

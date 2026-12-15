@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { randomBytes } from 'node:crypto';
-import { selectLockedSnapshot } from './canvas/lockedCatalogue';
+import { selectDirectorySnapshot, selectLockedSnapshot } from './canvas/lockedCatalogue';
 import { staleUserMessage } from './canvas/staleRefresh';
 import { issueCodeLabel, issueCommandLink, nodeForAddress, nodeForLocation, parseIssueTarget, SHOW_ISSUE_COMMAND } from './canvas/issueLinks';
 import {
@@ -1338,6 +1338,8 @@ export function activate(context: ExtensionContext): void {
 	let validationAttempt = 0;
 	let lastValidationRunId: string | null = null;
 	let cachedCatalogueSnapshots: Promise<readonly CanvasCatalogueSnapshot[]> | undefined;
+	let catalogueContext = '';
+	let identityLibraryOpened = false;
 	let cachedCatalogueTypes: Promise<readonly CanvasCatalogueTypes[]> | undefined;
 	const cachedLiveSchemas = new Map<string, FormSchema | null>();
 	const selectedSchemaKeys = new Map<string, string>();
@@ -2472,9 +2474,18 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	function loadCatalogueTypes(): Promise<readonly CanvasCatalogueTypes[]> {
-		if (cachedCatalogueTypes) { return cachedCatalogueTypes; }
+		const graph = provider.getGraph();
+		const context = schemaContext();
+		if (cachedCatalogueTypes && catalogueContext === context) { return cachedCatalogueTypes; }
+		catalogueContext = context;
 		const request = loadCatalogueSnapshots().then(async snapshots => {
-			const types = await Promise.all(newestPaletteSnapshots(snapshots).map(async ({ provider, snapshot }) => {
+			const palette = newestPaletteSnapshots(snapshots).filter(item => item.provider !== 'azuread');
+			if (identityLibraryOpened && graph && snapshots.some(s => s.address.endsWith('/hashicorp/azuread'))) {
+				const report = await inspectArchitectureDependencies(graph.workspaceId, graph.architectureId, graph.sourceRevision);
+				const directory = selectDirectorySnapshot(snapshots, report, graph.sourceRevision);
+				if (directory) { palette.push({ provider: 'azuread', snapshot: directory }); }
+			}
+			const types = await Promise.all(palette.map(async ({ provider, snapshot }) => {
 				const result = await callService<unknown>('listCatalogueTypes', {
 					key: { address: snapshot.address, version: snapshot.version, formatVersion: snapshot.formatVersion, sha256: snapshot.sha256 },
 				});
@@ -2495,12 +2506,13 @@ export function activate(context: ExtensionContext): void {
 		// Re-read for each selection: the graph's source hash need not include the lock file.
 		const report = await inspectArchitectureDependencies(graph.workspaceId, graph.architectureId, graph.sourceRevision);
 		const snapshots = await loadCatalogueSnapshots();
-		const snap = selectLockedSnapshot(snapshots, typeName, report, graph.sourceRevision);
+		const locked = selectLockedSnapshot(snapshots, typeName, report, graph.sourceRevision);
+		const snap = typeName.startsWith('azuread_') ? selectDirectorySnapshot(snapshots, report, graph.sourceRevision) : locked;
 		const selectionKey = `${context}:${kind}:${typeName}`;
 		if (schemaContext() !== context) { return null; }
 		if (!snap) { selectedSchemaKeys.delete(selectionKey); return null; }
-		const cacheKey = `${selectionKey}:${snap.address}:${snap.version}:${snap.sha256}`;
-		selectedSchemaKeys.set(selectionKey, cacheKey);
+		const cacheKey = `${selectionKey}:${snap.address}:${snap.version}:${snap.sha256}:${!!locked}`;
+		if (locked) { selectedSchemaKeys.set(selectionKey, cacheKey); } else { selectedSchemaKeys.delete(selectionKey); }
 		selectedSchemaSnapshots.set(cacheKey, snap);
 		const cached = cachedLiveSchemas.get(cacheKey);
 		if (cached !== undefined) {
@@ -2522,7 +2534,8 @@ export function activate(context: ExtensionContext): void {
 		}
 		const bundled = lookupBundledSchema({ kind: kind === 'dataSource' ? 'data' : 'resource', resourceType: typeName });
 		let adapted = mapRustFormSchemaToCanvasFormSchema(result.value, bundled) ?? null;
-		if (adapted) {
+		if (adapted && (adapted.kind !== kind || adapted.typeName !== typeName || adapted.providerVersion !== snap.version)) { return null; }
+		if (adapted && locked) {
 			adapted = { ...adapted, selection: { sourceRevision: graph.sourceRevision, address: snap.address, snapshotSha256: snap.sha256, lockedVersionVerified: true } };
 			const coverage = await callService<unknown>('getCatalogueCoverage', {
 				key: { address: snap.address, version: snap.version, formatVersion: snap.formatVersion, sha256: snap.sha256 },
@@ -3229,6 +3242,59 @@ export function activate(context: ExtensionContext): void {
 				case 'upgradeProvider':
 					await commands.executeCommand('cloudforge.upgradeProvider');
 					return;
+				case 'browseIdentities':
+					identityLibraryOpened = true;
+					cachedCatalogueTypes = undefined;
+					canvas.refreshCatalogueTypes();
+					return;
+				case 'discoverIdentities': {
+					const graph = provider.getGraph();
+					if (!fromArchitecture || !workspace.isTrusted || !graph) { return; }
+					const choices = [
+						{ label: 'Microsoft Entra · Service principals', provider: 'azuread', description: 'Microsoft Graph · Application.Read.All' },
+						{ label: 'Microsoft Entra · Applications', provider: 'applications', description: 'Microsoft Graph · Application.Read.All' },
+						{ label: 'Azure · Managed identities', provider: 'azure', description: 'Azure Resource Manager · principal IDs' },
+						{ label: 'AWS · IAM roles', provider: 'aws', description: 'IAM · role names' },
+						{ label: 'Google Cloud · Service accounts', provider: 'google', description: 'IAM · service account emails' },
+					];
+					const choice = await window.showQuickPick(choices, { title: 'Read identities from the default linked account', placeHolder: 'Choose a read-only lookup. No permissions will be requested automatically.' });
+					if (!choice || graph !== provider.getGraph()) { return; }
+					const response = await window.withProgress({ location: ProgressLocation.Notification, title: choice.label }, () =>
+						callService<unknown>('listCloudIdentities', { workspaceId: graph.workspaceId, provider: choice.provider }));
+					if (graph !== provider.getGraph() || !workspace.isTrusted) { return; }
+					const value = response.ok && isRecord(response.value) ? response.value : undefined;
+					if (!value || value.provider !== choice.provider || value.status !== 'ok' || !Array.isArray(value.items)) {
+						const reason = value?.status;
+						void window.showWarningMessage(reason === 'denied' ? 'This identity lookup requires read access. Check the selected account and permissions.' :
+							reason === 'throttled' ? 'The directory is busy. Try again later.' : reason === 'unsupported' ? 'This cloud endpoint is not supported for identity discovery.' :
+							'Identity inventory unavailable. Check the linked project account, sign-in and network.');
+						return;
+					}
+					const items = value.items.slice(0, 200).flatMap(row => isRecord(row) && isSafeText(row.name, 512) && typeof row.selector === 'string' && /^[A-Za-z0-9._+@=,-]{1,384}$/.test(row.selector)
+						? [{ label: row.name, description: row.selector }] : []);
+					if (!items.length) { void window.showInformationMessage('No identities found for this account.'); return; }
+					const selected = await window.showQuickPick(items, { title: choice.label + (value.partial ? ' · Partial list' : ''), placeHolder: 'Select an identity to reference. This does not import it.', matchOnDescription: true });
+					if (selected && graph === provider.getGraph() && workspace.isTrusted) {
+						const lookup = choice.provider === 'azuread' ? 'azuread_service_principal' : choice.provider === 'applications' ? 'azuread_application' : undefined;
+						if (lookup) {
+							const action = await window.showQuickPick(['Copy object ID', 'Add Terraform data source'], { title: 'Reference an existing identity', placeHolder: 'Adding a lookup requires AzureAD. Copying an ID adds no provider.' });
+							if (!action || graph !== provider.getGraph() || !workspace.isTrusted) { return; }
+							if (action === 'Add Terraform data source') {
+								const schema = await loadResourceSchema('dataSource', lookup);
+								if (graph !== provider.getGraph() || !workspace.isTrusted) { return; }
+								if (!schema?.attributes.some(attr => attr.name === 'object_id' && attr.access !== 'computedOnly' && !attr.sensitive)) {
+									void window.showWarningMessage('Import a matching Microsoft Entra ID schema supporting object_id before adding this lookup.');
+									return;
+								}
+								canvas.postDirectoryLookup(graph.architectureId, graph.sourceRevision, lookup, selected.description, schema.providerVersion);
+								return;
+							}
+						}
+						await env.clipboard.writeText(selected.description);
+						void window.showInformationMessage('Identity reference copied.');
+					}
+					return;
+				}
 				case 'chooseAzureSubscription':
 					if (fromArchitecture && workspace.isTrusted) {
 						await commands.executeCommand('cloudforge.linkCloudConnection', 'azure', '', true);

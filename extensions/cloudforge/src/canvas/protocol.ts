@@ -111,7 +111,8 @@ export interface CanvasSchemaPreview {
 }
 
 export interface CanvasCatalogueTypes {
-	readonly provider: 'azure' | 'aws' | 'gcp';
+	readonly provider: 'azure' | 'aws' | 'gcp' | 'azuread';
+	readonly dataSources?: readonly string[]; readonly configurationFields?: readonly string[];
 	readonly version: string;
 	readonly resources: readonly string[];
 }
@@ -1159,6 +1160,7 @@ export type ExtensionToWebviewMessage =
 		| { readonly ok: true; readonly applied: SaveAllApplyResult }
 		| { readonly ok: false; readonly error: DraftSaveError };
 	}
+	| { readonly type: 'directoryLookup'; readonly architectureId: string; readonly sourceRevision: string; readonly typeName: string; readonly selector: string; readonly version: string }
 	| {
 		readonly type: 'catalogueTypes';
 		readonly types: readonly CanvasCatalogueTypes[];
@@ -1186,6 +1188,7 @@ export type ExtensionToWebviewMessage =
 	}
 	| {
 		readonly type: 'liveSchema';
+		readonly kind?: 'resource' | 'dataSource';
 		readonly typeName: string;
 		readonly schema: FormSchema | null;
 	}
@@ -1385,7 +1388,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'chooseAzureSubscription' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
@@ -2450,6 +2453,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				: undefined;
 		}
 		case 'runHostAction':
+			if (value.action === 'browseIdentities') {
+				return Object.keys(value).length === 2 ? { type: 'runHostAction', action: 'browseIdentities' } : undefined;
+			}
+			if (value.action === 'discoverIdentities') {
+				return Object.keys(value).length === 2 ? { type: 'runHostAction', action: 'discoverIdentities' } : undefined;
+			}
 			if (value.action === 'chooseAzureSubscription') {
 				return Object.keys(value).length === 2 ? { type: 'runHostAction', action: 'chooseAzureSubscription' } : undefined;
 			}

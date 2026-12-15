@@ -1,3 +1,4 @@
+import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -107,10 +108,15 @@ function projectionNode(resource: Resource): ArchNode {
 /** Compute the legacy generator's input; never keep a second editable Project store. */
 export function projectTerraform(architecture: Architecture, selected?: Resource, liveSchemas?: LiveSchemaMap): Projected {
 	const project = emptyProject(architecture.name); project.id = 'studio-projection';
+	// Pin only explicit, selected directory definitions. A downloaded package alone is irrelevant.
+	const releases = new Set(architecture.resources.flatMap(({catalogue}) =>
+		catalogue?.type.startsWith('azuread_') && catalogue.providerSource === 'hashicorp/azuread'
+			&& catalogue.providerVersion && /^\d+\.\d+\.\d+$/.test(catalogue.providerVersion) ? [catalogue.providerVersion] : []));
+	if (releases.size === 1) { project.providerVersions.azuread = '= ' + [...releases][0]; }
 	const bindings = new Map<string, Binding[]>();
 	for (const resource of selected ? [selected] : architecture.resources) {
 		const node = projectionNode(resource); const def = getDef(node.type); const list: Binding[] = [];
-		const liveSchema = node.type ? liveSchemas?.[node.type] : undefined;
+		const liveSchema = node.type ? liveSchemas?.[schemaKey(node.type, resource.blockKind)] : undefined;
 		const liveAttrs = liveSchema ? liveSchemaDefinitionTree(liveSchema, def?.attributes) : undefined;
 		const resolve = (target: FieldTarget, fallback: Value, attr?: Pick<AttrDef, 'type'>): Value => {
 			const key = bindingKey(target);
@@ -121,7 +127,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 					: entry.value);
 			}
 			if (refBind?.refs.length) {
-				return attr?.type === 'list'
+				return attr?.type === 'list' || (target.kind === 'block' && target.name === 'identity_ids')
 					? refBind.refs.map(entry => ({ $ref: entry.resourceId, attr: entry.attribute }))
 					: { $ref: refBind.refs[0].resourceId, attr: refBind.refs[0].attribute };
 			}
@@ -130,7 +136,7 @@ export function projectTerraform(architecture: Architecture, selected?: Resource
 		};
 		if (resource.kind === 'module') { node.moduleId = 'custom'; node.module = { source: resource.settings.Source ?? '', version: resource.settings.Version === 'Unpinned' ? '' : resource.settings.Version ?? '', inputs: {} }; }
 		else {
-			if (def ? def.attributes.some(attr => attr.name === 'name' && !attr.readOnly) : !resource.catalogue?.fields.length || resource.catalogue.fields.some(field => field.name === 'name')) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
+			if (resource.blockKind !== 'data' && node.type!=='azurerm_role_assignment' && !node.type?.startsWith('azuread_') && (def ? def.attributes.some(attr => attr.name === 'name' && !attr.readOnly) : !resource.catalogue?.fields.length || resource.catalogue.fields.some(field => field.name === 'name'))) { node.config.name = resolve({ kind: 'name' }, resource.name); list.push({ path: ['name'], target: 'name', key: 'name', original: resource.name }); }
 			const regionField = regionAttribute(resource);
 			if (regionField && (resource.region.trim() || resource.fieldBindings?.[bindingKey({ kind: 'region' })])) { const fixed = def?.attributes.find(attr => attr.name === regionField)?.options; node.config[regionField] = resolve({ kind: 'region' }, fixed?.length === 1 ? fixed[0] : regionCode(resource.region)); list.push({ path: [regionField], target: 'region', key: regionField, original: resource.region }); }
 			for (const [key, text] of Object.entries(resource.settings)) {
@@ -217,7 +223,7 @@ function leafPaths(value: Value, path: string[] = []): string[][] {
 
 /** Reject edits we cannot represent rather than silently losing unsupported HCL. */
 export function applyTerraformDraft(architecture: Architecture, code: string, resourceId?: string, options?: { allowAdditional?: boolean; schema?: HostFormSchema }): Resource[] {
-	const liveSchemas = options?.schema ? { [options.schema.typeName]: options.schema } : undefined;
+	const liveSchemas = options?.schema ? { [schemaKey(options.schema.typeName, options.schema.kind)]: options.schema } : undefined;
 	const { project, bindings } = projectTerraform(architecture, undefined, liveSchemas); const before = terraformCode(architecture, resourceId, undefined, liveSchemas);
 	const originalComments = new Set(before.split('\n').filter(line => line.trim().startsWith('#')).map(line => line.trim()));
 	if (code.includes('/*') || code.split('\n').some(line => /^\s*(#|\/\/)/.test(line) && !originalComments.has(line.trim())) || /\S\s+(#|\/\/)/.test(code)) { throw new Error('Keep new comments in native source files. This preview cannot preserve custom source comments; your draft is retained.'); }

@@ -77,3 +77,7 @@ No backend/protocol changes. No new dependencies.
 - **Q1:** Gate the Deploy button when local errors > 0, or warn-only (checklist red, button enabled, host plan surfaces the failure)?
 - **Q2:** Palette-follows-selection: always sync, or only when the palette was not manually switched recently (complexity)? Spec proposes always-on-selection-change.
 - **Q3:** Default-region select placement: palette provider popover (proposed) vs architecture settings surface elsewhere?
+
+## Identity extension
+
+The [approved identity modules](capability-map.md#independent-identity-providers-and-identity--access) extend the original scope. See [Identity & Access](../docs/cloudforge/identity-and-access.md) for provider activation, supported modes and ownership boundaries.

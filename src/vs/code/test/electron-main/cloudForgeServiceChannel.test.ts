@@ -639,6 +639,13 @@ suite('CloudForgeServiceChannel', () => {
 			}
 		}
 		assert.strictEqual(validateCloudForgeServiceParams('listLiveCloudRegions', { provider: 'azure' }), undefined);
+		for (const provider of ['azure', 'azuread', 'applications', 'aws', 'google']) {
+			assert.deepStrictEqual(validateCloudForgeServiceParams('listCloudIdentities', { workspaceId, provider }), { workspaceId, provider });
+			for (const key of ['endpoint', 'command', 'token', 'nextLink', 'alias']) {
+				assert.strictEqual(validateCloudForgeServiceParams('listCloudIdentities', { workspaceId, provider, [key]: 'override' }), undefined);
+			}
+		}
+		assert.strictEqual(validateCloudForgeServiceParams('listCloudIdentities', { workspaceId, provider: 'unknown' }), undefined);
 		assert.strictEqual(validateCloudForgeServiceParams('listLiveCloudRegions', { workspaceId, provider: 'gcp' }), undefined);
 		assert.ok(validateCloudForgeServiceParams('listCloudRegions', {
 			provider: 'azure',

@@ -1,3 +1,4 @@
+import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -47,8 +48,8 @@ export function requiredBlockInstances(definitions: readonly BlockDefinition[], 
 /** Merge live version-matched Rust FormSchema, curated metadata, and imported primitive descriptors. */
 export function editableFields(resource: Resource, liveSchemas?: LiveSchemaMap): AttrDef[] {
 	const typeName = resourceDefinition(resource).type;
-	const curated = getDef(typeName)?.attributes.filter(field => field.type !== 'block' && !field.readOnly) ?? [];
-	const live = liveSchemas?.[typeName];
+	const curated = resource.blockKind === 'data' ? [] : getDef(typeName)?.attributes.filter(field => field.type !== 'block' && !field.readOnly) ?? [];
+	const live = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const base = live ? liveSchemaAttributes(live, curated) : curated;
 	const fields = new Map(base.map(field => [field.name, field]));
 	// Provider catalogue fields fill the gaps; a required one is kept even beside a curated definition (Form Build Terraform).
@@ -79,7 +80,7 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 	const issues: string[] = [];
 	for (const [key, binding] of Object.entries(resource.fieldBindings ?? {})) { const target = bindingTarget(key); const issue = variableBindingIssue(binding, variables ?? [], target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
 	for (const [key, binding] of Object.entries(resource.resourceRefs ?? {})) { const target = bindingTarget(key); const issue = resourceRefBindingIssue(binding, architecture, resource, target ? fieldDefinition(resource, target, liveSchemas) : undefined); if (issue) { issues.push((target?.kind === 'setting' || target?.kind === 'block' ? target.name : target?.kind ?? 'Field') + ': ' + issue); } }
-	if (resource.catalogue || liveSchemas?.[resourceDefinition(resource).type]) {
+	if (resource.catalogue || liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]) {
 		for (const field of editableFields(resource, liveSchemas)) {
 			if (extraFieldValue(resource, {kind:'setting',name:field.name}) !== undefined) { continue; }
 			if (['name', 'location', 'region'].includes(field.name)) { continue; }
@@ -117,8 +118,8 @@ export function resourceFormIssues(resource: Resource, variables?: import('./var
 /** Prefer live version-matched Rust FormSchema when connected; fall back to curated bundled definitions. */
 export function additionalBlocks(resource: Resource, liveSchemas?: LiveSchemaMap): BlockDefinition[] {
 	const typeName = resourceDefinition(resource).type;
-	const schema = getDef(typeName);
-	const live = liveSchemas?.[typeName];
+	const schema = resource.blockKind === 'data' ? undefined : getDef(typeName);
+	const live = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	if (live) {
 		return liveSchemaBlocks(live, schema?.attributes ?? []).filter(block => !(block.type === 'default_node_pool' && Object.hasOwn(resource.settings, 'Node count')));
 	}

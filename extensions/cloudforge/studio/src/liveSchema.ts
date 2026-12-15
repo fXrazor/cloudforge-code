@@ -76,6 +76,9 @@ export interface HostFormSchema {
 	readonly coverage?: HostFormCoverage;
 }
 
+export function schemaKey(type: string, kind?: string) {
+	return kind === 'data' || kind === 'dataSource' ? 'data.' + type : type;
+}
 export type LiveSchemaMap = Readonly<Record<string, HostFormSchema>>;
 
 /** JSON controls can represent complex literal collections which older coverage reports marked code-only. */

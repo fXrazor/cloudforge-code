@@ -69,7 +69,9 @@ export function buildDeploymentCenterHtml(state: DeploymentCenterState, nonce: s
 			['create', plan.summary.create], ['update', plan.summary.update], ['replace', plan.summary.replace], ['delete', plan.summary.delete],
 		] as const;
 		const summary = `<div class="tiles" role="group" aria-label="Plan summary">${tiles.map(([action, count]) => `<button type="button" class="tile ${action}${count ? '' : ' zero'}" data-filter="${action}" aria-pressed="false" title="Show only ${ACTION_LABEL[action].toLowerCase()}"><span class="n">${count}</span><span class="k">${ACTION_LABEL[action]}</span></button>`).join('')}</div>`;
-		const meta = `<p class="note">${escapeHtml(`${plan.engine} ${plan.engineVersion}`.trim())} · ${escapeHtml(describeTargets(plan.targets))}${plan.planDigest ? ` · plan <span class="mono">${escapeHtml(plan.planDigest.slice(0, 12))}</span>` : ''}</p>`;
+		const identityChanges = plan.changes.filter(change => /(?:^|\.)(?:azuread_|azurerm_(?:role_|user_assigned_identity|federated_identity)|aws_iam_|google_(?:service_account|project_iam|iam_))/.test(change.address));
+		const identityNote = identityChanges.length ? `<p class="note">Identity and access · ${identityChanges.length} operations. Check changes to principals, trust and permission scope before approval.</p>` : '';
+		const meta = identityNote + `<p class="note">${escapeHtml(`${plan.engine} ${plan.engineVersion}`.trim())} · ${escapeHtml(describeTargets(plan.targets))}${plan.planDigest ? ` · plan <span class="mono">${escapeHtml(plan.planDigest.slice(0, 12))}</span>` : ''}</p>`;
 		const acked = new Set(state.acknowledged ?? []);
 		const gate = reviewGate(plan, acked);
 		const impactOf = new Map((state.impact ?? []).map(i => [i.address, i]));

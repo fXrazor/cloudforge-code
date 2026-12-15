@@ -17,3 +17,16 @@ export function selectLockedSnapshot(snapshots: readonly CanvasCatalogueSnapshot
 	// Multiple distinct digests for one release require an explicit provenance choice.
 	return matches.length === 1 ? matches[0] : undefined;
 }
+
+/** Preview a single unambiguous imported directory schema before a first edit.
+ * A requirement with no matching lock is never upgraded or resolved by guessing. */
+export function selectDirectorySnapshot(snapshots: readonly CanvasCatalogueSnapshot[], report: CanvasDependencyReport | undefined, revision: string): CanvasCatalogueSnapshot | undefined {
+	if (!report || report.sourceRevision !== revision || !['absent', 'valid'].includes(report.lockState)) { return undefined; }
+	const address = (report.engine === 'opentofu' ? 'registry.opentofu.org' : 'registry.terraform.io') + '/hashicorp/azuread';
+	if (report.providers.some(item => item.address?.endsWith('/azuread')) || report.lockEntries?.some(item => item.address.endsWith('/azuread'))) {
+		const locked = selectLockedSnapshot(snapshots, 'azuread_service_principal', report, revision);
+		return locked?.address === address ? locked : undefined;
+	}
+	const matching = snapshots.filter(item => item.address === address);
+	return matching.length === 1 ? matching[0] : undefined;
+}

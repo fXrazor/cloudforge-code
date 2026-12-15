@@ -1,3 +1,5 @@
+import { schemaKey } from './liveSchema.ts';
+import { identityIssues } from './identityReview.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -84,6 +86,7 @@ export function regionMismatchFindings(architecture: Architecture): { resourceId
 /** Deterministic local feedback; this never represents a Terraform/provider validation run. */
 export function architectureDiagnostics(architecture:Architecture, liveSchemas?: LiveSchemaMap):Diagnostic[] {
 	const out:Diagnostic[]=[]; const add=(resourceId:string,severity:Diagnostic['severity'],message:string,path?:string,extra?:{code?:string;remediation?:string})=>out.push({id:[resourceId,path??'',severity,extra?.code??message].join(':'),resourceId,severity,message,path,source:'local',...(extra?.code?{code:extra.code}:{}),...(extra?.remediation?{remediation:extra.remediation}:{})});
+	for(const issue of identityIssues(architecture)){add(issue.id,issue.severity,issue.message);}
 	for(const finding of checkDraft(architecture)){add(finding.resourceId,'error',finding.message,'name');}
 	for(const resource of architecture.resources){
 		const typeName = resourceDefinition(resource).type;
@@ -105,7 +108,7 @@ export function architectureDiagnostics(architecture:Architecture, liveSchemas?:
 		}
 		if(resource.parentId&&!resourcePlacement(architecture,resource,resource.parentId).ok){add(resource.id,'error','The parent container is incompatible. Choose a compatible parent or move to the canvas.','parent');}
 		if(resourceAncestors(architecture,resource).some(parent=>parent.parentId===resource.id)){add(resource.id,'error','The container hierarchy contains a cycle.','parent');}
-		if(!getDef(typeName)&&!liveSchemas?.[typeName]&&resource.kind!=='module'){add(resource.id,'warning','Only primitive catalogue fields are checked; a complete nested schema is unavailable.');}
+		if(!getDef(typeName)&&!liveSchemas?.[schemaKey(typeName, resource.blockKind)]&&resource.kind!=='module'){add(resource.id,'warning','Only primitive catalogue fields are checked; a complete nested schema is unavailable.');}
 		for(const item of ranges(resource,architecture)){
 			if(resource.fieldBindings?.[bindingKey({kind:'setting',name:item.name})]||item.value.startsWith('var.')||item.fromExpression){continue;}
 			if(item.value.includes(':')){if(!item.ipv6){add(resource.id,'error','Enter a valid IPv6 CIDR range (for example fd00:10:20::/48).',fieldTargetPath(resource,{kind:'setting',name:item.name}).join('.'));}}

@@ -34,6 +34,11 @@ export const providers: Record<ProviderId, ProviderInfo> = {
     repo: "terraform-provider-google",
     docsDir: "website/docs/r",
   },
+  azuread: {
+    id: "azuread", label: "Microsoft Entra ID", source: "hashicorp/azuread",
+    defaultConstraint: "~> 3.0", verifiedAgainst: "Use the selected project lock and schema",
+    repo: "terraform-provider-azuread", docsDir: "docs/resources",
+  },
   kubernetes: {
     id: "kubernetes",
     label: "Kubernetes",
@@ -130,7 +135,7 @@ export interface CatalogEntry {
   shard?: string;
 }
 
-type IndexedProvider = Exclude<ProviderId, "kubernetes">;
+type IndexedProvider = Exclude<ProviderId, "kubernetes" | "azuread">;
 export const indexedProviders: IndexedProvider[] = ["azurerm", "aws", "google"];
 
 /** Reads a file below the catalogue root (a URL in the browser, a file in tests and scripts). */
@@ -181,7 +186,7 @@ const providerOfType = (type: string): IndexedProvider | undefined =>
 
 /** Load the light search index of one provider (once). */
 export function loadProviderIndex(provider: ProviderId): Promise<void> {
-  if (provider === "kubernetes") return Promise.resolve();
+  if (provider === "kubernetes" || provider === "azuread") return Promise.resolve();
   const existing = indexLoads.get(provider);
   if (existing) return existing;
   const load = (async () => {

@@ -1,3 +1,4 @@
+import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -709,7 +710,7 @@ export function projectTechnicalGraph(input: TechnicalGraphProjectionInput): Tec
 		}
 
 		// Schema version provenance (reusing liveSchemas, dependencyReport, and catalogue metadata).
-		const liveSchema: HostFormSchema | undefined = liveSchemas?.[def.type];
+		const liveSchema: HostFormSchema | undefined = liveSchemas?.[schemaKey(def.type, res.blockKind)];
 		const lockedProvider = findLockedProviderVersion(def.type, dependencyReport);
 		let schemaVersion: TechnicalGraphSchemaVersion;
 		if (liveSchema) {

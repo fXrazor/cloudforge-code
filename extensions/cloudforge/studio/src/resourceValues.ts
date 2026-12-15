@@ -1,3 +1,4 @@
+import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -520,8 +521,8 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 		// Labelled/dynamic bodies are excluded: this protocol does not carry their labels.
 		if (resource.kind !== 'module') {
 			const resourceType = resourceDefinition(resource).type;
-			const liveSchema = resourceType ? liveSchemas?.[resourceType] : undefined;
-			const definitions = getDef(resourceType)?.attributes ?? (liveSchema ? liveSchemaDefinitionTree(liveSchema) : undefined);
+			const liveSchema = resourceType ? liveSchemas?.[schemaKey(resourceType, resource.blockKind)] : undefined;
+			const definitions = liveSchema ? liveSchemaDefinitionTree(liveSchema) : resource.blockKind === 'data' ? undefined : getDef(resourceType)?.attributes;
 			if (definitions) {
 				const existingBindings = bindings.get(resource.id) ?? [];
 				const transfer = (source: Pick<FileResourceValues, 'attributes' | 'blocks'>, fields: readonly AttrDef[], previous: readonly ResourceBlock[], oldExtras: TerraformExtraBody | undefined, blockId?: string): { values: Record<string, string>; blocks: ResourceBlock[]; extras: TerraformExtraBody } => {

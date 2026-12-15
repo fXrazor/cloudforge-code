@@ -90,6 +90,8 @@ export interface Project {
   updatedAt: string;
   tool: "terraform" | "opentofu";
   toolVersion: string;
+  directoryRequirements?: Record<string, Value>;
+  directoryConfigs?: { local: string; settings: Record<string, Value> }[];
   providerVersions: Partial<Record<ProviderId, string>>;
   awsRegion: string;
   googleProject: string;
@@ -157,7 +159,15 @@ export const moduleOf = (n: ArchNode | undefined): ModuleDef | undefined =>
 export const isContainer = (n: ArchNode) =>
   n.kind === "shape" || (!!defOf(n)?.container && n.kind !== "text");
 export const providerOf = (n: ArchNode): ProviderId | undefined =>
-  n.subscription ? "azurerm" : defOf(n)?.provider ?? moduleOf(n)?.provider;
+  n.subscription ? "azurerm" : defOf(n)?.provider ?? moduleOf(n)?.provider ?? providerForGenericBlock(n);
+
+// Generic types may be imported before a form is loaded. Icons never require a provider.
+function providerForGenericBlock(node: ArchNode): ProviderId | undefined {
+  if (node.kind !== "resource" && node.kind !== "data") return undefined;
+  const prefix = node.type?.split("_", 1)[0];
+  if (prefix === "azuread" || prefix === "azurerm" || prefix === "aws" || prefix === "google") return prefix;
+  return undefined;
+}
 export function effectiveAlias(p: Project, n: ArchNode): string | undefined {
   return n.alias || (providerOf(n) === "azurerm" ? ancestors(p, n).find((a) => a.subscription)?.alias : undefined);
 }
@@ -426,7 +436,7 @@ export function canPlace(p: Project, child: ArchNode, parent: ArchNode | undefin
 }
 
 const providerLabel = (id: ProviderId) =>
-  ({ azurerm: "Azure", aws: "AWS", google: "Google Cloud", kubernetes: "Kubernetes" })[id];
+  ({ azuread: "Microsoft Entra ID", azurerm: "Azure", aws: "AWS", google: "Google Cloud", kubernetes: "Kubernetes" })[id];
 
 /** Re-apply container inheritance for one node (and everything below it). */
 export function applyInheritance(p: Project, nodeId: string): Project {

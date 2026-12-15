@@ -1,3 +1,5 @@
+import { IdentityInspector } from './IdentityInspector.tsx';
+import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -170,7 +172,7 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 	const key = bindingKey(target);
 	const canBind = !!architecture && canBindField(resource, target);
 	const extra = extraFieldValue(resource,target);
-	return {path:path.join('.'),impact:fieldImpact(resource,path,liveSchemas?.[resourceDefinition(resource).type]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
+	return {path:path.join('.'),impact:fieldImpact(resource,path,liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)]),...(canBind?{variables:architecture.variables??[],onManageVariables,binding:resource.fieldBindings?.[key],onBind:(variableId?:string,path?:string[])=>dispatch({type:'bindVariable',id:resource.id,target,variableId,path}),list:definition?.type==='list'?{binding:resource.resourceRefs?.[key],candidates:definition.refTypes?.length?eligibleReferenceTargets(architecture,resource,definition,liveSchemas):[],issue:resourceRefBindingIssue(resource.resourceRefs?.[key],architecture,resource,definition),onChange:(items:ListEntry[]|null)=>dispatch({type:'setListEntries',id:resource.id,target,items})}:undefined,resourceReference:definition?.refTypes?.length?{binding:resource.resourceRefs?.[key],candidates:eligibleReferenceTargets(architecture,resource,definition,liveSchemas),architecture,resource,onSelect:(refs?:{resourceId:string;attribute:string}[])=>dispatch({type:'bindResourceRef',id:resource.id,target,refs}),onReveal:onRevealResource}:undefined}:{}),
 		...(extra!==undefined?{terraform:{expression:terraformValueText(extra),onConfigure:onConfigureTerraform?()=>onConfigureTerraform(path.at(-1)):undefined,
 			onUnlink:()=>{const next=withoutExtraFieldValue(resource,target);if(next!==undefined){dispatch({type:'update',id:resource.id,patch:{terraformExtras:next??undefined}});}},
 			architecture,onRevealResource,onManageVariables,
@@ -187,7 +189,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const queryFor = (key: string) => skuQueries[key] ?? '';
 	const setQueryFor = (key: string, value: string) => setSkuQueries(prev => ({ ...prev, [key]: value }));
 	const typeName = resourceDefinition(resource).type;
-	const liveSchema = liveSchemas?.[typeName];
+	const liveSchema = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const properties = editableFields(resource, liveSchemas);
 	const documented = getDef(typeName);
 	const formEvidence = providerFormEvidence(typeName);
@@ -828,6 +830,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	for (const reference of architecture?inheritedReferences(architecture,resource):[]) { if (reference.path.length===1&&!['name','location','region'].includes(reference.path[0])&&!paths.has(reference.path[0])) { settings.push([reference.path[0],'']); paths.add(reference.path[0]); } }
 	return (
 		<div className="resource-fields">
+			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
 			<div className="resource-primary-name">
 				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name shown in your cloud account. Terraform uses a separate label to link resources in code.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
 			</div>
@@ -1299,7 +1302,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
 						{fields.map(name => {
 							const blockAttr = definition?.attributes?.find(field => field.name === name);
 							const blockSensitive = isSensitiveProperty(blockAttr?.name ?? name, blockAttr?.sensitive) || isSensitiveProperty(name, blockAttr?.sensitive);
-							return isComputedField(liveSchemas?.[resourceDefinition(resource).type], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
+							return isComputedField(liveSchemas?.[schemaKey(resourceDefinition(resource).type, resource.blockKind)], fieldTargetPath(resource, { kind: 'block', blockId: block.id, name }).join('.'), resource)
 								? <ProviderOutput key={name} name={name} value={block.values[name] ?? ''}/>
 								: <SchemaField key={name} name={name} value={block.values[name] ?? ''} definition={blockAttr} onChange={value => { if (blockSensitive && value.trim() && !isSensitiveExpression(value)) { return; } update({ ...block, values: { ...block.values, [name]: value } }); }} onUnset={()=>{const values={...block.values};delete values[name];update({...block,values});}} {...fieldState(resource,architecture,{kind:'block',blockId:block.id,name},dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform)}/>;
 						})}

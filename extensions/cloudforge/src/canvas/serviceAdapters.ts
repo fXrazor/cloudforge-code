@@ -2109,7 +2109,7 @@ export function parseEngineValidateReport(value: unknown): CanvasEngineValidateR
 	};
 }
 
-const paletteProviders: Readonly<Record<string, CanvasCatalogueTypes['provider']>> = { azurerm: 'azure', aws: 'aws', google: 'gcp' };
+const paletteProviders: Readonly<Record<string, CanvasCatalogueTypes['provider']>> = { azurerm: 'azure', azuread: 'azuread', aws: 'aws', google: 'gcp' };
 
 /** The newest snapshot for each palette provider (azurerm, aws, google), keyed by Studio provider. */
 export function newestPaletteSnapshots(snapshots: readonly CanvasCatalogueSnapshot[]): { readonly provider: CanvasCatalogueTypes['provider']; readonly snapshot: CanvasCatalogueSnapshot }[] {
@@ -2136,7 +2136,10 @@ export function parseCatalogueTypes(value: unknown, provider: CanvasCatalogueTyp
 	const resources = ((value as { resources: unknown[] }).resources)
 		.filter((type): type is string => typeof type === 'string' && /^[a-z0-9_]{1,128}$/.test(type))
 		.slice(0, 5000);
-	return { provider, version, resources };
+	const data = (value as { dataSources?: unknown }).dataSources;
+	const config = (value as { configurationFields?: unknown }).configurationFields;
+	const configurationFields = provider === 'azuread' && Array.isArray(config) ? config.filter((f): f is string => typeof f === 'string' && ['tenant_id','environment','use_cli','use_msi','use_oidc'].includes(f)) : undefined;
+	return { provider, version, resources, ...(configurationFields ? { configurationFields } : {}), ...(Array.isArray(data) ? { dataSources: data.filter((item): item is string => typeof item === 'string' && /^[a-z0-9_]{1,128}$/.test(item)).slice(0, 5000) } : {}) };
 }
 
 /** Validates one type's `getCatalogueCoverage` result; at most 20 gaps are kept for display. */

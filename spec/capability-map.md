@@ -103,3 +103,57 @@ const { review, reviewRevision } = inputs.value;
 ```
 
 **Always** use Rust workspace grants, revalidate immutable evidence, sanitize error text and preserve keyboard access and focus. **Ask first** for canonical protocol or fixture changes, remote-state operations, new credential storage, live account testing or a change to approval scope. **Never** accept an arbitrary path or credential from the renderer, evaluate arbitrary Terraform in a webview, serialize secrets to logs or weaken engine locking and refresh. The two reviews do not authorize a release, live deployment or a new batch runner.
+
+## Independent identity providers and Identity & Access
+
+The owner approved all six capabilities and this implementation order on 14 December 2026. The [architecture review](../docs/cloudforge/terraform-workspace/research/identity-library-review.md) records the decisions, versions and sources. Each row extends the preceding row. The existing deployment safety work retains its separate owner.
+
+| Order | Module | Outcome | Depends on |
+| --- | --- | --- | --- |
+| 1 | [identity-provider](SPEC-identity-provider.md) | Independent Entra schemas and provider requirements | Existing provider store |
+| 2 | [identity-collection](SPEC-identity-collection.md) | Shared Identity & Access collection | identity-provider |
+| 3 | [identity-relationships](SPEC-identity-relationships.md) | Workload attachments, grants and trust | identity-collection |
+| 4 | [identity-compilation](SPEC-identity-compilation.md) | Terraform and OpenTofu round trips and deployment review | identity-relationships, deployment-targets, deployment-state-safety |
+| 5 | [identity-discovery](SPEC-identity-discovery.md) | Optional scoped cloud inventory | identity-compilation |
+| 6 | [identity-federation](SPEC-identity-federation.md) | Federation and reusable identity patterns | identity-discovery |
+
+### Shared requirements for the identity modules
+
+Desktop paths in these specifications start in `extensions/cloudforge/`. The existing extension host owns guarded messages, Studio owns the single architecture model, the separate Backend owns `service/src/` and `docs/protocol/cloudforge-service-v1.md`. Use Node 24.22.1, pnpm 12.16.0, TypeScript 7.0.2 and React 19.3.1 in Studio, Rust 2024 and service protocol v1. Terraform 1.15.8 and OpenTofu 1.13.9 are test references. No provider release is a universal default.
+
+Use the existing TypeScript typed actions and tab conventions in the extension, Rust snake_case and bounded typed results. Keep the existing lock selection boundary in `src/extension.ts`. For example,
+
+```ts
+const snap = selectLockedSnapshot(snapshots, typeName, report, graph.sourceRevision);
+```
+
+Run these checks from CloudForge-Code with `CLOUDFORGE_REPO` set to the matching Backend worktree. Add new cases to the ordinary suites. Use a disposable root for hosted checks. Preview-only success cannot establish a persisted round trip.
+
+```powershell
+node --experimental-strip-types --test extensions/cloudforge/test/*.test.ts
+corepack pnpm --dir extensions/cloudforge/studio run check
+corepack pnpm --dir extensions/cloudforge/studio run test
+corepack pnpm --dir extensions/cloudforge/studio run build
+corepack pnpm --dir extensions/cloudforge/studio run dev
+```
+
+For Backend and contract changes run separately from CloudForge-Backend with isolated service data.
+
+```powershell
+node docs/protocol/fixtures/check-fixtures.mjs
+cargo test --locked --manifest-path service/Cargo.toml --test catalogue
+cargo test --locked --manifest-path service/Cargo.toml
+```
+
+Only inside disposable roots with local modules and synthetic inputs, compare engine requirements using the following commands. Separate projects per engine keep their working data independent.
+
+```powershell
+terraform providers
+tofu providers
+```
+
+**Always** test positive and negative cases, stale context, keyboard use and recovery. Preserve native account, workspace, review, undo, lock and process boundaries. Keep safe user-authored HCL intact when a form cannot represent it. Exclude secrets, tokens and raw inventory from all projections and exports.
+
+**Ask first** for contract or fixture changes, new dependencies or services, changes to durable storage or migration, new credential grants, real tenant tests, privileged directory administration or remote-state operations.
+
+**Never** initiate provider downloads, initialization, sign-in, consent, import, grant creation or deployment by browsing. No second graph, provider store, secret store or runner. No inferred administrator grant or secret generation. No use of AzureRM schema or an ARM bearer token for directory operations.

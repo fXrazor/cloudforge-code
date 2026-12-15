@@ -4,7 +4,7 @@
 // repositories by scripts/verify-catalog.mjs), what it exports, where it may be placed and
 // which settings it inherits from the container it is dropped into.
 
-export type ProviderId = "azurerm" | "aws" | "google" | "kubernetes";
+export type ProviderId = "azurerm" | "azuread" | "aws" | "google" | "kubernetes";
 
 export type AttrType =
   | "string"

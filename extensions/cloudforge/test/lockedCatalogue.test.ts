@@ -24,3 +24,19 @@ test('missing, conflicting, ambiguous and wrong-registry lock evidence never sil
 	assert.equal(selectLockedSnapshot([...snapshots, { ...snapshots[0], sha256: 'f'.repeat(64) }], 'azurerm_resource_group', report(), revision), undefined);
 	assert.equal(selectLockedSnapshot(snapshots, 'azurerm_resource_group', { ...report(), providers: [...report().providers, { ...report().providers[0], address: 'registry.terraform.io/another/azurerm' }] }, revision), undefined);
 });
+
+import { selectDirectorySnapshot } from '../src/canvas/lockedCatalogue.ts';
+test('Entra previews require exactly one engine-matched source and cannot override a lock', () => {
+ const address='registry.terraform.io/hashicorp/azuread';
+ const ad={...snapshots[0],address,version:'3.9.0'};
+ const newer={...ad,version:'3.10.0'};
+ const deps={...report(), providers:[], lockEntries:[]};
+ assert.equal(selectDirectorySnapshot([ad],deps,revision)?.version,'3.9.0');
+ assert.equal(selectDirectorySnapshot([ad,newer],deps,revision),undefined);
+ assert.equal(selectDirectorySnapshot([{...ad,address:'registry.opentofu.org/hashicorp/azuread'}],deps,revision),undefined);
+ assert.equal(selectDirectorySnapshot([{...ad,address:'registry.terraform.io/other/azuread'}],deps,revision),undefined);
+ const locked={...deps,lockEntries:[{address,version:ad.version}],providers:[{...report().providers[0],address,lockedVersion:ad.version}]};
+ assert.equal(selectDirectorySnapshot([ad,newer],locked,revision)?.version,'3.9.0');
+ assert.equal(selectDirectorySnapshot([newer],locked,revision),undefined);
+ assert.equal(selectDirectorySnapshot([ad],locked,'different'),undefined);
+});

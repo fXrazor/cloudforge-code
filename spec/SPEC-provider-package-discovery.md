@@ -217,3 +217,7 @@ export function registryDisplayName(addressOrHost: string): string {
 
 1. **Neutral Activity Bar & Library icon choice:** Replacing `resources/providers/terraform-mark.svg` on `cloudforge-providers` with VS Code's built-in `$(package)` (or a neutral geometric monochrome SVG in `resources/providers/`) clears the unverified Terraform trademark from the sidebar immediately. Do you prefer built-in `$(package)` / `$(extensions)` or a minimal neutral SVG? *(Note: `viewsContainers` in VS Code accepts `$(package)` or a monochrome SVG path — let's confirm which visual you prefer.)*
 2. **Curated OpenTofu Registry provider list:** Should the initial curated **OpenTofu Registry** browse groups mirror the exact same 18 common providers as Terraform Registry (`azurerm`, `azapi`, `azuread`, `aws`, `google`, `google-beta`, `kubernetes`, `helm`, `random`, `null`, `local`, `tls`, `time`, `http`, `archive`, `github`, `cloudflare`, `datadog`) under `registry.opentofu.org/...` (plus `Browse Another Provider…`), or a smaller/different starter subset?
+
+## Identity extension
+
+The [approved identity modules](capability-map.md#independent-identity-providers-and-identity--access) extend the original scope. See [Identity & Access](../docs/cloudforge/identity-and-access.md) for provider activation, supported modes and ownership boundaries.

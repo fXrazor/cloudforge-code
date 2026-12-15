@@ -171,7 +171,7 @@ export function nodeBlock(p: Project, n: ArchNode, ctx?: Ctx): string {
   if (!n.type) return "";
   if (n.kind === "data") {
     lines.push(`data "${n.type}" "${n.name}" {`, ...head);
-    const keep = def?.dataArgs ?? Object.keys(n.config);
+    const keep = n.type.startsWith("azuread_") ? Object.keys(n.config) : def?.dataArgs ?? Object.keys(n.config);
     const cfg: Record<string, Value> = {};
     for (const k of keep) {
       const v = getPath(n.config, k);
@@ -188,6 +188,7 @@ export function nodeBlock(p: Project, n: ArchNode, ctx?: Ctx): string {
 
 export function usedProviders(p: Project): ProviderId[] {
   const set = new Set<ProviderId>();
+  if (Object.keys(p.directoryRequirements ?? {}).length || p.directoryConfigs?.length) set.add("azuread");
   for (const n of p.nodes) {
     if (!inCode(n) && !n.subscription) continue;
     const prov = providerOf(n);
@@ -225,7 +226,9 @@ export function generate(p: Project): Generated {
   }
 
   // versions.tf
-  const req = used.map((id) => `    ${id} = {\n      source  = "${providers[id].source}"\n      version = "${constraintFor(p, id)}"\n    }`);
+  const directory = Object.entries(p.directoryRequirements ?? {});
+  const req = used.filter(id => id !== "azuread" || !directory.length).map((id) => `    ${id} = {\n      source  = "${providers[id].source}"\n      version = "${constraintFor(p, id)}"\n    }`);
+  for (const [local, requirement] of directory) req.push(`    ${key(local)} = ${valueText(ctx, requirement, "    ")}`);
   files["versions.tf"] = [
     `# ${p.tool === "opentofu" ? "OpenTofu" : "Terraform"} and provider versions chosen for this project.`,
     "terraform {",
@@ -261,6 +264,12 @@ export function generate(p: Project): Generated {
     return alignBlock(lines).join("\n");
   };
   for (const id of used) {
+    if (id === "azuread" && p.directoryConfigs?.length) {
+      for (const { local, settings } of p.directoryConfigs) {
+        prov.push(`provider ${quote(local)} {`, ...Object.entries(settings).map(([k,v]) => `  ${key(k)} = ${valueText(ctx,v,"  ")}`), "}", "");
+      }
+      continue;
+    }
     prov.push(providerBody(id));
     for (const a of aliases.get(id) ?? []) prov.push(providerBody(id, a));
   }
@@ -508,6 +517,9 @@ export function importTerraform(files: Files, name: string, base?: Project): Imp
     if (block.type === "terraform") {
       for (const rp of block.blocks.filter((b) => b.type === "required_providers")) {
         for (const [prov, spec] of Object.entries(rp.attrs)) {
+          if (prov === "azuread" || (isPlainObject(spec) && /^(?:registry\.(?:terraform\.io|opentofu\.org)\/)?hashicorp\/azuread$/.test(String((spec as Record<string,Value>).source)))) {
+            p.directoryRequirements = { ...p.directoryRequirements, [prov]: spec };
+          }
           const version = isPlainObject(spec) ? (spec as Record<string, Value>).version : undefined;
           if (typeof version === "string" && prov in providers)
             p.providerVersions = { ...p.providerVersions, [prov]: version };
@@ -582,6 +594,16 @@ export function importTerraform(files: Files, name: string, base?: Project): Imp
     report.push(`${file}: ${block.type} blocks are not supported and were skipped.`);
   }
 
+  // Never transfer inline authentication material into a visual project.
+  for (const {block} of parsed) {
+    const local = block.labels[0];
+    if (block.type !== "provider" || !(local === "azuread" || Object.hasOwn(p.directoryRequirements ?? {}, local))) continue;
+    const safe = ["alias", "tenant_id", "environment", "use_cli", "use_msi", "use_oidc", "client_id"];
+    if (block.blocks.length || Object.keys(block.attrs).some(k => !safe.includes(k))) {
+      throw new Error("Keep unsupported directory authentication settings in the original provider file.");
+    }
+    p.directoryConfigs = [...p.directoryConfigs ?? [], {local, settings: block.attrs}];
+  }
   p.nodes = [...p.nodes, ...created];
   // Resolve references now that every address is known.
   for (const n of p.nodes) if (inCode(n)) index.set(address(n), n.id);
@@ -602,7 +624,10 @@ export function importTerraform(files: Files, name: string, base?: Project): Imp
     if (meta.for_each !== undefined) patch.extra.for_each = isExpr(meta.for_each) ? meta.for_each.$expr : JSON.stringify(meta.for_each);
     if (Array.isArray(meta.depends_on))
       patch.extra.depends_on = meta.depends_on.map((d) => (isExpr(d) ? index.get(d.$expr) : undefined)).filter((d): d is string => !!d);
-    if (isExpr(meta.provider)) patch.alias = meta.provider.$expr.split(".")[1];
+    if (isExpr(meta.provider)) {
+      patch.extra.provider = meta.provider.$expr;
+      patch.alias = meta.provider.$expr.split(".")[1];
+    }
     const lc = block.blocks.find((b) => b.type === "lifecycle");
     if (lc) {
       patch.extra.lifecycle = {
@@ -612,7 +637,7 @@ export function importTerraform(files: Files, name: string, base?: Project): Imp
       };
     }
     for (const k of ["count", "for_each", "depends_on", "provider"]) if (patch.config) delete patch.config[k];
-    if (patch.module) for (const k of ["count", "for_each", "depends_on", "providers"]) delete patch.module.inputs[k];
+    if (patch.module) for (const k of ["count", "for_each", "depends_on"]) delete patch.module.inputs[k];
     p.nodes = p.nodes.map((x) => (x.id === n.id ? { ...x, ...patch } : x));
   }
 

@@ -1463,3 +1463,16 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .node-cost-badge.is-partial { border-style: dashed; }
 .node-cost-badge.is-free, .node-cost-badge.is-unpriced { opacity: .7; }
 .resource-container-heading .node-cost-badge { margin: 0 0 0 6px; flex: none; }
+
+.identity-filters { display:grid; gap:6px; padding:8px 10px; }
+.identity-filters select, .identity-editor select, .identity-editor input:not([type=checkbox]) { width:100%; min-width:0; padding:5px; color:var(--vscode-input-foreground, inherit); background:var(--vscode-input-background, transparent); border:1px solid var(--vscode-input-border, #8886); border-radius:4px; }
+.identity-editor { display:grid; gap:8px; min-width:0; }
+.identity-editor label { display:grid; gap:3px; }
+.identity-editor input[type=checkbox] { width:14px; height:14px; margin:0; }
+.identity-editor .confirm-scope { display:flex; align-items:center; gap:6px; }
+.identity-editor p { margin:0; overflow-wrap:anywhere; }
+
+.identity-review { width:min(480px,85vw); max-height:75vh; overflow:auto; overflow-wrap:anywhere; color:var(--vscode-foreground,CanvasText); background:var(--vscode-editor-background,Canvas); border:1px solid var(--vscode-panel-border,#8886); padding:20px; border-radius:8px; }
+.identity-review::backdrop { background:#0006; }
+.identity-review ul { padding-inline-start:18px; line-height:1.65; }
+.identity-review button { margin:6px 8px 0 0; padding:6px 10px; }
