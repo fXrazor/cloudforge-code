@@ -95,7 +95,7 @@
 				},
 				"cloudforge.finops.canvasCostBadges": {
 					"type": "boolean",
-					"default": true,
+					"default": false,
 					"markdownDescription": "%config.finops.canvasCostBadges%"
 				},
 				"cloudforge.finops.convertCurrencies": {

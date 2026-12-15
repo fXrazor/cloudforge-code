@@ -26,7 +26,7 @@ test('each resource gets its own badge; a missing price is never zero', () => {
 	const views = costBadgeViews(sampleArchitecture(), badges, revision);
 	assert.match(views.get('vm')!.text, /70\.08/);
 	assert.equal(views.get('vm')!.tone, 'priced');
-	assert.equal(views.get('nic')!.text, 'Free');
+	assert.equal(views.has('nic'), false, 'a free resource shows no badge');
 	assert.match(views.get('cluster')!.text, /^≥ .*140/);
 	assert.equal(views.get('storage')!.text, 'No price');
 	assert.equal(views.has('gateway'), false, 'no estimate line, no badge');
