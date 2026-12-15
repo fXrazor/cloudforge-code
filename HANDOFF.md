@@ -1,5 +1,25 @@
 # CloudForge Code OSS handoff
 
+## Optional Entra and Identity & Access · 15 December 2026
+
+Codex is integration owner for `codex/identity-dec14`. Paired source revisions in the isolated worktrees are below.
+
+- Desktop `C:/Users/dalep/.codex/worktrees/identity-dec14/CloudForge-Code` at `cceffbb83e9e837af3e9ba020b5fc2ccee73c2c6` based on `860806cd5e56`. Owns Studio catalogue, schema selection, typed relationships, projections, review, optional discovery picker, federation helpers, broker routing, specs and documentation.
+- Backend `C:/Users/dalep/.codex/worktrees/identity-dec14/CloudForge-Backend` at `a095e452c48314ff57f1f35ef9821bcc2b9346a3` based on `7b3764f`. Owns directory configuration metadata, credentials, bounded identity inventory, protocol v1 and service tests. The IAM clients extend the narrower region SDKs. Microsoft Graph and ARM use different audiences.
+
+[Operator guide](docs/cloudforge/identity-and-access.md) · [Approved modules](spec/capability-map.md#independent-identity-providers-and-identity--access) · [Task record](tasks/identity-todo.md)
+
+### Fresh checks
+
+- Studio typecheck, preview build, 603 Studio tests and 442 extension tests passed. The host check used Studio's installed Node types with library declaration checking skipped. Electron broker tests were extended but the full Code OSS test harness was not run.
+- Rust passed 425 tests with one ignored manual performance baseline. Strict all-target Clippy and protocol fixture checks passed. The catalogue integration check uses synthetic snapshots with different releases and modes. Local AWS and Google mock servers exercise paged SDK reads. Microsoft checks cover response projection, pagination restrictions and session validation.
+- `node extensions/cloudforge/studio/scripts/verify-identity-engines.mjs` compared generated requirements in 12 disposable configurations on each of Terraform 1.15.8 and OpenTofu 1.13.9. AzureRM-only management and RBAC added no AzureAD dependency. Existing explicit declarations were retained. The check uses provider inventories, not authenticated plans or installed-provider validation.
+- Chromium preview confirmed that directory mode hides region controls, three workload patterns insert and undo, and the AWS-to-Google trust preset accepts a scoped role. Node tests cover 100 and 1,000-node graph restore and membership checks. No installed desktop or live account smoke, infrastructure changes, packaging or push.
+
+### Remaining integration work
+
+Identity discovery is explicit, read-only and limited to the default linked account. Supported lists include public Azure managed identities, Graph applications and principals, AWS roles and Google service accounts. There is no full permissions inventory, alias-specific discovery or automatic adoption. Check directory consent and the target principal separately. The overlay and planning summary are not proof of effective permissions. Retain unsupported configurations in source. Before release, integrate the current desktop main and the separate deployment target and state safety work, resolve shared host files and rerun paired hosted checks with authorized test accounts. Leave the existing installer unchanged.
+
 ## Installer build — 14 December 2026
 
 ### FinOps product gaps (14 December late, branch `claude/project-thread-do628f-finops`, stacked on PR 77)
