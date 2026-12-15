@@ -1,5 +1,20 @@
 # CloudForge Code OSS handoff
 
+## Agent Studio phase 1: grounded agent — 15 December 2026
+
+Branch `claude/project-thread-29r313` (desktop) paired with backend branch `claude/project-thread-29r313` (service methods). Plan: Claude Docs "CloudForge Agent Studio plan" (https://claude.ai/artifact/NzcbF37S4KMFVYwvFCJwri), Dale approved phase 1 on 15 Dec.
+
+What it is: CloudForge's own agent, in a new **CloudForge Agent** activity bar view (`cloudforge.agent`), independent of VS Code's chat view and of Copilot. The model proposes; the Rust service decides.
+- `src/agent/agentModel.ts` (pure): tool definitions, system prompt (grounding rules + engine Architecture Brief + skills from `selectTerraformSkills`), verifier parsing, evidence check (addresses cited in backticks that exist neither in the brief nor in the proposed files are flagged), safe Markdown.
+- `src/agent/agentLoop.ts` (pure): tool loop. Tools: `read_architecture_brief`, `read_resource`, `read_file`, `search_resource_types`, `describe_resource_type`, and in Build mode only `propose_changes`. Every change set goes through `agentVerifyChangeSet`; failures go back to the model with exact findings; stops after 3 failed verifications or 14 steps.
+- `src/agent/agentView.ts` (pure): panel HTML (nonce CSP), items: messages, tool cards, verification card with checks, Send to review / Discard.
+- `src/agent/agentStudio.ts`: WebviewView provider, adapts any `vscode.lm` chat model (CloudForge AI Providers first, then others) with tool calling. Ask mode (default) never offers a change tool. "Send to review" calls the existing `submitProposal` (origin `agent:cloudforge`), so applying stays in Learning Studio → Proposals. Wired from `activateLearning`.
+- Commands: `cloudforge.agent.open`, `cloudforge.agent.improve`, `cloudforge.agent.explain`.
+- Core change (small, unavoidable): broker allowlists for the 6 new service methods in `src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts` (param validation, `CLOUDFORGE:` marker) and `src/vs/workbench/electron-browser/cloudForgeService.contribution.ts` (architecture-scoped vs catalogue-like). Test added in `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts`.
+- Checks here: `node --test test/agentStudio.test.ts` 14/14, `editorTabIcons`, `learning`, `aiProviders` pass; extension type check (tsc 6, vscode.d.ts) clean; core files show no type errors in a targeted tsc run. Not run: the electron-main mocha suite, a Windows build, a live model.
+- Not in phase 1 (next phases): ghost nodes on the canvas, per-turn Restore Center checkpoints, `@resource` mentions, Plan/Review/Teach modes, vendored full Skill Pack, Rust rule packs for Improve, `tofu validate` inside the verifier (today: syntax, secrets, duplicates, references, provider schema).
+- Test checklist: project files `agent-studio/TEST-CHECKLIST.md`.
+
 ## Installer build — 14 December 2026
 
 ### FinOps product gaps (14 December late, branch `claude/project-thread-do628f-finops`, stacked on PR 77)

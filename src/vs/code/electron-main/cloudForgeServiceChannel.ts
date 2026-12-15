@@ -50,6 +50,7 @@ const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>(
 	'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
 	'selectTerraformSkills', 'listBuiltinSkills', 'getTopologyBlueprint',
 	'getLearningRecord', 'saveLearningRecord', 'submitProposal', 'reviewProposal',
+	'agentArchitectureBrief', 'agentReadResource', 'agentReadFile', 'agentDescribeSchema', 'agentSearchTypes', 'agentVerifyChangeSet',
 	'issueMcpGrant', 'listMcpGrants', 'revokeMcpGrant',
 	'listTemplates', 'getTemplateDetails', 'checkTemplateCompatibility',
 	'listTemplateSources', 'templateStorePath', 'importTemplatePackageFile', 'removeCachedTemplate', 'saveLocalTemplate', 'exportTemplatePackage',
@@ -2084,6 +2085,78 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 				...(value.prefix === undefined ? {} : { prefix: value.prefix }),
 				...(value.region === undefined ? {} : { region: value.region }),
 				...(value.cidrBaseOctet === undefined ? {} : { cidrBaseOctet: value.cidrBaseOctet })
+			};
+		}
+		// CLOUDFORGE: Stage 18A agent tools (read-only; the verifier never writes files).
+		case 'agentArchitectureBrief': {
+			if (!hasOnlyKeys(value, ['workspaceId', 'architectureId']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId)) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, architectureId: value.architectureId };
+		}
+		case 'agentReadResource': {
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'address']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) ||
+				typeof value.address !== 'string' || !/^[A-Za-z0-9_.\-[\]"]{1,300}$/.test(value.address)
+			) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, architectureId: value.architectureId, address: value.address };
+		}
+		case 'agentReadFile': {
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'fileName']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) ||
+				!isPathComponent(value.fileName) || value.fileName.length > 255
+			) {
+				return undefined;
+			}
+			return { workspaceId: value.workspaceId, architectureId: value.architectureId, fileName: value.fileName };
+		}
+		case 'agentDescribeSchema': {
+			if (
+				!hasOnlyKeys(value, ['typeName', 'kind']) || typeof value.typeName !== 'string' || !/^[a-z0-9_]{1,128}$/.test(value.typeName) ||
+				(value.kind !== undefined && value.kind !== 'resource' && value.kind !== 'data')
+			) {
+				return undefined;
+			}
+			return { typeName: value.typeName, ...(value.kind === undefined ? {} : { kind: value.kind }) };
+		}
+		case 'agentSearchTypes': {
+			if (
+				!hasOnlyKeys(value, ['query', 'limit']) || typeof value.query !== 'string' || value.query.length === 0 || value.query.length > 200 ||
+				/[\u0000-\u001f\u007f]/.test(value.query) ||
+				(value.limit !== undefined && (typeof value.limit !== 'number' || !Number.isSafeInteger(value.limit) || value.limit < 1 || value.limit > 50))
+			) {
+				return undefined;
+			}
+			return { query: value.query, ...(value.limit === undefined ? {} : { limit: value.limit }) };
+		}
+		case 'agentVerifyChangeSet': {
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'baseSourceRevision', 'files']) || !isOpaqueId(value.workspaceId) || !isOpaqueId(value.architectureId) ||
+				(value.baseSourceRevision !== undefined && (typeof value.baseSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.baseSourceRevision))) ||
+				!Array.isArray(value.files) || value.files.length === 0 || value.files.length > 16
+			) {
+				return undefined;
+			}
+			const files: { fileName: string; contents: string }[] = [];
+			let totalBytes = 0;
+			for (const file of value.files) {
+				// File names are checked by the service so a bad name comes back as a finding the agent can fix.
+				if (!isRecord(file) || !hasOnlyKeys(file, ['fileName', 'contents']) || typeof file.fileName !== 'string' || file.fileName.length === 0 || file.fileName.length > 255 || typeof file.contents !== 'string' || Buffer.byteLength(file.contents, 'utf8') > maxDraftBytes) {
+					return undefined;
+				}
+				totalBytes += Buffer.byteLength(file.contents, 'utf8');
+				files.push({ fileName: file.fileName, contents: file.contents });
+			}
+			if (totalBytes > maxBatchBytes) {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				...(value.baseSourceRevision === undefined ? {} : { baseSourceRevision: value.baseSourceRevision }),
+				files
 			};
 		}
 		case 'getLearningRecord': {

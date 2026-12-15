@@ -1057,6 +1057,29 @@ suite('CloudForgeServiceChannel', () => {
 		await Promise.all([cancelled, unc, local].map(item => item.broker.stop()));
 	});
 
+	test('validates Stage 18A agent tool parameters', () => {
+		const rev = 'd'.repeat(64);
+		const scope = { workspaceId: 'ws-1', architectureId: 'arch-1' };
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentArchitectureBrief', scope), scope);
+		assert.strictEqual(validateCloudForgeServiceParams('agentArchitectureBrief', { ...scope, extra: true }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentReadResource', { ...scope, address: 'azurerm_subnet.app' }), { ...scope, address: 'azurerm_subnet.app' });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentReadResource', { ...scope, address: 'module.net["a"]' }), { ...scope, address: 'module.net["a"]' });
+		assert.strictEqual(validateCloudForgeServiceParams('agentReadResource', { ...scope, address: 'a b' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentReadFile', { ...scope, fileName: 'main.tf' }), { ...scope, fileName: 'main.tf' });
+		assert.strictEqual(validateCloudForgeServiceParams('agentReadFile', { ...scope, fileName: '../main.tf' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentDescribeSchema', { typeName: 'azurerm_subnet' }), { typeName: 'azurerm_subnet' });
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentDescribeSchema', { typeName: 'aws_ami', kind: 'data' }), { typeName: 'aws_ami', kind: 'data' });
+		assert.strictEqual(validateCloudForgeServiceParams('agentDescribeSchema', { typeName: 'Azurerm Subnet' }), undefined);
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentSearchTypes', { query: 'virtual network', limit: 5 }), { query: 'virtual network', limit: 5 });
+		assert.strictEqual(validateCloudForgeServiceParams('agentSearchTypes', { query: '' }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('agentSearchTypes', { query: 'x', limit: 51 }), undefined);
+		const files = [{ fileName: 'network.tf', contents: 'resource "x_y" "z" {}' }];
+		assert.deepStrictEqual(validateCloudForgeServiceParams('agentVerifyChangeSet', { ...scope, baseSourceRevision: rev, files }), { ...scope, baseSourceRevision: rev, files });
+		assert.strictEqual(validateCloudForgeServiceParams('agentVerifyChangeSet', { ...scope, files: [] }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('agentVerifyChangeSet', { ...scope, baseSourceRevision: 'nope', files }), undefined);
+		assert.strictEqual(validateCloudForgeServiceParams('agentVerifyChangeSet', { ...scope, files: [{ fileName: 'a.tf', contents: 'x', rationale: 'r' }] }), undefined);
+	});
+
 	test('validates Stage 12A skills, blueprints, learning, proposals, and scoped MCP grant parameters and attaches broker mcpCommand', async () => {
 		const rev = 'c'.repeat(64);
 		assert.deepStrictEqual(validateCloudForgeServiceParams('selectTerraformSkills', { taskKind: 'topology', prompt: 'Azure hub spoke', runtime: 'openTofu' }), { taskKind: 'topology', prompt: 'Azure hub spoke', runtime: 'openTofu' });
