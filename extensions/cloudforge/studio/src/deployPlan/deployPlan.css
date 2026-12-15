@@ -387,3 +387,10 @@ h2, h3 { margin: 0; }
 .dp-ack.is-on .dp-ack-box { background: var(--dp-create); border-color: var(--dp-create); }
 .dp-insp-review { display: grid; gap: 8px; margin: 8px 0; }
 .dp-insp-review h3 { margin: 0; }
+
+/* Graph / Globe switch and the globe view. */
+.dp-view-switch { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; border: 1px solid var(--dp-border); background: var(--dp-bg); }
+.dp-view-switch button { border: 0; background: transparent; color: var(--dp-muted); font: inherit; font-size: 12.5px; padding: 4px 12px; border-radius: 7px; cursor: pointer; }
+.dp-view-switch button:hover { color: var(--dp-fg); }
+.dp-view-switch button[aria-checked='true'] { background: color-mix(in srgb, var(--dp-accent) 22%, transparent); color: var(--dp-fg); }
+.dp-globe-host { position: absolute; inset: 0; }

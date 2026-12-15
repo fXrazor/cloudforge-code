@@ -189,6 +189,8 @@ import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, pr
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { varFileChoices } from './deploy/varFileChoice';
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
+import { placementsFromInputs, type AccountRegions, type Placement } from './deploy/deployPlacements';
+import { parseCostInputs } from './finops/inputs';
 import { buildPlanGraph, deploySteps, planCost, planTiles, resourceKey, riskImpact, runActivity, type GroupBy, type PlanCost, type PlanGraphPage, type PlanOperation } from './deploy/deployPlanModel';
 import { costByAddress } from './finops/model';
 import { baselineKey, makeBaseline, parseBaseline } from './finops/deployedBaseline';
@@ -3748,6 +3750,29 @@ export function activate(context: ExtensionContext): void {
 	let deployShowConnected = context.workspaceState.get<boolean>('cloudforge.deploy.showConnected') !== false;
 	let deployNotice: DeploymentCenterState['notice'];
 	let deployAccounts: { linked: string[]; unlinked: string[] } = { linked: [], unlinked: [] };
+	/** Region on each linked account (AWS profile / Google configuration), for the globe's AWS and Google pins. */
+	let deployAccountRegions: AccountRegions = {};
+	/** Where each resource deploys (globe view), keyed by architecture and saved revision. */
+	let deployPlacements: { key: string; byAddress: Record<string, Placement> } | undefined;
+	let deployPlacementsLoading: string | undefined;
+	function placementFields(): Pick<PlanGraphPage, 'placements' | 'accountRegions'> {
+		const graph = provider.getGraph();
+		if (!graph) { return {}; }
+		const key = `${graph.architectureId}@${graph.sourceRevision}|${deployAccountRegions.aws ?? ''}|${deployAccountRegions.google ?? ''}`;
+		if (deployPlacements?.key === key) { return { placements: deployPlacements.byAddress, accountRegions: deployAccountRegions }; }
+		if (deployPlacementsLoading !== key) {
+			deployPlacementsLoading = key;
+			void (async () => {
+				const result = await callService<unknown>('readResourceValues', { workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision });
+				const parsed = result.ok ? parseCostInputs(result.value) : undefined;
+				if (deployPlacementsLoading !== key) { return; }
+				deployPlacementsLoading = undefined;
+				deployPlacements = { key, byAddress: parsed ? placementsFromInputs(parsed.inputs, deployAccountRegions) : {} };
+				refreshDeployCenter();
+			})();
+		}
+		return deployPlacements ? { placements: deployPlacements.byAddress, accountRegions: deployAccountRegions } : {};
+	}
 	let deployRuns = parseRunHistory(context.workspaceState.get<unknown>(DEPLOY_RUNS_KEY));
 	/** Risky changes marked reviewed, bound to one plan id (a new plan starts empty). Webview memory only. */
 	let deployAcks: { id?: string; set: Set<string> } = { set: new Set() };
@@ -3856,6 +3881,7 @@ export function activate(context: ExtensionContext): void {
 			...(plan && plan.status !== 'failed' ? { check: planCheck(plan) } : {}),
 			...(deployReviewed && deployPhase === 'planned' ? (() => { const gate = reviewGate(deployReviewed.plan, acknowledged()); return { review: { ...gate, acknowledged: [...acknowledged()] }, impact: reviewedImpact() }; })() : {}),
 			stats: runStats(deployRuns.filter(run => !graph || run.architectureId === graph.architectureId)),
+			...placementFields(),
 		};
 	}
 
@@ -3898,6 +3924,7 @@ export function activate(context: ExtensionContext): void {
 			history,
 			viewingHistory: run.id,
 			canExport: !!run.operations,
+			...(graph && graph.architectureId === run.architectureId ? placementFields() : {}),
 		};
 	}
 
@@ -3924,9 +3951,11 @@ export function activate(context: ExtensionContext): void {
 		const connections = listed?.ok ? parseCloudConnections(listed.value) ?? [] : [];
 		const linked: string[] = [];
 		const unlinked: string[] = [];
+		const regions: { aws?: string; google?: string } = {};
 		for (const cloud of used) {
 			const connection = connections.find(item => item.provider === cloud && item.linked);
 			const b = connection?.binding;
+			if (b?.region && (cloud === 'aws' || cloud === 'google')) { regions[cloud] = b.region; }
 			if (connection && b) {
 				linked.push(`${providerLabel(cloud)}: ${b.label ?? b.subscriptionId ?? b.profile ?? b.projectId ?? 'linked'}`);
 			} else {
@@ -3934,6 +3963,7 @@ export function activate(context: ExtensionContext): void {
 			}
 		}
 		deployAccounts = { linked, unlinked };
+		deployAccountRegions = regions;
 		refreshDeployCenter();
 	}
 

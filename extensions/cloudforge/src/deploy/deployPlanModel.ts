@@ -14,6 +14,7 @@
  * action kinds only (the service never returns attribute values for review).
  */
 
+import type { AccountRegions, Placement } from './deployPlacements.ts';
 import type { DeploymentActionKind, DeploymentProgress, PreparedDeployment } from './deployment.ts';
 import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from './deployObservability.ts';
 import { ACTION_LABEL, type DeploymentPhase, type PlanCheck, type RunRecord, type RunStats } from './deploymentCenterModel.ts';
@@ -580,6 +581,10 @@ export interface PlanGraphPage {
 	readonly impact?: readonly RiskImpact[];
 	/** Recorded runs for this architecture. */
 	readonly stats?: RunStats;
+	/** Where each resource deploys, by config address (no `[index]`), for the globe view. */
+	readonly placements?: Readonly<Record<string, Placement>>;
+	/** Regions on the linked AWS and Google accounts (their resources take the region from the provider). */
+	readonly accountRegions?: AccountRegions;
 }
 
 export interface HistoryItem {

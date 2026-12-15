@@ -419,3 +419,8 @@
 .tg-spread-float .tg-spread { font-size: 11.5px !important; gap: 6px !important; font-weight: 600; }
 .tg-spread-float .tg-spread input[type="range"] { width: 110px; }
 .tg-spread-float .tg-spread output { font-size: 11px; }
+/* Globe layout: the globe brings its own provider bar, legend and panel; the rail keeps only the layout switch. */
+.technical-graph.is-globe .tg-rail > :not(.tg-layouts) { display: none; }
+.technical-graph.is-globe .tg-legend { display: none; }
+.technical-graph .deploy-globe .globe-bar, .technical-graph .deploy-globe .globe-legend { left: 66px; }
+.technical-graph .deploy-globe .globe-bar { max-width: calc(100% - 440px); }

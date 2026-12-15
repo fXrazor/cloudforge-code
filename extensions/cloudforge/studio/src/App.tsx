@@ -41,6 +41,7 @@ import { DesignCanvas } from './DesignCanvas.tsx';
 import { TechnicalGraph } from './TechnicalGraph.tsx';
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { estateArchitecture } from './estateFixture.ts';
+import { globeSampleArchitecture } from './globe/globeFixture.ts';
 import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
 import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
@@ -2794,6 +2795,6 @@ export function Studio() {
 
 /** Preview-only sample selection; the hosted webview always receives the project from the extension. */
 function previewSample() {
-	try { const sample = new URLSearchParams(location.search).get('sample') ?? (location.hash.match(/^#(hub-spoke|estate)$/)?.[1] ?? null); if (sample === 'hub-spoke') { return hubSpokeArchitecture(); } if (sample === 'estate') { return estateArchitecture(); } if (sample === 'estate-large') { const copies = Number(new URLSearchParams(location.search).get('copies')) || 8; return fitResourceContainers(largeEstateArchitecture(Math.min(64, Math.max(1, copies)))); } } catch { /* Non-browser test environments use the default sample. */ }
+	try { const sample = new URLSearchParams(location.search).get('sample') ?? (location.hash.match(/^#(hub-spoke|estate)$/)?.[1] ?? null); if (sample === 'hub-spoke') { return hubSpokeArchitecture(); } if (sample === 'estate') { return estateArchitecture(); } if (sample === 'globe') { return globeSampleArchitecture(); } if (sample === 'estate-large') { const copies = Number(new URLSearchParams(location.search).get('copies')) || 8; return fitResourceContainers(largeEstateArchitecture(Math.min(64, Math.max(1, copies)))); } } catch { /* Non-browser test environments use the default sample. */ }
 	return sampleArchitecture();
 }

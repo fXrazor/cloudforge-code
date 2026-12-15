@@ -16,7 +16,7 @@ import {
 	getBezierPath, getSmoothStepPath, getStraightPath, useViewport,
 	type Edge, type EdgeProps, type Node, type NodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport,
 } from '@xyflow/react';
-import { Activity, Eye, GitBranch, Boxes, Layers, LayoutGrid, ShieldAlert, AlertCircle, AlertTriangle, Share2, Rows3, Columns3, Network, Orbit, ChevronDown, Crosshair, FileCode2, Search, SlidersHorizontal, X, ChevronUp, Maximize2, Minus, Pencil, Pin, PinOff, Plus, RotateCcw, Scan } from 'lucide-react';
+import { Activity, Eye, GitBranch, Boxes, Layers, LayoutGrid, ShieldAlert, AlertCircle, AlertTriangle, Share2, Rows3, Columns3, Network, Orbit, Earth, ChevronDown, Crosshair, FileCode2, Search, SlidersHorizontal, X, ChevronUp, Maximize2, Minus, Pencil, Pin, PinOff, Plus, RotateCcw, Scan } from 'lucide-react';
 import type { Action, Architecture, DesignMode } from './model.ts';
 import type { FileResourceValues } from './resourceValues.ts';
 import type { HostModuleInspection } from './webviewBridge.ts';
@@ -29,6 +29,7 @@ import { bundleLabelText, bundleLayout } from './technicalGraphBundle.ts';
 import { createForceSimulation, forceSettings, hullPath, nodeRadii, orientForce, settleForce, tickForce, type ForceNode, type ForceSimulation, type NetworkOptions } from './technicalGraphForce.ts';
 import { shortestSnapshotPath, snapshotTroubleshootingFindings } from './technicalGraphPatterns.ts';
 import { resourceIntelligence } from './providerKnowledge.ts';
+import { TechnicalGlobe } from './globe/TechnicalGlobe.tsx';
 import { nodeRelationshipEvidenceList, sanitizeEvidenceExpression, summarizeEdgeProvenance } from './graphProvenance.ts';
 
 type TracedDependencyPath = NonNullable<ReturnType<typeof shortestSnapshotPath>>;
@@ -56,6 +57,7 @@ const graphLayouts = [
 	{ id: 'tree', label: 'Ownership tree', short: 'Tree', icon: Network, hint: 'configured parentage as a top-down tree' },
 	{ id: 'bundled', label: 'Bundled', short: 'Bundled', icon: Orbit, hint: 'radial hierarchical edge bundling' },
 	{ id: 'force', label: 'Network', short: 'Network', icon: Share2, hint: 'force-directed graph with resource icons; drag to rearrange (graph only)' },
+	{ id: 'globe', label: 'Globe', short: 'Globe', icon: Earth, hint: 'where resources deploy, by cloud region and availability zone; switch provider or region' },
 ] as const;
 const lensIcons = { all: LayoutGrid, dependencies: GitBranch, topology: Boxes, runtime: Activity, observability: Eye, security: ShieldAlert } as const;
 const categoryOrder: GraphCategory[] = ['ownership', 'attachment', 'execution', 'reference', 'runtime', 'observability', 'unclassified'];
@@ -237,7 +239,8 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	const reducedMotion = useMemo(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches, []);
 	const compact = presentation.density === 'compact' || presentation.density === 'auto' && zoom < 0.42;
 	// Bundled and Network are drawn by their own SVG renderers instead of React Flow.
-	const bundled = presentation.layout === 'bundled' || presentation.layout === 'force';
+	const globe = presentation.layout === 'globe';
+	const bundled = presentation.layout === 'bundled' || presentation.layout === 'force' || globe;
 	// Resource-group membership pulls the network view into clusters as faint, arrowless links.
 	const membershipEdges = useMemo(() => presentation.showMembership ? [] : snapshot.edges.filter(edge => edge.membership), [snapshot.edges, presentation.showMembership]);
 	// React Flow unmounts in the bundled view; drop its instance so effects never use a stale one.
@@ -473,8 +476,9 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 	}, [onExportImage, snapshot, layout, badgeFor, presentation.lens, presentation.layout, presentation.network, visibleEdges, membershipEdges, overlays, focusSet, inputLayout, theme, architecture.name, spotlight]);
 	const pinCount = Object.keys(presentation.pins).length;
 	const categoriesShown = categoryOrder.filter(category => visibleEdges.some(edge => edge.category === category));
-	return <main ref={bounds} tabIndex={0} className={'canvas technical-graph theme-' + theme + (compact ? ' is-compact-view' : '')} data-read-only="true" data-graph="technical" aria-label="Technical graph" onKeyDownCapture={handleKeys}>
-		{presentation.layout === 'force' ? <ForceGraph spotlight={spotlight} onSpotlight={id => onPresentation({ type: 'set', patch: { spotlight: id || undefined } })} snapshot={snapshot} edges={visibleEdges} membership={membershipEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} overlays={overlays} network={presentation.network} nodesRef={forceNodesRef} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
+	return <main ref={bounds} tabIndex={0} className={'canvas technical-graph theme-' + theme + (compact ? ' is-compact-view' : '') + (globe ? ' is-globe' : '')} data-read-only="true" data-graph="technical" aria-label="Technical graph" onKeyDownCapture={handleKeys}>
+		{globe ? <TechnicalGlobe architecture={architecture} snapshot={snapshot} edges={visibleEdges} overlays={overlays.byNode} theme={theme} selectedId={selectedId} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} onEdit={action => { dispatchGraphEdit(onEdit, action); }} /> :
+		presentation.layout === 'force' ? <ForceGraph spotlight={spotlight} onSpotlight={id => onPresentation({ type: 'set', patch: { spotlight: id || undefined } })} snapshot={snapshot} edges={visibleEdges} membership={membershipEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} overlays={overlays} network={presentation.network} nodesRef={forceNodesRef} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
 		bundled ? <BundledGraph spotlight={spotlight} snapshot={snapshot} edges={visibleEdges} visible={focusSet} selectedId={selectedId} pathTargetId={pathTargetId} pathNodes={pathNodes} pathEdges={pathEdges} pathDirection={tracedPath?.direction} query={query} onSelect={id => { setSelectedEdgeId(''); onSelect(id); }} onOpenDetails={onOpenDetails} reducedMotion={reducedMotion} /> :
 		<ReactFlow<GraphFlowNode, GraphFlowEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
 			onInit={instance => { setFlow(instance); onInit?.(instance); setZoom(instance.getZoom()); }}
@@ -540,7 +544,7 @@ export const TechnicalGraph = memo(function TechnicalGraph({ architecture, fileV
 			<button aria-label="Zoom in" onClick={() => void flow?.zoomIn({ duration: 160 })}><Plus size={14} /></button>
 			<button aria-label="Fit graph" title="Fit graph" onClick={() => void flow?.fitView({ padding: fitPadding, maxZoom: 1, duration: 240 })}><Scan size={14} /></button>
 		</div>}
-		{(selectedEdge || selectedNode) && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
+		{!globe && (selectedEdge || selectedNode) && <WhyPanel snapshot={snapshot} edge={selectedEdge} node={selectedEdge ? undefined : selectedNode} trace={trace} overlay={selectedNode ? overlays.byNode[selectedNode.id] : undefined} wave={selectedNode ? waves[selectedNode.id] : undefined}
 			focused={!!selectedNode && presentation.focus?.id === selectedNode.id} onFocus={id => onPresentation({ type: 'set', patch: { focus: presentation.focus?.id === id ? undefined : { id, depth: 2 } } })}
 			onOpenSource={onOpenSource} hasSource={hasSource}
 			sourceRevision={sourceRevision} draftModified={draftModified} ephemeralSnapshotKey={ephemeralSnapshotKey} liveBufferState={liveBufferState} includeMembership={presentation.showMembership}

@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Deployment globe (Technical Graph "Globe" layout + Deployment Studio globe view) — 15 December 2026
+
+- **Branch:** `claude/project-thread-yu1ro5` (cloud session, base main `82aa01eb`). Desktop only; no backend change.
+- **What:** a 3D globe (`globe.gl` 2.46.2 + `three` 0.187, Natural Earth `world-atlas` 110m dots) showing where resources deploy, per provider region and availability zone. Dark = GitHub-style night globe (indigo sphere, dotted land, provider-coloured spikes, pink/violet arcs); light = white page, porcelain globe.
+  - **Technical Graph:** new layout `globe` (rail button "Globe"). Provider switch (All / AWS / Azure / Google Cloud), region jump (regions in the architecture, then every region of the provider), click a region to fly to it, zone chips (Azure 1/2/3, AWS `a/b/c`, Google `-a/-b`), resource list, cross-region arcs (reference / replication / failover / peering), unplaced list with reasons. Actions through the graph edit gate: **Use as default region** (`setDefaultRegion`, now allowed by `graphEditAllowed`) and **Move <selected resource> here** (region `update`, only when the region value is plain text, never a reference).
+  - **Deployment Studio:** header switch **Graph | Globe**. Pins coloured by live status (planned → queued → deploying → deployed / failed), pulsing rings where something deploys, faster arcs, a "Deploying now" feed. Host adds `placements` + `accountRegions` to `PlanGraphPage` (`src/deploy/deployPlacements.ts`, from `readResourceValues` like FinOps; AWS/Google fall back to the linked account's region, else listed as "No region in the files").
+- **Files:** `studio/src/globe/*` (cloudRegions.ts = 39 AWS / 59 Azure / 42 Google regions with coordinates and AZ counts; globeModel.ts pure model + tests; globeScene.ts WebGL, lazy chunk; DeploymentGlobe.tsx; TechnicalGlobe.tsx; globe.css; globeFixture.ts preview `?sample=globe`), `studio/src/deployPlan/DeployGlobe.tsx`, `TechnicalGraph.tsx`, `technicalGraph.ts` (`zone` on nodes), `graphPresentation.ts`, `technicalGraphLayout.ts`, `build.ts` (`splitting: true`, chunks in `media/studio/chunks/`), `src/deploy/deployPlanPanel.ts` (script-src adds `cspSource` for chunks), `src/extension.ts`, `test/deployPlacements.test.ts`.
+- **Known:** h3-js 4.5 throws on North Korea's 110m outline, so a simplified outline is used. WebGL failure shows a message; lists still work.
+- **Checks (cloud, 15 Dec):** studio `tsc --noEmit` pass; studio tests **609 / 609**; `test/deployPlacements.test.ts` 2/2; extension `tsc --noEmit` pass; Chromium (SwiftShader) screenshots in project files `deployment-globe/`. Not run: Windows build/installer, extension full test suite.
+
 ## Deploy panel refinement, Template Library speed/stability/guides & 10 new templates — 15 December 2026
 
 - **Desktop worktree & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (base `d93093851b45`).

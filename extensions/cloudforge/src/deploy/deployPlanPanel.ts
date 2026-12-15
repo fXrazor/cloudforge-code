@@ -23,7 +23,8 @@ export function buildDeployPlanHtml(params: { nonce: string; cspSource: string; 
 		`img-src ${params.cspSource} data:`,
 		`font-src ${params.cspSource} data:`,
 		`style-src ${params.cspSource} 'unsafe-inline'`,
-		`script-src 'nonce-${params.nonce}'`,
+		// cspSource: the page's code chunks (the globe view loads three.js on first open).
+		`script-src ${params.cspSource} 'nonce-${params.nonce}'`,
 	].join('; ');
 	const base = params.baseUri.endsWith('/') ? params.baseUri : `${params.baseUri}/`;
 	return `<!DOCTYPE html>

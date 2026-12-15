@@ -60,6 +60,9 @@ const build = await context({
 	entryPoints: { studio: path.join(directory, 'src/preview.tsx'), 'deploy-plan': path.join(directory, 'src/deployPlan/main.tsx') },
 	outdir: output,
 	bundle: true,
+	// The globe (three.js) loads as its own chunk the first time it opens.
+	splitting: true,
+	chunkNames: 'chunks/[name]-[hash]',
 	format: 'esm',
 	platform: 'browser',
 	target: 'es2022',
