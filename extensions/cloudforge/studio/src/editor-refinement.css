@@ -425,6 +425,36 @@ html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: 
 .readiness-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 11px; }
 .readiness-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .readiness-list span { color: var(--muted); font-family: var(--font-code); }
+
+/* Deploy panel refinement */
+.deploy-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.deploy-header h2 { margin: 0; }
+.deploy-status-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 550; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); }
+.deploy-status-pill.is-ok { border-color: color-mix(in srgb, var(--ok, #16a34a) 35%, var(--border)); background: color-mix(in srgb, var(--ok, #16a34a) 10%, transparent); color: var(--ok, #16a34a); }
+.deploy-status-pill.is-warn { border-color: color-mix(in srgb, var(--warning, #b45309) 40%, var(--border)); background: color-mix(in srgb, var(--warning, #b45309) 10%, transparent); color: var(--warning, #b45309); }
+.deploy-status-pill.is-err { border-color: color-mix(in srgb, var(--danger, #b42318) 40%, var(--border)); background: color-mix(in srgb, var(--danger, #b42318) 10%, transparent); color: var(--danger, #b42318); }
+.deploy-status-text.is-ok { color: var(--ok, #16a34a); }
+.deploy-status-text.is-warn { color: var(--warning, #b45309); }
+.deploy-status-text.is-err { color: var(--danger, #b42318); }
+.deploy-callout { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; margin: 0 0 12px; border-radius: 6px; border: 1px solid var(--border); font-size: 12px; line-height: 1.45; }
+.deploy-callout svg { flex: none; margin-top: 2px; }
+.deploy-callout.is-warn { border-color: color-mix(in srgb, var(--warning, #b45309) 40%, var(--border)); background: color-mix(in srgb, var(--warning, #b45309) 8%, transparent); }
+.deploy-callout.is-err { border-color: color-mix(in srgb, var(--danger, #b42318) 40%, var(--border)); background: color-mix(in srgb, var(--danger, #b42318) 8%, transparent); }
+.deploy-preflight-list li.is-ok span { color: var(--ok, #16a34a); }
+.deploy-preflight-list li.is-warn span { color: var(--warning, #b45309); }
+.deploy-preflight-list li.is-err span { color: var(--danger, #b42318); }
+.deploy-varfile-picker { display: grid; gap: 4px; margin: 0 0 12px; font-size: 11px; font-weight: 550; color: var(--muted); }
+.deploy-varfile-picker select { min-height: 30px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); color: inherit; font-family: var(--font-code); font-size: 11px; }
+.deploy-actions-stack { display: grid; gap: 8px; margin: 0 0 14px; }
+.deploy-secondary-actions { padding-top: 8px; border-top: 1px solid var(--border); justify-content: space-between; }
+.deploy-danger-button:not(:disabled) { color: var(--danger, #b42318); border-color: color-mix(in srgb, var(--danger, #b42318) 35%, var(--border)); }
+.deploy-danger-button:not(:disabled):hover { background: color-mix(in srgb, var(--danger, #b42318) 10%, transparent); }
+.deploy-plan-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
+.deploy-plan-chip { padding: 2px 7px; border-radius: 999px; font-size: 11px; font-family: var(--font-code); border: 1px solid var(--border); background: var(--panel); color: var(--muted); }
+.deploy-plan-chip.is-create { color: var(--ok, #16a34a); border-color: color-mix(in srgb, var(--ok, #16a34a) 35%, var(--border)); }
+.deploy-plan-chip.is-update { color: var(--accent-ink, var(--accent)); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.deploy-plan-chip.is-replace { color: var(--warning, #b45309); border-color: color-mix(in srgb, var(--warning, #b45309) 35%, var(--border)); }
+.deploy-plan-chip.is-delete { color: var(--danger, #b42318); border-color: color-mix(in srgb, var(--danger, #b42318) 35%, var(--border)); }
 .module-inspect-actions { display: flex; gap: 8px; }
 .module-inspect-error { color: var(--danger); }
 .module-inspect-details { display: grid; gap: 10px; }

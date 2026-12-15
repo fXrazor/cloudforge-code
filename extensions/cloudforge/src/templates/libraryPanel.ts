@@ -76,7 +76,8 @@ export interface LibraryFocus {
 	readonly mode: 'details' | 'create';
 }
 
-const PREVIEW_CONCURRENCY = 4;
+const PREVIEW_CONCURRENCY = 8;
+const PREVIEW_BATCH_SIZE = 6;
 const MAX_PREVIEWS = 120;
 
 /** File names and bodies the page reviewed. The page itself never receives the bodies. */
@@ -90,6 +91,8 @@ export class TemplateLibraryPanel implements Disposable {
 	private pendingFocus: LibraryFocus | undefined;
 	private addHere = false;
 	private previewRun = 0;
+	/** Preview keys already delivered to the current webview instance, avoiding redundant re-sends on online metadata updates. */
+	private readonly sentPreviews = new Set<string>();
 	private creating = false;
 	private adding = false;
 	/** Catalogue downloads already sent, so a second click does not start another one. */
@@ -125,7 +128,7 @@ export class TemplateLibraryPanel implements Disposable {
 		const roots = [resources, ...(this.host.assetsRoot ? [this.host.assetsRoot] : [])];
 		const panel = window.createWebviewPanel('cloudforge.templateLibrary', l10n.t('Template Library'), ViewColumn.Active, {
 			enableScripts: true,
-			retainContextWhenHidden: false,
+			retainContextWhenHidden: true,
 			localResourceRoots: roots,
 		});
 		panel.iconPath = Uri.joinPath(this.context.extensionUri, 'resources', 'templates', 'templates-mark-purple.svg');
@@ -145,6 +148,7 @@ export class TemplateLibraryPanel implements Disposable {
 			this.panel = undefined;
 			this.ready = false;
 			this.previewRun++;
+			this.sentPreviews.clear();
 		}, undefined, this.subscriptions);
 		webview.onDidReceiveMessage(value => {
 			void this.handle(parseLibraryMessage(value)).catch(() => {
@@ -200,20 +204,60 @@ export class TemplateLibraryPanel implements Disposable {
 		}
 	}
 
-	/** Reads each template once (a few at a time) and sends its card preview as it arrives. */
+	/** Reads each template once (batched, using cached views immediately) and sends card previews without re-sending already delivered ones. */
 	private async postPreviews(templates: readonly TemplateSummary[]): Promise<void> {
 		const run = ++this.previewRun;
-		const queue = templates.slice(0, MAX_PREVIEWS);
+		const candidates = templates.slice(0, MAX_PREVIEWS).filter(t => !this.sentPreviews.has(templateKey(t.id, t.version)));
+		if (!candidates.length) {
+			return;
+		}
+		const cachedItems: { key: string; diagram: unknown }[] = [];
+		const queue: TemplateSummary[] = [];
+		for (const item of candidates) {
+			const key = templateKey(item.id, item.version);
+			const cached = this.host.store.cachedView(item.id, item.version);
+			if (cached) {
+				this.sentPreviews.add(key);
+				cachedItems.push({ key, diagram: cached.diagram });
+			} else {
+				queue.push(item);
+			}
+		}
+		if (cachedItems.length) {
+			await this.post({ type: 'previewBatch', items: cachedItems });
+		}
+		if (!queue.length) {
+			return;
+		}
+		let pendingBatch: { key: string; diagram: unknown }[] = [];
+		const flushBatch = async () => {
+			if (!pendingBatch.length || run !== this.previewRun || !this.panel) {
+				pendingBatch = [];
+				return;
+			}
+			const items = pendingBatch;
+			pendingBatch = [];
+			await this.post({ type: 'previewBatch', items });
+		};
 		const worker = async () => {
 			for (let next = queue.shift(); next; next = queue.shift()) {
 				if (run !== this.previewRun || !this.panel) {
 					return;
 				}
+				const key = templateKey(next.id, next.version);
 				const result = await this.host.store.view(next.id, next.version);
-				await this.post({ type: 'preview', key: templateKey(next.id, next.version), diagram: result.ok ? result.value.diagram : null });
+				if (run !== this.previewRun || !this.panel) {
+					return;
+				}
+				this.sentPreviews.add(key);
+				pendingBatch.push({ key, diagram: result.ok ? result.value.diagram : null });
+				if (pendingBatch.length >= PREVIEW_BATCH_SIZE) {
+					await flushBatch();
+				}
 			}
 		};
-		await Promise.all(Array.from({ length: PREVIEW_CONCURRENCY }, worker));
+		await Promise.all(Array.from({ length: Math.min(PREVIEW_CONCURRENCY, queue.length) }, worker));
+		await flushBatch();
 	}
 
 	private async handle(message: LibraryMessage | undefined): Promise<void> {
@@ -242,6 +286,7 @@ export class TemplateLibraryPanel implements Disposable {
 				return;
 			}
 			case 'refresh': {
+				this.sentPreviews.clear();
 				await this.host.store.load(true);
 				const report = await this.host.store.refreshOnline(true);
 				await this.host.store.loadOnline(true);
@@ -299,6 +344,9 @@ export class TemplateLibraryPanel implements Disposable {
 			case 'copy':
 				await env.clipboard.writeText(message.text);
 				await this.post({ type: 'toast', kind: 'ok', message: l10n.t('Copied {0}.', message.text) });
+				return;
+			case 'openExternal':
+				await env.openExternal(Uri.parse(message.url));
 				return;
 			case 'createFromArchitecture':
 				await commands.executeCommand('cloudforge.templates.saveArchitecture');
@@ -606,6 +654,9 @@ function pageDetails(view: TemplateView): Record<string, unknown> {
 		archiveSha256: details.archiveSha256,
 		...(details.readme ? { readme: details.readme } : {}),
 		...(details.changelog ? { changelog: details.changelog } : {}),
+		...(details.estimatedCost ? { estimatedCost: details.estimatedCost } : {}),
+		...(details.levelMetrics ? { levelMetrics: details.levelMetrics } : {}),
+		...(details.references ? { references: details.references } : {}),
 		terraformFiles: details.terraformFiles,
 		problems: details.problems,
 		findings: details.findings satisfies readonly TemplateFinding[],

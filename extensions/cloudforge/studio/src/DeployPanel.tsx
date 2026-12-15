@@ -2,8 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { Activity, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, CloudDownload } from 'lucide-react';
-import { deployIntro, engineLabel } from './deployCopy.ts';
+import { Activity, AlertTriangle, CheckCircle2, CloudDownload, FileDiff, HardDriveDownload, ArrowUpCircle, Package, Rocket, Trash2, XCircle } from 'lucide-react';
+import { deployIntro, deployPreflightStatus, engineLabel, isPlanStale, planSummaryLabel, type DeployTone } from './deployCopy.ts';
 import type { IssuesHostContext } from './IssuesPanel.tsx';
 import type { HostDeploymentStage } from './webviewBridge.ts';
 
@@ -11,6 +11,12 @@ const stageNames: Record<HostDeploymentStage, string> = {
 	planning: 'Planning', planFailed: 'Plan failed', noChanges: 'No changes', awaitingApproval: 'Awaiting approval', cancelled: 'Cancelled', planExpired: 'Plan expired',
 	applying: 'Running', succeeded: 'Succeeded', failed: 'Failed', interrupted: 'Interrupted', lost: 'Outcome unknown',
 };
+
+function StatusIcon({ tone }: { tone: DeployTone }) {
+	if (tone === 'ok') { return <CheckCircle2 size={12} aria-hidden="true" />; }
+	if (tone === 'warn') { return <AlertTriangle size={12} aria-hidden="true" />; }
+	return <XCircle size={12} aria-hidden="true" />;
+}
 
 /**
  * Deployment options: preview plan, deploy and destroy (each confirmed natively by the host
@@ -25,21 +31,50 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 	const engineName = host.availableEngine ? engineLabel(host.availableEngine) : undefined;
 	const cliValidateFailed = !!(host.engineReport && !host.engineReport.valid);
 	const deployBlockedByLinkedRepo = !!host.isLinkedRepository;
-	const deployDisabled = hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo || cliValidateFailed;
-	return <section className="issues-panel deploy-panel"><h2>Deploy</h2>
+	const deployDisabled = hostBusy || !host.hasWorkspace || !host.availableEngine || deployBlockedByLinkedRepo || cliValidateFailed;
+	const localErrors = host.localErrors ?? 0;
+	const localWarnings = host.localWarnings ?? 0;
+	const preflight = deployPreflightStatus({
+		hasWorkspace: !!host.hasWorkspace,
+		hasEngine: !!host.availableEngine,
+		isLinkedRepository: deployBlockedByLinkedRepo,
+		cliValidateFailed,
+		localErrors,
+		localWarnings,
+	});
+	const workspaceTone: DeployTone = deployBlockedByLinkedRepo || !host.hasWorkspace ? 'warn' : 'ok';
+	const engineTone: DeployTone = host.availableEngine ? 'ok' : 'err';
+	const checksTone: DeployTone = cliValidateFailed ? 'err' : localErrors > 0 || localWarnings > 0 ? 'warn' : 'ok';
+	const planStale = isPlanStale(host.enginePlanReport?.sourceRevision, host.sourceRevision);
+
+	return <section className="issues-panel deploy-panel" aria-busy={hostBusy}>
+		<div className="deploy-header">
+			<h2>Deploy</h2>
+			<span className={`deploy-status-pill is-${preflight.tone}`}>
+				<StatusIcon tone={preflight.tone} />
+				<span>{preflight.label}</span>
+			</span>
+		</div>
 		<p className="field-help">{deployIntro(host.availableEngine, host.installedEngines ?? (host.availableEngine ? [host.availableEngine] : []))}</p>
 		{deployBlockedByLinkedRepo && (
-			<p className="field-help">
-				<strong>Linked repository:</strong> Copy this architecture into your project to deploy.
-			</p>
+			<div className="deploy-callout is-warn" role="status">
+				<AlertTriangle size={14} aria-hidden="true" />
+				<span><strong>Linked repository:</strong> Copy this architecture into your project to deploy, destroy, or initialize providers.</span>
+			</div>
+		)}
+		{!host.availableEngine && (
+			<div className="deploy-callout is-err" role="status">
+				<XCircle size={14} aria-hidden="true" />
+				<span><strong>No engine detected:</strong> Install OpenTofu or Terraform on your PATH, then reopen or refresh this architecture to plan and deploy.</span>
+			</div>
 		)}
 		<details className="workspace-readiness-card" open>
-			<summary>Pre-flight<span>{deployBlockedByLinkedRepo ? 'Copy to project' : cliValidateFailed ? 'Validate failed' : (host.localErrors ?? 0) > 0 ? host.localErrors + ' advisory' : 'Ready'}</span></summary>
+			<summary>Pre-flight<span className={`deploy-status-text is-${preflight.tone}`}>{preflight.label}</span></summary>
 			<div className="workspace-readiness-body">
-				<ul className="readiness-list">
-					<li><code>Workspace</code><span>{deployBlockedByLinkedRepo ? 'Linked repository — copy this architecture into your project to deploy' : host.hasWorkspace ? 'Linked' : 'Not linked — open this architecture in a CloudForge Project'}</span></li>
-					<li><code>Engine</code><span>{host.availableEngine ? engineLabel(host.availableEngine) + ' available' : 'No Terraform/OpenTofu engine detected'}</span></li>
-					<li><code>Checks</code><span>{cliValidateFailed ? 'CLI validate failed — fix errors before deploying' : (host.localErrors ?? 0) > 0 ? host.localErrors + ' local check findings (advisory — review before deploying)' : (host.localWarnings ?? 0) > 0 ? host.localWarnings + ' warnings (advisory)' : 'Clear'}</span></li>
+				<ul className="readiness-list deploy-preflight-list">
+					<li className={`is-${workspaceTone}`}><code>Workspace</code><span>{deployBlockedByLinkedRepo ? 'Linked repo — copy to project' : host.hasWorkspace ? 'Linked' : 'Not linked'}</span></li>
+					<li className={`is-${engineTone}`}><code>Engine</code><span>{host.availableEngine ? engineLabel(host.availableEngine) + ' ready' : 'Not detected'}</span></li>
+					<li className={`is-${checksTone}`}><code>Checks</code><span>{cliValidateFailed ? 'CLI validate failed' : localErrors > 0 ? `${localErrors} advisory` : localWarnings > 0 ? `${localWarnings} ${localWarnings === 1 ? 'warning' : 'warnings'}` : 'Clear'}</span></li>
 				</ul>
 			</div>
 		</details>
@@ -57,23 +92,47 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 				</select>
 			</label>
 		)}
-		{host.availableEngine && <div className="issues-host-actions deploy-primary-actions">
-			{host.onDeploy && <button type="button" className="primary-button" disabled={deployDisabled} title={!host.hasWorkspace ? 'Open an architecture in CloudForge Project to deploy' : deployBlockedByLinkedRepo ? 'Copy this architecture into your project to deploy' : cliValidateFailed ? 'Fix CLI validation errors before deploying' : 'Plan with the linked account, review, then confirm to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
-			{deployment && onOpenDeploymentCentre && <button type="button" className="quiet-button" title="Open the Deployment Centre for this window's latest deploy or destroy" onClick={onOpenDeploymentCentre}><Activity size={14} /><span>{(deployment.destroy ? 'Destroy: ' : 'Deployment: ') + stageNames[deployment.stage]}</span></button>}
-			{host.onDestroy && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to destroy' : 'Plan a destroy of everything in this architecture\'s state, review, then confirm'} onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
-			{host.availableEngine && host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
-			{host.availableEngine && host.onRunEngineInit && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to initialize providers' : 'Download required providers from the registry (asks for confirmation first)'} onClick={host.onRunEngineInit}><CloudDownload size={14} /><span>{host.initializingProviders ? 'Initializing…' : 'Init Providers'}</span></button>}
+		{host.availableEngine && <div className="deploy-actions-stack">
+			<div className="issues-host-actions deploy-primary-actions">
+				{host.onDeploy && <button type="button" className="primary-button" disabled={deployDisabled} title={!host.hasWorkspace ? 'Open an architecture in CloudForge Project to deploy' : deployBlockedByLinkedRepo ? 'Copy this architecture into your project to deploy' : cliValidateFailed ? 'Fix CLI validation errors before deploying' : 'Plan with the linked account, review, then confirm to deploy'} onClick={host.onDeploy}><Rocket size={14} /><span>Deploy…</span></button>}
+				{host.onRunEnginePlan && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace} title={host.hasWorkspace ? 'Preview changes with a local, credential-free plan (-refresh=false). Nothing is deployed.' : 'Open an architecture in CloudForge Project to plan'} onClick={host.onRunEnginePlan}><FileDiff size={14} /><span>{host.planning ? 'Planning…' : (engineName ? engineName + ' preview plan' : 'Preview plan')}</span></button>}
+				{deployment && onOpenDeploymentCentre && <button type="button" className="quiet-button" title="Open the Deployment Centre for this window's latest deploy or destroy" onClick={onOpenDeploymentCentre}><Activity size={14} /><span>{(deployment.destroy ? 'Destroy: ' : 'Deployment: ') + stageNames[deployment.stage]}</span></button>}
+			</div>
+			{(host.onRunEngineInit || host.onDestroy) && (
+				<div className="issues-host-actions deploy-secondary-actions">
+					{host.onRunEngineInit && <button type="button" className="quiet-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to initialize providers' : 'Download required providers from the registry (asks for confirmation first)'} onClick={host.onRunEngineInit}><CloudDownload size={14} /><span>{host.initializingProviders ? 'Initializing…' : 'Init Providers'}</span></button>}
+					{host.onDestroy && <button type="button" className="quiet-button deploy-danger-button" disabled={hostBusy || !host.hasWorkspace || deployBlockedByLinkedRepo} title={deployBlockedByLinkedRepo ? 'Copy this architecture into your project to destroy' : 'Plan a destroy of everything in this architecture\'s state, review, then confirm'} onClick={host.onDestroy}><Trash2 size={14} /><span>Destroy…</span></button>}
+				</div>
+			)}
 		</div>}
 		{host?.isHosted && host.enginePlanReport && (
 			<details className="workspace-readiness-card" open>
 				<summary>
 					{(host.enginePlanReport.engine === 'openTofu' ? 'OpenTofu ' : 'Terraform ') + host.enginePlanReport.engineVersion + ' plan'}
-					<span>{host.enginePlanReport.status === 'planned' ? '+' + host.enginePlanReport.summary.create + ' ~' + host.enginePlanReport.summary.update + ' ±' + host.enginePlanReport.summary.replace + ' -' + host.enginePlanReport.summary.delete : 'Failed'}</span>
+					<span className={host.enginePlanReport.status === 'planned' ? (planStale ? 'deploy-status-text is-warn' : 'deploy-status-text is-ok') : 'deploy-status-text is-err'}>
+						{host.enginePlanReport.status === 'planned' ? planSummaryLabel(host.enginePlanReport.summary) + (planStale ? ' · outdated' : '') : 'Failed'}
+					</span>
 				</summary>
 				<div className="workspace-readiness-body">
+					{planStale && (
+						<div className="deploy-callout is-warn" role="status">
+							<AlertTriangle size={13} aria-hidden="true" />
+							<span>The saved architecture changed after this plan ran. Re-run preview plan to refresh.</span>
+						</div>
+					)}
+					{host.enginePlanReport.status === 'planned' && (
+						<div className="deploy-plan-chips" aria-label="Planned resource changes">
+							<span className="deploy-plan-chip is-create">+{host.enginePlanReport.summary.create} create</span>
+							<span className="deploy-plan-chip is-update">~{host.enginePlanReport.summary.update} update</span>
+							<span className="deploy-plan-chip is-replace">±{host.enginePlanReport.summary.replace} replace</span>
+							<span className="deploy-plan-chip is-delete">-{host.enginePlanReport.summary.delete} delete</span>
+						</div>
+					)}
 					<p className="field-help">
 						{host.enginePlanReport.status === 'planned'
-							? `Local credential-free plan (-refresh=false) finished in ${host.enginePlanReport.durationMs} ms (${host.enginePlanReport.summary.total} resource changes, ${host.enginePlanReport.outputChanges.length} output changes; literal values stripped).`
+							? host.enginePlanReport.summary.total === 0 && host.enginePlanReport.outputChanges.length === 0
+								? `No infrastructure changes planned (-refresh=false, ${host.enginePlanReport.durationMs} ms).`
+								: `Local credential-free plan (-refresh=false) finished in ${host.enginePlanReport.durationMs} ms (${host.enginePlanReport.summary.total} resource changes, ${host.enginePlanReport.outputChanges.length} output changes; literal values stripped).`
 							: `Local CLI plan exited with diagnostics in ${host.enginePlanReport.durationMs} ms.`}
 					</p>
 					{host.enginePlanReport.resourceChanges.length > 0 && (

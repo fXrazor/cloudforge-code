@@ -27,6 +27,7 @@ export class TemplateStore {
 	private pageError: string | undefined;
 	private loading: Promise<void> | undefined;
 	private readonly views = new Map<string, Promise<TemplateResult<TemplateView>>>();
+	private readonly resolvedViews = new Map<string, TemplateView>();
 	private readonly changeEmitter = new EventEmitter<void>();
 	readonly onDidChange: Event<void> = this.changeEmitter.event;
 	private onlineStatus: OnlineCatalogueStatus | undefined;
@@ -135,7 +136,19 @@ export class TemplateStore {
 				this.pageError = result.message;
 			}
 			if (force) {
-				this.views.clear();
+				// Built-in packages are embedded in the running service binary and cannot change on refresh;
+				// keeping them avoids re-fetching dozens of previews every time the user refreshes.
+				const keepBuiltins = new Set(
+					(this.page?.templates ?? [])
+						.filter(t => t.source === 'builtin')
+						.map(t => `${t.id}@${t.version}`),
+				);
+				for (const key of [...this.views.keys()]) {
+					if (!keepBuiltins.has(key)) {
+						this.views.delete(key);
+						this.resolvedViews.delete(key);
+					}
+				}
 			}
 		})();
 		this.loading = run;
@@ -220,6 +233,11 @@ export class TemplateStore {
 		});
 	}
 
+	/** Synchronous cache lookup for already-loaded views so reopening the library renders previews immediately. */
+	cachedView(templateId: string, version: string): TemplateView | undefined {
+		return this.resolvedViews.get(templateId + '@' + version);
+	}
+
 	/** Details plus the derived preview and wizard fields, cached per id and version. */
 	view(templateId: string, version: string): Promise<TemplateResult<TemplateView>> {
 		const key = templateId + '@' + version;
@@ -235,13 +253,16 @@ export class TemplateStore {
 				const provider = (details.summary.providers[0] ?? 'other') as DiagramProvider;
 				const diagram = buildTemplateDiagram(details.terraformFiles, lookup, details.layout, provider);
 				const fields = parameterFields(details.parameters, templateVariables(details.terraformFiles));
-				return { ok: true, value: { details, diagram, fields } };
+				const value: TemplateView = { details, diagram, fields };
+				this.resolvedViews.set(key, value);
+				return { ok: true, value };
 			})();
 			this.views.set(key, pending);
 			// A failed read is not cached, so Refresh or reopening tries again.
 			void pending.then(result => {
 				if (!result.ok) {
 					this.views.delete(key);
+					this.resolvedViews.delete(key);
 				}
 			});
 		}
