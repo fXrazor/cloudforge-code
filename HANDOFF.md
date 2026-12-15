@@ -16,9 +16,17 @@ Codex is integration owner for `codex/identity-dec14`. Paired source revisions i
 - `node extensions/cloudforge/studio/scripts/verify-identity-engines.mjs` compared generated requirements in 12 disposable configurations on each of Terraform 1.15.8 and OpenTofu 1.13.9. AzureRM-only management and RBAC added no AzureAD dependency. Existing explicit declarations were retained. The check uses provider inventories, not authenticated plans or installed-provider validation.
 - Chromium preview confirmed that directory mode hides region controls, three workload patterns insert and undo, and the AWS-to-Google trust preset accepts a scoped role. Node tests cover 100 and 1,000-node graph restore and membership checks. No installed desktop or live account smoke, infrastructure changes, packaging or push.
 
+### Local merge on 15 December
+
+The local `main` branches at `Z:/CloudForge-Code` and `Z:/CloudForge-Backend` include the paired identity work. Desktop integration revision `b14e22a8e664` includes upstream `d93093851b45`. Backend `72ad9540843f` includes upstream `7b3764ffa1a1`. The handoff commits only update this record.
+
+After integration, both desktop typechecks, the Studio preview build, 603 Studio tests, 442 extension tests and 24 Terraform/OpenTofu provider checks passed.
+
+The committed backend passed the repeat Stage 11 and stdio checks (20 tests). With the separate deployment edits applied, 387 tests passed, one manual benchmark was ignored and one test failed at `service/tests/stage11_state_connections.rs:282`. A plan requesting unlinked Google reached OpenTofu instead of returning `INVALID_STATE`. In that patch, `cloud_job` skips a requested provider when the root has no matching target. Resolve this mismatch before shipping. Test both an explicitly requested unlinked provider and an unused alias, then rerun Stage 11. The seven existing backend deployment edits remain unstaged in the main checkout. The committed identity branch excludes those edits.
+
 ### Remaining integration work
 
-Identity discovery is explicit, read-only and limited to the default linked account. Supported lists include public Azure managed identities, Graph applications and principals, AWS roles and Google service accounts. There is no full permissions inventory, alias-specific discovery or automatic adoption. Check directory consent and the target principal separately. The overlay and planning summary are not proof of effective permissions. Retain unsupported configurations in source. Before release, integrate the current desktop main and the separate deployment target and state safety work, resolve shared host files and rerun paired hosted checks with authorized test accounts. Leave the existing installer unchanged.
+Identity discovery is explicit, read-only and limited to the default linked account. Supported lists include public Azure managed identities, Graph applications and principals, AWS roles and Google service accounts. There is no full permissions inventory, alias-specific discovery or automatic adoption. Check directory consent and the target principal separately. The overlay and planning summary are not proof of effective permissions. Retain unsupported configurations in source. Next, review and commit the separate deployment target and state safety work with its owner. Reconcile the desktop broker with that protocol and run paired hosted checks with authorized test accounts before release. Leave the existing installer unchanged.
 
 ## Installer build — 14 December 2026
 
