@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## CloudForge AI Studio phase A: OpenCode engine — 15 December 2026
+
+Plan: Claude Docs "CloudForge AI Studio: our own OpenCode inside CloudForge" (https://claude.ai/artifact/DPu4CkWfefVyajHy91Nitw). Dale chose "Start phase A now" on 15 Dec. The Studio will front Code OSS's built-in Agent Host (`src/vs/platform/agentHost`, already has Claude and Codex harnesses, off in CloudForge because `product.json` has no `agentSdks`), plus a new OpenCode harness driving our engine.
+
+- Engine lives in Dale's fork **fXrazor/opencode**, branch `cloudforge-engine`, PR fXrazor/opencode#1 (base `dev`, OpenCode 2.5.1 at aca7662f). Creating a separate `cloudforge-agent` repo was refused from the cloud session; the fork works the same for upstream sync.
+- Only `packages/cloudforge` (`@cloudforge/agent-engine`) is added. `src/engine.ts` (plain Node, importable from the extension) starts `cloudforge-agent serve --stdio --port 0` with a per-launch password, all OpenCode folders under CloudForge's data root, and CloudForge config via `OPENCODE_CONFIG_CONTENT`: no updates/sharing/pairing/Zen/OpenCode web search, no project `opencode.json` or `~/.claude`, and `tool.use` policy denies terraform/tofu/terragrunt apply, destroy, import, state edits, force-unlock and any `-auto-approve`.
+- Build: `cd packages/cloudforge && bun run build` → `dist/cloudforge-agent.exe` (~252 MB, windows-x64, cross-builds from Linux) + `dist/cloudforge-agent.json` (SHA-256). `bun run smoke` checks a built engine without a model. Needs Bun 1.4.4.
+- `--port 0` matters: without it the engine takes 4096 and fails beside a separate OpenCode install.
+- Next (phase B): CloudForge plugin (agents, grounded tools over `cloudforge.mcp`, permission hooks, skill pack); then the Agent Host OpenCode harness and Studio entry points (phase C).
+
 ## Agent Studio phase 1: grounded agent — 15 December 2026
 
 Branch `claude/project-thread-29r313` (desktop) paired with backend branch `claude/project-thread-29r313` (service methods). Plan: Claude Docs "CloudForge Agent Studio plan" (https://claude.ai/artifact/NzcbF37S4KMFVYwvFCJwri), Dale approved phase 1 on 15 Dec.
