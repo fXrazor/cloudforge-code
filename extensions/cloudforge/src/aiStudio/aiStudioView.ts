@@ -1,0 +1,250 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// CloudForge AI Studio (phase C): panel HTML. Pure, so it is unit-tested with `node --test`.
+// Every piece of text is escaped here; the webview only inserts this HTML.
+
+import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
+import { toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
+
+export type EngineStatus =
+	| { readonly state: 'starting' }
+	| { readonly state: 'ready' }
+	| { readonly state: 'missing'; readonly searched: readonly string[] }
+	| { readonly state: 'failed'; readonly message: string };
+
+export interface StudioHeader {
+	readonly engine: EngineStatus;
+	readonly architecture?: { readonly name: string; readonly blocks: number; readonly problems: number };
+	readonly agents: readonly { readonly id: string; readonly name: string; readonly description?: string }[];
+	readonly agentId?: string;
+	readonly models: readonly { readonly key: string; readonly name: string }[];
+	readonly modelKey?: string;
+}
+
+const ICON = {
+	ok: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.4 3 8.2l1-1 2.2 2.2L12 3.6l1 1z"/></svg>',
+	fail: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 7 3.5-3.5 1 1L9 8l3.5 3.5-1 1L8 9l-3.5 3.5-1-1L7 8 3.5 4.5l1-1z"/></svg>',
+	shield: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 2.5 3v4.2c0 3.4 2.3 6.4 5.5 7.8 3.2-1.4 5.5-4.4 5.5-7.8V3zm0 1.3 4.3 1.6v3.3c0 2.8-1.8 5.3-4.3 6.5-2.5-1.2-4.3-3.7-4.3-6.5V3.9z"/></svg>'
+};
+
+const ACTION_TEXT: Readonly<Record<string, string>> = {
+	edit: 'change files',
+	bash: 'run a command',
+	webfetch: 'fetch a web page',
+	external_directory: 'read outside the architecture folder',
+	read: 'read files'
+};
+
+export function renderStudioItem(item: StudioItem): string {
+	switch (item.kind) {
+		case 'user':
+			return `<div class="msg user"><div class="bubble">${escapeHtml(item.text).replace(/\n/g, '<br>')}</div></div>`;
+		case 'assistant': {
+			const reasoning = item.reasoning.trim()
+				? `<details class="reasoning"><summary>Thinking</summary><div>${escapeHtml(item.reasoning.trim()).replace(/\n/g, '<br>')}</div></details>`
+				: '';
+			const body = item.text.trim() ? renderMarkdown(item.text) : reasoning ? '' : '<p class="muted">Thinking…</p>';
+			return `<div class="msg assistant">${reasoning}${body}</div>`;
+		}
+		case 'tool': {
+			const status = item.status === 'running' ? '<span class="spin" aria-label="Running"></span>' : item.status === 'done' ? ICON.ok : ICON.fail;
+			const subject = toolSubject(item.input);
+			const output = item.output?.trim()
+				? `<details class="tool-output"><summary>Result</summary><pre>${escapeHtml(item.output.trim())}</pre></details>`
+				: '';
+			return `<div class="tool ${item.status}" title="${escapeHtml(item.name)}"><div class="tool-line"><span class="tool-icon">${status}</span><span class="tool-label">${escapeHtml(toolLabel(item.name))}</span>${subject ? `<code class="tool-subject">${escapeHtml(subject)}</code>` : ''}</div>${output}</div>`;
+		}
+		case 'permission': {
+			const what = ACTION_TEXT[item.action] ?? item.action;
+			const resources = item.resources.slice(0, 6).map(r => `<li><code>${escapeHtml(r)}</code></li>`).join('');
+			const more = item.resources.length > 6 ? `<li class="muted">${item.resources.length - 6} more</li>` : '';
+			const answer = item.answer
+				? `<div class="actions"><span class="pill ${item.answer === 'reject' ? 'bad' : 'ok'}">${item.answer === 'reject' ? 'Denied' : item.answer === 'always' ? 'Allowed for this chat' : 'Allowed once'}</span></div>`
+				: `<div class="actions"><button class="primary" data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="once">Allow once</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="always">Allow for this chat</button><button data-action="permission" data-id="${escapeHtml(item.id)}" data-answer="reject">Deny</button></div>`;
+			return `<section class="card permission" aria-label="Permission request"><header><span class="shield">${ICON.shield}</span><strong>The agent wants to ${escapeHtml(what)}</strong></header>${item.message ? `<p>${escapeHtml(item.message)}</p>` : ''}${resources || more ? `<ul class="resources">${resources}${more}</ul>` : ''}${answer}</section>`;
+		}
+		case 'notice':
+			return `<div class="notice ${item.tone}" role="${item.tone === 'error' ? 'alert' : 'status'}">${escapeHtml(item.text)}</div>`;
+	}
+}
+
+export function renderStudioHeader(header: StudioHeader): string {
+	const arch = header.architecture
+		? `<div class="context"><strong>${escapeHtml(header.architecture.name)}</strong><span>${header.architecture.blocks} blocks</span>${header.architecture.problems ? `<span class="warn">${header.architecture.problems} problems</span>` : ''}</div>`
+		: '<div class="context muted">No architecture open. The agent can still answer general questions.</div>';
+	return arch;
+}
+
+export function renderEngineState(engine: EngineStatus, hasModels: boolean): string {
+	switch (engine.state) {
+		case 'starting':
+			return '<div class="empty"><span class="spin"></span> Starting the AI engine…</div>';
+		case 'missing':
+			return `<div class="empty"><h2>AI engine not installed</h2><p>CloudForge AI Studio needs the CloudForge agent engine. It ships with the CloudForge installer. For a development build, set <code>cloudforge.aiStudio.enginePath</code> to the engine's <code>dist</code> folder.</p><p class="muted">Looked in: ${engine.searched.map(s => `<code>${escapeHtml(s)}</code>`).join(', ')}</p><div class="chips"><button class="chip" data-action="openSettings">Open settings</button></div></div>`;
+		case 'failed':
+			return `<div class="empty"><h2>The AI engine did not start</h2><p>${escapeHtml(engine.message)}</p><div class="chips"><button class="chip" data-action="restart">Try again</button></div></div>`;
+		case 'ready':
+			return hasModels
+				? ''
+				: '<div class="empty"><h2>Connect a model</h2><p>AI Studio uses the models you connect in CloudForge AI Providers: Anthropic, OpenAI, Gemini, OpenRouter, GitHub Models, or local Ollama and LM Studio. Keys stay in CloudForge; the engine never sees them.</p><div class="chips"><button class="chip" data-action="configureModels">Connect a model</button></div></div>';
+	}
+}
+
+export function renderStudioEmpty(hasArchitecture: boolean): string {
+	const suggestions = hasArchitecture
+		? ['Explain this architecture', 'What depends on the main network?', 'Review this architecture for security and cost', 'Add a private endpoint subnet']
+		: ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
+	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p><div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div></div>`;
+}
+
+export function buildStudioHtml(nonce: string, cspSource: string): string {
+	return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style nonce="${nonce}">
+:root { --violet: #8B5CF6; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-sideBar-background); display: flex; flex-direction: column; height: 100vh; }
+.top { padding: 8px 10px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); display: flex; flex-direction: column; gap: 6px; }
+.row { display: flex; gap: 6px; align-items: center; }
+select { flex: 1; min-width: 0; background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border, transparent); padding: 2px 4px; border-radius: 3px; }
+.context { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.context strong { color: var(--vscode-foreground); }
+.context .warn { color: var(--vscode-editorWarning-foreground); }
+#thread { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.msg.user { display: flex; justify-content: flex-end; }
+.bubble { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 8px; padding: 6px 10px; max-width: 90%; }
+.msg.assistant { line-height: 1.5; }
+.msg.assistant p { margin: 0 0 6px; }
+.msg.assistant ul, .msg.assistant ol { margin: 0 0 6px; padding-left: 18px; }
+.reasoning { font-size: 11px; color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
+pre { background: var(--vscode-textCodeBlock-background); padding: 8px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; }
+code { font-family: var(--vscode-editor-font-family); font-size: 0.92em; background: var(--vscode-textCodeBlock-background); padding: 0 3px; border-radius: 3px; }
+pre code { background: none; padding: 0; }
+.tool { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.tool-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tool-subject { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-output { padding-left: 20px; }
+.tool-output pre { max-height: 220px; overflow: auto; font-size: 11px; }
+.tool svg, .shield svg { width: 14px; height: 14px; fill: currentColor; vertical-align: middle; }
+.tool.done .tool-icon { color: var(--vscode-testing-iconPassed, #3fb950); }
+.tool.failed .tool-icon { color: var(--vscode-errorForeground); }
+.spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--violet); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.card { border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-left: 3px solid var(--violet); border-radius: 6px; padding: 8px 10px; background: var(--vscode-editor-background); }
+.card header { display: flex; gap: 6px; align-items: center; }
+.card p { margin: 4px 0; }
+.resources { list-style: none; margin: 4px 0; padding: 0; font-size: 11px; }
+.pill { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.pill.ok { background: var(--vscode-testing-iconPassed, #3fb950); color: #fff; }
+.pill.bad { background: var(--vscode-errorForeground); color: #fff; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+button { font: inherit; cursor: pointer; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); padding: 3px 10px; }
+button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+button:disabled { opacity: 0.5; cursor: default; }
+.notice { font-size: 12px; padding: 6px 8px; border-radius: 4px; background: var(--vscode-inputValidation-infoBackground, transparent); }
+.notice.warning { background: var(--vscode-inputValidation-warningBackground, transparent); }
+.notice.error { background: var(--vscode-inputValidation-errorBackground, transparent); }
+.muted { color: var(--vscode-descriptionForeground); }
+.empty { padding: 16px 4px; }
+.empty h2 { font-size: 14px; margin: 0 0 6px; }
+.empty p { color: var(--vscode-descriptionForeground); margin: 0 0 12px; line-height: 1.5; }
+.chips { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.chip { background: transparent; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); text-align: left; }
+.composer { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
+.composer .row { justify-content: space-between; }
+.hint { font-size: 11px; color: var(--vscode-descriptionForeground); }
+</style>
+</head>
+<body>
+<div class="top">
+	<div class="row">
+		<select id="agent" aria-label="Agent"></select>
+		<select id="model" aria-label="Model"></select>
+		<button id="new" data-action="new" title="New chat">New</button>
+	</div>
+	<div id="header"></div>
+</div>
+<main id="thread" aria-live="polite"></main>
+<div class="composer">
+	<textarea id="input" placeholder="Ask about this architecture or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
+	<div class="row">
+		<span class="hint">Enter to send, Shift+Enter for a new line</span>
+		<span>
+			<button data-action="configureModels" title="Connect AI models">Models…</button>
+			<button id="send" class="primary" data-action="send">Send</button>
+		</span>
+	</div>
+</div>
+<script nonce="${nonce}">
+(function () {
+	const vscode = acquireVsCodeApi();
+	const thread = document.getElementById('thread');
+	const header = document.getElementById('header');
+	const input = document.getElementById('input');
+	const send = document.getElementById('send');
+	const agent = document.getElementById('agent');
+	const model = document.getElementById('model');
+	let busy = false;
+	let stick = true;
+	const saved = vscode.getState();
+	if (saved && typeof saved.draft === 'string') { input.value = saved.draft; }
+	thread.addEventListener('scroll', () => { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 24; });
+	function submit() {
+		if (busy) { vscode.postMessage({ type: 'stop' }); return; }
+		const text = input.value.trim();
+		if (!text) { return; }
+		vscode.postMessage({ type: 'send', text });
+		input.value = '';
+		vscode.setState({ draft: '' });
+		stick = true;
+	}
+	function fill(select, items, value, empty) {
+		select.innerHTML = '';
+		if (!items.length) { const o = document.createElement('option'); o.value = ''; o.textContent = empty; select.appendChild(o); }
+		for (const item of items) { const o = document.createElement('option'); o.value = item.value; o.textContent = item.label; if (item.title) { o.title = item.title; } select.appendChild(o); }
+		select.value = value || (items[0] && items[0].value) || '';
+	}
+	input.addEventListener('input', () => vscode.setState({ draft: input.value }));
+	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
+	agent.addEventListener('change', () => vscode.postMessage({ type: 'agent', id: agent.value }));
+	model.addEventListener('change', () => vscode.postMessage({ type: 'model', key: model.value }));
+	document.body.addEventListener('click', e => {
+		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
+		if (!target) { return; }
+		const action = target.getAttribute('data-action');
+		if (action === 'send') { submit(); return; }
+		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
+		vscode.postMessage({ type: 'action', action, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
+	});
+	window.addEventListener('message', event => {
+		const m = event.data;
+		if (!m) { return; }
+		if (m.type === 'focus') { input.focus(); return; }
+		if (m.type === 'prefill') { input.value = m.text || ''; input.focus(); return; }
+		if (m.type !== 'render') { return; }
+		busy = !!m.busy;
+		send.textContent = busy ? 'Stop' : 'Send';
+		send.className = busy ? '' : 'primary';
+		send.disabled = !m.canSend && !busy;
+		header.innerHTML = m.headerHtml;
+		thread.innerHTML = m.threadHtml;
+		fill(agent, m.agents, m.agentId, 'No agents');
+		fill(model, m.models, m.modelKey, 'No model connected');
+		if (stick) { thread.scrollTop = thread.scrollHeight; }
+	});
+	vscode.postMessage({ type: 'ready' });
+}());
+</script>
+</body>
+</html>`;
+}

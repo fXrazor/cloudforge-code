@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## CloudForge AI Studio phase C: Studio panel and chat entry points — 16 December 2026
+
+- Branch `claude/project-thread-29r313` (this repo) + `fXrazor/cloudforge-agent` branch `cloudforge-studio`, PR #3 (stacked on #2, #1). Merge the agent PRs first; this side only needs the engine files at run time.
+- Engine side (`packages/cloudforge`): `src/studio.ts` (agents, models, sessions, prompt, interrupt, permission reply, event feed mapped to busy/idle/failed/text/reasoning/tool/permission), `Engine.start({ extras: { plugin, mcp, providers } })`, `bun run bundle` writes `dist/studio/cloudforge-agent-studio.cjs`, `dist/plugin/`, `dist/context/cloudforge-context-mcp.mjs` next to the exe from `bun run build`.
+- Extension `extensions/cloudforge/src/aiStudio/`:
+  - `aiStudio.ts`: webview view `cloudforge.aiStudio` (first view in the CloudForge Agent container), commands `cloudforge.aiStudio.open|newChat|restartEngine`, status bar button. Starts the engine per open architecture: cwd = architecture folder (via `_cloudforge.sourceFileUris`), plugin with `engineFile` = `globalStorage/agent/context/<architectureId>.json` (rewritten from `readArchitecture` on every new revision), MCP server `cloudforge` from a 24 h `issueMcpGrant` (label `cloudforge-ai-studio`, revoked when the engine stops) so agents get `cloudforge_submit_proposal` (pending proposal, never written). Switching architecture or connecting models restarts the engine at the next message or New chat.
+  - `modelBridge.ts`: loopback OpenAI-compatible endpoint with a per-launch key that answers with VS Code language models (CloudForge AI Providers and other installed providers). API keys never reach the engine. The picker shows only these bridge models, so env credentials (for example AWS keys) never route prompts to Bedrock and so on.
+  - `aiStudioModel.ts` / `aiStudioView.ts`: pure parts, `test/aiStudio.test.ts` (10 tests).
+  - Engine location: setting `cloudforge.aiStudio.enginePath`, else `<appRoot>/cloudforge-agent` (phase D puts it there in the installer). Missing engine shows a clear panel state.
+- Entry points: `configurationDefaults` sets `chat.disableAIFeatures: true` (hides Copilot chat, setup prompts and the Agents control). `src/vs/workbench/electron-browser/cloudForgeAiStudio.contribution.ts` adds a chat-sparkle item to the command center (and the title bar when the command center is off) that opens AI Studio while AI features are off. Ctrl+Alt+I (Cmd+Ctrl+I) opens AI Studio with the same `when`. Turning `chat.disableAIFeatures` off brings Copilot back unchanged. `product.json` `defaultChatAgent` left as is: with AI features off nothing reads it; replacing it needs the Agent Host work in phase E.
+- Checks (cloud): extension tsc clean; `node --test test/aiStudio.test.ts` 10 pass, `test/agentStudio.test.ts` 14 pass; the new workbench file typechecks alone; the bridge wire format was run against the real Linux engine binary with the bundled plugin (architect session, `cloudforge_brief` via code mode, streamed answer). Not run: Windows app, full Code OSS compile.
+- Next: phase D packaging (exe + `dist/studio|plugin|context` into `resources/app/cloudforge-agent`, notices), then Agent Host harnesses (Claude/Codex with the context MCP).
+- Windows checklist: project files `agent-studio/PHASE-C-TEST-CHECKLIST.md`.
+
 ## CloudForge AI Studio phase B: context graph + plugin — 16 December 2026
 
 - Repo `fXrazor/cloudforge-agent` (local `E:\cloudforge-agent` since the 16 Dec move off Z:), branch `cloudforge-context`, PR #2 stacked on PR #1. Not merged.

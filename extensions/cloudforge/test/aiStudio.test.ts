@@ -1,0 +1,194 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'node:assert/strict';
+import * as path from 'node:path';
+import test from 'node:test';
+import {
+	BRIDGE_KEY_ENV,
+	BridgeStream,
+	answerPermission,
+	applyEvent,
+	architectureFolder,
+	bearerMatches,
+	bridgeCompletion,
+	bridgeModelKey,
+	bridgeProviderConfig,
+	emptyTranscript,
+	engineCandidates,
+	engineContext,
+	engineLayout,
+	parseBridgeRequest,
+	sessionTitle,
+	toolLabel,
+	toolSubject,
+	type StudioEvent,
+	type Transcript
+} from '../src/aiStudio/aiStudioModel.ts';
+import { buildStudioHtml, renderEngineState, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
+
+test('engine layout matches what the cloudforge-agent bundle step writes', () => {
+	const win = engineLayout('C:\\CloudForge\\cloudforge-agent', 'win32');
+	assert.ok(win.exe.endsWith('cloudforge-agent.exe'));
+	const linux = engineLayout('/opt/cf/dist', 'linux');
+	assert.equal(linux.exe, path.join('/opt/cf/dist', 'cloudforge-agent'));
+	assert.equal(linux.studio, path.join('/opt/cf/dist', 'studio', 'cloudforge-agent-studio.cjs'));
+	assert.equal(linux.plugin, path.join('/opt/cf/dist', 'plugin'));
+	assert.equal(linux.contextMcp, path.join('/opt/cf/dist', 'context', 'cloudforge-context-mcp.mjs'));
+	assert.deepEqual(engineCandidates('  ', '/app'), [path.join('/app', 'cloudforge-agent')]);
+	assert.deepEqual(engineCandidates('/dev/dist', '/app'), ['/dev/dist', path.join('/app', 'cloudforge-agent')]);
+});
+
+test('engine context keeps the service graph and drops anything malformed', () => {
+	const raw = {
+		sourceRevision: 'a'.repeat(64),
+		nodes: [
+			{ id: 'n1', kind: 'resource', resourceType: 'azurerm_virtual_network', name: 'hub', label: 'azurerm_virtual_network.hub', source: { file: 'network.tf', line: 3, endLine: 12 } },
+			{ id: 'n2', kind: 'resource', resourceType: 'azurerm_subnet', name: 'app', label: 'azurerm_subnet.app', source: { file: 'modules/net/main.tf', line: 1 } },
+			{ id: 'n3', kind: 'module', resourceType: null, name: 'net', label: 'module.net', source: { file: '../outside.tf', line: 1, endLine: 2 } },
+			{ id: 'n1', kind: 'resource', resourceType: 'dupe', name: 'dupe', label: 'dupe' },
+			{ id: 'n4', kind: 'provider', name: 'azurerm', label: 'provider.azurerm' },
+			'nonsense'
+		],
+		edges: [
+			{ from: 'n2', to: 'n1', kind: 'reference' },
+			{ fromId: 'n3', toId: 'n2', referenceKind: 'depends_on' },
+			{ from: 'n1', to: 'missing', kind: 'reference' }
+		],
+		diagnostics: [
+			{ code: 'MISSING_REF', severity: 'error', message: 'Unknown var.x', source: { file: 'main.tf', line: 4 } },
+			{ code: 'X', message: '' }
+		]
+	};
+	const file = engineContext(raw, ' Hub ');
+	assert.ok(file);
+	assert.equal(file.architectureName, 'Hub');
+	assert.equal(file.sourceRevision, 'a'.repeat(64));
+	assert.deepEqual(file.graph.nodes.map(n => n.id), ['n1', 'n2', 'n3']);
+	assert.deepEqual(file.graph.nodes[0].source, { file: 'network.tf', line: 3, endLine: 12 });
+	assert.deepEqual(file.graph.nodes[1].source, { file: 'modules/net/main.tf', line: 1, endLine: 1 }, 'endLine falls back to line');
+	assert.equal(file.graph.nodes[2].source, null, 'paths outside the architecture are dropped');
+	assert.deepEqual(file.graph.edges, [{ from: 'n2', to: 'n1', kind: 'reference' }, { from: 'n3', to: 'n2', kind: 'explicit' }]);
+	assert.equal(file.graph.diagnostics.length, 1);
+	assert.equal(file.graph.diagnostics[0].severity, 'error');
+	assert.equal(engineContext({ nodes: 'x' }, 'a'), undefined);
+});
+
+test('architecture folder comes from a file URI and its relative name', () => {
+	assert.equal(architectureFolder('main.tf', path.join('/work', 'app', 'main.tf')), path.join('/work', 'app'));
+	assert.equal(architectureFolder('modules/net/main.tf', path.join('/work', 'app', 'modules', 'net', 'main.tf')), path.join('/work', 'app'));
+});
+
+test('bridge model keys and provider config suit the engine', () => {
+	assert.equal(bridgeModelKey('cloudforge', 'anthropic/claude-sonnet-4'), 'cloudforge-anthropic-claude-sonnet-4');
+	assert.match(bridgeModelKey('x y', 'a:b@c'), /^[A-Za-z0-9._-]+$/);
+	const config = bridgeProviderConfig('http://127.0.0.1:5000/v1', [{ key: 'k1', name: 'Model one', maxInputTokens: 200000, maxOutputTokens: 8192 }]) as Record<string, { env: string[]; settings: { baseURL: string }; models: Record<string, { name: string; capabilities: { tools: boolean } }> }>;
+	assert.deepEqual(config.cloudforge.env, [BRIDGE_KEY_ENV]);
+	assert.equal(config.cloudforge.settings.baseURL, 'http://127.0.0.1:5000/v1');
+	assert.equal(config.cloudforge.models.k1.name, 'Model one');
+	assert.equal(config.cloudforge.models.k1.capabilities.tools, true);
+});
+
+test('bridge reads OpenAI chat requests, including tool calls and results', () => {
+	const request = parseBridgeRequest({
+		model: 'k1',
+		stream: true,
+		messages: [
+			{ role: 'system', content: 'Be grounded.' },
+			{ role: 'user', content: [{ type: 'text', text: 'Explain ' }, { type: 'text', text: 'this' }] },
+			{ role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'cloudforge_brief', arguments: '{"budget":500}' } }] },
+			{ role: 'tool', tool_call_id: 'c1', content: '7 resources' }
+		],
+		tools: [{ type: 'function', function: { name: 'cloudforge_brief', description: 'Brief', parameters: { type: 'object', properties: {} } } }]
+	});
+	assert.ok(typeof request !== 'string');
+	assert.equal(request.stream, true);
+	assert.deepEqual(request.messages[1], { role: 'user', text: 'Explain this' });
+	assert.deepEqual(request.messages[2], { role: 'assistant', text: '', toolCalls: [{ id: 'c1', name: 'cloudforge_brief', input: { budget: 500 } }] });
+	assert.deepEqual(request.messages[3], { role: 'tool', callId: 'c1', text: '7 resources' });
+	assert.equal(request.tools[0].name, 'cloudforge_brief');
+	assert.equal(typeof parseBridgeRequest({ model: 'k1' }), 'string');
+	assert.equal(typeof parseBridgeRequest({ model: 'k1', messages: [{ role: 'wizard', content: 'x' }] }), 'string');
+});
+
+test('bridge streams OpenAI chunks and ends with the right finish reason', () => {
+	const parse = (sse: string) => sse.split('\n\n').filter(Boolean).map(line => line.replace(/^data: /, '')).filter(line => line !== '[DONE]').map(line => JSON.parse(line));
+	const text = new BridgeStream('id1', 'k1', 1);
+	const chunks = parse(text.part({ kind: 'text', text: 'Hi' }) + text.part({ kind: 'text', text: '!' }) + text.end());
+	assert.equal(chunks[0].choices[0].delta.role, 'assistant');
+	assert.equal(chunks[0].choices[0].delta.content, 'Hi');
+	assert.equal(chunks[1].choices[0].delta.role, undefined);
+	assert.equal(chunks.at(-1).choices[0].finish_reason, 'stop');
+	assert.ok(text.end().endsWith('data: [DONE]\n\n'));
+
+	const tools = new BridgeStream('id2', 'k1', 1);
+	const toolChunks = parse(tools.part({ kind: 'toolCall', id: 'c1', name: 'a', input: { x: 1 } }) + tools.part({ kind: 'toolCall', id: 'c2', name: 'b', input: {} }) + tools.end());
+	assert.deepEqual(toolChunks.map(c => c.choices[0].delta.tool_calls?.[0].index), [0, 1, undefined]);
+	assert.equal(toolChunks[0].choices[0].delta.tool_calls[0].function.arguments, '{"x":1}');
+	assert.equal(toolChunks.at(-1).choices[0].finish_reason, 'tool_calls');
+
+	const whole = bridgeCompletion('id3', 'k1', [{ kind: 'text', text: 'Done' }]) as { choices: { message: { content: string }; finish_reason: string }[] };
+	assert.equal(whole.choices[0].message.content, 'Done');
+	assert.equal(whole.choices[0].finish_reason, 'stop');
+});
+
+test('bridge key check is exact', () => {
+	assert.equal(bearerMatches('Bearer abc', 'abc'), true);
+	assert.equal(bearerMatches('Bearer abd', 'abc'), false);
+	assert.equal(bearerMatches('abc', 'abc'), false);
+	assert.equal(bearerMatches(undefined, 'abc'), false);
+});
+
+test('transcript follows one session through text, tools, permissions and idle', () => {
+	let t: Transcript = { ...emptyTranscript, sessionID: 's1' };
+	const events: StudioEvent[] = [
+		{ type: 'busy', sessionID: 's1' },
+		{ type: 'tool', sessionID: 's1', id: 't1', name: 'cloudforge_brief', status: 'started' },
+		{ type: 'tool', sessionID: 's1', id: 't1', status: 'running', input: { budget: 500 } },
+		{ type: 'tool', sessionID: 's1', id: 't1', status: 'done', output: '7 resources' },
+		{ type: 'text', sessionID: 'other', messageID: 'x', delta: 'ignored' },
+		{ type: 'reasoning', sessionID: 's1', messageID: 'm1', delta: 'Look at the brief.' },
+		{ type: 'text', sessionID: 's1', messageID: 'm1', delta: 'It has ' },
+		{ type: 'text', sessionID: 's1', messageID: 'm1', delta: 'seven resources.' },
+		{ type: 'permission', sessionID: 's1', id: 'p1', action: 'bash', resources: ['terraform fmt'] },
+		{ type: 'idle', sessionID: 's1' }
+	];
+	for (const event of events) {
+		t = applyEvent(t, event);
+	}
+	assert.equal(t.busy, false);
+	assert.equal(t.items.length, 3);
+	const tool = t.items[0];
+	assert.ok(tool.kind === 'tool' && tool.name === 'cloudforge_brief' && tool.status === 'done' && tool.output === '7 resources');
+	assert.deepEqual(t.items[1], { kind: 'assistant', id: 'm1', text: 'It has seven resources.', reasoning: 'Look at the brief.' });
+	t = answerPermission(t, 'p1', 'reject');
+	assert.ok(t.items[2].kind === 'permission' && t.items[2].answer === 'reject');
+	t = applyEvent(t, { type: 'disconnected', message: 'exit 1' });
+	assert.ok(t.items.at(-1)?.kind === 'notice');
+	assert.equal(applyEvent(emptyTranscript, { type: 'busy', sessionID: 's1' }), emptyTranscript, 'no session, nothing changes');
+});
+
+test('tool labels read as plain English, MCP prefixes included', () => {
+	assert.equal(toolLabel('cloudforge_search'), 'Searched the architecture');
+	assert.equal(toolLabel('cloudforge_cloudforge_submit_proposal'), 'Sent a change for review');
+	assert.equal(toolLabel('cloudforge_preview_provider_upgrade'), 'Preview provider upgrade');
+	assert.equal(toolSubject({ query: 'hub network\nmore' }), 'hub network');
+	assert.equal(toolSubject('x'), undefined);
+	assert.equal(sessionTitle('  Explain\nthis'), 'Explain');
+	assert.equal(sessionTitle('x'.repeat(80)).length, 58);
+});
+
+test('panel HTML escapes model and tool text', () => {
+	const html = renderStudioItem({ kind: 'tool', id: 't', name: '<b>', status: 'failed', input: { query: '<script>' }, output: '</pre><img src=x>' });
+	assert.ok(!html.includes('<script>') && !html.includes('<img'));
+	const user = renderStudioItem({ kind: 'user', id: 'u', text: '<i>hi</i>' });
+	assert.ok(user.includes('&lt;i&gt;'));
+	const permission = renderStudioItem({ kind: 'permission', id: 'p"1', action: 'bash', resources: ['rm -rf <x>'] });
+	assert.ok(permission.includes('run a command') && permission.includes('&lt;x&gt;') && !permission.includes('p"1'));
+	assert.ok(renderEngineState({ state: 'missing', searched: ['<dir>'] }, false).includes('&lt;dir&gt;'));
+	assert.equal(renderEngineState({ state: 'ready' }, true), '');
+	const page = buildStudioHtml('NONCE', 'vscode-resource:');
+	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
+});

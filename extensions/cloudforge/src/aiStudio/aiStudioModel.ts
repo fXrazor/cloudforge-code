@@ -1,0 +1,485 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// CloudForge AI Studio (phase C): pure pieces with no `vscode` import, unit-tested with `node --test`.
+//  - where the engine files are, and the engine context file the CloudForge plugin reads;
+//  - the model bridge's OpenAI-compatible wire format (the engine calls it, VS Code models answer);
+//  - the transcript the panel draws from engine events.
+
+import * as path from 'node:path';
+
+// ---------------------------------------------------------------------------------------------
+// Engine files
+
+/** What `bun run build && bun run bundle` in cloudforge-agent/packages/cloudforge puts in `dist/`. */
+export interface EngineLayout {
+	readonly dir: string;
+	readonly exe: string;
+	readonly studio: string;
+	readonly plugin: string;
+	readonly contextMcp: string;
+}
+
+export function engineLayout(dir: string, platform: NodeJS.Platform): EngineLayout {
+	return {
+		dir,
+		exe: path.join(dir, platform === 'win32' ? 'cloudforge-agent.exe' : 'cloudforge-agent'),
+		studio: path.join(dir, 'studio', 'cloudforge-agent-studio.cjs'),
+		plugin: path.join(dir, 'plugin'),
+		contextMcp: path.join(dir, 'context', 'cloudforge-context-mcp.mjs')
+	};
+}
+
+/** Folders to look in, first match wins: the setting, then the copy CloudForge ships in its app folder. */
+export function engineCandidates(setting: string | undefined, appRoot: string): string[] {
+	const out: string[] = [];
+	const trimmed = setting?.trim();
+	if (trimmed) {
+		out.push(trimmed);
+	}
+	out.push(path.join(appRoot, 'cloudforge-agent'));
+	return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Engine context file (read by the CloudForge plugin's context graph as `engineFile`)
+
+export interface EngineContextFile {
+	readonly architectureName?: string;
+	readonly sourceRevision?: string;
+	readonly graph: {
+		readonly nodes: { id: string; kind: 'resource' | 'data' | 'module'; resourceType: string | null; name: string; label: string; source: { file: string; line: number; endLine: number } | null }[];
+		readonly edges: { from: string; to: string; kind: 'reference' | 'explicit' }[];
+		readonly diagnostics: { code: string; severity: 'warning' | 'error'; message: string; source: { file: string; line: number } | null }[];
+	};
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown, max = 512): string | undefined {
+	return typeof value === 'string' && value.length > 0 && value.length <= max ? value : undefined;
+}
+
+function lineNumber(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : undefined;
+}
+
+/** A relative `.tf` path inside the architecture, never absolute and never climbing out. */
+function relativeTfFile(value: unknown): string | undefined {
+	const file = text(value, 260);
+	if (!file || !/\.tf(\.json)?$/i.test(file) || path.isAbsolute(file) || /^[a-zA-Z]:/.test(file)) {
+		return undefined;
+	}
+	const parts = file.split(/[\\/]/);
+	return parts.some(part => part === '..' || part === '') ? undefined : parts.join('/');
+}
+
+/**
+ * Turns the service's `readArchitecture` value into the engine context file. Anything malformed is dropped rather
+ * than guessed, because the agent treats this file as the truth about the architecture.
+ */
+export function engineContext(raw: unknown, architectureName: string | undefined): EngineContextFile | undefined {
+	if (!isRecord(raw) || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) {
+		return undefined;
+	}
+	const nodes: EngineContextFile['graph']['nodes'] = [];
+	const ids = new Set<string>();
+	for (const node of raw.nodes) {
+		if (!isRecord(node)) {
+			continue;
+		}
+		const id = text(node.id, 256);
+		const name = text(node.name);
+		const label = text(node.label);
+		const kind = node.kind === 'resource' || node.kind === 'data' || node.kind === 'module' ? node.kind : undefined;
+		if (!id || !name || !label || !kind || ids.has(id)) {
+			continue;
+		}
+		const source = isRecord(node.source) ? node.source : undefined;
+		const file = source ? relativeTfFile(source.file) : undefined;
+		const line = source ? lineNumber(source.line) : undefined;
+		const endLine = source ? lineNumber(source.endLine) : undefined;
+		ids.add(id);
+		nodes.push({
+			id,
+			kind,
+			resourceType: text(node.resourceType, 256) ?? null,
+			name,
+			label,
+			source: file && line ? { file, line, endLine: endLine && endLine >= line ? endLine : line } : null
+		});
+	}
+	const edges: EngineContextFile['graph']['edges'] = [];
+	for (const edge of raw.edges) {
+		if (!isRecord(edge)) {
+			continue;
+		}
+		const from = text(edge.from, 256) ?? text(edge.fromId, 256);
+		const to = text(edge.to, 256) ?? text(edge.toId, 256);
+		if (!from || !to || !ids.has(from) || !ids.has(to)) {
+			continue;
+		}
+		const kind = edge.kind ?? edge.referenceKind;
+		edges.push({ from, to, kind: kind === 'explicit' || kind === 'depends_on' ? 'explicit' : 'reference' });
+	}
+	const diagnostics: EngineContextFile['graph']['diagnostics'] = [];
+	for (const diagnostic of Array.isArray(raw.diagnostics) ? raw.diagnostics : []) {
+		if (!isRecord(diagnostic)) {
+			continue;
+		}
+		const code = text(diagnostic.code, 128);
+		const message = text(diagnostic.message, 2048);
+		if (!code || !message) {
+			continue;
+		}
+		const source = isRecord(diagnostic.source) ? diagnostic.source : undefined;
+		const file = source ? relativeTfFile(source.file) : undefined;
+		const line = source ? lineNumber(source.line) : undefined;
+		diagnostics.push({ code, severity: diagnostic.severity === 'error' ? 'error' : 'warning', message, source: file && line ? { file, line } : null });
+	}
+	return {
+		architectureName: architectureName?.trim() || undefined,
+		sourceRevision: text(raw.sourceRevision, 128),
+		graph: { nodes, edges, diagnostics }
+	};
+}
+
+/**
+ * The architecture folder on disk, from one root-level file name and the URI the service gave for it.
+ * `file:///c%3A/Work/app/main.tf` for `main.tf` gives `c:\Work\app` on Windows.
+ */
+export function architectureFolder(fileName: string, fsPath: string): string | undefined {
+	const parts = fileName.split(/[\\/]/).filter(Boolean);
+	let folder = fsPath;
+	for (let i = 0; i < parts.length; i++) {
+		folder = path.dirname(folder);
+	}
+	return folder && folder !== fsPath ? folder : undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Model bridge: the engine calls an OpenAI-compatible endpoint on loopback; VS Code models answer.
+
+export interface BridgeModel {
+	/** Key in the engine's provider config. Stable across launches for the same VS Code model. */
+	readonly key: string;
+	readonly name: string;
+	readonly maxInputTokens: number;
+	readonly maxOutputTokens: number;
+}
+
+/** OpenCode model keys: letters, digits, dot, dash and underscore. */
+export function bridgeModelKey(vendor: string, id: string): string {
+	return `${vendor}-${id}`.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/-+/g, '-').slice(0, 120);
+}
+
+export const BRIDGE_PROVIDER_ID = 'cloudforge';
+export const BRIDGE_KEY_ENV = 'CLOUDFORGE_MODEL_BRIDGE_KEY';
+
+/** The engine `providers` entry for the bridge. The engine only lists it once `BRIDGE_KEY_ENV` is set. */
+export function bridgeProviderConfig(baseURL: string, models: readonly BridgeModel[]): Record<string, unknown> {
+	return {
+		[BRIDGE_PROVIDER_ID]: {
+			name: 'CloudForge models',
+			env: [BRIDGE_KEY_ENV],
+			package: '@opencode/ai/providers/openai-compatible',
+			settings: { baseURL },
+			models: Object.fromEntries(models.map(model => [model.key, {
+				name: model.name,
+				capabilities: { tools: true, input: ['text'], output: ['text'] },
+				limit: { context: Math.max(model.maxInputTokens, 4096), output: Math.max(model.maxOutputTokens, 1024) }
+			}]))
+		}
+	};
+}
+
+export type BridgeMessage =
+	| { readonly role: 'system'; readonly text: string }
+	| { readonly role: 'user'; readonly text: string }
+	| { readonly role: 'assistant'; readonly text: string; readonly toolCalls: readonly { readonly id: string; readonly name: string; readonly input: unknown }[] }
+	| { readonly role: 'tool'; readonly callId: string; readonly text: string };
+
+export interface BridgeRequest {
+	readonly model: string;
+	readonly stream: boolean;
+	readonly messages: readonly BridgeMessage[];
+	readonly tools: readonly { readonly name: string; readonly description: string; readonly inputSchema: object }[];
+}
+
+function contentText(content: unknown): string {
+	if (typeof content === 'string') {
+		return content;
+	}
+	if (Array.isArray(content)) {
+		return content.map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('');
+	}
+	return '';
+}
+
+function parseArguments(raw: unknown): unknown {
+	if (typeof raw !== 'string') {
+		return isRecord(raw) ? raw : {};
+	}
+	try {
+		const value = JSON.parse(raw);
+		return isRecord(value) ? value : {};
+	} catch {
+		return {};
+	}
+}
+
+/** Reads an OpenAI chat completions request. Returns a reason string when it cannot. */
+export function parseBridgeRequest(body: unknown): BridgeRequest | string {
+	if (!isRecord(body) || typeof body.model !== 'string' || !Array.isArray(body.messages)) {
+		return 'Expected model and messages.';
+	}
+	const messages: BridgeMessage[] = [];
+	for (const message of body.messages) {
+		if (!isRecord(message)) {
+			return 'Each message must be an object.';
+		}
+		const content = contentText(message.content);
+		if (message.role === 'system' || message.role === 'developer') {
+			messages.push({ role: 'system', text: content });
+		} else if (message.role === 'user') {
+			messages.push({ role: 'user', text: content });
+		} else if (message.role === 'assistant') {
+			const toolCalls = (Array.isArray(message.tool_calls) ? message.tool_calls : []).flatMap(call => {
+				if (!isRecord(call) || typeof call.id !== 'string' || !isRecord(call.function) || typeof call.function.name !== 'string') {
+					return [];
+				}
+				return [{ id: call.id, name: call.function.name, input: parseArguments(call.function.arguments) }];
+			});
+			messages.push({ role: 'assistant', text: content, toolCalls });
+		} else if (message.role === 'tool' && typeof message.tool_call_id === 'string') {
+			messages.push({ role: 'tool', callId: message.tool_call_id, text: content });
+		} else {
+			return `Unsupported message role ${String(message.role)}.`;
+		}
+	}
+	const tools = (Array.isArray(body.tools) ? body.tools : []).flatMap(tool => {
+		if (!isRecord(tool) || !isRecord(tool.function) || typeof tool.function.name !== 'string') {
+			return [];
+		}
+		return [{
+			name: tool.function.name,
+			description: typeof tool.function.description === 'string' ? tool.function.description : '',
+			inputSchema: isRecord(tool.function.parameters) ? tool.function.parameters : { type: 'object', properties: {} }
+		}];
+	});
+	return { model: body.model, stream: body.stream === true, messages, tools };
+}
+
+export type BridgePart = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'toolCall'; readonly id: string; readonly name: string; readonly input: unknown };
+
+/** Server-sent event lines for one streamed answer, in OpenAI's chunk format. */
+export class BridgeStream {
+	private toolIndex = 0;
+	private sawTool = false;
+	private started = false;
+	private readonly id: string;
+	private readonly model: string;
+	private readonly created: number;
+
+	constructor(id: string, model: string, created = Math.floor(Date.now() / 1000)) {
+		this.id = id;
+		this.model = model;
+		this.created = created;
+	}
+
+	private chunk(delta: Record<string, unknown>, finish: string | null): string {
+		return `data: ${JSON.stringify({ id: this.id, object: 'chat.completion.chunk', created: this.created, model: this.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+	}
+
+	part(part: BridgePart): string {
+		const role = this.started ? {} : { role: 'assistant' };
+		this.started = true;
+		if (part.kind === 'text') {
+			return this.chunk({ ...role, content: part.text }, null);
+		}
+		this.sawTool = true;
+		const index = this.toolIndex++;
+		return this.chunk({ ...role, tool_calls: [{ index, id: part.id, type: 'function', function: { name: part.name, arguments: JSON.stringify(part.input ?? {}) } }] }, null);
+	}
+
+	end(): string {
+		return `${this.chunk({}, this.sawTool ? 'tool_calls' : 'stop')}data: [DONE]\n\n`;
+	}
+}
+
+/** The non-streamed answer, for callers such as title generation. */
+export function bridgeCompletion(id: string, model: string, parts: readonly BridgePart[]): object {
+	const content = parts.filter(p => p.kind === 'text').map(p => (p as { text: string }).text).join('');
+	const toolCalls = parts.flatMap(p => p.kind === 'toolCall' ? [{ id: p.id, type: 'function', function: { name: p.name, arguments: JSON.stringify(p.input ?? {}) } }] : []);
+	return {
+		id,
+		object: 'chat.completion',
+		created: Math.floor(Date.now() / 1000),
+		model,
+		choices: [{ index: 0, message: { role: 'assistant', content: content || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls.length ? 'tool_calls' : 'stop' }],
+		usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+	};
+}
+
+/** Constant-time compare of the bridge's bearer token. */
+export function bearerMatches(header: string | undefined, key: string): boolean {
+	const expected = `Bearer ${key}`;
+	if (typeof header !== 'string' || header.length !== expected.length) {
+		return false;
+	}
+	let diff = 0;
+	for (let i = 0; i < expected.length; i++) {
+		diff |= header.charCodeAt(i) ^ expected.charCodeAt(i);
+	}
+	return diff === 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Transcript
+
+/** Studio events, as `Studio.connect(...).events` emits them (see cloudforge-agent/packages/cloudforge/src/studio.ts). */
+export type StudioEvent =
+	| { readonly type: 'busy'; readonly sessionID: string }
+	| { readonly type: 'idle'; readonly sessionID: string }
+	| { readonly type: 'failed'; readonly sessionID: string; readonly message: string }
+	| { readonly type: 'text' | 'reasoning'; readonly sessionID: string; readonly messageID: string; readonly delta: string }
+	| { readonly type: 'tool'; readonly sessionID: string; readonly id: string; readonly name?: string; readonly status: 'started' | 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
+	| { readonly type: 'permission'; readonly sessionID: string; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string }
+	| { readonly type: 'disconnected'; readonly message: string };
+
+export type StudioItem =
+	| { readonly kind: 'user'; readonly id: string; readonly text: string }
+	| { readonly kind: 'assistant'; readonly id: string; readonly text: string; readonly reasoning: string }
+	| { readonly kind: 'tool'; readonly id: string; readonly name: string; readonly status: 'running' | 'done' | 'failed'; readonly input?: unknown; readonly output?: string }
+	| { readonly kind: 'permission'; readonly id: string; readonly action: string; readonly resources: readonly string[]; readonly message?: string; readonly answer?: 'once' | 'always' | 'reject' }
+	| { readonly kind: 'notice'; readonly id: string; readonly text: string; readonly tone: 'info' | 'warning' | 'error' };
+
+export interface Transcript {
+	readonly sessionID?: string;
+	readonly busy: boolean;
+	readonly items: readonly StudioItem[];
+}
+
+export const emptyTranscript: Transcript = { busy: false, items: [] };
+
+const MAX_TOOL_OUTPUT = 4000;
+
+function upsert(items: readonly StudioItem[], id: string, kind: StudioItem['kind'], make: (previous: StudioItem | undefined) => StudioItem): StudioItem[] {
+	const index = items.findIndex(item => item.id === id && item.kind === kind);
+	if (index === -1) {
+		return [...items, make(undefined)];
+	}
+	const next = items.slice();
+	next[index] = make(items[index]);
+	return next;
+}
+
+/** Folds one engine event into the transcript of the session on screen. Events for other sessions are ignored. */
+export function applyEvent(transcript: Transcript, event: StudioEvent): Transcript {
+	if (event.type === 'disconnected') {
+		return { ...transcript, busy: false, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: `The AI engine stopped: ${event.message}`, tone: 'error' }] };
+	}
+	if (!transcript.sessionID || event.sessionID !== transcript.sessionID) {
+		return transcript;
+	}
+	switch (event.type) {
+		case 'busy':
+			return { ...transcript, busy: true };
+		case 'idle':
+			return { ...transcript, busy: false };
+		case 'failed':
+			return { ...transcript, busy: false, items: [...transcript.items, { kind: 'notice', id: `notice-${transcript.items.length}`, text: event.message, tone: 'error' }] };
+		case 'text':
+		case 'reasoning':
+			return {
+				...transcript,
+				items: upsert(transcript.items, event.messageID, 'assistant', previous => {
+					const base = previous?.kind === 'assistant' ? previous : { kind: 'assistant' as const, id: event.messageID, text: '', reasoning: '' };
+					return event.type === 'text' ? { ...base, text: base.text + event.delta } : { ...base, reasoning: base.reasoning + event.delta };
+				})
+			};
+		case 'tool':
+			return {
+				...transcript,
+				items: upsert(transcript.items, event.id, 'tool', previous => {
+					const base = previous?.kind === 'tool' ? previous : { kind: 'tool' as const, id: event.id, name: event.name ?? 'tool', status: 'running' as const };
+					const output = event.output === undefined ? base.output : event.output.length > MAX_TOOL_OUTPUT ? `${event.output.slice(0, MAX_TOOL_OUTPUT)}\n…` : event.output;
+					return {
+						...base,
+						name: event.name ?? base.name,
+						status: event.status === 'done' ? 'done' : event.status === 'failed' ? 'failed' : 'running',
+						input: event.input ?? base.input,
+						output
+					};
+				})
+			};
+		case 'permission':
+			return { ...transcript, items: upsert(transcript.items, event.id, 'permission', () => ({ kind: 'permission', id: event.id, action: event.action, resources: event.resources, message: event.message })) };
+	}
+}
+
+export function answerPermission(transcript: Transcript, id: string, answer: 'once' | 'always' | 'reject'): Transcript {
+	return { ...transcript, items: transcript.items.map(item => item.kind === 'permission' && item.id === id ? { ...item, answer } : item) };
+}
+
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+	cloudforge_brief: 'Read the architecture brief',
+	cloudforge_search: 'Searched the architecture',
+	cloudforge_node: 'Read a block',
+	cloudforge_neighbors: 'Looked at connected blocks',
+	cloudforge_path: 'Traced a dependency path',
+	cloudforge_skill: 'Read a skill',
+	cloudforge_submit_proposal: 'Sent a change for review',
+	cloudforge_scaffold_from_template: 'Proposed a template',
+	cloudforge_read_architecture_context: 'Read the architecture from the engine',
+	cloudforge_explain_resource: 'Explained a resource',
+	cloudforge_list_proposals: 'Listed proposals',
+	cloudforge_inspect_dependencies: 'Inspected dependencies',
+	read: 'Read a file',
+	glob: 'Listed files',
+	grep: 'Searched files',
+	edit: 'Edited a file',
+	write: 'Wrote a file',
+	bash: 'Ran a command',
+	webfetch: 'Fetched a web page',
+	task: 'Asked a helper agent',
+	todowrite: 'Updated the plan'
+};
+
+/** A friendly label for a tool. MCP tools come as `<server>_<tool>`, so the CloudForge part is looked up too. */
+export function toolLabel(name: string): string {
+	if (TOOL_LABELS[name]) {
+		return TOOL_LABELS[name];
+	}
+	const cloudforge = name.lastIndexOf('cloudforge_');
+	if (cloudforge > 0 && TOOL_LABELS[name.slice(cloudforge)]) {
+		return TOOL_LABELS[name.slice(cloudforge)];
+	}
+	const words = name.replace(/^.*cloudforge_/, '').replace(/[_-]+/g, ' ').trim();
+	return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Tool';
+}
+
+/** One short line about what a tool was asked, such as the search text or the file. */
+export function toolSubject(input: unknown): string | undefined {
+	if (!isRecord(input)) {
+		return undefined;
+	}
+	for (const key of ['query', 'address', 'id', 'from', 'skill', 'filePath', 'path', 'pattern', 'command', 'url', 'title', 'description']) {
+		const value = input[key];
+		if (typeof value === 'string' && value.trim()) {
+			const line = value.trim().split(/\r?\n/)[0];
+			return line.length > 120 ? `${line.slice(0, 117)}…` : line;
+		}
+	}
+	return undefined;
+}
+
+/** A short session title from the first prompt. */
+export function sessionTitle(prompt: string): string {
+	const line = prompt.trim().split(/\r?\n/)[0].replace(/\s+/g, ' ');
+	return line.length > 60 ? `${line.slice(0, 57)}…` : line || 'New chat';
+}

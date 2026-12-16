@@ -1,0 +1,38 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// CloudForge AI Studio entry points in the title bar. The built-in cloudforge extension sets
+// `chat.disableAIFeatures` by default, which hides the Copilot chat controls; these items take their
+// place and open CloudForge AI Studio (the `cloudforge.aiStudio.open` command the extension registers).
+// Extensions cannot contribute to the command center, so this lives in the workbench.
+
+import { Codicon } from '../../base/common/codicons.js';
+import { localize } from '../../nls.js';
+import { MenuId, MenuRegistry } from '../../platform/actions/common/actions.js';
+import { ChatAIDisabledSettingId } from '../../platform/chat/common/chatSettings.js';
+import { ContextKeyExpr } from '../../platform/contextkey/common/contextkey.js';
+
+const AI_STUDIO_COMMAND = 'cloudforge.aiStudio.open';
+const aiFeaturesOff = ContextKeyExpr.has(`config.${ChatAIDisabledSettingId}`);
+const command = {
+	id: AI_STUDIO_COMMAND,
+	title: localize('cloudforge.aiStudio.open', "CloudForge AI Studio"),
+	icon: Codicon.chatSparkle,
+};
+
+// Beside the search box, where the chat button sits in Code OSS.
+MenuRegistry.appendMenuItem(MenuId.CommandCenter, {
+	command,
+	when: aiFeaturesOff,
+	order: 10001,
+});
+
+// In the title bar when the command center is turned off.
+MenuRegistry.appendMenuItem(MenuId.TitleBar, {
+	command,
+	group: 'navigation',
+	when: ContextKeyExpr.and(aiFeaturesOff, ContextKeyExpr.has('config.window.commandCenter').negate()),
+	order: 1,
+});
