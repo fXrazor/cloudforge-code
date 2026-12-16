@@ -16,7 +16,7 @@
 import Globe, { type GlobeInstance } from 'globe.gl';
 import { feature } from 'topojson-client';
 import countries from 'world-atlas/countries-110m.json';
-import { Color, MeshPhongMaterial } from 'three';
+import { AdditiveBlending, CanvasTexture, Color, MeshPhongMaterial, NormalBlending, Sprite, SpriteMaterial, type Object3D } from 'three';
 import { PROVIDER_COLORS, type GlobeProvider } from './cloudRegions.ts';
 import type { GlobeArc, GlobeArcKind, GlobeRegion, GlobeStatus, GlobeZone } from './globeModel.ts';
 
@@ -28,8 +28,9 @@ export const STATUS_COLORS: Readonly<Record<GlobeStatus, string>> = {
 };
 
 export const ARC_COLORS: Readonly<Record<GlobeTheme, Readonly<Record<GlobeArcKind, string>>>> = {
-	dark: { reference: '#F472B6', replication: '#C084FC', failover: '#FBBF24', peering: '#22D3EE' },
-	light: { reference: '#DB2777', replication: '#9333EA', failover: '#D97706', peering: '#0891B2' },
+	// Violet / teal / amber / fuchsia: none of them reads as a provider colour (AWS orange, Azure blue, Google red).
+	dark: { reference: '#A78BFA', replication: '#2DD4BF', failover: '#FBBF24', peering: '#E879F9' },
+	light: { reference: '#7C3AED', replication: '#0D9488', failover: '#D97706', peering: '#C026D3' },
 };
 
 const PALETTE = {
@@ -73,6 +74,9 @@ export interface GlobeScene {
 
 type PointDatum = { kind: 'region'; region: GlobeRegion } | { kind: 'target'; key: string; provider: GlobeProvider; lat: number; lng: number; label: string };
 type RingDatum = { lat: number; lng: number; color: string; maxR: number; speed: number; period: number };
+type BeaconDatum = { key: string; lat: number; lng: number };
+/** One glow sprite per region: it breathes slowly, swells on hover and selection, and beats fast while deploying. */
+type Beacon = { sprite: Sprite; base: number; phase: number; speed: number; boost: number; target: number; strength: number };
 type HtmlDatum = { kind: 'zone'; region: GlobeRegion; zone: GlobeZone } | { kind: 'label'; region: GlobeRegion };
 
 function rgba(hex: string, alpha: number): string {
@@ -101,6 +105,56 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 	let data: SceneData | undefined;
 	const material = new MeshPhongMaterial();
 
+	// ---- Beacons ------------------------------------------------------------------------------
+	const glow = (() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = 128;
+		const ctx = canvas.getContext('2d')!;
+		const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+		g.addColorStop(0, 'rgba(255,255,255,1)');
+		g.addColorStop(0.18, 'rgba(255,255,255,0.85)');
+		g.addColorStop(0.45, 'rgba(255,255,255,0.28)');
+		g.addColorStop(1, 'rgba(255,255,255,0)');
+		ctx.fillStyle = g;
+		ctx.fillRect(0, 0, 128, 128);
+		return new CanvasTexture(canvas);
+	})();
+	const beacons = new Map<string, Beacon>();
+	let beaconSignature = '';
+	function beaconFor(key: string): Sprite {
+		let beacon = beacons.get(key);
+		if (!beacon) {
+			const material = new SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: current === 'dark' ? AdditiveBlending : NormalBlending });
+			const sprite = new Sprite(material);
+			sprite.renderOrder = 2;
+			beacon = { sprite, base: 6, phase: Math.random() * Math.PI * 2, speed: 1, boost: 0, target: 0, strength: 0.7 };
+			beacons.set(key, beacon);
+		}
+		return beacon.sprite;
+	}
+	let frame = 0;
+	let last = performance.now();
+	const animate = (now: number) => {
+		const dt = Math.min(0.1, (now - last) / 1000);
+		last = now;
+		for (const beacon of beacons.values()) {
+			// Ease towards the hover/selection target, then breathe around it.
+			beacon.boost += (beacon.target - beacon.boost) * Math.min(1, dt * 9);
+			const wave = reducedMotion ? 0 : Math.sin(now / 1000 * beacon.speed * Math.PI * 2 / 2.6 + beacon.phase);
+			const scale = beacon.base * (1 + beacon.boost * 0.7 + wave * 0.12 * beacon.speed);
+			beacon.sprite.scale.set(scale, scale, 1);
+			beacon.sprite.material.opacity = Math.min(1, beacon.strength * (0.78 + wave * 0.14 + beacon.boost * 0.35));
+		}
+		frame = requestAnimationFrame(animate);
+	};
+	frame = requestAnimationFrame(animate);
+
+	// Pointer everywhere over the globe; a closed hand only while it is being dragged.
+	let engaged = false;
+	const onDragStart = () => { engaged = true; };
+	const onDragChange = () => { if (engaged) { element.classList.add('is-dragging'); } };
+	const onDragEnd = () => { engaged = false; element.classList.remove('is-dragging'); };
+
 	const applyTheme = () => {
 		const p = PALETTE[current];
 		material.color = new Color(p.globe);
@@ -109,6 +163,7 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 		material.shininess = p.shininess;
 		material.needsUpdate = true;
 		globe.globeMaterial(material).atmosphereColor(p.atmosphere).atmosphereAltitude(p.atmosphereAltitude).hexPolygonColor(() => p.land);
+		for (const beacon of beacons.values()) { beacon.sprite.material.blending = current === 'dark' ? AdditiveBlending : NormalBlending; beacon.sprite.material.needsUpdate = true; }
 		if (data) { draw(data); }
 	};
 
@@ -127,7 +182,13 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 		.pointsTransitionDuration(reducedMotion ? 0 : 600)
 		.pointLabel(() => '')
 		.onPointClick(d => { const p = d as PointDatum; events.onRegionClick(p.kind === 'region' ? p.region.key : p.key); })
-		.onPointHover(d => { const p = d as PointDatum | null; events.onRegionHover(p ? (p.kind === 'region' ? p.region.key : p.key) : undefined); element.style.cursor = p ? 'pointer' : ''; })
+		.onPointHover(d => { const p = d as PointDatum | null; events.onRegionHover(p ? (p.kind === 'region' ? p.region.key : p.key) : undefined); })
+		.objectLat(d => (d as BeaconDatum).lat).objectLng(d => (d as BeaconDatum).lng).objectAltitude(0.004).objectFacesSurface(false)
+		.objectThreeObject(d => beaconFor((d as BeaconDatum).key) as Object3D)
+		.objectLabel(() => '')
+		// The glow is the region's larger hit target.
+		.onObjectClick(d => events.onRegionClick((d as BeaconDatum).key))
+		.onObjectHover(d => events.onRegionHover(d ? (d as BeaconDatum).key : undefined))
 		.arcStartLat(d => (d as GlobeArc).startLat).arcStartLng(d => (d as GlobeArc).startLng)
 		.arcEndLat(d => (d as GlobeArc).endLat).arcEndLng(d => (d as GlobeArc).endLng)
 		.arcLabel(() => '')
@@ -228,6 +289,22 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			if (region.key === next.selected) { rings.push({ lat: region.lat, lng: region.lng, color: colorOf(region), maxR: 4, speed: 1.4, period: 1800 }); }
 		}
 		globe.ringsData(reducedMotion ? rings.map(ring => ({ ...ring, period: 0 })) : rings);
+		const signature = next.regions.map(region => region.key + '@' + region.lat.toFixed(2) + ',' + region.lng.toFixed(2)).join('|');
+		if (signature !== beaconSignature) {
+			beaconSignature = signature;
+			for (const key of [...beacons.keys()]) { if (!next.regions.some(region => region.key === key)) { beacons.get(key)!.sprite.material.dispose(); beacons.delete(key); } }
+			globe.objectsData(next.regions.map(region => ({ key: region.key, lat: region.lat, lng: region.lng })));
+		}
+		for (const region of next.regions) {
+			beaconFor(region.key);
+			const beacon = beacons.get(region.key)!;
+			const dim = next.dimmed.has(region.key);
+			beacon.sprite.material.color = new Color(colorOf(region));
+			beacon.base = 5 + 7 * Math.sqrt(region.resources.length / maxCount);
+			beacon.speed = region.status === 'deploying' ? 3.2 : region.status === 'error' ? 1.8 : 1;
+			beacon.strength = dim ? 0.12 : current === 'dark' ? 0.75 : 0.55;
+			beacon.target = region.key === next.selected ? 0.9 : region.key === next.hovered ? 0.6 : 0;
+		}
 		const selected = next.regions.find(region => region.key === next.selected);
 		const html: HtmlDatum[] = selected ? [{ kind: 'label', region: selected }, ...selected.zones.map(zone => ({ kind: 'zone' as const, region: selected, zone }))] : [];
 		globe.htmlElementsData(html);
@@ -241,6 +318,9 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 	controls.maxDistance = 520;
 	const onStart = () => events.onUserInteract();
 	controls.addEventListener('start', onStart);
+	controls.addEventListener('start', onDragStart);
+	controls.addEventListener('change', onDragChange);
+	controls.addEventListener('end', onDragEnd);
 	applyTheme();
 	globe.pointOfView({ lat: 30, lng: 0, altitude: 2.3 });
 
@@ -253,8 +333,15 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 		resize(width, height) { if (width > 0 && height > 0) { globe.width(width).height(height); } },
 		dispose() {
 			controls.removeEventListener('start', onStart);
+			controls.removeEventListener('start', onDragStart);
+			controls.removeEventListener('change', onDragChange);
+			controls.removeEventListener('end', onDragEnd);
+			cancelAnimationFrame(frame);
+			for (const beacon of beacons.values()) { beacon.sprite.material.dispose(); }
+			beacons.clear();
+			glow.dispose();
 			globe.pauseAnimation();
-			globe.pointsData([]).arcsData([]).ringsData([]).htmlElementsData([]).hexPolygonsData([]);
+			globe.pointsData([]).arcsData([]).ringsData([]).htmlElementsData([]).objectsData([]).hexPolygonsData([]);
 			globe._destructor();
 			material.dispose();
 			renderer.dispose();

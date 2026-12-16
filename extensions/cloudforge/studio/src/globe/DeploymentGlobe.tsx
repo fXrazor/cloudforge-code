@@ -16,6 +16,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { PROVIDER_COLORS, PROVIDER_NAMES, regionsFor, type GlobeProvider } from './cloudRegions.ts';
 import { providerFocus, regionTitle, shortTypeLabel, STATUS_LABELS, UNPLACED_LABELS, type GlobeModel, type GlobeRegion, type GlobeResourceInput, type GlobeStatus } from './globeModel.ts';
 import type { ColorBy, GlobeScene, GlobeTheme, SceneData } from './globeScene.ts';
+import { ProviderLogo, RegionPicker } from './RegionPicker.tsx';
 import './globe.css';
 
 export type ProviderFilter = 'all' | GlobeProvider;
@@ -191,30 +192,22 @@ export const DeploymentGlobe = memo(function DeploymentGlobe(props: DeploymentGl
 			<div className="globe-segment" role="radiogroup" aria-label="Cloud provider">
 				{(['all', 'aws', 'azure', 'gcp'] as const).map(item => <button key={item} type="button" role="radio" aria-checked={provider === item} disabled={item !== 'all' && !counts[item] && !targets?.[item]}
 					onClick={() => { pauseRotation(); setZone(undefined); onProvider(item); if (selected && item !== 'all' && selected.provider !== item) { onSelectRegion(undefined); } }}>
-					{item !== 'all' ? <i style={{ background: PROVIDER_COLORS[item] }} /> : null}
+					{item !== 'all' ? <ProviderLogo provider={item} size={13} /> : <span className="globe-all-mark" aria-hidden="true" />}
 					{item === 'all' ? 'All providers' : PROVIDER_NAMES[item]}
 					<small>{counts[item] ?? 0}</small>
 				</button>)}
 			</div>
-			<label className="globe-jump"><span className="sr-only">Go to region</span>
-				<select aria-label="Go to region" value={selectedRegion ?? ''} onChange={event => { pauseRotation(); setZone(undefined); onSelectRegion(event.target.value || undefined); }}>
-					<option value="">{shown.length ? 'Go to region…' : 'Choose a region…'}</option>
-					{shown.length ? <optgroup label="Regions in this architecture">{shown.map(region => <option key={region.key} value={region.key}>{regionTitle(region)} · {region.region.code} ({region.resources.length})</option>)}</optgroup> : null}
-					{jumpProviders.map(p => <optgroup key={p} label={'All ' + PROVIDER_NAMES[p] + ' regions'}>
-						{regionsFor(p).filter(region => !model.regions.some(item => item.key === p + ':' + region.code)).map(region => <option key={region.code} value={p + ':' + region.code}>{region.name} · {region.code}</option>)}
-					</optgroup>)}
-				</select>
-			</label>
+			<RegionPicker value={selectedRegion} regions={shown} providers={jumpProviders} onPick={key => { pauseRotation(); setZone(undefined); onSelectRegion(key); }} />
 		</div>
 
 		{(hoverRegion || hoverTarget) && pointer ? <div className="globe-hover" style={{ left: pointer.x + 16, top: pointer.y + 12 }} role="tooltip">
 			{hoverRegion ? <>
-				<div className="globe-hover-head"><i style={{ background: PROVIDER_COLORS[hoverRegion.provider] }} /><b>{hoverRegion.region.name}</b><code>{hoverRegion.region.code}</code></div>
+				<div className="globe-hover-head"><ProviderLogo provider={hoverRegion.provider} size={13} /><b>{hoverRegion.region.name}</b><code>{hoverRegion.region.code}</code></div>
 				<div className="globe-hover-sub">{PROVIDER_NAMES[hoverRegion.provider]} · {hoverRegion.region.city} · <span style={{ color: STATUS_DOT[hoverRegion.status] }}>{STATUS_LABELS[hoverRegion.status]}</span></div>
 				<div className="globe-hover-mix">{hoverRegion.breakdown.slice(0, 4).map(item => <span key={item.label}>{item.count}× {item.label}</span>)}{hoverRegion.breakdown.length > 4 ? <span>+{hoverRegion.breakdown.length - 4} more</span> : null}</div>
 				<div className="globe-hover-foot">{plural(hoverRegion.resources.length, 'resource')}{hoverRegion.zones.length ? ' · ' + plural(hoverRegion.zones.length, 'zone') : ''}</div>
 			</> : hoverTarget ? <>
-				<div className="globe-hover-head"><i style={{ background: PROVIDER_COLORS[hoverTarget.provider] }} /><b>{hoverTarget.name}</b><code>{hoverTarget.code}</code></div>
+				<div className="globe-hover-head"><ProviderLogo provider={hoverTarget.provider} size={13} /><b>{hoverTarget.name}</b><code>{hoverTarget.code}</code></div>
 				<div className="globe-hover-sub">{Object.values(targets ?? {}).includes(hoverTarget.code) ? 'Default region for new ' + PROVIDER_NAMES[hoverTarget.provider] + ' resources' : 'No resources here yet'}</div>
 			</> : null}
 		</div> : arc && pointer ? <div className="globe-hover" style={{ left: pointer.x + 16, top: pointer.y + 12 }} role="tooltip">
@@ -245,7 +238,7 @@ export const DeploymentGlobe = memo(function DeploymentGlobe(props: DeploymentGl
 				<header className="globe-panel-head">
 					<button type="button" className="globe-back" onClick={() => { setZone(undefined); onSelectRegion(undefined); }} aria-label="Back to all regions">‹ All regions</button>
 					<div className="globe-region-title">
-						<span className="globe-badge" style={{ background: PROVIDER_COLORS[(selected ?? placeholder)!.provider] }}>{PROVIDER_NAMES[(selected ?? placeholder)!.provider]}</span>
+						<span className="globe-badge" style={{ background: PROVIDER_COLORS[(selected ?? placeholder)!.provider] }}><ProviderLogo provider={(selected ?? placeholder)!.provider} size={11} />{PROVIDER_NAMES[(selected ?? placeholder)!.provider]}</span>
 						<h3>{selected ? selected.region.name : placeholder!.name}</h3>
 						<p><code>{selected ? selected.region.code : placeholder!.code}</code> · {selected ? selected.region.city : placeholder!.city}{selected?.region.zones ? ' · ' + selected.region.zones + ' availability zones' : ''}</p>
 					</div>
@@ -292,6 +285,7 @@ export const DeploymentGlobe = memo(function DeploymentGlobe(props: DeploymentGl
 function GlobeRegionRow({ region, onSelect }: { region: GlobeRegion; onSelect(): void }) {
 	return <button type="button" className="globe-region-row" onClick={onSelect}>
 		<i style={{ background: PROVIDER_COLORS[region.provider] }} />
+		<ProviderLogo provider={region.provider} />
 		<span className="globe-res-main"><b>{region.region.name}</b><small><code>{region.region.code}</code> · {region.region.city}{region.zones.length ? ' · ' + region.zones.length + ' AZ' : ''}</small></span>
 		<span className="globe-region-count"><b>{region.resources.length}</b><i className={'globe-dot' + (region.status === 'deploying' ? ' is-pulse' : '')} style={{ background: STATUS_DOT[region.status] }} title={STATUS_LABELS[region.status]} /></span>
 	</button>;
