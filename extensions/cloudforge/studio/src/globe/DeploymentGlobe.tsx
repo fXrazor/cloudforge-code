@@ -175,7 +175,7 @@ export const DeploymentGlobe = memo(function DeploymentGlobe(props: DeploymentGl
 	const zoneItem = selected?.zones.find(item => item.key === zone);
 	const listed: readonly GlobeResourceInput[] = zoneItem ? zoneItem.resources : selected?.resources ?? [];
 	const deployingNow = live ? model.regions.flatMap(region => region.resources.filter(item => item.status === 'deploying' || item.status === 'error').map(item => ({ item, region }))).slice(0, 6) : [];
-	const jumpProviders: readonly GlobeProvider[] = provider === 'all' ? (model.providers.length ? model.providers : ['aws', 'azure', 'gcp']) : [provider];
+	const jumpProviders: readonly GlobeProvider[] = provider === 'all' ? ['aws', 'azure', 'gcp'] : [provider];
 
 	const unplacedFiltered = model.unplaced.filter(entry => provider === 'all' || entry.resource.provider === provider || (provider === 'gcp' && entry.resource.provider === 'google'));
 

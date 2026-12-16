@@ -77,7 +77,7 @@ type RingDatum = { lat: number; lng: number; color: string; maxR: number; speed:
 type BeaconDatum = { key: string; lat: number; lng: number };
 /** One glow sprite per region: it breathes slowly, swells on hover and selection, and beats fast while deploying. */
 type Beacon = { sprite: Sprite; base: number; phase: number; speed: number; boost: number; target: number; strength: number };
-type HtmlDatum = { kind: 'zone'; region: GlobeRegion; zone: GlobeZone } | { kind: 'label'; region: GlobeRegion };
+type HtmlDatum = { kind: 'zone'; region: GlobeRegion; zone: GlobeZone } | { kind: 'label'; region: GlobeRegion } | { kind: 'ping'; key: string; lat: number; lng: number; color: string };
 
 function rgba(hex: string, alpha: number): string {
 	const c = new Color(hex);
@@ -199,18 +199,38 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 		.ringMaxRadius(d => (d as RingDatum).maxR)
 		.ringPropagationSpeed(d => (d as RingDatum).speed)
 		.ringRepeatPeriod(d => (d as RingDatum).period)
-		.htmlLat(d => (d as { region: GlobeRegion }).region.lat)
-		.htmlLng(d => (d as { region: GlobeRegion }).region.lng)
+		.htmlLat(d => { const item = d as HtmlDatum; return item.kind === 'ping' ? item.lat : item.region.lat; })
+		.htmlLng(d => { const item = d as HtmlDatum; return item.kind === 'ping' ? item.lng : item.region.lng; })
 		.htmlAltitude(0.02)
 		.htmlTransitionDuration(0)
 		.htmlElement(d => htmlFor(d as HtmlDatum))
 		.onGlobeClick(() => events.onBackgroundClick());
+
+	/**
+	 * The selected location: a solid dot in the provider's colour with two fixed rings and three
+	 * rings that ripple outwards. Pure SVG + CSS, so it stays crisp at any zoom and costs no WebGL.
+	 */
+	function pingFor(color: string): HTMLElement {
+		const wrap = document.createElement('div');
+		wrap.className = 'globe-ping' + (reducedMotion ? ' is-still' : '');
+		wrap.style.setProperty('--ping', color);
+		wrap.setAttribute('aria-hidden', 'true');
+		wrap.innerHTML = '<svg viewBox="-50 -50 100 100">'
+			+ '<circle class="globe-ping-wave" r="40"/><circle class="globe-ping-wave" r="40"/><circle class="globe-ping-wave" r="40"/>'
+			+ '<circle class="globe-ping-ring" r="15"/><circle class="globe-ping-ring is-outer" r="21"/>'
+			+ '<circle class="globe-ping-dot" r="8"/></svg>';
+		return wrap;
+	}
 
 	function htmlFor(d: HtmlDatum): HTMLElement {
 		// globe.gl positions the returned element with its own transform, so the visible marker is a
 		// child of a zero-size anchor and carries its own offset.
 		const anchor = document.createElement('div');
 		anchor.className = 'globe-html-anchor';
+		if (d.kind === 'ping') {
+			anchor.append(pingFor(d.color));
+			return anchor;
+		}
 		const el = document.createElement('button');
 		anchor.append(el);
 		el.type = 'button';
@@ -221,7 +241,7 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			el.className = 'globe-zone-chip' + (data?.selectedZone === d.zone.key ? ' is-active' : '');
 			// Chips sit in a row under the region in screen space, so they never overlap at any zoom.
 			const index = d.region.zones.indexOf(d.zone);
-			el.style.transform = `translate(calc(-50% + ${Math.round((index - (d.region.zones.length - 1) / 2) * 104)}px), 16px)`;
+			el.style.transform = `translate(calc(-50% + ${Math.round((index - (d.region.zones.length - 1) / 2) * 104)}px), 40px)`;
 			el.style.setProperty('--status', STATUS_COLORS[d.zone.status]);
 			el.innerHTML = '<i></i>';
 			const text = document.createElement('span');
@@ -286,7 +306,6 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			const deploying = region.status === 'deploying' || (next.live && region.status === 'queued');
 			if (deploying) { rings.push({ lat: region.lat, lng: region.lng, color: STATUS_COLORS[region.status], maxR: region.status === 'deploying' ? 5 : 3, speed: 2.4, period: region.status === 'deploying' ? 700 : 1400 }); }
 			else if (region.status === 'error') { rings.push({ lat: region.lat, lng: region.lng, color: STATUS_COLORS.error, maxR: 3.5, speed: 1.6, period: 1600 }); }
-			if (region.key === next.selected) { rings.push({ lat: region.lat, lng: region.lng, color: colorOf(region), maxR: 4, speed: 1.4, period: 1800 }); }
 		}
 		globe.ringsData(reducedMotion ? rings.map(ring => ({ ...ring, period: 0 })) : rings);
 		const signature = next.regions.map(region => region.key + '@' + region.lat.toFixed(2) + ',' + region.lng.toFixed(2)).join('|');
@@ -303,10 +322,13 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			beacon.base = 5 + 7 * Math.sqrt(region.resources.length / maxCount);
 			beacon.speed = region.status === 'deploying' ? 3.2 : region.status === 'error' ? 1.8 : 1;
 			beacon.strength = dim ? 0.12 : current === 'dark' ? 0.75 : 0.55;
-			beacon.target = region.key === next.selected ? 0.9 : region.key === next.hovered ? 0.6 : 0;
+			beacon.target = region.key === next.selected ? 0.25 : region.key === next.hovered ? 0.6 : 0;
 		}
 		const selected = next.regions.find(region => region.key === next.selected);
-		const html: HtmlDatum[] = selected ? [{ kind: 'label', region: selected }, ...selected.zones.map(zone => ({ kind: 'zone' as const, region: selected, zone }))] : [];
+		const target = selected ? undefined : next.targets.find(item => item.key === next.selected);
+		const ping: HtmlDatum[] = selected ? [{ kind: 'ping', key: selected.key, lat: selected.lat, lng: selected.lng, color: PROVIDER_COLORS[selected.provider] }]
+			: target ? [{ kind: 'ping', key: target.key, lat: target.lat, lng: target.lng, color: PROVIDER_COLORS[target.provider] }] : [];
+		const html: HtmlDatum[] = [...ping, ...(selected ? [{ kind: 'label' as const, region: selected }, ...selected.zones.map(zone => ({ kind: 'zone' as const, region: selected, zone }))] : [])];
 		globe.htmlElementsData(html);
 	}
 

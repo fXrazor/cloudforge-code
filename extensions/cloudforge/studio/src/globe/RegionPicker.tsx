@@ -38,11 +38,14 @@ export function RegionPicker({ value, regions, providers, onPick }: { value?: st
 	const root = useRef<HTMLDivElement>(null);
 
 	const options = useMemo(() => {
-		const used: Option[] = regions.map(region => ({ key: region.key, provider: region.provider, name: region.region.name, code: region.region.code, city: region.region.city, count: region.resources.length, group: 'In this architecture' }));
-		const rest: Option[] = providers.flatMap(provider => regionsFor(provider).filter(region => !regions.some(item => item.key === provider + ':' + region.code))
-			.map(region => ({ key: provider + ':' + region.code, provider, name: region.name, code: region.code, city: region.city, group: 'All ' + PROVIDER_NAMES[provider] + ' regions' })));
+		// The full catalogue for each provider, in catalogue order. Regions this architecture uses carry
+		// their resource count; the side panel already lists only the used ones.
+		const counts = new Map(regions.map(region => [region.key, region.resources.length]));
+		const all: Option[] = providers.flatMap(provider => {
+			const catalogue = regionsFor(provider);
+			return catalogue.map(region => ({ key: provider + ':' + region.code, provider, name: region.name, code: region.code, city: region.city, count: counts.get(provider + ':' + region.code), group: PROVIDER_NAMES[provider] + ' · ' + catalogue.length + ' regions' }));
+		});
 		const q = query.trim().toLowerCase();
-		const all = [...used, ...rest];
 		return q ? all.filter(option => (option.name + ' ' + option.code + ' ' + option.city + ' ' + PROVIDER_NAMES[option.provider]).toLowerCase().includes(q)) : all;
 	}, [regions, providers, query]);
 
