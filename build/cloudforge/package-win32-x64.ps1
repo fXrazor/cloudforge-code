@@ -10,7 +10,10 @@ param(
     [ValidatePattern('^$|^[0-9a-fA-F]{40}$')][string]$SignCertificateThumbprint = '',
     [string]$SignTimestampUrl = 'https://timestamp.digicert.com',
     [switch]$RequireSignedService,
-    [switch]$UseBuiltDesktop
+    [switch]$UseBuiltDesktop,
+    # CloudForge AI Studio engine: cloudforge-agent/packages/cloudforge/dist after `bun run build` and
+    # `bun run bundle` (cloudforge-agent.exe, studio/, plugin/, context/). Copied to resources/app/cloudforge-agent.
+    [string]$AgentEngineDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -214,6 +217,29 @@ try {
         --protocol 1 --desktop-commit $productCommit --app-directory $app
     if ($LASTEXITCODE -ne 0) { throw 'CloudForge service staging failed.' }
 
+    if ($AgentEngineDir) {
+        $agentSource = (Resolve-Path -LiteralPath $AgentEngineDir).ProviderPath
+        foreach ($requiredRel in @('cloudforge-agent.exe', 'cloudforge-agent.json', 'studio/cloudforge-agent-studio.cjs', 'plugin/index.js', 'context/cloudforge-context-mcp.mjs')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $agentSource $requiredRel) -PathType Leaf)) {
+                throw "Missing AI Studio engine file: $requiredRel in $agentSource"
+            }
+        }
+        $agentManifest = Get-Content -LiteralPath (Join-Path $agentSource 'cloudforge-agent.json') -Raw | ConvertFrom-Json
+        if ($agentManifest.target -cne 'windows-x64') {
+            throw "The AI Studio engine was built for $($agentManifest.target), not windows-x64."
+        }
+        $agentTarget = Join-Path $app 'cloudforge-agent'
+        if (Test-Path -LiteralPath $agentTarget) { Remove-Item -LiteralPath $agentTarget -Recurse -Force }
+        New-Item -ItemType Directory -Path $agentTarget | Out-Null
+        foreach ($item in @('cloudforge-agent.exe', 'cloudforge-agent.json', 'studio', 'plugin', 'context')) {
+            Copy-Item -LiteralPath (Join-Path $agentSource $item) -Destination $agentTarget -Recurse
+        }
+        $agentHash = (Get-FileHash -LiteralPath (Join-Path $agentTarget 'cloudforge-agent.exe')).Hash.ToLowerInvariant()
+        if ($agentHash -cne $agentManifest.sha256) {
+            throw "The copied AI Studio engine SHA-256 is $agentHash. Expected $($agentManifest.sha256)."
+        }
+    }
+
     # Gate the payload immediately before Inno packages it. Any step that rewrites the staged
     # executable (such as the optional Authenticode signing pass above) must run before this check,
     # which fails if the executable no longer matches its manifest or the pinned build inputs.
@@ -236,6 +262,7 @@ try {
         ServiceCommit = $ServiceCommit
         ServiceSha256 = $hash
         ServiceSigned = $serviceSigned
+        AgentEngineSha256 = if ($AgentEngineDir) { $agentHash } else { '' }
         VsixSha256 = $vsixHash
         JsonCrackSha256 = $jsonCrackHash
     } | ConvertTo-Json
