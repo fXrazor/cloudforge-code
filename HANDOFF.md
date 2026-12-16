@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## CloudForge AI Studio phase B: context graph + plugin — 16 December 2026
+
+- Repo `fXrazor/cloudforge-agent` (local `Z:\cloudforge-agent`), branch `cloudforge-context`, PR #2 stacked on PR #1. Not merged.
+- `packages/cloudforge-context`: one JSON graph of the architecture (engine graph from `read_architecture_context` when given, `.tf` scan otherwise), variables/outputs/providers, areas and `SKILL.md` sections. Six read-only tools (`cloudforge_brief`, `_search`, `_node`, `_neighbors`, `_path`, `_skill`) with token budgets and "already sent" per conversation; stdio MCP server bundled for Node (`bun run build`) for the Claude/Codex harnesses. `bun run measure` compares with loading everything (15x on a 397-block folder, 66x on 2,000 blocks, 2.4x on a 15-block fixture).
+- `packages/cloudforge-plugin`: registers the tools, Architect/Teach agents + Reviewer subagent (no file edits), grounding added to OpenCode's own agents, `permission.evaluate` guard denies direct `.tf/.tfvars/.tfstate/.tf.json` edits, ships the 8 CloudForge built-in skills (generated from backend `service/src/skills.rs`; keep in step).
+- `Engine.start({ plugin: { dir, options } })` loads it.
+- Still to do (phase C): Studio writes the engine context JSON for `engineFile`; register the context MCP server for Claude and Codex in the Agent Host; proposal tool so agents can change Terraform through the review queue. Phase D ships the plugin dir with the exe.
+- Windows checklist: project files `agent-studio/PHASE-B-TEST-CHECKLIST.md`.
+
 ## CloudForge AI Studio phase A: OpenCode engine — 15 December 2026
 
 Plan: Claude Docs "CloudForge AI Studio: our own OpenCode inside CloudForge" (https://claude.ai/artifact/DPu4CkWfefVyajHy91Nitw). Dale chose "Start phase A now" on 15 Dec. The Studio will front Code OSS's built-in Agent Host (`src/vs/platform/agentHost`, already has Claude and Codex harnesses, off in CloudForge because `product.json` has no `agentSdks`), plus a new OpenCode harness driving our engine.
