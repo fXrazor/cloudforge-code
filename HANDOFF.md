@@ -8,6 +8,31 @@ Codex coordinated `codex/forge-e-dec16` in `C:/Users/dalep/.codex/worktrees/forg
 
 Verified 464 desktop extension tests, backend protocol fixtures, JavaScript syntax, PowerShell parsing, packaging path rejection and simulated Cargo paths for development and release. No installer was built or copied. Next time, stage a clean `E:\CFStage\code-<shortsha>` checkout, build the paired service under `E:\CFStage\service-<shortsha>` and confirm the installer destination before copying.
 
+## CloudForge AI Studio phase A: OpenCode engine — 15 December 2026
+
+Plan: Claude Docs "CloudForge AI Studio: our own OpenCode inside CloudForge" (https://claude.ai/artifact/DPu4CkWfefVyajHy91Nitw). Dale chose "Start phase A now" on 15 Dec. The Studio will front Code OSS's built-in Agent Host (`src/vs/platform/agentHost`, already has Claude and Codex harnesses, off in CloudForge because `product.json` has no `agentSdks`), plus a new OpenCode harness driving our engine.
+
+- Engine lives in **fXrazor/cloudforge-agent** (Dale's OpenCode fork, renamed from fXrazor/opencode on 15 Dec; local clone Z:\cloudforge-agent), branch `cloudforge-engine`, PR fXrazor/cloudforge-agent#1 (base `dev`, OpenCode 2.5.1 at aca7662f). Its upstream CI needs Blacksmith runners, so checks stay queued on the fork; run `bun test` in `packages/cloudforge` instead.
+- Only `packages/cloudforge` (`@cloudforge/agent-engine`) is added. `src/engine.ts` (plain Node, importable from the extension) starts `cloudforge-agent serve --stdio --port 0` with a per-launch password, all OpenCode folders under CloudForge's data root, and CloudForge config via `OPENCODE_CONFIG_CONTENT`: no updates/sharing/pairing/Zen/OpenCode web search, no project `opencode.json` or `~/.claude`, and `tool.use` policy denies terraform/tofu/terragrunt apply, destroy, import, state edits, force-unlock and any `-auto-approve`.
+- Build: `cd packages/cloudforge && bun run build` → `dist/cloudforge-agent.exe` (~252 MB, windows-x64, cross-builds from Linux) + `dist/cloudforge-agent.json` (SHA-256). `bun run smoke` checks a built engine without a model. Needs Bun 1.4.4.
+- `--port 0` matters: without it the engine takes 4096 and fails beside a separate OpenCode install.
+- Next (phase B): CloudForge plugin (agents, grounded tools over `cloudforge.mcp`, permission hooks, skill pack); then the Agent Host OpenCode harness and Studio entry points (phase C).
+
+## Agent Studio phase 1: grounded agent — 15 December 2026
+
+Branch `claude/project-thread-29r313` (desktop) paired with backend branch `claude/project-thread-29r313` (service methods). Plan: Claude Docs "CloudForge Agent Studio plan" (https://claude.ai/artifact/NzcbF37S4KMFVYwvFCJwri), Dale approved phase 1 on 15 Dec.
+
+What it is: CloudForge's own agent, in a new **CloudForge Agent** activity bar view (`cloudforge.agent`), independent of VS Code's chat view and of Copilot. The model proposes; the Rust service decides.
+- `src/agent/agentModel.ts` (pure): tool definitions, system prompt (grounding rules + engine Architecture Brief + skills from `selectTerraformSkills`), verifier parsing, evidence check (addresses cited in backticks that exist neither in the brief nor in the proposed files are flagged), safe Markdown.
+- `src/agent/agentLoop.ts` (pure): tool loop. Tools: `read_architecture_brief`, `read_resource`, `read_file`, `search_resource_types`, `describe_resource_type`, and in Build mode only `propose_changes`. Every change set goes through `agentVerifyChangeSet`; failures go back to the model with exact findings; stops after 3 failed verifications or 14 steps.
+- `src/agent/agentView.ts` (pure): panel HTML (nonce CSP), items: messages, tool cards, verification card with checks, Send to review / Discard.
+- `src/agent/agentStudio.ts`: WebviewView provider, adapts any `vscode.lm` chat model (CloudForge AI Providers first, then others) with tool calling. Ask mode (default) never offers a change tool. "Send to review" calls the existing `submitProposal` (origin `agent:cloudforge`), so applying stays in Learning Studio → Proposals. Wired from `activateLearning`.
+- Commands: `cloudforge.agent.open`, `cloudforge.agent.improve`, `cloudforge.agent.explain`.
+- Core change (small, unavoidable): broker allowlists for the 6 new service methods in `src/vs/code/electron-main/cloudForgeService.ts`, `cloudForgeServiceChannel.ts` (param validation, `CLOUDFORGE:` marker) and `src/vs/workbench/electron-browser/cloudForgeService.contribution.ts` (architecture-scoped vs catalogue-like). Test added in `src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts`.
+- Checks here: `node --test test/agentStudio.test.ts` 14/14, `editorTabIcons`, `learning`, `aiProviders` pass; extension type check (tsc 6, vscode.d.ts) clean; core files show no type errors in a targeted tsc run. Not run: the electron-main mocha suite, a Windows build, a live model.
+- Not in phase 1 (next phases): ghost nodes on the canvas, per-turn Restore Center checkpoints, `@resource` mentions, Plan/Review/Teach modes, vendored full Skill Pack, Rust rule packs for Improve, `tofu validate` inside the verifier (today: syntax, secrets, duplicates, references, provider schema).
+- Test checklist: project files `agent-studio/TEST-CHECKLIST.md`.
+
 ## Deploy panel refinement, Template Library speed/stability/guides & 10 new templates — 15 December 2026
 
 - **Desktop worktree & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (base `d93093851b45`).

@@ -1033,6 +1033,24 @@
 				"command": "cloudforge.finops.clearPriceCache",
 				"title": "%command.finops.clearPriceCache%",
 				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.agent.open",
+				"title": "%command.agent.open%",
+				"category": "%displayName%",
+				"icon": "$(sparkle)"
+			},
+			{
+				"command": "cloudforge.agent.improve",
+				"title": "%command.agent.improve%",
+				"category": "%displayName%",
+				"icon": "$(lightbulb-sparkle)"
+			},
+			{
+				"command": "cloudforge.agent.explain",
+				"title": "%command.agent.explain%",
+				"category": "%displayName%",
+				"icon": "$(comment-discussion)"
 			}
 		],
 		"languageModelChatProviders": [
@@ -1229,6 +1247,14 @@
 					"name": "%view.finops%",
 					"type": "webview",
 					"icon": "resources/finops/finops-mark.svg"
+				}
+			],
+			"cloudforge-agent": [
+				{
+					"type": "webview",
+					"id": "cloudforge.agent",
+					"name": "%view.agent%",
+					"icon": "resources/agent/agent-mark.svg"
 				}
 			]
 		},
@@ -2029,6 +2055,11 @@
 					"id": "cloudforge",
 					"title": "%viewContainer.cloudforge%",
 					"icon": "resources/cloudforge-activity.svg"
+				},
+				{
+					"id": "cloudforge-agent",
+					"title": "%viewContainer.agent%",
+					"icon": "resources/agent/agent-mark.svg"
 				},
 				{
 					"id": "cloudforge-restore",

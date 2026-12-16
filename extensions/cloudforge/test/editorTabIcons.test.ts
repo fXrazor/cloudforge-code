@@ -45,7 +45,7 @@ test('activity bar marks are square and cropped to the glyph', () => {
 	for (const containers of Object.values(pkg.contributes.viewsContainers) as { icon: string }[][]) {
 		for (const container of containers) { icons.add(container.icon); }
 	}
-	for (const icon of ['resources/deploy/deploy-mark.svg', 'resources/finops/finops-mark.svg', 'resources/history/restore-mark.svg', 'resources/providers/providers-mark.svg', 'resources/templates/templates-mark.svg', 'resources/cloudforge-activity.svg']) {
+	for (const icon of ['resources/agent/agent-mark.svg', 'resources/deploy/deploy-mark.svg', 'resources/finops/finops-mark.svg', 'resources/history/restore-mark.svg', 'resources/providers/providers-mark.svg', 'resources/templates/templates-mark.svg', 'resources/cloudforge-activity.svg']) {
 		assert.ok(icons.has(icon), `${icon} is an activity bar icon`);
 		const viewBox = /viewBox="([^"]+)"/.exec(readFileSync(join(root, icon), 'utf8'))?.[1].split(/\s+/).map(Number);
 		assert.ok(viewBox && viewBox.length === 4 && viewBox[2] === viewBox[3], `${icon} has a square viewBox`);

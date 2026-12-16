@@ -71,6 +71,7 @@ export type CloudForgeServiceMethod =
 	| 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup'
 	| 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint'
 	| 'getLearningRecord' | 'saveLearningRecord' | 'submitProposal' | 'reviewProposal'
+	| 'agentArchitectureBrief' | 'agentReadResource' | 'agentReadFile' | 'agentDescribeSchema' | 'agentSearchTypes' | 'agentVerifyChangeSet'
 	| 'issueMcpGrant' | 'listMcpGrants' | 'revokeMcpGrant'
 	| 'listTemplates' | 'getTemplateDetails' | 'checkTemplateCompatibility' | 'listTemplateSources' | 'templateStorePath' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage'
 	| 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage'

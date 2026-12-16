@@ -191,5 +191,10 @@
 	"config.pricing.aws": "Look up AWS list prices for the cost estimate with the signed-in AWS CLI (`aws pricing get-products`, read-only, needs `pricing:GetProducts`). AWS lists prices in USD only.",
 	"config.pricing.google": "Look up Google Cloud list prices for the cost estimate from the Cloud Billing Catalog API, using a `gcloud auth print-access-token` token (read-only).",
 	"config.finops.canvasCostBadges": "Show each resource's estimated monthly list price on the design canvas. The estimate is for the saved Terraform files; a resource with a part CloudForge cannot price shows \"at least\" the priced part.",
-	"config.finops.convertCurrencies": "When an estimate has totals in more than one currency (AWS lists USD only), also show one approximate combined total in `#cloudforge.pricing.currency#`, converted at the European Central Bank's daily euro reference rates and labelled as converted. Fetches only that public rates file, once a day. Line items are never converted."
+	"config.finops.convertCurrencies": "When an estimate has totals in more than one currency (AWS lists USD only), also show one approximate combined total in `#cloudforge.pricing.currency#`, converted at the European Central Bank's daily euro reference rates and labelled as converted. Fetches only that public rates file, once a day. Line items are never converted.",
+	"viewContainer.agent": "CloudForge Agent",
+	"view.agent": "Agent",
+	"command.agent.open": "Open Agent",
+	"command.agent.improve": "Ask the Agent How to Improve This Architecture",
+	"command.agent.explain": "Ask the Agent to Explain This Architecture"
 }
