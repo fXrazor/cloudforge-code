@@ -16,7 +16,7 @@
 import Globe, { type GlobeInstance } from 'globe.gl';
 import { feature } from 'topojson-client';
 import countries from 'world-atlas/countries-110m.json';
-import { AdditiveBlending, CanvasTexture, Color, MeshPhongMaterial, NormalBlending, Sprite, SpriteMaterial, type Object3D } from 'three';
+import { AdditiveBlending, CanvasTexture, Color, Mesh, MeshBasicMaterial, MeshPhongMaterial, NormalBlending, PlaneGeometry, SRGBColorSpace, Sprite, SpriteMaterial, type Object3D } from 'three';
 import { PROVIDER_COLORS, type GlobeProvider } from './cloudRegions.ts';
 import type { GlobeArc, GlobeArcKind, GlobeRegion, GlobeStatus, GlobeZone } from './globeModel.ts';
 
@@ -74,10 +74,10 @@ export interface GlobeScene {
 
 type PointDatum = { kind: 'region'; region: GlobeRegion } | { kind: 'target'; key: string; provider: GlobeProvider; lat: number; lng: number; label: string };
 type RingDatum = { lat: number; lng: number; color: string; maxR: number; speed: number; period: number };
-type BeaconDatum = { key: string; lat: number; lng: number };
+type BeaconDatum = { key: string; lat: number; lng: number; ping?: boolean };
 /** One glow sprite per region: it breathes slowly, swells on hover and selection, and beats fast while deploying. */
 type Beacon = { sprite: Sprite; base: number; phase: number; speed: number; boost: number; target: number; strength: number };
-type HtmlDatum = { kind: 'zone'; region: GlobeRegion; zone: GlobeZone } | { kind: 'label'; region: GlobeRegion } | { kind: 'ping'; key: string; lat: number; lng: number; color: string };
+type HtmlDatum = { kind: 'zone'; region: GlobeRegion; zone: GlobeZone } | { kind: 'label'; region: GlobeRegion };
 
 function rgba(hex: string, alpha: number): string {
 	const c = new Color(hex);
@@ -132,6 +132,41 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 		}
 		return beacon.sprite;
 	}
+	// ---- Selection ping ------------------------------------------------------------------------
+	// A flat disc on the surface (dot, two fixed rings, three ripples) drawn into a canvas texture
+	// each frame. It lies under the spikes, arcs, glow and labels so it marks without shouting.
+	const pingCanvas = document.createElement('canvas');
+	pingCanvas.width = pingCanvas.height = 256;
+	const pingCtx = pingCanvas.getContext('2d')!;
+	const pingTexture = new CanvasTexture(pingCanvas);
+	pingTexture.colorSpace = SRGBColorSpace;
+	const pingMaterial = new MeshBasicMaterial({ map: pingTexture, transparent: true, depthWrite: false });
+	const pingMesh = new Mesh(new PlaneGeometry(16, 16), pingMaterial);
+	pingMesh.renderOrder = 1;
+	let pingColor = '#ffffff';
+	function drawPing(now: number) {
+		const ctx = pingCtx;
+		const c = 128;
+		ctx.clearRect(0, 0, 256, 256);
+		ctx.strokeStyle = ctx.fillStyle = pingColor;
+		for (let i = 0; i < 3; i++) {
+			const t = reducedMotion ? 0.55 + i * 0.15 : ((now / 2600 + i / 3) % 1);
+			ctx.globalAlpha = (1 - t) * 0.55;
+			ctx.lineWidth = 5 - 3.5 * t;
+			ctx.beginPath(); ctx.arc(c, c, 22 + t * 100, 0, Math.PI * 2); ctx.stroke();
+		}
+		ctx.globalAlpha = 0.85; ctx.lineWidth = 6;
+		ctx.beginPath(); ctx.arc(c, c, 38, 0, Math.PI * 2); ctx.stroke();
+		ctx.globalAlpha = 0.5; ctx.lineWidth = 3.5;
+		ctx.beginPath(); ctx.arc(c, c, 52, 0, Math.PI * 2); ctx.stroke();
+		ctx.globalAlpha = 1;
+		ctx.beginPath(); ctx.arc(c, c, 20, 0, Math.PI * 2); ctx.fill();
+		ctx.lineWidth = 5; ctx.strokeStyle = '#ffffff';
+		ctx.beginPath(); ctx.arc(c, c, 20, 0, Math.PI * 2); ctx.stroke();
+		pingTexture.needsUpdate = true;
+	}
+	let pingKey: string | undefined;
+
 	let frame = 0;
 	let last = performance.now();
 	const animate = (now: number) => {
@@ -145,6 +180,7 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			beacon.sprite.scale.set(scale, scale, 1);
 			beacon.sprite.material.opacity = Math.min(1, beacon.strength * (0.78 + wave * 0.14 + beacon.boost * 0.35));
 		}
+		if (pingKey) { drawPing(now); }
 		frame = requestAnimationFrame(animate);
 	};
 	frame = requestAnimationFrame(animate);
@@ -183,8 +219,8 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 		.pointLabel(() => '')
 		.onPointClick(d => { const p = d as PointDatum; events.onRegionClick(p.kind === 'region' ? p.region.key : p.key); })
 		.onPointHover(d => { const p = d as PointDatum | null; events.onRegionHover(p ? (p.kind === 'region' ? p.region.key : p.key) : undefined); })
-		.objectLat(d => (d as BeaconDatum).lat).objectLng(d => (d as BeaconDatum).lng).objectAltitude(0.004).objectFacesSurface(false)
-		.objectThreeObject(d => beaconFor((d as BeaconDatum).key) as Object3D)
+		.objectLat(d => (d as BeaconDatum).lat).objectLng(d => (d as BeaconDatum).lng).objectAltitude(d => (d as BeaconDatum).ping ? 0.002 : 0.004).objectFacesSurface(true)
+		.objectThreeObject(d => ((d as BeaconDatum).ping ? pingMesh : beaconFor((d as BeaconDatum).key)) as Object3D)
 		.objectLabel(() => '')
 		// The glow is the region's larger hit target.
 		.onObjectClick(d => events.onRegionClick((d as BeaconDatum).key))
@@ -199,38 +235,18 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 		.ringMaxRadius(d => (d as RingDatum).maxR)
 		.ringPropagationSpeed(d => (d as RingDatum).speed)
 		.ringRepeatPeriod(d => (d as RingDatum).period)
-		.htmlLat(d => { const item = d as HtmlDatum; return item.kind === 'ping' ? item.lat : item.region.lat; })
-		.htmlLng(d => { const item = d as HtmlDatum; return item.kind === 'ping' ? item.lng : item.region.lng; })
+		.htmlLat(d => (d as HtmlDatum).region.lat)
+		.htmlLng(d => (d as HtmlDatum).region.lng)
 		.htmlAltitude(0.02)
 		.htmlTransitionDuration(0)
 		.htmlElement(d => htmlFor(d as HtmlDatum))
 		.onGlobeClick(() => events.onBackgroundClick());
-
-	/**
-	 * The selected location: a solid dot in the provider's colour with two fixed rings and three
-	 * rings that ripple outwards. Pure SVG + CSS, so it stays crisp at any zoom and costs no WebGL.
-	 */
-	function pingFor(color: string): HTMLElement {
-		const wrap = document.createElement('div');
-		wrap.className = 'globe-ping' + (reducedMotion ? ' is-still' : '');
-		wrap.style.setProperty('--ping', color);
-		wrap.setAttribute('aria-hidden', 'true');
-		wrap.innerHTML = '<svg viewBox="-50 -50 100 100">'
-			+ '<circle class="globe-ping-wave" r="40"/><circle class="globe-ping-wave" r="40"/><circle class="globe-ping-wave" r="40"/>'
-			+ '<circle class="globe-ping-ring" r="15"/><circle class="globe-ping-ring is-outer" r="21"/>'
-			+ '<circle class="globe-ping-dot" r="8"/></svg>';
-		return wrap;
-	}
 
 	function htmlFor(d: HtmlDatum): HTMLElement {
 		// globe.gl positions the returned element with its own transform, so the visible marker is a
 		// child of a zero-size anchor and carries its own offset.
 		const anchor = document.createElement('div');
 		anchor.className = 'globe-html-anchor';
-		if (d.kind === 'ping') {
-			anchor.append(pingFor(d.color));
-			return anchor;
-		}
 		const el = document.createElement('button');
 		anchor.append(el);
 		el.type = 'button';
@@ -241,7 +257,7 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			el.className = 'globe-zone-chip' + (data?.selectedZone === d.zone.key ? ' is-active' : '');
 			// Chips sit in a row under the region in screen space, so they never overlap at any zoom.
 			const index = d.region.zones.indexOf(d.zone);
-			el.style.transform = `translate(calc(-50% + ${Math.round((index - (d.region.zones.length - 1) / 2) * 104)}px), 40px)`;
+			el.style.transform = `translate(calc(-50% + ${Math.round((index - (d.region.zones.length - 1) / 2) * 104)}px), 24px)`;
 			el.style.setProperty('--status', STATUS_COLORS[d.zone.status]);
 			el.innerHTML = '<i></i>';
 			const text = document.createElement('span');
@@ -308,11 +324,18 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			else if (region.status === 'error') { rings.push({ lat: region.lat, lng: region.lng, color: STATUS_COLORS.error, maxR: 3.5, speed: 1.6, period: 1600 }); }
 		}
 		globe.ringsData(reducedMotion ? rings.map(ring => ({ ...ring, period: 0 })) : rings);
-		const signature = next.regions.map(region => region.key + '@' + region.lat.toFixed(2) + ',' + region.lng.toFixed(2)).join('|');
+		const selected = next.regions.find(region => region.key === next.selected);
+		const target = selected ? undefined : next.targets.find(item => item.key === next.selected);
+		const pinged = selected ? { key: selected.key, lat: selected.lat, lng: selected.lng, color: PROVIDER_COLORS[selected.provider] }
+			: target ? { key: target.key, lat: target.lat, lng: target.lng, color: PROVIDER_COLORS[target.provider] } : undefined;
+		pingKey = pinged?.key;
+		if (pinged) { pingColor = pinged.color; drawPing(performance.now()); }
+		const signature = next.regions.map(region => region.key + '@' + region.lat.toFixed(2) + ',' + region.lng.toFixed(2)).join('|') + '#' + (pinged ? pinged.key + '@' + pinged.lat.toFixed(2) + ',' + pinged.lng.toFixed(2) : '');
 		if (signature !== beaconSignature) {
 			beaconSignature = signature;
 			for (const key of [...beacons.keys()]) { if (!next.regions.some(region => region.key === key)) { beacons.get(key)!.sprite.material.dispose(); beacons.delete(key); } }
-			globe.objectsData(next.regions.map(region => ({ key: region.key, lat: region.lat, lng: region.lng })));
+			const objects: BeaconDatum[] = next.regions.map(region => ({ key: region.key, lat: region.lat, lng: region.lng }));
+			globe.objectsData(pinged ? [{ key: pinged.key, lat: pinged.lat, lng: pinged.lng, ping: true }, ...objects] : objects);
 		}
 		for (const region of next.regions) {
 			beaconFor(region.key);
@@ -321,14 +344,11 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			beacon.sprite.material.color = new Color(colorOf(region));
 			beacon.base = 5 + 7 * Math.sqrt(region.resources.length / maxCount);
 			beacon.speed = region.status === 'deploying' ? 3.2 : region.status === 'error' ? 1.8 : 1;
-			beacon.strength = dim ? 0.12 : current === 'dark' ? 0.75 : 0.55;
-			beacon.target = region.key === next.selected ? 0.25 : region.key === next.hovered ? 0.6 : 0;
+			// The selected region's glow steps back so the ping underneath keeps its provider colour.
+			beacon.strength = dim ? 0.12 : region.key === next.selected ? 0.25 : current === 'dark' ? 0.75 : 0.55;
+			beacon.target = region.key === next.selected ? 0 : region.key === next.hovered ? 0.6 : 0;
 		}
-		const selected = next.regions.find(region => region.key === next.selected);
-		const target = selected ? undefined : next.targets.find(item => item.key === next.selected);
-		const ping: HtmlDatum[] = selected ? [{ kind: 'ping', key: selected.key, lat: selected.lat, lng: selected.lng, color: PROVIDER_COLORS[selected.provider] }]
-			: target ? [{ kind: 'ping', key: target.key, lat: target.lat, lng: target.lng, color: PROVIDER_COLORS[target.provider] }] : [];
-		const html: HtmlDatum[] = [...ping, ...(selected ? [{ kind: 'label' as const, region: selected }, ...selected.zones.map(zone => ({ kind: 'zone' as const, region: selected, zone }))] : [])];
+		const html: HtmlDatum[] = selected ? [{ kind: 'label', region: selected }, ...selected.zones.map(zone => ({ kind: 'zone' as const, region: selected, zone }))] : [];
 		globe.htmlElementsData(html);
 	}
 
@@ -362,6 +382,9 @@ export function createGlobeScene(element: HTMLElement, theme: GlobeTheme, events
 			for (const beacon of beacons.values()) { beacon.sprite.material.dispose(); }
 			beacons.clear();
 			glow.dispose();
+			pingTexture.dispose();
+			pingMaterial.dispose();
+			pingMesh.geometry.dispose();
 			globe.pauseAnimation();
 			globe.pointsData([]).arcsData([]).ringsData([]).htmlElementsData([]).objectsData([]).hexPolygonsData([]);
 			globe._destructor();
