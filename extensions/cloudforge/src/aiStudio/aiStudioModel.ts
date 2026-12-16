@@ -180,6 +180,38 @@ export function bridgeModelKey(vendor: string, id: string): string {
 export const BRIDGE_PROVIDER_ID = 'cloudforge';
 export const BRIDGE_KEY_ENV = 'CLOUDFORGE_MODEL_BRIDGE_KEY';
 
+/**
+ * Subscriptions AI Studio can use besides the bridge. Claude runs the Claude Code login on this computer through the
+ * engine's Claude Agent provider (Claude Code's own tools are switched off; only CloudForge's tools and edit guard
+ * apply). ChatGPT is "Sign in with ChatGPT", which brings the Codex models.
+ */
+export type StudioAccountId = 'claude' | 'chatgpt';
+export interface StudioAccount {
+	readonly id: StudioAccountId;
+	readonly providerID: string;
+	readonly name: string;
+	readonly connected: boolean;
+	readonly problem?: { readonly message: string; readonly url?: string };
+}
+
+const PROVIDER_LABEL: Readonly<Record<string, string>> = { 'claude-agent': 'Claude', openai: 'ChatGPT' };
+
+/**
+ * The models the picker offers: CloudForge's bridge models, plus the models of a subscription that is connected and
+ * has no open problem, when subscriptions are allowed. Anything else the engine lists (for example Bedrock from AWS
+ * keys, or OpenAI from an API key in the environment) is never offered.
+ */
+export function allowedModels<M extends { readonly providerID: string }>(models: readonly M[], accounts: readonly StudioAccount[], subscriptions: boolean): M[] {
+	const usable = new Set(subscriptions ? accounts.filter(a => a.connected && !a.problem).map(a => a.providerID) : []);
+	return models.filter(m => m.providerID === BRIDGE_PROVIDER_ID || usable.has(m.providerID));
+}
+
+/** Picker label: subscription models say where they come from. */
+export function modelLabel(model: { readonly providerID: string; readonly name: string }): string {
+	const source = PROVIDER_LABEL[model.providerID];
+	return source ? `${source} · ${model.name}` : model.name;
+}
+
 /** The engine `providers` entry for the bridge. The engine only lists it once `BRIDGE_KEY_ENV` is set. */
 export function bridgeProviderConfig(baseURL: string, models: readonly BridgeModel[]): Record<string, unknown> {
 	return {

@@ -21,6 +21,7 @@ import {
 	StatusBarAlignment,
 	Uri,
 	ViewColumn,
+	ProgressLocation,
 	commands,
 	env,
 	l10n,
@@ -37,6 +38,9 @@ import { buildMcpServerLaunchConfig, parseIssuedMcpGrant } from '../learning/mod
 import {
 	BRIDGE_KEY_ENV,
 	BRIDGE_PROVIDER_ID,
+	allowedModels,
+	modelLabel,
+	type StudioAccount,
 	answerPermission,
 	applyEvent,
 	architectureFolder,
@@ -50,7 +54,7 @@ import {
 	type StudioEvent,
 	type Transcript
 } from './aiStudioModel.ts';
-import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
+import { QUICK_ACTIONS, renderAccounts, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 import { addComment, canvasComments, commentsFileFor, nodeAddress, readComments, replyToComment, resolveComment, type StoredComment } from './canvasComments.ts';
 import type { CanvasCommentAction, CanvasComments } from '../canvas/protocol.ts';
@@ -97,6 +101,13 @@ interface Connection {
 	interrupt(sessionID: string): Promise<void>;
 	reply(sessionID: string, requestID: string, decision: 'once' | 'always' | 'reject'): Promise<void>;
 	events(listener: (event: StudioEvent) => void, signal: AbortSignal): Promise<void>;
+	// Subscriptions (engine 16 Dec and later; older engines lack them, so every call is guarded).
+	accounts?(): Promise<StudioAccount[]>;
+	connectClaude?(): Promise<void>;
+	signInChatGPT?(): Promise<{ attemptID: string; url: string; instructions: string; mode: 'auto' | 'code'; expires: number }>;
+	signInStatus?(attemptID: string): Promise<{ status: string; message?: string }>;
+	completeSignIn?(attemptID: string, code?: string): Promise<void>;
+	cancelSignIn?(attemptID: string): Promise<void>;
 }
 interface EngineModule {
 	readonly Engine: { start(input: Record<string, unknown>): Promise<Running> };
@@ -141,6 +152,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private transcript: Transcript = emptyTranscript;
 	private agents: StudioAgent[] = [];
 	private models: StudioModel[] = [];
+	private accounts: StudioAccount[] = [];
 	private agentId: string | undefined;
 	private model: string | undefined;
 	private renderTimer: ReturnType<typeof setTimeout> | undefined;
@@ -413,13 +425,20 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	/** Plugins and models load in the background after the engine starts, so this polls briefly. */
-	private async loadChoices(live: Live): Promise<void> {
-		for (let attempt = 0; attempt < 20 && this.live === live; attempt++) {
-			const [agents, models] = await Promise.all([live.connection.agents().catch(() => []), live.connection.models().catch(() => ({ models: [] as StudioModel[], default: undefined }))]);
+	private async loadChoices(live: Live, attempts = 20): Promise<void> {
+		for (let attempt = 0; attempt < attempts && this.live === live; attempt++) {
+			const [agents, models, accounts] = await Promise.all([
+				live.connection.agents().catch(() => []),
+				live.connection.models().catch(() => ({ models: [] as StudioModel[], default: undefined })),
+				live.connection.accounts?.().catch(() => []) ?? Promise.resolve([])
+			]);
 			this.agents = agents;
-			// Only CloudForge's own models. The engine also lists providers it finds credentials for in the
-			// environment (for example AWS keys kept for Terraform), and prompts must never go there by surprise.
-			this.models = models.models.filter(m => m.providerID === BRIDGE_PROVIDER_ID);
+			this.accounts = accounts;
+			// CloudForge's own models and connected subscriptions only. The engine also lists providers it finds
+			// credentials for in the environment (for example AWS keys kept for Terraform), and prompts must never go
+			// there by surprise.
+			const subscriptions = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
+			this.models = allowedModels(models.models, accounts, subscriptions);
 			if (!this.agentId || !agents.some(a => a.id === this.agentId)) {
 				this.agentId = agents[0]?.id;
 			}
@@ -586,6 +605,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 					await this.commentAction(action === 'commentResolve' ? 'resolve' : action === 'commentAsk' ? 'ask' : action === 'commentReply' ? 'reply' : 'open', id);
 				}
 				return;
+			case 'connectClaude':
+				await this.connectClaude();
+				return;
+			case 'claudeLogin':
+				this.claudeLogin();
+				return;
+			case 'signInChatGPT':
+				await this.signInChatGPT();
+				return;
 			case 'commentAdd':
 				await this.addUserComment();
 				return;
@@ -599,6 +627,95 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await this.detachWithCanvas();
 				return;
 		}
+	}
+
+	// ----- subscriptions
+
+	/** Uses the Claude Code login on this computer. Models appear once Claude Code reports them. */
+	async connectClaude(): Promise<void> {
+		const live = await this.ensure();
+		if (!live?.connection.connectClaude) {
+			this.notice(l10n.t('This AI engine is too old for subscriptions. Update CloudForge.'), 'warning');
+			return;
+		}
+		await live.connection.connectClaude().catch(error => this.notice(String(error), 'error'));
+		await this.waitForAccount(live, 'claude');
+		const claude = this.accounts.find(a => a.id === 'claude');
+		if (claude?.problem) {
+			const signIn = l10n.t('Sign in to Claude');
+			const install = l10n.t('Install Claude Code');
+			const choice = await window.showWarningMessage(claude.problem.message, ...(claude.problem.url ? [install] : [signIn]));
+			if (choice === install && claude.problem.url) {
+				await env.openExternal(Uri.parse(claude.problem.url));
+			} else if (choice === signIn) {
+				this.claudeLogin();
+			}
+		}
+	}
+
+	/** `claude auth login` in a terminal; AI Studio checks again on the next New chat. */
+	claudeLogin(): void {
+		const terminal = window.createTerminal({ name: l10n.t('Claude sign-in') });
+		terminal.show();
+		terminal.sendText('claude auth login');
+		this.notice(l10n.t('Finish signing in to Claude in the terminal, then start a New chat.'));
+	}
+
+	/** Sign in with ChatGPT in the browser. The engine keeps the token; CloudForge never sees it. */
+	async signInChatGPT(): Promise<void> {
+		const live = await this.ensure();
+		const connection = live?.connection;
+		if (!live || !connection?.signInChatGPT || !connection.signInStatus || !connection.completeSignIn) {
+			this.notice(l10n.t('This AI engine is too old for subscriptions. Update CloudForge.'), 'warning');
+			return;
+		}
+		try {
+			const attempt = await connection.signInChatGPT();
+			await env.openExternal(Uri.parse(attempt.url));
+			if (attempt.mode === 'code') {
+				const code = await window.showInputBox({ title: l10n.t('Sign in with ChatGPT'), prompt: attempt.instructions, ignoreFocusOut: true });
+				if (!code?.trim()) {
+					await connection.cancelSignIn?.(attempt.attemptID);
+					return;
+				}
+				await connection.completeSignIn(attempt.attemptID, code.trim());
+			} else {
+				const result = await window.withProgress({ location: ProgressLocation.Notification, title: l10n.t('Waiting for ChatGPT sign-in in your browser…'), cancellable: true }, async (_progress, token) => {
+					while (Date.now() < attempt.expires && !token.isCancellationRequested) {
+						const status = await connection.signInStatus!(attempt.attemptID);
+						if (status.status !== 'pending') {
+							return status;
+						}
+						await new Promise(resolve => setTimeout(resolve, 1500));
+					}
+					await connection.cancelSignIn?.(attempt.attemptID);
+					return { status: token.isCancellationRequested ? 'cancelled' : 'expired' };
+				});
+				if (result.status !== 'complete') {
+					if (result.status !== 'cancelled') {
+						this.notice(l10n.t('ChatGPT sign-in did not finish: {0}', 'message' in result && result.message ? result.message : result.status), 'warning');
+					}
+					return;
+				}
+			}
+			await this.waitForAccount(live, 'chatgpt');
+			this.notice(l10n.t('Signed in with ChatGPT. Pick a ChatGPT model in the model list.'));
+		} catch (error) {
+			this.notice(error instanceof Error ? error.message : String(error), 'error');
+		}
+	}
+
+	/** Reloads accounts and models until the account is usable, or a few seconds pass. */
+	private async waitForAccount(live: Live, id: StudioAccount['id']): Promise<void> {
+		for (let attempt = 0; attempt < 24 && this.live === live; attempt++) {
+			await this.loadChoices(live, 1);
+			const account = this.accounts.find(a => a.id === id);
+			if (account?.problem || (account?.connected && this.models.some(m => m.providerID === account.providerID))) {
+				break;
+			}
+			await new Promise(resolve => setTimeout(resolve, 500));
+		}
+		this.render();
 	}
 
 	/** Starts a fresh chat with an agent and a prompt, as the quick actions and commands do. */
@@ -679,9 +796,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		const graph = this.host.getGraph();
 		const architecture = graph ? { name: this.host.architectureName() ?? graph.architectureId, blocks: graph.nodes.length, problems: graph.diagnostics.length } : undefined;
-		const state = renderEngineState(this.engine, this.models.length > 0);
+		const subscriptions = workspace.getConfiguration('cloudforge.aiStudio').get<boolean>('subscriptions', true);
+		const accountsHtml = subscriptions ? renderAccounts(this.accounts) : '';
+		const state = renderEngineState(this.engine, this.models.length > 0, accountsHtml);
 		const comments = architecture && !state ? renderComments(this.comments.filter(c => !c.resolved), this.focusedComment) : '';
-		const thread = state || comments + (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture));
+		const thread = state || comments + (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture, accountsHtml));
 		const message = {
 			type: 'render',
 			busy: this.transcript.busy,
@@ -690,7 +809,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			threadHtml: thread,
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,
-			models: this.models.map(m => ({ value: modelKey(m), label: m.name })),
+			models: this.models.map(m => ({ value: modelKey(m), label: modelLabel(m) })),
 			modelKey: this.model,
 			detached: !!this.panel
 		};
@@ -784,6 +903,8 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 			return undefined;
 		}),
 		commands.registerCommand('cloudforge.aiStudio.refreshComments', () => provider.loadComments()),
-		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant())
+		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant()),
+		commands.registerCommand('cloudforge.aiStudio.useClaude', () => provider.connectClaude()),
+		commands.registerCommand('cloudforge.aiStudio.signInChatGPT', () => provider.signInChatGPT())
 	);
 }

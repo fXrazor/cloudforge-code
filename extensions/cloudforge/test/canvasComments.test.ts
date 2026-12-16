@@ -53,3 +53,27 @@ test('canvas comments: addresses, panel cards and the pin message', () => {
 	assert.equal(parseWebviewMessage({ type: 'canvasComment', action: 'delete', id: 'cabc' }), undefined);
 	assert.equal(parseWebviewMessage({ type: 'canvasComment', action: 'open', id: '../x' }), undefined);
 });
+
+test('subscriptions: only connected, problem-free accounts add models; env providers never do', async () => {
+	const { allowedModels, modelLabel } = await import('../src/aiStudio/aiStudioModel.ts');
+	const { renderAccounts, renderEngineState } = await import('../src/aiStudio/aiStudioView.ts');
+	const models = [
+		{ providerID: 'cloudforge', id: 'a', name: 'Bridge' },
+		{ providerID: 'claude-agent', id: 'opus', name: 'Opus 5.5' },
+		{ providerID: 'openai', id: 'gpt', name: 'GPT' },
+		{ providerID: 'amazon-bedrock', id: 'x', name: 'Bedrock' },
+	];
+	const accounts = [
+		{ id: 'claude' as const, providerID: 'claude-agent', name: 'Claude', connected: true },
+		{ id: 'chatgpt' as const, providerID: 'openai', name: 'ChatGPT (Codex)', connected: false },
+	];
+	assert.deepEqual(allowedModels(models, accounts, true).map(m => m.id), ['a', 'opus']);
+	assert.deepEqual(allowedModels(models, accounts, false).map(m => m.id), ['a']);
+	assert.deepEqual(allowedModels(models, [{ ...accounts[0], problem: { message: 'Not logged in' } }], true).map(m => m.id), ['a']);
+	assert.equal(modelLabel(models[1]), 'Claude · Opus 5.5');
+	assert.equal(modelLabel(models[0]), 'Bridge');
+	const html = renderAccounts(accounts);
+	assert.match(html, /account ok/);
+	assert.match(html, /data-action="signInChatGPT"/);
+	assert.match(renderEngineState({ state: 'ready' }, false, html), /Use your Claude or ChatGPT subscription/);
+});

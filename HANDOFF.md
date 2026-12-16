@@ -1,5 +1,22 @@
 # CloudForge Code OSS handoff
 
+## AI Studio: Claude and ChatGPT (Codex) subscriptions — 16 December 2026
+
+- Next phase after the 20:15 checkpoint. Instead of the Code OSS Agent Host (needs Microsoft's `product.agentSdks` CDN and the Copilot chat UI, which CloudForge hides), Claude and Codex run inside AI Studio as model sources of our own engine, so every CloudForge agent, tool, canvas comment and the .tf edit guard apply unchanged.
+  - Claude: the engine's Claude Agent provider runs the user's Claude Code login (`claude` on PATH) through the Claude Agent SDK with `tools: []` and only `mcp__opencode__*` allowed, so Claude Code's own Bash/Edit tools are off.
+  - ChatGPT: "Sign in with ChatGPT" (OAuth through the engine; CloudForge never sees the token) gives the Codex models. An OpenAI key in the environment does not count.
+- cloudforge-agent branch `studio-accounts`: `Studio.accounts()`, `connectClaude()`, `signInChatGPT()/signInStatus()/completeSignIn()/cancelSignIn()`; notices include installed peer dependencies (the bundled Claude Agent SDK, licence "© Anthropic PBC, all rights reserved", which Dale should confirm is fine to ship, as upstream OpenCode does).
+- This repo: `allowedModels()` (bridge + connected, problem-free subscriptions; setting `cloudforge.aiStudio.subscriptions`, default on), picker labels "Claude · …" / "ChatGPT · …", account chips in the empty and "Connect a model" states, commands `cloudforge.aiStudio.useClaude` and `signInChatGPT`, a terminal with `claude auth login` when Claude needs a login.
+- Checks (cloud): extension tsc clean; `node --test test/canvasComments.test.ts test/aiStudio.test.ts` 14 pass; engine `bun test test/studio.test.ts` 2 pass (accounts against a real engine, env OpenAI key not counted). Not run: a real Claude or ChatGPT login (needs Dale's accounts on Windows).
+- Windows checklist: project files `agent-studio/PHASE-G-TEST-CHECKLIST.md`.
+
+## Status checkpoint — 16 December 2026, 20:15
+
+- MERGED on Dale's ask: cloudforge-code#89 (AI Studio Improve/Teach/Challenge/What-if, engine notices in the installer, canvas comments, detachable AI Studio, Choose AI Assistant) into main 2e2f3967; cloudforge-agent #4 (Windows test fixes), #5 (rule packs + impact), #6 (THIRD-PARTY-NOTICES.txt) and #7 (canvas comment tools) into dev 5c105875. Engine tests on merged dev: cloudforge-context 12, cloudforge-plugin 4, cloudforge 10 pass.
+- Next installer: build from desktop main 2e2f3967 + agent dev 5c105875 (`bun run build && bun run bundle` in packages/cloudforge, then `package-win32-x64.ps1 -AgentEngineDir <dist>`). Not built yet.
+- Open decision: @opentui/core native packages are LGPL-2.1-or-later (listed in the notices file).
+- Next phase: Claude and Codex inside CloudForge (Code OSS Agent Host) with the same context MCP, comment tools and safety as AI Studio.
+
 ## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
 
 - Asked by Dale (16 Dec 19:58): users choose AI Studio or Copilot; agents share the canvas so comments land on it; a detachable AI Studio together with the canvas.
