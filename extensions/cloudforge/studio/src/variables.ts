@@ -2,6 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import type { ValidationRule } from './variableValidation.ts';
+import { validationBlocks } from './variableValidation.ts';
 import type { Architecture, ResourceBlock } from './model.ts';
 import { parseHcl, HclError } from './cloudlab-core/hcl.ts';
 import { isExpr, isRef, type Value } from './cloudlab-core/model.ts';
@@ -16,6 +18,12 @@ export interface VariableDefinition {
 	sensitive: boolean; defaultValue?: VariableValue; value?: VariableValue; updatedAt?: string;
 	/** Imported `object({...})` constraint, kept exactly so an import never loses optional() or declared types. */
 	typeConstraint?: string;
+	/** Terraform `nullable = false`: null is rejected and the default applies instead. Omitted means Terraform's default (true). */
+	nullable?: boolean;
+	/** Terraform `ephemeral = true` (Terraform 1.10+ / OpenTofu 1.11+): value is never stored in plan or state. */
+	ephemeral?: boolean;
+	/** Terraform `validation` blocks, kept as low-code presets. */
+	validations?: ValidationRule[];
 }
 const reserved = new Set(['source', 'version', 'providers', 'count', 'for_each', 'lifecycle', 'depends_on', 'locals']);
 const NON_SENSITIVE_PROPERTY = /(?:^(?:enable|disable)[_ ]|[_ ](?:enabled|disabled|ttl|id|ids|arn|arns|arn_list|type|version)$|(?:^|[_ ])public[_ ]?key(?:$|[_ ]))/i;
@@ -129,7 +137,7 @@ export function hclValue(value: VariableValue): string {
 }
 
 export function variableDeclarations(variables: VariableDefinition[]): string {
-	return variables.map(variable => `variable ${JSON.stringify(variable.name)} {\n  type = ${variableTypeConstraint(variable)}\n  description = ${hclValue(variable.description)}\n${variable.sensitive ? '  sensitive = true\n  # Sensitive defaults are omitted from this preview.\n' : variable.defaultValue !== undefined ? `  default = ${hclValue(variable.defaultValue)}\n` : ''}}`).join('\n\n');
+	return variables.map(variable => `variable ${JSON.stringify(variable.name)} {\n  type = ${variableTypeConstraint(variable)}\n  description = ${hclValue(variable.description)}\n${variable.sensitive ? '  sensitive = true\n  # Sensitive defaults are omitted from this preview.\n' : variable.defaultValue !== undefined ? `  default = ${hclValue(variable.defaultValue)}\n` : ''}${variable.nullable === false ? '  nullable = false\n' : ''}${variable.ephemeral ? '  ephemeral = true\n' : ''}${validationBlocks(variable.validations, variable.name, variableTypeConstraint(variable)).map(line => line + '\n').join('')}}`).join('\n\n');
 }
 
 export function exportableArchitecture(architecture: Architecture): Architecture {
@@ -161,7 +169,13 @@ export function importVariableDraft(source: string, current: VariableDefinition[
 		if (file.blocks.length) { throw new Error('A tfvars import must contain value assignments, not blocks.'); }
 		return Object.entries(file.attrs).map(([name, value]) => ({ ...definition(name), ...current.find(variable => variable.name === name), value: literal(value), updatedAt: new Date().toISOString() }));
 	})() : file.blocks.filter(block => block.type === 'variable').map(block => {
-		if (block.labels.length !== 1 || block.blocks.length || Object.keys(block.attrs).some(key => !['type', 'description', 'default', 'sensitive'].includes(key))) { throw new Error('This variable has validation or advanced attributes that this importer cannot preserve yet. Keep the source unchanged.'); }
+		if (block.labels.length !== 1 || block.blocks.some(child => child.type !== 'validation') || Object.keys(block.attrs).some(key => !['type', 'description', 'default', 'sensitive', 'nullable', 'ephemeral'].includes(key))) { throw new Error('This variable has attributes that this importer cannot preserve yet. Keep the source unchanged.'); }
+		const validations: ValidationRule[] = block.blocks.map(child => {
+			const condition = child.attrs.condition; const message = child.attrs.error_message;
+			if (!isExpr(condition) || typeof message !== 'string') { throw new Error('A validation block needs a condition expression and an error_message text.'); }
+			return { kind: 'custom', condition: condition.$expr.trim(), message };
+		});
+		for (const key of ['nullable', 'ephemeral'] as const) { if (block.attrs[key] !== undefined && typeof block.attrs[key] !== 'boolean') { throw new Error(key + ' must be true or false.'); } }
 		if (block.attrs.type !== undefined && !isExpr(block.attrs.type)) { throw new Error('Use a Terraform type constraint, not a quoted type name.'); }
 		const base = definition(block.labels[0]);
 		const declared = isExpr(block.attrs.type) ? block.attrs.type.$expr.trim() : 'any';
@@ -169,7 +183,7 @@ export function importVariableDraft(source: string, current: VariableDefinition[
 		if (!variableTypes.includes(type as VariableDefinition['type'])) { throw new Error('This structural type requires the advanced typed editor.'); }
 		if (block.attrs.description !== undefined && typeof block.attrs.description !== 'string') { throw new Error('Variable descriptions must be text.'); }
 		if (block.attrs.sensitive !== undefined && typeof block.attrs.sensitive !== 'boolean') { throw new Error('Sensitive must be true or false.'); }
-		return { ...base, type: type as VariableDefinition['type'], ...(type === 'object' ? { typeConstraint: declared } : {}), description: block.attrs.description as string ?? '', sensitive: block.attrs.sensitive === true || base.sensitive, ...(block.attrs.default !== undefined ? { defaultValue: literal(block.attrs.default) } : {}) };
+		return { ...base, type: type as VariableDefinition['type'], ...(type === 'object' ? { typeConstraint: declared } : {}), description: block.attrs.description as string ?? '', sensitive: block.attrs.sensitive === true || base.sensitive, ...(block.attrs.default !== undefined ? { defaultValue: literal(block.attrs.default) } : {}), ...(block.attrs.nullable === false ? { nullable: false } : {}), ...(block.attrs.ephemeral === true ? { ephemeral: true } : {}), ...(validations.length ? { validations } : {}) };
 	});
 	if (!imported.length) { throw new Error('No variable declarations or assignments were found.'); }
 	if (new Set(imported.map(variable => variable.name)).size !== imported.length) { throw new Error('The import contains duplicate variable names.'); }

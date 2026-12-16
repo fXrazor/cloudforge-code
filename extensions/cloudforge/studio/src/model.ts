@@ -8,7 +8,7 @@ import { elementEndpoint, endpointKey, normaliseArchitectureConnections, type Ar
 export type { DesignEndpoint } from './connectionEndpoints.ts';
 import { applyCanvasCommand, canvasElements, type CanvasCommand } from './canvasOperations.ts';
 import { createRekeyer } from './resourceIdentity.ts';
-import { bindingKey, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
+import { bindingKey, bindingTarget, acceptsAzureRegionInput, acceptsResourceRefs, attachesHeldReference, acceptsVariable, canBindField, fieldDefinition, fieldTargetPath, findResourceBlock, pruneBlockBindings, pruneBlockResourceRefs, type FieldTarget, type ResourceRefBinding, type ResourceRefEntry, type VariableBinding, type ListEntry } from './fieldBindings.ts';
 import { fitResourceContainers, isResourceContainer, reparentResource, resourcePlacement, visualResourcePlacement, terraformIdentifier, resourceAddress } from './resourceHierarchy.ts';
 import type { ShapeId } from './shapes.ts';
 import { rebaseHistory } from './historyRebase.ts';
@@ -247,7 +247,7 @@ export type Edit =
 	| { type: 'importVariables'; variables: VariableDefinition[]; override: boolean }
 	| { type: 'addVariables'; variables: VariableDefinition[] }
 	| { type: 'saveVariable'; variable: VariableDefinition; azureRegionTargets?: readonly string[] }
-	| { type: 'deleteVariable'; id: string }
+	| { type: 'deleteVariable'; id: string; inline?: boolean }
 	| { type: 'saveOutput'; output: OutputDefinition }
 	| { type: 'deleteOutput'; id: string }
 	| { type: 'renameArchitecture'; name: string }
@@ -482,8 +482,13 @@ function editArchitecture(architecture: Architecture, action: Edit): Architectur
 		}
 		case 'deleteVariable': {
 			const variable = architecture.variables?.find(variable => variable.id === action.id);
-			if (!variable || variableUses(architecture).has(variable.name)) { return architecture; }
-			return { ...architecture, variables: architecture.variables!.filter(variable => variable.id !== action.id) };
+			if (!variable) { return architecture; }
+			const used = variableUses(architecture).get(variable.name);
+			if (used && !action.inline) { return architecture; }
+			const variables = architecture.variables!.filter(item => item.id !== action.id);
+			if (!used) { return { ...architecture, variables }; }
+			const resources = architecture.resources.map(resource => used.has(resource.id) ? inlineVariable(resource, variable) : resource);
+			return { ...architecture, variables, resources };
 		}
 		case 'applyResourceCode': {
 			const updates = new Map(action.resources.map(resource => [resource.id, resource]));
@@ -650,4 +655,30 @@ export function checkDraft(architecture: Architecture): Finding[] {
 		addresses.add(address);
 	}
 	return findings;
+}
+
+/** Replaces every use of a variable in one resource with the variable's value, so the variable can be deleted. */
+export function inlineVariable(resource: Resource, variable: VariableDefinition): Resource {
+	const raw = variable.sensitive || variable.ephemeral ? undefined : (variable.value ?? variable.defaultValue);
+	const literal = raw === undefined || raw === null ? '' : typeof raw === 'object' ? JSON.stringify(raw) : String(raw);
+	const escapedName = variable.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const pattern = new RegExp('\\$\\{\\s*var\\.' + escapedName + '\\s*\\}|\\bvar\\.' + escapedName + '(?![A-Za-z0-9_-])', 'g');
+	const swap = (value: string): string => value.trim() === 'var.' + variable.name ? literal : value.replace(pattern, literal);
+	const fieldBindings = { ...resource.fieldBindings };
+	const settings = { ...resource.settings };
+	const blocks = structuredClone(resource.blocks);
+	let region = resource.region;
+	for (const [key, binding] of Object.entries(resource.fieldBindings ?? {})) {
+		if (binding.variableId !== variable.id) { continue; }
+		delete fieldBindings[key];
+		const target = bindingTarget(key);
+		if (target?.kind === 'setting') { settings[target.name] = literal; }
+		if (target?.kind === 'block') { const block = findResourceBlock(blocks, target.blockId); if (block) { block.values[target.name] = literal; } }
+		if (target?.kind === 'region') { region = literal; }
+	}
+	for (const name of Object.keys(settings)) { settings[name] = swap(settings[name]); }
+	const visit = (items: typeof blocks): void => { for (const block of items) { for (const name of Object.keys(block.values)) { block.values[name] = swap(block.values[name]); } visit(block.blocks); } };
+	visit(blocks);
+	const resourceRefs = Object.fromEntries(Object.entries(resource.resourceRefs ?? {}).map(([key, binding]) => [key, { ...binding, items: binding.items?.filter(entry => !(entry.kind === 'variable' && entry.variableId === variable.id)) }]));
+	return { ...resource, region: swap(region), settings, blocks, fieldBindings, resourceRefs };
 }

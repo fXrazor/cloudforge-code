@@ -11,6 +11,7 @@
 //   every `provider` block, variables.tf every `variable`, outputs.tf every `output`.
 // Pure: no React, DOM or host access.
 
+import { validationBlocks } from './variableValidation.ts';
 import type { Architecture, Resource } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { classifyResourceType, type InfrastructureLayer } from './providerKnowledge.ts';
@@ -137,8 +138,11 @@ export function variableBlock(variable: VariableDefinition): string {
 	const lines = [`variable ${quote(variable.name)} {`];
 	if (variable.description) { lines.push(`  description = ${quote(variable.description)}`); }
 	lines.push(`  type        = ${variable.typeConstraint ?? (variable.type === 'object' ? 'any' : variable.type)}`);
-	if (variable.defaultValue !== undefined) { lines.push(`  default     = ${hclValue(variable.defaultValue)}`); }
+	if (!variable.sensitive && !variable.ephemeral && variable.defaultValue !== undefined) { lines.push(`  default     = ${hclValue(variable.defaultValue)}`); }
 	if (variable.sensitive) { lines.push('  sensitive   = true'); }
+	if (variable.nullable === false) { lines.push('  nullable    = false'); }
+	if (variable.ephemeral) { lines.push('  ephemeral   = true'); }
+	lines.push(...validationBlocks(variable.validations, variable.name, variable.type));
 	lines.push('}');
 	return lines.join('\n');
 }

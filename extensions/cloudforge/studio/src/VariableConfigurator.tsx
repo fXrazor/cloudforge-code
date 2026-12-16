@@ -3,7 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, CircleHelp, Layers, LockKeyhole, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, EyeOff, LockKeyhole, Plus, Trash2, X } from 'lucide-react';
+import { validationCondition, validationFailure, validationKinds, validationKindsFor, validationMessage, validationRuleIssue, type ValidationRule } from './variableValidation.ts';
 import { variableError, variableTypes, type VariableDefinition } from './variables.ts';
 import { variableInputIssue, variableInputTypes } from './variableInputs.ts';
 import { VariableCollectionInput } from './VariableCollectionInput.tsx';
@@ -34,6 +35,8 @@ export function VariableConfigurator({fileName,variable,variables,isNew,usedBy,o
 	const reference=variable.name.trim()?'var.'+variable.name.trim():'var.input_name';
 	const activeText=valueSet?valueText:defaultSet?defaultText:undefined;
 	const activeIssue=valueSet?valueIssue:defaultIssue;
+	let ruleFailure:string|undefined;
+	if(defaultSet&&!defaultIssue&&defaultText.trim()){let parsed:unknown=defaultText;try{parsed=variable.type==='string'?defaultText:JSON.parse(defaultText);}catch{/* shown by the type check */}ruleFailure=validationFailure(variable.validations,variable.name,parsed);}
 	useEffect(()=>{if(error){form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();}},[error]);
 	function valueSection(kind:'default'|'value') {
 		const fallback=kind==='default';const enabled=fallback?defaultSet:valueSet;const text=fallback?defaultText:valueText;
@@ -44,20 +47,63 @@ export function VariableConfigurator({fileName,variable,variables,isNew,usedBy,o
 			{enabled?<><label className="sr-only" htmlFor={id+'-'+kind}>{label}</label><ValueControl id={id+'-'+kind} label={fallback?'Variable default value':'Variable value'} text={text} type={variable.type} sensitive={variable.sensitive} onChange={fallback?onDefaultText:onValueText} issue={issue} helpId={id+'-type-help '+id+'-'+kind+'-help'} onBlur={()=>setTouched(value=>({...value,[kind]:true}))}/><p className={issue?'configurator-error':'sr-only'} id={id+'-'+kind+'-help'}>{issue??''}</p></>:<p className="variable-unset">{fallback?'No default set.':'No architecture override.'}</p>}
 		</section>;
 	}
+	const rules=variable.validations??[];
+	const setRules=(next:ValidationRule[])=>onChange({...variable,validations:next.length?next:undefined});
+	const kinds=validationKindsFor(variable.type);
+	const required=!defaultSet;
 	return <form ref={form} className="variables-panel variable-configurator" noValidate onSubmit={event=>{event.preventDefault();onSave();}}>
-		<header className="configurator-heading"><button type="button" className="configurator-back" aria-label="Back to variables" title="Back to variables" onClick={onCancel}><ArrowLeft size={17}/></button><div><h2>{isNew?'Create variable':'Edit variable'}</h2><p>{isNew?'Define an input you can reuse in resource fields.':useCount?`Used by ${useCount} ${useCount===1?'resource':'resources'}.`:'Available to resource fields in this architecture.'}</p></div>{!isNew && <button type="button" className="configurator-delete" aria-label="Delete variable" disabled={useCount > 0} title={useCount ? 'Remove resource references before deleting this input' : 'Delete variable · Undo restores it'} onClick={onDelete}><Trash2 size={16}/></button>}</header>
+		<header className="configurator-heading"><button type="button" className="configurator-back" aria-label="Back to variables" title="Back to variables" onClick={onCancel}><ArrowLeft size={17}/></button><div><h2>{isNew?'New variable':'Edit variable'}</h2><p><code>{reference}</code> · {fileName}</p></div>{!isNew && <button type="button" className="configurator-delete" aria-label="Delete variable" disabled={useCount > 0} title={useCount ? 'Use "Replace uses & delete" on the variable card' : 'Delete variable · Undo restores it'} onClick={onDelete}><Trash2 size={16}/></button>}</header>
 		<div className="configurator-body">
-			{useCount > 0 && <details className="variable-usage-guide"><summary>Resources using this input ({useCount})</summary>
-				<ul className="configurator-help variable-resource-uses" aria-label="Resources using this input" tabIndex={0}>{usedBy.map(resource => <li key={resource.id}>{resource.label}</li>)}</ul>
-			</details>}
-			<div className="configurator-field"><label htmlFor={id+'-name'}>Name <span className="field-required">*</span></label><input id={id+'-name'} autoFocus required aria-label="Variable name" autoComplete="off" placeholder="deployment_region" value={variable.name} aria-invalid={!!showIssue('name',nameIssue)} aria-describedby={id+'-name-help'} onBlur={()=>setTouched(value=>({...value,name:true}))} onChange={event=>onChange({...variable,name:event.target.value})}/><p id={id+'-name-help'} className={showIssue('name',nameIssue)?'configurator-error':'configurator-help'}>{showIssue('name',nameIssue)??'Use letters, numbers, underscores or hyphens. Start with a letter or underscore.'}</p></div>
-			<div className="configurator-field"><span className="configurator-label">Scope</span><div className="variable-scope-summary"><Layers size={15}/><strong>{fileName}</strong><span>Declaration</span></div><p className="configurator-help">Save the declaration, then choose a public assignment file or protected input in Variables.</p></div>
-			<div className="configurator-field"><label htmlFor={id+'-description'}>Description <span className="optional-label">Optional</span></label><textarea id={id+'-description'} aria-label="Variable description" placeholder="Explain what this input controls, for example the Azure region for application resources." rows={3} value={variable.description} onChange={event=>onChange({...variable,description:event.target.value})}/></div>
-			<div className="configurator-field"><label htmlFor={id+'-type'}>Type</label><select id={id+'-type'} aria-label="Variable type" aria-describedby={id+'-type-help'} value={variable.type} onChange={event=>onChange({...variable,type:event.target.value as VariableDefinition['type']})}>{variableTypes.map(type=><option key={type} value={type}>{variableInputTypes[type].label} · {type}</option>)}</select><p id={id+'-type-help'} className="configurator-help">{variableInputTypes[variable.type].help}</p></div>
-			<section className="variable-privacy"><label htmlFor={id+'-sensitive'}><LockKeyhole size={16}/><span><strong>Sensitive input</strong><small>Hide values in previews and exports.</small></span><input id={id+'-sensitive'} type="checkbox" checked={variable.sensitive} onChange={event=>{onChange({...variable,sensitive:event.target.checked});onDefaultSet(false);onValueSet(false);onDefaultText('');onValueText('');}}/></label><p className="configurator-help">Save the declaration first. Set the secret from Protected input in Variables.</p></section>
-			{!variable.sensitive && <>{valueSection('default')}{valueSection('value')}</>}
-			<details className="variable-usage-guide"><summary><CircleHelp size={15}/>How to use this input</summary><p>In a resource field, choose <strong>Variable</strong> and select this input. The generated Terraform uses <code>{reference}</code>.</p><div><span>Input</span><code>{variable.name.trim()||'input_name'}</code><ArrowRight size={13}/><span>Resource field</span></div></details>
+			{useCount > 0 && <div className="variable-used-by" aria-label="Resources using this input"><span>Used by</span>{usedBy.map(resource => <span key={resource.id} className="variable-chip">{resource.label}</span>)}</div>}
+
+			<fieldset className="variable-section"><legend>Basics</legend>
+			<div className="configurator-field"><label htmlFor={id+'-name'}>Name <span className="field-required">*</span></label><input id={id+'-name'} autoFocus required aria-label="Variable name" autoComplete="off" placeholder="deployment_region" value={variable.name} aria-invalid={!!showIssue('name',nameIssue)} aria-describedby={id+'-name-help'} onBlur={()=>setTouched(value=>({...value,name:true}))} onChange={event=>onChange({...variable,name:event.target.value})}/>{showIssue('name',nameIssue)&&<p id={id+'-name-help'} className="configurator-error">{showIssue('name',nameIssue)}</p>}</div>
+			<div className="configurator-field"><label htmlFor={id+'-type'}>Type</label><select id={id+'-type'} aria-label="Variable type" aria-describedby={id+'-type-help'} value={variable.type} onChange={event=>onChange({...variable,type:event.target.value as VariableDefinition['type'],validations:rules.filter(rule=>validationKindsFor(event.target.value).includes(rule.kind))})}>{variableTypes.map(type=><option key={type} value={type}>{variableInputTypes[type].label} · {type}</option>)}</select><p id={id+'-type-help'} className="configurator-help">{variableInputTypes[variable.type].help}</p></div>
+			<div className="configurator-field"><label htmlFor={id+'-description'}>Description <span className="optional-label">Optional</span></label><textarea id={id+'-description'} aria-label="Variable description" placeholder="Shown to whoever deploys, e.g. Azure region for the app resources." rows={2} value={variable.description} onChange={event=>onChange({...variable,description:event.target.value})}/></div>
+			</fieldset>
+
+			<fieldset className="variable-section"><legend>Value</legend>
+			<div className="variable-choice" role="radiogroup" aria-label="Is a value required">
+				<label className={required?'is-on':''}><input type="radio" name={id+'-req'} checked={required} onChange={()=>onDefaultSet(false)}/><span><strong>Required</strong><small>Must be set when deploying (.tfvars, prompt or TF_VAR_).</small></span></label>
+				<label className={!required?'is-on':''}><input type="radio" name={id+'-req'} checked={!required} disabled={variable.sensitive||variable.ephemeral} onChange={()=>onDefaultSet(true)}/><span><strong>Optional</strong><small>{variable.sensitive||variable.ephemeral?'Secrets cannot have a default in code.':'Uses a default unless one is given.'}</small></span></label>
+			</div>
+			{!required && <div className="configurator-field"><label htmlFor={id+'-default'}>Default value</label><ValueControl id={id+'-default'} label="Variable default value" text={defaultText} type={variable.type} sensitive={false} onChange={onDefaultText} issue={showIssue('default',defaultIssue)} helpId={id+'-default-help'} onBlur={()=>setTouched(value=>({...value,default:true}))}/>{(showIssue('default',defaultIssue)||ruleFailure)&&<p id={id+'-default-help'} className="configurator-error">{showIssue('default',defaultIssue)??ruleFailure}</p>}</div>}
+			</fieldset>
+
+			<fieldset className="variable-section"><legend>Protection</legend>
+			<label className="variable-toggle" htmlFor={id+'-sensitive'}><LockKeyhole size={16}/><span><strong>Sensitive</strong><small>Hidden in plan output and logs. Still stored in state.</small></span><input id={id+'-sensitive'} type="checkbox" checked={variable.sensitive} onChange={event=>{onChange({...variable,sensitive:event.target.checked});if(event.target.checked){onDefaultSet(false);onValueSet(false);onDefaultText('');onValueText('');}}}/></label>
+			<label className="variable-toggle" htmlFor={id+'-ephemeral'}><EyeOff size={16}/><span><strong>Ephemeral</strong><small>Never written to plan or state. Only for write-only arguments and providers (Terraform 1.10+, OpenTofu 1.11+).</small></span><input id={id+'-ephemeral'} type="checkbox" checked={!!variable.ephemeral} onChange={event=>{onChange({...variable,ephemeral:event.target.checked||undefined});if(event.target.checked){onDefaultSet(false);onDefaultText('');}}}/></label>
+			</fieldset>
+
+			<fieldset className="variable-section"><legend>Rules <span className="optional-label">Optional</span></legend>
+			{rules.length===0&&<p className="configurator-help">Reject bad values before anything is deployed.</p>}
+			{rules.map((rule,index)=><RuleEditor key={index} id={id+'-rule-'+index} rule={rule} name={variable.name.trim()||'input_name'} type={variable.type} onChange={next=>setRules(rules.map((item,i)=>i===index?next:item))} onRemove={()=>setRules(rules.filter((_,i)=>i!==index))}/>)}
+			<div className="variable-add-rule">{kinds.map(kind=><button key={kind} type="button" onClick={()=>setRules([...rules,newRule(kind)])}><Plus size={13}/>{validationKinds[kind].label}</button>)}</div>
+			</fieldset>
+
+			<details className="variable-section variable-advanced"><summary>Advanced</summary>
+			<label className="variable-toggle" htmlFor={id+'-nullable'}><span><strong>Allow null</strong><small>Off writes <code>nullable = false</code>: passing null uses the default instead.</small></span><input id={id+'-nullable'} type="checkbox" checked={variable.nullable!==false} onChange={event=>onChange({...variable,nullable:event.target.checked?undefined:false})}/></label>
+			{!variable.sensitive && valueSection('value')}
+			</details>
 		</div>
-		<footer className="configurator-footer"><div className="variable-effective" aria-label="Variable preview"><ArrowRight size={16}/><div><strong>{activeText===undefined?'Required input':valueSet?'Studio preview only':'Using default value'}</strong><span>{activeText===undefined?'Provide a value when running Terraform.':variable.sensitive?<><LockKeyhole size={12}/>Sensitive value hidden</>:activeIssue?'Complete the value to see a preview.':<code>{activeText===''?'"" · empty text':activeText}</code>}</span></div></div>{error&&<p role="alert" className="configurator-error">{error}</p>}<div><button type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit"><Check size={15}/>Save declaration</button></div></footer>
+		<footer className="configurator-footer">{error&&<p role="alert" className="configurator-error">{error}</p>}<div><button type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit"><Check size={15}/>{isNew?'Create variable':'Save'}</button></div></footer>
 	</form>;
+}
+
+function newRule(kind:ValidationRule['kind']):ValidationRule {
+	switch(kind){case 'allowed':return{kind,values:['']};case 'pattern':return{kind,regex:''};case 'custom':return{kind,condition:'',message:''};default:return{kind};}
+}
+
+function RuleEditor({id,rule,name,type,onChange,onRemove}:{id:string;rule:ValidationRule;name:string;type:string;onChange:(rule:ValidationRule)=>void;onRemove:()=>void}) {
+	const issue=validationRuleIssue(rule);
+	const num=(text:string)=>text.trim()===''?undefined:Number(text);
+	return <div className="variable-rule">
+		<div className="variable-rule-head"><strong>{validationKinds[rule.kind].label}</strong><button type="button" aria-label="Remove rule" title="Remove rule" onClick={onRemove}><X size={14}/></button></div>
+		{rule.kind==='allowed'&&<input id={id} aria-label="Allowed values, comma separated" placeholder="uksouth, ukwest" value={rule.values.join(', ')} onChange={event=>onChange({...rule,values:event.target.value.split(',').map(value=>value.trim())})}/>}
+		{(rule.kind==='length'||rule.kind==='range'||rule.kind==='count')&&<div className="variable-rule-range"><input aria-label="Minimum" type="number" placeholder="Min" value={rule.min??''} onChange={event=>onChange({...rule,min:num(event.target.value)})}/><span>to</span><input aria-label="Maximum" type="number" placeholder="Max" value={rule.max??''} onChange={event=>onChange({...rule,max:num(event.target.value)})}/></div>}
+		{rule.kind==='pattern'&&<input id={id} aria-label="Pattern" placeholder="[a-z0-9-]+" spellCheck={false} value={rule.regex} onChange={event=>onChange({...rule,regex:event.target.value})}/>}
+		{rule.kind==='custom'&&<input id={id} aria-label="Condition" placeholder={'startswith(var.'+name+', "rg-")'} spellCheck={false} value={rule.condition} onChange={event=>onChange({...rule,condition:event.target.value})}/>}
+		<input aria-label="Error message" placeholder={rule.kind==='custom'?'Error message (required)':validationMessage(rule,name)} value={rule.message??''} onChange={event=>onChange({...rule,message:event.target.value} as ValidationRule)}/>
+		{issue?<p className="configurator-error">{issue}</p>:<code className="variable-rule-hcl">{validationCondition(rule,name,type)}</code>}
+	</div>;
 }

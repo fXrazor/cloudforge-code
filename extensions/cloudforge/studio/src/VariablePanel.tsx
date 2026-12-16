@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { validationFailure, validationRuleIssue } from './variableValidation.ts';
 import { VariableImport } from './VariableImport.tsx';
 import { InputContext, InputEditor } from './StudioInputs.tsx';
 import { useContext, useEffect, useId, useRef, useState, type Dispatch } from 'react';
@@ -79,6 +80,7 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 	const provenanceByName = new Map((provenance?.entries ?? []).map(entry => [entry.name, entry]));
 	const variables = architecture.variables ?? [];
 	const uses = variableUses(architecture);
+	const [confirmDelete, setConfirmDelete] = useState<string>();
 	const [importing, setImporting] = useState(false);
 	const [addingRegion, setAddingRegion] = useState(false);
  const [sort, setSort] = useState('name-asc');
@@ -120,6 +122,10 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 			if (onOpenTerraform && ((isSensitiveProperty(variable.name, variable.sensitive) && (defaultSet || valueSet)) || /PRIVATE KEY|-----BEGIN/i.test(defaultText + valueText))) { throw new Error('Remove the value, mark the declaration sensitive and bind a protected input.'); }
 			const problem = variableError(variable, variables);
 			if (problem) { throw new Error(problem); }
+			const ruleIssue = variable.validations?.map(validationRuleIssue).find(Boolean);
+			if (ruleIssue) { throw new Error('Rules: ' + ruleIssue); }
+			const ruleFailure = variable.defaultValue !== undefined ? validationFailure(variable.validations, variable.name, variable.defaultValue) : undefined;
+			if (ruleFailure) { throw new Error('The default breaks a rule: ' + ruleFailure); }
 			const previous = variables.find(item => item.id === variable.id);
 			if (previous && previous.name !== variable.name && onOpenTerraform && provenanceByName.get(previous.name)?.file) { throw new Error('Rename this Terraform declaration in its source file.'); }
 			if (previous && previous.name !== variable.name && uses.has(previous.name)) { throw new Error('Update the resource references before renaming this variable.'); }
@@ -187,34 +193,45 @@ export function VariablePanel({ onNavigate, architecture, dispatch, code, azureR
 			const unknown = file.names.filter(name => !variables.some(item => item.name === name));
 			return unknown.length ? <p key={file.file} className="field-help">{file.file} · undeclared inputs {unknown.join(', ')}</p> : null;
 		})}
-		{missing.length > 0 && <div className="variable-discovery">
-			<p>Choose a type before declaring each missing input.</p>
-			{missing.map(name => <button key={name} onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare {name}</button>)}
+		{missing.length > 0 && <div className="variable-discovery" role="group" aria-label="Undeclared inputs">
+			<p><strong>{[...new Set(missing)].length} input{[...new Set(missing)].length === 1 ? '' : 's'} used but not declared.</strong> Declare each one to choose its type.</p>
+			<ul>{[...new Set(missing)].map(name => <li key={name}><code title={'var.' + name}>{name}</code><button onClick={() => edit({ id: crypto.randomUUID(), name, type: 'string', description: '', sensitive: isSensitiveProperty(name) })}>Declare</button></li>)}</ul>
 		</div>}
+		<div className="variable-list">
 		{filtered.map(variable => {
 			const meta = provenanceByName.get(variable.name);
 			const assigned = inputs?.inventory.files?.some(file => file.autoLoaded && file.names.includes(variable.name));
 			const originLabel = meta?.origin === 'source-declared' && meta.file ? meta.file + (provenance?.freshness === 'provisional-buffer' ? ' · unsaved' : '') : meta ? 'Studio draft' : 'Architecture';
-			return <article className="variable-card" key={variable.id}>
-				<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} onClick={() => edit(variable)}>
-					<strong>{variable.name}</strong>
-					<span className="variable-scope">{originLabel}</span>
-					<span>{variable.sensitive || meta?.ephemeral ? <><LockKeyhole size={12} /> {meta?.ephemeral ? 'Ephemeral (redacted)' : 'Sensitive (redacted)'}</> : (assigned ? 'Assigned in a variable file' : variable.value === undefined && variable.defaultValue === undefined ? 'Required input · effective unknown' : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""') + (variable.value !== undefined ? ' · preview only' : ' · declaration default'))}</span>
-				</button>
-				{meta && (meta.nullable === false || meta.ephemeral) && (
-					<div className="variable-meta-chips">
-						{meta.nullable === false && <span className="provenance-chip">nullable = false</span>}
-						{meta.ephemeral && <span className="provenance-chip is-warning">ephemeral</span>}
-					</div>
-				)}
-				{meta?.duplicate && <p role="alert">Duplicate declaration. Resolve it in Terraform before editing.</p>}
-				{meta?.file && !meta.duplicate && inputs && <InputEditor key={inputs.scope + variable.name} variable={variable} ephemeral={meta.ephemeral} />}
-				{onNavigate && uses.has(variable.name) && <details className="input-destination"><summary>Used by</summary>
-					{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{item.label || item.name}</button>)}
-				</details>}
-				<footer><button aria-label={'Copy reference to ' + variable.name} onClick={() => { void navigator.clipboard.writeText('var.' + variable.name).then(() => setCopied('Copied var.' + variable.name), () => setCopied('Clipboard unavailable. Reference: var.' + variable.name)); }}><Copy size={12}/></button><span>{variable.type} · {uses.get(variable.name)?.size ?? 0} resource uses</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={uses.has(variable.name) || !!sourceOnly(variable)} title={sourceOnly(variable) ? 'Edit this declaration in Terraform' : uses.has(variable.name) ? 'Remove resource references first' : 'Delete variable'} onClick={() => dispatch({ type: 'deleteVariable', id: variable.id })}>Delete</button></footer>
+			const secret = variable.sensitive || meta?.ephemeral;
+			const useCount = uses.get(variable.name)?.size ?? 0;
+			const preview = secret ? (meta?.ephemeral ? 'Ephemeral' : 'Sensitive') : assigned ? 'Set in a .tfvars file' : variable.value === undefined && variable.defaultValue === undefined ? 'Required, no default' : (displayValue(variable.value === undefined ? variable.defaultValue : variable.value) || '""');
+			return <article className={'variable-card' + (meta?.duplicate ? ' is-duplicate' : '')} key={variable.id}>
+				<div className="variable-row">
+					<button className="variable-open" data-variable-id={variable.id} aria-label={'Edit variable ' + variable.name} title={originLabel} onClick={() => edit(variable)}>
+						<span className="variable-name">{secret && <LockKeyhole size={12} aria-label="Sensitive" />}{variable.name}</span>
+						<span className="variable-preview">{preview}</span>
+					</button>
+					<span className="variable-tags"><span className="variable-type">{variable.type}</span><span className={'variable-uses' + (useCount ? '' : ' is-unused')} title={useCount + ' resource use' + (useCount === 1 ? '' : 's')}>{useCount} use{useCount === 1 ? '' : 's'}</span></span>
+					<button className="variable-copy" aria-label={'Copy reference to ' + variable.name} title={'Copy var.' + variable.name} onClick={() => { void navigator.clipboard.writeText('var.' + variable.name).then(() => setCopied('Copied var.' + variable.name), () => setCopied('Clipboard unavailable. Reference: var.' + variable.name)); }}><Copy size={12}/></button>
+				</div>
+				{meta?.duplicate && <p role="alert" className="variable-alert">Duplicate declaration. Resolve it in Terraform before editing.</p>}
+				{(meta?.file && !meta.duplicate && inputs) || (onNavigate && useCount) || (meta && (meta.nullable === false || meta.ephemeral)) ? <details className="variable-more">
+					<summary>Details</summary>
+					{meta && (meta.nullable === false || meta.ephemeral) && (
+						<div className="variable-meta-chips">
+							{meta.nullable === false && <span className="provenance-chip">nullable = false</span>}
+							{meta.ephemeral && <span className="provenance-chip is-warning">ephemeral</span>}
+						</div>
+					)}
+					{meta?.file && !meta.duplicate && inputs && <InputEditor key={inputs.scope + variable.name} variable={variable} ephemeral={meta.ephemeral} />}
+					{onNavigate && useCount > 0 && <div className="input-destination"><span>Used by</span>
+						{architecture.resources.filter(item => uses.get(variable.name)?.has(item.id)).map(item => <button key={item.id} onClick={() => onNavigate(item.id)}>{item.label || item.name}</button>)}
+					</div>}
+					<footer><span>{originLabel}</span>{meta?.file && onOpenTerraform && <button type="button" aria-label={'Open Terraform source for ' + variable.name} onClick={() => onOpenTerraform(meta.file!)}>Open source</button>}<button disabled={!!sourceOnly(variable)} title={sourceOnly(variable) ? 'Edit this declaration in Terraform' : useCount ? 'Replace its ' + useCount + ' use' + (useCount === 1 ? '' : 's') + ' with the value, then delete' : 'Delete variable'} onClick={() => { if (useCount && confirmDelete !== variable.id) { setConfirmDelete(variable.id); return; } setConfirmDelete(undefined); dispatch({ type: 'deleteVariable', id: variable.id, inline: useCount > 0 }); }}>{!useCount ? 'Delete' : confirmDelete === variable.id ? 'Confirm: inline ' + useCount + ' & delete' : 'Replace uses & delete'}</button></footer>
+				</details> : null}
 			</article>;
 		})}
+		</div>
 		{!variables.length && <div className="variable-empty"><Variable size={24}/><h3>Define once, reuse in your resources</h3><p>An input keeps shared settings, such as a region, consistent across the architecture.</p><div className="variable-empty-example"><span>Example input</span><code>deployment_region</code><span>Example value</span><code>uksouth</code></div><p>Choose <strong>Variable</strong> beside a resource field to connect an input.</p><button onClick={()=>edit({id:crypto.randomUUID(),name:'',type:'string',description:'',sensitive:false})}><Plus size={15}/>Create your first variable</button></div>}
 		{variables.length > 0 && !filtered.length && <p role="status">No matching variables.</p>}
 	</section>;
