@@ -45,6 +45,7 @@ import {
 	type CanvasAzureVmSizesPayload,
 	type CanvasAzureVmPricesPayload,
 	type CanvasCloudRegionsPayload,
+	type CanvasDeployContext,
 	type CanvasDependencyReport,
 	type CanvasDetectedEngine,
 	type CanvasEngineInitOfflineReport,
@@ -233,7 +234,9 @@ export interface CanvasPanelHost {
 	onLoadDeployContext?(
 		workspaceId: string,
 		architectureId: string
-	): Promise<{ readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }>;
+	): Promise<CanvasDeployContext>;
+	onSelectVarFile?(architectureId: string, varFile: string | undefined): void;
+	onOpenCloudAccounts?(provider?: 'azure' | 'aws' | 'google'): Promise<void>;
 	onExportArtifact?(
 		format: ExportFormat,
 		suggestedFileName: string,
@@ -591,6 +594,12 @@ export class CloudForgeCanvasPanel implements Disposable {
 		this.deployment = deployment;
 		if (this.ready) {
 			this.post({ type: 'deployment', deployment });
+		}
+	}
+
+	postDeployContext(context: CanvasDeployContext): void {
+		if (this.ready) {
+			this.post({ type: 'deployContext', ...context });
 		}
 	}
 
@@ -1859,6 +1868,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onRunHostAction?.(message.action, !!this.graph, message.varFile);
 				return;
 			}
+			case 'selectVarFile': {
+				if (this.graph) {
+					this.host.onSelectVarFile?.(this.graph.architectureId, message.varFile);
+				}
+				return;
+			}
+			case 'openCloudAccounts': {
+				await this.host.onOpenCloudAccounts?.(message.provider);
+				return;
+			}
 			case 'templateLayout': {
 				const request = this.layoutRequests.get(message.requestId);
 				if (request) {
@@ -2101,7 +2120,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 			const snapshot = this.graph;
 			void this.host.onLoadDeployContext(snapshot.workspaceId, snapshot.architectureId).then(context => {
 				if (this.isSameGraph(snapshot)) {
-					this.post({ type: 'deployContext', varFiles: context.varFiles, isLinkedRepository: context.isLinkedRepository });
+					this.post({ type: 'deployContext', ...context });
 				}
 			}).catch(() => { });
 		}
@@ -2405,6 +2424,7 @@ export class CloudForgeCanvasTabs implements Disposable {
 		this.byArchitecture(architectureId)?.postDirectoryLookup(architectureId, sourceRevision, typeName, selector, version);
 	}
 	postDeployment(deployment: DeploymentView): void { this.byArchitecture(deployment.architectureId)?.postDeployment(deployment); }
+	postDeployContext(architectureId: string, context: CanvasDeployContext): void { this.byArchitecture(architectureId)?.postDeployContext(context); }
 	seedBundleLayout(architectureId: string, architecture: unknown): void { (this.byArchitecture(architectureId) ?? this.start).seedBundleLayout(architectureId, architecture); }
 	seedTemplateLayout(architectureId: string, seed: TemplateLayoutSeed): void { (this.byArchitecture(architectureId) ?? this.start).seedTemplateLayout(architectureId, seed); }
 	organiseImportedFile(architectureId: string, fileName: string): void { (this.byArchitecture(architectureId) ?? this.start).organiseImportedFile(architectureId, fileName); }

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, viewForPlan, viewForProgress, type DeploymentView } from '../src/deploy/deployment.ts';
+import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStateSummary, parseStudioInputInventory, parseTargetVerification, viewForPlan, viewForProgress, type DeploymentView } from '../src/deploy/deployment.ts';
 
 const id = 'a'.repeat(32);
 
@@ -82,4 +82,205 @@ test('deployment view moves through plan, apply and an unknown end without the s
 	assert.deepEqual([running.stage, running.times.finished], ['applying', undefined]);
 	const lost = viewForProgress(running, undefined, 9);
 	assert.deepEqual([lost.stage, lost.times.finished], ['lost', 9]);
+});
+
+test('never labels an empty or unverified target list as local-only unless targetVerification.status is localOnly', () => {
+	assert.equal(describeTargets([]), 'Unverified destination');
+	assert.doesNotMatch(describeTargets([]), /local/i);
+	const unresolved = parseTargetVerification({
+		status: 'unresolved',
+		destinations: [{ family: 'azure', providerType: 'azurerm', alias: 'west', linked: false, locations: ['westus2'], blockers: [{ code: 'missingLink', message: 'Not linked', sourceFile: 'providers.tf', sourceLine: 3 }] }],
+		blockers: [{ code: 'missingLink', message: 'Not linked', sourceFile: 'providers.tf', sourceLine: 3 }],
+	})!;
+	assert.equal(unresolved.status, 'unresolved');
+	assert.match(describeTargets([], unresolved), /^Unverified destination/);
+	assert.doesNotMatch(describeTargets([], unresolved), /local/i);
+
+	const localOnly = parseTargetVerification({
+		status: 'localOnly',
+		destinations: [{ family: 'local', providerType: 'random', locations: [], resourceCount: 1 }],
+		blockers: [],
+	})!;
+	assert.equal(localOnly.status, 'localOnly');
+	assert.equal(describeTargets([], localOnly), 'Local-only (no cloud providers)');
+});
+
+test('parses >8 targets without silent truncation, plus targetVerification and inputSummary', () => {
+	const manyTargets = Array.from({ length: 12 }, (_, idx) => ({
+		provider: 'azure', alias: `spoke${idx}`, targetName: `Sub ${idx}`, signedInAs: `op${idx}@contoso.com`, directoryOrRole: `tenant …${String(idx).padStart(4, '0')}`,
+	}));
+	const prepared = parsePreparedDeployment({
+		status: 'ready', deploymentId: id, engine: 'openTofu', engineVersion: '1.10.5',
+		summary: { create: 12, update: 0, replace: 0, delete: 0 },
+		resourceChanges: [{ address: 'azurerm_resource_group.west', actionKind: 'create' }],
+		cloudTargets: manyTargets,
+		inputSummary: { environment: 'prod', selectedFile: 'west.tfvars', autoFiles: ['terraform.tfvars', 'shared.auto.tfvars'] },
+		targetVerification: {
+			status: 'verified',
+			destinations: [
+				{
+					family: 'azure', providerType: 'azurerm', alias: 'west', classification: 'explicitAlias',
+					targetName: 'West DR', signedInAs: 'op@contoso.com', directoryOrRole: 'tenant …5555',
+					locations: ['westus2'], operations: { create: 2, update: 0, replace: 0, delete: 0, read: 1, noOp: 0 },
+					sourceFile: 'providers.tf', sourceLine: 5,
+				},
+			],
+			blockers: [],
+		},
+		diagnostics: [],
+	})!;
+	assert.equal(prepared.targets.length, 12, 'parseTargets does not truncate at 8');
+	assert.equal(prepared.targetVerification?.status, 'verified');
+	assert.equal(prepared.targetVerification?.destinations[0].operationCount, 3);
+	assert.equal(prepared.inputSummary?.environment, 'prod');
+	assert.equal(prepared.inputSummary?.selectedFile, 'west.tfvars');
+	assert.deepEqual(prepared.inputSummary?.autoFiles, ['terraform.tfvars', 'shared.auto.tfvars']);
+	const formatted = formatPreparedDeployment(prepared, 'hub');
+	assert.match(formatted, /Workspace: prod/);
+	assert.match(formatted, /selected: west\.tfvars/);
+	assert.match(formatted, /auto-loaded: terraform\.tfvars, shared\.auto\.tfvars/);
+	assert.match(formatted, /azure \(west\): West DR · tenant …5555, signed in as op@contoso\.com \[westus2\]/);
+
+	const view = viewForPlan(
+		{ architectureId: 'arch', architectureName: 'hub', destroy: false, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: 1 } },
+		prepared,
+		2,
+	);
+	assert.ok(!JSON.stringify(view).includes('op@contoso.com'), 'signedInAs stripped from view targetVerification');
+});
+
+test('parses studioInput inventory with azurerm.west alias-only satisfaction and competing override conflicts', () => {
+	const aliasOnly = parseStudioInputInventory({
+		environment: 'default',
+		reviewRevision: 'a'.repeat(64),
+		files: [{ file: 'terraform.tfvars', autoLoaded: true, selected: false, names: ['location'] }],
+		stored: [],
+		projectBindings: [],
+		review: {
+			missing: [],
+			conflicts: [],
+			conflictDetails: [],
+			rows: [
+				{ name: 'west_subscription_id', sources: ['Linked cloud account (azure.west)'], winningSource: 'Linked cloud account (azure.west)' },
+				{ name: 'location', sources: ['Declaration default', 'terraform.tfvars'], winningSource: 'terraform.tfvars' },
+			],
+		},
+		targetSummary: {
+			status: 'verified',
+			destinations: [
+				{ family: 'azure', providerType: 'azurerm', alias: 'west', classification: 'explicitAlias', linked: true, binding: { label: 'West DR', subscriptionId: '…eeee', tenantId: '…5555' }, locations: ['westus2'], resourceCount: 1, sourceFile: 'providers.tf', sourceLine: 1 },
+			],
+			blockers: [],
+		},
+	})!;
+	assert.equal(aliasOnly.targetSummary?.status, 'verified');
+	assert.equal(aliasOnly.targetSummary?.destinations.length, 1);
+	assert.equal(aliasOnly.targetSummary?.destinations[0].alias, 'west');
+	assert.equal(aliasOnly.review.rows[0].winningSource, 'Linked cloud account (azure.west)');
+
+	const competing = parseStudioInputInventory({
+		environment: 'default',
+		reviewRevision: 'b'.repeat(64),
+		files: [{ file: 'west.tfvars', autoLoaded: false, selected: true, names: ['west_subscription_id'] }],
+		stored: [],
+		projectBindings: [],
+		review: {
+			missing: [],
+			conflicts: ['west_subscription_id: Linked cloud account (azure.west) conflicts with west.tfvars'],
+			conflictDetails: [{ name: 'west_subscription_id', sources: ['Linked cloud account (azure.west)', 'west.tfvars'], code: 'identityInputConflict' }],
+			rows: [{ name: 'west_subscription_id', sources: ['Linked cloud account (azure.west)', 'west.tfvars'] }],
+		},
+		targetSummary: {
+			status: 'unresolved',
+			destinations: [
+				{ family: 'azure', providerType: 'azurerm', alias: 'west', linked: true, locations: ['westus2'], blockers: [{ code: 'identityInputConflict', message: 'Managed identity input `west_subscription_id` is assigned by both Linked cloud account (azure.west) and west.tfvars.', sourceFile: 'west.tfvars', provider: 'azure', alias: 'west' }] },
+			],
+			blockers: [{ code: 'identityInputConflict', message: 'Managed identity input `west_subscription_id` is assigned by both Linked cloud account (azure.west) and west.tfvars.', sourceFile: 'west.tfvars', provider: 'azure', alias: 'west' }],
+		},
+	})!;
+	assert.equal(competing.targetSummary?.status, 'unresolved');
+	assert.equal(competing.review.conflictDetails.length, 1);
+	assert.deepEqual(competing.review.conflictDetails[0].sources, ['Linked cloud account (azure.west)', 'west.tfvars']);
+});
+
+test('parses stateSummary strictly, detects blocked states, and attaches stateSummary to inventory, plan, and view', () => {
+	assert.equal(parseStateSummary(null), undefined);
+	assert.equal(parseStateSummary({ ownershipStatus: 'bogus', stateLabel: 'x', workspace: 'default', stateRevision: 'absent', blockers: [] }), undefined);
+	assert.equal(parseStateSummary({ ownershipStatus: 'new', workspace: 'default', stateRevision: 'absent', blockers: [] }), undefined);
+
+	const owned = parseStateSummary({
+		stateLabel: 'local · workspace prod · terraform.tfstate · #1234abcd',
+		workspace: 'prod',
+		ownershipStatus: 'owned',
+		stateRevision: 'd'.repeat(64),
+		blockers: [],
+	});
+	assert.ok(owned);
+	assert.equal(isStateSummaryBlocked(owned), false);
+
+	const fresh = parseStateSummary({
+		stateLabel: 'local · workspace default · terraform.tfstate · #99887766',
+		workspace: 'default',
+		ownershipStatus: 'new',
+		stateRevision: 'absent',
+		blockers: [],
+	});
+	assert.ok(fresh);
+	assert.equal(isStateSummaryBlocked(fresh), false);
+
+	for (const status of ['unattributed', 'conflict', 'reconciliationRequired', 'blocked'] as const) {
+		const blocked = parseStateSummary({
+			stateLabel: status === 'blocked' ? 'unavailable' : 'local · workspace default · terraform.tfstate · #11223344',
+			workspace: status === 'blocked' ? 'unresolved' : 'default',
+			ownershipStatus: status,
+			stateRevision: status === 'blocked' ? 'unavailable' : 'e'.repeat(64),
+			blockers: [{ code: 'stateCheck', message: `Blocked (${status})` }],
+		});
+		assert.ok(blocked);
+		assert.equal(isStateSummaryBlocked(blocked), true, `ownershipStatus=${status} must be blocked`);
+	}
+
+	const ownedWithBlocker = parseStateSummary({
+		stateLabel: 'local · workspace prod · terraform.tfstate · #1234abcd',
+		workspace: 'prod',
+		ownershipStatus: 'owned',
+		stateRevision: 'd'.repeat(64),
+		blockers: [{ code: 'lockContention', message: 'State is locked.' }],
+	});
+	assert.equal(isStateSummaryBlocked(ownedWithBlocker), true, 'any blocker blocks even when ownershipStatus is owned');
+
+	const inventory = parseStudioInputInventory({
+		environment: 'default',
+		reviewRevision: 'a'.repeat(64),
+		files: [],
+		stored: [],
+		projectBindings: [],
+		review: { missing: [], conflicts: [], conflictDetails: [], rows: [] },
+		stateSummary: owned,
+	})!;
+	assert.deepEqual(inventory.stateSummary, owned);
+
+	const prepared = parsePreparedDeployment({
+		status: 'ready',
+		deploymentId: id,
+		engine: 'openTofu',
+		engineVersion: '1.13.9',
+		summary: { create: 1, update: 0, replace: 0, delete: 0 },
+		resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }],
+		cloudTargets: [{ provider: 'azure', targetName: 'Prod' }],
+		inputSummary: { environment: 'default', selectedFile: 'prod.tfvars', autoFiles: [] },
+		stateSummary: owned,
+		diagnostics: [],
+	})!;
+	assert.deepEqual(prepared.stateSummary, owned);
+	const formatted = formatPreparedDeployment(prepared, 'hub');
+	assert.match(formatted, /Workspace: prod/);
+	assert.match(formatted, /State: local · workspace prod · terraform\.tfstate · #1234abcd \(reuses existing state\)/);
+
+	const view = viewForPlan(
+		{ architectureId: 'arch', architectureName: 'hub', destroy: false, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: 1 } },
+		prepared,
+		2,
+	);
+	assert.deepEqual(view.stateSummary, owned);
 });

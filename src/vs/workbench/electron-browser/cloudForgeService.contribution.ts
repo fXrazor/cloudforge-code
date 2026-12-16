@@ -46,6 +46,12 @@ type CloudForgeServiceMethod =
 	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
 type CloudForgeCatalogueMethod = 'inspectCatalogueSchemaFile' | 'importCatalogueSnapshot' | 'listCatalogueSnapshots' | 'listCatalogueTypes' | 'getResourceFormSchema' | 'getCatalogueCoverage' | 'renderResourceDraft' | 'listCloudRegions' | 'diffCatalogueSnapshots' | 'detectEngines' | 'listMirrorPackages' | 'extractProviderSchemaFromMirror' | 'importMirrorPackage' | 'listProviderVersions' | 'downloadProviderPackage' | 'evictMirrorPackage' | 'verifyMirrorIntegrity' | 'planMirrorCleanup' | 'selectTerraformSkills' | 'listBuiltinSkills' | 'getTopologyBlueprint' | 'listMcpGrants' | 'revokeMcpGrant' | 'listTemplates' | 'getTemplateDetails' | 'listTemplateSources' | 'templateStorePath' | 'importTemplatePackageFile' | 'removeCachedTemplate' | 'saveLocalTemplate' | 'exportTemplatePackage' | 'refreshTemplateCatalogue' | 'listOnlineTemplatePackages' | 'downloadOnlineTemplatePackage' | 'removeOnlineTemplatePackage';
 type CloudForgeProjectMethod = 'createProject' | 'adoptProject' | 'openProject' | 'grantProject' | 'forgetProjectAccess' | 'createWorkspaceFile' | 'inspectRepository' | 'importRepository' | 'importArchitectureFiles' | 'removeRepository' | 'createArchitecture' | 'renameArchitecture' | 'summarizeArchitectures' | 'installGit';
+type CloudForgeCoordinatorMethod = 'coordinatorStartRun' | 'coordinatorStartBatch' | 'coordinatorApprovePlan' | 'coordinatorListRuns' | 'coordinatorGetRun' | 'coordinatorPollRun' | 'coordinatorCancelRun';
+
+const coordinatorMethods: ReadonlySet<string> = new Set<CloudForgeCoordinatorMethod>([
+	'coordinatorStartRun', 'coordinatorStartBatch', 'coordinatorApprovePlan',
+	'coordinatorListRuns', 'coordinatorGetRun', 'coordinatorPollRun', 'coordinatorCancelRun'
+]);
 
 const catalogueMethods: ReadonlySet<string> = new Set<CloudForgeCatalogueMethod>([
 	'inspectCatalogueSchemaFile', 'importCatalogueSnapshot', 'listCatalogueSnapshots', 'listCatalogueTypes', 'getResourceFormSchema', 'getCatalogueCoverage', 'renderResourceDraft', 'listCloudRegions', 'diffCatalogueSnapshots', 'detectEngines', 'listMirrorPackages', 'extractProviderSchemaFromMirror', 'importMirrorPackage', 'listProviderVersions', 'downloadProviderPackage', 'evictMirrorPackage', 'verifyMirrorIntegrity', 'planMirrorCleanup',
@@ -285,6 +291,39 @@ CommandsRegistry.registerCommand('_cloudforge.openWorkspace', async accessor => 
 });
 
 CommandsRegistry.registerCommand('_cloudforge.callService', async (accessor, method: unknown, params: unknown): Promise<CloudForgeCallResult> => {
+	if (typeof method === 'string' && coordinatorMethods.has(method)) {
+		if (!isRecord(params)) {
+			return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
+		}
+		if (method === 'coordinatorStartRun') {
+			if (
+				!isOpaqueId(params.workspaceId) || params.workspaceId !== activeWorkspaceId ||
+				!isOpaqueId(params.architectureId) || params.architectureId !== activeArchitectureId ||
+				typeof params.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(params.expectedSourceRevision)
+			) {
+				return failure('SCOPE_DENIED', 'The requested architecture is not active in this window.');
+			}
+		} else if (method === 'coordinatorStartBatch') {
+			if (!Array.isArray(params.children) || params.children.length === 0 || params.children.length > 32) {
+				return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
+			}
+		} else if (method === 'coordinatorApprovePlan') {
+			if (!isOpaqueId(params.runId)) {
+				return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
+			}
+		} else if (method === 'coordinatorGetRun' || method === 'coordinatorPollRun' || method === 'coordinatorCancelRun') {
+			const hasRunId = params.runId !== undefined;
+			const hasBatchId = params.batchId !== undefined;
+			if (hasRunId === hasBatchId || (hasRunId ? !isOpaqueId(params.runId) : !isOpaqueId(params.batchId))) {
+				return failure('INVALID_PARAMS', 'The CloudForge request is invalid.');
+			}
+		}
+		try {
+			return await serviceChannel(accessor).call<CloudForgeCallResult>(method, params);
+		} catch {
+			return failure('SERVICE_UNAVAILABLE', 'The CloudForge service is unavailable.');
+		}
+	}
 	if (typeof method === 'string' && projectMethods.has(method)) {
 		return isRecord(params)
 			? callProjectMethod(accessor, method as CloudForgeProjectMethod, params)

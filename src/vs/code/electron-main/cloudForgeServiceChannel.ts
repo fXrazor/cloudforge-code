@@ -13,7 +13,7 @@ import { localize } from '../../nls.js';
 import type { ILogService } from '../../platform/log/common/log.js';
 import type { ICodeWindow } from '../../platform/window/electron-main/window.js';
 import { hasWorkspaceFileExtension, isSingleFolderWorkspaceIdentifier, isWorkspaceIdentifier, type IResolvedWorkspace } from '../../platform/workspace/common/workspace.js';
-import { CloudForgeServiceError, CloudForgeServiceProcess, type CloudForgeServiceMethod } from './cloudForgeService.js';
+import { CloudForgeServiceError, CloudForgeServiceProcess, type CloudForgeCoordinatorMethod, type CloudForgeServiceMethod } from './cloudForgeService.js';
 
 export interface CloudForgeCallSuccess {
 	readonly ok: true;
@@ -29,6 +29,35 @@ export interface CloudForgeCallFailure {
 }
 
 export type CloudForgeCallResult = CloudForgeCallSuccess | CloudForgeCallFailure;
+
+export type CloudForgeCoordinatorCommand =
+	| 'coordinatorStartRun'
+	| 'coordinatorStartBatch'
+	| 'coordinatorApprovePlan'
+	| 'coordinatorListRuns'
+	| 'coordinatorGetRun'
+	| 'coordinatorPollRun'
+	| 'coordinatorCancelRun';
+
+const cloudForgeCoordinatorCommands: ReadonlySet<string> = new Set<CloudForgeCoordinatorCommand>([
+	'coordinatorStartRun',
+	'coordinatorStartBatch',
+	'coordinatorApprovePlan',
+	'coordinatorListRuns',
+	'coordinatorGetRun',
+	'coordinatorPollRun',
+	'coordinatorCancelRun',
+]);
+
+const activeCoordinatorRunStatuses: ReadonlySet<string> = new Set([
+	'queued', 'capturing', 'planning', 'awaitingApproval', 'applying'
+]);
+
+const activeCoordinatorBatchStatuses: ReadonlySet<string> = new Set([
+	'queued', 'running'
+]);
+
+const coordinatorShutdownRpcTimeoutMs = 3000;
 
 const cloudForgeMethods: ReadonlySet<string> = new Set<CloudForgeServiceMethod>([
 	'openWorkspace', 'chooseTerraformRoot', 'selectArchitecture', 'readArchitecture',
@@ -118,6 +147,9 @@ const serviceErrorMessages: Readonly<Record<string, string>> = {
 	RESTORE_BLOCKED: 'This restore has conflicts that must be resolved first.',
 	RESTORE_ROLLED_BACK: 'The restore could not finish, so every file it changed was put back.',
 	HISTORY_BUSY: 'Another CloudForge window is updating this history. Try again in a moment.',
+	IDEMPOTENCY_CONFLICT: 'This deployment request key was already used with different inputs.',
+	PLAN_MISMATCH: 'The deployment plan changed and must be reviewed again before approving.',
+	DEPLOYMENT_UNSAFE: 'CloudForge blocked this deployment because its targets or state could not be verified safely.',
 	CANCELLED: 'The CloudForge request was cancelled.',
 	SERVICE_UNAVAILABLE: 'The CloudForge service is unavailable.',
 	SERVICE_ERROR: 'The CloudForge service could not complete the request.'
@@ -339,6 +371,24 @@ function isPathComponent(value: unknown): value is string {
 /** A single top-level `.tfvars` or `.tfvars.json` filename with no directory separators or traversal. */
 function isVarFileName(value: unknown): value is string {
 	return isPathComponent(value) && !value.startsWith('.') && /\.tfvars(\.json)?$/i.test(value);
+}
+
+/** A bounded POSIX-relative `.tfvars` / `.tfvars.json` path beneath an architecture root (Stage 13). */
+function isCoordinatorVariableFile(value: unknown): value is string {
+	if (typeof value !== 'string' || value.length === 0 || value.length > 512) {
+		return false;
+	}
+	if (value.startsWith('/') || value.endsWith('/') || value.includes('\\') || value.includes(':') || /[\u0000-\u001f\u007f]/.test(value)) {
+		return false;
+	}
+	if (!/\.tfvars(\.json)?$/i.test(value)) {
+		return false;
+	}
+	const segments = value.split('/');
+	if (segments.length < 1 || segments.length > 16) {
+		return false;
+	}
+	return segments.every(segment => isPathComponent(segment) && !segment.startsWith('.'));
 }
 
 /** Validates a safe POSIX relative path (no leading/trailing slash, no `..`, no backslashes) for ZIP imports. */
@@ -2252,6 +2302,268 @@ export function validateCloudForgeServiceParams(method: string, value: unknown):
 	}
 }
 
+interface IValidatedCoordinatorTarget {
+	readonly terraformWorkspace: string;
+	readonly variableFiles: string[];
+	readonly cloudProviders: { readonly provider: string; readonly alias?: string }[];
+}
+
+interface IValidatedCoordinatorBatchChild {
+	readonly childKey: string;
+	readonly workspaceId: string;
+	readonly architectureId: string;
+	readonly expectedSourceRevision: string;
+	readonly engine?: 'terraform' | 'openTofu';
+	readonly target: IValidatedCoordinatorTarget;
+}
+
+function validateCoordinatorTarget(target: unknown): IValidatedCoordinatorTarget | undefined {
+	if (!isRecord(target) || !hasOnlyKeys(target, ['terraformWorkspace', 'variableFiles', 'cloudProviders'])) {
+		return undefined;
+	}
+	if (
+		typeof target.terraformWorkspace !== 'string' ||
+		target.terraformWorkspace.trim().length === 0 ||
+		target.terraformWorkspace.length > 128 ||
+		/[\u0000-\u001f\u007f]/.test(target.terraformWorkspace)
+	) {
+		return undefined;
+	}
+	if (!Array.isArray(target.variableFiles) || target.variableFiles.length > 64) {
+		return undefined;
+	}
+	const variableFiles: string[] = [];
+	const seenVarFiles = new Set<string>();
+	for (const file of target.variableFiles) {
+		if (!isCoordinatorVariableFile(file)) {
+			return undefined;
+		}
+		const lower = file.toLowerCase();
+		if (seenVarFiles.has(lower)) {
+			return undefined;
+		}
+		seenVarFiles.add(lower);
+		variableFiles.push(file);
+	}
+	if (!Array.isArray(target.cloudProviders) || target.cloudProviders.length > 99) {
+		return undefined;
+	}
+	const validatedProviders: { readonly provider: string; readonly alias?: string }[] = [];
+	const seenProviders = new Set<string>();
+	for (const entry of target.cloudProviders) {
+		if (
+			!isRecord(entry) ||
+			!hasOnlyKeys(entry, ['provider', 'alias']) ||
+			typeof entry.provider !== 'string' || !cloudProviders.has(entry.provider) ||
+			(entry.alias !== undefined && !isProviderAlias(entry.alias))
+		) {
+			return undefined;
+		}
+		const key = `${entry.provider}:${entry.alias ?? ''}`;
+		if (seenProviders.has(key)) {
+			return undefined;
+		}
+		seenProviders.add(key);
+		validatedProviders.push(entry.alias === undefined ? { provider: entry.provider } : { provider: entry.provider, alias: entry.alias });
+	}
+	return {
+		terraformWorkspace: target.terraformWorkspace,
+		variableFiles,
+		cloudProviders: validatedProviders,
+	};
+}
+
+/**
+ * Validates the renderer-safe Stage 13 coordinator IPC commands. Paths and raw coordinator
+ * `scopeId` handles are never accepted from renderers; Electron main resolves and registers them.
+ */
+export function validateCloudForgeCoordinatorParams(command: string, value: unknown): Record<string, unknown> | undefined {
+	if (!isRecord(value) || !cloudForgeCoordinatorCommands.has(command)) {
+		return undefined;
+	}
+	switch (command as CloudForgeCoordinatorCommand) {
+		case 'coordinatorStartRun': {
+			if (
+				!hasOnlyKeys(value, ['workspaceId', 'architectureId', 'requestKey', 'expectedSourceRevision', 'engine', 'target']) ||
+				!isOpaqueId(value.workspaceId) ||
+				!isOpaqueId(value.architectureId) ||
+				typeof value.requestKey !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value.requestKey) ||
+				typeof value.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(value.expectedSourceRevision)
+			) {
+				return undefined;
+			}
+			if (value.engine !== undefined && value.engine !== 'terraform' && value.engine !== 'openTofu') {
+				return undefined;
+			}
+			const target = validateCoordinatorTarget(value.target);
+			if (!target) {
+				return undefined;
+			}
+			return {
+				workspaceId: value.workspaceId,
+				architectureId: value.architectureId,
+				requestKey: value.requestKey,
+				expectedSourceRevision: value.expectedSourceRevision,
+				...(value.engine === undefined ? {} : { engine: value.engine }),
+				target,
+			};
+		}
+		case 'coordinatorStartBatch': {
+			if (
+				!hasOnlyKeys(value, ['requestKey', 'children', 'dependencies']) ||
+				typeof value.requestKey !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value.requestKey) ||
+				!Array.isArray(value.children) || value.children.length < 1 || value.children.length > 32 ||
+				!Array.isArray(value.dependencies) || value.dependencies.length > 64
+			) {
+				return undefined;
+			}
+			const children: IValidatedCoordinatorBatchChild[] = [];
+			const seenChildKeys = new Set<string>();
+			for (const entry of value.children) {
+				if (
+					!isRecord(entry) ||
+					!hasOnlyKeys(entry, ['childKey', 'workspaceId', 'architectureId', 'expectedSourceRevision', 'engine', 'target']) ||
+					typeof entry.childKey !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(entry.childKey) ||
+					seenChildKeys.has(entry.childKey) ||
+					!isOpaqueId(entry.workspaceId) ||
+					!isOpaqueId(entry.architectureId) ||
+					typeof entry.expectedSourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(entry.expectedSourceRevision)
+				) {
+					return undefined;
+				}
+				if (entry.engine !== undefined && entry.engine !== 'terraform' && entry.engine !== 'openTofu') {
+					return undefined;
+				}
+				const target = validateCoordinatorTarget(entry.target);
+				if (!target) {
+					return undefined;
+				}
+				seenChildKeys.add(entry.childKey);
+				children.push({
+					childKey: entry.childKey,
+					workspaceId: entry.workspaceId,
+					architectureId: entry.architectureId,
+					expectedSourceRevision: entry.expectedSourceRevision,
+					...(entry.engine === undefined ? {} : { engine: entry.engine }),
+					target,
+				});
+			}
+			const dependencies: { readonly childKey: string; readonly dependsOn: string }[] = [];
+			const seenEdges = new Set<string>();
+			for (const dep of value.dependencies) {
+				if (
+					!isRecord(dep) ||
+					!hasOnlyKeys(dep, ['childKey', 'dependsOn']) ||
+					typeof dep.childKey !== 'string' ||
+					typeof dep.dependsOn !== 'string' ||
+					!seenChildKeys.has(dep.childKey) ||
+					!seenChildKeys.has(dep.dependsOn) ||
+					dep.childKey === dep.dependsOn
+				) {
+					return undefined;
+				}
+				const edgeKey = `${dep.childKey}\0${dep.dependsOn}`;
+				if (seenEdges.has(edgeKey)) {
+					return undefined;
+				}
+				seenEdges.add(edgeKey);
+				dependencies.push({ childKey: dep.childKey, dependsOn: dep.dependsOn });
+			}
+			return {
+				requestKey: value.requestKey,
+				children,
+				dependencies,
+			};
+		}
+		case 'coordinatorApprovePlan': {
+			if (
+				!hasOnlyKeys(value, ['runId', 'planDigest']) ||
+				!isOpaqueId(value.runId) ||
+				typeof value.planDigest !== 'string' || !/^[0-9a-f]{64}$/.test(value.planDigest)
+			) {
+				return undefined;
+			}
+			return { runId: value.runId, planDigest: value.planDigest };
+		}
+		case 'coordinatorListRuns': {
+			if (!hasOnlyKeys(value, ['cursor', 'limit'])) {
+				return undefined;
+			}
+			if (value.cursor !== undefined && !isOpaqueId(value.cursor)) {
+				return undefined;
+			}
+			if (value.limit !== undefined && (typeof value.limit !== 'number' || !Number.isSafeInteger(value.limit) || value.limit < 1 || value.limit > 200)) {
+				return undefined;
+			}
+			return {
+				...(value.cursor === undefined ? {} : { cursor: value.cursor }),
+				...(value.limit === undefined ? {} : { limit: value.limit }),
+			};
+		}
+		case 'coordinatorGetRun': {
+			const hasRunId = value.runId !== undefined;
+			const hasBatchId = value.batchId !== undefined;
+			if (hasRunId === hasBatchId) {
+				return undefined;
+			}
+			if (hasBatchId) {
+				if (!hasOnlyKeys(value, ['batchId']) || !isOpaqueId(value.batchId)) {
+					return undefined;
+				}
+				return { batchId: value.batchId };
+			}
+			if (!hasOnlyKeys(value, ['runId', 'operationCursor', 'operationLimit']) || !isOpaqueId(value.runId)) {
+				return undefined;
+			}
+			if (value.operationCursor !== undefined && !isOpaqueId(value.operationCursor)) {
+				return undefined;
+			}
+			if (value.operationLimit !== undefined && (typeof value.operationLimit !== 'number' || !Number.isSafeInteger(value.operationLimit) || value.operationLimit < 1 || value.operationLimit > 500)) {
+				return undefined;
+			}
+			return {
+				runId: value.runId,
+				...(value.operationCursor === undefined ? {} : { operationCursor: value.operationCursor }),
+				...(value.operationLimit === undefined ? {} : { operationLimit: value.operationLimit }),
+			};
+		}
+		case 'coordinatorPollRun': {
+			const hasRunId = value.runId !== undefined;
+			const hasBatchId = value.batchId !== undefined;
+			if (hasRunId === hasBatchId) {
+				return undefined;
+			}
+			const allowedKeys = hasBatchId ? ['batchId', 'afterSeq', 'maxEvents'] : ['runId', 'afterSeq', 'maxEvents'];
+			if (
+				!hasOnlyKeys(value, allowedKeys) ||
+				(hasBatchId ? !isOpaqueId(value.batchId) : !isOpaqueId(value.runId)) ||
+				typeof value.afterSeq !== 'number' || !Number.isSafeInteger(value.afterSeq) || value.afterSeq < 0
+			) {
+				return undefined;
+			}
+			if (value.maxEvents !== undefined && (typeof value.maxEvents !== 'number' || !Number.isSafeInteger(value.maxEvents) || value.maxEvents < 1 || value.maxEvents > maxPollEvents)) {
+				return undefined;
+			}
+			return {
+				...(hasBatchId ? { batchId: value.batchId } : { runId: value.runId }),
+				afterSeq: value.afterSeq,
+				...(value.maxEvents === undefined ? {} : { maxEvents: value.maxEvents }),
+			};
+		}
+		case 'coordinatorCancelRun': {
+			const hasRunId = value.runId !== undefined;
+			const hasBatchId = value.batchId !== undefined;
+			if (hasRunId === hasBatchId) {
+				return undefined;
+			}
+			if (hasBatchId) {
+				return hasOnlyKeys(value, ['batchId']) && isOpaqueId(value.batchId) ? { batchId: value.batchId } : undefined;
+			}
+			return hasOnlyKeys(value, ['runId']) && isOpaqueId(value.runId) ? { runId: value.runId } : undefined;
+		}
+	}
+}
+
 /**
  * The calling window's project scope, resolved in Electron main. The project folder is the
  * folder containing the window's saved `.code-workspace` file, or its single opened folder.
@@ -2459,7 +2771,7 @@ function safeFailure(error: unknown): CloudForgeCallFailure {
 export interface ICloudForgeServiceConnection {
 	start(): Promise<void>;
 	stop(): Promise<void>;
-	call(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
+	call(method: CloudForgeServiceMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
 }
 
 /** The part of the windows main service the broker uses. */
@@ -2496,6 +2808,23 @@ export interface ICloudForgeDeploymentConfirmation {
 }
 
 const maxConfirmationLines = 15;
+const allowedStateOwnershipStatuses: ReadonlySet<string> = new Set(['new', 'owned']);
+
+function isBlockedStateSummary(value: unknown): boolean {
+	if (!isRecord(value)) {
+		return true;
+	}
+	if (typeof value.ownershipStatus !== 'string' || !allowedStateOwnershipStatuses.has(value.ownershipStatus)) {
+		return true;
+	}
+	if (value.stateLabel === 'unavailable' || value.workspace === 'unresolved') {
+		return true;
+	}
+	if (value.blockers !== undefined && (!Array.isArray(value.blockers) || value.blockers.length > 0)) {
+		return true;
+	}
+	return false;
+}
 
 function safeLabel(value: unknown, max = 160): string | undefined {
 	if (typeof value !== 'string') {
@@ -2505,9 +2834,37 @@ function safeLabel(value: unknown, max = 160): string | undefined {
 	return text ? text.slice(0, max) : undefined;
 }
 
+function formatConfirmationDestination(dest: Record<string, unknown>): { readonly line: string; readonly shortName: string; readonly isLocal: boolean } {
+	const family = safeLabel(dest.family, 16) ?? safeLabel(dest.provider, 16) ?? 'cloud';
+	const providerType = safeLabel(dest.providerType, 32);
+	const isLocal = family === 'local';
+	const alias = safeLabel(dest.alias, 64);
+	const binding = isRecord(dest.binding) ? dest.binding : undefined;
+	const fallbackBinding = binding
+		? safeLabel(binding.label) ?? safeLabel(binding.subscriptionId) ?? safeLabel(binding.profile) ?? safeLabel(binding.projectId)
+		: undefined;
+	const name = safeLabel(dest.targetName) ?? fallbackBinding ?? (isLocal ? 'local provider' : 'unknown target');
+	const directoryOrRole = safeLabel(dest.directoryOrRole) ?? (binding ? safeLabel(binding.tenantId) : undefined);
+	const signedIn = safeLabel(dest.signedInAs);
+	const locations = Array.isArray(dest.locations)
+		? dest.locations.slice(0, 16).map(loc => safeLabel(loc, 64)).filter((loc): loc is string => !!loc)
+		: [];
+	const providerHeading = providerType && providerType !== family && isLocal ? `${family} (${providerType})` : family;
+	const aliasSuffix = alias ? ` (${alias})` : '';
+	const dirSuffix = directoryOrRole ? ` · ${directoryOrRole}` : '';
+	const signedInSuffix = signedIn ? `, signed in as ${signedIn}` : '';
+	const locationSuffix = locations.length ? ` [${locations.join(', ')}]` : '';
+	const shortName = alias ? `${name} (${alias})` : name;
+	return {
+		line: `${providerHeading}${aliasSuffix}: ${name}${dirSuffix}${signedInSuffix}${locationSuffix}`,
+		shortName,
+		isLocal,
+	};
+}
+
 /**
- * Builds the native confirmation for a `ready` Stage 15 plan, naming the signed-in account and
- * the intended action. `undefined` when the reply is not a ready plan.
+ * Builds the native confirmation for a `ready` Stage 15 plan, naming every verified destination,
+ * workspace, input files and the intended action. `undefined` when the reply is not a ready plan.
  */
 export function buildDeploymentConfirmation(value: unknown): ICloudForgeDeploymentConfirmation | undefined {
 	if (!isRecord(value) || value.status !== 'ready' || !isRecord(value.summary)) {
@@ -2515,15 +2872,51 @@ export function buildDeploymentConfirmation(value: unknown): ICloudForgeDeployme
 	}
 	const destroy = value.destroy === true;
 	const count = (key: string) => typeof (value.summary as Record<string, unknown>)[key] === 'number' ? (value.summary as Record<string, unknown>)[key] as number : 0;
-	const targets = Array.isArray(value.cloudTargets) ? value.cloudTargets.filter(isRecord) : [];
-	const targetNames = targets.map(target => {
-		const provider = safeLabel(target.provider, 16) ?? 'cloud';
-		const alias = safeLabel(target.alias, 64);
-		const name = safeLabel(target.targetName) ?? 'unknown target';
-		const signedIn = safeLabel(target.signedInAs);
-		return `${provider}${alias ? ` (${alias})` : ''}: ${name}${signedIn ? `, signed in as ${signedIn}` : ''}`;
-	});
-	const where = targetNames.length ? targetNames.join('; ') : 'no linked cloud account (local providers only)';
+	const verification = isRecord(value.targetVerification) ? value.targetVerification : undefined;
+	const verificationStatus = verification && (verification.status === 'verified' || verification.status === 'localOnly' || verification.status === 'unresolved')
+		? verification.status
+		: undefined;
+	const rawDestinations = verification && Array.isArray(verification.destinations)
+		? verification.destinations.slice(0, 64).filter(isRecord)
+		: [];
+	const legacyTargets = Array.isArray(value.cloudTargets) ? value.cloudTargets.slice(0, 64).filter(isRecord) : [];
+	const formattedDestinations = (rawDestinations.length ? rawDestinations : legacyTargets).map(formatConfirmationDestination);
+	const cloudDestinations = formattedDestinations.filter(item => !item.isLocal);
+	const isLocalOnly = verificationStatus === 'localOnly';
+	const isUnresolved = verificationStatus === 'unresolved' || (!isLocalOnly && formattedDestinations.length === 0);
+
+	const where = isLocalOnly
+		? 'Local-only (no cloud providers)'
+		: isUnresolved
+			? 'Unverified destination'
+			: formattedDestinations.map(item => item.line).join('; ');
+
+	const inputSummary = isRecord(value.inputSummary) ? value.inputSummary : undefined;
+	const stateSummary = isRecord(value.stateSummary) ? value.stateSummary : undefined;
+	const stateLabel = stateSummary ? safeLabel(stateSummary.stateLabel, 256) : undefined;
+	const stateWorkspace = stateSummary ? safeLabel(stateSummary.workspace, 128) : undefined;
+	const workspaceName = (stateWorkspace && stateWorkspace !== 'unresolved' ? stateWorkspace : undefined)
+		?? (inputSummary ? safeLabel(inputSummary.environment, 64) : undefined);
+	const engineName = value.engine === 'openTofu' ? 'OpenTofu' : value.engine === 'terraform' ? 'Terraform' : safeLabel(value.engine, 32);
+	const engineVersion = safeLabel(value.engineVersion, 32);
+	const engineLine = engineName ? `${engineName}${engineVersion ? ` ${engineVersion}` : ''}` : undefined;
+	const stateOwnershipNote = stateSummary?.ownershipStatus === 'owned'
+		? ' (reuses existing state)'
+		: stateSummary?.ownershipStatus === 'new'
+			? ' (new local state)'
+			: '';
+	const selectedFile = inputSummary ? safeLabel(inputSummary.selectedFile, 128) : undefined;
+	const autoFiles = inputSummary && Array.isArray(inputSummary.autoFiles)
+		? inputSummary.autoFiles.slice(0, 32).map(file => safeLabel(file, 128)).filter((file): file is string => !!file)
+		: [];
+	const inputParts: string[] = [];
+	if (selectedFile) {
+		inputParts.push(`selected: ${selectedFile}`);
+	}
+	if (autoFiles.length) {
+		inputParts.push(`auto-loaded: ${autoFiles.join(', ')}`);
+	}
+
 	const changes = Array.isArray(value.resourceChanges) ? value.resourceChanges.filter(isRecord) : [];
 	const lines = changes
 		.filter(change => change.actionKind !== 'noOp' && change.actionKind !== 'read')
@@ -2531,29 +2924,173 @@ export function buildDeploymentConfirmation(value: unknown): ICloudForgeDeployme
 		.map(change => `  ${safeLabel(change.actionKind, 16) ?? 'change'}  ${safeLabel(change.address, 200) ?? ''}`);
 	const changed = count('create') + count('update') + count('replace') + count('delete');
 	const more = changed > lines.length ? [`  …and ${changed - lines.length} more`] : [];
-	const detail = [
-		`Account: ${where}`,
+	const expiresInSeconds = typeof value.expiresInSeconds === 'number' && Number.isSafeInteger(value.expiresInSeconds) && value.expiresInSeconds > 0
+		? value.expiresInSeconds
+		: undefined;
+	const freshnessLine = expiresInSeconds
+		? `Freshness: valid for ${Math.floor(expiresInSeconds / 60)} min${expiresInSeconds % 60 ? ` ${String(expiresInSeconds % 60).padStart(2, '0')} s` : ''}`
+		: undefined;
+	const headerLines: string[] = [
+		formattedDestinations.length > 1 && !isLocalOnly && !isUnresolved
+			? `Accounts (${formattedDestinations.length}):\n${formattedDestinations.map(item => `  ${item.line}`).join('\n')}`
+			: `Account: ${where}`,
+		...(engineLine ? [`Engine: ${engineLine}`] : []),
+		...(workspaceName ? [`Workspace: ${workspaceName}`] : []),
+		...(stateLabel ? [`State: ${stateLabel}${stateOwnershipNote}`] : []),
+		...(inputParts.length ? [`Inputs: ${inputParts.join(' · ')}`] : []),
+		...(freshnessLine ? [freshnessLine] : []),
 		`Changes: ${count('create')} to create, ${count('update')} to update, ${count('replace')} to replace, ${count('delete')} to destroy.`,
+	];
+	const detail = [
+		...headerLines,
 		'',
 		...lines,
 		...more,
 		'',
 		'Only this reviewed plan is applied. Keep this window open until it finishes; cloud charges may apply.',
 	].join('\n');
-	const primaryTarget = targets.length ? (safeLabel(targets[0].targetName) ?? 'the signed-in account') : 'this machine';
+
+	let targetScopeLabel: string;
+	if (isLocalOnly) {
+		targetScopeLabel = 'this machine (local providers only)';
+	} else if (isUnresolved) {
+		targetScopeLabel = 'an unverified destination';
+	} else if (cloudDestinations.length > 1) {
+		const listed = cloudDestinations.slice(0, 4).map(item => item.shortName).join(', ');
+		const extra = cloudDestinations.length > 4 ? ` +${cloudDestinations.length - 4} more` : '';
+		targetScopeLabel = `${cloudDestinations.length} targets (${listed}${extra})`;
+	} else if (cloudDestinations.length === 1) {
+		targetScopeLabel = cloudDestinations[0].shortName;
+	} else {
+		targetScopeLabel = formattedDestinations[0]?.shortName ?? 'the signed-in account';
+	}
+
+	const verb = destroy ? 'deletes' : 'creates or changes';
+	const preposition = cloudDestinations.length > 1 && !isLocalOnly && !isUnresolved ? 'across' : 'in';
 	return {
-		message: destroy ? 'Destroy the deployed resources?' : 'Deploy this architecture to the cloud?',
+		message: destroy
+			? 'Destroy the deployed resources?'
+			: isLocalOnly
+				? 'Apply this local-only architecture?'
+				: 'Deploy this architecture to the cloud?',
 		detail,
-		checkboxLabel: destroy
-			? `I understand this deletes real resources in ${primaryTarget}`
-			: `I understand this creates or changes real resources in ${primaryTarget}`,
+		checkboxLabel: `I understand this ${verb} real resources ${preposition} ${targetScopeLabel}`,
 		confirmLabel: destroy ? 'Destroy' : 'Deploy',
 	};
+}
+
+/**
+ * Builds the native OS confirmation dialog for approving a Stage 13 coordinator deployment plan,
+ * naming the architecture, Terraform workspace, target providers/inputs, plan summary, and exact
+ * 64-hex `planDigest`.
+ */
+export function buildCoordinatorApprovalConfirmation(fetched: unknown): ICloudForgeDeploymentConfirmation | undefined {
+	if (!isRecord(fetched) || !isRecord(fetched.run)) {
+		return undefined;
+	}
+	const run = fetched.run;
+	const plan = isRecord(run.plan) ? run.plan : undefined;
+	const planDigest = plan && typeof plan.planDigest === 'string' && /^[0-9a-f]{64}$/.test(plan.planDigest) ? plan.planDigest : undefined;
+	if (!plan || !planDigest) {
+		return undefined;
+	}
+	const displayName = safeLabel(run.displayName, 128) ?? 'architecture';
+	const target = isRecord(run.target) ? run.target : undefined;
+	const workspaceName = (target ? safeLabel(target.terraformWorkspace, 128) : undefined) ?? 'default';
+	const variableFiles = target && Array.isArray(target.variableFiles)
+		? target.variableFiles.slice(0, 64).map(file => safeLabel(file, 160)).filter((file): file is string => !!file)
+		: [];
+	const rawProviders = target && Array.isArray(target.cloudProviders)
+		? target.cloudProviders.slice(0, 99).filter(isRecord)
+		: [];
+	const providerLabels = rawProviders
+		.map(entry => {
+			const provider = safeLabel(entry.provider, 32);
+			if (!provider) {
+				return undefined;
+			}
+			const alias = safeLabel(entry.alias, 64);
+			return alias ? `${provider} (${alias})` : provider;
+		})
+		.filter((label): label is string => !!label);
+	const targetSummary = providerLabels.length > 0 ? providerLabels.join(', ') : 'Local-only (no cloud providers)';
+
+	const engineObj = isRecord(run.engine) ? run.engine : undefined;
+	const engineName = engineObj?.name === 'openTofu' ? 'OpenTofu' : engineObj?.name === 'terraform' ? 'Terraform' : safeLabel(engineObj?.name, 32);
+	const engineVersion = engineObj ? safeLabel(engineObj.version, 32) : undefined;
+	const engineLine = engineName ? `${engineName}${engineVersion ? ` ${engineVersion}` : ''}` : undefined;
+
+	const summary = isRecord(plan.summary) ? plan.summary : {};
+	const count = (key: string) => typeof summary[key] === 'number' && Number.isSafeInteger(summary[key]) && (summary[key] as number) >= 0 ? summary[key] as number : 0;
+	const createCount = count('create');
+	const updateCount = count('update');
+	const replaceCount = count('replace');
+	const deleteCount = count('delete');
+	const changedTotal = createCount + updateCount + replaceCount + deleteCount;
+
+	const operations = Array.isArray(fetched.operations) ? fetched.operations.filter(isRecord) : [];
+	const lines = operations
+		.filter(op => op.action !== 'noOp' && op.action !== 'read')
+		.slice(0, maxConfirmationLines)
+		.map(op => {
+			const action = safeLabel(op.action, 16) ?? 'change';
+			const type = safeLabel(op.type, 128) ?? 'resource';
+			const label = safeLabel(op.label, 128);
+			return `  ${action}  ${label ? `${type}.${label}` : type}`;
+		});
+	const more = changedTotal > lines.length ? [`  …and ${changedTotal - lines.length} more`] : [];
+
+	const detail = [
+		`Architecture: ${displayName}`,
+		`Workspace: ${workspaceName}`,
+		`Target: ${targetSummary}`,
+		...(variableFiles.length > 0 ? [`Inputs: ${variableFiles.join(', ')}`] : []),
+		...(engineLine ? [`Engine: ${engineLine}`] : []),
+		`Plan digest: ${planDigest}`,
+		`Changes: ${createCount} to create, ${updateCount} to update, ${replaceCount} to replace, ${deleteCount} to destroy.`,
+		...(lines.length > 0 ? ['', ...lines, ...more] : []),
+		'',
+		'Only this exact reviewed plan will be applied. Cloud charges may apply.',
+	].join('\n');
+
+	return {
+		message: 'Approve and apply this deployment plan?',
+		detail,
+		checkboxLabel: `I understand this applies real changes for ${displayName} (${workspaceName}) matching plan ${planDigest.slice(0, 12)}…`,
+		confirmLabel: 'Approve & Apply',
+	};
+}
+
+interface IWindowCoordinatorScope {
+	readonly scopeId: string;
+	readonly projectRootPath: string;
+	readonly architectureRootPath: string;
+	readonly expectedSourceRevision: string;
+}
+
+interface IResolvedCoordinatorArchitectureScope {
+	readonly ownerWindowId: number;
+	readonly projectRootPath: string;
+	readonly architectureRootPath: string;
+	readonly projectName?: string;
+	readonly architectureName?: string;
+}
+
+interface IWindowProjectMetadata {
+	readonly projectName?: string;
+	readonly architectureNames: ReadonlyMap<string, string>;
 }
 
 export class CloudForgeServiceBroker implements IServerChannel<string> {
 	private readonly services = new Map<number, ICloudForgeServiceConnection>();
 	private readonly pendingDeployments = new Map<number, IPendingDeployment>();
+	private readonly windowScopes = new Map<number, IWindowCoordinatorScope>();
+	private readonly windowBatchScopes = new Map<number, Set<string>>();
+	private readonly windowWorkspaceIds = new Map<number, string>();
+	private readonly windowRepositories = new Map<number, Map<string, number>>();
+	private readonly windowMetadata = new Map<number, IWindowProjectMetadata>();
+	private coordinator: ICloudForgeServiceConnection | undefined;
+	private coordinatorStartPromise: Promise<void> | undefined;
 	private readonly openListener: { dispose(): void };
 	private readonly destroyListener: { dispose(): void };
 	private stopped = false;
@@ -2565,7 +3102,8 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		private readonly workspacesManagementMainService: ICloudForgeWorkspaces,
 		private readonly dialogMainService: ICloudForgeDialogs,
 		private readonly createService: (appRoot: string, logService: ILogService) => ICloudForgeServiceConnection = (appRoot, logService) => new CloudForgeServiceProcess(appRoot, logService),
-		private readonly defaultProjectsFolder?: () => Promise<string | undefined>
+		private readonly defaultProjectsFolder?: () => Promise<string | undefined>,
+		private readonly createCoordinator: (appRoot: string, logService: ILogService) => ICloudForgeServiceConnection = (appRoot, logService) => new CloudForgeServiceProcess(appRoot, logService, undefined, ['--deployment-coordinator'])
 	) {
 		this.openListener = windowsMainService.onDidOpenWindow(window => this.startWindow(window.id));
 		this.destroyListener = windowsMainService.onDidDestroyWindow(window => this.stopWindow(window.id));
@@ -2579,7 +3117,13 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		const id = windowId ? Number(windowId) : undefined;
 		const window = id !== undefined ? this.windowsMainService.getWindowById(id) : undefined;
 		const service = id !== undefined && window ? this.services.get(id) : undefined;
-		if (!window || !service || !cloudForgeMethods.has(command)) {
+		if (!window || !service) {
+			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
+		}
+		if (cloudForgeCoordinatorCommands.has(command)) {
+			return this.callCoordinator(id!, window, service, command as CloudForgeCoordinatorCommand, arg) as Promise<T>;
+		}
+		if (!cloudForgeMethods.has(command)) {
 			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
 		}
 		const method = command as CloudForgeServiceMethod;
@@ -2652,6 +3196,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			} else if (method === 'prepareDeployment') {
 				value = this.holdDeploymentToken(id!, request.params, value);
 			}
+			this.syncWindowProjectContext(id!, method, value, params);
 			const result: CloudForgeCallSuccess = { ok: true, value };
 			return result as T;
 		} catch (error) {
@@ -2663,6 +3208,10 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		return Event.None;
 	}
 
+	dispose(): void {
+		void this.stop();
+	}
+
 	async stop(): Promise<void> {
 		if (this.stopped) {
 			return;
@@ -2670,9 +3219,461 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 		this.stopped = true;
 		this.openListener.dispose();
 		this.destroyListener.dispose();
+		this.pendingDeployments.clear();
+		this.windowScopes.clear();
+		this.windowBatchScopes.clear();
+		this.windowWorkspaceIds.clear();
+		this.windowRepositories.clear();
+		this.windowMetadata.clear();
 		const services = [...this.services.values()];
 		this.services.clear();
-		await Promise.all(services.map(service => service.stop()));
+		const coordinator = this.coordinator;
+		this.coordinator = undefined;
+		const coordinatorStart = this.coordinatorStartPromise;
+		this.coordinatorStartPromise = undefined;
+		await Promise.all([
+			...services.map(service => service.stop()),
+			coordinator ? this.stopCoordinator(coordinator, coordinatorStart) : Promise.resolve(),
+		]);
+	}
+
+	private async ensureCoordinator(): Promise<ICloudForgeServiceConnection> {
+		if (this.stopped) {
+			throw new CloudForgeServiceError('SERVICE_UNAVAILABLE');
+		}
+		if (!this.coordinator) {
+			const coordinator = this.createCoordinator(this.appRoot, this.logService);
+			this.coordinator = coordinator;
+			this.coordinatorStartPromise = coordinator.start();
+		}
+		await this.coordinatorStartPromise;
+		if (this.stopped || !this.coordinator) {
+			throw new CloudForgeServiceError('SERVICE_UNAVAILABLE');
+		}
+		return this.coordinator;
+	}
+
+	private resolveCoordinatorChildOwner(
+		callingWindowId: number,
+		callingWindow: Pick<ICodeWindow, 'openedWorkspace' | 'win'>,
+		callingService: ICloudForgeServiceConnection,
+		workspaceId: string
+	): { readonly windowId: number; readonly window: Pick<ICodeWindow, 'openedWorkspace' | 'win'>; readonly service: ICloudForgeServiceConnection } | undefined {
+		const callingWorkspaceId = this.windowWorkspaceIds.get(callingWindowId);
+		if (callingWorkspaceId === workspaceId) {
+			return { windowId: callingWindowId, window: callingWindow, service: callingService };
+		}
+		for (const [otherWindowId, otherWorkspaceId] of this.windowWorkspaceIds) {
+			if (otherWorkspaceId !== workspaceId) {
+				continue;
+			}
+			const otherWindow = this.windowsMainService.getWindowById(otherWindowId);
+			const otherService = this.services.get(otherWindowId);
+			if (otherWindow && otherService) {
+				return { windowId: otherWindowId, window: otherWindow, service: otherService };
+			}
+		}
+		if (callingWorkspaceId === undefined) {
+			return { windowId: callingWindowId, window: callingWindow, service: callingService };
+		}
+		return undefined;
+	}
+
+	private async resolveCoordinatorArchitectureScope(
+		ownerWindowId: number,
+		ownerWindow: Pick<ICodeWindow, 'openedWorkspace' | 'win'>,
+		ownerService: ICloudForgeServiceConnection,
+		workspaceId: string,
+		architectureId: string,
+		expectedSourceRevision: string
+	): Promise<IResolvedCoordinatorArchitectureScope> {
+		const windowScope = await resolveCloudForgeWindowScope(
+			ownerWindow.openedWorkspace,
+			configPath => this.workspacesManagementMainService.resolveLocalWorkspace(configPath)
+		);
+		if (!windowScope) {
+			throw new CloudForgeServiceError('INVALID_STATE');
+		}
+		const projectRootPath = windowScope.projectPath;
+		const arch = await ownerService.call('readArchitecture', {
+			workspaceId,
+			architectureId,
+			expectedSourceRevision,
+		});
+		if (!isRecord(arch)) {
+			throw new CloudForgeServiceError('SERVICE_ERROR');
+		}
+		if (arch.workspaceId !== undefined && arch.workspaceId !== workspaceId) {
+			throw new CloudForgeServiceError('SERVICE_ERROR');
+		}
+		if (arch.architectureId !== undefined && arch.architectureId !== architectureId) {
+			throw new CloudForgeServiceError('SERVICE_ERROR');
+		}
+		if (arch.sourceRevision !== undefined && arch.sourceRevision !== expectedSourceRevision) {
+			throw new CloudForgeServiceError('STALE_SOURCE');
+		}
+		if (!Array.isArray(arch.sourceRoot) || arch.sourceRoot.length > 8 || !arch.sourceRoot.every(isPathComponent)) {
+			throw new CloudForgeServiceError('SERVICE_ERROR');
+		}
+		let baseRootPath = projectRootPath;
+		if (isRecord(arch.sourceBase) && arch.sourceBase.kind === 'repository') {
+			const folderIndex = isOpaqueId(arch.sourceBase.repositoryId)
+				? this.windowRepositories.get(ownerWindowId)?.get(arch.sourceBase.repositoryId)
+				: undefined;
+			const repoFolder = folderIndex === undefined ? undefined : windowScope.workspaceFolders[folderIndex];
+			if (!repoFolder || !isLocalPath(repoFolder)) {
+				throw new CloudForgeServiceError('WORKSPACE_UNAVAILABLE');
+			}
+			baseRootPath = repoFolder;
+		} else if (arch.sourceBase !== undefined && !(isRecord(arch.sourceBase) && arch.sourceBase.kind === 'project')) {
+			throw new CloudForgeServiceError('SERVICE_ERROR');
+		}
+		const sourceRoot = arch.sourceRoot as string[];
+		const architectureRootPath = sourceRoot.length > 0 ? join(baseRootPath, ...sourceRoot) : baseRootPath;
+		if (!isLocalPath(projectRootPath) || !isLocalPath(architectureRootPath)) {
+			throw new CloudForgeServiceError('SCOPE_DENIED');
+		}
+		const metadata = this.windowMetadata.get(ownerWindowId);
+		const projectName = metadata?.projectName;
+		const architectureName = metadata?.architectureNames.get(architectureId) ?? safeLabel(arch.displayName, 128);
+		return {
+			ownerWindowId,
+			projectRootPath,
+			architectureRootPath,
+			...(projectName ? { projectName } : {}),
+			...(architectureName ? { architectureName } : {}),
+		};
+	}
+
+	private trackWindowBatchScope(windowId: number, scopeId: string): void {
+		let scopes = this.windowBatchScopes.get(windowId);
+		if (!scopes) {
+			scopes = new Set<string>();
+			this.windowBatchScopes.set(windowId, scopes);
+		}
+		scopes.add(scopeId);
+	}
+
+	private revokeWindowScopes(windowId: number): void {
+		const revoked = new Set<string>();
+		const scope = this.windowScopes.get(windowId);
+		if (scope) {
+			this.windowScopes.delete(windowId);
+			revoked.add(scope.scopeId);
+			void this.revokeCoordinatorScope(scope.scopeId);
+		}
+		const batchScopes = this.windowBatchScopes.get(windowId);
+		if (batchScopes) {
+			this.windowBatchScopes.delete(windowId);
+			for (const scopeId of batchScopes) {
+				if (!revoked.has(scopeId)) {
+					revoked.add(scopeId);
+					void this.revokeCoordinatorScope(scopeId);
+				}
+			}
+		}
+	}
+
+	private async callCoordinator(
+		windowId: number,
+		window: Pick<ICodeWindow, 'openedWorkspace' | 'win'>,
+		service: ICloudForgeServiceConnection,
+		command: CloudForgeCoordinatorCommand,
+		arg: unknown
+	): Promise<CloudForgeCallResult> {
+		const params = validateCloudForgeCoordinatorParams(command, arg);
+		if (!params) {
+			return safeFailure(new CloudForgeServiceError('INVALID_PARAMS'));
+		}
+		try {
+			switch (command) {
+				case 'coordinatorStartRun': {
+					const resolved = await this.resolveCoordinatorArchitectureScope(
+						windowId,
+						window,
+						service,
+						params.workspaceId as string,
+						params.architectureId as string,
+						params.expectedSourceRevision as string
+					);
+					const coordinator = await this.ensureCoordinator();
+					const registered = await coordinator.call('registerDeploymentScope', {
+						projectRootPath: resolved.projectRootPath,
+						architectureRootPath: resolved.architectureRootPath,
+						expectedSourceRevision: params.expectedSourceRevision,
+						...(resolved.projectName ? { projectName: resolved.projectName } : {}),
+						...(resolved.architectureName ? { architectureName: resolved.architectureName } : {}),
+					});
+					if (!isRecord(registered) || !isOpaqueId(registered.scopeId)) {
+						return safeFailure(new CloudForgeServiceError('SERVICE_ERROR'));
+					}
+					if (this.stopped || !this.services.has(windowId)) {
+						void this.revokeCoordinatorScope(registered.scopeId);
+						return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE'));
+					}
+					const previousScope = this.windowScopes.get(windowId);
+					this.windowScopes.set(windowId, {
+						scopeId: registered.scopeId,
+						projectRootPath: resolved.projectRootPath,
+						architectureRootPath: resolved.architectureRootPath,
+						expectedSourceRevision: params.expectedSourceRevision as string,
+					});
+					if (previousScope && previousScope.scopeId !== registered.scopeId) {
+						void this.revokeCoordinatorScope(previousScope.scopeId);
+					}
+					const value = await coordinator.call('startDeploymentRun', {
+						scopeId: registered.scopeId,
+						requestKey: params.requestKey,
+						expectedSourceRevision: params.expectedSourceRevision,
+						...(params.engine === undefined ? {} : { engine: params.engine }),
+						target: params.target,
+					});
+					return { ok: true, value };
+				}
+				case 'coordinatorStartBatch': {
+					const children = params.children as IValidatedCoordinatorBatchChild[];
+					const dependencies = params.dependencies as readonly { readonly childKey: string; readonly dependsOn: string }[];
+					const resolvedChildren: { readonly child: IValidatedCoordinatorBatchChild; readonly scope: IResolvedCoordinatorArchitectureScope }[] = [];
+					for (const child of children) {
+						const owner = this.resolveCoordinatorChildOwner(windowId, window, service, child.workspaceId);
+						if (!owner) {
+							return safeFailure(new CloudForgeServiceError('SCOPE_DENIED'));
+						}
+						const scope = await this.resolveCoordinatorArchitectureScope(
+							owner.windowId,
+							owner.window,
+							owner.service,
+							child.workspaceId,
+							child.architectureId,
+							child.expectedSourceRevision
+						);
+						resolvedChildren.push({ child, scope });
+					}
+					const coordinator = await this.ensureCoordinator();
+					const registeredScopes: { readonly ownerWindowId: number; readonly scopeId: string }[] = [];
+					const wireChildren: Record<string, unknown>[] = [];
+					let scopesTracked = false;
+					try {
+						for (const { child, scope } of resolvedChildren) {
+							const registered = await coordinator.call('registerDeploymentScope', {
+								projectRootPath: scope.projectRootPath,
+								architectureRootPath: scope.architectureRootPath,
+								expectedSourceRevision: child.expectedSourceRevision,
+								...(scope.projectName ? { projectName: scope.projectName } : {}),
+								...(scope.architectureName ? { architectureName: scope.architectureName } : {}),
+							});
+							if (!isRecord(registered) || !isOpaqueId(registered.scopeId)) {
+								throw new CloudForgeServiceError('SERVICE_ERROR');
+							}
+							registeredScopes.push({ ownerWindowId: scope.ownerWindowId, scopeId: registered.scopeId });
+							wireChildren.push({
+								childKey: child.childKey,
+								scopeId: registered.scopeId,
+								expectedSourceRevision: child.expectedSourceRevision,
+								...(child.engine === undefined ? {} : { engine: child.engine }),
+								target: child.target,
+							});
+						}
+						if (
+							this.stopped ||
+							!this.services.has(windowId) ||
+							registeredScopes.some(entry => !this.services.has(entry.ownerWindowId))
+						) {
+							throw new CloudForgeServiceError('SERVICE_UNAVAILABLE');
+						}
+						for (const entry of registeredScopes) {
+							this.trackWindowBatchScope(entry.ownerWindowId, entry.scopeId);
+						}
+						scopesTracked = true;
+						const value = await coordinator.call('startDeploymentBatch', {
+							requestKey: params.requestKey,
+							children: wireChildren,
+							dependencies,
+						});
+						return { ok: true, value };
+					} catch (error) {
+						const revoked = new Set<string>();
+						for (const entry of registeredScopes) {
+							let shouldRevoke = !scopesTracked;
+							if (scopesTracked) {
+								const tracked = this.windowBatchScopes.get(entry.ownerWindowId);
+								if (tracked?.delete(entry.scopeId)) {
+									shouldRevoke = true;
+									if (tracked.size === 0) {
+										this.windowBatchScopes.delete(entry.ownerWindowId);
+									}
+								}
+							}
+							if (shouldRevoke && !revoked.has(entry.scopeId)) {
+								revoked.add(entry.scopeId);
+								void this.revokeCoordinatorScope(entry.scopeId);
+							}
+						}
+						return safeFailure(error);
+					}
+				}
+				case 'coordinatorApprovePlan': {
+					const coordinator = await this.ensureCoordinator();
+					const fetched = await coordinator.call('getDeploymentRun', {
+						runId: params.runId,
+						operationLimit: 50,
+					});
+					if (!isRecord(fetched) || !isRecord(fetched.run)) {
+						return safeFailure(new CloudForgeServiceError('SERVICE_ERROR'));
+					}
+					const run = fetched.run;
+					if (run.status !== 'awaitingApproval' || !isRecord(run.plan) || typeof run.plan.planDigest !== 'string') {
+						return safeFailure(new CloudForgeServiceError('INVALID_STATE'));
+					}
+					if (run.plan.planDigest !== params.planDigest) {
+						return safeFailure(new CloudForgeServiceError('PLAN_MISMATCH'));
+					}
+					const confirmation = buildCoordinatorApprovalConfirmation(fetched);
+					if (!confirmation) {
+						return safeFailure(new CloudForgeServiceError('INVALID_STATE'));
+					}
+					if (!(await this.confirmDeployment(confirmation, window.win ?? undefined))) {
+						return safeFailure(new CloudForgeServiceError('CANCELLED'));
+					}
+					const value = await coordinator.call('approveDeploymentPlan', {
+						runId: params.runId,
+						planDigest: params.planDigest,
+					});
+					return { ok: true, value };
+				}
+				case 'coordinatorListRuns': {
+					const coordinator = await this.ensureCoordinator();
+					return { ok: true, value: await coordinator.call('listDeploymentRuns', params) };
+				}
+				case 'coordinatorGetRun': {
+					const coordinator = await this.ensureCoordinator();
+					return { ok: true, value: await coordinator.call('getDeploymentRun', params) };
+				}
+				case 'coordinatorPollRun': {
+					const coordinator = await this.ensureCoordinator();
+					return { ok: true, value: await coordinator.call('pollDeploymentRun', params) };
+				}
+				case 'coordinatorCancelRun': {
+					const coordinator = await this.ensureCoordinator();
+					return { ok: true, value: await coordinator.call('cancelDeploymentRun', params) };
+				}
+			}
+		} catch (error) {
+			return safeFailure(error);
+		}
+	}
+
+	private syncWindowProjectContext(windowId: number, method: CloudForgeServiceMethod, value: unknown, params?: Record<string, unknown>): void {
+		if (
+			method === 'openProject' || method === 'grantProject' || (method === 'adoptProject' && params?.pickFolder !== true) ||
+			method === 'importRepository' || method === 'importArchitectureFiles' ||
+			method === 'removeRepository' || method === 'createArchitecture' || method === 'renameArchitecture'
+		) {
+			if (isRecord(value) && value.kind === 'project') {
+				if (isOpaqueId(value.workspaceId)) {
+					this.windowWorkspaceIds.set(windowId, value.workspaceId);
+				}
+				if (Array.isArray(value.repositories)) {
+					const repositories = new Map<string, number>();
+					for (const repository of value.repositories) {
+						if (
+							isRecord(repository) &&
+							isOpaqueId(repository.repositoryId) &&
+							repository.status === 'available' &&
+							typeof repository.workspaceFolderIndex === 'number' &&
+							Number.isSafeInteger(repository.workspaceFolderIndex) &&
+							repository.workspaceFolderIndex >= 0
+						) {
+							repositories.set(repository.repositoryId, repository.workspaceFolderIndex);
+						}
+					}
+					this.windowRepositories.set(windowId, repositories);
+				}
+				const projectName = safeLabel(value.displayName, 128) ?? safeLabel(value.name, 128);
+				const architectureNames = new Map<string, string>();
+				if (Array.isArray(value.architectures)) {
+					for (const architecture of value.architectures) {
+						if (isRecord(architecture) && isOpaqueId(architecture.architectureId)) {
+							const label = safeLabel(architecture.displayName, 128) ?? safeLabel(architecture.name, 128);
+							if (label) {
+								architectureNames.set(architecture.architectureId, label);
+							}
+						}
+					}
+				}
+				this.windowMetadata.set(windowId, { projectName, architectureNames });
+			}
+		}
+		if (
+			method === 'openWorkspace' || method === 'chooseTerraformRoot' ||
+			method === 'selectArchitecture' || method === 'readArchitecture'
+		) {
+			if (isRecord(value) && isOpaqueId(value.workspaceId)) {
+				this.windowWorkspaceIds.set(windowId, value.workspaceId);
+			}
+		}
+		if (
+			method === 'openProject' || method === 'grantProject' || method === 'forgetProjectAccess' ||
+			method === 'openWorkspace' || method === 'chooseTerraformRoot' || method === 'selectArchitecture'
+		) {
+			if (method === 'forgetProjectAccess') {
+				this.windowWorkspaceIds.delete(windowId);
+			}
+			if (method === 'forgetProjectAccess' || method === 'openWorkspace') {
+				this.windowRepositories.delete(windowId);
+				this.windowMetadata.delete(windowId);
+			}
+			this.revokeWindowScopes(windowId);
+		}
+	}
+
+	private async revokeCoordinatorScope(scopeId: string): Promise<void> {
+		const coordinator = this.coordinator;
+		if (!coordinator || this.stopped) {
+			return;
+		}
+		try {
+			await coordinator.call('revokeDeploymentScope', { scopeId });
+		} catch {
+			// Best-effort revocation when a window closes or switches scope; never stops the coordinator.
+		}
+	}
+
+	private async stopCoordinator(coordinator: ICloudForgeServiceConnection, startPromise: Promise<void> | undefined): Promise<void> {
+		try {
+			await startPromise;
+			const listed = await coordinator.call('listDeploymentRuns', { limit: 50 }, coordinatorShutdownRpcTimeoutMs);
+			if (isRecord(listed) && Array.isArray(listed.entries)) {
+				const cancelParams: Record<string, unknown>[] = [];
+				for (const entry of listed.entries) {
+					if (!isRecord(entry) || typeof entry.status !== 'string') {
+						continue;
+					}
+					if (
+						(entry.type === undefined || entry.type === 'run') &&
+						isOpaqueId(entry.runId) &&
+						activeCoordinatorRunStatuses.has(entry.status)
+					) {
+						cancelParams.push({ runId: entry.runId });
+					} else if (
+						entry.type === 'batch' &&
+						isOpaqueId(entry.batchId) &&
+						activeCoordinatorBatchStatuses.has(entry.status)
+					) {
+						cancelParams.push({ batchId: entry.batchId });
+					}
+				}
+				if (cancelParams.length > 0) {
+					await Promise.allSettled(
+						cancelParams.map(params => coordinator.call('cancelDeploymentRun', params, coordinatorShutdownRpcTimeoutMs))
+					);
+				}
+			}
+		} catch {
+			// Best-effort cancellation during app shutdown; always stop the coordinator process.
+		} finally {
+			await coordinator.stop();
+		}
 	}
 
 	/**
@@ -2685,6 +3686,12 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 			return value;
 		}
 		const { confirmationToken, ...rest } = value;
+		if (isRecord(rest.targetVerification) && rest.targetVerification.status === 'unresolved') {
+			return rest;
+		}
+		if (rest.stateSummary !== undefined && isBlockedStateSummary(rest.stateSummary)) {
+			return rest;
+		}
 		const confirmation = buildDeploymentConfirmation(rest);
 		if (typeof confirmationToken === 'string' && typeof rest.deploymentId === 'string' && confirmation && typeof params.workspaceId === 'string' && typeof params.architectureId === 'string') {
 			this.pendingDeployments.set(windowId, {
@@ -2814,6 +3821,10 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
 
 	private stopWindow(windowId: number): void {
 		this.pendingDeployments.delete(windowId);
+		this.windowWorkspaceIds.delete(windowId);
+		this.windowRepositories.delete(windowId);
+		this.windowMetadata.delete(windowId);
+		this.revokeWindowScopes(windowId);
 		const service = this.services.get(windowId);
 		if (!service) {
 			return;

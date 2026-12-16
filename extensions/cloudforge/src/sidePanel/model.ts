@@ -395,9 +395,9 @@ export function providersInUse(resourceTypes: readonly (string | null | undefine
 		}
 		if (type.startsWith('azurerm_') || type.startsWith('azapi_') || type.startsWith('azuread_')) {
 			used.add('azure');
-		} else if (type.startsWith('aws_')) {
+		} else if (type.startsWith('aws_') || type.startsWith('awscc_')) {
 			used.add('aws');
-		} else if (type.startsWith('google_')) {
+		} else if (type.startsWith('google_') || type.startsWith('google-beta_')) {
 			used.add('google');
 		}
 	}
@@ -624,14 +624,39 @@ document.addEventListener('click', event => {
 }
 
 /**
- * Providers a plan should run signed in for: those the graph's resources use that also have a
- * linked connection in this project. Order follows CLOUD_PROVIDERS so the request is stable.
+ * Providers a plan should run signed in for: those the root's verified destinations (or graph
+ * resource types) use that also have a matching default or alias link in this project. Order
+ * follows CLOUD_PROVIDERS so the request is stable.
  */
-export function planCloudProviders(resourceTypes: readonly (string | null | undefined)[], connections: readonly CloudConnection[]): CloudProvider[] {
+export function planCloudProviders(
+	resourceTypes: readonly (string | null | undefined)[],
+	connections: readonly CloudConnection[],
+	targetDestinations?: readonly { readonly provider: string; readonly alias?: string }[],
+): CloudProvider[] {
+	if (targetDestinations && targetDestinations.length > 0) {
+		const used = new Set<CloudProvider>();
+		for (const dest of targetDestinations) {
+			if (!CLOUD_PROVIDERS.includes(dest.provider as CloudProvider)) {
+				continue;
+			}
+			const cloud = dest.provider as CloudProvider;
+			const connection = connections.find(item => item.provider === cloud);
+			if (!connection) {
+				continue;
+			}
+			const hasMatch = dest.alias
+				? connection.aliases.some(item => item.alias === dest.alias)
+				: connection.linked;
+			if (hasMatch) {
+				used.add(cloud);
+			}
+		}
+		return CLOUD_PROVIDERS.filter(provider => used.has(provider));
+	}
 	// Reuse providersInUse so the providers a plan signs in for never drift from the providers the
 	// status view reports (both must count azurerm_, azapi_ and azuread_ as Azure).
 	const used = new Set(providersInUse(resourceTypes));
-	return CLOUD_PROVIDERS.filter(provider => used.has(provider) && connections.some(connection => connection.provider === provider && connection.linked));
+	return CLOUD_PROVIDERS.filter(provider => used.has(provider) && connections.some(connection => connection.provider === provider && (connection.linked || connection.aliases.length > 0)));
 }
 
 // ---- The Cloud Accounts page --------------------------------------------------------------
@@ -646,7 +671,13 @@ export const TERRAFORM_PROVIDER: Readonly<Record<CloudProvider, string>> = { azu
 
 /** Which cloud a Terraform provider name belongs to, when a linked account can configure it. */
 export function cloudOfTerraformProvider(name: string): CloudProvider | undefined {
-	return name === 'azurerm' ? 'azure' : name === 'aws' ? 'aws' : name === 'google' || name === 'google-beta' ? 'google' : undefined;
+	return name === 'azurerm' || name === 'azapi' || name === 'azuread'
+		? 'azure'
+		: name === 'aws' || name === 'awscc'
+			? 'aws'
+			: name === 'google' || name === 'google-beta'
+				? 'google'
+				: undefined;
 }
 
 /** The aliases a project's provider blocks declare, by cloud, from `readResourceValues` `scaffold.providerConfigs` (`azurerm.west`). */

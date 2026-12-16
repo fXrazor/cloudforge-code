@@ -834,6 +834,48 @@ export interface HostCostBadges {
 	readonly items: Readonly<Record<string, { readonly monthly?: number; readonly partial: boolean; readonly free: boolean }>>;
 }
 
+export interface HostDeployTargetBlocker {
+	readonly code: string;
+	readonly message: string;
+	readonly sourceFile?: string;
+	readonly sourceLine?: number;
+	readonly provider?: string;
+	readonly alias?: string;
+}
+
+export interface HostDeployTargetDestination {
+	readonly provider: string;
+	readonly providerType?: string;
+	readonly alias?: string;
+	readonly targetName?: string;
+	readonly directoryOrRole?: string;
+	readonly locations: readonly string[];
+	readonly operationCount?: number;
+	readonly sourceFile?: string;
+	readonly sourceLine?: number;
+	readonly status: 'verified' | 'localOnly' | 'unresolved';
+	readonly blockers: readonly HostDeployTargetBlocker[];
+}
+
+export interface HostDeployTargetSummary {
+	readonly status: 'verified' | 'localOnly' | 'unresolved';
+	readonly destinations: readonly HostDeployTargetDestination[];
+	readonly blockers: readonly HostDeployTargetBlocker[];
+}
+
+export interface HostDeployStateBlocker {
+	readonly code: string;
+	readonly message: string;
+}
+
+export interface HostDeployStateSummary {
+	readonly stateLabel: string;
+	readonly workspace: string;
+	readonly ownershipStatus: 'new' | 'owned' | 'unattributed' | 'conflict' | 'reconciliationRequired' | 'blocked';
+	readonly stateRevision: string;
+	readonly blockers: readonly HostDeployStateBlocker[];
+}
+
 export type HostInboundMessage =
 	| { type: 'studioInputResult'; requestId: string; result: unknown }
 	| { readonly type: 'jumpToStep'; readonly index: number }
@@ -894,7 +936,16 @@ export type HostInboundMessage =
 	| { readonly type: 'deployment'; readonly deployment: HostDeploymentView }
 	| { readonly type: 'offlineMirrorReadiness'; readonly report: HostOfflineMirrorReadiness | null }
 	| { readonly type: 'engineInitOfflineReport'; readonly report: HostEngineInitOfflineReport | null; readonly error?: string }
-	| { readonly type: 'deployContext'; readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }
+	| {
+		readonly type: 'deployContext';
+		readonly varFiles: readonly string[];
+		readonly autoVarFiles?: readonly string[];
+		readonly selectedVarFile?: string;
+		readonly isLinkedRepository: boolean;
+		readonly environment?: string;
+		readonly targetSummary?: HostDeployTargetSummary;
+		readonly stateSummary?: HostDeployStateSummary;
+	}
 	| { readonly type: 'runValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string; readonly localOnly?: boolean }
 	| { readonly type: 'cancelValidation' }
 	| { readonly type: 'openExport' }
@@ -1018,6 +1069,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'requestEngineInitOffline'; readonly engine?: 'openTofu' | 'terraform' }
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
+	| { readonly type: 'selectVarFile'; readonly varFile?: string }
+	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };

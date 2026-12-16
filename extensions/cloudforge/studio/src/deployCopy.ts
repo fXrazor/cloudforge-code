@@ -32,6 +32,8 @@ export function deployPreflightStatus(input: {
 	readonly cliValidateFailed: boolean;
 	readonly localErrors: number;
 	readonly localWarnings: number;
+	readonly stateBlocked?: boolean;
+	readonly targetUnresolved?: boolean;
 }): DeployPreflightSummary {
 	if (input.isLinkedRepository) {
 		return { label: 'Copy to project', tone: 'warn' };
@@ -41,6 +43,12 @@ export function deployPreflightStatus(input: {
 	}
 	if (!input.hasEngine) {
 		return { label: 'No engine', tone: 'err' };
+	}
+	if (input.stateBlocked) {
+		return { label: 'State blocked', tone: 'err' };
+	}
+	if (input.targetUnresolved) {
+		return { label: 'Unresolved', tone: 'err' };
 	}
 	if (input.cliValidateFailed) {
 		return { label: 'Validate failed', tone: 'err' };

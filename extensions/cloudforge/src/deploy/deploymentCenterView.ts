@@ -7,10 +7,10 @@
 
 import { randomBytes } from 'node:crypto';
 import { window, type Disposable, type WebviewView, type WebviewViewProvider } from 'vscode';
-import type { DeploymentCenterState } from './deploymentCenterModel.ts';
+import { parseDeploymentCenterMessage, type DeploymentCenterAction, type DeploymentCenterState } from './deploymentCenterModel.ts';
 import { buildDeploymentCenterHtml } from './deploymentCenterHtml.ts';
 
-export type DeploymentCenterAction = 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'export';
+export type { DeploymentCenterAction };
 
 export interface DeploymentCenterView extends Disposable {
 	update(state: DeploymentCenterState): void;
@@ -21,7 +21,6 @@ export interface DeploymentCenterView extends Disposable {
 export function createDeploymentCenterView(initial: () => DeploymentCenterState, onAction: (action: DeploymentCenterAction) => void, onVisible: () => void, onAck?: (address: string, on: boolean) => void): DeploymentCenterView {
 	let view: WebviewView | undefined;
 	let latest: DeploymentCenterState | undefined;
-	const actions: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph']);
 	function render(): void {
 		if (!view) { return; }
 		const nonce = randomBytes(16).toString('base64');
@@ -31,11 +30,15 @@ export function createDeploymentCenterView(initial: () => DeploymentCenterState,
 		resolveWebviewView(webviewView) {
 			view = webviewView;
 			webviewView.webview.options = { enableScripts: true, localResourceRoots: [] };
-			webviewView.webview.onDidReceiveMessage((message: { type?: unknown; value?: unknown; on?: unknown }) => {
-				if (message?.type === 'ack' && typeof message.value === 'string' && message.value.length <= 300 && typeof message.on === 'boolean') {
-					onAck?.(message.value, message.on);
-				} else if (typeof message?.type === 'string' && actions.has(message.type)) {
-					onAction(message.type as DeploymentCenterAction);
+			webviewView.webview.onDidReceiveMessage((message: unknown) => {
+				const raw = message && typeof message === 'object' ? message as { type?: unknown; value?: unknown; on?: unknown } : undefined;
+				if (raw?.type === 'ack' && typeof raw.value === 'string' && raw.value.length <= 300 && typeof raw.on === 'boolean') {
+					onAck?.(raw.value, raw.on);
+					return;
+				}
+				const parsed = parseDeploymentCenterMessage(message);
+				if (parsed) {
+					onAction(parsed);
 				}
 			});
 			webviewView.onDidChangeVisibility(() => { if (webviewView.visible) { onVisible(); } });

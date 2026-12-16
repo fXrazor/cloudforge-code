@@ -10,14 +10,15 @@
  * the cloud, and run history keeps only counts, times, the engine and the account display name.
  */
 
-import type { DeploymentActionKind, DeploymentDiagnostic, DeploymentEvent, DeploymentProgress, DeploymentState, PreparedDeployment } from './deployment.ts';
+import { isStateSummaryBlocked, type DeploymentActionKind, type DeploymentDiagnostic, type DeploymentEvent, type DeploymentInputSummary, type DeploymentProgress, type DeploymentState, type PreparedDeployment, type StateSummary, type TargetBlocker, type TargetDestinationOperations, type TargetVerification, type TargetVerificationStatus } from './deployment.ts';
+import { MAX_COORDINATOR_BATCH_CHILDREN, type CoordinatorBatchSnapshot, type CoordinatorBatchSummary, type CoordinatorEvent, type CoordinatorOperation, type CoordinatorRunSnapshot, type CoordinatorRunSummary } from './coordinatorClient.ts';
 
 export type DeploymentPhase = 'idle' | 'planning' | 'planned' | 'confirming' | 'running' | 'finished';
 
 export type CheckTone = 'ok' | 'warn' | 'block';
 
 export interface ReadinessCheck {
-	readonly id: 'architecture' | 'canvas' | 'editors' | 'accounts';
+	readonly id: 'architecture' | 'canvas' | 'editors' | 'accounts' | 'state';
 	readonly tone: CheckTone;
 	readonly label: string;
 	readonly detail?: string;
@@ -32,6 +33,336 @@ export interface ReadinessInput {
 	readonly linkedAccounts: readonly string[];
 	/** Clouds the architecture uses that have no linked account (`aws`). */
 	readonly unlinkedClouds: readonly string[];
+	/** Authoritative target summary from Rust `studioInput` (`inventory`) or `prepareDeployment`. */
+	readonly targetSummary?: TargetVerification;
+	/** Authoritative local state summary from Rust `studioInput` (`inventory`) or `prepareDeployment`. */
+	readonly stateSummary?: StateSummary;
+	/** Input conflicts or missing required inputs from `studioInput` (`inventory`). */
+	readonly inputConflicts?: readonly string[];
+	readonly inputMissing?: readonly string[];
+	/** True when `cloudforge.plan.useLinkedCloudAccounts` is disabled by user settings. */
+	readonly linkedAccountsDisabled?: boolean;
+}
+
+export function targetStatusBadge(status: TargetVerificationStatus | undefined): 'Verified' | 'Local-only' | 'Unresolved' {
+	switch (status) {
+		case 'verified': return 'Verified';
+		case 'localOnly': return 'Local-only';
+		default: return 'Unresolved';
+	}
+}
+
+export interface TargetConfigGroup {
+	readonly key: string;
+	readonly rowId: string;
+	readonly provider: string;
+	readonly providerType: string;
+	readonly alias?: string;
+	readonly label: string;
+	readonly classification?: string;
+	readonly directoryOnly?: boolean;
+	readonly status: TargetVerificationStatus;
+	readonly statusBadge: 'Verified' | 'Local-only' | 'Unresolved';
+	readonly accountLabel?: string;
+	readonly directoryOrRole?: string;
+	readonly locations: readonly string[];
+	readonly operationCount?: number;
+	readonly operations?: TargetDestinationOperations;
+	readonly sourceFile?: string;
+	readonly sourceLine?: number;
+	readonly blockers: readonly TargetBlocker[];
+	readonly cloudAccountProvider?: 'azure' | 'aws' | 'google';
+}
+
+function rowIdFor(key: string): string {
+	return 'target-row-' + key.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+}
+
+function cloudProviderOf(provider: string, providerType?: string): 'azure' | 'aws' | 'google' | undefined {
+	const value = (provider || providerType || '').toLowerCase();
+	if (value === 'azure' || value === 'azurerm' || value === 'azapi' || value === 'azuread') { return 'azure'; }
+	if (value === 'aws' || value === 'awscc') { return 'aws'; }
+	if (value === 'google' || value === 'google-beta') { return 'google'; }
+	return undefined;
+}
+
+/**
+ * Groups verified/analyzed destinations by provider configuration (`providerType` + `alias` / default),
+ * merging locations, operation counts and blockers for each configuration.
+ */
+export function groupTargetDestinations(verification: TargetVerification | undefined): TargetConfigGroup[] {
+	if (!verification || !verification.destinations.length) {
+		return [];
+	}
+	interface MutableGroup {
+		key: string;
+		provider: string;
+		providerType: string;
+		alias?: string;
+		classification?: string;
+		directoryOnly?: boolean;
+		status: TargetVerificationStatus;
+		accountLabel?: string;
+		directoryOrRole?: string;
+		locations: Set<string>;
+		operationCount?: number;
+		operations?: { create: number; update: number; replace: number; delete: number; read: number; noOp: number };
+		sourceFile?: string;
+		sourceLine?: number;
+		blockers: TargetBlocker[];
+	}
+	const byKey = new Map<string, MutableGroup>();
+	for (const dest of verification.destinations) {
+		const providerType = dest.providerType ?? dest.provider;
+		const key = dest.alias ? `${providerType}.${dest.alias}` : providerType;
+		const existing = byKey.get(key);
+		if (!existing) {
+			byKey.set(key, {
+				key,
+				provider: dest.provider,
+				providerType,
+				...(dest.alias ? { alias: dest.alias } : {}),
+				...(dest.classification ? { classification: dest.classification } : {}),
+				...(dest.directoryOnly !== undefined ? { directoryOnly: dest.directoryOnly } : {}),
+				status: dest.status,
+				...(dest.targetName ? { accountLabel: dest.targetName } : {}),
+				...(dest.directoryOrRole ? { directoryOrRole: dest.directoryOrRole } : {}),
+				locations: new Set(dest.locations),
+				...(dest.operationCount !== undefined ? { operationCount: dest.operationCount } : {}),
+				...(dest.operations ? { operations: { ...dest.operations } } : {}),
+				...(dest.sourceFile ? { sourceFile: dest.sourceFile } : {}),
+				...(dest.sourceLine !== undefined ? { sourceLine: dest.sourceLine } : {}),
+				blockers: [...dest.blockers],
+			});
+			continue;
+		}
+		if (dest.status === 'unresolved' || existing.status === 'unresolved') {
+			existing.status = 'unresolved';
+		} else if (dest.status === 'verified') {
+			existing.status = 'verified';
+		}
+		if (!existing.accountLabel && dest.targetName) { existing.accountLabel = dest.targetName; }
+		if (!existing.directoryOrRole && dest.directoryOrRole) { existing.directoryOrRole = dest.directoryOrRole; }
+		for (const loc of dest.locations) { existing.locations.add(loc); }
+		if (dest.operationCount !== undefined) {
+			existing.operationCount = (existing.operationCount ?? 0) + dest.operationCount;
+		}
+		if (dest.operations) {
+			const prev = existing.operations ?? { create: 0, update: 0, replace: 0, delete: 0, read: 0, noOp: 0 };
+			existing.operations = {
+				create: prev.create + dest.operations.create,
+				update: prev.update + dest.operations.update,
+				replace: prev.replace + dest.operations.replace,
+				delete: prev.delete + dest.operations.delete,
+				read: prev.read + dest.operations.read,
+				noOp: prev.noOp + dest.operations.noOp,
+			};
+		}
+		if (!existing.sourceFile && dest.sourceFile) {
+			existing.sourceFile = dest.sourceFile;
+			existing.sourceLine = dest.sourceLine;
+		}
+		for (const blocker of dest.blockers) {
+			if (!existing.blockers.some(b => b.code === blocker.code && b.message === blocker.message && b.sourceFile === blocker.sourceFile && b.sourceLine === blocker.sourceLine)) {
+				existing.blockers.push(blocker);
+			}
+		}
+	}
+
+	const rank = (provider: string) => provider === 'azure' ? 0 : provider === 'aws' ? 1 : provider === 'google' ? 2 : provider === 'local' ? 3 : 4;
+	return [...byKey.values()]
+		.sort((a, b) => (rank(a.provider) - rank(b.provider)) || a.providerType.localeCompare(b.providerType) || (a.alias ? 1 : 0) - (b.alias ? 1 : 0) || (a.alias ?? '').localeCompare(b.alias ?? ''))
+		.map(group => {
+			const cloudAccountProvider = cloudProviderOf(group.provider, group.providerType);
+			return {
+				key: group.key,
+				rowId: rowIdFor(group.key),
+				provider: group.provider,
+				providerType: group.providerType,
+				...(group.alias ? { alias: group.alias } : {}),
+				label: group.alias ? `${group.providerType}.${group.alias}` : `${group.providerType} (default)`,
+				...(group.classification ? { classification: group.classification } : {}),
+				...(group.directoryOnly !== undefined ? { directoryOnly: group.directoryOnly } : {}),
+				status: group.status,
+				statusBadge: targetStatusBadge(group.status),
+				...(group.accountLabel ? { accountLabel: group.accountLabel } : {}),
+				...(group.directoryOrRole ? { directoryOrRole: group.directoryOrRole } : {}),
+				locations: [...group.locations],
+				...(group.operationCount !== undefined ? { operationCount: group.operationCount } : {}),
+				...(group.operations ? { operations: group.operations } : {}),
+				...(group.sourceFile ? { sourceFile: group.sourceFile } : {}),
+				...(group.sourceLine !== undefined ? { sourceLine: group.sourceLine } : {}),
+				blockers: group.blockers,
+				...(cloudAccountProvider ? { cloudAccountProvider } : {}),
+			};
+		});
+}
+
+/** Root/overall blockers not already rendered under a specific provider-configuration row. */
+export function ungroupedTargetBlockers(verification: TargetVerification | undefined, groups: readonly TargetConfigGroup[]): TargetBlocker[] {
+	if (!verification || !verification.blockers.length) {
+		return [];
+	}
+	const seen = new Set(groups.flatMap(g => g.blockers.map(b => `${b.code}\0${b.message}\0${b.sourceFile ?? ''}\0${b.sourceLine ?? ''}`)));
+	return verification.blockers.filter(b => !seen.has(`${b.code}\0${b.message}\0${b.sourceFile ?? ''}\0${b.sourceLine ?? ''}`));
+}
+
+export type DeploymentCenterAction =
+	| 'plan'
+	| 'planDestroy'
+	| 'confirm'
+	| 'discard'
+	| 'log'
+	| 'graph'
+	| 'export'
+	| 'startSharedRun'
+	| 'refreshSharedRuns'
+	| { readonly type: 'selectVarFile'; readonly varFile?: string }
+	| { readonly type: 'openFile'; readonly file: string; readonly line?: number; readonly rowId?: string }
+	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google'; readonly rowId?: string }
+	| { readonly type: 'selectSharedRun'; readonly runId: string }
+	| { readonly type: 'loadMoreSharedOps'; readonly runId: string; readonly cursor: string }
+	| { readonly type: 'approveSharedRun'; readonly runId: string; readonly planDigest: string }
+	| { readonly type: 'cancelSharedRun'; readonly runId: string }
+	| { readonly type: 'selectSharedBatch'; readonly batchId: string }
+	| { readonly type: 'cancelSharedBatch'; readonly batchId: string }
+	| { readonly type: 'startSharedBatch'; readonly children: readonly { readonly architectureId: string; readonly dependsOn?: string }[] };
+
+const SIMPLE_CENTER_ACTIONS: ReadonlySet<string> = new Set(['plan', 'planDestroy', 'confirm', 'discard', 'log', 'graph', 'startSharedRun', 'refreshSharedRuns']);
+const VALID_ROW_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+const HEX_64 = /^[0-9a-f]{64}$/;
+
+function isSafeOpaqueToken(value: unknown): value is string {
+	return typeof value === 'string' && value.length > 0 && value.length <= 256
+		&& !/[\u0000-\u001f\u007f\\]/.test(value)
+		&& !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(value)
+		&& !/[A-Za-z]:[\\/]/.test(value);
+}
+
+function isSafeVarFileName(value: unknown): value is string {
+	return typeof value === 'string' && value.length > 0 && value.length <= 255
+		&& !value.startsWith('.') && !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
+		&& /\.tfvars(\.json)?$/i.test(value);
+}
+
+function isSafeSourceFile(value: unknown): value is string {
+	if (typeof value !== 'string' || value.length === 0 || value.length > 255 || /[\u0000-\u001f\u007f<>:"\\|?*]/.test(value)) {
+		return false;
+	}
+	if (value.startsWith('/') || value.endsWith('/')) {
+		return false;
+	}
+	const segments = value.split('/');
+	return segments.length >= 1 && segments.length <= 16 && segments.every(s => s.length > 0 && s !== '.' && s !== '..');
+}
+
+/** Validates messages posted from the Deployment Center webview. */
+export function parseDeploymentCenterMessage(raw: unknown): DeploymentCenterAction | undefined {
+	if (!raw || typeof raw !== 'object') {
+		return undefined;
+	}
+	const message = raw as Record<string, unknown>;
+	if (typeof message.type !== 'string') {
+		return undefined;
+	}
+	if (SIMPLE_CENTER_ACTIONS.has(message.type)) {
+		return message.type as 'plan' | 'planDestroy' | 'confirm' | 'discard' | 'log' | 'graph' | 'startSharedRun' | 'refreshSharedRuns';
+	}
+	const rowId = typeof message.rowId === 'string' && VALID_ROW_ID.test(message.rowId) ? message.rowId : undefined;
+	switch (message.type) {
+		case 'selectVarFile': {
+			if (message.varFile === undefined || message.varFile === null || message.varFile === '') {
+				return { type: 'selectVarFile' };
+			}
+			return isSafeVarFileName(message.varFile) ? { type: 'selectVarFile', varFile: message.varFile } : undefined;
+		}
+		case 'openFile': {
+			if (!isSafeSourceFile(message.file)) {
+				return undefined;
+			}
+			const parsedLine = typeof message.line === 'number'
+				? message.line
+				: typeof message.line === 'string' && /^[1-9][0-9]{0,6}$/.test(message.line)
+					? Number(message.line)
+					: undefined;
+			const line = parsedLine !== undefined && Number.isSafeInteger(parsedLine) && parsedLine >= 1 ? parsedLine : undefined;
+			return { type: 'openFile', file: message.file, ...(line !== undefined ? { line } : {}), ...(rowId ? { rowId } : {}) };
+		}
+		case 'openCloudAccounts': {
+			const provider = message.provider === 'azure' || message.provider === 'aws' || message.provider === 'google'
+				? message.provider
+				: undefined;
+			if (message.provider !== undefined && message.provider !== '' && !provider) {
+				return undefined;
+			}
+			return { type: 'openCloudAccounts', ...(provider ? { provider } : {}), ...(rowId ? { rowId } : {}) };
+		}
+		case 'selectSharedRun': {
+			return isSafeOpaqueToken(message.runId) ? { type: 'selectSharedRun', runId: message.runId } : undefined;
+		}
+		case 'loadMoreSharedOps': {
+			return isSafeOpaqueToken(message.runId) && isSafeOpaqueToken(message.cursor)
+				? { type: 'loadMoreSharedOps', runId: message.runId, cursor: message.cursor }
+				: undefined;
+		}
+		case 'approveSharedRun': {
+			return isSafeOpaqueToken(message.runId) && typeof message.planDigest === 'string' && HEX_64.test(message.planDigest)
+				? { type: 'approveSharedRun', runId: message.runId, planDigest: message.planDigest }
+				: undefined;
+		}
+		case 'cancelSharedRun': {
+			return isSafeOpaqueToken(message.runId) ? { type: 'cancelSharedRun', runId: message.runId } : undefined;
+		}
+		case 'selectSharedBatch': {
+			return isSafeOpaqueToken(message.batchId) ? { type: 'selectSharedBatch', batchId: message.batchId } : undefined;
+		}
+		case 'cancelSharedBatch': {
+			return isSafeOpaqueToken(message.batchId) ? { type: 'cancelSharedBatch', batchId: message.batchId } : undefined;
+		}
+		case 'startSharedBatch': {
+			if (!Array.isArray(message.children) || message.children.length === 0 || message.children.length > MAX_COORDINATOR_BATCH_CHILDREN) {
+				return undefined;
+			}
+			const children: { readonly architectureId: string; readonly dependsOn?: string }[] = [];
+			const depById = new Map<string, string | undefined>();
+			for (const rawChild of message.children) {
+				if (!rawChild || typeof rawChild !== 'object' || Array.isArray(rawChild)) {
+					return undefined;
+				}
+				const child = rawChild as Record<string, unknown>;
+				if (!isSafeOpaqueToken(child.architectureId) || depById.has(child.architectureId)) {
+					return undefined;
+				}
+				let dependsOn: string | undefined;
+				if (child.dependsOn !== undefined && child.dependsOn !== null && child.dependsOn !== '') {
+					if (!isSafeOpaqueToken(child.dependsOn) || child.dependsOn === child.architectureId) {
+						return undefined;
+					}
+					dependsOn = child.dependsOn;
+				}
+				depById.set(child.architectureId, dependsOn);
+				children.push(dependsOn !== undefined ? { architectureId: child.architectureId, dependsOn } : { architectureId: child.architectureId });
+			}
+			// Every prerequisite must be another selected architecture and must not form a cycle.
+			for (const child of children) {
+				if (child.dependsOn !== undefined && !depById.has(child.dependsOn)) {
+					return undefined;
+				}
+				const visited = new Set<string>([child.architectureId]);
+				let cur = child.dependsOn;
+				while (cur !== undefined) {
+					if (visited.has(cur)) {
+						return undefined;
+					}
+					visited.add(cur);
+					cur = depById.get(cur);
+				}
+			}
+			return { type: 'startSharedBatch', children };
+		}
+		default:
+			return undefined;
+	}
 }
 
 export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
@@ -47,10 +378,68 @@ export function readinessChecks(input: ReadinessInput): ReadinessCheck[] {
 	checks.push(input.editorsUnsaved
 		? { id: 'editors', tone: 'block', label: 'Unsaved Terraform editors', detail: 'Save or discard them first.' }
 		: { id: 'editors', tone: 'ok', label: 'Terraform files saved' });
-	if (input.linkedAccounts.length) {
-		checks.push({ id: 'accounts', tone: input.unlinkedClouds.length ? 'warn' : 'ok', label: input.linkedAccounts.join(' · '), ...(input.unlinkedClouds.length ? { detail: `No linked account for ${input.unlinkedClouds.join(', ')}: the plan uses your CLI's default sign-in for it.` } : {}) });
+	const summary = input.targetSummary;
+	const hasInputErrors = (input.inputConflicts?.length ?? 0) > 0 || (input.inputMissing?.length ?? 0) > 0;
+	if (summary) {
+		if (input.linkedAccountsDisabled && summary.status !== 'localOnly') {
+			checks.push({
+				id: 'accounts',
+				tone: 'block',
+				label: 'Unresolved · Linked cloud accounts disabled',
+				detail: 'Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.',
+			});
+		} else if (summary.status === 'unresolved' || hasInputErrors) {
+			const firstReason = summary.blockers[0]?.message
+				?? (input.inputConflicts?.length ? `Conflicting inputs: ${input.inputConflicts[0]}` : undefined)
+				?? (input.inputMissing?.length ? `Missing required inputs: ${input.inputMissing.join(', ')}` : undefined)
+				?? 'Resolve target blockers before planning.';
+			checks.push({ id: 'accounts', tone: 'block', label: 'Unresolved deployment targets', detail: firstReason });
+		} else if (summary.status === 'localOnly') {
+			checks.push({ id: 'accounts', tone: 'ok', label: 'Local-only (no cloud providers)' });
+		} else {
+			const label = input.linkedAccounts.length
+				? `Verified · ${input.linkedAccounts.join(' · ')}`
+				: `Verified · ${summary.destinations.length} target${summary.destinations.length === 1 ? '' : 's'}`;
+			checks.push({ id: 'accounts', tone: 'ok', label });
+		}
+	} else if (input.linkedAccounts.length) {
+		checks.push({ id: 'accounts', tone: input.unlinkedClouds.length ? 'warn' : 'ok', label: input.linkedAccounts.join(' · '), ...(input.unlinkedClouds.length ? { detail: `No linked account for ${input.unlinkedClouds.join(', ')}: link it in Cloud Accounts to verify the target.` } : {}) });
 	} else {
-		checks.push({ id: 'accounts', tone: 'warn', label: 'No linked cloud account', detail: input.unlinkedClouds.length ? `The plan uses your CLI's default sign-in for ${input.unlinkedClouds.join(', ')}. Link an account in Cloud Accounts to pin it.` : 'Only local providers are used.' });
+		checks.push({ id: 'accounts', tone: 'warn', label: 'No linked cloud account', detail: input.unlinkedClouds.length ? `Unverified target for ${input.unlinkedClouds.join(', ')}. Link an account in Cloud Accounts to verify it.` : 'Target verification pending.' });
+	}
+	const stateSummary = input.stateSummary;
+	if (stateSummary) {
+		if (isStateSummaryBlocked(stateSummary)) {
+			const statusLabel = stateSummary.ownershipStatus === 'reconciliationRequired'
+				? 'Reconciliation required'
+				: stateSummary.ownershipStatus === 'conflict'
+					? 'Ownership conflict'
+					: stateSummary.ownershipStatus === 'unattributed'
+						? 'Unattributed existing state'
+						: 'Blocked';
+			const reason = stateSummary.blockers[0]?.message ?? 'Resolve local state blockers before planning.';
+			const context = stateSummary.stateLabel !== 'unavailable' ? ` (${stateSummary.stateLabel})` : '';
+			checks.push({
+				id: 'state',
+				tone: 'block',
+				label: `Local state · ${statusLabel}`,
+				detail: `${reason}${context}`,
+			});
+		} else if (stateSummary.ownershipStatus === 'owned') {
+			checks.push({
+				id: 'state',
+				tone: 'warn',
+				label: `Local state · Reuses existing state (${stateSummary.stateLabel})`,
+				detail: `Workspace ${stateSummary.workspace} (actual engine workspace; Studio environment label has no authority). Changing .tfvars updates this deployment's state rather than creating an isolated deployment.`,
+			});
+		} else {
+			checks.push({
+				id: 'state',
+				tone: 'ok',
+				label: `Local state · New (${stateSummary.stateLabel})`,
+				detail: `Workspace ${stateSummary.workspace} (actual engine workspace; Studio environment label has no authority).`,
+			});
+		}
 	}
 	return checks;
 }
@@ -66,6 +455,11 @@ export interface ReviewedPlan {
 	readonly preparedAt: number;
 	/** The saved files the plan was made from (for the FinOps deployed baseline). */
 	readonly sourceRevision?: string;
+	readonly varFile?: string;
+	readonly environment?: string;
+	readonly targetVerification?: TargetVerification;
+	readonly inputSummary?: DeploymentInputSummary;
+	readonly stateSummary?: StateSummary;
 }
 
 /** Seconds left before the service drops the saved plan, or undefined when it did not say. */
@@ -300,6 +694,32 @@ export function describeRunState(state: RunRecord['state'], kind: RunRecord['kin
 
 // ---- View state ----------------------------------------------------------------------------
 
+export interface CoordinatorBatchArchitectureOption {
+	readonly architectureId: string;
+	readonly displayName: string;
+	readonly activeRunId?: string;
+}
+
+export interface CoordinatorCenterState {
+	readonly runs: readonly CoordinatorRunSummary[];
+	readonly batches?: readonly CoordinatorBatchSummary[];
+	readonly selectedRun?: CoordinatorRunSnapshot;
+	readonly selectedBatch?: CoordinatorBatchSnapshot;
+	readonly selectedBatchEvents?: readonly CoordinatorEvent[];
+	readonly selectedBatchCursorGap?: boolean;
+	readonly batchArchitectures?: readonly CoordinatorBatchArchitectureOption[];
+	readonly operations: readonly CoordinatorOperation[];
+	readonly nextOperationCursor?: string;
+	readonly events: readonly CoordinatorEvent[];
+	readonly operationFilter?: string;
+	readonly operationQuery?: string;
+	readonly currentSourceRevision?: string;
+	readonly currentCoordinatorArchitectureId?: string;
+	readonly unavailableMessage?: string;
+	readonly cursorGap?: boolean;
+	readonly loadingMoreOps?: boolean;
+}
+
 export interface DeploymentCenterState {
 	readonly phase: DeploymentPhase;
 	readonly architectureId?: string;
@@ -311,6 +731,22 @@ export interface DeploymentCenterState {
 	readonly history: readonly RunRecord[];
 	/** One-line note under the actions (an error, a cancel, "nothing to deploy"). */
 	readonly notice?: { readonly tone: 'info' | 'warn' | 'error'; readonly text: string };
+	/** Target verification summary (from `studioInput` inventory or the prepared plan). */
+	readonly targetVerification?: TargetVerification;
+	/** Authoritative local state summary (from `studioInput` inventory or the prepared plan). */
+	readonly stateSummary?: StateSummary;
+	/** Detected or active engine and version (e.g. `OpenTofu 1.13.9`). */
+	readonly engineLabel?: string;
+	/** Workspace and variable file summary (auto-loaded vs chosen `-var-file`). */
+	readonly inputSummary?: DeploymentInputSummary;
+	/** Known variable files in the architecture root, distinguishing auto-loaded vs selectable. */
+	readonly varFiles?: readonly { readonly file: string; readonly autoLoaded: boolean }[];
+	/** Currently selected `-var-file` for this architecture (unified with Studio & Command Palette). */
+	readonly selectedVarFile?: string;
+	/** Triggering target row id to restore keyboard focus to after a correction refresh. */
+	readonly focusRowId?: string;
+	/** App-wide Stage 13 shared coordinator runs state across all open windows. */
+	readonly coordinator?: CoordinatorCenterState;
 	readonly now: number;
 	/** Replaced or destroyed addresses marked reviewed for the current plan. */
 	readonly acknowledged?: readonly string[];
