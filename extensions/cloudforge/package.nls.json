@@ -206,5 +206,10 @@
 	"command.aiStudio.improve": "AI Studio: Improve This Architecture",
 	"command.aiStudio.teach": "AI Studio: Teach Me This Architecture",
 	"command.aiStudio.challenge": "AI Studio: Give Me a Challenge",
-	"command.aiStudio.whatIf": "AI Studio: What If I Remove…"
+	"command.aiStudio.whatIf": "AI Studio: What If I Remove…",
+	"command.aiStudio.openInEditor": "AI Studio: Open in Editor Tab",
+	"command.aiStudio.detachWithCanvas": "AI Studio: Open with Canvas in New Window",
+	"command.aiStudio.addComment": "AI Studio: Add Canvas Comment…",
+	"command.aiStudio.chooseAssistant": "Choose AI Assistant (AI Studio or GitHub Copilot)…",
+	"config.aiStudio.titleBar": "Show the AI Studio button in the command center (title bar), also when GitHub Copilot chat is on."
 }

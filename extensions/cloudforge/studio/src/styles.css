@@ -1476,3 +1476,11 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .identity-review::backdrop { background:#0006; }
 .identity-review ul { padding-inline-start:18px; line-height:1.65; }
 .identity-review button { margin:6px 8px 0 0; padding:6px 10px; }
+
+/* AI Studio comment pins: presentation only, never part of the model or undo history. */
+.node-comment-pin { display: inline-flex; min-width: 20px; min-height: 20px; gap: 3px; align-items: center; justify-content: center; margin-left: 4px; padding: 2px 4px; border: 1px solid #8b5cf6; background: var(--surface); color: #8b5cf6; border-radius: 10px 10px 10px 2px; font-size: 10px; white-space: nowrap; cursor: pointer; pointer-events: auto; }
+.node-comment-pin.is-warning { border-color: var(--warning); color: var(--warning); }
+.node-comment-pin.is-risk { border-color: #ef4444; color: #ef4444; }
+.node-comment-pin.is-info { border-color: var(--border); color: var(--text); }
+.node-comment-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.resource-node.visual .node-comment-pin { position: absolute; left: -7px; top: -7px; margin-left: 0; }

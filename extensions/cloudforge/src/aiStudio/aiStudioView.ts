@@ -106,7 +106,34 @@ export function renderStudioEmpty(hasArchitecture: boolean): string {
 		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip quick" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div><p class="muted small">Or ask "What if I remove …?" to see what depends on a block.</p>`
 		: '';
 	const suggestions = hasArchitecture ? [] : ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
-	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${quick}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}</div>`;
+	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a></p>`;
+	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${quick}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${more}</div>`;
+}
+
+export interface StudioComment {
+	readonly id: string;
+	readonly target: string;
+	readonly file?: string;
+	readonly line?: number;
+	readonly text: string;
+	readonly severity: string;
+	readonly author: string;
+	readonly replies: readonly { readonly author: string; readonly text: string }[];
+}
+
+/** Open canvas comments above the conversation: agents' and the user's, with resolve, reply and ask. */
+export function renderComments(comments: readonly StudioComment[], focused?: string): string {
+	if (!comments.length) {
+		return '';
+	}
+	const open = focused && comments.some(c => c.id === focused) ? ' open' : comments.length <= 3 ? ' open' : '';
+	const items = comments.map(c => {
+		const where = c.file && c.line ? ` <span class="muted">${escapeHtml(c.file)}:${c.line}</span>` : '';
+		const replies = c.replies.map(r => `<div class="reply"><strong>${escapeHtml(r.author)}</strong> ${escapeHtml(r.text)}</div>`).join('');
+		const id = escapeHtml(c.id);
+		return `<li class="comment sev-${escapeHtml(c.severity)}${c.id === focused ? ' focused' : ''}" data-comment="${id}"><div><code>${escapeHtml(c.target)}</code>${where} <span class="pill">${escapeHtml(c.severity)}</span> <span class="muted">${escapeHtml(c.author)}</span></div><div>${escapeHtml(c.text)}</div>${replies}<div class="actions"><button data-action="commentAsk" data-id="${id}">Ask agent</button><button data-action="commentReply" data-id="${id}">Reply</button><button data-action="commentResolve" data-id="${id}">Resolve</button></div></li>`;
+	}).join('');
+	return `<details class="comments"${open}><summary>Canvas comments (${comments.length})</summary><ul>${items}</ul><button class="chip" data-action="commentAdd">Add a comment…</button></details>`;
 }
 
 export function buildStudioHtml(nonce: string, cspSource: string): string {
@@ -174,6 +201,19 @@ button:disabled { opacity: 0.5; cursor: default; }
 textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
 .composer .row { justify-content: space-between; }
 .hint { font-size: 11px; color: var(--vscode-descriptionForeground); }
+a { color: var(--vscode-textLink-foreground); }
+.icon-btn { padding: 3px 6px; }
+details.comments { border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; padding: 6px 8px; background: var(--vscode-editor-background); }
+details.comments summary { cursor: pointer; font-weight: 600; }
+details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.comment { border-left: 3px solid var(--vscode-charts-blue, #3b82f6); padding: 2px 0 2px 8px; }
+.comment.sev-suggestion { border-left-color: var(--violet); }
+.comment.sev-warning { border-left-color: var(--vscode-editorWarning-foreground, #d29922); }
+.comment.sev-risk { border-left-color: var(--vscode-errorForeground, #f85149); }
+.comment.focused { background: var(--vscode-list-inactiveSelectionBackground); }
+.comment .actions { margin-top: 4px; }
+.comment .actions button { padding: 1px 8px; font-size: 11px; }
+.reply { font-size: 12px; padding-left: 8px; color: var(--vscode-descriptionForeground); }
 </style>
 </head>
 <body>
@@ -182,6 +222,8 @@ textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; f
 		<select id="agent" aria-label="Agent"></select>
 		<select id="model" aria-label="Model"></select>
 		<button id="new" data-action="new" title="New chat">New</button>
+		<button id="tab" class="icon-btn" data-action="openInEditor" title="Open AI Studio in an editor tab" aria-label="Open AI Studio in an editor tab">⧉</button>
+		<button class="icon-btn" data-action="detach" title="AI Studio and the canvas together in a new window" aria-label="Open AI Studio and the canvas in a new window">⇱</button>
 	</div>
 	<div id="header"></div>
 </div>
@@ -206,6 +248,7 @@ textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; f
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
 	let busy = false;
+	let commentsOpen;
 	let stick = true;
 	const saved = vscode.getState();
 	if (saved && typeof saved.draft === 'string') { input.value = saved.draft; }
@@ -233,6 +276,7 @@ textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; f
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
 		if (!target) { return; }
 		const action = target.getAttribute('data-action');
+		e.preventDefault();
 		if (action === 'send') { submit(); return; }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
 		vscode.postMessage({ type: 'action', action, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
@@ -249,6 +293,12 @@ textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; f
 		send.disabled = !m.canSend && !busy;
 		header.innerHTML = m.headerHtml;
 		thread.innerHTML = m.threadHtml;
+		document.getElementById('tab').style.display = m.detached ? 'none' : '';
+		const comments = thread.querySelector('details.comments');
+		if (comments) {
+			if (commentsOpen !== undefined && !comments.querySelector('.focused')) { comments.open = commentsOpen; }
+			comments.addEventListener('toggle', () => { commentsOpen = comments.open; });
+		}
 		fill(agent, m.agents, m.agentId, 'No agents');
 		fill(model, m.models, m.modelKey, 'No model connected');
 		if (stick) { thread.scrollTop = thread.scrollHeight; }

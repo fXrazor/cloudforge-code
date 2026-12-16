@@ -3445,7 +3445,11 @@ export function activate(context: ExtensionContext): void {
 			if (active && active.workspaceId === readyGraph.workspaceId && active.architectureId === readyGraph.architectureId) {
 				scheduleLiveBufferProjection(active, false);
 				canvasReadyForBadges.current?.();
+				void commands.executeCommand('cloudforge.aiStudio.refreshComments');
 			}
+		},
+		async onCanvasComment(action, id) {
+			await commands.executeCommand('cloudforge.aiStudio.canvasComment', action, id);
 		},
 	}, {
 		current: () => provider.getGraph(),
@@ -8554,7 +8558,18 @@ export function activate(context: ExtensionContext): void {
 		callService,
 		getGraph: () => provider.getGraph(),
 		onDidChangeGraph: provider.onDidChangeTreeData,
-		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined
+		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined,
+		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
+		async revealCanvas() {
+			const graph = provider.getGraph();
+			if (!graph) {
+				return false;
+			}
+			canvas.show(toCanvasSnapshot(graph, currentArchitectureName), false);
+			// Let the tab become the active editor before it is moved.
+			await new Promise(resolve => setTimeout(resolve, 150));
+			return true;
+		}
 	}));
 
 	// Opt-in local architecture linting (TFLint + Trivy). Strictly on-demand: never auto-downloads

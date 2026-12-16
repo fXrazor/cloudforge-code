@@ -20,6 +20,7 @@ import { resourceDefinition } from './fixture.ts';
 import { fieldDefinition, fieldExpression } from './fieldBindings.ts';
 import { isSensitiveProperty } from './variables.ts';
 import type { CostBadgeView } from './costBadges.ts';
+import type { CommentPinView } from './canvasComments.ts';
 
 export interface CanvasProjectionInputs {
 	readonly dependencies?: ReturnType<typeof inheritedDependencies>;
@@ -32,6 +33,9 @@ export interface CanvasProjectionInputs {
 	readonly editRequest?: { readonly id: string; readonly token: number };
 	/** FinOps cost badge per resource id (see costBadges.ts). */
 	readonly costs?: ReadonlyMap<string, CostBadgeView>;
+	/** AI Studio comment pin per resource id (see canvasComments.ts). */
+	readonly comments?: ReadonlyMap<string, CommentPinView>;
+	readonly onComment?: (commentId: string) => void;
 	/** Reuses unchanged node objects from the previous projection. */
 	readonly cache?: CanvasNodeCache;
 }
@@ -103,6 +107,8 @@ export function designCanvasNodes(architecture: Architecture, mode: DesignMode, 
 			boundRegion: fieldExpression(resource, { kind: 'region' }, architecture.variables, architecture),
 			settings,
 			cost: inputs.costs?.get(resource.id),
+			comment: inputs.comments?.get(resource.id),
+			onComment: inputs.onComment,
 		};
 		return {
 			id: resource.id, type: 'resource' as const, parentId: parent?.id,
@@ -140,6 +146,7 @@ function sameData(a: CanvasNode, b: CanvasNode): boolean {
 		&& x.origin.x === y.origin.x && x.origin.y === y.origin.y && x.childCount === y.childCount && x.incomingCount === y.incomingCount && x.outgoingCount === y.outgoingCount
 		&& x.boundName === y.boundName && x.boundRegion === y.boundRegion && sameArray(x.dependencies, y.dependencies)
 		&& x.cost?.text === y.cost?.text && x.cost?.title === y.cost?.title
+		&& x.comment?.title === y.comment?.title && x.comment?.count === y.comment?.count && x.comment?.severity === y.comment?.severity && x.onComment === y.onComment
 		&& sameArray(x.findings, y.findings, (f, g) => f.id === g.id && f.message === g.message)
 		&& sameArray(x.settings, y.settings, (s, t) => s.name === t.name && s.text === t.text);
 }
