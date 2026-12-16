@@ -1,5 +1,16 @@
 # CloudForge Code OSS handoff
 
+## Read-only live integration, 16 December 2026
+
+Codex verified desktop `017e8555c46` and backend `918e24b` on `codex/forge-e-dec16` under `C:/Users/dalep/.codex/worktrees/forge-e-dec16/`. Only the two handoffs changed. The locked debug service from the matching clean E: backend used protocol 1 and disposable grants, roots and service data under `E:\CFStage`. The debug handshake uses a zero revision. Account, sign-in, region and offering responses passed through the desktop TypeScript parsers in Node. All disposable roots were removed. No plan, apply, account default change or cloud write.
+
+- Azure listed six subscriptions in one tenant. Switching A to B and back preserved an independent alias for A. Both returned 65 regions. Managed identity inventory succeeded with zero rows on the two sampled subscriptions. Graph returned two applications and a partial list of 200 service principals.
+- AWS verified one profile, 17 live regions and 40 IAM roles. With both cloud links present, sequential Azure, AWS and Azure requests returned 65, 17 and 65 live regions. Removing the default links returned unlinked status.
+- Azure East US and UK South returned different sets of VM sizes, as did AWS us-east-1 and eu-west-1 for instance types. Each response was truncated at 1,000 entries. These checks establish switching, not catalogue completeness.
+- Google reported a missing CLI. The desktop parsed 14 explicitly offline regions. No live Google, second tenant or second AWS account was available. The 604 Studio tests passed, including simulated switching and identity tests.
+
+Next, use a paired current desktop with an isolated profile for hosted picker, alias-only and stale-response checks. The installed desktop `860806cd5e56` and service `7b3764f` predate the identity merge. Repeat with signed-in Google and a second Azure tenant when available. No installed app or installer was changed.
+
 ## E drive workspace and release staging, 16 December 2026
 
 Use `E:\CloudForge-Code`, `E:\CloudForge-Backend` and `E:\CloudForge-Templates`. All new packaging, release builds, smoke tests, upgrades, logs and installers use `E:\CFStage`. Older drive paths in release evidence and archived worktree records describe past runs only.
