@@ -305,6 +305,11 @@
 					"default": true,
 					"description": "%config.aiStudio.statusBar%"
 				},
+				"cloudforge.aiStudio.subscriptions": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.subscriptions%"
+				},
 				"cloudforge.aiStudio.titleBar": {
 					"type": "boolean",
 					"default": true,
@@ -1109,6 +1114,16 @@
 				"title": "%command.aiStudio.addComment%",
 				"category": "%displayName%",
 				"icon": "$(comment-discussion)"
+			},
+			{
+				"command": "cloudforge.aiStudio.useClaude",
+				"title": "%command.aiStudio.useClaude%",
+				"category": "%displayName%"
+			},
+			{
+				"command": "cloudforge.aiStudio.signInChatGPT",
+				"title": "%command.aiStudio.signInChatGPT%",
+				"category": "%displayName%"
 			},
 			{
 				"command": "cloudforge.aiStudio.chooseAssistant",

@@ -211,5 +211,8 @@
 	"command.aiStudio.detachWithCanvas": "AI Studio: Open with Canvas in New Window",
 	"command.aiStudio.addComment": "AI Studio: Add Canvas Comment…",
 	"command.aiStudio.chooseAssistant": "Choose AI Assistant (AI Studio or GitHub Copilot)…",
+	"command.aiStudio.useClaude": "AI Studio: Use My Claude Subscription",
+	"command.aiStudio.signInChatGPT": "AI Studio: Sign In with ChatGPT (Codex)",
+	"config.aiStudio.subscriptions": "Offer Claude (your Claude Code login) and ChatGPT (Sign in with ChatGPT, Codex models) in AI Studio. They run with the same CloudForge agents, tools and edit guard as other models; Claude Code's own tools stay off.",
 	"config.aiStudio.titleBar": "Show the AI Studio button in the command center (title bar), also when GitHub Copilot chat is on."
 }
