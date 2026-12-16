@@ -1,5 +1,30 @@
 # CloudForge Code OSS handoff
 
+## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
+
+- Asked by Dale (16 Dec 19:58): users choose AI Studio or Copilot; agents share the canvas so comments land on it; a detachable AI Studio together with the canvas.
+- cloudforge-agent PR from branch `canvas-comments` (stacked on `rule-packs`): `cloudforge_comment` (pin a note on a block that exists in the graph, or reply) and `cloudforge_comments` (list, including the user's). Store: one JSON file per architecture (`commentsFile` plugin option, `--comments`/`--author` on the context MCP server for Claude/Codex). Open comments capped at 200; duplicates collapse; Reviewer pins high/medium findings.
+- This repo:
+  - `src/aiStudio/canvasComments.ts`: same file format at `globalStorage/agent/comments/<architectureId>.json`; AI Studio passes it to the plugin, watches the folder (`fs.watch`, 120 ms debounce) and pushes open comments to the canvas tab (`canvasComments` host message, kept and re-sent on webview ready like `costBadges`). Comments are presentation state: never in the model, the .tf files or undo history.
+  - Canvas (`studio/src/canvasComments.ts`, `ResourceNode.tsx`): one violet/amber/red speech-bubble pin per resource with the count; the tooltip lists the comments; a click sends `canvasComment {action:'open'}` and AI Studio opens on it.
+  - AI Studio panel: "Canvas comments (n)" list above the chat with Ask agent, Reply, Resolve, Add a comment. Commands `cloudforge.aiStudio.addComment`, `openInEditor` (AI Studio as an editor tab sharing the same conversation), `detachWithCanvas` (moves the canvas tab to a new window with `workbench.action.moveEditorToNewWindow` and opens AI Studio beside it there), `chooseAssistant`.
+  - Assistant choice: `cloudforge.aiStudio.chooseAssistant` sets `chat.disableAIFeatures` (user setting). With Copilot on, both buttons show: the workbench item now shows unless `cloudforge.aiStudio.titleBar` is false; Ctrl+Alt+I goes to Copilot then.
+- Checks (cloud): extension tsc clean; studio tsc clean; `node --test test/canvasComments.test.ts test/aiStudio.test.ts` 13 pass; studio `src/canvasComments.test.ts`, `canvasProjection`, `costBadges` pass; agent `cloudforge-context` 12 and `cloudforge-plugin` 4 pass. Not run: Windows app, the move-to-new-window step.
+- Not yet: Claude/Codex in the Agent Host get the comment tools only once those harnesses are wired with the context MCP.
+- Windows checklist: project files `agent-studio/PHASE-F-TEST-CHECKLIST.md`.
+
+## CloudForge AI Studio phase D (notices) and phase E (Improve and Teach) — 16 December 2026
+
+- Installer with AI Studio built 16 Dec: E:\CFStage\CloudForgeSetup-x64.exe, SHA-256 dbd34276c1945136ea1ba3a02d6d3a315ff7e677a0ab9f0beea2a6299c8f8ada. Inputs: desktop f132cb1, service 57859b0, agent engine dev 183fd95 (exe SHA-256 87db35f1…b8e5). Not installed.
+- cloudforge-agent PRs, all on dev and open:
+  - `engine-notices`: `bun run bundle` also writes `dist/THIRD-PARTY-NOTICES.txt` (OpenCode MIT plus 516 runtime packages, walked from the lockfile). It includes `@opentui/core-*` native packages (MIT AND LGPL-2.1-or-later), which need a licence decision.
+  - `rule-packs`: `cloudforge_review` (20 fixed rules for security, reliability, cost, naming and tags across Azure, AWS and Google Cloud; scope it to a block, area or file) and `cloudforge_impact` (what-if: transitive dependents and the files involved). Agent prompts use them: Architect runs the review first, Teach builds challenges from real findings, Reviewer runs the review.
+  - `windows-test-fixes` (#4): the two Windows-only test failures.
+- This repo: AI Studio quick actions (Improve, Teach, Challenge, Security review) and commands `cloudforge.aiStudio.improve|teach|challenge|whatIf`. The packaging script now requires and copies the engine notices.
+- Signing: the engine exe is unsigned, like the service. Signing needs a certificate (`-SignCertificateThumbprint`).
+- Next: phase F polish (rewind and fork, prompt queue, session search, wide editor-tab view); Agent Host harnesses (Claude/Codex) with the context MCP.
+- Windows checklist: project files `agent-studio/PHASE-E-TEST-CHECKLIST.md`.
+
 ## CloudForge AI Studio phase C: Studio panel and chat entry points — 16 December 2026
 
 - Branch `claude/project-thread-29r313` (this repo) + `fXrazor/cloudforge-agent` branch `cloudforge-studio`, PR #3 (stacked on #2, #1). Merge the agent PRs first; this side only needs the engine files at run time.

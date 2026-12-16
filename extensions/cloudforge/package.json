@@ -304,6 +304,11 @@
 					"type": "boolean",
 					"default": true,
 					"description": "%config.aiStudio.statusBar%"
+				},
+				"cloudforge.aiStudio.titleBar": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.titleBar%"
 				}
 			}
 		},
@@ -1064,6 +1069,54 @@
 				"icon": "$(debug-restart)"
 			},
 			{
+				"command": "cloudforge.aiStudio.improve",
+				"title": "%command.aiStudio.improve%",
+				"category": "%displayName%",
+				"icon": "$(lightbulb-sparkle)"
+			},
+			{
+				"command": "cloudforge.aiStudio.teach",
+				"title": "%command.aiStudio.teach%",
+				"category": "%displayName%",
+				"icon": "$(mortar-board)"
+			},
+			{
+				"command": "cloudforge.aiStudio.challenge",
+				"title": "%command.aiStudio.challenge%",
+				"category": "%displayName%",
+				"icon": "$(target)"
+			},
+			{
+				"command": "cloudforge.aiStudio.whatIf",
+				"title": "%command.aiStudio.whatIf%",
+				"category": "%displayName%",
+				"icon": "$(question)"
+			},
+			{
+				"command": "cloudforge.aiStudio.openInEditor",
+				"title": "%command.aiStudio.openInEditor%",
+				"category": "%displayName%",
+				"icon": "$(link-external)"
+			},
+			{
+				"command": "cloudforge.aiStudio.detachWithCanvas",
+				"title": "%command.aiStudio.detachWithCanvas%",
+				"category": "%displayName%",
+				"icon": "$(multiple-windows)"
+			},
+			{
+				"command": "cloudforge.aiStudio.addComment",
+				"title": "%command.aiStudio.addComment%",
+				"category": "%displayName%",
+				"icon": "$(comment-discussion)"
+			},
+			{
+				"command": "cloudforge.aiStudio.chooseAssistant",
+				"title": "%command.aiStudio.chooseAssistant%",
+				"category": "%displayName%",
+				"icon": "$(settings-gear)"
+			},
+			{
 				"command": "cloudforge.agent.open",
 				"title": "%command.agent.open%",
 				"category": "%displayName%",
@@ -1525,6 +1578,26 @@
 					"command": "cloudforge.aiStudio.restartEngine",
 					"when": "view == cloudforge.aiStudio",
 					"group": "navigation@2"
+				},
+				{
+					"command": "cloudforge.aiStudio.detachWithCanvas",
+					"when": "view == cloudforge.aiStudio",
+					"group": "navigation@3"
+				},
+				{
+					"command": "cloudforge.aiStudio.openInEditor",
+					"when": "view == cloudforge.aiStudio",
+					"group": "1_open@1"
+				},
+				{
+					"command": "cloudforge.aiStudio.addComment",
+					"when": "view == cloudforge.aiStudio",
+					"group": "1_open@2"
+				},
+				{
+					"command": "cloudforge.aiStudio.chooseAssistant",
+					"when": "view == cloudforge.aiStudio",
+					"group": "1_open@3"
 				},
 				{
 					"command": "cloudforge.restoreCenter.open",

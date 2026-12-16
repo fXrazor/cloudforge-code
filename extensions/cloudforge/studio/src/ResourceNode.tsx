@@ -10,7 +10,7 @@ import { frameScopeIcon } from './frameScope.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { memo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragRotation, drawingResizeVisible } from './rotation.ts';
-import { LockKeyhole, TriangleAlert, Variable } from 'lucide-react';
+import { LockKeyhole, MessageSquare, TriangleAlert, Variable } from 'lucide-react';
 import { Handle, Position, NodeResizer, type Node, type NodeProps } from '@xyflow/react';
 import type { DesignMode, Resource, BoardItem, Action } from './model.ts';
 import type { Diagnostic } from './diagnostics.ts';
@@ -27,6 +27,7 @@ import { resourceIntelligence } from './providerKnowledge.ts';
  * holds no whole-model references and stays identical when an unrelated part of the diagram changes.
  */
 import type { CostBadgeView } from './costBadges.ts';
+import type { CommentPinView } from './canvasComments.ts';
 export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; dispatch: Dispatch<Action>; dependencies: string[]; autoSpacing: boolean; onConnections:(id:string)=>void; findings: Diagnostic[]; childCount:number; onReview:(id:string)=>void; origin: { x:number; y:number }; variables?: VariableDefinition[];
 	/** Distinct configured inputs and dependents (from infrastructure relationships). */
 	incomingCount: number; outgoingCount: number;
@@ -35,7 +36,9 @@ export type ResourceNodeType = Node<{ resource: Resource; mode: DesignMode; disp
 	/** Technical mode only: the first settings, as shown (expression, value or 'Sensitive value'). */
 	settings: { name: string; text: string }[];
 	/** FinOps list-price badge for the saved files, when the host sent an estimate. */
-	cost?: CostBadgeView }, 'resource'>;
+	cost?: CostBadgeView;
+	/** AI Studio comments pinned to this resource, and what a click on the pin does. */
+	comment?: CommentPinView; onComment?: (commentId: string) => void }, 'resource'>;
 export type BoardNodeType = Node<{ item: BoardItem; mode: DesignMode; dispatch: Dispatch<Action>; editToken?: number }, 'board'>;
 export type CanvasNode = ResourceNodeType | BoardNodeType;
 
@@ -48,13 +51,14 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 	const { boundName, boundRegion, incomingCount, outgoingCount } = data;
 	const knowledge = resourceIntelligence(metadata.type);
 	const costBadge = data.cost ? <span className={'node-cost-badge is-'+data.cost.tone} title={data.cost.title} aria-label={'Estimated cost: '+data.cost.text}>{data.cost.text}</span> : null;
+	const commentPin = data.comment ? <button className={'node-comment-pin nodrag nopan is-'+data.comment.severity} aria-label={data.comment.count+' canvas comment'+(data.comment.count===1?'':'s')+' on '+data.resource.name} title={data.comment.title} onClick={event=>{event.stopPropagation();data.onComment?.(data.comment!.id);}}><MessageSquare size={11}/><span>{data.comment.count}</span></button> : null;
 	const issueButton = data.findings.length ? <button className="node-form-review nodrag nopan" aria-label={'Review '+data.findings.length+' local issues for '+data.resource.name} title={data.findings.slice(0,4).map(item=>item.message).join('\n')} onClick={event=>{event.stopPropagation();data.onReview(data.resource.id);}}><TriangleAlert size={12}/><span>{data.findings.length}</span></button> : null;
 	if(isResourceContainer(data.resource)){
 		return <div className={'resource-container '+data.mode+(selected?' is-selected':'')}>
 			<ContainerBorderHit />
 			<NodeResizer isVisible={!technical&&selected&&!data.resource.canvasLocked} minWidth={280} minHeight={180} maxWidth={10000} maxHeight={10000} onResizeEnd={(_,size)=>data.dispatch({type:'resizeContainer',id:data.resource.id,position:{x:size.x+data.origin.x,y:size.y+data.origin.y},width:size.width,height:size.height})}/>
 			<Ports label="Infrastructure"/>
-			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}</header>
+			<header className="resource-container-heading"><img src={'./assets/'+graphic.icon} alt=""/><strong>{data.resource.label||data.resource.name}</strong><span>{metadata.label}</span>{data.resource.canvasLocked&&<LockKeyhole size={12}/>}<small>{data.childCount} inside</small>{costBadge}{issueButton}{commentPin}</header>
 			{technical&&<div className="container-properties"><code title={metadata.type}>{metadata.type}</code>{data.settings.slice(0,1).map(({name,text})=><span className="container-inline-field" key={name}><span>{name}</span><code>{text}</code></span>)}{boundRegion?<span title={boundRegion}><Variable size={11}/>{boundRegion}</span>:<span title={data.resource.region}>{data.resource.region}</span>}</div>}
 			{!data.childCount&&<div className="container-empty">Drop compatible resources here<span>Configure inheritance and attachments in Parameters</span></div>}
 		</div>;
@@ -68,6 +72,7 @@ export const ResourceNode = memo(function ResourceNode({ data, selected }: NodeP
 				{data.resource.canvasLocked && <LockKeyhole size={12} aria-label="Canvas locked"/>}
 				<img src={'./assets/' + graphic.icon} alt="" />
 				{issueButton}
+				{commentPin}
 				{technical && <span title={metadata.label}>{metadata.label}</span>}
 			</div>
 			<strong className={technical ? 'graph-resource-name' : undefined} title={boundName??data.resource.name}>{technical&&boundName ? boundName : data.resource.label || data.resource.name || 'Unnamed resource'}</strong>

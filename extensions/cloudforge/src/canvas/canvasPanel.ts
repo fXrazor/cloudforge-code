@@ -69,6 +69,8 @@ import {
 	type SaveAllPreviewResult,
 	type ExportFormat,
 	type CanvasCostBadges,
+	type CanvasComments,
+	type CanvasCommentAction,
 	type ExtensionToWebviewMessage,
 	type WebviewToExtensionMessage
 } from './protocol';
@@ -81,6 +83,8 @@ const MAX_STORED_ARCHITECTURES = 64; // two keys per architecture: its id and it
 
 export interface CanvasPanelHost {
 	onSelectNode(nodeId: string | null): void;
+	/** A comment pin on the canvas was used (AI Studio shows, resolves or asks about it). */
+	onCanvasComment?(action: CanvasCommentAction, id: string): Promise<void> | void;
 	/** Restore Center: the layout was saved (after a move, resize or drawing). Used to record layout history. */
 	onViewStateSaved?(graph: CanvasGraphSnapshot, state: CanvasViewState): void;
 	/** The canvas step list changed (for the Timeline's session view). */
@@ -898,6 +902,16 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	private canvasComments: CanvasComments | null | undefined;
+
+	/** AI Studio comment pins for this tab; kept so a reloaded webview gets them again. */
+	setCanvasComments(data: CanvasComments | null): void {
+		this.canvasComments = data;
+		if (this.ready) {
+			this.post({ type: 'canvasComments', data });
+		}
+	}
+
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
 		for (const cloud of ['azure', 'aws', 'google'] as const) {
 			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; this.regionRequest[cloud]++; }
@@ -926,6 +940,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				}
 				if (this.costBadges !== undefined) {
 					this.post({ type: 'costBadges', data: this.costBadges });
+				}
+				if (this.canvasComments !== undefined) {
+					this.post({ type: 'canvasComments', data: this.canvasComments });
 				}
 				if (this.graph) {
 					this.host.onCanvasReady?.(this.graph);
@@ -1878,6 +1895,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onOpenCloudAccounts?.(message.provider);
 				return;
 			}
+			case 'canvasComment':
+				await this.host.onCanvasComment?.(message.action, message.id);
+				return;
 			case 'templateLayout': {
 				const request = this.layoutRequests.get(message.requestId);
 				if (request) {
@@ -2293,6 +2313,11 @@ export class CloudForgeCanvasTabs implements Disposable {
 	/** Sends FinOps badges to the tab showing this architecture, if one is open. */
 	setCostBadges(scope: ArchitectureScope, data: CanvasCostBadges | null): void {
 		this.tabs.get(this.key(scope))?.panel.setCostBadges(data);
+	}
+
+	/** Sends AI Studio comment pins to the tab showing this architecture, if one is open. */
+	setCanvasComments(scope: ArchitectureScope, data: CanvasComments | null): void {
+		this.tabs.get(this.key(scope))?.panel.setCanvasComments(data);
 	}
 
 	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {

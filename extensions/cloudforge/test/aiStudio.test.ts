@@ -27,7 +27,7 @@ import {
 	type StudioEvent,
 	type Transcript
 } from '../src/aiStudio/aiStudioModel.ts';
-import { buildStudioHtml, renderEngineState, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
+import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
 
 test('engine layout matches what the cloudforge-agent bundle step writes', () => {
 	const win = engineLayout('C:\\CloudForge\\cloudforge-agent', 'win32');
@@ -191,4 +191,14 @@ test('panel HTML escapes model and tool text', () => {
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
 	const page = buildStudioHtml('NONCE', 'vscode-resource:');
 	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
+});
+
+test('quick actions show only with an architecture and name real agents', () => {
+	const withArch = renderStudioEmpty(true);
+	for (const action of QUICK_ACTIONS) {
+		assert.ok(withArch.includes(`data-id="${action.id}"`));
+		assert.ok(['architect', 'teach'].includes(action.agent));
+	}
+	assert.ok(!renderStudioEmpty(false).includes('data-action="quick"'));
+	assert.equal(toolLabel('cloudforge_review'), 'Ran the CloudForge rule packs');
 });

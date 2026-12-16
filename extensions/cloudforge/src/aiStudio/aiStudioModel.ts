@@ -433,6 +433,8 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
 	cloudforge_neighbors: 'Looked at connected blocks',
 	cloudforge_path: 'Traced a dependency path',
 	cloudforge_skill: 'Read a skill',
+	cloudforge_review: 'Ran the CloudForge rule packs',
+	cloudforge_impact: 'Checked what depends on it',
 	cloudforge_submit_proposal: 'Sent a change for review',
 	cloudforge_scaffold_from_template: 'Proposed a template',
 	cloudforge_read_architecture_context: 'Read the architecture from the engine',

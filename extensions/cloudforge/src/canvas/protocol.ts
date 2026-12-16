@@ -30,6 +30,26 @@ export interface CanvasCostBadges {
 	readonly items: Readonly<Record<string, CanvasCostBadge>>;
 }
 
+export type CanvasCommentSeverity = 'info' | 'suggestion' | 'warning' | 'risk';
+
+/** A comment an agent or a person pinned to a resource (by Terraform address); presentation only. */
+export interface CanvasComment {
+	readonly id: string;
+	readonly target: string;
+	readonly text: string;
+	readonly severity: CanvasCommentSeverity;
+	readonly author: string;
+	readonly createdAt: string;
+	readonly replies: number;
+	readonly lastReply?: string;
+}
+
+export interface CanvasComments {
+	readonly items: readonly CanvasComment[];
+}
+
+export type CanvasCommentAction = 'open' | 'resolve' | 'ask';
+
 export type CanvasViewMode = 'visual' | 'technical';
 export type CanvasTheme = 'workbench' | 'light' | 'dark';
 export type CanvasGridMode = 'lines' | 'dots' | 'none';
@@ -1199,6 +1219,8 @@ export type ExtensionToWebviewMessage =
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	/** FinOps list-price estimate per Terraform address for the saved files; `null` hides the badges. */
 	| { readonly type: 'costBadges'; readonly data: CanvasCostBadges | null }
+	/** Open AI Studio and user comments pinned to resources; `null` hides the pins. Never part of undo history. */
+	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
 	| {
 		readonly type: 'azureVmSizes';
 		readonly data: CanvasAzureVmSizesPayload;
@@ -1478,6 +1500,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
+	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
+	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
@@ -2582,6 +2606,10 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			}
 			return { type: 'openCloudAccounts', ...(provider ? { provider } : {}) };
 		}
+		case 'canvasComment':
+			return (value.action === 'open' || value.action === 'resolve' || value.action === 'ask') && typeof value.id === 'string' && /^c[a-z0-9]{1,40}$/.test(value.id)
+				? { type: 'canvasComment', action: value.action, id: value.id }
+				: undefined;
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }

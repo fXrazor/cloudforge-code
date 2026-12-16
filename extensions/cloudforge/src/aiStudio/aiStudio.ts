@@ -12,7 +12,7 @@
 // and draws the engine's event feed. Terraform is never applied from here.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
@@ -20,6 +20,7 @@ import {
 	Disposable,
 	StatusBarAlignment,
 	Uri,
+	ViewColumn,
 	commands,
 	env,
 	l10n,
@@ -27,6 +28,8 @@ import {
 	workspace,
 	type Event,
 	type ExtensionContext,
+	type Webview,
+	type WebviewPanel,
 	type WebviewView,
 	type WebviewViewProvider
 } from 'vscode';
@@ -47,10 +50,14 @@ import {
 	type StudioEvent,
 	type Transcript
 } from './aiStudioModel.ts';
-import { buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
+import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
+import { addComment, canvasComments, commentsFileFor, nodeAddress, readComments, replyToComment, resolveComment, type StoredComment } from './canvasComments.ts';
+import type { CanvasCommentAction, CanvasComments } from '../canvas/protocol.ts';
+import { renderComments } from './aiStudioView.ts';
 
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
+const AI_STUDIO_PANEL_TYPE = 'cloudforge.aiStudioPanel';
 const AGENT_STATE_KEY = 'cloudforge.aiStudio.agent';
 const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
 const GRANT_LABEL = 'cloudforge-ai-studio';
@@ -61,7 +68,7 @@ interface GraphScope {
 	readonly workspaceId: string;
 	readonly architectureId: string;
 	readonly sourceRevision: string;
-	readonly nodes: readonly { readonly sourceFile?: string }[];
+	readonly nodes: readonly { readonly sourceFile?: string; readonly sourceLine?: number; readonly kind?: string; readonly resourceType?: string | null; readonly name?: string }[];
 	readonly diagnostics: readonly unknown[];
 }
 
@@ -70,6 +77,10 @@ export interface AiStudioHost {
 	getGraph(): GraphScope | undefined;
 	architectureName(): string | undefined;
 	readonly onDidChangeGraph: Event<unknown>;
+	/** Draws comment pins on the canvas tab of this architecture, if one is open. */
+	setCanvasComments?(scope: { workspaceId: string; architectureId: string }, data: CanvasComments | null): void;
+	/** Shows the canvas of the open architecture and makes it the active editor. */
+	revealCanvas?(): Promise<boolean>;
 }
 
 // The parts of the bundled engine module (cloudforge-agent-studio.cjs) used here.
@@ -117,6 +128,12 @@ function locateEngine(): { layout?: EngineLayout; searched: string[] } {
 
 class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private view: WebviewView | undefined;
+	/** AI Studio in an editor tab, which can sit beside the canvas or move to its own window. */
+	private panel: WebviewPanel | undefined;
+	private commentsWatcher: FSWatcher | undefined;
+	private commentsTimer: ReturnType<typeof setTimeout> | undefined;
+	private comments: StoredComment[] = [];
+	private focusedComment: string | undefined;
 	private engine: EngineStatus = { state: 'starting' };
 	private live: Live | undefined;
 	private starting: Promise<Live | undefined> | undefined;
@@ -134,17 +151,147 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.agentId = context.globalState.get<string>(AGENT_STATE_KEY);
 		this.model = context.globalState.get<string>(MODEL_STATE_KEY);
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
+		this.watchComments();
+	}
+
+	private webviews(): Webview[] {
+		return [this.view?.webview, this.panel?.webview].filter((w): w is Webview => !!w);
+	}
+
+	private setupWebview(webview: Webview): void {
+		webview.options = { enableScripts: true, localResourceRoots: [] };
+		webview.html = buildStudioHtml(randomBytes(16).toString('base64'), webview.cspSource);
+		this.disposables.push(webview.onDidReceiveMessage(message => { void this.onMessage(message); }));
 	}
 
 	resolveWebviewView(view: WebviewView): void {
 		this.view = view;
-		view.webview.options = { enableScripts: true, localResourceRoots: [] };
-		view.webview.html = buildStudioHtml(randomBytes(16).toString('base64'), view.webview.cspSource);
-		this.disposables.push(
-			view.webview.onDidReceiveMessage(message => { void this.onMessage(message); }),
-			view.onDidDispose(() => { this.view = undefined; })
-		);
+		this.setupWebview(view.webview);
+		this.disposables.push(view.onDidDispose(() => { this.view = undefined; }));
 		void this.ensure();
+	}
+
+	/** Opens (or shows) AI Studio as an editor tab. Both places show the same conversation. */
+	openPanel(column: ViewColumn = ViewColumn.Beside, preserveFocus = false): void {
+		if (this.panel) {
+			this.panel.reveal(column, preserveFocus);
+			return;
+		}
+		const panel = window.createWebviewPanel(AI_STUDIO_PANEL_TYPE, l10n.t('AI Studio'), { viewColumn: column, preserveFocus }, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
+		this.panel = panel;
+		this.setupWebview(panel.webview);
+		panel.onDidDispose(() => { this.panel = undefined; });
+		void this.ensure();
+		this.render();
+	}
+
+	/**
+	 * AI Studio and the canvas together in their own window: the canvas tab moves to a new window and
+	 * AI Studio opens beside it there.
+	 */
+	async detachWithCanvas(): Promise<void> {
+		const shown = await this.host.revealCanvas?.();
+		if (!shown) {
+			void window.showInformationMessage(l10n.t('Open an architecture in CloudForge first.'));
+			return;
+		}
+		await commands.executeCommand('workbench.action.moveEditorToNewWindow');
+		// A panel in the main window cannot follow; open a fresh one next to the moved canvas.
+		this.panel?.dispose();
+		this.openPanel(ViewColumn.Beside, false);
+	}
+
+	// ----- canvas comments
+
+	private commentsFile(architectureId: string): string {
+		return commentsFileFor(this.dataRoot(), architectureId);
+	}
+
+	/** Agents (any harness) and people write the comment files; any change is redrawn on the canvas and here. */
+	private watchComments(): void {
+		const dir = path.dirname(this.commentsFile('x'));
+		try {
+			mkdirSync(dir, { recursive: true });
+			this.commentsWatcher = watch(dir, () => this.scheduleComments());
+		} catch {
+			this.commentsWatcher = undefined;
+		}
+		this.loadComments();
+	}
+
+	private scheduleComments(): void {
+		if (this.commentsTimer) {
+			return;
+		}
+		this.commentsTimer = setTimeout(() => {
+			this.commentsTimer = undefined;
+			this.loadComments();
+		}, 120);
+	}
+
+	/** Reads the open architecture's comments and sends the open ones to its canvas tab. */
+	loadComments(): void {
+		const graph = this.host.getGraph();
+		this.comments = graph ? readComments(this.commentsFile(graph.architectureId)) : [];
+		if (graph) {
+			this.host.setCanvasComments?.({ workspaceId: graph.workspaceId, architectureId: graph.architectureId }, canvasComments(this.comments));
+		}
+		this.render();
+	}
+
+	async commentAction(action: CanvasCommentAction | 'reply', id: string): Promise<void> {
+		const graph = this.host.getGraph();
+		const comment = this.comments.find(c => c.id === id);
+		if (!graph || !comment) {
+			return;
+		}
+		const file = this.commentsFile(graph.architectureId);
+		switch (action) {
+			case 'open':
+				this.focusedComment = id;
+				await this.reveal();
+				this.render();
+				return;
+			case 'resolve':
+				resolveComment(file, id);
+				this.loadComments();
+				return;
+			case 'reply': {
+				const text = await window.showInputBox({ title: l10n.t('Reply to the comment on {0}', comment.target), prompt: comment.text });
+				if (text?.trim()) {
+					replyToComment(file, id, { text, author: 'user' });
+					this.loadComments();
+				}
+				return;
+			}
+			case 'ask':
+				this.focusedComment = id;
+				await this.reveal(`Look at canvas comment ${id} on ${comment.target} ("${comment.text.slice(0, 200)}"). Check it against the graph and answer it with cloudforge_comment reply_to=${id}.`);
+				return;
+		}
+	}
+
+	/** A person's own comment on a block, picked from the open architecture. */
+	async addUserComment(target?: string): Promise<void> {
+		const graph = this.host.getGraph();
+		if (!graph) {
+			void window.showInformationMessage(l10n.t('Open an architecture in CloudForge first.'));
+			return;
+		}
+		const blocks = graph.nodes.flatMap(n => {
+			const address = nodeAddress(n);
+			return address ? [{ label: address, description: n.sourceFile, node: n }] : [];
+		});
+		const picked = target ? blocks.find(b => b.label === target) : await window.showQuickPick(blocks, { title: l10n.t('Comment on which block?'), matchOnDescription: true });
+		if (!picked) {
+			return;
+		}
+		const text = await window.showInputBox({ title: l10n.t('Comment on {0}', picked.label), prompt: l10n.t('Agents can read and answer it with cloudforge_comments.') });
+		if (!text?.trim()) {
+			return;
+		}
+		addComment(this.commentsFile(graph.architectureId), { target: picked.label, text, author: 'user', sourceFile: picked.node.sourceFile, line: picked.node.sourceLine });
+		this.loadComments();
 	}
 
 	// ----- engine
@@ -240,7 +387,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				cwd: directory,
 				base: { ...process.env, [BRIDGE_KEY_ENV]: bridge.key },
 				extras: {
-					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json') } },
+					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined } },
 					mcp: grant ? { cloudforge: { command: grant.command, environment: grant.environment } } : undefined,
 					providers: models.length ? bridgeProviderConfig(bridge.baseURL, models) : undefined
 				}
@@ -307,7 +454,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			// Same architecture, new revision: refresh the context file; the plugin picks it up on its next call.
 			await this.writeContext(graph).catch(() => undefined);
 		}
-		this.render();
+		this.loadComments();
 	}
 
 	// ----- conversation
@@ -403,6 +550,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async onAction(action: string, id: string | undefined, answer: unknown): Promise<void> {
 		switch (action) {
+			case 'quick': {
+				const quick = QUICK_ACTIONS.find(q => q.id === id);
+				if (quick) {
+					await this.quick(quick.agent, quick.prompt);
+				}
+				return;
+			}
 			case 'new':
 				await this.newChat();
 				return;
@@ -424,7 +578,41 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			case 'restart':
 				await this.restart();
 				return;
+			case 'commentResolve':
+			case 'commentAsk':
+			case 'commentReply':
+			case 'commentOpen':
+				if (id) {
+					await this.commentAction(action === 'commentResolve' ? 'resolve' : action === 'commentAsk' ? 'ask' : action === 'commentReply' ? 'reply' : 'open', id);
+				}
+				return;
+			case 'commentAdd':
+				await this.addUserComment();
+				return;
+			case 'chooseAssistant':
+				await commands.executeCommand('cloudforge.aiStudio.chooseAssistant');
+				return;
+			case 'openInEditor':
+				this.openPanel();
+				return;
+			case 'detach':
+				await this.detachWithCanvas();
+				return;
 		}
+	}
+
+	/** Starts a fresh chat with an agent and a prompt, as the quick actions and commands do. */
+	async quick(agent: string, prompt: string): Promise<void> {
+		if (this.panel) {
+			this.panel.reveal(undefined, false);
+		} else {
+			await commands.executeCommand(`${AI_STUDIO_VIEW_ID}.focus`);
+		}
+		await this.newChat();
+		if (this.agents.some(a => a.id === agent)) {
+			this.agentId = agent;
+		}
+		await this.send(prompt);
 	}
 
 	async newChat(): Promise<void> {
@@ -456,12 +644,19 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	async reveal(prompt?: string): Promise<void> {
-		await commands.executeCommand(`${AI_STUDIO_VIEW_ID}.focus`);
+		// The editor tab wins when it is open, so a detached window keeps the conversation.
+		if (this.panel) {
+			this.panel.reveal(undefined, false);
+		} else {
+			await commands.executeCommand(`${AI_STUDIO_VIEW_ID}.focus`);
+		}
 		await this.ensure();
 		if (prompt) {
 			await this.send(prompt);
 		} else {
-			void this.view?.webview.postMessage({ type: 'focus' });
+			for (const webview of this.webviews()) {
+				void webview.postMessage({ type: 'focus' });
+			}
 		}
 	}
 
@@ -478,15 +673,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private render(): void {
-		const webview = this.view?.webview;
-		if (!webview) {
+		const webviews = this.webviews();
+		if (!webviews.length) {
 			return;
 		}
 		const graph = this.host.getGraph();
 		const architecture = graph ? { name: this.host.architectureName() ?? graph.architectureId, blocks: graph.nodes.length, problems: graph.diagnostics.length } : undefined;
 		const state = renderEngineState(this.engine, this.models.length > 0);
-		const thread = state || (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture));
-		void webview.postMessage({
+		const comments = architecture && !state ? renderComments(this.comments.filter(c => !c.resolved), this.focusedComment) : '';
+		const thread = state || comments + (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture));
+		const message = {
 			type: 'render',
 			busy: this.transcript.busy,
 			canSend: this.engine.state === 'ready' && this.models.length > 0,
@@ -495,8 +691,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,
 			models: this.models.map(m => ({ value: modelKey(m), label: m.name })),
-			modelKey: this.model
-		});
+			modelKey: this.model,
+			detached: !!this.panel
+		};
+		for (const webview of webviews) {
+			void webview.postMessage(message);
+		}
 	}
 
 	dispose(): void {
@@ -504,10 +704,35 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			clearTimeout(this.renderTimer);
 		}
 		void this.stopLive();
+		this.commentsWatcher?.close();
+		if (this.commentsTimer) {
+			clearTimeout(this.commentsTimer);
+		}
+		this.panel?.dispose();
 		void this.bridge?.then(b => b.close()).catch(() => undefined);
 		for (const d of this.disposables) {
 			d.dispose();
 		}
+	}
+}
+
+/**
+ * Which assistant the chat entry points open. AI Studio is always available (command center, status
+ * bar, its own view); GitHub Copilot's chat is Code OSS's own and is shown or hidden with
+ * `chat.disableAIFeatures`, which CloudForge sets to true by default.
+ */
+export async function chooseAssistant(): Promise<void> {
+	const chat = workspace.getConfiguration('chat');
+	const copilotOn = chat.get<boolean>('disableAIFeatures') === false;
+	const studioOnly = { label: l10n.t('CloudForge AI Studio'), description: copilotOn ? undefined : l10n.t('current'), detail: l10n.t('Chat icon and Ctrl+Alt+I open AI Studio. GitHub Copilot chat stays hidden.'), copilot: false };
+	const both = { label: l10n.t('CloudForge AI Studio and GitHub Copilot'), description: copilotOn ? l10n.t('current') : undefined, detail: l10n.t('Both chat buttons show. Ctrl+Alt+I opens Copilot; the sparkle button and status bar open AI Studio.'), copilot: true };
+	const picked = await window.showQuickPick([studioOnly, both], { title: l10n.t('Choose your AI assistant') });
+	if (!picked || picked.copilot === copilotOn) {
+		return;
+	}
+	await chat.update('disableAIFeatures', !picked.copilot, true);
+	if (picked.copilot) {
+		void window.showInformationMessage(l10n.t('GitHub Copilot chat is on. Sign in to GitHub from its chat view to use it. AI Studio stays in the command center and status bar.'));
 	}
 }
 
@@ -537,6 +762,28 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
 		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.newChat', () => provider.newChat()),
-		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart())
+		...QUICK_ACTIONS.filter(q => q.id !== 'review').map(q => commands.registerCommand(`cloudforge.aiStudio.${q.id}`, () => provider.quick(q.agent, q.prompt))),
+		commands.registerCommand('cloudforge.aiStudio.whatIf', async () => {
+			const address = await window.showInputBox({
+				title: l10n.t('What if…'),
+				prompt: l10n.t('The block to change or remove, such as azurerm_subnet.app'),
+				validateInput: value => /^[\w.:/-]+\.[\w-]+$/.test(value.trim()) ? undefined : l10n.t('Enter a Terraform address such as azurerm_subnet.app')
+			});
+			if (address) {
+				await provider.quick('architect', `What if I remove ${address.trim()}? Use cloudforge_impact and list what would break.`);
+			}
+		}),
+		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart()),
+		commands.registerCommand('cloudforge.aiStudio.openInEditor', () => provider.openPanel()),
+		commands.registerCommand('cloudforge.aiStudio.detachWithCanvas', () => provider.detachWithCanvas()),
+		commands.registerCommand('cloudforge.aiStudio.addComment', (target?: unknown) => provider.addUserComment(typeof target === 'string' ? target : undefined)),
+		commands.registerCommand('cloudforge.aiStudio.canvasComment', (action: unknown, id: unknown) => {
+			if ((action === 'open' || action === 'resolve' || action === 'ask' || action === 'reply') && typeof id === 'string') {
+				return provider.commentAction(action, id);
+			}
+			return undefined;
+		}),
+		commands.registerCommand('cloudforge.aiStudio.refreshComments', () => provider.loadComments()),
+		commands.registerCommand('cloudforge.aiStudio.chooseAssistant', () => chooseAssistant())
 	);
 }

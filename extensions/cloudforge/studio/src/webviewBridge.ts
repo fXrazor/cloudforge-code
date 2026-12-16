@@ -834,6 +834,22 @@ export interface HostCostBadges {
 	readonly items: Readonly<Record<string, { readonly monthly?: number; readonly partial: boolean; readonly free: boolean }>>;
 }
 
+/** An AI Studio or user comment pinned to a Terraform address (host `canvasComments`). */
+export interface HostCanvasComment {
+	readonly id: string;
+	readonly target: string;
+	readonly text: string;
+	readonly severity: 'info' | 'suggestion' | 'warning' | 'risk';
+	readonly author: string;
+	readonly createdAt: string;
+	readonly replies: number;
+	readonly lastReply?: string;
+}
+
+export interface HostCanvasComments {
+	readonly items: readonly HostCanvasComment[];
+}
+
 export interface HostDeployTargetBlocker {
 	readonly code: string;
 	readonly message: string;
@@ -908,6 +924,7 @@ export type HostInboundMessage =
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'costBadges'; readonly data: HostCostBadges | null }
+	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }
 	| { readonly type: 'resourceCosts'; readonly badges: readonly { readonly address: string; readonly label: string }[] }
@@ -1072,6 +1089,8 @@ export type HostOutboundMessage =
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
+	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */
+	| { readonly type: 'canvasComment'; readonly action: 'open' | 'resolve' | 'ask'; readonly id: string }
 	/** Opens JSON in an editor with the JSON Crack graph; saving it sends jsonDocumentSaved. */
 	| { readonly type: 'openJsonGraph'; readonly title: string; readonly content: string; readonly nodeId?: string; readonly attribute?: string };
 

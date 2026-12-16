@@ -6,7 +6,9 @@
 // CloudForge AI Studio entry points in the title bar. The built-in cloudforge extension sets
 // `chat.disableAIFeatures` by default, which hides the Copilot chat controls; these items take their
 // place and open CloudForge AI Studio (the `cloudforge.aiStudio.open` command the extension registers).
-// Extensions cannot contribute to the command center, so this lives in the workbench.
+// When the user turns Copilot back on ("Choose AI Assistant"), both buttons show, so users keep the
+// choice; `cloudforge.aiStudio.titleBar: false` hides ours. Extensions cannot contribute to the
+// command center, so this lives in the workbench.
 
 import { Codicon } from '../../base/common/codicons.js';
 import { localize } from '../../nls.js';
@@ -16,6 +18,7 @@ import { ContextKeyExpr } from '../../platform/contextkey/common/contextkey.js';
 
 const AI_STUDIO_COMMAND = 'cloudforge.aiStudio.open';
 const aiFeaturesOff = ContextKeyExpr.has(`config.${ChatAIDisabledSettingId}`);
+const shown = ContextKeyExpr.or(aiFeaturesOff, ContextKeyExpr.notEquals('config.cloudforge.aiStudio.titleBar', false));
 const command = {
 	id: AI_STUDIO_COMMAND,
 	title: localize('cloudforge.aiStudio.open', "CloudForge AI Studio"),
@@ -25,7 +28,7 @@ const command = {
 // Beside the search box, where the chat button sits in Code OSS.
 MenuRegistry.appendMenuItem(MenuId.CommandCenter, {
 	command,
-	when: aiFeaturesOff,
+	when: shown,
 	order: 10001,
 });
 
@@ -33,6 +36,6 @@ MenuRegistry.appendMenuItem(MenuId.CommandCenter, {
 MenuRegistry.appendMenuItem(MenuId.TitleBar, {
 	command,
 	group: 'navigation',
-	when: ContextKeyExpr.and(aiFeaturesOff, ContextKeyExpr.has('config.window.commandCenter').negate()),
+	when: ContextKeyExpr.and(shown, ContextKeyExpr.has('config.window.commandCenter').negate()),
 	order: 1,
 });
