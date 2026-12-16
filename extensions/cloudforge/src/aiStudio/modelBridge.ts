@@ -1,0 +1,223 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+// CloudForge AI Studio (phase C): the model bridge.
+// The agent engine is a separate process. Rather than hand it API keys, the extension host serves an
+// OpenAI-compatible endpoint on loopback, guarded by a per-launch key, and answers with the VS Code
+// language models that CloudForge AI Providers (and any other installed provider) register. Keys stay
+// in the OS credential store behind CloudForge; the engine only ever sees the loopback key.
+
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import {
+	CancellationTokenSource,
+	LanguageModelChatMessage,
+	LanguageModelTextPart,
+	LanguageModelToolCallPart,
+	LanguageModelToolResultPart,
+	lm,
+	type LanguageModelChat
+} from 'vscode';
+import {
+	BridgeStream,
+	bearerMatches,
+	bridgeCompletion,
+	bridgeModelKey,
+	parseBridgeRequest,
+	type BridgeMessage,
+	type BridgeModel,
+	type BridgePart
+} from './aiStudioModel.ts';
+
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+
+export interface ModelBridge {
+	readonly baseURL: string;
+	readonly key: string;
+	models(): Promise<{ readonly models: BridgeModel[]; readonly chats: ReadonlyMap<string, LanguageModelChat> }>;
+	close(): Promise<void>;
+}
+
+/** VS Code messages for one request. The LM API has no system role, so instructions go first as a user turn. */
+export function toChatMessages(messages: readonly BridgeMessage[]): LanguageModelChatMessage[] {
+	const out: LanguageModelChatMessage[] = [];
+	const system = messages.filter(m => m.role === 'system').map(m => m.text).filter(Boolean).join('\n\n');
+	if (system) {
+		out.push(LanguageModelChatMessage.User(`[Instructions]\n${system}`));
+		out.push(LanguageModelChatMessage.Assistant('Understood.'));
+	}
+	let results: LanguageModelToolResultPart[] = [];
+	const flush = () => {
+		if (results.length) {
+			out.push(LanguageModelChatMessage.User(results));
+			results = [];
+		}
+	};
+	for (const message of messages) {
+		if (message.role === 'system') {
+			continue;
+		}
+		if (message.role === 'tool') {
+			results.push(new LanguageModelToolResultPart(message.callId, [new LanguageModelTextPart(message.text)]));
+			continue;
+		}
+		flush();
+		if (message.role === 'user') {
+			out.push(LanguageModelChatMessage.User(message.text));
+		} else {
+			const parts: (LanguageModelTextPart | LanguageModelToolCallPart)[] = [];
+			if (message.text) {
+				parts.push(new LanguageModelTextPart(message.text));
+			}
+			for (const call of message.toolCalls) {
+				parts.push(new LanguageModelToolCallPart(call.id, call.name, (call.input ?? {}) as object));
+			}
+			out.push(LanguageModelChatMessage.Assistant(parts.length ? parts : ''));
+		}
+	}
+	flush();
+	return out;
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+	const chunks: Buffer[] = [];
+	let size = 0;
+	for await (const chunk of req) {
+		size += (chunk as Buffer).length;
+		if (size > MAX_BODY_BYTES) {
+			throw new Error('Request too large.');
+		}
+		chunks.push(chunk as Buffer);
+	}
+	return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function fail(res: ServerResponse, status: number, message: string): void {
+	if (res.headersSent) {
+		res.end();
+		return;
+	}
+	res.writeHead(status, { 'content-type': 'application/json' });
+	res.end(JSON.stringify({ error: { message, type: status === 401 ? 'authentication_error' : 'invalid_request_error' } }));
+}
+
+async function listModels(): Promise<{ models: BridgeModel[]; chats: Map<string, LanguageModelChat> }> {
+	const all = await lm.selectChatModels({});
+	const chats = new Map<string, LanguageModelChat>();
+	const models: BridgeModel[] = [];
+	for (const chat of all) {
+		const key = bridgeModelKey(chat.vendor, chat.id);
+		if (chats.has(key)) {
+			continue;
+		}
+		chats.set(key, chat);
+		models.push({ key, name: chat.vendor === 'cloudforge' ? chat.name : `${chat.name} (${chat.vendor})`, maxInputTokens: chat.maxInputTokens, maxOutputTokens: 16384 });
+	}
+	return { models, chats };
+}
+
+export async function startModelBridge(): Promise<ModelBridge> {
+	const key = randomBytes(32).toString('base64url');
+	let cached: Promise<{ models: BridgeModel[]; chats: Map<string, LanguageModelChat> }> | undefined;
+	const lookup = () => (cached ??= listModels().catch(error => {
+		cached = undefined;
+		throw error;
+	}));
+	const changes = lm.onDidChangeChatModels(() => { cached = undefined; });
+	let nextId = 1;
+
+	const server: Server = createServer((req, res) => {
+		void (async () => {
+			if (!bearerMatches(req.headers.authorization, key)) {
+				fail(res, 401, 'Missing or wrong key.');
+				return;
+			}
+			const url = (req.url ?? '').replace(/\?.*$/, '');
+			if (req.method === 'GET' && url.endsWith('/models')) {
+				const { models } = await lookup();
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end(JSON.stringify({ object: 'list', data: models.map(m => ({ id: m.key, object: 'model', owned_by: 'cloudforge' })) }));
+				return;
+			}
+			if (req.method !== 'POST' || !url.endsWith('/chat/completions')) {
+				fail(res, 404, 'Not found.');
+				return;
+			}
+			let request;
+			try {
+				request = parseBridgeRequest(await readBody(req));
+			} catch (error) {
+				fail(res, 400, error instanceof Error ? error.message : 'Bad request.');
+				return;
+			}
+			if (typeof request === 'string') {
+				fail(res, 400, request);
+				return;
+			}
+			const chat = (await lookup()).chats.get(request.model);
+			if (!chat) {
+				fail(res, 404, `Model ${request.model} is not connected in CloudForge.`);
+				return;
+			}
+			const cts = new CancellationTokenSource();
+			res.on('close', () => cts.cancel());
+			const id = `chatcmpl-cf${nextId++}`;
+			try {
+				const response = await chat.sendRequest(
+					toChatMessages(request.messages),
+					{ tools: request.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })), justification: 'CloudForge AI Studio runs your request with this model.' },
+					cts.token
+				);
+				const stream = request.stream ? new BridgeStream(id, request.model) : undefined;
+				const parts: BridgePart[] = [];
+				if (stream) {
+					res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+				}
+				for await (const part of response.stream) {
+					const mapped: BridgePart | undefined = part instanceof LanguageModelTextPart
+						? { kind: 'text', text: part.value }
+						: part instanceof LanguageModelToolCallPart
+							? { kind: 'toolCall', id: part.callId, name: part.name, input: part.input }
+							: undefined;
+					if (!mapped) {
+						continue;
+					}
+					if (stream) {
+						res.write(stream.part(mapped));
+					} else {
+						parts.push(mapped);
+					}
+				}
+				if (stream) {
+					res.end(stream.end());
+				} else {
+					res.writeHead(200, { 'content-type': 'application/json' });
+					res.end(JSON.stringify(bridgeCompletion(id, request.model, parts)));
+				}
+			} catch (error) {
+				fail(res, 502, error instanceof Error ? error.message : 'The model failed.');
+			} finally {
+				cts.dispose();
+			}
+		})().catch(error => fail(res, 500, error instanceof Error ? error.message : 'Bridge error.'));
+	});
+
+	await new Promise<void>((resolve, reject) => {
+		server.once('error', reject);
+		server.listen(0, '127.0.0.1', () => resolve());
+	});
+	const port = (server.address() as AddressInfo).port;
+	return {
+		baseURL: `http://127.0.0.1:${port}/v1`,
+		key,
+		models: lookup,
+		close: () => new Promise<void>(resolve => {
+			changes.dispose();
+			server.closeAllConnections?.();
+			server.close(() => resolve());
+		})
+	};
+}

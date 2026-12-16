@@ -293,6 +293,17 @@
 					],
 					"default": "ask",
 					"description": "%config.projects.openInNewWindow%"
+				},
+				"cloudforge.aiStudio.enginePath": {
+					"type": "string",
+					"default": "",
+					"scope": "machine",
+					"markdownDescription": "%config.aiStudio.enginePath%"
+				},
+				"cloudforge.aiStudio.statusBar": {
+					"type": "boolean",
+					"default": true,
+					"description": "%config.aiStudio.statusBar%"
 				}
 			}
 		},
@@ -1035,6 +1046,24 @@
 				"category": "%displayName%"
 			},
 			{
+				"command": "cloudforge.aiStudio.open",
+				"title": "%command.aiStudio.open%",
+				"category": "%displayName%",
+				"icon": "$(chat-sparkle)"
+			},
+			{
+				"command": "cloudforge.aiStudio.newChat",
+				"title": "%command.aiStudio.newChat%",
+				"category": "%displayName%",
+				"icon": "$(add)"
+			},
+			{
+				"command": "cloudforge.aiStudio.restartEngine",
+				"title": "%command.aiStudio.restartEngine%",
+				"category": "%displayName%",
+				"icon": "$(debug-restart)"
+			},
+			{
 				"command": "cloudforge.agent.open",
 				"title": "%command.agent.open%",
 				"category": "%displayName%",
@@ -1130,6 +1159,12 @@
 				"command": "cloudforge.runEnginePlan",
 				"key": "ctrl+alt+p",
 				"mac": "cmd+alt+p"
+			},
+			{
+				"command": "cloudforge.aiStudio.open",
+				"key": "ctrl+alt+i",
+				"mac": "cmd+ctrl+i",
+				"when": "config.chat.disableAIFeatures"
 			}
 		],
 		"views": {
@@ -1250,6 +1285,12 @@
 				}
 			],
 			"cloudforge-agent": [
+				{
+					"type": "webview",
+					"id": "cloudforge.aiStudio",
+					"name": "%view.aiStudio%",
+					"icon": "resources/agent/agent-mark.svg"
+				},
 				{
 					"type": "webview",
 					"id": "cloudforge.agent",
@@ -1475,6 +1516,16 @@
 				}
 			],
 			"view/title": [
+				{
+					"command": "cloudforge.aiStudio.newChat",
+					"when": "view == cloudforge.aiStudio",
+					"group": "navigation@1"
+				},
+				{
+					"command": "cloudforge.aiStudio.restartEngine",
+					"when": "view == cloudforge.aiStudio",
+					"group": "navigation@2"
+				},
 				{
 					"command": "cloudforge.restoreCenter.open",
 					"when": "view == cloudforge.restore",
@@ -2109,6 +2160,9 @@
 					"icon": "resources/cloudforge-activity.svg"
 				}
 			]
+		},
+		"configurationDefaults": {
+			"chat.disableAIFeatures": true
 		}
 	},
 	"activationEvents": [
@@ -2116,6 +2170,7 @@
 		"workspaceContains:cloudforge.project.json",
 		"workspaceContains:*.tf",
 		"workspaceContains:*.tf.json",
-		"onWebviewPanel:cloudforge.restoreCenter"
+		"onWebviewPanel:cloudforge.restoreCenter",
+		"onStartupFinished"
 	]
 }

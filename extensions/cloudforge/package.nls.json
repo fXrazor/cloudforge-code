@@ -196,5 +196,11 @@
 	"view.agent": "Agent",
 	"command.agent.open": "Open Agent",
 	"command.agent.improve": "Ask the Agent How to Improve This Architecture",
-	"command.agent.explain": "Ask the Agent to Explain This Architecture"
+	"command.agent.explain": "Ask the Agent to Explain This Architecture",
+	"view.aiStudio": "AI Studio",
+	"command.aiStudio.open": "Open AI Studio",
+	"command.aiStudio.newChat": "New AI Studio Chat",
+	"command.aiStudio.restartEngine": "Restart AI Studio Engine",
+	"config.aiStudio.enginePath": "Folder with the CloudForge agent engine (`cloudforge-agent.exe`, `studio/`, `plugin/`). Leave empty to use the engine that ships with CloudForge. For development, point it at `cloudforge-agent/packages/cloudforge/dist` after `bun run build && bun run bundle`.",
+	"config.aiStudio.statusBar": "Show the AI Studio button in the status bar."
 }

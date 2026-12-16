@@ -107,6 +107,7 @@ import { accountMatchesBinding, bindingForAccount, parseCloudAccountList, parseC
 import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
 import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsSecretsPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureKeyVaultsPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, parseGcpSecretsPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsSecretsPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureKeyVaultsPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload, type GcpSecretsPayload } from './cloudOpsPanel';
 import { activateLearning } from './learning/learningPanel';
+import { activateAiStudio } from './aiStudio/aiStudio';
 import {
 	draftSaveErrorMessage,
 	formatEnginePlanReportText,
@@ -8547,6 +8548,14 @@ export function activate(context: ExtensionContext): void {
 			return current ? reloadOpenArchitecture(current.workspaceId, current.architectureId).then(() => undefined) : Promise.resolve();
 		}
 	});
+
+	// Phase C: CloudForge AI Studio, the chat panel on CloudForge's own agent engine (Ctrl+Alt+I, chat icon).
+	context.subscriptions.push(activateAiStudio(context, {
+		callService,
+		getGraph: () => provider.getGraph(),
+		onDidChangeGraph: provider.onDidChangeTreeData,
+		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined
+	}));
 
 	// Opt-in local architecture linting (TFLint + Trivy). Strictly on-demand: never auto-downloads
 	// binaries and never runs in background timers; feeds Problems and Project panel error markers.
