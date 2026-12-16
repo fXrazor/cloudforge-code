@@ -163,6 +163,9 @@ suite('CloudForge service', () => {
 			{ code: -32003, message: 'busy', data: { kind: 'HISTORY_BUSY' } },
 			{ code: -32003, message: 'made up', data: { kind: 'MADE_UP' } },
 			{ code: -32007, message: 'rolled back', data: { kind: 'RESTORE_ROLLED_BACK' } },
+			{ code: -32018, message: 'conflict', data: { kind: 'IDEMPOTENCY_CONFLICT' } },
+			{ code: -32019, message: 'mismatch', data: { kind: 'PLAN_MISMATCH' } },
+			{ code: -32020, message: 'unsafe', data: { kind: 'DEPLOYMENT_UNSAFE' } },
 			{ code: -32099, message: 'unknown' },
 			'not an object',
 		];
@@ -179,6 +182,9 @@ suite('CloudForge service', () => {
 			['HISTORY_BUSY', 'HISTORY_BUSY', 'HISTORY_BUSY'],
 			['INVALID_STATE', 'INVALID_STATE', 'INVALID_STATE'],
 			['RESTORE_ROLLED_BACK', 'RESTORE_ROLLED_BACK', 'RESTORE_ROLLED_BACK'],
+			['IDEMPOTENCY_CONFLICT', 'IDEMPOTENCY_CONFLICT', 'IDEMPOTENCY_CONFLICT'],
+			['PLAN_MISMATCH', 'PLAN_MISMATCH', 'PLAN_MISMATCH'],
+			['DEPLOYMENT_UNSAFE', 'DEPLOYMENT_UNSAFE', 'DEPLOYMENT_UNSAFE'],
 			['SERVICE_ERROR', undefined, 'SERVICE_ERROR'],
 			['SERVICE_ERROR', undefined, 'SERVICE_ERROR'],
 		]);
@@ -589,6 +595,34 @@ suite('CloudForge service', () => {
 				await Promise.all(pending.map(request => assertErrorCode(request, 'SERVICE_STOPPED')));
 			} finally {
 				await service.stop();
+			}
+		});
+
+		test('spawns coordinator mode with --deployment-coordinator args and dispatches coordinator RPCs', async () => {
+			const logService = new CapturingLogService();
+			let capturedArgs: readonly string[] | undefined;
+			let child: FakeServiceChild | undefined;
+			const coordinator = new CloudForgeServiceProcess(
+				appRoot,
+				logService,
+				(_command, args) => {
+					capturedArgs = args;
+					child = new FakeServiceChild();
+					return child as unknown as ChildProcessWithoutNullStreams;
+				},
+				['--deployment-coordinator']
+			);
+			await coordinator.start();
+			try {
+				assert.deepStrictEqual(capturedArgs, ['--deployment-coordinator']);
+				assert.ok(child);
+				const listed = coordinator.call('listDeploymentRuns', { limit: 50 });
+				await child.waitForRequests(1);
+				assert.strictEqual(child.requests[0].method, 'listDeploymentRuns');
+				child.send({ jsonrpc: '2.0', id: child.requests[0].id, result: { entries: [] } });
+				assert.deepStrictEqual(await listed, { entries: [] });
+			} finally {
+				await coordinator.stop();
 			}
 		});
 	});

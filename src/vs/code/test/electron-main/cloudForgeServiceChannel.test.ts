@@ -11,8 +11,8 @@ import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../base/test/comm
 import { NullLogService } from '../../../platform/log/common/log.js';
 import type { ICodeWindow } from '../../../platform/window/electron-main/window.js';
 import { toWorkspaceFolder, type IResolvedWorkspace } from '../../../platform/workspace/common/workspace.js';
-import { CloudForgeServiceError, type CloudForgeServiceMethod } from '../../electron-main/cloudForgeService.js';
-import { CloudForgeServiceBroker, resolveCloudForgeWindowScope, validateCloudForgeServiceParams, type CloudForgeCallResult, type ICloudForgeServiceConnection } from '../../electron-main/cloudForgeServiceChannel.js';
+import { CloudForgeServiceError, type CloudForgeCoordinatorMethod, type CloudForgeServiceMethod } from '../../electron-main/cloudForgeService.js';
+import { buildCoordinatorApprovalConfirmation, buildDeploymentConfirmation, CloudForgeServiceBroker, resolveCloudForgeWindowScope, validateCloudForgeCoordinatorParams, validateCloudForgeServiceParams, type CloudForgeCallResult, type ICloudForgeServiceConnection } from '../../electron-main/cloudForgeServiceChannel.js';
 
 const workspaceId = 'workspace-0123456789abcdef0123456789abcdef';
 const contosoWorkspace = 'C:\\Projects\\Contoso Platform\\Contoso Platform.code-workspace';
@@ -30,10 +30,11 @@ function resolved(configPath: string, folders: readonly URI[], remoteAuthority?:
 	return { id: configPath, configPath: URI.file(configPath), folders: folders.map(toWorkspaceFolder), remoteAuthority };
 }
 
-type Reply = (method: CloudForgeServiceMethod, params: Record<string, unknown>) => unknown;
+type AnyCloudForgeMethod = CloudForgeServiceMethod | CloudForgeCoordinatorMethod;
+type Reply = (method: AnyCloudForgeMethod, params: Record<string, unknown>) => unknown;
 
 interface ServiceCall {
-	readonly method: CloudForgeServiceMethod;
+	readonly method: AnyCloudForgeMethod;
 	readonly params: Record<string, unknown>;
 	readonly timeoutMs?: number;
 }
@@ -43,7 +44,7 @@ class FakeService implements ICloudForgeServiceConnection {
 	constructor(private readonly reply: Reply) { }
 	async start(): Promise<void> { }
 	async stop(): Promise<void> { }
-	async call(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
+	async call(method: AnyCloudForgeMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
 		this.calls.push(timeoutMs === undefined ? { method, params } : { method, params, timeoutMs });
 		return this.reply(method, params);
 	}
@@ -1417,5 +1418,956 @@ suite('CloudForgeServiceChannel', () => {
 			...validPayload,
 			buffers: [{ relativePath: 'huge.tf', kind: 'hcl', documentVersion: 1, dirty: true, redacted: false, text: 'x'.repeat(1_900_001) }],
 		}), undefined);
+	});
+
+	test('maps DEPLOYMENT_UNSAFE error and builds multi-target, local-only and unverified native confirmations safely', async () => {
+		const { broker, call } = createBroker([contosoWindow], { reply: () => { throw new CloudForgeServiceError('DEPLOYMENT_UNSAFE'); } });
+		const errRes = await call(1, 'prepareDeployment', { workspaceId, architectureId: `${workspaceId}-architecture-1`, expectedSourceRevision: 'a'.repeat(64) });
+		assert.deepStrictEqual(errRes, {
+			ok: false,
+			error: {
+				code: 'DEPLOYMENT_UNSAFE',
+				message: 'CloudForge blocked this deployment because its targets or state could not be verified safely.',
+			}
+		});
+		await broker.stop();
+
+		// Multi-target verified confirmation shows all destinations, directory/role, locations, workspace, input files and multi-target checkbox wording.
+		const multi = buildDeploymentConfirmation({
+			status: 'ready',
+			destroy: false,
+			summary: { create: 3, update: 0, replace: 0, delete: 0 },
+			resourceChanges: [{ address: 'azurerm_resource_group.west', actionKind: 'create' }],
+			inputSummary: { environment: 'prod', selectedFile: 'west.tfvars', autoFiles: ['terraform.tfvars'] },
+			targetVerification: {
+				status: 'verified',
+				destinations: [
+					{ family: 'azure', providerType: 'azurerm', alias: 'west', targetName: 'West DR', directoryOrRole: 'tenant …5555', signedInAs: 'op@contoso.com', locations: ['westus2'] },
+					{ family: 'aws', providerType: 'aws', alias: 'dr', targetName: 'aws-dr', directoryOrRole: 'arn:aws:iam::…1234:role/deploy', signedInAs: 'op', locations: ['us-west-2'] },
+				],
+				blockers: [],
+			},
+		});
+		assert.ok(multi);
+		assert.match(multi.detail, /Accounts \(2\):/);
+		assert.match(multi.detail, /azure \(west\): West DR · tenant …5555, signed in as op@contoso\.com \[westus2\]/);
+		assert.match(multi.detail, /aws \(dr\): aws-dr · arn:aws:iam::…1234:role\/deploy, signed in as op \[us-west-2\]/);
+		assert.match(multi.detail, /Workspace: prod/);
+		assert.match(multi.detail, /Inputs: selected: west\.tfvars · auto-loaded: terraform\.tfvars/);
+		assert.strictEqual(multi.checkboxLabel, 'I understand this creates or changes real resources across 2 targets (West DR (west), aws-dr (dr))');
+
+		// Empty targets WITHOUT localOnly MUST say Unverified destination, NEVER local providers only.
+		const unverified = buildDeploymentConfirmation({
+			status: 'ready',
+			destroy: false,
+			summary: { create: 1, update: 0, replace: 0, delete: 0 },
+			resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }],
+			cloudTargets: [],
+		});
+		assert.ok(unverified);
+		assert.match(unverified.detail, /Account: Unverified destination/);
+		assert.doesNotMatch(unverified.detail, /local providers only/i);
+		assert.match(unverified.checkboxLabel, /unverified destination/);
+
+		// Proven localOnly explicitly shows Local-only (no cloud providers).
+		const local = buildDeploymentConfirmation({
+			status: 'ready',
+			destroy: false,
+			summary: { create: 1, update: 0, replace: 0, delete: 0 },
+			resourceChanges: [{ address: 'random_id.main', actionKind: 'create' }],
+			cloudTargets: [],
+			targetVerification: { status: 'localOnly', destinations: [{ family: 'local', providerType: 'random', locations: [] }], blockers: [] },
+		});
+		assert.ok(local);
+		assert.match(local.detail, /Account: Local-only \(no cloud providers\)/);
+		assert.match(local.checkboxLabel, /this machine \(local providers only\)/);
+	});
+
+	test('includes stateLabel, workspace, engine and freshness in native confirmation and refuses blocked stateSummary tokens', async () => {
+		const architectureId = `${workspaceId}-architecture-1`;
+		const deploymentId = 'd'.repeat(32);
+		const revision = 'e'.repeat(64);
+		const token = 'f'.repeat(32);
+
+		// Confirmation detail names State, Workspace, Engine and Freshness for owned/reused state.
+		const ownedConfirm = buildDeploymentConfirmation({
+			status: 'ready',
+			destroy: false,
+			engine: 'openTofu',
+			engineVersion: '1.13.9',
+			expiresInSeconds: 900,
+			summary: { create: 1, update: 1, replace: 0, delete: 0 },
+			resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }],
+			inputSummary: { environment: 'default', selectedFile: 'prod.tfvars', autoFiles: ['terraform.tfvars'] },
+			stateSummary: {
+				stateLabel: 'local · workspace prod · terraform.tfstate · #a1b2c3d4',
+				workspace: 'prod',
+				ownershipStatus: 'owned',
+				stateRevision: '1'.repeat(64),
+				blockers: [],
+			},
+			targetVerification: {
+				status: 'verified',
+				destinations: [
+					{ family: 'azure', providerType: 'azurerm', targetName: 'Prod Sub', directoryOrRole: 'tenant …9999', signedInAs: 'ops@contoso.com', locations: ['eastus'] },
+				],
+				blockers: [],
+			},
+		});
+		assert.ok(ownedConfirm);
+		assert.match(ownedConfirm.detail, /Engine: OpenTofu 1\.13\.9/);
+		assert.match(ownedConfirm.detail, /Workspace: prod/);
+		assert.match(ownedConfirm.detail, /State: local · workspace prod · terraform\.tfstate · #a1b2c3d4 \(reuses existing state\)/);
+		assert.match(ownedConfirm.detail, /Freshness: valid for 15 min/);
+		assert.match(ownedConfirm.detail, /Inputs: selected: prod\.tfvars · auto-loaded: terraform\.tfvars/);
+
+		// Defense-in-depth: holdDeploymentToken MUST refuse to hold a token when stateSummary is blocked or has blockers.
+		const blockedCases = [
+			{ stateLabel: 'local · workspace prod · terraform.tfstate · #11112222', workspace: 'prod', ownershipStatus: 'conflict', stateRevision: '2'.repeat(64), blockers: [{ code: 'ownershipConflict', message: 'Different root.' }] },
+			{ stateLabel: 'local · workspace prod · terraform.tfstate · #11112222', workspace: 'prod', ownershipStatus: 'unattributed', stateRevision: '2'.repeat(64), blockers: [{ code: 'unattributedState', message: 'Unattributed.' }] },
+			{ stateLabel: 'local · workspace prod · terraform.tfstate · #11112222', workspace: 'prod', ownershipStatus: 'reconciliationRequired', stateRevision: '2'.repeat(64), blockers: [{ code: 'reconciliationRequired', message: 'Reconcile first.' }] },
+			{ stateLabel: 'unavailable', workspace: 'unresolved', ownershipStatus: 'blocked', stateRevision: 'unavailable', blockers: [{ code: 'remoteBackend', message: 'Remote backend.' }] },
+			{ stateLabel: 'local · workspace prod · terraform.tfstate · #11112222', workspace: 'prod', ownershipStatus: 'owned', stateRevision: '2'.repeat(64), blockers: [{ code: 'lockContention', message: 'Locked.' }] },
+		];
+		for (const badState of blockedCases) {
+			const blockedBroker = createBroker([contosoWindow], {
+				confirm: true,
+				reply: method => method === 'prepareDeployment'
+					? {
+						status: 'ready',
+						deploymentId,
+						confirmationToken: token,
+						destroy: false,
+						engine: 'openTofu',
+						engineVersion: '1.13.9',
+						summary: { create: 1, update: 0, replace: 0, delete: 0 },
+						resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }],
+						cloudTargets: [{ provider: 'azure', targetName: 'Prod' }],
+						stateSummary: badState,
+					}
+					: { deploymentId, state: 'running', destroy: false },
+			});
+			const prep = await blockedBroker.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+			assert.ok(prep.ok && !JSON.stringify(prep.value).includes(token), 'token must still be stripped from reply');
+			const started = await blockedBroker.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+			assert.deepStrictEqual(started.ok ? 'ok' : started.error.code, 'INVALID_STATE', `blocked state (${badState.ownershipStatus}) must not hold a confirmation token`);
+			assert.strictEqual(blockedBroker.messageBoxes.length, 0, 'native confirmation must not open for blocked state');
+			assert.deepStrictEqual(blockedBroker.callsByWindow()[1].map(c => c.method), ['prepareDeployment']);
+			await blockedBroker.broker.stop();
+		}
+
+		// Valid new state holds the token and displays State/Workspace/Engine in the native confirmation dialog.
+		const okBroker = createBroker([contosoWindow], {
+			confirm: true,
+			reply: method => method === 'prepareDeployment'
+				? {
+					status: 'ready',
+					deploymentId,
+					confirmationToken: token,
+					destroy: false,
+					engine: 'terraform',
+					engineVersion: '1.15.8',
+					expiresInSeconds: 900,
+					summary: { create: 1, update: 0, replace: 0, delete: 0 },
+					resourceChanges: [{ address: 'azurerm_resource_group.rg', actionKind: 'create' }],
+					cloudTargets: [{ provider: 'azure', targetName: 'Dev' }],
+					stateSummary: {
+						stateLabel: 'local · workspace default · terraform.tfstate · #9988aabb',
+						workspace: 'default',
+						ownershipStatus: 'new',
+						stateRevision: 'absent',
+						blockers: [],
+					},
+				}
+				: { deploymentId, state: 'running', destroy: false },
+		});
+		const prepOk = await okBroker.call(1, 'prepareDeployment', { workspaceId, architectureId, expectedSourceRevision: revision });
+		assert.ok(prepOk.ok);
+		const startOk = await okBroker.call(1, 'startDeployment', { workspaceId, architectureId, expectedSourceRevision: revision, deploymentId });
+		assert.strictEqual(startOk.ok, true);
+		assert.strictEqual(okBroker.messageBoxes.length, 1);
+		assert.match(String(okBroker.messageBoxes[0].detail), /Engine: Terraform 1\.15\.8/);
+		assert.match(String(okBroker.messageBoxes[0].detail), /Workspace: default/);
+		assert.match(String(okBroker.messageBoxes[0].detail), /State: local · workspace default · terraform\.tfstate · #9988aabb \(new local state\)/);
+		await okBroker.broker.stop();
+	});
+
+	test('validates Stage 13 coordinator parameters and refuses renderer-supplied paths, scopeId, and internal scope RPCs', async () => {
+		const revision = 'a'.repeat(64);
+		const planDigest = 'b'.repeat(64);
+		const architectureId = `${workspaceId}-architecture-1`;
+		const validStart = {
+			workspaceId,
+			architectureId,
+			requestKey: 'req-0001:run_a.1',
+			expectedSourceRevision: revision,
+			engine: 'terraform',
+			target: {
+				terraformWorkspace: 'prod',
+				variableFiles: ['environments/prod.tfvars', 'common.tfvars.json'],
+				cloudProviders: [{ provider: 'azure' }, { provider: 'aws', alias: 'dr' }],
+			},
+		};
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorStartRun', validStart), validStart);
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorApprovePlan', { runId: 'run-1', planDigest }), { runId: 'run-1', planDigest });
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorListRuns', { limit: 50 }), { limit: 50 });
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorListRuns', {}), {});
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorGetRun', { runId: 'run-1', operationCursor: 'cur-1', operationLimit: 100 }), { runId: 'run-1', operationCursor: 'cur-1', operationLimit: 100 });
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorPollRun', { runId: 'run-1', afterSeq: 0, maxEvents: 256 }), { runId: 'run-1', afterSeq: 0, maxEvents: 256 });
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorCancelRun', { runId: 'run-1' }), { runId: 'run-1' });
+
+		// Reject renderer-supplied paths, scopeId, unknown keys, traversal, duplicates, and invalid bounds.
+		const rejected: [string, unknown][] = [
+			['coordinatorStartRun', { ...validStart, projectRootPath: 'C:\\Projects\\Evil' }],
+			['coordinatorStartRun', { ...validStart, architectureRootPath: 'C:\\Projects\\Evil\\arch' }],
+			['coordinatorStartRun', { ...validStart, scopeId: 'deployment-scope-1' }],
+			['coordinatorStartRun', { ...validStart, requestKey: 'bad key with space' }],
+			['coordinatorStartRun', { ...validStart, expectedSourceRevision: 'short' }],
+			['coordinatorStartRun', { ...validStart, engine: 'bash' }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, variableFiles: ['../secret.tfvars'] } }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, variableFiles: ['C:\\secret.tfvars'] } }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, variableFiles: ['env\\dev.tfvars'] } }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, variableFiles: ['dev.tfvars', 'DEV.tfvars'] } }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, variableFiles: ['main.tf'] } }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, cloudProviders: [{ provider: 'azure' }, { provider: 'azure' }] } }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, cloudProviders: [{ provider: 'oracle' }] } }],
+			['coordinatorStartRun', { ...validStart, target: { ...validStart.target, cloudProviders: [{ provider: 'azure', token: 'secret' }] } }],
+			['coordinatorApprovePlan', { runId: 'run-1', planDigest: 'not-hex' }],
+			['coordinatorListRuns', { limit: 201 }],
+			['coordinatorGetRun', { runId: 'run-1', operationLimit: 501 }],
+			['coordinatorPollRun', { runId: 'run-1', afterSeq: -1 }],
+			['coordinatorPollRun', { runId: 'run-1', afterSeq: 0, maxEvents: 513 }],
+			['coordinatorCancelRun', { runId: 'run-1', force: true }],
+			['registerDeploymentScope', { projectRootPath: 'C:\\x', architectureRootPath: 'C:\\x', expectedSourceRevision: revision }],
+			['revokeDeploymentScope', { scopeId: 'deployment-scope-1' }],
+		];
+		assert.deepStrictEqual(rejected.map(([cmd, params]) => validateCloudForgeCoordinatorParams(cmd, params)), rejected.map(() => undefined));
+
+		// Broker refuses direct calls to internal coordinator scope methods and maps Stage 13 error codes.
+		const { broker, call } = createBroker([contosoWindow]);
+		assert.deepStrictEqual((await call(1, 'registerDeploymentScope', { projectRootPath: 'C:\\x', architectureRootPath: 'C:\\x', expectedSourceRevision: revision })), {
+			ok: false,
+			error: { code: 'SERVICE_UNAVAILABLE', message: 'The CloudForge service is unavailable.' }
+		});
+		assert.deepStrictEqual((await call(1, 'revokeDeploymentScope', { scopeId: 'deployment-scope-1' })), {
+			ok: false,
+			error: { code: 'SERVICE_UNAVAILABLE', message: 'The CloudForge service is unavailable.' }
+		});
+		assert.deepStrictEqual((await call(1, 'coordinatorStartRun', { ...validStart, scopeId: 'injected' })), {
+			ok: false,
+			error: { code: 'INVALID_PARAMS', message: 'The CloudForge request is invalid.' }
+		});
+		await broker.stop();
+	});
+
+	test('routes Stage 13 coordinator runs across windows, resolves trusted paths, revokes scope on window close without stopping coordinator, and cancels active runs on app shutdown', async () => {
+		const onOpen = new Emitter<{ readonly id: number }>();
+		const onDestroy = new Emitter<{ readonly id: number }>();
+		const activeWindows = new Map<number, FakeWindow>([[1, contosoWindow], [2, fabrikamWindow]]);
+		const revision = 'a'.repeat(64);
+		const architectureId = `${workspaceId}-architecture-1`;
+		const sidecars = new Map<number, { stopped: boolean; service: FakeService }>();
+		const pendingIds = [1, 2];
+		let coordinatorCreated = 0;
+		let coordinatorStopped = false;
+		let coordinatorService: FakeService | undefined;
+
+		const broker = new CloudForgeServiceBroker(
+			'C:\\app',
+			new NullLogService(),
+			{
+				onDidOpenWindow: onOpen.event,
+				onDidDestroyWindow: onDestroy.event,
+				getWindows: () => [...activeWindows.values()],
+				getWindowById: id => {
+					const w = activeWindows.get(id);
+					return w ? { openedWorkspace: w.openedWorkspace, win: null } : undefined;
+				}
+			},
+			{
+				resolveLocalWorkspace: async configPath => [...activeWindows.values()].find(w => w.resolved?.configPath.toString() === configPath.toString())?.resolved
+			},
+			{
+				showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+				showMessageBox: async () => ({ response: 0, checkboxChecked: false }),
+			},
+			() => {
+				const id = pendingIds.shift()!;
+				const entry = {
+					stopped: false,
+					service: new FakeService((method, params) => {
+						if (method === 'readArchitecture') {
+							return {
+								workspaceId: params.workspaceId,
+								architectureId: params.architectureId,
+								sourceRevision: revision,
+								sourceRoot: ['architectures', 'sandbox'],
+								displayName: 'sandbox',
+							};
+						}
+						return {};
+					})
+				};
+				const origStop = entry.service.stop.bind(entry.service);
+				entry.service.stop = async () => { entry.stopped = true; return origStop(); };
+				sidecars.set(id, entry);
+				return entry.service;
+			},
+			() => {
+				coordinatorCreated++;
+				const service = new FakeService((method, params) => {
+					switch (method) {
+						case 'registerDeploymentScope':
+							return { scopeId: 'deployment-scope-1', architectureId: 'coord-arch-1', displayName: 'sandbox', sourceRevision: revision };
+						case 'startDeploymentRun':
+							return { runId: 'deployment-run-1', status: 'planning', reusedActive: false, run: { runId: 'deployment-run-1', status: 'planning' } };
+						case 'listDeploymentRuns':
+							return {
+								entries: [
+									{ type: 'run', runId: 'deployment-run-1', status: 'applying' },
+									{ type: 'run', runId: 'deployment-run-2', status: 'awaitingApproval' },
+									{ type: 'run', runId: 'deployment-run-3', status: 'succeeded' },
+								]
+							};
+						case 'getDeploymentRun':
+							return { run: { runId: params.runId, status: 'planning' }, operations: [] };
+						case 'pollDeploymentRun':
+							return { events: [], nextSeq: params.afterSeq, cursorGap: false };
+						case 'cancelDeploymentRun':
+							return { run: { runId: params.runId, status: 'cancelled' } };
+						case 'revokeDeploymentScope':
+							return { scopeId: params.scopeId, revoked: true };
+						default:
+							return {};
+					}
+				});
+				const origStop = service.stop.bind(service);
+				service.stop = async () => { coordinatorStopped = true; return origStop(); };
+				coordinatorService = service;
+				return service;
+			}
+		);
+
+		try {
+			// Lazy coordinator is not spawned until the first coordinator IPC command.
+			assert.strictEqual(coordinatorCreated, 0);
+
+			// Window 1 starts a run; Electron main resolves trusted paths from Window 1's workspace + sidecar readArchitecture.
+			const started = await broker.call<CloudForgeCallResult>('window:1', 'coordinatorStartRun', {
+				workspaceId,
+				architectureId,
+				requestKey: 'req-1',
+				expectedSourceRevision: revision,
+				engine: 'terraform',
+				target: {
+					terraformWorkspace: 'default',
+					variableFiles: ['environments/dev.tfvars'],
+					cloudProviders: [{ provider: 'azure' }],
+				},
+			});
+			assert.strictEqual(started.ok, true);
+			assert.strictEqual(coordinatorCreated, 1);
+			assert.ok(coordinatorService);
+			assert.deepStrictEqual(sidecars.get(1)!.service.calls, [{
+				method: 'readArchitecture',
+				params: { workspaceId, architectureId, expectedSourceRevision: revision },
+			}]);
+			assert.deepStrictEqual(coordinatorService.calls.slice(0, 2), [
+				{
+					method: 'registerDeploymentScope',
+					params: {
+						projectRootPath: fsPath('C:\\Projects\\Contoso Platform'),
+						architectureRootPath: fsPath('C:\\Projects\\Contoso Platform\\architectures\\sandbox'),
+						expectedSourceRevision: revision,
+						architectureName: 'sandbox',
+					},
+				},
+				{
+					method: 'startDeploymentRun',
+					params: {
+						scopeId: 'deployment-scope-1',
+						requestKey: 'req-1',
+						expectedSourceRevision: revision,
+						engine: 'terraform',
+						target: {
+							terraformWorkspace: 'default',
+							variableFiles: ['environments/dev.tfvars'],
+							cloudProviders: [{ provider: 'azure' }],
+						},
+					},
+				},
+			]);
+
+			// Window 2 shares the exact same coordinator instance and sees the same runs.
+			const listed = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorListRuns', { limit: 50 });
+			const got = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorGetRun', { runId: 'deployment-run-1', operationLimit: 25 });
+			const polled = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorPollRun', { runId: 'deployment-run-1', afterSeq: 0, maxEvents: 100 });
+			assert.deepStrictEqual([listed.ok, got.ok, polled.ok], [true, true, true]);
+			assert.strictEqual(coordinatorCreated, 1, 'Windows must share one app-scoped coordinator.');
+
+			// Closing Window 1 stops ONLY Window 1's sidecar and revokes its scope without stopping the coordinator or cancelling runs.
+			activeWindows.delete(1);
+			onDestroy.fire({ id: 1 });
+			await Promise.resolve();
+			assert.strictEqual(sidecars.get(1)!.stopped, true);
+			assert.strictEqual(sidecars.get(2)!.stopped, false);
+			assert.strictEqual(coordinatorStopped, false);
+			assert.ok(coordinatorService.calls.some(c => c.method === 'revokeDeploymentScope' && c.params.scopeId === 'deployment-scope-1'));
+			assert.strictEqual(coordinatorService.calls.some(c => c.method === 'cancelDeploymentRun'), false);
+
+			// Window 2 continues querying the shared coordinator after Window 1 closed.
+			const stillListed = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorListRuns', {});
+			assert.strictEqual(stillListed.ok, true);
+		} finally {
+			await broker.stop();
+			onOpen.dispose();
+			onDestroy.dispose();
+		}
+
+		// App shutdown lists active runs, cancels only non-terminal runs, and stops the coordinator.
+		assert.strictEqual(coordinatorStopped, true);
+		assert.strictEqual(sidecars.get(2)!.stopped, true);
+		const cancelCalls = coordinatorService!.calls.filter(c => c.method === 'cancelDeploymentRun').map(c => c.params.runId);
+		assert.deepStrictEqual(cancelCalls, ['deployment-run-1', 'deployment-run-2']);
+	});
+
+	test('requires native OS confirmation with exact planDigest before coordinatorApprovePlan calls approveDeploymentPlan', async () => {
+		const planDigest = 'c'.repeat(64);
+		const wrongDigest = 'd'.repeat(64);
+		const runId = 'deployment-run-1';
+		const fetchedRun = {
+			run: {
+				runId,
+				architectureId: 'architecture-1',
+				displayName: 'sandbox',
+				sourceRevision: 'a'.repeat(64),
+				status: 'awaitingApproval',
+				cancelRequested: false,
+				target: {
+					terraformWorkspace: 'prod',
+					variableFiles: ['environments/prod.tfvars'],
+					cloudProviders: [{ provider: 'azure' }, { provider: 'aws', alias: 'dr' }],
+				},
+				engine: { name: 'terraform', version: '1.10.0' },
+				plan: {
+					planDigest,
+					summary: { create: 2, update: 1, replace: 0, delete: 0, read: 0, noOp: 0, total: 3 },
+				},
+			},
+			operations: [
+				{ resourceRef: 'ref-1', type: 'azurerm_resource_group', label: 'sandbox', action: 'create', changedAttributePaths: ['name'], hasSensitiveAttributes: false, status: 'planned' },
+			],
+		};
+
+		const previewConfirmation = buildCoordinatorApprovalConfirmation(fetchedRun);
+		assert.ok(previewConfirmation);
+		assert.match(previewConfirmation.detail, /Architecture: sandbox/);
+		assert.match(previewConfirmation.detail, /Workspace: prod/);
+		assert.match(previewConfirmation.detail, /Target: azure, aws \(dr\)/);
+		assert.match(previewConfirmation.detail, /Inputs: environments\/prod\.tfvars/);
+		assert.match(previewConfirmation.detail, new RegExp(`Plan digest: ${planDigest}`));
+		assert.match(previewConfirmation.detail, /Changes: 2 to create, 1 to update, 0 to replace, 0 to destroy\./);
+		assert.match(previewConfirmation.detail, /create\s+azurerm_resource_group\.sandbox/);
+
+		const makeCoordinatorBroker = (confirm: boolean) => {
+			const messageBoxes: electron.MessageBoxOptions[] = [];
+			let coordinator: FakeService | undefined;
+			const broker = new CloudForgeServiceBroker(
+				'C:\\app',
+				new NullLogService(),
+				{
+					onDidOpenWindow: Event.None,
+					onDidDestroyWindow: Event.None,
+					getWindows: () => [contosoWindow],
+					getWindowById: id => id === 1 ? { openedWorkspace: contosoWindow.openedWorkspace, win: null } : undefined,
+				},
+				{
+					resolveLocalWorkspace: async () => contosoWindow.resolved,
+				},
+				{
+					showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+					showMessageBox: async boxOptions => {
+						messageBoxes.push(boxOptions);
+						return { response: confirm ? 1 : 0, checkboxChecked: confirm };
+					},
+				},
+				() => new FakeService(() => ({})),
+				() => {
+					coordinator = new FakeService(method => {
+						if (method === 'getDeploymentRun') {
+							return fetchedRun;
+						}
+						if (method === 'approveDeploymentPlan') {
+							return { run: { ...fetchedRun.run, status: 'applying' } };
+						}
+						if (method === 'listDeploymentRuns') {
+							return { entries: [] };
+						}
+						return {};
+					});
+					return coordinator;
+				}
+			);
+			return { broker, messageBoxes, getCoordinator: () => coordinator! };
+		};
+
+		// 1. Declining native dialog returns CANCELLED and never calls approveDeploymentPlan.
+		const declined = makeCoordinatorBroker(false);
+		const cancelRes = await declined.broker.call<CloudForgeCallResult>('window:1', 'coordinatorApprovePlan', { runId, planDigest });
+		assert.deepStrictEqual(cancelRes, { ok: false, error: { code: 'CANCELLED', message: 'The CloudForge request was cancelled.' } });
+		assert.strictEqual(declined.messageBoxes.length, 1);
+		assert.match(String(declined.messageBoxes[0].detail), new RegExp(planDigest));
+		assert.deepStrictEqual(declined.getCoordinator().calls, [{ method: 'getDeploymentRun', params: { runId, operationLimit: 50 } }]);
+		await declined.broker.stop();
+
+		// 2. Digest mismatch returns PLAN_MISMATCH without opening native dialog or calling approveDeploymentPlan.
+		const mismatch = makeCoordinatorBroker(true);
+		const mismatchRes = await mismatch.broker.call<CloudForgeCallResult>('window:1', 'coordinatorApprovePlan', { runId, planDigest: wrongDigest });
+		assert.deepStrictEqual(mismatchRes, {
+			ok: false,
+			error: { code: 'PLAN_MISMATCH', message: 'The deployment plan changed and must be reviewed again before approving.' }
+		});
+		assert.strictEqual(mismatch.messageBoxes.length, 0);
+		assert.deepStrictEqual(mismatch.getCoordinator().calls, [{ method: 'getDeploymentRun', params: { runId, operationLimit: 50 } }]);
+		await mismatch.broker.stop();
+
+		// 3. Confirming native dialog forwards approveDeploymentPlan({ runId, planDigest }).
+		const confirmed = makeCoordinatorBroker(true);
+		const approvedRes = await confirmed.broker.call<CloudForgeCallResult>('window:1', 'coordinatorApprovePlan', { runId, planDigest });
+		assert.strictEqual(approvedRes.ok, true);
+		assert.strictEqual(confirmed.messageBoxes.length, 1);
+		assert.deepStrictEqual(confirmed.getCoordinator().calls, [
+			{ method: 'getDeploymentRun', params: { runId, operationLimit: 50 } },
+			{ method: 'approveDeploymentPlan', params: { runId, planDigest } },
+		]);
+		await confirmed.broker.stop();
+	});
+
+	test('maps IDEMPOTENCY_CONFLICT and PLAN_MISMATCH coordinator service errors to fixed messages', async () => {
+		for (const [code, expectedMessage] of [
+			['IDEMPOTENCY_CONFLICT', 'This deployment request key was already used with different inputs.'],
+			['PLAN_MISMATCH', 'The deployment plan changed and must be reviewed again before approving.'],
+		] as const) {
+			const broker = new CloudForgeServiceBroker(
+				'C:\\app',
+				new NullLogService(),
+				{
+					onDidOpenWindow: Event.None,
+					onDidDestroyWindow: Event.None,
+					getWindows: () => [contosoWindow],
+					getWindowById: id => id === 1 ? { openedWorkspace: contosoWindow.openedWorkspace, win: null } : undefined,
+				},
+				{ resolveLocalWorkspace: async () => contosoWindow.resolved },
+				{ showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+				() => new FakeService(() => ({})),
+				() => new FakeService(method => {
+					if (method === 'listDeploymentRuns') {
+						return { entries: [] };
+					}
+					throw new CloudForgeServiceError(code);
+				})
+			);
+			const res = await broker.call<CloudForgeCallResult>('window:1', 'coordinatorCancelRun', { runId: 'run-1' });
+			assert.deepStrictEqual(res, { ok: false, error: { code, message: expectedMessage } });
+			await broker.stop();
+		}
+	});
+
+	test('validates Stage 13 coordinatorStartBatch and { batchId } run/batch commands', () => {
+		const revA = 'b'.repeat(64);
+		const revB = 'd'.repeat(64);
+		const target = {
+			terraformWorkspace: 'production',
+			variableFiles: ['environments/prod.tfvars'],
+			cloudProviders: [{ provider: 'azure' }],
+		};
+		const childNetwork = {
+			childKey: 'network',
+			workspaceId,
+			architectureId: `${workspaceId}-arch-net`,
+			expectedSourceRevision: revA,
+			engine: 'terraform',
+			target,
+		};
+		const childApp = {
+			childKey: 'application',
+			workspaceId: 'workspace-fabrikam',
+			architectureId: 'workspace-fabrikam-arch-app',
+			expectedSourceRevision: revB,
+			target,
+		};
+		const validBatch = {
+			requestKey: 'batch-request-01',
+			children: [childNetwork, childApp],
+			dependencies: [{ childKey: 'application', dependsOn: 'network' }],
+		};
+
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorStartBatch', validBatch), validBatch);
+		assert.deepStrictEqual(
+			validateCloudForgeCoordinatorParams('coordinatorStartBatch', { requestKey: 'batch-02', children: [childNetwork], dependencies: [] }),
+			{ requestKey: 'batch-02', children: [childNetwork], dependencies: [] }
+		);
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorGetRun', { batchId: 'deployment-batch-1' }), { batchId: 'deployment-batch-1' });
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorPollRun', { batchId: 'deployment-batch-1', afterSeq: 0, maxEvents: 100 }), { batchId: 'deployment-batch-1', afterSeq: 0, maxEvents: 100 });
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorPollRun', { batchId: 'deployment-batch-1', afterSeq: 41 }), { batchId: 'deployment-batch-1', afterSeq: 41 });
+		assert.deepStrictEqual(validateCloudForgeCoordinatorParams('coordinatorCancelRun', { batchId: 'deployment-batch-1' }), { batchId: 'deployment-batch-1' });
+
+		const tooManyChildren = Array.from({ length: 33 }, (_, i) => ({ ...childNetwork, childKey: `child-${i}` }));
+		const manyChildren = Array.from({ length: 12 }, (_, i) => ({ ...childNetwork, childKey: `c${i}` }));
+		const tooManyEdges: { childKey: string; dependsOn: string }[] = [];
+		for (let i = 0; i < manyChildren.length && tooManyEdges.length < 65; i++) {
+			for (let j = i + 1; j < manyChildren.length && tooManyEdges.length < 65; j++) {
+				tooManyEdges.push({ childKey: manyChildren[j].childKey, dependsOn: manyChildren[i].childKey });
+			}
+		}
+
+		const rejected: [string, unknown][] = [
+			['coordinatorStartBatch', { ...validBatch, projectRootPath: 'C:\\Projects\\Evil' }],
+			['coordinatorStartBatch', { ...validBatch, scopeId: 'deployment-scope-1' }],
+			['coordinatorStartBatch', { ...validBatch, extra: true }],
+			['coordinatorStartBatch', { ...validBatch, requestKey: 'invalid key' }],
+			['coordinatorStartBatch', { ...validBatch, children: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: tooManyChildren, dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [childNetwork, { ...childApp, childKey: 'network' }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [{ ...childNetwork, scopeId: 'deployment-scope-1' }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [{ ...childNetwork, architectureRootPath: 'C:\\Evil' }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [{ ...childNetwork, childKey: 'bad key' }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [{ ...childNetwork, childKey: 'x'.repeat(65) }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [{ ...childNetwork, expectedSourceRevision: 'bad' }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [{ ...childNetwork, engine: 'pulumi' }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, children: [{ ...childNetwork, target: { ...target, variableFiles: ['../escape.tfvars'] } }], dependencies: [] }],
+			['coordinatorStartBatch', { ...validBatch, dependencies: [{ childKey: 'application', dependsOn: 'missing' }] }],
+			['coordinatorStartBatch', { ...validBatch, dependencies: [{ childKey: 'missing', dependsOn: 'network' }] }],
+			['coordinatorStartBatch', { ...validBatch, dependencies: [{ childKey: 'network', dependsOn: 'network' }] }],
+			['coordinatorStartBatch', { ...validBatch, dependencies: [{ childKey: 'application', dependsOn: 'network' }, { childKey: 'application', dependsOn: 'network' }] }],
+			['coordinatorStartBatch', { ...validBatch, dependencies: [{ childKey: 'application', dependsOn: 'network', extra: true }] }],
+			['coordinatorStartBatch', { requestKey: 'batch-many-edges', children: manyChildren, dependencies: tooManyEdges }],
+			['coordinatorGetRun', {}],
+			['coordinatorGetRun', { runId: 'run-1', batchId: 'batch-1' }],
+			['coordinatorGetRun', { batchId: 'batch-1', operationCursor: 'cur-1' }],
+			['coordinatorGetRun', { batchId: 'batch-1', operationLimit: 50 }],
+			['coordinatorGetRun', { batchId: '' }],
+			['coordinatorPollRun', { afterSeq: 0 }],
+			['coordinatorPollRun', { runId: 'run-1', batchId: 'batch-1', afterSeq: 0 }],
+			['coordinatorPollRun', { batchId: 'batch-1', afterSeq: -1 }],
+			['coordinatorPollRun', { batchId: 'batch-1', afterSeq: 0, maxEvents: 513 }],
+			['coordinatorCancelRun', {}],
+			['coordinatorCancelRun', { runId: 'run-1', batchId: 'batch-1' }],
+			['coordinatorCancelRun', { batchId: 'bad\ncontrol' }],
+		];
+		assert.deepStrictEqual(
+			rejected.map(([cmd, params]) => validateCloudForgeCoordinatorParams(cmd, params)),
+			rejected.map(() => undefined)
+		);
+	});
+
+	test('routes coordinatorStartBatch across single-window multi-arch and multi-window workspaces, rolls back partial scope registration, revokes scopes on window close, and cancels active batches on shutdown', async () => {
+		const onOpen = new Emitter<{ readonly id: number }>();
+		const onDestroy = new Emitter<{ readonly id: number }>();
+		const activeWindows = new Map<number, FakeWindow>([[1, contosoWindow], [2, fabrikamWindow]]);
+		const wsContoso = 'workspace-contoso';
+		const wsFabrikam = 'workspace-fabrikam';
+		const revNet = 'b'.repeat(64);
+		const revApp = 'd'.repeat(64);
+		const revFab = 'e'.repeat(64);
+		const sidecars = new Map<number, { stopped: boolean; service: FakeService }>();
+		const pendingIds = [1, 2];
+		let scopeCounter = 0;
+		let failSecondScope = false;
+		let coordinatorStopped = false;
+		let coordinatorService: FakeService | undefined;
+
+		const broker = new CloudForgeServiceBroker(
+			'C:\\app',
+			new NullLogService(),
+			{
+				onDidOpenWindow: onOpen.event,
+				onDidDestroyWindow: onDestroy.event,
+				getWindows: () => [...activeWindows.values()],
+				getWindowById: id => {
+					const w = activeWindows.get(id);
+					return w ? { openedWorkspace: w.openedWorkspace, win: null } : undefined;
+				}
+			},
+			{
+				resolveLocalWorkspace: async configPath => [...activeWindows.values()].find(w => w.resolved?.configPath.toString() === configPath.toString())?.resolved
+			},
+			{
+				showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+				showMessageBox: async () => ({ response: 0, checkboxChecked: false }),
+			},
+			() => {
+				const id = pendingIds.shift()!;
+				const entry = {
+					stopped: false,
+					service: new FakeService((method, params) => {
+						if (method === 'openProject') {
+							return id === 1
+								? {
+									kind: 'project',
+									workspaceId: wsContoso,
+									displayName: 'Contoso Platform',
+									repositories: [],
+									architectures: [
+										{ architectureId: 'arch-net', displayName: 'network' },
+										{ architectureId: 'arch-app', displayName: 'application' },
+									],
+								}
+								: {
+									kind: 'project',
+									workspaceId: wsFabrikam,
+									displayName: 'Fabrikam',
+									repositories: [],
+									architectures: [
+										{ architectureId: 'arch-fab', displayName: 'fabrikam-edge' },
+									],
+								};
+						}
+						if (method === 'readArchitecture') {
+							if (id === 1 && params.workspaceId === wsContoso) {
+								if (params.architectureId === 'arch-net') {
+									return { workspaceId: wsContoso, architectureId: 'arch-net', sourceRevision: revNet, sourceRoot: ['architectures', 'network'], displayName: 'network' };
+								}
+								if (params.architectureId === 'arch-app') {
+									return { workspaceId: wsContoso, architectureId: 'arch-app', sourceRevision: revApp, sourceRoot: ['architectures', 'application'], displayName: 'application' };
+								}
+							}
+							if (id === 2 && params.workspaceId === wsFabrikam && params.architectureId === 'arch-fab') {
+								return { workspaceId: wsFabrikam, architectureId: 'arch-fab', sourceRevision: revFab, sourceRoot: ['edge'], displayName: 'fabrikam-edge' };
+							}
+							throw new CloudForgeServiceError('SCOPE_DENIED');
+						}
+						return {};
+					})
+				};
+				const origStop = entry.service.stop.bind(entry.service);
+				entry.service.stop = async () => { entry.stopped = true; return origStop(); };
+				sidecars.set(id, entry);
+				return entry.service;
+			},
+			() => {
+				const service = new FakeService((method, params) => {
+					switch (method) {
+						case 'registerDeploymentScope': {
+							scopeCounter++;
+							if (failSecondScope && scopeCounter === 6) {
+								throw new CloudForgeServiceError('STALE_SOURCE');
+							}
+							return {
+								scopeId: `deployment-scope-${scopeCounter}`,
+								architectureId: `coord-arch-${scopeCounter}`,
+								displayName: params.architectureName ?? 'arch',
+								sourceRevision: params.expectedSourceRevision,
+							};
+						}
+						case 'startDeploymentBatch':
+							return {
+								batchId: 'deployment-batch-1',
+								status: 'running',
+								children: [
+									{ childKey: 'network', runId: 'deployment-run-network', status: 'awaitingApproval', dependsOn: [] },
+									{ childKey: 'application', runId: 'deployment-run-application', status: 'queued', dependsOn: ['network'] },
+								],
+							};
+						case 'listDeploymentRuns':
+							return {
+								entries: [
+									{ type: 'batch', batchId: 'deployment-batch-active', status: 'running' },
+									{ type: 'batch', batchId: 'deployment-batch-queued', status: 'queued' },
+									{ type: 'batch', batchId: 'deployment-batch-done', status: 'partiallyCompleted' },
+									{ type: 'run', runId: 'deployment-run-active', status: 'planning' },
+									{ type: 'run', runId: 'deployment-run-done', status: 'succeeded' },
+								]
+							};
+						case 'getDeploymentRun':
+							return { batch: { batchId: params.batchId, status: 'running', children: [] } };
+						case 'pollDeploymentRun':
+							return { events: [], nextSeq: params.afterSeq, cursorGap: false };
+						case 'cancelDeploymentRun':
+							return params.batchId ? { batch: { batchId: params.batchId, status: 'cancelled' } } : { run: { runId: params.runId, status: 'cancelled' } };
+						case 'revokeDeploymentScope':
+							return { scopeId: params.scopeId, revoked: true };
+						default:
+							return {};
+					}
+				});
+				const origStop = service.stop.bind(service);
+				service.stop = async () => { coordinatorStopped = true; return origStop(); };
+				coordinatorService = service;
+				return service;
+			}
+		);
+
+		const target = {
+			terraformWorkspace: 'production',
+			variableFiles: ['environments/prod.tfvars'],
+			cloudProviders: [{ provider: 'azure' }],
+		};
+
+		try {
+			// Sync both windows' project grants so Electron main knows workspaceId ownership.
+			assert.strictEqual((await broker.call<CloudForgeCallResult>('window:1', 'openProject', {})).ok, true);
+			assert.strictEqual((await broker.call<CloudForgeCallResult>('window:2', 'openProject', {})).ok, true);
+
+			// 1. Single-window multi-architecture batch (network -> application in Window 1).
+			const singleWindowBatch = await broker.call<CloudForgeCallResult>('window:1', 'coordinatorStartBatch', {
+				requestKey: 'batch-request-01',
+				children: [
+					{ childKey: 'network', workspaceId: wsContoso, architectureId: 'arch-net', expectedSourceRevision: revNet, target },
+					{ childKey: 'application', workspaceId: wsContoso, architectureId: 'arch-app', expectedSourceRevision: revApp, engine: 'openTofu', target },
+				],
+				dependencies: [{ childKey: 'application', dependsOn: 'network' }],
+			});
+			assert.strictEqual(singleWindowBatch.ok, true);
+			assert.ok(coordinatorService);
+			assert.deepStrictEqual(coordinatorService.calls.slice(0, 3), [
+				{
+					method: 'registerDeploymentScope',
+					params: {
+						projectRootPath: fsPath('C:\\Projects\\Contoso Platform'),
+						architectureRootPath: fsPath('C:\\Projects\\Contoso Platform\\architectures\\network'),
+						expectedSourceRevision: revNet,
+						projectName: 'Contoso Platform',
+						architectureName: 'network',
+					},
+				},
+				{
+					method: 'registerDeploymentScope',
+					params: {
+						projectRootPath: fsPath('C:\\Projects\\Contoso Platform'),
+						architectureRootPath: fsPath('C:\\Projects\\Contoso Platform\\architectures\\application'),
+						expectedSourceRevision: revApp,
+						projectName: 'Contoso Platform',
+						architectureName: 'application',
+					},
+				},
+				{
+					method: 'startDeploymentBatch',
+					params: {
+						requestKey: 'batch-request-01',
+						children: [
+							{ childKey: 'network', scopeId: 'deployment-scope-1', expectedSourceRevision: revNet, target },
+							{ childKey: 'application', scopeId: 'deployment-scope-2', expectedSourceRevision: revApp, engine: 'openTofu', target },
+						],
+						dependencies: [{ childKey: 'application', dependsOn: 'network' }],
+					},
+				},
+			]);
+
+			// 2. Multi-window batch combining Window 1 (Contoso) and Window 2 (Fabrikam).
+			const multiWindowBatch = await broker.call<CloudForgeCallResult>('window:1', 'coordinatorStartBatch', {
+				requestKey: 'batch-request-02',
+				children: [
+					{ childKey: 'network', workspaceId: wsContoso, architectureId: 'arch-net', expectedSourceRevision: revNet, target },
+					{ childKey: 'edge', workspaceId: wsFabrikam, architectureId: 'arch-fab', expectedSourceRevision: revFab, target },
+				],
+				dependencies: [{ childKey: 'edge', dependsOn: 'network' }],
+			});
+			assert.strictEqual(multiWindowBatch.ok, true);
+			assert.deepStrictEqual(coordinatorService.calls.slice(3, 6), [
+				{
+					method: 'registerDeploymentScope',
+					params: {
+						projectRootPath: fsPath('C:\\Projects\\Contoso Platform'),
+						architectureRootPath: fsPath('C:\\Projects\\Contoso Platform\\architectures\\network'),
+						expectedSourceRevision: revNet,
+						projectName: 'Contoso Platform',
+						architectureName: 'network',
+					},
+				},
+				{
+					method: 'registerDeploymentScope',
+					params: {
+						projectRootPath: fsPath('D:\\Work\\Fabrikam'),
+						architectureRootPath: fsPath('D:\\Work\\Fabrikam\\edge'),
+						expectedSourceRevision: revFab,
+						projectName: 'Fabrikam',
+						architectureName: 'fabrikam-edge',
+					},
+				},
+				{
+					method: 'startDeploymentBatch',
+					params: {
+						requestKey: 'batch-request-02',
+						children: [
+							{ childKey: 'network', scopeId: 'deployment-scope-3', expectedSourceRevision: revNet, target },
+							{ childKey: 'edge', scopeId: 'deployment-scope-4', expectedSourceRevision: revFab, target },
+						],
+						dependencies: [{ childKey: 'edge', dependsOn: 'network' }],
+					},
+				},
+			]);
+
+			// 3. Unknown workspaceId fails closed with SCOPE_DENIED without probing Window 2.
+			const win2CallsBeforeUnknown = sidecars.get(2)!.service.calls.length;
+			const unknownWsRes = await broker.call<CloudForgeCallResult>('window:1', 'coordinatorStartBatch', {
+				requestKey: 'batch-request-unknown',
+				children: [
+					{ childKey: 'rogue', workspaceId: 'workspace-unknown', architectureId: 'arch-rogue', expectedSourceRevision: revNet, target },
+				],
+				dependencies: [],
+			});
+			assert.deepStrictEqual(unknownWsRes.ok ? 'ok' : unknownWsRes.error.code, 'SCOPE_DENIED');
+			assert.strictEqual(sidecars.get(2)!.service.calls.length, win2CallsBeforeUnknown);
+
+			// 4. Batch get/poll/cancel route { batchId } through to coordinator.
+			const gotBatch = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorGetRun', { batchId: 'deployment-batch-1' });
+			const polledBatch = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorPollRun', { batchId: 'deployment-batch-1', afterSeq: 0, maxEvents: 100 });
+			const cancelledBatch = await broker.call<CloudForgeCallResult>('window:2', 'coordinatorCancelRun', { batchId: 'deployment-batch-1' });
+			assert.deepStrictEqual([gotBatch.ok, polledBatch.ok, cancelledBatch.ok], [true, true, true]);
+			assert.deepStrictEqual(coordinatorService.calls.slice(6, 9), [
+				{ method: 'getDeploymentRun', params: { batchId: 'deployment-batch-1' } },
+				{ method: 'pollDeploymentRun', params: { batchId: 'deployment-batch-1', afterSeq: 0, maxEvents: 100 } },
+				{ method: 'cancelDeploymentRun', params: { batchId: 'deployment-batch-1' } },
+			]);
+
+			// 5. Partial failure during registerDeploymentScope revokes earlier registered scopes and never calls startDeploymentBatch.
+			failSecondScope = true;
+			const startBatchCountBefore = coordinatorService.calls.filter(c => c.method === 'startDeploymentBatch').length;
+			const partialFail = await broker.call<CloudForgeCallResult>('window:1', 'coordinatorStartBatch', {
+				requestKey: 'batch-request-03',
+				children: [
+					{ childKey: 'network', workspaceId: wsContoso, architectureId: 'arch-net', expectedSourceRevision: revNet, target },
+					{ childKey: 'application', workspaceId: wsContoso, architectureId: 'arch-app', expectedSourceRevision: revApp, target },
+				],
+				dependencies: [],
+			});
+			failSecondScope = false;
+			await Promise.resolve();
+			assert.deepStrictEqual(partialFail.ok ? 'ok' : partialFail.error.code, 'STALE_SOURCE');
+			assert.strictEqual(coordinatorService.calls.filter(c => c.method === 'startDeploymentBatch').length, startBatchCountBefore);
+			assert.ok(coordinatorService.calls.some(c => c.method === 'revokeDeploymentScope' && c.params.scopeId === 'deployment-scope-5'));
+
+			// 6. Closing Window 1 revokes Window 1's scopes (1, 2, 3) without revoking Window 2's scope (4), stopping coordinator, or cancelling batches.
+			const cancelsBeforeClose = coordinatorService.calls.filter(c => c.method === 'cancelDeploymentRun').length;
+			activeWindows.delete(1);
+			onDestroy.fire({ id: 1 });
+			await Promise.resolve();
+			assert.strictEqual(sidecars.get(1)!.stopped, true);
+			assert.strictEqual(sidecars.get(2)!.stopped, false);
+			assert.strictEqual(coordinatorStopped, false);
+			assert.strictEqual(coordinatorService.calls.filter(c => c.method === 'cancelDeploymentRun').length, cancelsBeforeClose);
+			const revokedAfterWin1Close = coordinatorService.calls.filter(c => c.method === 'revokeDeploymentScope').map(c => c.params.scopeId);
+			assert.ok(revokedAfterWin1Close.includes('deployment-scope-1'));
+			assert.ok(revokedAfterWin1Close.includes('deployment-scope-2'));
+			assert.ok(revokedAfterWin1Close.includes('deployment-scope-3'));
+			assert.ok(!revokedAfterWin1Close.includes('deployment-scope-4'));
+		} finally {
+			await broker.stop();
+			onOpen.dispose();
+			onDestroy.dispose();
+		}
+
+		// 7. App shutdown cancels active batches ({ batchId }) AND active standalone runs ({ runId }), skipping terminal entries.
+		assert.strictEqual(coordinatorStopped, true);
+		assert.strictEqual(sidecars.get(2)!.stopped, true);
+		const shutdownCancels = coordinatorService!.calls
+			.filter(c => c.method === 'cancelDeploymentRun' && c.timeoutMs === 3000)
+			.map(c => c.params);
+		assert.deepStrictEqual(shutdownCancels, [
+			{ batchId: 'deployment-batch-active' },
+			{ batchId: 'deployment-batch-queued' },
+			{ runId: 'deployment-run-active' },
+		]);
 	});
 });

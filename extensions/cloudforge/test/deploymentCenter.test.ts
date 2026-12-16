@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseDeploymentProgress, parsePreparedDeployment, type DeploymentEvent, type PreparedDeployment } from '../src/deploy/deployment.ts';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, redact, resourceTimings, stageTimeline } from '../src/deploy/deployObservability.ts';
-import { cancelledRun, canPlan, groupChanges, isDestructive, MAX_DETAILED_RUNS, MAX_RUNS, parseRunHistory, type RunRecord, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type ReviewedPlan } from '../src/deploy/deploymentCenterModel.ts';
+import { cancelledRun, canPlan, groupChanges, groupTargetDestinations, isDestructive, MAX_DETAILED_RUNS, MAX_RUNS, parseDeploymentCenterMessage, parseRunHistory, type RunRecord, readinessChecks, recordRun, runFromProgress, secondsLeft, targetStatusBadge, type DeploymentCenterState, type ReviewedPlan } from '../src/deploy/deploymentCenterModel.ts';
 
 const id = 'a'.repeat(32);
 
@@ -337,4 +337,538 @@ test('scope blocks: resource group, nearest container, module, provider; ambiguo
 	assert.equal(summary.members, 3);
 	assert.equal(summary.label, 'Resource group · main');
 	assert.ok(collapsed.lanes.find(l => l.key === 'scope:rg')!.collapsed);
+});
+
+test('target verification readiness distinguishes Verified, Local-only and Unresolved and blocks unverified cloud runs', () => {
+	assert.equal(targetStatusBadge('verified'), 'Verified');
+	assert.equal(targetStatusBadge('localOnly'), 'Local-only');
+	assert.equal(targetStatusBadge('unresolved'), 'Unresolved');
+	assert.equal(targetStatusBadge(undefined), 'Unresolved');
+
+	const base = { architectureName: 'hub', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: [], unlinkedClouds: [] };
+	const unresolvedChecks = readinessChecks({
+		...base,
+		targetSummary: { status: 'unresolved', destinations: [], blockers: [{ code: 'missingLink', message: 'Link azure.west first.' }] },
+	});
+	assert.equal(canPlan(unresolvedChecks), false);
+	assert.match(unresolvedChecks.find(c => c.id === 'accounts')!.label, /Unresolved/);
+
+	const localChecks = readinessChecks({
+		...base,
+		linkedAccountsDisabled: true,
+		targetSummary: { status: 'localOnly', destinations: [{ provider: 'local', providerType: 'random', locations: [], status: 'localOnly', blockers: [] }], blockers: [] },
+	});
+	assert.equal(canPlan(localChecks), true, 'proven local-only roots remain usable even when links are disabled');
+	assert.equal(localChecks.find(c => c.id === 'accounts')!.label, 'Local-only (no cloud providers)');
+
+	const disabledCloudChecks = readinessChecks({
+		...base,
+		linkedAccountsDisabled: true,
+		targetSummary: { status: 'verified', destinations: [{ provider: 'azure', providerType: 'azurerm', locations: ['eastus'], status: 'verified', blockers: [] }], blockers: [] },
+	});
+	assert.equal(canPlan(disabledCloudChecks), false, 'cloud roots are blocked when linked accounts are disabled');
+});
+
+test('groups provider configurations into expandable Deployment Center rows with keyboard actions, varFile picker and focus restoration', async () => {
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const verification = {
+		status: 'unresolved' as const,
+		destinations: [
+			{
+				provider: 'azure', providerType: 'azurerm', alias: 'west', targetName: 'West DR', directoryOrRole: 'tenant …5555',
+				locations: ['westus2'], operationCount: 2, sourceFile: 'providers.tf', sourceLine: 4, status: 'verified' as const, blockers: [],
+			},
+			{
+				provider: 'aws', providerType: 'aws', alias: 'dr', locations: ['us-west-2'], sourceFile: 'aws.tf', sourceLine: 10,
+				status: 'unresolved' as const,
+				blockers: [{ code: 'missingLink', message: 'Cloud target aws.dr is not linked.', sourceFile: 'aws.tf', sourceLine: 10, provider: 'aws', alias: 'dr' }],
+			},
+		],
+		blockers: [{ code: 'missingLink', message: 'Cloud target aws.dr is not linked.', sourceFile: 'aws.tf', sourceLine: 10, provider: 'aws', alias: 'dr' }],
+	};
+	const groups = groupTargetDestinations(verification);
+	assert.deepEqual(groups.map(g => [g.label, g.statusBadge, g.rowId]), [
+		['azurerm.west', 'Verified', 'target-row-azurerm-west'],
+		['aws.dr', 'Unresolved', 'target-row-aws-dr'],
+	]);
+
+	const state: DeploymentCenterState = {
+		phase: 'idle', architectureId: 'arch', now: 0, history: [],
+		checks: readinessChecks({ architectureName: 'hub', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: ['Azure (west): West DR'], unlinkedClouds: ['AWS (dr)'], targetSummary: verification }),
+		targetVerification: verification,
+		inputSummary: { environment: 'staging', selectedFile: 'west.tfvars', autoFiles: ['terraform.tfvars'] },
+		varFiles: [{ file: 'terraform.tfvars', autoLoaded: true }, { file: 'west.tfvars', autoLoaded: false }],
+		selectedVarFile: 'west.tfvars',
+		focusRowId: 'target-row-aws-dr',
+	};
+	const html = buildDeploymentCenterHtml(state, 'n0nce', 'vscode-resource:');
+	assert.match(html, /<details class="target-row" data-row-id="target-row-azurerm-west"/);
+	assert.match(html, /<details class="target-row" data-row-id="target-row-aws-dr" open>/);
+	assert.match(html, /data-focus-row="target-row-aws-dr"/);
+	assert.match(html, /data-action="openFile" data-file="aws\.tf" data-line="10" data-row-id="target-row-aws-dr"/);
+	assert.match(html, /data-action="openCloudAccounts" data-provider="aws" data-row-id="target-row-aws-dr"/);
+	assert.match(html, /Auto-loaded inputs:[\s\S]*terraform\.tfvars/);
+	assert.match(html, /data-action="selectVarFile"[\s\S]*<option value="west\.tfvars" selected>west\.tfvars<\/option>/);
+	assert.match(html, /Verified/);
+	assert.match(html, /Unresolved/);
+	assert.doesNotMatch(html, /local providers only/i);
+
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'selectVarFile', varFile: 'west.tfvars' }), { type: 'selectVarFile', varFile: 'west.tfvars' });
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'selectVarFile', varFile: '' }), { type: 'selectVarFile' });
+	assert.equal(parseDeploymentCenterMessage({ type: 'selectVarFile', varFile: '../secret.tfvars' }), undefined);
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'openFile', file: 'aws.tf', line: 10, rowId: 'target-row-aws-dr' }), { type: 'openFile', file: 'aws.tf', line: 10, rowId: 'target-row-aws-dr' });
+	assert.equal(parseDeploymentCenterMessage({ type: 'openFile', file: '../etc/passwd' }), undefined);
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'openCloudAccounts', provider: 'aws', rowId: 'target-row-aws-dr' }), { type: 'openCloudAccounts', provider: 'aws', rowId: 'target-row-aws-dr' });
+	assert.equal(parseDeploymentCenterMessage({ type: 'openCloudAccounts', provider: 'oracle' }), undefined);
+});
+
+test('local state readiness highlights reuse, blocks conflicts/unattributed/reconciliation, and renders state summary in HTML', async () => {
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const base = { architectureName: 'hub', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: ['Azure: Dev'], unlinkedClouds: [] };
+
+	const newChecks = readinessChecks({
+		...base,
+		stateSummary: {
+			stateLabel: 'local · workspace default · terraform.tfstate · #1111aaaa',
+			workspace: 'default',
+			ownershipStatus: 'new',
+			stateRevision: 'absent',
+			blockers: [],
+		},
+	});
+	assert.equal(canPlan(newChecks), true);
+	const newRow = newChecks.find(c => c.id === 'state')!;
+	assert.equal(newRow.tone, 'ok');
+	assert.match(newRow.label, /New \(local · workspace default/);
+	assert.match(newRow.detail!, /Studio environment label has no authority/);
+
+	const ownedState = {
+		stateLabel: 'local · workspace prod · terraform.tfstate · #2222bbbb',
+		workspace: 'prod',
+		ownershipStatus: 'owned' as const,
+		stateRevision: 'a'.repeat(64),
+		blockers: [],
+	};
+	const ownedChecks = readinessChecks({ ...base, stateSummary: ownedState });
+	assert.equal(canPlan(ownedChecks), true, 'owned state reuse warns clearly without blocking planning');
+	const ownedRow = ownedChecks.find(c => c.id === 'state')!;
+	assert.equal(ownedRow.tone, 'warn');
+	assert.match(ownedRow.label, /Reuses existing state/);
+	assert.match(ownedRow.detail!, /Changing \.tfvars updates this deployment's state rather than creating an isolated deployment/);
+	assert.match(ownedRow.detail!, /Studio environment label has no authority/);
+
+	for (const [ownershipStatus, code, message, expectedLabel] of [
+		['conflict', 'ownershipConflict', 'This local state belongs to a different CloudForge root or project.', /Ownership conflict/],
+		['unattributed', 'unattributedState', 'Existing local state has no verified CloudForge ownership record and cannot be auto-adopted.', /Unattributed existing state/],
+		['reconciliationRequired', 'reconciliationRequired', 'Previous deployment on this state did not finish cleanly; reconcile the state before planning or applying again.', /Reconciliation required/],
+		['blocked', 'remoteBackend', 'This architecture declares a remote backend. CloudForge deploys with local state only.', /Blocked/],
+	] as const) {
+		const blockedChecks = readinessChecks({
+			...base,
+			stateSummary: {
+				stateLabel: ownershipStatus === 'blocked' ? 'unavailable' : 'local · workspace prod · terraform.tfstate · #3333cccc',
+				workspace: ownershipStatus === 'blocked' ? 'unresolved' : 'prod',
+				ownershipStatus,
+				stateRevision: ownershipStatus === 'blocked' ? 'unavailable' : 'b'.repeat(64),
+				blockers: [{ code, message }],
+			},
+		});
+		assert.equal(canPlan(blockedChecks), false, `${ownershipStatus} must block planning`);
+		const row = blockedChecks.find(c => c.id === 'state')!;
+		assert.equal(row.tone, 'block');
+		assert.match(row.label, expectedLabel);
+		assert.ok(row.detail!.includes(message));
+	}
+
+	// Render Target + Reviewed Plan with owned state and check workspace, stateLabel, engine, freshness, and reuse wording.
+	const reviewedPlan = plan({ stateSummary: ownedState, expiresInSeconds: 900 });
+	const plannedHtml = buildDeploymentCenterHtml({
+		phase: 'planned',
+		architectureId: 'arch',
+		now: 60_000,
+		history: [],
+		checks: ownedChecks,
+		stateSummary: ownedState,
+		engineLabel: 'OpenTofu 1.13.9',
+		reviewed: {
+			plan: reviewedPlan,
+			architectureId: 'arch',
+			architectureName: 'hub',
+			preparedAt: 0,
+			stateSummary: ownedState,
+		},
+	}, 'n0nce', 'vscode-resource:');
+	assert.match(plannedHtml, /local · workspace prod · terraform\.tfstate · #2222bbbb/);
+	assert.match(plannedHtml, /OpenTofu 1\.13\.9/);
+	assert.match(plannedHtml, /Studio environment label has no authority/);
+	assert.match(plannedHtml, /Reuses existing local state/);
+	assert.match(plannedHtml, /Plan valid for 14 min 00 s/);
+	assert.match(plannedHtml, /data-action="confirm">Deploy…/);
+
+	// Blocked state escapes HTML, renders blockers, and disables confirm even if a reviewed plan is present.
+	const blockedState = {
+		stateLabel: 'local · workspace <script> · terraform.tfstate · #4444dddd',
+		workspace: 'prod',
+		ownershipStatus: 'reconciliationRequired' as const,
+		stateRevision: 'c'.repeat(64),
+		blockers: [{ code: 'reconciliationRequired', message: 'Reconcile <state> before retrying.' }],
+	};
+	const blockedHtml = buildDeploymentCenterHtml({
+		phase: 'planned',
+		architectureId: 'arch',
+		now: 0,
+		history: [],
+		checks: readinessChecks({ ...base, stateSummary: blockedState }),
+		stateSummary: blockedState,
+		reviewed: { plan: plan({ stateSummary: blockedState }), architectureId: 'arch', architectureName: 'hub', preparedAt: 0, stateSummary: blockedState },
+	}, 'n0nce', 'vscode-resource:');
+	assert.doesNotMatch(blockedHtml, /<script>/);
+	assert.match(blockedHtml, /Reconcile &lt;state&gt; before retrying\./);
+	assert.match(blockedHtml, /data-action="confirm" disabled/);
+});
+
+// ---- Stage 13 Shared Runs (App-Wide) -------------------------------------------------------
+
+test('parseDeploymentCenterMessage validates all 6 coordinator actions and rejects malformed/path-leaking inputs', () => {
+	const digest = 'c'.repeat(64);
+	assert.equal(parseDeploymentCenterMessage({ type: 'startSharedRun' }), 'startSharedRun');
+	assert.equal(parseDeploymentCenterMessage({ type: 'refreshSharedRuns' }), 'refreshSharedRuns');
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'selectSharedRun', runId: 'deployment-run-1' }), { type: 'selectSharedRun', runId: 'deployment-run-1' });
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'loadMoreSharedOps', runId: 'deployment-run-1', cursor: 'operation-cursor-1' }), { type: 'loadMoreSharedOps', runId: 'deployment-run-1', cursor: 'operation-cursor-1' });
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'approveSharedRun', runId: 'deployment-run-1', planDigest: digest }), { type: 'approveSharedRun', runId: 'deployment-run-1', planDigest: digest });
+	assert.deepEqual(parseDeploymentCenterMessage({ type: 'cancelSharedRun', runId: 'deployment-run-1' }), { type: 'cancelSharedRun', runId: 'deployment-run-1' });
+
+	assert.equal(parseDeploymentCenterMessage({ type: 'selectSharedRun', runId: '' }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'selectSharedRun', runId: 'C:\\Windows\\run' }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'loadMoreSharedOps', runId: 'deployment-run-1', cursor: '../bad' }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'approveSharedRun', runId: 'deployment-run-1', planDigest: 'short' }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'approveSharedRun', runId: 'deployment-run-1', planDigest: 'C'.repeat(64) }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'cancelSharedRun', runId: 'bad\nrun' }), undefined);
+});
+
+test('Shared Runs renders cross-window list, duplicate-apply block, revision drift, paginated plan review, active progress, and reconciliation warnings', async () => {
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const revCaptured = 'a'.repeat(64);
+	const revLive = 'd'.repeat(64);
+	const digest = 'c'.repeat(64);
+	const readyChecks = readinessChecks({ architectureName: 'sandbox', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: ['Azure: Dev'], unlinkedClouds: [] });
+
+	// 1. Plan review (awaitingApproval) + duplicate-apply disabling + captured-vs-live drift + paginated operations
+	const reviewHtml = buildDeploymentCenterHtml({
+		phase: 'idle',
+		architectureId: 'architecture-1',
+		now: Date.parse('2026-12-01T10:02:00Z'),
+		history: [],
+		checks: readyChecks,
+		coordinator: {
+			currentSourceRevision: revLive,
+			runs: [
+				{
+					type: 'run',
+					runId: 'deployment-run-1',
+					architectureId: 'architecture-1',
+					displayName: 'sandbox',
+					status: 'awaitingApproval',
+					createdAt: '2026-12-01T10:00:00Z',
+					updatedAt: '2026-12-01T10:00:05Z',
+				},
+				{
+					type: 'run',
+					runId: 'deployment-run-2',
+					architectureId: 'architecture-other',
+					displayName: 'network-<other>',
+					status: 'applying',
+					createdAt: '2026-12-01T10:01:00Z',
+					updatedAt: '2026-12-01T10:01:30Z',
+				},
+			],
+			selectedRun: {
+				runId: 'deployment-run-1',
+				architectureId: 'architecture-1',
+				displayName: 'sandbox',
+				sourceRevision: revCaptured,
+				capturedInputDigest: 'b'.repeat(64),
+				status: 'awaitingApproval',
+				cancelRequested: false,
+				stage: 'planning',
+				target: {
+					terraformWorkspace: 'default',
+					variableFiles: ['environments/dev.tfvars'],
+					cloudProviders: [{ provider: 'azure', alias: 'west' }],
+				},
+				engine: { name: 'terraform', version: '1.10.0' },
+				createdAt: '2026-12-01T10:00:00Z',
+				updatedAt: '2026-12-01T10:00:05Z',
+				plan: {
+					planDigest: digest,
+					capturedInputDigest: 'b'.repeat(64),
+					summary: { create: 2, update: 1, replace: 0, delete: 1, read: 0, noOp: 0, total: 4 },
+				},
+			},
+			operations: [
+				{
+					resourceRef: 'resource-ref-1',
+					type: 'azurerm_resource_group',
+					label: 'sandbox',
+					action: 'create',
+					changedAttributePaths: ['location', 'name'],
+					hasSensitiveAttributes: true,
+					status: 'planned',
+				},
+			],
+			nextOperationCursor: 'operation-cursor-1',
+			events: [],
+		},
+	}, 'n0nce', 'vscode-resource:');
+
+	assert.match(reviewHtml, /Shared Runs \(App-Wide\)/);
+	assert.match(reviewHtml, /data-action="startSharedRun" disabled/, 'duplicate apply must disable Start shared run');
+	assert.match(reviewHtml, /Open active run \(awaitingApproval\)/);
+	assert.match(reviewHtml, /network-&lt;other&gt;/, 'escapes cross-window run displayName');
+	assert.match(reviewHtml, /Workspace changed after capture/);
+	assert.match(reviewHtml, /newer edits will apply in a later run/);
+	assert.match(reviewHtml, /Proposed plan, not deployed state/);
+	assert.match(reviewHtml, /environments\/dev\.tfvars/);
+	assert.match(reviewHtml, /azure \(west\)/);
+	assert.match(reviewHtml, /Terraform 1\.10\.0/);
+	assert.match(reviewHtml, new RegExp(digest.slice(0, 12)));
+	assert.match(reviewHtml, /data-action="loadMoreSharedOps" data-run-id="deployment-run-1" data-cursor="operation-cursor-1"/);
+	assert.match(reviewHtml, new RegExp(`data-action="approveSharedRun" data-run-id="deployment-run-1" data-plan-digest="${digest}"`));
+	assert.match(reviewHtml, /Sensitive/);
+
+	// 2. Active apply progress: indeterminate spinner, no made-up ETA/percentage, non-rollback notice, event timeline
+	const applyingHtml = buildDeploymentCenterHtml({
+		phase: 'idle',
+		architectureId: 'architecture-1',
+		now: Date.parse('2026-12-01T10:02:00Z'),
+		history: [],
+		checks: readyChecks,
+		coordinator: {
+			runs: [
+				{
+					type: 'run',
+					runId: 'deployment-run-1',
+					architectureId: 'architecture-1',
+					displayName: 'sandbox',
+					status: 'applying',
+					createdAt: '2026-12-01T10:00:00Z',
+					updatedAt: '2026-12-01T10:00:09Z',
+				},
+			],
+			selectedRun: {
+				runId: 'deployment-run-1',
+				architectureId: 'architecture-1',
+				displayName: 'sandbox',
+				sourceRevision: revCaptured,
+				status: 'applying',
+				cancelRequested: false,
+				stage: 'applying',
+				target: { terraformWorkspace: 'default', variableFiles: [], cloudProviders: [{ provider: 'azure' }] },
+				engine: { name: 'terraform', version: '1.10.0' },
+				createdAt: '2026-12-01T10:00:00Z',
+				updatedAt: '2026-12-01T10:00:09Z',
+			},
+			operations: [
+				{ resourceRef: 'resource-ref-1', type: 'azurerm_resource_group', label: 'rg', action: 'create', changedAttributePaths: ['name'], hasSensitiveAttributes: false, status: 'applied' },
+				{ resourceRef: 'resource-ref-2', type: 'azurerm_storage_account', label: 'st', action: 'create', changedAttributePaths: ['sku'], hasSensitiveAttributes: false, status: 'active' },
+				{ resourceRef: 'resource-ref-3', type: 'azurerm_subnet', label: 'sub', action: 'create', changedAttributePaths: [], hasSensitiveAttributes: false, status: 'queued' },
+			],
+			events: [
+				{ sequence: 1, kind: 'stageChanged', stage: 'applying', status: 'applying', at: '2026-12-01T10:00:06Z' },
+				{ sequence: 2, kind: 'operationChanged', resourceRef: 'resource-ref-1', operationStatus: 'applied', at: '2026-12-01T10:00:09Z' },
+			],
+		},
+	}, 'n0nce', 'vscode-resource:');
+
+	assert.match(applyingHtml, /Stage: applying \(in progress\)/);
+	assert.match(applyingHtml, /class="spinner"/);
+	assert.match(applyingHtml, /Cancellation does not roll back already-applied resources/);
+	assert.match(applyingHtml, /data-action="cancelSharedRun" data-run-id="deployment-run-1"/);
+	assert.match(applyingHtml, /op-applied">Applied</);
+	assert.match(applyingHtml, /op-active">Active</);
+	assert.match(applyingHtml, /op-queued">Queued</);
+	const applyingMain = applyingHtml.match(/<main[^>]*>([\s\S]*?)<\/main>/)?.[1] ?? '';
+	assert.doesNotMatch(applyingMain, /\bETA\b|\d+%/);
+	assert.match(applyingHtml, /#2 · operationChanged · resource-ref-1 · applied/);
+
+	// 3. Interrupted terminal run shows reconciliation warning
+	const interruptedHtml = buildDeploymentCenterHtml({
+		phase: 'idle',
+		architectureId: 'architecture-1',
+		now: Date.parse('2026-12-01T10:05:00Z'),
+		history: [],
+		checks: readyChecks,
+		coordinator: {
+			runs: [
+				{
+					type: 'run',
+					runId: 'deployment-run-1',
+					architectureId: 'architecture-1',
+					displayName: 'sandbox',
+					status: 'interrupted',
+					createdAt: '2026-12-01T10:00:00Z',
+					updatedAt: '2026-12-01T10:01:00Z',
+				},
+			],
+			selectedRun: {
+				runId: 'deployment-run-1',
+				architectureId: 'architecture-1',
+				displayName: 'sandbox',
+				sourceRevision: revCaptured,
+				status: 'interrupted',
+				cancelRequested: true,
+				stage: 'applying',
+				target: { terraformWorkspace: 'default', variableFiles: [], cloudProviders: [] },
+				createdAt: '2026-12-01T10:00:00Z',
+				updatedAt: '2026-12-01T10:01:00Z',
+			},
+			operations: [],
+			events: [],
+		},
+	}, 'n0nce', 'vscode-resource:');
+
+	assert.match(interruptedHtml, /Reconciliation required \(interrupted\)/);
+	assert.match(interruptedHtml, /Cancellation does not roll back already-applied resources/);
+	assert.match(interruptedHtml, /data-action="startSharedRun">Start shared run/, 'terminal run no longer blocks starting a new run');
+});
+
+// ---- Stage 13 Shared Batches ---------------------------------------------------------------
+
+test('parseDeploymentCenterMessage validates batch actions and rejects self-dependency, unknown dependency, duplicates, and cycles', () => {
+	assert.deepEqual(
+		parseDeploymentCenterMessage({ type: 'selectSharedBatch', batchId: 'deployment-batch-1' }),
+		{ type: 'selectSharedBatch', batchId: 'deployment-batch-1' },
+	);
+	assert.deepEqual(
+		parseDeploymentCenterMessage({ type: 'cancelSharedBatch', batchId: 'deployment-batch-1' }),
+		{ type: 'cancelSharedBatch', batchId: 'deployment-batch-1' },
+	);
+	assert.deepEqual(
+		parseDeploymentCenterMessage({
+			type: 'startSharedBatch',
+			children: [
+				{ architectureId: 'arch-network' },
+				{ architectureId: 'arch-app', dependsOn: 'arch-network' },
+			],
+		}),
+		{
+			type: 'startSharedBatch',
+			children: [
+				{ architectureId: 'arch-network' },
+				{ architectureId: 'arch-app', dependsOn: 'arch-network' },
+			],
+		},
+	);
+
+	// Reject malformed ids and invalid batch graphs
+	assert.equal(parseDeploymentCenterMessage({ type: 'selectSharedBatch', batchId: '' }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'selectSharedBatch', batchId: 'C:\\Windows\\batch' }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'cancelSharedBatch', batchId: '../bad' }), undefined);
+	assert.equal(parseDeploymentCenterMessage({ type: 'startSharedBatch', children: [] }), undefined);
+	assert.equal(parseDeploymentCenterMessage({
+		type: 'startSharedBatch',
+		children: [{ architectureId: 'arch-a', dependsOn: 'arch-a' }],
+	}), undefined, 'rejects self-dependency');
+	assert.equal(parseDeploymentCenterMessage({
+		type: 'startSharedBatch',
+		children: [{ architectureId: 'arch-a', dependsOn: 'arch-missing' }],
+	}), undefined, 'rejects unknown dependency');
+	assert.equal(parseDeploymentCenterMessage({
+		type: 'startSharedBatch',
+		children: [{ architectureId: 'arch-a' }, { architectureId: 'arch-a' }],
+	}), undefined, 'rejects duplicate architectures');
+	assert.equal(parseDeploymentCenterMessage({
+		type: 'startSharedBatch',
+		children: [
+			{ architectureId: 'arch-a', dependsOn: 'arch-b' },
+			{ architectureId: 'arch-b', dependsOn: 'arch-a' },
+		],
+	}), undefined, 'rejects dependency cycle');
+});
+
+test('Shared Runs renders batch list entries, collapsible batch composer, selected batch detail with blockers/dependsOn/per-child open buttons, and cancel non-rollback notice', async () => {
+	const { buildDeploymentCenterHtml } = await import('../src/deploy/deploymentCenterHtml.ts');
+	const readyChecks = readinessChecks({ architectureName: 'network', saveInFlight: false, canvasUnsaved: false, editorsUnsaved: false, linkedAccounts: ['Azure: Dev'], unlinkedClouds: [] });
+
+	const html = buildDeploymentCenterHtml({
+		phase: 'idle',
+		architectureId: 'arch-network',
+		now: Date.parse('2026-12-01T11:01:00Z'),
+		history: [],
+		checks: readyChecks,
+		coordinator: {
+			runs: [],
+			batches: [
+				{
+					type: 'batch',
+					batchId: 'deployment-batch-1',
+					status: 'running',
+					createdAt: '2026-12-01T11:00:00Z',
+					updatedAt: '2026-12-01T11:00:05Z',
+					children: [
+						{ childKey: 'network', runId: 'deployment-run-network', architectureId: 'arch-network', displayName: 'network', status: 'succeeded' },
+						{ childKey: 'application', runId: 'deployment-run-application', architectureId: 'arch-app', displayName: 'app-<prod>', status: 'queued' },
+					],
+				},
+			],
+			batchArchitectures: [
+				{ architectureId: 'arch-network', displayName: 'network' },
+				{ architectureId: 'arch-app', displayName: 'application' },
+			],
+			selectedBatch: {
+				batchId: 'deployment-batch-1',
+				status: 'running',
+				cancelRequested: false,
+				createdAt: '2026-12-01T11:00:00Z',
+				updatedAt: '2026-12-01T11:00:05Z',
+				children: [
+					{
+						childKey: 'network',
+						runId: 'deployment-run-network',
+						architectureId: 'arch-network',
+						displayName: 'network',
+						status: 'succeeded',
+						dependsOn: [],
+						blockers: [],
+					},
+					{
+						childKey: 'application',
+						runId: 'deployment-run-application',
+						architectureId: 'arch-app',
+						displayName: 'app-<prod>',
+						status: 'queued',
+						dependsOn: ['network'],
+						blockers: ['WAITING_ON_DEPENDENCY'],
+					},
+				],
+			},
+			selectedBatchEvents: [
+				{ sequence: 41, kind: 'childStateChanged', runId: 'deployment-run-application', status: 'applying', at: '2026-12-01T11:00:05Z' },
+			],
+			selectedBatchCursorGap: true,
+			operations: [],
+			events: [],
+		},
+	}, 'n0nce', 'vscode-resource:');
+
+	// Batch list entry & HTML escaping
+	assert.match(html, /Batch · 2 architectures/);
+	assert.match(html, /data-action="selectSharedBatch" data-batch-id="deployment-batch-1"/);
+	assert.match(html, /app-&lt;prod&gt;/);
+	assert.doesNotMatch(html, /app-<prod>/);
+
+	// Collapsible batch composer (closed by default) + explicit per-child approval wording
+	assert.match(html, /<details class="batch-composer"><summary>Start architecture batch/);
+	assert.match(html, /Dependent architectures plan only after prerequisites succeed\. Each architecture requires its own exact-plan approval — there is no batch-level approval\./);
+	assert.match(html, /data-action="startSharedBatch">Start shared batch/);
+
+	// Selected batch detail: per-child approval reminder, cancel button + non-rollback notice, dependsOn, blockers, Open run / review plan buttons, activity events
+	assert.match(html, /Cancellation stops queued and active work and does not roll back already-applied resources/);
+	assert.match(html, /data-action="cancelSharedBatch" data-batch-id="deployment-batch-1">Cancel Batch/);
+	assert.match(html, /Depends on:[\s\S]*network/);
+	assert.match(html, /WAITING_ON_DEPENDENCY/);
+	assert.match(html, /data-action="selectSharedRun" data-run-id="deployment-run-network">Open run \/ review plan/);
+	assert.match(html, /data-action="selectSharedRun" data-run-id="deployment-run-application">Open run \/ review plan/);
+	assert.match(html, /#41 · childStateChanged · deployment-run-application · status=applying/);
+	assert.match(html, /Earlier events were pruned; batch state was resynchronized/);
 });

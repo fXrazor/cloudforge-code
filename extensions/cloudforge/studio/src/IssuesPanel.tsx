@@ -8,7 +8,7 @@ import type { Architecture } from './model.ts';
 import { isStaleDiagnostic, type Diagnostic } from './diagnostics.ts';
 import type { GuidanceAction, NextStepGuidance } from './nextStepGuidance.ts';
 import { NextStepGuidanceCard } from './NextStepGuidanceCard.tsx';
-import type { HostDependencyReport, HostEngineInitOfflineReport, HostEnginePlanReport, HostEngineValidateReport, HostExportAuditReport, HostOfflineMirrorReadiness, HostValidationRun } from './webviewBridge.ts';
+import type { HostDeployStateSummary, HostDeployTargetSummary, HostDependencyReport, HostEngineInitOfflineReport, HostEnginePlanReport, HostEngineValidateReport, HostExportAuditReport, HostOfflineMirrorReadiness, HostValidationRun } from './webviewBridge.ts';
 
 export type IssueSeverityFilter = 'all' | 'error' | 'warning';
 
@@ -32,8 +32,14 @@ export interface IssuesHostContext {
 	readonly initializingProviders?: boolean;
 	readonly isLinkedRepository?: boolean;
 	readonly varFiles?: readonly string[];
+	readonly autoVarFiles?: readonly string[];
 	readonly selectedVarFile?: string;
+	readonly deployEnvironment?: string;
+	readonly deployTargetSummary?: HostDeployTargetSummary;
+	readonly deployStateSummary?: HostDeployStateSummary;
 	readonly onSelectVarFile?: (varFile: string | undefined) => void;
+	readonly onOpenSourceFile?: (fileName: string, line?: number) => void;
+	readonly onOpenCloudAccounts?: (provider?: 'azure' | 'aws' | 'google') => void;
 	readonly onRunValidation?: () => void;
 	readonly onRunEngineValidate?: () => void;
 	/** Opens a diagnostic's reported Terraform file and line in the editor. */

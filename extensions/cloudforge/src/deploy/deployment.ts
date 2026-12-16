@@ -11,11 +11,120 @@
 
 export type DeploymentActionKind = 'create' | 'update' | 'replace' | 'delete' | 'read' | 'noOp';
 
+export type TargetVerificationStatus = 'verified' | 'localOnly' | 'unresolved';
+
+export type StateOwnershipStatus = 'new' | 'owned' | 'unattributed' | 'conflict' | 'reconciliationRequired' | 'blocked';
+
+export interface StateBlocker {
+	readonly code: string;
+	readonly message: string;
+}
+
+export interface StateSummary {
+	readonly stateLabel: string;
+	readonly workspace: string;
+	readonly ownershipStatus: StateOwnershipStatus;
+	readonly stateRevision: string;
+	readonly blockers: readonly StateBlocker[];
+}
+
+export interface TargetBlocker {
+	readonly code: string;
+	readonly message: string;
+	readonly sourceFile?: string;
+	readonly sourceLine?: number;
+	readonly provider?: string;
+	readonly alias?: string;
+}
+
+export interface TargetDestinationOperations {
+	readonly create: number;
+	readonly update: number;
+	readonly replace: number;
+	readonly delete: number;
+	readonly read: number;
+	readonly noOp: number;
+}
+
+export interface TargetDestination {
+	readonly provider: string;
+	readonly providerType?: string;
+	readonly providerSource?: string;
+	readonly alias?: string;
+	readonly classification?: string;
+	readonly directoryOnly?: boolean;
+	readonly linked?: boolean;
+	readonly targetName?: string;
+	readonly signedInAs?: string;
+	readonly directoryOrRole?: string;
+	readonly binding?: Readonly<Record<string, string>>;
+	readonly locations: readonly string[];
+	readonly operationCount?: number;
+	readonly operations?: TargetDestinationOperations;
+	readonly resourceCount?: number;
+	readonly dataCount?: number;
+	readonly stateOnlyCount?: number;
+	readonly moduleCount?: number;
+	readonly sourceFile?: string;
+	readonly sourceLine?: number;
+	readonly status: TargetVerificationStatus;
+	readonly blockers: readonly TargetBlocker[];
+}
+
+export interface TargetVerification {
+	readonly status: TargetVerificationStatus;
+	readonly destinations: readonly TargetDestination[];
+	readonly blockers: readonly TargetBlocker[];
+}
+
+export interface DeploymentInputSummary {
+	readonly environment: string;
+	readonly selectedFile?: string;
+	readonly autoFiles: readonly string[];
+}
+
+export interface InputConflictDetail {
+	readonly name: string;
+	readonly sources: readonly string[];
+	readonly code?: string;
+}
+
+export interface InputReviewRow {
+	readonly name: string;
+	readonly sources: readonly string[];
+	readonly winningSource?: string;
+}
+
+export interface StudioInputFile {
+	readonly file: string;
+	readonly autoLoaded: boolean;
+	readonly selected: boolean;
+	readonly names: readonly string[];
+	readonly revision?: string;
+}
+
+export interface StudioInputInventory {
+	readonly environment: string;
+	readonly reviewRevision: string;
+	readonly files: readonly StudioInputFile[];
+	readonly stored: readonly string[];
+	readonly projectBindings: readonly string[];
+	readonly review: {
+		readonly missing: readonly string[];
+		readonly conflicts: readonly string[];
+		readonly conflictDetails: readonly InputConflictDetail[];
+		readonly rows: readonly InputReviewRow[];
+	};
+	readonly targetSummary?: TargetVerification;
+	readonly stateSummary?: StateSummary;
+}
+
 export interface DeploymentTarget {
 	readonly provider: string;
 	readonly alias?: string;
 	readonly targetName?: string;
 	readonly signedInAs?: string;
+	readonly directoryOrRole?: string;
 }
 
 export interface DeploymentDiagnostic {
@@ -35,6 +144,9 @@ export interface PreparedDeployment {
 	readonly summary: { readonly create: number; readonly update: number; readonly replace: number; readonly delete: number };
 	readonly changes: readonly { readonly address: string; readonly actionKind: DeploymentActionKind }[];
 	readonly targets: readonly DeploymentTarget[];
+	readonly targetVerification?: TargetVerification;
+	readonly inputSummary?: DeploymentInputSummary;
+	readonly stateSummary?: StateSummary;
 	readonly diagnostics: readonly DeploymentDiagnostic[];
 	readonly expiresInSeconds?: number;
 	/** How long plan + show took in the service. */
@@ -114,8 +226,11 @@ export interface DeploymentProgress {
 const actionKinds: ReadonlySet<string> = new Set(['create', 'update', 'replace', 'delete', 'read', 'noOp']);
 const states: ReadonlySet<string> = new Set(['running', 'succeeded', 'failed', 'interrupted']);
 const resourceStatuses: ReadonlySet<string> = new Set(['running', 'complete', 'errored']);
+const verificationStatuses: ReadonlySet<string> = new Set(['verified', 'localOnly', 'unresolved']);
+const stateOwnershipStatuses: ReadonlySet<string> = new Set(['new', 'owned', 'unattributed', 'conflict', 'reconciliationRequired', 'blocked']);
 const maxItems = 500;
 const maxEvents = 2000;
+const maxTargets = 64;
 
 /** An engine timestamp (RFC 3339) or nothing. */
 function timestamp(value: unknown): string | undefined {
@@ -161,7 +276,7 @@ function parseTargets(value: unknown): DeploymentTarget[] {
 	if (!Array.isArray(value)) {
 		return [];
 	}
-	return value.slice(0, 8).filter(isRecord).flatMap(item => {
+	return value.slice(0, maxTargets).filter(isRecord).flatMap(item => {
 		const provider = text(item.provider, 16);
 		if (!provider) {
 			return [];
@@ -169,8 +284,305 @@ function parseTargets(value: unknown): DeploymentTarget[] {
 		const alias = text(item.alias, 64);
 		const targetName = text(item.targetName, 160);
 		const signedInAs = text(item.signedInAs, 160);
-		return [{ provider, ...(alias ? { alias } : {}), ...(targetName ? { targetName } : {}), ...(signedInAs ? { signedInAs } : {}) }];
+		const directoryOrRole = text(item.directoryOrRole, 160);
+		return [{
+			provider,
+			...(alias ? { alias } : {}),
+			...(targetName ? { targetName } : {}),
+			...(signedInAs ? { signedInAs } : {}),
+			...(directoryOrRole ? { directoryOrRole } : {}),
+		}];
 	});
+}
+
+function parseSafeBinding(value: unknown): Record<string, string> | undefined {
+	if (!isRecord(value)) {
+		return undefined;
+	}
+	const out: Record<string, string> = {};
+	for (const [key, raw] of Object.entries(value).slice(0, 16)) {
+		if (!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(key)) {
+			continue;
+		}
+		const cleaned = text(raw, 256);
+		if (cleaned) {
+			out[key] = cleaned;
+		}
+	}
+	return Object.keys(out).length ? out : undefined;
+}
+
+function parseTargetBlockers(value: unknown): TargetBlocker[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	return value.slice(0, maxTargets).filter(isRecord).flatMap(item => {
+		const code = text(item.code, 64);
+		const message = text(item.message, 512);
+		if (!code || !message) {
+			return [];
+		}
+		const sourceFile = text(item.sourceFile, 255);
+		const sourceLine = optionalCount(item.sourceLine);
+		const provider = text(item.provider, 64);
+		const alias = text(item.alias, 64);
+		return [{
+			code,
+			message,
+			...(sourceFile ? { sourceFile } : {}),
+			...(sourceLine !== undefined && sourceLine >= 1 ? { sourceLine } : {}),
+			...(provider ? { provider } : {}),
+			...(alias ? { alias } : {}),
+		}];
+	});
+}
+
+function parseDestinationOperations(value: unknown): TargetDestinationOperations | undefined {
+	if (!isRecord(value)) {
+		return undefined;
+	}
+	return {
+		create: count(value.create),
+		update: count(value.update),
+		replace: count(value.replace),
+		delete: count(value.delete),
+		read: count(value.read),
+		noOp: count(value.noOp),
+	};
+}
+
+/** Strictly parses `prepareDeployment.targetVerification` or `studioInput(inventory).targetSummary`. */
+export function parseTargetVerification(value: unknown): TargetVerification | undefined {
+	if (!isRecord(value) || typeof value.status !== 'string' || !verificationStatuses.has(value.status)) {
+		return undefined;
+	}
+	const overallStatus = value.status as TargetVerificationStatus;
+	const blockers = parseTargetBlockers(value.blockers);
+	const rawDestinations = Array.isArray(value.destinations) ? value.destinations.slice(0, maxTargets).filter(isRecord) : [];
+	const destinations: TargetDestination[] = rawDestinations.flatMap(item => {
+		const provider = text(item.provider, 32) ?? text(item.family, 32);
+		if (!provider) {
+			return [];
+		}
+		const providerType = text(item.providerType, 64);
+		const providerSource = text(item.providerSource, 160);
+		const alias = text(item.alias, 64);
+		const classification = text(item.classification, 32);
+		const directoryOnly = item.directoryOnly === true ? true : item.directoryOnly === false ? false : undefined;
+		const linked = typeof item.linked === 'boolean' ? item.linked : undefined;
+		const binding = parseSafeBinding(item.binding);
+		const targetName = text(item.targetName, 160)
+			?? binding?.label
+			?? binding?.subscriptionId
+			?? binding?.profile
+			?? binding?.projectId;
+		const signedInAs = text(item.signedInAs, 160);
+		const directoryOrRole = text(item.directoryOrRole, 160) ?? binding?.tenantId;
+		const locations = Array.isArray(item.locations)
+			? item.locations.slice(0, 32).map(loc => text(loc, 64)).filter((loc): loc is string => !!loc)
+			: [];
+		const operations = parseDestinationOperations(item.operations);
+		const resourceCount = optionalCount(item.resourceCount);
+		const dataCount = optionalCount(item.dataCount);
+		const stateOnlyCount = optionalCount(item.stateOnlyCount);
+		const moduleCount = optionalCount(item.moduleCount);
+		const explicitOpCount = optionalCount(item.operationCount);
+		const operationCount = explicitOpCount !== undefined
+			? explicitOpCount
+			: operations
+				? operations.create + operations.update + operations.replace + operations.delete + operations.read
+				: (resourceCount !== undefined || dataCount !== undefined || stateOnlyCount !== undefined)
+					? (resourceCount ?? 0) + (dataCount ?? 0) + (stateOnlyCount ?? 0)
+					: undefined;
+		const sourceFile = text(item.sourceFile, 255);
+		const sourceLine = optionalCount(item.sourceLine);
+		const destBlockers = parseTargetBlockers(item.blockers);
+		const isCloud = provider === 'azure' || provider === 'aws' || provider === 'google';
+		const status: TargetVerificationStatus = typeof item.status === 'string' && verificationStatuses.has(item.status)
+			? item.status as TargetVerificationStatus
+			: (destBlockers.length > 0 || provider === 'other' || (isCloud && linked === false))
+				? 'unresolved'
+				: provider === 'local'
+					? 'localOnly'
+					: overallStatus === 'unresolved' && !linked && !targetName
+						? 'unresolved'
+						: 'verified';
+		return [{
+			provider,
+			...(providerType ? { providerType } : {}),
+			...(providerSource ? { providerSource } : {}),
+			...(alias ? { alias } : {}),
+			...(classification ? { classification } : {}),
+			...(directoryOnly !== undefined ? { directoryOnly } : {}),
+			...(linked !== undefined ? { linked } : {}),
+			...(targetName ? { targetName } : {}),
+			...(signedInAs ? { signedInAs } : {}),
+			...(directoryOrRole ? { directoryOrRole } : {}),
+			...(binding ? { binding } : {}),
+			locations,
+			...(operationCount !== undefined ? { operationCount } : {}),
+			...(operations ? { operations } : {}),
+			...(resourceCount !== undefined ? { resourceCount } : {}),
+			...(dataCount !== undefined ? { dataCount } : {}),
+			...(stateOnlyCount !== undefined ? { stateOnlyCount } : {}),
+			...(moduleCount !== undefined ? { moduleCount } : {}),
+			...(sourceFile ? { sourceFile } : {}),
+			...(sourceLine !== undefined && sourceLine >= 1 ? { sourceLine } : {}),
+			status,
+			blockers: destBlockers,
+		}];
+	});
+	return { status: overallStatus, destinations, blockers };
+}
+
+/** Strictly parses `prepareDeployment.inputSummary`. */
+export function parseInputSummary(value: unknown): DeploymentInputSummary | undefined {
+	if (!isRecord(value)) {
+		return undefined;
+	}
+	const environment = text(value.environment, 64);
+	if (!environment) {
+		return undefined;
+	}
+	const selectedFile = text(value.selectedFile, 255);
+	const autoFiles = Array.isArray(value.autoFiles)
+		? value.autoFiles.slice(0, maxTargets).map(item => text(item, 255)).filter((item): item is string => !!item)
+		: [];
+	return {
+		environment,
+		...(selectedFile ? { selectedFile } : {}),
+		autoFiles,
+	};
+}
+
+/** Strictly parses `prepareDeployment.stateSummary` or `studioInput(inventory).stateSummary`. */
+export function parseStateSummary(value: unknown): StateSummary | undefined {
+	if (!isRecord(value) || typeof value.ownershipStatus !== 'string' || !stateOwnershipStatuses.has(value.ownershipStatus)) {
+		return undefined;
+	}
+	const stateLabel = text(value.stateLabel, 256);
+	const workspace = text(value.workspace, 128);
+	const stateRevision = text(value.stateRevision, 128);
+	if (!stateLabel || !workspace || !stateRevision) {
+		return undefined;
+	}
+	const blockers: StateBlocker[] = Array.isArray(value.blockers)
+		? value.blockers.slice(0, maxTargets).filter(isRecord).flatMap(item => {
+			const code = text(item.code, 64);
+			const message = text(item.message, 512);
+			return code && message ? [{ code, message }] : [];
+		})
+		: [];
+	return {
+		stateLabel,
+		workspace,
+		ownershipStatus: value.ownershipStatus as StateOwnershipStatus,
+		stateRevision,
+		blockers,
+	};
+}
+
+/** True when local state cannot be safely planned or applied (blockers, conflict, unattributed, or reconciliation required). */
+export function isStateSummaryBlocked(summary: StateSummary | undefined): boolean {
+	if (!summary) {
+		return false;
+	}
+	return summary.blockers.length > 0
+		|| (summary.ownershipStatus !== 'new' && summary.ownershipStatus !== 'owned')
+		|| summary.stateLabel === 'unavailable'
+		|| summary.workspace === 'unresolved';
+}
+
+/** Strictly parses a `studioInput` (`action: 'inventory'`) reply including `targetSummary` and `conflictDetails`. */
+export function parseStudioInputInventory(value: unknown): StudioInputInventory | undefined {
+	if (!isRecord(value) || !isRecord(value.review)) {
+		return undefined;
+	}
+	const environment = text(value.environment, 64) ?? 'default';
+	const reviewRevision = text(value.reviewRevision, 128);
+	if (!reviewRevision) {
+		return undefined;
+	}
+	const files: StudioInputFile[] = Array.isArray(value.files)
+		? value.files.slice(0, maxTargets).filter(isRecord).flatMap(item => {
+			const file = text(item.file, 255);
+			if (!file) {
+				return [];
+			}
+			const names = Array.isArray(item.names)
+				? item.names.slice(0, 256).map(n => text(n, 128)).filter((n): n is string => !!n)
+				: [];
+			const revision = text(item.revision, 128);
+			return [{
+				file,
+				autoLoaded: item.autoLoaded === true,
+				selected: item.selected === true,
+				names,
+				...(revision ? { revision } : {}),
+			}];
+		})
+		: [];
+	const stored = Array.isArray(value.stored)
+		? value.stored.slice(0, 256).map(n => text(n, 128)).filter((n): n is string => !!n)
+		: [];
+	const projectBindings = Array.isArray(value.projectBindings)
+		? value.projectBindings.slice(0, 256).map(n => text(n, 128)).filter((n): n is string => !!n)
+		: [];
+	const missing = Array.isArray(value.review.missing)
+		? value.review.missing.slice(0, 256).map(n => text(n, 256)).filter((n): n is string => !!n)
+		: [];
+	const conflicts = Array.isArray(value.review.conflicts)
+		? value.review.conflicts.slice(0, 256).map(n => text(n, 512)).filter((n): n is string => !!n)
+		: [];
+	const conflictDetails: InputConflictDetail[] = Array.isArray(value.review.conflictDetails)
+		? value.review.conflictDetails.slice(0, 256).filter(isRecord).flatMap(item => {
+			const name = text(item.name, 160);
+			if (!name) {
+				return [];
+			}
+			const sources = Array.isArray(item.sources)
+				? item.sources.slice(0, 16).map(s => text(s, 160)).filter((s): s is string => !!s)
+				: [];
+			const code = text(item.code, 64);
+			return [{ name, sources, ...(code ? { code } : {}) }];
+		})
+		: [];
+	const rows: InputReviewRow[] = Array.isArray(value.review.rows)
+		? value.review.rows.slice(0, 256).filter(isRecord).flatMap(item => {
+			const name = text(item.name, 160);
+			if (!name) {
+				return [];
+			}
+			const sources = Array.isArray(item.sources)
+				? item.sources.slice(0, 32).map(s => text(s, 160)).filter((s): s is string => !!s)
+				: [];
+			const winningSource = text(item.winningSource, 160);
+			return [{ name, sources, ...(winningSource ? { winningSource } : {}) }];
+		})
+		: [];
+	const targetSummary = parseTargetVerification(value.targetSummary);
+	const stateSummary = parseStateSummary(value.stateSummary);
+	return {
+		environment,
+		reviewRevision,
+		files,
+		stored,
+		projectBindings,
+		review: { missing, conflicts, conflictDetails, rows },
+		...(targetSummary ? { targetSummary } : {}),
+		...(stateSummary ? { stateSummary } : {}),
+	};
+}
+
+/** Strips signed-in usernames from target verification before posting to Studio or storing in history. */
+export function stripSignedInFromVerification(verification: TargetVerification | undefined): TargetVerification | undefined {
+	if (!verification) {
+		return undefined;
+	}
+	return {
+		...verification,
+		destinations: verification.destinations.map(({ signedInAs: _omit, ...rest }) => rest),
+	};
 }
 
 /** Strictly parses a `prepareDeployment` reply. A token, if one slipped through, is dropped. */
@@ -191,6 +603,9 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 				: [];
 		})
 		: [];
+	const targetVerification = parseTargetVerification(value.targetVerification);
+	const inputSummary = parseInputSummary(value.inputSummary);
+	const stateSummary = parseStateSummary(value.stateSummary);
 	return {
 		status: value.status,
 		destroy: value.destroy === true,
@@ -201,6 +616,9 @@ export function parsePreparedDeployment(value: unknown): PreparedDeployment | un
 		summary: { create: count(summary.create), update: count(summary.update), replace: count(summary.replace), delete: count(summary.delete) },
 		changes,
 		targets: parseTargets(value.cloudTargets),
+		...(targetVerification ? { targetVerification } : {}),
+		...(inputSummary ? { inputSummary } : {}),
+		...(stateSummary ? { stateSummary } : {}),
 		diagnostics: parseDiagnostics(value.diagnostics),
 		...(typeof value.expiresInSeconds === 'number' ? { expiresInSeconds: count(value.expiresInSeconds) } : {}),
 		...(typeof value.durationMs === 'number' ? { durationMs: count(value.durationMs) } : {}),
@@ -308,6 +726,9 @@ export interface DeploymentView {
 	readonly engineVersion?: string;
 	readonly deploymentId?: string;
 	readonly targets: readonly Omit<DeploymentTarget, 'signedInAs'>[];
+	readonly targetVerification?: TargetVerification;
+	readonly inputSummary?: DeploymentInputSummary;
+	readonly stateSummary?: StateSummary;
 	readonly changes: PreparedDeployment['changes'];
 	readonly planDiagnostics: readonly DeploymentDiagnostic[];
 	readonly times: { readonly planStarted: number; readonly planFinished?: number; readonly applyStarted?: number; readonly finished?: number };
@@ -316,6 +737,7 @@ export interface DeploymentView {
 
 /** The view after a plan reply: failed, nothing to do, or waiting for the native confirmation. */
 export function viewForPlan(base: DeploymentView, plan: PreparedDeployment, now: number): DeploymentView {
+	const safeVerification = stripSignedInFromVerification(plan.targetVerification);
 	return {
 		...base,
 		stage: plan.status === 'failed' ? 'planFailed' : plan.status === 'noChanges' || !plan.deploymentId ? 'noChanges' : 'awaitingApproval',
@@ -323,6 +745,9 @@ export function viewForPlan(base: DeploymentView, plan: PreparedDeployment, now:
 		engineVersion: plan.engineVersion,
 		...(plan.deploymentId ? { deploymentId: plan.deploymentId } : {}),
 		targets: plan.targets.map(({ signedInAs: _signedInAs, ...target }) => target),
+		...(safeVerification ? { targetVerification: safeVerification } : {}),
+		...(plan.inputSummary ? { inputSummary: plan.inputSummary } : {}),
+		...(plan.stateSummary ? { stateSummary: plan.stateSummary } : {}),
 		changes: plan.changes,
 		planDiagnostics: plan.diagnostics,
 		times: { ...base.times, planFinished: now },
@@ -350,20 +775,60 @@ export function viewForProgress(base: DeploymentView, progress: DeploymentProgre
 	return { ...base, stage, progress: { ...progress, events, truncated }, times: stage === 'applying' ? base.times : { ...base.times, finished: now } };
 }
 
-export function describeTargets(targets: readonly DeploymentTarget[]): string {
-	if (!targets.length) {
-		return 'no linked cloud account (local providers only)';
+export function describeTargets(targets: readonly DeploymentTarget[], verification?: TargetVerification): string {
+	if (verification?.status === 'localOnly') {
+		return 'Local-only (no cloud providers)';
 	}
-	return targets.map(target => `${target.provider}${target.alias ? ` (${target.alias})` : ''}: ${target.targetName ?? 'unknown target'}${target.signedInAs ? `, signed in as ${target.signedInAs}` : ''}`).join('; ');
+	if (verification?.status === 'unresolved') {
+		return verification.blockers.length
+			? `Unverified destination (${verification.blockers.length} blocker${verification.blockers.length === 1 ? '' : 's'})`
+			: 'Unverified destination';
+	}
+	if (verification?.status === 'verified' && verification.destinations.length) {
+		const cloudDests = verification.destinations.filter(dest => dest.provider !== 'local');
+		const list = cloudDests.length ? cloudDests : verification.destinations;
+		return list.map(dest => {
+			const alias = dest.alias ? ` (${dest.alias})` : '';
+			const name = dest.targetName ?? 'unknown target';
+			const dir = dest.directoryOrRole ? ` · ${dest.directoryOrRole}` : '';
+			const signedIn = dest.signedInAs ? `, signed in as ${dest.signedInAs}` : '';
+			const locs = dest.locations.length ? ` [${dest.locations.join(', ')}]` : '';
+			return `${dest.provider}${alias}: ${name}${dir}${signedIn}${locs}`;
+		}).join('; ');
+	}
+	if (!targets.length) {
+		return 'Unverified destination';
+	}
+	return targets.map(target => `${target.provider}${target.alias ? ` (${target.alias})` : ''}: ${target.targetName ?? 'unknown target'}${target.directoryOrRole ? ` · ${target.directoryOrRole}` : ''}${target.signedInAs ? `, signed in as ${target.signedInAs}` : ''}`).join('; ');
 }
 
 export function formatPreparedDeployment(prepared: PreparedDeployment, architectureName: string): string {
 	const lines = [
 		`${prepared.destroy ? 'Destroy' : 'Deploy'} plan for ${architectureName}`,
 		`Engine: ${prepared.engine} ${prepared.engineVersion}`.trimEnd(),
-		`Account: ${describeTargets(prepared.targets)}`,
-		`Changes: ${prepared.summary.create} to create, ${prepared.summary.update} to update, ${prepared.summary.replace} to replace, ${prepared.summary.delete} to destroy`,
+		`Account: ${describeTargets(prepared.targets, prepared.targetVerification)}`,
 	];
+	const workspaceName = prepared.stateSummary?.workspace && prepared.stateSummary.workspace !== 'unresolved'
+		? prepared.stateSummary.workspace
+		: prepared.inputSummary?.environment;
+	if (workspaceName) {
+		lines.push(`Workspace: ${workspaceName}`);
+	}
+	if (prepared.stateSummary) {
+		const ownershipNote = prepared.stateSummary.ownershipStatus === 'owned'
+			? ' (reuses existing state)'
+			: prepared.stateSummary.ownershipStatus === 'new'
+				? ' (new local state)'
+				: '';
+		lines.push(`State: ${prepared.stateSummary.stateLabel}${ownershipNote}`);
+	}
+	if (prepared.inputSummary) {
+		const inputParts: string[] = [];
+		if (prepared.inputSummary.selectedFile) { inputParts.push(`selected: ${prepared.inputSummary.selectedFile}`); }
+		if (prepared.inputSummary.autoFiles.length) { inputParts.push(`auto-loaded: ${prepared.inputSummary.autoFiles.join(', ')}`); }
+		if (inputParts.length) { lines.push(`Inputs: ${inputParts.join(' · ')}`); }
+	}
+	lines.push(`Changes: ${prepared.summary.create} to create, ${prepared.summary.update} to update, ${prepared.summary.replace} to replace, ${prepared.summary.delete} to destroy`);
 	if (prepared.planDigest) {
 		lines.push(`Plan digest: ${prepared.planDigest}`);
 	}

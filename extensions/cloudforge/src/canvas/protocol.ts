@@ -1289,7 +1289,12 @@ export type ExtensionToWebviewMessage =
 	| {
 		readonly type: 'deployContext';
 		readonly varFiles: readonly string[];
+		readonly autoVarFiles?: readonly string[];
+		readonly selectedVarFile?: string;
 		readonly isLinkedRepository: boolean;
+		readonly environment?: string;
+		readonly targetSummary?: CanvasDeployTargetSummary;
+		readonly stateSummary?: CanvasDeployStateSummary;
 	}
 	| {
 		readonly type: 'openExport';
@@ -1425,6 +1430,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'exportArtifact'; readonly format: ExportFormat; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'startAction'; readonly action: CanvasStartAction; readonly architectureId?: string }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
+	| { readonly type: 'selectVarFile'; readonly varFile?: string }
+	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	/** Renames the open architecture in the project (Rust `renameArchitecture`). */
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** Opens JSON (a policy document) in an editor beside the canvas with the JSON Crack graph. */
@@ -1433,6 +1440,58 @@ export type WebviewToExtensionMessage =
 /** Start-screen buttons; each maps to one fixed CloudForge or workbench command in the host. */
 export type CanvasStartAction = 'createProject' | 'openProject' | 'createArchitecture' | 'switchArchitecture' | 'openArchitecture';
 const START_ACTIONS: ReadonlySet<string> = new Set<CanvasStartAction>(['createProject', 'openProject', 'createArchitecture', 'switchArchitecture', 'openArchitecture']);
+
+export interface CanvasDeployTargetBlocker {
+	readonly code: string;
+	readonly message: string;
+	readonly sourceFile?: string;
+	readonly sourceLine?: number;
+	readonly provider?: string;
+	readonly alias?: string;
+}
+
+export interface CanvasDeployTargetDestination {
+	readonly provider: string;
+	readonly providerType?: string;
+	readonly alias?: string;
+	readonly targetName?: string;
+	readonly directoryOrRole?: string;
+	readonly locations: readonly string[];
+	readonly operationCount?: number;
+	readonly sourceFile?: string;
+	readonly sourceLine?: number;
+	readonly status: 'verified' | 'localOnly' | 'unresolved';
+	readonly blockers: readonly CanvasDeployTargetBlocker[];
+}
+
+export interface CanvasDeployTargetSummary {
+	readonly status: 'verified' | 'localOnly' | 'unresolved';
+	readonly destinations: readonly CanvasDeployTargetDestination[];
+	readonly blockers: readonly CanvasDeployTargetBlocker[];
+}
+
+export interface CanvasDeployStateBlocker {
+	readonly code: string;
+	readonly message: string;
+}
+
+export interface CanvasDeployStateSummary {
+	readonly stateLabel: string;
+	readonly workspace: string;
+	readonly ownershipStatus: 'new' | 'owned' | 'unattributed' | 'conflict' | 'reconciliationRequired' | 'blocked';
+	readonly stateRevision: string;
+	readonly blockers: readonly CanvasDeployStateBlocker[];
+}
+
+export interface CanvasDeployContext {
+	readonly varFiles: readonly string[];
+	readonly autoVarFiles?: readonly string[];
+	readonly selectedVarFile?: string;
+	readonly isLinkedRepository: boolean;
+	readonly environment?: string;
+	readonly targetSummary?: CanvasDeployTargetSummary;
+	readonly stateSummary?: CanvasDeployStateSummary;
+}
 
 /** The canvas start screen: whether a project is open and which architectures it can open. */
 export interface CanvasStartContext {
@@ -2341,6 +2400,18 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				action: value.action,
 				...(typeof value.varFile === 'string' ? { varFile: value.varFile } : {}),
 			};
+		case 'selectVarFile':
+			if (value.varFile === undefined || value.varFile === null || value.varFile === '') {
+				return { type: 'selectVarFile' };
+			}
+			return isValidVarFileName(value.varFile) ? { type: 'selectVarFile', varFile: value.varFile } : undefined;
+		case 'openCloudAccounts': {
+			const provider = value.provider === 'azure' || value.provider === 'aws' || value.provider === 'google' ? value.provider : undefined;
+			if (value.provider !== undefined && value.provider !== '' && !provider) {
+				return undefined;
+			}
+			return { type: 'openCloudAccounts', ...(provider ? { provider } : {}) };
+		}
 		case 'renameArchitecture':
 			return typeof value.name === 'string' && value.name.trim().length > 0 && value.name.length <= 255 && !/[\u0000-\u001f<>:"/\\|?*]/.test(value.name)
 				? { type: 'renameArchitecture', name: value.name.trim() }

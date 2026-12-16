@@ -77,6 +77,12 @@ export type CloudForgeServiceMethod =
 	| 'listRecoverySnapshots' | 'previewRestoreSnapshot' | 'applyRestoreSnapshot'
 	| 'getArchitectureHistory' | 'getHistoryRevision' | 'readHistoryFile' | 'readHistoryCanvas' | 'compareHistoryRevisions' | 'recordHistoryRevision' | 'nameHistoryRevision' | 'planHistoryRestore' | 'applyHistoryRestore' | 'recoverHistoryRestore' | 'verifyArchitectureHistory';
 
+/** Stage 13 run and batch methods sent only to the app-scoped deployment coordinator process. */
+export type CloudForgeCoordinatorMethod =
+	| 'registerDeploymentScope' | 'revokeDeploymentScope'
+	| 'startDeploymentRun' | 'startDeploymentBatch' | 'approveDeploymentPlan'
+	| 'listDeploymentRuns' | 'getDeploymentRun' | 'pollDeploymentRun' | 'cancelDeploymentRun';
+
 export class CloudForgeServiceError extends Error {
 	constructor(readonly code: string, readonly kind?: string) {
 		super(code);
@@ -253,6 +259,9 @@ export function safeServiceError(error: unknown): CloudForgeServiceError {
 		case -32010: return new CloudForgeServiceError('ALREADY_EXISTS', 'ALREADY_EXISTS');
 		case -32011: return new CloudForgeServiceError('SCHEMA_UNAVAILABLE', 'SCHEMA_UNAVAILABLE');
 		case -32012: return new CloudForgeServiceError('REGISTRY_UNAVAILABLE', 'REGISTRY_UNAVAILABLE');
+		case -32018: return new CloudForgeServiceError('IDEMPOTENCY_CONFLICT', 'IDEMPOTENCY_CONFLICT');
+		case -32019: return new CloudForgeServiceError('PLAN_MISMATCH', 'PLAN_MISMATCH');
+		case -32020: return new CloudForgeServiceError('DEPLOYMENT_UNSAFE', 'DEPLOYMENT_UNSAFE');
 		case -32602: return kind === 'INVALID_PARAMS' ? new CloudForgeServiceError('INVALID_PARAMS', kind) : new CloudForgeServiceError('SERVICE_ERROR', kind);
 		default: return new CloudForgeServiceError('SERVICE_ERROR', kind);
 	}
@@ -386,7 +395,8 @@ export class CloudForgeServiceProcess {
 	constructor(
 		private readonly appRoot: string,
 		private readonly logService: ILogService,
-		private readonly spawnProcess: SpawnServiceProcess = spawn
+		private readonly spawnProcess: SpawnServiceProcess = spawn,
+		private readonly extraArgs: readonly string[] = []
 	) { }
 
 	start(): Promise<void> {
@@ -402,7 +412,7 @@ export class CloudForgeServiceProcess {
 				return;
 			}
 
-			const child = this.child = this.spawnProcess(executable, [], {
+			const child = this.child = this.spawnProcess(executable, [...this.extraArgs], {
 				cwd: directory,
 				env: cloudForgeServiceEnvironment(process.env),
 				shell: false,
@@ -470,7 +480,7 @@ export class CloudForgeServiceProcess {
 		}
 	}
 
-	async call(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
+	async call(method: CloudForgeServiceMethod | CloudForgeCoordinatorMethod, params: Record<string, unknown>, timeoutMs = requestTimeoutMs): Promise<unknown> {
 		await this.startPromise;
 		const child = this.child;
 		if (!this.ready || this.stopping || !child || !this.responseReader) {

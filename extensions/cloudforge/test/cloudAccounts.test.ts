@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-	accountMatchesBinding, aliasProviderBlock, aliasVariables, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, CREDENTIAL_IGNORE_RULES, declaredAliases, describeCredentialCheck, describeCredentialFinding, parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseCredentialCheck, parseProjectSecrets, parseSignInCheck,
+	accountMatchesBinding, aliasProviderBlock, aliasVariables, bindingForAccount, buildCloudAccountsHtml, canOpenFinding, CREDENTIAL_IGNORE_RULES, declaredAliases, describeCredentialCheck, describeCredentialFinding, parseCloudAccountList, parseCloudAccountsMessage, parseCloudConnections, parseCredentialCheck, parseProjectSecrets, parseSignInCheck, planCloudProviders,
 	type CloudAccountsPageInput,
 } from '../src/sidePanel/model.ts';
 
@@ -233,4 +233,38 @@ test('project secrets metadata is parsed strictly, rendered without values, and 
 
 	const closed = buildCloudAccountsHtml({ ...base, projectOpen: false }, 'n', 'c');
 	assert.doesNotMatch(closed, /id="project-secrets"/);
+});
+
+test('azurerm.west alias-only root plans with its linked alias without requiring a default link', () => {
+	const connections = parseCloudConnections({
+		connections: [
+			{
+				provider: 'azure', signIn: 'Azure CLI', cliFound: true, linked: false, keyStored: false,
+				aliases: [
+					{ alias: 'west', binding: { subscriptionId: '…eeee', tenantId: '…5555', label: 'West DR' }, variables: [{ argument: 'subscription_id', variable: 'west_subscription_id' }] },
+					{ alias: 'unused', binding: { subscriptionId: '…9999', label: 'Expired Unused' }, variables: [{ argument: 'subscription_id', variable: 'unused_subscription_id' }] },
+				],
+			},
+			{ provider: 'aws', signIn: 'AWS CLI', cliFound: true, linked: false, keyStored: false, aliases: [] },
+			{ provider: 'google', signIn: 'Google Cloud CLI', cliFound: true, linked: false, keyStored: false, aliases: [] },
+		],
+	})!;
+	assert.deepEqual(
+		planCloudProviders(['azurerm_resource_group'], connections, [{ provider: 'azure', alias: 'west' }]),
+		['azure'],
+	);
+	assert.deepEqual(
+		planCloudProviders(['azurerm_resource_group'], connections, [{ provider: 'azure' }]),
+		[],
+		'default azure destination is NOT satisfied by an alias-only link',
+	);
+	assert.deepEqual(
+		planCloudProviders(['azurerm_resource_group'], connections),
+		['azure'],
+		'fallback without target destinations still recognises linked aliases',
+	);
+	assert.deepEqual(
+		declaredAliases(['azurerm.west', 'azapi.west', 'azuread.corp', 'awscc.dr']),
+		{ azure: ['west', 'corp'], aws: ['dr'], google: [] },
+	);
 });

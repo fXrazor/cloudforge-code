@@ -85,7 +85,7 @@ import { renderArchitectureMarkdownReport } from './canvas/exportDiagram';
 import { generateTargetIac, type GeneratorTarget } from './canvas/generators';
 import { buildCanvasProjection, orientServiceEdgesForCanvas } from './canvas/layout';
 import { estimateArchitectureCost, evaluateArchitecturePolicies } from './canvas/planReview';
-import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasAzureVmPricesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
+import { isOpaqueRecoveryId, isValidTfFileName, parseDiagnosticSource, type CanvasDeployContext, type CanvasDiagnosticSource, type CanvasCheckFinding, type CanvasAwsAvailabilityZonesPayload, type CanvasAwsEksVersionsPayload, type CanvasAwsInstanceTypesPayload, type CanvasAwsRdsOfferingsPayload, type CanvasAwsVpcsPayload, type CanvasAzureAksVersionsPayload, type CanvasAzureDiskSkusPayload, type CanvasAzurePostgresSkusPayload, type CanvasAzureResourceGroupsPayload, type CanvasAzureStorageSkusPayload, type CanvasAzureVmImagesPayload, type CanvasAzureVmSizesPayload, type CanvasAzureVmPricesPayload, type CanvasCatalogueSnapshot, type CanvasCatalogueTypes, type CanvasCloudRegionsPayload, type CanvasEnginePlanActionKind, type CanvasEnginePlanReport, type CanvasEngineValidateDiagnostic, type CanvasGcpGkeVersionsPayload, type CanvasGcpMachineTypesPayload, type CanvasGcpNetworksPayload, type CanvasGcpSqlTiersPayload, type CanvasGcpZonesPayload, type CanvasGraphSnapshot, type CanvasLiveProjectionPayload } from './canvas/protocol';
 import { AZURE_RETAIL_PRICES_SOURCE, fetchAzureVmPrices, normalizePriceCurrency, parseAzureVmPricesPayload } from './pricing/azureRetailPrices';
 import { lookupBundledSchema, type FormSchema } from './canvas/schemaForm';
 import { isSafeHistoryFile } from './history/steps';
@@ -180,9 +180,34 @@ import {
 } from './canvas/liveProjection';
 import { lintWithTflint } from './lint/tflintRunner';
 import { normalizeLintFindings } from './lint/tflintScan';
-import { describeTargets, formatDeploymentResult, formatPreparedDeployment, parseDeploymentProgress, parsePreparedDeployment, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress } from './deploy/deployment';
+import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isStateSummaryBlocked, parseDeploymentProgress, parsePreparedDeployment, parseStudioInputInventory, stripSignedInFromVerification, viewForPlan, viewForProgress, type DeploymentView, type DeploymentEvent, type DeploymentProgress, type StudioInputInventory, type TargetVerification } from './deploy/deployment';
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, readinessChecks, recordRun, runFromProgress, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
+import {
+	createCoordinatorRequestKey,
+	isCoordinatorBatchActive,
+	isCoordinatorBatchTerminal,
+	isCoordinatorRunActive,
+	isCoordinatorRunTerminal,
+	parseCoordinatorBatchEnvelope,
+	parseCoordinatorGetRun,
+	parseCoordinatorListRuns,
+	parseCoordinatorPollBatch,
+	parseCoordinatorPollRun,
+	parseCoordinatorRunEnvelope,
+	parseCoordinatorStartBatch,
+	parseCoordinatorStartRun,
+	reconcileCoordinatorBatchPoll,
+	reconcileCoordinatorPoll,
+	type CoordinatorBatchSnapshot,
+	type CoordinatorBatchSummary,
+	type CoordinatorCloudProvider,
+	type CoordinatorCloudProviderRef,
+	type CoordinatorEvent,
+	type CoordinatorOperation,
+	type CoordinatorRunSnapshot,
+	type CoordinatorRunSummary,
+} from './deploy/coordinatorClient';
 import { createDeploymentCenterView, type DeploymentCenterAction } from './deploy/deploymentCenterView';
 import { buildPlanGraph, deploySteps, planTiles, runActivity, type GroupBy, type PlanGraphPage } from './deploy/deployPlanModel';
 import { createDeployPlanPanel } from './deploy/deployPlanPanel';
@@ -530,6 +555,7 @@ function errorMessage(code: string): string {
 		case 'REGISTRY_UNAVAILABLE': return l10n.t('The provider registry could not be reached, or it has no release for that version and platform.');
 		case 'ALREADY_EXISTS': return l10n.t('A different archive or folder with that name already exists.');
 		case 'INVALID_STATE': return l10n.t('The requested action cannot run in the current architecture state.');
+		case 'DEPLOYMENT_UNSAFE': return l10n.t('CloudForge blocked this deployment because its targets or state could not be verified safely.');
 		case 'ENGINE_UNAVAILABLE': return l10n.t('Neither OpenTofu nor Terraform was found on PATH. Install an engine to run this operation.');
 		default: return l10n.t('The CloudForge service could not complete the request.');
 	}
@@ -2025,12 +2051,18 @@ export function activate(context: ExtensionContext): void {
 		return { ok: true as const, report };
 	}
 
+	let detectedEngineLabel: string | undefined;
 	async function detectLocalEngines() {
 		const result = await callService<unknown>('detectEngines', {});
 		if (!result.ok) {
 			return [];
 		}
-		return parseDetectedEngines(result.value);
+		const engines = parseDetectedEngines(result.value);
+		const available = engines.find(item => item.status === 'available');
+		if (available) {
+			detectedEngineLabel = `${available.engine === 'openTofu' ? 'OpenTofu' : 'Terraform'}${available.version ? ` ${available.version}` : ''}`;
+		}
+		return engines;
 	}
 
 	async function runArchitectureEngineValidate(
@@ -2126,17 +2158,18 @@ export function activate(context: ExtensionContext): void {
 	 * unless the user turned linked accounts off for plans. The service checks each sign-in
 	 * against its link before any CLI sees credentials.
 	 */
-	async function linkedPlanProviders(workspaceId: string): Promise<CloudProvider[]> {
+	async function linkedPlanProviders(workspaceId: string, targetSummary?: TargetVerification): Promise<CloudProvider[]> {
 		if (!workspace.getConfiguration('cloudforge').get<boolean>('plan.useLinkedCloudAccounts', true)) {
 			return [];
 		}
 		const resourceTypes = provider.getGraph()?.nodes.map(node => node.resourceType) ?? [];
-		if (!resourceTypes.some(type => type)) {
+		const hasCloudTarget = targetSummary?.destinations.some(dest => dest.provider === 'azure' || dest.provider === 'aws' || dest.provider === 'google') ?? false;
+		if (!resourceTypes.some(type => type) && !hasCloudTarget) {
 			return [];
 		}
 		const listed = await callService<unknown>('listCloudConnections', { workspaceId });
 		const connections = listed.ok ? parseCloudConnections(listed.value) : undefined;
-		return connections ? planCloudProviders(resourceTypes, connections) : [];
+		return connections ? planCloudProviders(resourceTypes, connections, targetSummary?.destinations) : [];
 	}
 
 	async function checkArchitectureOfflineMirrorReadiness(
@@ -2214,13 +2247,80 @@ export function activate(context: ExtensionContext): void {
 		return { ok: true as const, report };
 	}
 
-	async function loadArchitectureDeployContext(workspaceId: string, architectureId: string): Promise<{ readonly varFiles: readonly string[]; readonly isLinkedRepository: boolean }> {
+	/** Unified per-architecture `-var-file` selection shared across Studio, Deployment Center, Deployment Studio and Command Palette. */
+	const selectedVarFileByArch = new Map<string, string | undefined>();
+	let deployTargetGeneration = 0;
+	let deployTargetInventory: StudioInputInventory | undefined;
+	let deployFocusRowId: string | undefined;
+	let lastProjectWorkspaceId: string | undefined;
+	let onVarFileSelectedHook: ((architectureId: string, varFile: string | undefined) => void) | undefined;
+
+	function normalizeVarFileName(value: unknown): string | undefined {
+		return typeof value === 'string' && value.length > 0 && value.length <= 255
+			&& !value.startsWith('.') && !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
+			&& /\.tfvars(\.json)?$/i.test(value)
+			? value
+			: undefined;
+	}
+
+	function isAutoVarFile(file: string): boolean {
+		const lower = file.toLowerCase();
+		return lower === 'terraform.tfvars' || lower === 'terraform.tfvars.json'
+			|| lower.endsWith('.auto.tfvars') || lower.endsWith('.auto.tfvars.json');
+	}
+
+	function buildCanvasDeployContext(
+		workspaceId: string,
+		architectureId: string,
+		inventory: StudioInputInventory | undefined,
+		fallbackVarFiles: readonly string[] = [],
+	): CanvasDeployContext {
 		const controller = projectControllerRef.current;
 		const project = controller?.current;
 		const arch = project && project.workspaceId === workspaceId
 			? project.architectures.find(item => item.architectureId === architectureId)
 			: undefined;
 		const isLinkedRepository = arch?.source === 'repository';
+		const allFiles = inventory
+			? inventory.files.map(f => ({ file: f.file, autoLoaded: f.autoLoaded }))
+			: fallbackVarFiles.map(file => ({ file, autoLoaded: isAutoVarFile(file) }));
+		const autoVarFiles = allFiles.filter(f => f.autoLoaded).map(f => f.file);
+		const selectable = allFiles.filter(f => !f.autoLoaded).map(f => f.file);
+		const storedSelection = selectedVarFileByArch.get(architectureId);
+		const selectedVarFile = storedSelection && selectable.includes(storedSelection) ? storedSelection : undefined;
+		const safeSummary = stripSignedInFromVerification(inventory?.targetSummary);
+		const safeState = inventory?.stateSummary;
+		const workspaceName = (safeState?.workspace && safeState.workspace !== 'unresolved' ? safeState.workspace : undefined) ?? inventory?.environment;
+		return {
+			varFiles: selectable,
+			autoVarFiles,
+			selectedVarFile,
+			isLinkedRepository,
+			...(workspaceName ? { environment: workspaceName } : {}),
+			...(safeSummary ? { targetSummary: safeSummary } : {}),
+			...(safeState ? { stateSummary: safeState } : {}),
+		};
+	}
+
+	async function loadArchitectureDeployContext(workspaceId: string, architectureId: string): Promise<CanvasDeployContext> {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		const arch = project && project.workspaceId === workspaceId
+			? project.architectures.find(item => item.architectureId === architectureId)
+			: undefined;
+		const isLinkedRepository = arch?.source === 'repository';
+		const graph = provider.getGraph();
+		if (!isLinkedRepository && graph && graph.workspaceId === workspaceId && graph.architectureId === architectureId) {
+			const selected = selectedVarFileByArch.get(architectureId);
+			const res = await callService<unknown>('studioInput', {
+				workspaceId, architectureId, expectedSourceRevision: graph.sourceRevision, action: 'inventory', name: 'inputs',
+				...(selected ? { file: selected } : {}),
+			});
+			const parsed = res.ok ? parseStudioInputInventory(res.value) : undefined;
+			if (parsed) {
+				return buildCanvasDeployContext(workspaceId, architectureId, parsed);
+			}
+		}
 		const varFiles: string[] = [];
 		const folder = controller?.projectFolder();
 		if (folder && arch && arch.source === 'local') {
@@ -2236,7 +2336,7 @@ export function activate(context: ExtensionContext): void {
 				// Ignore unreadable architecture folders; varFiles stays empty.
 			}
 		}
-		return { varFiles, isLinkedRepository };
+		return buildCanvasDeployContext(workspaceId, architectureId, undefined, varFiles);
 	}
 
 	async function runArchitectureEngineInitOffline(
@@ -3019,6 +3119,8 @@ export function activate(context: ExtensionContext): void {
 		onRunEngineInit: runArchitectureEngineInit,
 		onRunEngineInitOffline: runArchitectureEngineInitOffline,
 		onLoadDeployContext: loadArchitectureDeployContext,
+		onSelectVarFile: (architectureId, varFile) => onVarFileSelectedHook?.(architectureId, varFile),
+		onOpenCloudAccounts: async targetProvider => { await commands.executeCommand('cloudforge.openCloudAccounts', targetProvider); },
 		async onExportArtifact(format, suggestedFileName, content, encoding) {
 			const folder = workspace.workspaceFolders?.[0]?.uri;
 			const defaultUri = folder ? Uri.joinPath(folder, suggestedFileName) : Uri.file(suggestedFileName);
@@ -3126,10 +3228,10 @@ export function activate(context: ExtensionContext): void {
 					await commands.executeCommand('cloudforge.templates.saveArchitecture');
 					return;
 				case 'deployArchitecture':
-					await commands.executeCommand('cloudforge.deployArchitecture', varFile);
+					await commands.executeCommand('cloudforge.deployArchitecture', varFile ?? null);
 					return;
 				case 'destroyDeployment':
-					await commands.executeCommand('cloudforge.destroyDeployment', varFile);
+					await commands.executeCommand('cloudforge.destroyDeployment', varFile ?? null);
 					return;
 			}
 		},
@@ -3518,8 +3620,31 @@ export function activate(context: ExtensionContext): void {
 	let deployAccounts: { linked: string[]; unlinked: string[] } = { linked: [], unlinked: [] };
 	let deployRuns = parseRunHistory(context.workspaceState.get<unknown>(DEPLOY_RUNS_KEY));
 
+	// Stage 13 app-wide deployment coordinator state (separate from Stage 15 local deploy & validation runs).
+	let coordinatorRuns: readonly CoordinatorRunSummary[] = [];
+	let coordinatorBatches: readonly CoordinatorBatchSummary[] = [];
+	let coordinatorSelectedRun: CoordinatorRunSnapshot | undefined;
+	let coordinatorSelectedBatch: CoordinatorBatchSnapshot | undefined;
+	let coordinatorOperations: readonly CoordinatorOperation[] = [];
+	let coordinatorNextOpCursor: string | undefined;
+	let coordinatorEvents: readonly CoordinatorEvent[] = [];
+	let coordinatorLastSeq = 0;
+	let coordinatorCursorGap = false;
+	let coordinatorBatchEvents: readonly CoordinatorEvent[] = [];
+	let coordinatorBatchLastSeq = 0;
+	let coordinatorBatchCursorGap = false;
+	let coordinatorLoadingMoreOps = false;
+	let coordinatorUnavailableMessage: string | undefined;
+	const coordinatorArchIdByLocalId = new Map<string, string>();
+	let coordinatorPollTimer: ReturnType<typeof setTimeout> | undefined;
+	let coordinatorPollGeneration = 0;
+	let coordinatorViewRefresh: ReturnType<typeof setTimeout> | undefined;
+
 	function deployCenterState(): DeploymentCenterState {
 		const graph = provider.getGraph();
+		const effectiveVerification = deployReviewed?.targetVerification ?? deployReviewed?.plan.targetVerification ?? deployTargetInventory?.targetSummary;
+		const effectiveState = deployReviewed?.stateSummary ?? deployReviewed?.plan.stateSummary ?? deployTargetInventory?.stateSummary;
+		const linkedAccountsDisabled = !workspace.getConfiguration('cloudforge').get<boolean>('plan.useLinkedCloudAccounts', true);
 		const checks = readinessChecks({
 			...(graph ? { architectureName: currentArchitectureName } : {}),
 			saveInFlight: graph ? canvas.hasSaveInFlight(graph) : false,
@@ -3527,7 +3652,20 @@ export function activate(context: ExtensionContext): void {
 			editorsUnsaved: graph ? !!dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl') : false,
 			linkedAccounts: deployAccounts.linked,
 			unlinkedClouds: deployAccounts.unlinked,
+			...(effectiveVerification ? { targetSummary: effectiveVerification } : {}),
+			...(effectiveState ? { stateSummary: effectiveState } : {}),
+			...(deployTargetInventory ? { inputConflicts: deployTargetInventory.review.conflicts, inputMissing: deployTargetInventory.review.missing } : {}),
+			linkedAccountsDisabled,
 		});
+		const selectedVarFile = graph ? selectedVarFileByArch.get(graph.architectureId) : undefined;
+		const varFiles = deployTargetInventory?.files.map(item => ({ file: item.file, autoLoaded: item.autoLoaded }));
+		const inputSummary = deployReviewed?.inputSummary ?? deployReviewed?.plan.inputSummary ?? (deployTargetInventory
+			? {
+				environment: (effectiveState?.workspace && effectiveState.workspace !== 'unresolved' ? effectiveState.workspace : undefined) ?? deployTargetInventory.environment,
+				...(selectedVarFile ? { selectedFile: selectedVarFile } : {}),
+				autoFiles: deployTargetInventory.files.filter(f => f.autoLoaded).map(f => f.file),
+			}
+			: undefined);
 		return {
 			phase: deployPhase,
 			...(graph ? { architectureId: graph.architectureId } : {}),
@@ -3537,6 +3675,49 @@ export function activate(context: ExtensionContext): void {
 			...(deployFinished ? { finished: deployFinished } : {}),
 			history: deployRuns,
 			...(deployNotice ? { notice: deployNotice } : {}),
+			...(effectiveVerification ? { targetVerification: effectiveVerification } : {}),
+			...(effectiveState ? { stateSummary: effectiveState } : {}),
+			...(detectedEngineLabel ? { engineLabel: detectedEngineLabel } : {}),
+			...(inputSummary ? { inputSummary } : {}),
+			...(varFiles ? { varFiles } : {}),
+			...(selectedVarFile ? { selectedVarFile } : {}),
+			...(deployFocusRowId ? { focusRowId: deployFocusRowId } : {}),
+			coordinator: {
+				runs: coordinatorRuns,
+				...(coordinatorBatches.length ? { batches: coordinatorBatches } : {}),
+				...(coordinatorSelectedRun ? { selectedRun: coordinatorSelectedRun } : {}),
+				...(coordinatorSelectedBatch ? { selectedBatch: coordinatorSelectedBatch } : {}),
+				...(coordinatorBatchEvents.length ? { selectedBatchEvents: coordinatorBatchEvents } : {}),
+				...(coordinatorBatchCursorGap ? { selectedBatchCursorGap: true } : {}),
+				...(() => {
+					const localArchs = (projectControllerRef.current?.current?.architectures ?? [])
+						.filter(item => item.source === 'local');
+					if (!localArchs.length) {
+						return {};
+					}
+					return {
+						batchArchitectures: localArchs.map(item => {
+							const mappedArchId = coordinatorArchIdByLocalId.get(item.architectureId) ?? item.architectureId;
+							const activeRun = coordinatorRuns.find(run => isCoordinatorRunActive(run.status) && (run.architectureId === mappedArchId || run.architectureId === item.architectureId));
+							return {
+								architectureId: item.architectureId,
+								displayName: item.displayName,
+								...(activeRun ? { activeRunId: activeRun.runId } : {}),
+							};
+						}),
+					};
+				})(),
+				operations: coordinatorOperations,
+				...(coordinatorNextOpCursor ? { nextOperationCursor: coordinatorNextOpCursor } : {}),
+				events: coordinatorEvents,
+				...(graph ? { currentSourceRevision: graph.sourceRevision } : {}),
+				...(graph && coordinatorArchIdByLocalId.has(graph.architectureId)
+					? { currentCoordinatorArchitectureId: coordinatorArchIdByLocalId.get(graph.architectureId) }
+					: {}),
+				...(coordinatorUnavailableMessage ? { unavailableMessage: coordinatorUnavailableMessage } : {}),
+				...(coordinatorCursorGap ? { cursorGap: true } : {}),
+				...(coordinatorLoadingMoreOps ? { loadingMoreOps: true } : {}),
+			},
 			now: Date.now(),
 		};
 	}
@@ -3545,6 +3726,836 @@ export function activate(context: ExtensionContext): void {
 	function refreshDeployCenter(): void {
 		if (deployCenterRefresh) { clearTimeout(deployCenterRefresh); }
 		deployCenterRefresh = setTimeout(() => { deployCenterRefresh = undefined; deploymentCenter.update(deployCenterState()); deployPlanPanel.update(planGraphPage()); }, 150);
+	}
+
+	/** Updates only the Deployment Center webview for coordinator updates (never triggers cloud scans or canvas relayout). */
+	function refreshCoordinatorView(): void {
+		if (coordinatorViewRefresh) { clearTimeout(coordinatorViewRefresh); }
+		coordinatorViewRefresh = setTimeout(() => {
+			coordinatorViewRefresh = undefined;
+			deploymentCenter.update(deployCenterState());
+		}, 80);
+	}
+
+	function stopCoordinatorPolling(): void {
+		coordinatorPollGeneration++;
+		if (coordinatorPollTimer) {
+			clearTimeout(coordinatorPollTimer);
+			coordinatorPollTimer = undefined;
+		}
+	}
+
+	function upsertCoordinatorRunSummary(run: CoordinatorRunSnapshot): void {
+		const existing = coordinatorRuns.find(item => item.runId === run.runId);
+		const updated: CoordinatorRunSummary = {
+			type: 'run',
+			runId: run.runId,
+			architectureId: run.architectureId,
+			displayName: run.displayName,
+			status: run.status,
+			sourceRevision: run.sourceRevision,
+			target: run.target,
+			createdAt: run.createdAt ?? existing?.createdAt ?? new Date().toISOString(),
+			updatedAt: run.updatedAt ?? new Date().toISOString(),
+		};
+		coordinatorRuns = [updated, ...coordinatorRuns.filter(item => item.runId !== run.runId)];
+	}
+
+	function upsertCoordinatorBatchSummary(batch: CoordinatorBatchSnapshot): void {
+		const existing = coordinatorBatches.find(item => item.batchId === batch.batchId);
+		const existingByRunId = new Map((existing?.children ?? []).map(child => [child.runId, child]));
+		const updated: CoordinatorBatchSummary = {
+			type: 'batch',
+			batchId: batch.batchId,
+			status: batch.status,
+			createdAt: batch.createdAt ?? existing?.createdAt ?? new Date().toISOString(),
+			updatedAt: batch.updatedAt ?? new Date().toISOString(),
+			children: batch.children.map(child => {
+				const prev = existingByRunId.get(child.runId);
+				return {
+					childKey: child.childKey,
+					runId: child.runId,
+					architectureId: child.architectureId ?? prev?.architectureId ?? child.childKey,
+					displayName: child.displayName ?? prev?.displayName ?? child.childKey,
+					status: child.status,
+				};
+			}),
+		};
+		coordinatorBatches = [updated, ...coordinatorBatches.filter(item => item.batchId !== batch.batchId)];
+	}
+
+	function coordinatorErrorMessage(code: string): string {
+		switch (code) {
+			case 'IDEMPOTENCY_CONFLICT': return l10n.t('This deployment request key was already used with different inputs.');
+			case 'PLAN_MISMATCH': return l10n.t('The deployment plan changed and must be reviewed again before approving.');
+			case 'DEPLOYMENT_UNSAFE': return l10n.t('CloudForge blocked this shared deployment because its targets or state could not be verified safely.');
+			case 'STALE_SOURCE': return l10n.t('The Terraform files changed on disk. Reload the architecture and start a new shared run.');
+			case 'SCOPE_DENIED': return l10n.t('Shared runs are available only for active project architectures in this window.');
+			case 'INVALID_STATE': return l10n.t('This shared deployment action is not valid in the run\'s current state.');
+			case 'SERVICE_UNAVAILABLE': return l10n.t('The shared deployment coordinator is currently unavailable.');
+			case 'CANCELLED': return l10n.t('Cancelled. Nothing was changed.');
+			default: return l10n.t('The CloudForge deployment coordinator could not complete the request.');
+		}
+	}
+
+	async function promptSaveDirtyArchitectureBuffers(graph: ArchitectureGraph): Promise<{ readonly ok: boolean; readonly savedAny: boolean }> {
+		const rootFsPath = resolveActiveArchitectureRoot(graph);
+		const normalizedRoot = rootFsPath ? rootFsPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() + '/' : undefined;
+		const workspaceRoots = (workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() + '/');
+		const isDeploymentInputFile = (filePath: string): boolean => {
+			const normalized = filePath.replace(/\\/g, '/').toLowerCase();
+			return /\.(tf|tofu|tfvars)(\.json)?$/i.test(normalized) || /(?:^|\/)\.terraform\.lock\.hcl$/i.test(normalized);
+		};
+		const dirtyDocs = workspace.textDocuments.filter(doc => {
+			if (!doc.isDirty || doc.uri.scheme !== 'file') {
+				return false;
+			}
+			const normalized = doc.uri.fsPath.replace(/\\/g, '/').toLowerCase();
+			if (normalizedRoot && normalized.startsWith(normalizedRoot)) {
+				return true;
+			}
+			return isDeploymentInputFile(doc.uri.fsPath) && workspaceRoots.some(root => normalized.startsWith(root));
+		});
+		if (!dirtyDocs.length) {
+			return { ok: true, savedAny: false };
+		}
+		const saveLabel = l10n.t('Save & Continue');
+		const fileLabels = dirtyDocs.slice(0, 8).map(doc => {
+			const normalized = doc.uri.fsPath.replace(/\\/g, '/');
+			return normalized.slice(normalized.lastIndexOf('/') + 1) || 'file';
+		});
+		const extra = dirtyDocs.length > fileLabels.length ? l10n.t(' (+{0} more)', dirtyDocs.length - fileLabels.length) : '';
+		const picked = await window.showWarningMessage(
+			l10n.t('Save unsaved Terraform files before starting a shared deployment run?'),
+			{
+				modal: true,
+				detail: l10n.t('CloudForge captures only saved files on disk. Unsaved files: {0}{1}.', fileLabels.join(', '), extra),
+			},
+			saveLabel,
+		);
+		if (picked !== saveLabel) {
+			return { ok: false, savedAny: false };
+		}
+		for (const doc of dirtyDocs) {
+			const saved = await doc.save();
+			if (!saved) {
+				return { ok: false, savedAny: false };
+			}
+		}
+		return { ok: true, savedAny: true };
+	}
+
+	async function buildCoordinatorCloudProviders(workspaceId: string, targetSummary?: TargetVerification): Promise<CoordinatorCloudProviderRef[]> {
+		if (targetSummary?.status === 'localOnly') {
+			return [];
+		}
+		const out: CoordinatorCloudProviderRef[] = [];
+		const seen = new Set<string>();
+		const aliasRe = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+		const pushProvider = (provider: CoordinatorCloudProvider, alias?: string) => {
+			const validAlias = alias && aliasRe.test(alias) ? alias : undefined;
+			const key = `${provider}:${validAlias ?? ''}`;
+			if (seen.has(key) || out.length >= 99) {
+				return;
+			}
+			seen.add(key);
+			out.push(validAlias ? { provider, alias: validAlias } : { provider });
+		};
+		const cloudDests = (targetSummary?.destinations ?? []).filter(
+			dest => (dest.provider === 'azure' || dest.provider === 'aws' || dest.provider === 'google') && dest.status === 'verified',
+		);
+		if (cloudDests.length) {
+			for (const dest of cloudDests) {
+				pushProvider(dest.provider as CoordinatorCloudProvider, dest.alias);
+			}
+			return out;
+		}
+		const fallback = await linkedPlanProviders(workspaceId, targetSummary);
+		for (const provider of fallback) {
+			pushProvider(provider);
+		}
+		return out;
+	}
+
+	async function refreshCoordinatorRuns(): Promise<void> {
+		const res = await callService<unknown>('coordinatorListRuns', { limit: 50 });
+		if (!res.ok) {
+			if (res.error.code === 'SERVICE_UNAVAILABLE') {
+				coordinatorUnavailableMessage = l10n.t('Shared deployment coordinator is unavailable.');
+			} else {
+				coordinatorUnavailableMessage = coordinatorErrorMessage(res.error.code);
+			}
+			refreshCoordinatorView();
+			return;
+		}
+		const parsed = parseCoordinatorListRuns(res.value);
+		if (!parsed) {
+			coordinatorUnavailableMessage = l10n.t('The deployment coordinator returned an invalid runs list.');
+			refreshCoordinatorView();
+			return;
+		}
+		coordinatorUnavailableMessage = undefined;
+		coordinatorRuns = parsed.entries.filter((entry): entry is CoordinatorRunSummary => entry.type === 'run');
+		coordinatorBatches = parsed.entries.filter((entry): entry is CoordinatorBatchSummary => entry.type === 'batch');
+		refreshCoordinatorView();
+	}
+
+	function scheduleCoordinatorPoll(runId: string, gen: number): void {
+		if (coordinatorPollTimer) {
+			clearTimeout(coordinatorPollTimer);
+		}
+		coordinatorPollTimer = setTimeout(() => {
+			coordinatorPollTimer = undefined;
+			void pollSelectedCoordinatorRun(runId, gen);
+		}, 2000);
+	}
+
+	async function refreshSelectedCoordinatorOperations(runId: string, gen: number): Promise<void> {
+		const res = await callService<unknown>('coordinatorGetRun', { runId, operationLimit: 100 });
+		if (gen !== coordinatorPollGeneration || coordinatorSelectedRun?.runId !== runId || !res.ok) {
+			return;
+		}
+		const fetched = parseCoordinatorGetRun(res.value);
+		if (!fetched) {
+			return;
+		}
+		if (!isCoordinatorRunTerminal(coordinatorSelectedRun.status)) {
+			coordinatorSelectedRun = fetched.run;
+		}
+		coordinatorOperations = fetched.operations;
+		coordinatorNextOpCursor = fetched.nextOperationCursor;
+		upsertCoordinatorRunSummary(coordinatorSelectedRun);
+		refreshCoordinatorView();
+	}
+
+	async function pollSelectedCoordinatorRun(runId: string, gen: number): Promise<void> {
+		if (gen !== coordinatorPollGeneration || coordinatorSelectedRun?.runId !== runId || !isCoordinatorRunActive(coordinatorSelectedRun.status)) {
+			return;
+		}
+		const res = await callService<unknown>('coordinatorPollRun', {
+			runId,
+			afterSeq: coordinatorLastSeq,
+			maxEvents: 100,
+		});
+		if (gen !== coordinatorPollGeneration || coordinatorSelectedRun?.runId !== runId) {
+			return;
+		}
+		if (!res.ok) {
+			if (res.error.code === 'SERVICE_UNAVAILABLE') {
+				coordinatorUnavailableMessage = l10n.t('Shared deployment coordinator is unavailable.');
+			}
+			stopCoordinatorPolling();
+			refreshCoordinatorView();
+			return;
+		}
+		const polled = parseCoordinatorPollRun(res.value);
+		if (!polled) {
+			stopCoordinatorPolling();
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid poll update.') };
+			refreshCoordinatorView();
+			return;
+		}
+		const prevStatus = coordinatorSelectedRun.status;
+		const prevPlanDigest = coordinatorSelectedRun.plan?.planDigest;
+		const reconciled = reconcileCoordinatorPoll({
+			run: coordinatorSelectedRun,
+			operations: coordinatorOperations,
+			events: coordinatorEvents,
+			lastSeq: coordinatorLastSeq,
+			cursorGap: coordinatorCursorGap,
+		}, polled);
+		coordinatorSelectedRun = reconciled.run;
+		coordinatorOperations = reconciled.operations;
+		coordinatorEvents = reconciled.events;
+		coordinatorLastSeq = reconciled.lastSeq;
+		coordinatorCursorGap = reconciled.cursorGap === true;
+		upsertCoordinatorRunSummary(reconciled.run);
+		refreshCoordinatorView();
+
+		const enteredApproval = reconciled.run.status === 'awaitingApproval'
+			&& (prevStatus !== 'awaitingApproval' || reconciled.run.plan?.planDigest !== prevPlanDigest || coordinatorOperations.length === 0);
+		if (enteredApproval || polled.cursorGap) {
+			await refreshSelectedCoordinatorOperations(runId, gen);
+			if (gen !== coordinatorPollGeneration || coordinatorSelectedRun?.runId !== runId) {
+				return;
+			}
+		}
+
+		if (isCoordinatorRunTerminal(coordinatorSelectedRun.status)) {
+			stopCoordinatorPolling();
+			return;
+		}
+		scheduleCoordinatorPoll(runId, gen);
+	}
+
+	async function selectCoordinatorRun(runId: string): Promise<void> {
+		stopCoordinatorPolling();
+		const res = await callService<unknown>('coordinatorGetRun', { runId, operationLimit: 100 });
+		if (!res.ok) {
+			deployNotice = { tone: 'error', text: coordinatorErrorMessage(res.error.code) };
+			refreshCoordinatorView();
+			return;
+		}
+		const fetched = parseCoordinatorGetRun(res.value);
+		if (!fetched) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid run snapshot.') };
+			refreshCoordinatorView();
+			return;
+		}
+		coordinatorUnavailableMessage = undefined;
+		coordinatorSelectedBatch = undefined;
+		coordinatorBatchEvents = [];
+		coordinatorBatchLastSeq = 0;
+		coordinatorBatchCursorGap = false;
+		coordinatorSelectedRun = fetched.run;
+		coordinatorOperations = fetched.operations;
+		coordinatorNextOpCursor = fetched.nextOperationCursor;
+		coordinatorEvents = [];
+		coordinatorLastSeq = 0;
+		coordinatorCursorGap = false;
+		coordinatorLoadingMoreOps = false;
+		upsertCoordinatorRunSummary(fetched.run);
+		refreshCoordinatorView();
+		if (isCoordinatorRunActive(fetched.run.status)) {
+			const gen = ++coordinatorPollGeneration;
+			scheduleCoordinatorPoll(runId, gen);
+		}
+	}
+
+	async function loadMoreCoordinatorOperations(runId: string, cursor: string): Promise<void> {
+		if (coordinatorLoadingMoreOps || coordinatorSelectedRun?.runId !== runId) {
+			return;
+		}
+		coordinatorLoadingMoreOps = true;
+		refreshCoordinatorView();
+		const res = await callService<unknown>('coordinatorGetRun', {
+			runId,
+			operationCursor: cursor,
+			operationLimit: 100,
+		});
+		coordinatorLoadingMoreOps = false;
+		if (coordinatorSelectedRun?.runId !== runId) {
+			refreshCoordinatorView();
+			return;
+		}
+		if (!res.ok) {
+			deployNotice = { tone: 'error', text: coordinatorErrorMessage(res.error.code) };
+			refreshCoordinatorView();
+			return;
+		}
+		const fetched = parseCoordinatorGetRun(res.value);
+		if (!fetched) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid operations page.') };
+			refreshCoordinatorView();
+			return;
+		}
+		if (!isCoordinatorRunTerminal(coordinatorSelectedRun.status)) {
+			coordinatorSelectedRun = fetched.run;
+		}
+		const existingRefs = new Set(coordinatorOperations.map(op => op.resourceRef));
+		coordinatorOperations = [
+			...coordinatorOperations,
+			...fetched.operations.filter(op => !existingRefs.has(op.resourceRef)),
+		];
+		coordinatorNextOpCursor = fetched.nextOperationCursor;
+		upsertCoordinatorRunSummary(coordinatorSelectedRun);
+		refreshCoordinatorView();
+	}
+
+	async function startSharedDeploymentRun(graph: ArchitectureGraph): Promise<void> {
+		if (canvas.hasSaveInFlight(graph)) {
+			deployNotice = { tone: 'warn', text: l10n.t('Wait for the Studio save to finish before starting a shared run.') };
+			refreshCoordinatorView();
+			return;
+		}
+		if (canvas.hasUnsavedChangesFor(graph)) {
+			deployNotice = { tone: 'warn', text: l10n.t('Save Studio canvas changes to Terraform before starting a shared run.') };
+			refreshCoordinatorView();
+			return;
+		}
+		const savedBuffers = await promptSaveDirtyArchitectureBuffers(graph);
+		if (!savedBuffers.ok) {
+			return;
+		}
+		let activeGraph = graph;
+		if (savedBuffers.savedAny) {
+			const refreshed = await readArchitecture(graph.workspaceId, graph.architectureId);
+			if (!refreshed) {
+				return;
+			}
+			activeGraph = refreshed;
+		}
+		const effectiveState = deployReviewed?.stateSummary ?? deployReviewed?.plan.stateSummary ?? deployTargetInventory?.stateSummary;
+		const effectiveVerification = deployReviewed?.targetVerification ?? deployReviewed?.plan.targetVerification ?? deployTargetInventory?.targetSummary;
+		const terraformWorkspace = (effectiveState?.workspace && effectiveState.workspace !== 'unresolved' ? effectiveState.workspace : undefined) ?? 'default';
+		const selectedVarFile = selectedVarFileByArch.get(activeGraph.architectureId);
+		const variableFiles = selectedVarFile ? [selectedVarFile] : [];
+		const cloudProviders = await buildCoordinatorCloudProviders(activeGraph.workspaceId, effectiveVerification);
+		const engine = detectedEngineLabel?.startsWith('OpenTofu')
+			? 'openTofu'
+			: detectedEngineLabel?.startsWith('Terraform')
+				? 'terraform'
+				: undefined;
+
+		const res = await callService<unknown>('coordinatorStartRun', {
+			workspaceId: activeGraph.workspaceId,
+			architectureId: activeGraph.architectureId,
+			requestKey: createCoordinatorRequestKey(),
+			expectedSourceRevision: activeGraph.sourceRevision,
+			...(engine ? { engine } : {}),
+			target: {
+				terraformWorkspace,
+				variableFiles,
+				cloudProviders,
+			},
+		});
+		if (!res.ok) {
+			const text = coordinatorErrorMessage(res.error.code);
+			deployNotice = { tone: res.error.code === 'STALE_SOURCE' ? 'warn' : 'error', text };
+			refreshCoordinatorView();
+			if (res.error.code === 'STALE_SOURCE') {
+				await warnAfterStaleReload(activeGraph);
+			} else {
+				void window.showErrorMessage(text);
+			}
+			return;
+		}
+		const started = parseCoordinatorStartRun(res.value);
+		if (!started) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid run response.') };
+			refreshCoordinatorView();
+			return;
+		}
+		coordinatorArchIdByLocalId.set(activeGraph.architectureId, started.run.architectureId);
+		coordinatorUnavailableMessage = undefined;
+		upsertCoordinatorRunSummary(started.run);
+		deployNotice = started.reusedActive
+			? { tone: 'info', text: l10n.t('Opened the active shared run already in progress for this architecture.') }
+			: { tone: 'info', text: l10n.t('Shared deployment run started.') };
+		await selectCoordinatorRun(started.runId);
+		void refreshCoordinatorRuns();
+	}
+
+	async function approveSharedDeploymentRun(runId: string, planDigest: string): Promise<void> {
+		const res = await callService<unknown>('coordinatorApprovePlan', { runId, planDigest });
+		if (!res.ok) {
+			if (res.error.code === 'CANCELLED') {
+				deployNotice = { tone: 'info', text: l10n.t('Approval cancelled. Nothing was changed.') };
+				refreshCoordinatorView();
+				return;
+			}
+			const text = coordinatorErrorMessage(res.error.code);
+			deployNotice = { tone: res.error.code === 'PLAN_MISMATCH' ? 'warn' : 'error', text };
+			refreshCoordinatorView();
+			if (res.error.code === 'PLAN_MISMATCH') {
+				void selectCoordinatorRun(runId);
+			} else {
+				void window.showErrorMessage(text);
+			}
+			return;
+		}
+		const parsed = parseCoordinatorRunEnvelope(res.value);
+		if (!parsed) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid approval response.') };
+			refreshCoordinatorView();
+			return;
+		}
+		coordinatorSelectedRun = parsed.run;
+		upsertCoordinatorRunSummary(parsed.run);
+		deployNotice = { tone: 'info', text: l10n.t('Plan approved. Shared apply is now running.') };
+		refreshCoordinatorView();
+		if (isCoordinatorRunActive(parsed.run.status)) {
+			const gen = ++coordinatorPollGeneration;
+			scheduleCoordinatorPoll(parsed.run.runId, gen);
+		} else {
+			stopCoordinatorPolling();
+		}
+	}
+
+	async function cancelSharedDeploymentRun(runId: string): Promise<void> {
+		const cancelLabel = l10n.t('Cancel Run');
+		const picked = await window.showWarningMessage(
+			l10n.t('Cancel this shared deployment run?'),
+			{
+				modal: true,
+				detail: l10n.t('Cancellation asks the worker to stop, but does not roll back already-applied resources.'),
+			},
+			cancelLabel,
+		);
+		if (picked !== cancelLabel) {
+			return;
+		}
+		const res = await callService<unknown>('coordinatorCancelRun', { runId });
+		if (!res.ok) {
+			const text = coordinatorErrorMessage(res.error.code);
+			deployNotice = { tone: 'error', text };
+			refreshCoordinatorView();
+			void window.showErrorMessage(text);
+			return;
+		}
+		const parsed = parseCoordinatorRunEnvelope(res.value);
+		if (!parsed) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid cancellation response.') };
+			refreshCoordinatorView();
+			return;
+		}
+		if (!coordinatorSelectedRun || coordinatorSelectedRun.runId !== runId || !isCoordinatorRunTerminal(coordinatorSelectedRun.status)) {
+			coordinatorSelectedRun = parsed.run;
+		}
+		upsertCoordinatorRunSummary(coordinatorSelectedRun);
+		deployNotice = { tone: 'warn', text: l10n.t('Cancellation requested. Cancellation does not roll back already-applied resources.') };
+		refreshCoordinatorView();
+		if (isCoordinatorRunTerminal(coordinatorSelectedRun.status)) {
+			stopCoordinatorPolling();
+		}
+	}
+
+	function makeBatchChildKey(displayName: string, used: Set<string>): string {
+		let base = displayName.replace(/[^A-Za-z0-9._:-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+		if (!base || base === '.' || base === '..') {
+			base = 'architecture';
+		}
+		let candidate = base;
+		let suffix = 2;
+		while (used.has(candidate)) {
+			candidate = `${base.slice(0, 48)}-${suffix++}`;
+		}
+		used.add(candidate);
+		return candidate;
+	}
+
+	async function promptSaveDirtyBatchBuffers(
+		projectFolder: Uri | undefined,
+		selectedArchs: readonly { readonly architectureId: string; readonly displayName: string }[],
+	): Promise<{ readonly ok: boolean; readonly savedAny: boolean }> {
+		const archRoots = projectFolder
+			? selectedArchs
+				.filter(arch => isPathComponent(arch.displayName))
+				.map(arch => Uri.joinPath(projectFolder, 'architectures', arch.displayName).fsPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() + '/')
+			: [];
+		const workspaceRoots = (workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() + '/');
+		const isDeploymentInputFile = (filePath: string): boolean => {
+			const normalized = filePath.replace(/\\/g, '/').toLowerCase();
+			return /\.(tf|tofu|tfvars)(\.json)?$/i.test(normalized) || /(?:^|\/)\.terraform\.lock\.hcl$/i.test(normalized);
+		};
+		const dirtyDocs = workspace.textDocuments.filter(doc => {
+			if (!doc.isDirty || doc.uri.scheme !== 'file') {
+				return false;
+			}
+			const normalized = doc.uri.fsPath.replace(/\\/g, '/').toLowerCase();
+			if (archRoots.some(root => normalized.startsWith(root))) {
+				return true;
+			}
+			return isDeploymentInputFile(doc.uri.fsPath) && workspaceRoots.some(root => normalized.startsWith(root));
+		});
+		if (!dirtyDocs.length) {
+			return { ok: true, savedAny: false };
+		}
+		const saveLabel = l10n.t('Save & Continue');
+		const fileLabels = dirtyDocs.slice(0, 8).map(doc => {
+			const normalized = doc.uri.fsPath.replace(/\\/g, '/');
+			return normalized.slice(normalized.lastIndexOf('/') + 1) || 'file';
+		});
+		const extra = dirtyDocs.length > fileLabels.length ? l10n.t(' (+{0} more)', dirtyDocs.length - fileLabels.length) : '';
+		const picked = await window.showWarningMessage(
+			l10n.t('Save unsaved Terraform files before starting a shared deployment batch?'),
+			{
+				modal: true,
+				detail: l10n.t('CloudForge captures only saved files on disk. Unsaved files: {0}{1}.', fileLabels.join(', '), extra),
+			},
+			saveLabel,
+		);
+		if (picked !== saveLabel) {
+			return { ok: false, savedAny: false };
+		}
+		for (const doc of dirtyDocs) {
+			const saved = await doc.save();
+			if (!saved) {
+				return { ok: false, savedAny: false };
+			}
+		}
+		return { ok: true, savedAny: true };
+	}
+
+	function scheduleCoordinatorBatchPoll(batchId: string, gen: number): void {
+		if (coordinatorPollTimer) {
+			clearTimeout(coordinatorPollTimer);
+		}
+		coordinatorPollTimer = setTimeout(() => {
+			coordinatorPollTimer = undefined;
+			void pollSelectedCoordinatorBatch(batchId, gen);
+		}, 2000);
+	}
+
+	async function pollSelectedCoordinatorBatch(batchId: string, gen: number): Promise<void> {
+		if (gen !== coordinatorPollGeneration || coordinatorSelectedBatch?.batchId !== batchId || !isCoordinatorBatchActive(coordinatorSelectedBatch.status)) {
+			return;
+		}
+		const res = await callService<unknown>('coordinatorPollRun', {
+			batchId,
+			afterSeq: coordinatorBatchLastSeq,
+			maxEvents: 100,
+		});
+		if (gen !== coordinatorPollGeneration || coordinatorSelectedBatch?.batchId !== batchId) {
+			return;
+		}
+		if (!res.ok) {
+			if (res.error.code === 'SERVICE_UNAVAILABLE') {
+				coordinatorUnavailableMessage = l10n.t('Shared deployment coordinator is unavailable.');
+			}
+			stopCoordinatorPolling();
+			refreshCoordinatorView();
+			return;
+		}
+		const polled = parseCoordinatorPollBatch(res.value);
+		if (!polled) {
+			stopCoordinatorPolling();
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid batch poll update.') };
+			refreshCoordinatorView();
+			return;
+		}
+		const reconciled = reconcileCoordinatorBatchPoll({
+			batch: coordinatorSelectedBatch,
+			events: coordinatorBatchEvents,
+			lastSeq: coordinatorBatchLastSeq,
+			cursorGap: coordinatorBatchCursorGap,
+		}, polled);
+		coordinatorSelectedBatch = reconciled.batch;
+		coordinatorBatchEvents = reconciled.events;
+		coordinatorBatchLastSeq = reconciled.lastSeq;
+		coordinatorBatchCursorGap = reconciled.cursorGap === true;
+		upsertCoordinatorBatchSummary(reconciled.batch);
+		refreshCoordinatorView();
+
+		if (polled.cursorGap && !polled.snapshot) {
+			const refreshRes = await callService<unknown>('coordinatorGetRun', { batchId });
+			if (gen !== coordinatorPollGeneration || coordinatorSelectedBatch?.batchId !== batchId) {
+				return;
+			}
+			const fetched = refreshRes.ok ? parseCoordinatorBatchEnvelope(refreshRes.value) : undefined;
+			if (fetched && !isCoordinatorBatchTerminal(coordinatorSelectedBatch.status)) {
+				coordinatorSelectedBatch = fetched.batch;
+				upsertCoordinatorBatchSummary(fetched.batch);
+				refreshCoordinatorView();
+			}
+		}
+
+		if (isCoordinatorBatchTerminal(coordinatorSelectedBatch.status)) {
+			stopCoordinatorPolling();
+			void refreshCoordinatorRuns();
+			return;
+		}
+		scheduleCoordinatorBatchPoll(batchId, gen);
+	}
+
+	async function selectCoordinatorBatch(batchId: string): Promise<void> {
+		stopCoordinatorPolling();
+		const res = await callService<unknown>('coordinatorGetRun', { batchId });
+		if (!res.ok) {
+			deployNotice = { tone: 'error', text: coordinatorErrorMessage(res.error.code) };
+			refreshCoordinatorView();
+			return;
+		}
+		const fetched = parseCoordinatorBatchEnvelope(res.value);
+		if (!fetched) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid batch snapshot.') };
+			refreshCoordinatorView();
+			return;
+		}
+		coordinatorUnavailableMessage = undefined;
+		coordinatorSelectedRun = undefined;
+		coordinatorOperations = [];
+		coordinatorNextOpCursor = undefined;
+		coordinatorEvents = [];
+		coordinatorLastSeq = 0;
+		coordinatorCursorGap = false;
+		coordinatorLoadingMoreOps = false;
+		coordinatorSelectedBatch = fetched.batch;
+		coordinatorBatchEvents = [];
+		coordinatorBatchLastSeq = 0;
+		coordinatorBatchCursorGap = false;
+		upsertCoordinatorBatchSummary(fetched.batch);
+		refreshCoordinatorView();
+		if (isCoordinatorBatchActive(fetched.batch.status)) {
+			const gen = ++coordinatorPollGeneration;
+			scheduleCoordinatorBatchPoll(batchId, gen);
+		}
+	}
+
+	async function startSharedDeploymentBatch(selection: readonly { readonly architectureId: string; readonly dependsOn?: string }[]): Promise<void> {
+		const controller = projectControllerRef.current;
+		const project = controller?.current;
+		if (!project) {
+			deployNotice = { tone: 'warn', text: l10n.t('Open a CloudForge project before starting an architecture batch.') };
+			refreshCoordinatorView();
+			return;
+		}
+		const localById = new Map(project.architectures.filter(item => item.source === 'local').map(item => [item.architectureId, item]));
+		const selectedArchs = selection.map(item => localById.get(item.architectureId)).filter((item): item is NonNullable<typeof item> => !!item);
+		if (selectedArchs.length !== selection.length) {
+			deployNotice = { tone: 'warn', text: l10n.t('Shared batches can include only local project architectures.') };
+			refreshCoordinatorView();
+			return;
+		}
+		const activeGraph = provider.getGraph();
+		if (activeGraph && selectedArchs.some(arch => arch.architectureId === activeGraph.architectureId)) {
+			if (canvas.hasSaveInFlight(activeGraph)) {
+				deployNotice = { tone: 'warn', text: l10n.t('Wait for the Studio save to finish before starting a shared batch.') };
+				refreshCoordinatorView();
+				return;
+			}
+			if (canvas.hasUnsavedChangesFor(activeGraph)) {
+				deployNotice = { tone: 'warn', text: l10n.t('Save Studio canvas changes to Terraform before starting a shared batch.') };
+				refreshCoordinatorView();
+				return;
+			}
+		}
+		const savedBuffers = await promptSaveDirtyBatchBuffers(controller?.projectFolder(), selectedArchs);
+		if (!savedBuffers.ok) {
+			return;
+		}
+
+		const engine = detectedEngineLabel?.startsWith('OpenTofu')
+			? 'openTofu'
+			: detectedEngineLabel?.startsWith('Terraform')
+				? 'terraform'
+				: undefined;
+		const usedKeys = new Set<string>();
+		const keyByArchId = new Map<string, string>();
+		const children: {
+			readonly childKey: string;
+			readonly workspaceId: string;
+			readonly architectureId: string;
+			readonly expectedSourceRevision: string;
+			readonly engine?: 'terraform' | 'openTofu';
+			readonly target: {
+				readonly terraformWorkspace: string;
+				readonly variableFiles: readonly string[];
+				readonly cloudProviders: readonly CoordinatorCloudProviderRef[];
+			};
+		}[] = [];
+
+		for (const item of selection) {
+			const arch = localById.get(item.architectureId)!;
+			const archGraph = await readArchitecture(project.workspaceId, item.architectureId);
+			if (!archGraph) {
+				deployNotice = { tone: 'error', text: l10n.t('Could not read architecture {0} before starting the batch.', arch.displayName) };
+				refreshCoordinatorView();
+				return;
+			}
+			const selectedVarFile = selectedVarFileByArch.get(item.architectureId);
+			let archInventory: StudioInputInventory | undefined =
+				activeGraph && activeGraph.architectureId === item.architectureId && activeGraph.sourceRevision === archGraph.sourceRevision
+					? deployTargetInventory
+					: undefined;
+			if (!archInventory) {
+				const inputsRes = await callService<unknown>('studioInput', {
+					workspaceId: project.workspaceId,
+					architectureId: item.architectureId,
+					expectedSourceRevision: archGraph.sourceRevision,
+					action: 'inventory',
+					name: 'inputs',
+					...(selectedVarFile ? { file: selectedVarFile } : {}),
+				});
+				archInventory = inputsRes.ok ? parseStudioInputInventory(inputsRes.value) : undefined;
+			}
+			const terraformWorkspace = (archInventory?.stateSummary?.workspace && archInventory.stateSummary.workspace !== 'unresolved'
+				? archInventory.stateSummary.workspace
+				: undefined) ?? 'default';
+			const variableFiles = selectedVarFile ? [selectedVarFile] : [];
+			const cloudProviders = await buildCoordinatorCloudProviders(project.workspaceId, archInventory?.targetSummary);
+			const childKey = makeBatchChildKey(arch.displayName, usedKeys);
+			keyByArchId.set(item.architectureId, childKey);
+			children.push({
+				childKey,
+				workspaceId: project.workspaceId,
+				architectureId: item.architectureId,
+				expectedSourceRevision: archGraph.sourceRevision,
+				...(engine ? { engine } : {}),
+				target: {
+					terraformWorkspace,
+					variableFiles,
+					cloudProviders,
+				},
+			});
+		}
+
+		const dependencies: { readonly childKey: string; readonly dependsOn: string }[] = [];
+		for (const item of selection) {
+			if (!item.dependsOn) {
+				continue;
+			}
+			const childKey = keyByArchId.get(item.architectureId);
+			const depKey = keyByArchId.get(item.dependsOn);
+			if (!childKey || !depKey || childKey === depKey) {
+				deployNotice = { tone: 'error', text: l10n.t('Invalid batch dependency selection.') };
+				refreshCoordinatorView();
+				return;
+			}
+			dependencies.push({ childKey, dependsOn: depKey });
+		}
+
+		const res = await callService<unknown>('coordinatorStartBatch', {
+			requestKey: createCoordinatorRequestKey(),
+			children,
+			dependencies,
+		});
+		if (!res.ok) {
+			const text = coordinatorErrorMessage(res.error.code);
+			deployNotice = { tone: res.error.code === 'STALE_SOURCE' ? 'warn' : 'error', text };
+			refreshCoordinatorView();
+			void window.showErrorMessage(text);
+			return;
+		}
+		const started = parseCoordinatorStartBatch(res.value);
+		if (!started) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid batch response.') };
+			refreshCoordinatorView();
+			return;
+		}
+		coordinatorUnavailableMessage = undefined;
+		deployNotice = { tone: 'info', text: l10n.t('Shared deployment batch started. Review and approve each child run individually.') };
+		await selectCoordinatorBatch(started.batchId);
+		void refreshCoordinatorRuns();
+	}
+
+	async function cancelSharedDeploymentBatch(batchId: string): Promise<void> {
+		const cancelLabel = l10n.t('Cancel Batch');
+		const picked = await window.showWarningMessage(
+			l10n.t('Cancel this shared deployment batch?'),
+			{
+				modal: true,
+				detail: l10n.t('Cancellation prevents queued children from starting and asks active workers to stop, but does not roll back already-applied resources.'),
+			},
+			cancelLabel,
+		);
+		if (picked !== cancelLabel) {
+			return;
+		}
+		const res = await callService<unknown>('coordinatorCancelRun', { batchId });
+		if (!res.ok) {
+			const text = coordinatorErrorMessage(res.error.code);
+			deployNotice = { tone: 'error', text };
+			refreshCoordinatorView();
+			void window.showErrorMessage(text);
+			return;
+		}
+		const parsed = parseCoordinatorBatchEnvelope(res.value);
+		if (!parsed) {
+			deployNotice = { tone: 'error', text: l10n.t('The deployment coordinator returned an invalid batch cancellation response.') };
+			refreshCoordinatorView();
+			return;
+		}
+		if (!coordinatorSelectedBatch || coordinatorSelectedBatch.batchId !== batchId || !isCoordinatorBatchTerminal(coordinatorSelectedBatch.status)) {
+			coordinatorSelectedBatch = parsed.batch;
+		}
+		upsertCoordinatorBatchSummary(coordinatorSelectedBatch);
+		deployNotice = { tone: 'warn', text: l10n.t('Batch cancellation requested. Queued children will not start; cancellation does not roll back already-applied resources.') };
+		refreshCoordinatorView();
+		if (isCoordinatorBatchTerminal(coordinatorSelectedBatch.status)) {
+			stopCoordinatorPolling();
+		}
+		void refreshCoordinatorRuns();
 	}
 
 	function planGraphPage(): PlanGraphPage {
@@ -3583,7 +4594,7 @@ export function activate(context: ExtensionContext): void {
 			includeContext: deployShowConnected,
 			tiles: planDetails ? planTiles(plan!, deployPhase, planDetails.operations) : [],
 			activity: runActivity({ phase: deployPhase, ...(reviewed ? { preparedAt: reviewed.preparedAt } : {}), ...(deployStartedAt !== undefined && (deployPhase === 'running' || deployPhase === 'finished') ? { startedAt: deployStartedAt } : {}), ...(deployProgress ? { progress: deployProgress } : {}), ...(deployFinished ? { finished: deployFinished } : {}), ...(plan ? { engine: `${plan.engine} ${plan.engineVersion}`.trim() } : {}) }),
-			...(plan ? { target: describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)) } : {}),
+			...(plan ? { target: describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target), stripSignedInFromVerification(reviewed?.targetVerification ?? plan.targetVerification)) } : {}),
 			...(jobStatus(deployPhase, finalState) ? { job: jobStatus(deployPhase, finalState)! } : {}),
 			stages: stageTimeline({ phase: deployPhase, ...(plan ? { plan } : {}), ...(deployPlanStartedAt ? { planStartedAt: deployPlanStartedAt } : {}), ...(reviewed ? { preparedAt: reviewed.preparedAt } : {}), ...(deployStartedAt ? { startedAt: deployStartedAt } : {}), ...(deployProgress ? { progress: deployProgress } : {}), events: deployEvents, ...(finalState ? { finalState } : {}), ...(deployEndedAt ? { endedAt: deployEndedAt } : {}), now: Date.now() }),
 			timings: Object.fromEntries(resourceTimings(deployEvents, deployProgress?.resources)),
@@ -3650,26 +4661,98 @@ export function activate(context: ExtensionContext): void {
 		}
 	}
 
-	/** Account display names for the readiness list (labels and masked ids only, as the service shows them). */
+	function invalidateDeployReview(clearFocus = false): void {
+		deployTargetGeneration++;
+		if (clearFocus) {
+			deployFocusRowId = undefined;
+		}
+		if (deployReviewed && deployPhase === 'planned') {
+			deployReviewed = undefined;
+			deployPhase = 'idle';
+			reviewedProviders = [];
+		}
+	}
+
+	function setSelectedVarFileForArchitecture(architectureId: string, varFile: string | undefined): void {
+		selectedVarFileByArch.set(architectureId, normalizeVarFileName(varFile));
+		invalidateDeployReview(false);
+		void loadDeployAccounts();
+	}
+	onVarFileSelectedHook = setSelectedVarFileForArchitecture;
+
+	/** Target verification and account display names for Deployment Center and Studio, with stale-response protection. */
 	async function loadDeployAccounts(): Promise<void> {
+		const gen = ++deployTargetGeneration;
 		const graph = provider.getGraph();
-		if (!graph) { deployAccounts = { linked: [], unlinked: [] }; refreshDeployCenter(); return; }
-		const used = providersInUse(graph.nodes.map(node => node.resourceType));
-		const listed = used.length ? await callService<unknown>('listCloudConnections', { workspaceId: graph.workspaceId }) : undefined;
-		const connections = listed?.ok ? parseCloudConnections(listed.value) ?? [] : [];
+		if (!graph) {
+			deployAccounts = { linked: [], unlinked: [] };
+			deployTargetInventory = undefined;
+			refreshDeployCenter();
+			return;
+		}
+		const { workspaceId, architectureId, sourceRevision } = graph;
+		const isCurrent = () => gen === deployTargetGeneration
+			&& provider.getGraph()?.architectureId === architectureId
+			&& provider.getGraph()?.sourceRevision === sourceRevision;
+		let chosenVarFile = selectedVarFileByArch.get(architectureId);
+		const inputsRes = await callService<unknown>('studioInput', {
+			workspaceId,
+			architectureId,
+			expectedSourceRevision: sourceRevision,
+			action: 'inventory',
+			name: 'inputs',
+			...(chosenVarFile ? { file: chosenVarFile } : {}),
+		});
+		if (!isCurrent()) { return; }
+		let inventory = inputsRes.ok ? parseStudioInputInventory(inputsRes.value) : undefined;
+		if (!inventory && chosenVarFile) {
+			// The previously selected .tfvars file may have been removed or renamed; reset selection and retry once.
+			selectedVarFileByArch.set(architectureId, undefined);
+			chosenVarFile = undefined;
+			const retryRes = await callService<unknown>('studioInput', {
+				workspaceId,
+				architectureId,
+				expectedSourceRevision: sourceRevision,
+				action: 'inventory',
+				name: 'inputs',
+			});
+			if (!isCurrent()) { return; }
+			inventory = retryRes.ok ? parseStudioInputInventory(retryRes.value) : undefined;
+		}
+		deployTargetInventory = inventory;
+
 		const linked: string[] = [];
 		const unlinked: string[] = [];
-		for (const cloud of used) {
-			const connection = connections.find(item => item.provider === cloud && item.linked);
-			const b = connection?.binding;
-			if (connection && b) {
-				linked.push(`${providerLabel(cloud)}: ${b.label ?? b.subscriptionId ?? b.profile ?? b.projectId ?? 'linked'}`);
-			} else {
-				unlinked.push(providerLabel(cloud));
+		const targetDests = inventory?.targetSummary?.destinations ?? [];
+		const cloudDests = targetDests.filter(dest => dest.provider === 'azure' || dest.provider === 'aws' || dest.provider === 'google');
+		if (cloudDests.length > 0) {
+			for (const dest of cloudDests) {
+				const cloud = dest.provider as CloudProvider;
+				const scopeLabel = `${providerLabel(cloud)}${dest.alias ? ` (${dest.alias})` : ''}`;
+				if (dest.linked !== false && dest.status === 'verified') {
+					linked.push(`${scopeLabel}: ${dest.targetName ?? 'linked'}`);
+				} else {
+					unlinked.push(scopeLabel);
+				}
+			}
+		} else if (!inventory?.targetSummary) {
+			const used = providersInUse(graph.nodes.map(node => node.resourceType));
+			const listed = used.length ? await callService<unknown>('listCloudConnections', { workspaceId }) : undefined;
+			if (!isCurrent()) { return; }
+			const connections = listed?.ok ? parseCloudConnections(listed.value) ?? [] : [];
+			for (const cloud of used) {
+				const connection = connections.find(item => item.provider === cloud && item.linked);
+				const b = connection?.binding;
+				if (connection && b) {
+					linked.push(`${providerLabel(cloud)}: ${b.label ?? b.subscriptionId ?? b.profile ?? b.projectId ?? 'linked'}`);
+				} else {
+					unlinked.push(providerLabel(cloud));
+				}
 			}
 		}
 		deployAccounts = { linked, unlinked };
 		refreshDeployCenter();
+		canvas.postDeployContext(architectureId, buildCanvasDeployContext(workspaceId, architectureId, inventory));
 	}
 
 	function setDeployPhase(phase: DeploymentPhase, notice?: DeploymentCenterState['notice']): void {
@@ -3679,7 +4762,11 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	/** Step 1: plan and keep it for review. Returns the reviewed plan when there is something to apply. */
-	async function planDeployment(graph: ArchitectureGraph, destroy: boolean, varFile?: string): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
+	async function planDeployment(
+		graph: ArchitectureGraph,
+		destroy: boolean,
+		options: { readonly varFile?: string; readonly varFileExplicit?: boolean; readonly standaloneCommand?: boolean } = {},
+	): Promise<{ reviewed: ReviewedPlan; cloudProviders: CloudProvider[] } | undefined> {
 		const verb = destroy ? l10n.t('destroy') : l10n.t('deploy');
 		const refuse = (text: string) => { setDeployPhase('idle', { tone: 'warn', text }); void window.showWarningMessage(text); return undefined; };
 		if (canvas.hasSaveInFlight(graph)) {
@@ -3691,21 +4778,92 @@ export function activate(context: ExtensionContext): void {
 		if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
 			return refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
 		}
-		const inputs = await callService<{ reviewRevision: string; environment: string; review: { missing: string[]; conflicts: string[]; rows: { name: string; sources: string[] }[] } }>('studioInput', {
-			workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision, action: 'inventory', name: 'inputs', ...(varFile ? { file: varFile } : {})
+		const effectiveVarFile = options.varFileExplicit
+			? normalizeVarFileName(options.varFile)
+			: selectedVarFileByArch.get(graph.architectureId);
+		if (options.varFileExplicit) {
+			selectedVarFileByArch.set(graph.architectureId, effectiveVarFile);
+		}
+		const gen = ++deployTargetGeneration;
+		const isStale = () => gen !== deployTargetGeneration
+			|| provider.getGraph()?.architectureId !== graph.architectureId
+			|| provider.getGraph()?.sourceRevision !== graph.sourceRevision;
+		const inputs = await callService<unknown>('studioInput', {
+			workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision, action: 'inventory', name: 'inputs', ...(effectiveVarFile ? { file: effectiveVarFile } : {})
 		});
+		if (isStale()) { return undefined; }
 		if (!inputs.ok) { showServiceError(inputs.error); return undefined; }
-		const { review, reviewRevision } = inputs.value;
-		if (review.conflicts.length || review.missing.length) {
-			const details = [review.conflicts.length ? l10n.t('Conflicting inputs — {0}', review.conflicts.join(', ')) : '', review.missing.length ? l10n.t('Missing inputs — {0}', review.missing.join(', ')) : ''].filter(Boolean);
-			void window.showWarningMessage(l10n.t('Check Studio Variables before planning. {0}', details.join('. ')));
+		const inventory = parseStudioInputInventory(inputs.value);
+		if (!inventory) {
+			return refuse(l10n.t('CloudForge could not parse the deployment input review.'));
+		}
+		deployTargetInventory = inventory;
+		refreshDeployCenter();
+		canvas.postDeployContext(graph.architectureId, buildCanvasDeployContext(graph.workspaceId, graph.architectureId, inventory));
+		const { review, reviewRevision, targetSummary, stateSummary } = inventory;
+		const linkedAccountsDisabled = !workspace.getConfiguration('cloudforge').get<boolean>('plan.useLinkedCloudAccounts', true);
+		if (linkedAccountsDisabled && targetSummary?.status !== 'localOnly') {
+			return refuse(l10n.t('Linked cloud accounts are disabled in settings. Enable cloudforge.plan.useLinkedCloudAccounts to verify cloud targets. Proven local-only roots remain usable.'));
+		}
+		if (stateSummary && isStateSummaryBlocked(stateSummary)) {
+			const firstBlocker = stateSummary.blockers[0]?.message ?? l10n.t('Local state safety verification failed.');
+			const text = l10n.t('Local state safety check blocked planning: {0}', firstBlocker);
+			setDeployPhase('idle', { tone: 'error', text });
+			void window.showWarningMessage(text);
 			return undefined;
 		}
-		if (review.rows.length) {
-			const detail = review.rows.map(row => row.name + ' — ' + row.sources.join(' → ')).join('\n');
-			if (!await window.showInformationMessage(l10n.t('Review saved inputs for {0} · {1}', currentArchitectureName, inputs.value.environment), {
-				modal: true, detail: detail + '\n\n' + l10n.t('Later sources override earlier ones. Only automatic files and the selected variable file are included. Studio previews are excluded. Protected inputs may persist in plans and state.')
+		if (review.conflicts.length || review.missing.length) {
+			const conflictLines = review.conflictDetails.length
+				? review.conflictDetails.map(detail => detail.sources.length ? `${detail.name} (${detail.sources.join(' vs ')})` : detail.name)
+				: review.conflicts;
+			const details = [
+				conflictLines.length ? l10n.t('Conflicting inputs — {0}', conflictLines.join('; ')) : '',
+				review.missing.length ? l10n.t('Missing inputs — {0}', review.missing.join(', ')) : '',
+			].filter(Boolean);
+			const text = l10n.t('Check Studio Variables before planning. {0}', details.join('. '));
+			setDeployPhase('idle', { tone: 'warn', text });
+			void window.showWarningMessage(text);
+			return undefined;
+		}
+		if (targetSummary && (targetSummary.status === 'unresolved' || targetSummary.blockers.length > 0)) {
+			const firstBlocker = targetSummary.blockers[0]?.message ?? l10n.t('Deployment targets could not be verified.');
+			const text = l10n.t('Deployment target verification blocked planning: {0}', firstBlocker);
+			setDeployPhase('idle', { tone: 'error', text });
+			void window.showWarningMessage(text);
+			return undefined;
+		}
+		const autoFiles = inventory.files.filter(f => f.autoLoaded).map(f => f.file);
+		if (review.rows.length || options.standaloneCommand) {
+			const sectionLines: string[] = [];
+			if (effectiveVarFile) {
+				sectionLines.push(l10n.t('Selected variable file: {0}', effectiveVarFile));
+			} else if (options.standaloneCommand) {
+				sectionLines.push(l10n.t('Selected variable file: none (using automatic sources only)'));
+			}
+			sectionLines.push(autoFiles.length
+				? l10n.t('Automatic variable files: {0}', autoFiles.join(', '))
+				: l10n.t('Automatic variable files: none'));
+			if (targetSummary) {
+				const targetDesc = targetSummary.status === 'localOnly'
+					? l10n.t('Local-only (no cloud providers)')
+					: targetSummary.destinations.map(dest => `${dest.providerType ?? dest.provider}${dest.alias ? `.${dest.alias}` : ''}${dest.targetName ? ` (${dest.targetName})` : ''}`).join(', ');
+				sectionLines.push(l10n.t('Targets: {0}', targetDesc || l10n.t('Unverified destination')));
+			}
+			if (stateSummary) {
+				const reuseNote = stateSummary.ownershipStatus === 'owned'
+					? l10n.t(' (reuses existing state; changing .tfvars updates this deployment rather than creating an isolated deployment)')
+					: l10n.t(' (new local state)');
+				sectionLines.push(l10n.t('Local state: {0}{1}', stateSummary.stateLabel, reuseNote));
+			}
+			const actualWorkspace = (stateSummary?.workspace && stateSummary.workspace !== 'unresolved' ? stateSummary.workspace : undefined) ?? inventory.environment;
+			if (review.rows.length) {
+				sectionLines.push('', ...review.rows.map(row => row.name + ' — ' + row.sources.join(' → ') + (row.winningSource ? ` [${row.winningSource}]` : '')));
+			}
+			const detail = sectionLines.join('\n') + '\n\n' + l10n.t('Later sources override earlier ones. Only automatic files and the selected variable file are included. Studio previews are excluded and the Studio environment label has no authority. Protected inputs may persist in plans and state.');
+			if (!await window.showInformationMessage(l10n.t('Review saved inputs for {0} · workspace {1}', currentArchitectureName, actualWorkspace), {
+				modal: true, detail
 			}, l10n.t('Continue to plan'))) { return undefined; }
+			if (isStale()) { return undefined; }
 		}
 		const buffers = captureActiveBuffers(graph);
 		if (!buffers || buffers.incomplete || buffers.dirtyCount) {
@@ -3723,7 +4881,8 @@ export function activate(context: ExtensionContext): void {
 		deployViewingHistory = undefined;
 		deployPlanStartedAt = Date.now();
 		setDeployPhase('planning');
-		const cloudProviders = await linkedPlanProviders(graph.workspaceId);
+		const cloudProviders = await linkedPlanProviders(graph.workspaceId, targetSummary);
+		if (isStale()) { return undefined; }
 		let view: DeploymentView = { architectureId: graph.architectureId, architectureName: currentArchitectureName, destroy, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: Date.now() } };
 		const showView = (next: DeploymentView) => { view = next; canvas.postDeployment(view); };
 		showView(view);
@@ -3741,9 +4900,10 @@ export function activate(context: ExtensionContext): void {
 				expectedSourceRevision: graph.sourceRevision,
 				...(cloudProviders.length ? { cloudProviders } : {}),
 				...(destroy ? { destroy: true } : {}),
-				...(varFile ? { varFile } : {}),
+				...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
 			})
 		);
+		if (isStale()) { return undefined; }
 		if (!prepared.ok) {
 			showView({ ...view, stage: 'planFailed', planDiagnostics: [{ severity: 'error', summary: l10n.t('CloudForge could not prepare the deployment.') }], times: { ...view.times, planFinished: Date.now() } });
 			const code = prepared.error.code;
@@ -3752,7 +4912,8 @@ export function activate(context: ExtensionContext): void {
 				await warnAfterStaleReload(graph);
 				return undefined;
 			}
-			const text = code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
+			const text = code === 'DEPLOYMENT_UNSAFE' ? l10n.t('CloudForge blocked this deployment because its targets or state could not be verified safely.')
+				: code === 'SCOPE_DENIED' ? l10n.t('Deploy runs only on project architectures, not on linked repositories.')
 				: code === 'INVALID_STATE' ? l10n.t('CloudForge could not prepare the deployment. Check that the linked cloud account is signed in, no other deployment is running, and the architecture has no remote backend block (local state only for now).')
 					: code === 'WORKSPACE_UNAVAILABLE' ? l10n.t('No compatible local Terraform or OpenTofu engine was found, or the plan output was unusable. Initialise providers first.')
 						: code === 'LIMIT_EXCEEDED' ? l10n.t('The deployment plan exceeded its time or output limit.')
@@ -3769,13 +4930,27 @@ export function activate(context: ExtensionContext): void {
 			void window.showErrorMessage(text);
 			return undefined;
 		}
+		const effectiveVerification = plan.targetVerification ?? targetSummary;
+		const effectiveState = plan.stateSummary ?? stateSummary;
+		const effectiveInputs = plan.inputSummary ?? {
+			environment: (effectiveState?.workspace && effectiveState.workspace !== 'unresolved' ? effectiveState.workspace : undefined) ?? inventory.environment,
+			...(effectiveVarFile ? { selectedFile: effectiveVarFile } : {}),
+			autoFiles,
+		};
 		showView(viewForPlan(view, plan, Date.now()));
 		deployOutput.clear();
 		deployOutput.append(formatPreparedDeployment(plan, currentArchitectureName));
 		if (plan.status === 'failed') {
 			const first = plan.diagnostics[0]?.summary;
 			const text = first ? l10n.t('The deployment plan failed: {0}', first) : l10n.t('The deployment plan failed. Initialise providers and check the log.');
-			deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+			deployReviewed = {
+				plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(),
+				...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
+				environment: effectiveInputs.environment,
+				...(effectiveVerification ? { targetVerification: effectiveVerification } : {}),
+				...(effectiveState ? { stateSummary: effectiveState } : {}),
+				inputSummary: effectiveInputs,
+			};
 			setDeployPhase('idle', { tone: 'error', text });
 			const openLog = l10n.t('Open Deploy Log');
 			void window.showErrorMessage(text, openLog).then(picked => { if (picked === openLog) { deployOutput.show(true); } });
@@ -3787,7 +4962,21 @@ export function activate(context: ExtensionContext): void {
 			void window.showInformationMessage(text);
 			return undefined;
 		}
-		deployReviewed = { plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now() };
+		if (effectiveState && isStateSummaryBlocked(effectiveState)) {
+			const firstBlocker = effectiveState.blockers[0]?.message ?? l10n.t('Local state safety verification failed.');
+			const text = l10n.t('Local state safety check blocked deployment: {0}', firstBlocker);
+			setDeployPhase('idle', { tone: 'error', text });
+			void window.showErrorMessage(text);
+			return undefined;
+		}
+		deployReviewed = {
+			plan, architectureId: graph.architectureId, architectureName: currentArchitectureName, preparedAt: Date.now(),
+			...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
+			environment: effectiveInputs.environment,
+			...(effectiveVerification ? { targetVerification: effectiveVerification } : {}),
+			...(effectiveState ? { stateSummary: effectiveState } : {}),
+			inputSummary: effectiveInputs,
+		};
 		setDeployPhase('planned');
 		return { reviewed: deployReviewed, cloudProviders };
 	}
@@ -3822,6 +5011,12 @@ export function activate(context: ExtensionContext): void {
 			if (code === 'STALE_SOURCE') {
 				setDeployPhase('idle', { tone: 'warn', text: l10n.t('The Terraform files changed after the plan was reviewed. Plan again.') });
 				await warnAfterStaleReload(graph);
+				return;
+			}
+			if (code === 'DEPLOYMENT_UNSAFE') {
+				const text = l10n.t('CloudForge blocked this deployment because its targets or state could not be verified safely.');
+				setDeployPhase('idle', { tone: 'error', text });
+				void window.showErrorMessage(text);
 				return;
 			}
 			const text = l10n.t('The reviewed plan is no longer valid (expired, replaced, or the signed-in account changed). Review the plan again.');
@@ -3899,13 +5094,14 @@ export function activate(context: ExtensionContext): void {
 		);
 		void context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined);
 		deployEndedAt = Date.now();
-		const record = runFromProgress(reviewed, startedAt, describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target)), final, Date.now(), deployEvents);
+		const record = runFromProgress(reviewed, startedAt, describeTargets(plan.targets.map(({ signedInAs: _omit, ...target }) => target), stripSignedInFromVerification(reviewed.targetVerification ?? plan.targetVerification)), final, Date.now(), deployEvents);
 		deployRuns = recordRun(deployRuns, record);
 		void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
 		deployFinished = record;
 		deployReviewed = undefined;
 		if (final) { deployProgress = final; }
 		setDeployPhase('finished');
+		void loadDeployAccounts();
 		await presentDeploymentResult(final, destroy, reviewed.architectureName);
 	}
 
@@ -3918,7 +5114,13 @@ export function activate(context: ExtensionContext): void {
 			if (saved) { void context.workspaceState.update(DEPLOY_ACTIVE_KEY, undefined); }
 			return;
 		}
-		const reviewed: ReviewedPlan = { plan, architectureId: reviewedRaw.architectureId, architectureName: typeof reviewedRaw.architectureName === 'string' ? reviewedRaw.architectureName : reviewedRaw.architectureId, preparedAt: typeof reviewedRaw.preparedAt === 'number' ? reviewedRaw.preparedAt : saved.startedAt };
+		const reviewed: ReviewedPlan = {
+			plan,
+			architectureId: reviewedRaw.architectureId,
+			architectureName: typeof reviewedRaw.architectureName === 'string' ? reviewedRaw.architectureName : reviewedRaw.architectureId,
+			preparedAt: typeof reviewedRaw.preparedAt === 'number' ? reviewedRaw.preparedAt : saved.startedAt,
+			...(plan.stateSummary ? { stateSummary: plan.stateSummary } : {}),
+		};
 		deployRunPlan = reviewed;
 		deployStartedAt = saved.startedAt;
 		deployPhase = 'running';
@@ -3926,9 +5128,13 @@ export function activate(context: ExtensionContext): void {
 		void followDeployment(saved.workspaceId, reviewed, saved.startedAt);
 	}
 
-	async function deployArchitecture(graph: ArchitectureGraph, destroy: boolean, varFile?: string): Promise<void> {
+	async function deployArchitecture(
+		graph: ArchitectureGraph,
+		destroy: boolean,
+		options: { readonly varFile?: string; readonly varFileExplicit?: boolean; readonly standaloneCommand?: boolean } = {},
+	): Promise<void> {
 		void commands.executeCommand('cloudforge.deploy.focus');
-		const planned = await planDeployment(graph, destroy, varFile);
+		const planned = await planDeployment(graph, destroy, options);
 		if (planned) {
 			deployOutput.show(true);
 			await applyReviewedPlan(graph, planned.reviewed, planned.cloudProviders);
@@ -3976,12 +5182,60 @@ export function activate(context: ExtensionContext): void {
 	let reviewedProviders: readonly CloudProvider[] = [];
 	function onDeployAction(action: DeploymentCenterAction): void {
 		const graph = provider.getGraph();
+		if (typeof action !== 'string') {
+			if (action.type === 'openCloudAccounts') {
+				deployFocusRowId = action.rowId;
+				void commands.executeCommand('cloudforge.openCloudAccounts', action.provider);
+				return;
+			}
+			if (action.type === 'selectSharedRun') {
+				void selectCoordinatorRun(action.runId);
+				return;
+			}
+			if (action.type === 'loadMoreSharedOps') {
+				void loadMoreCoordinatorOperations(action.runId, action.cursor);
+				return;
+			}
+			if (action.type === 'approveSharedRun') {
+				void approveSharedDeploymentRun(action.runId, action.planDigest);
+				return;
+			}
+			if (action.type === 'cancelSharedRun') {
+				void cancelSharedDeploymentRun(action.runId);
+				return;
+			}
+			if (action.type === 'selectSharedBatch') {
+				void selectCoordinatorBatch(action.batchId);
+				return;
+			}
+			if (action.type === 'cancelSharedBatch') {
+				void cancelSharedDeploymentBatch(action.batchId);
+				return;
+			}
+			if (action.type === 'startSharedBatch') {
+				void startSharedDeploymentBatch(action.children);
+				return;
+			}
+			if (!graph) { setDeployPhase('idle', { tone: 'warn', text: l10n.t('Open an architecture first.') }); return; }
+			if (action.type === 'selectVarFile') {
+				if (deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') { return; }
+				setSelectedVarFileForArchitecture(graph.architectureId, action.varFile);
+				return;
+			}
+			if (action.type === 'openFile') {
+				deployFocusRowId = action.rowId;
+				void openSourceLocation(graph.workspaceId, graph.architectureId, graph.sourceRevision, action.file, action.line);
+				return;
+			}
+			return;
+		}
+		if (action === 'refreshSharedRuns') { void refreshCoordinatorRuns(); return; }
 		if (action === 'graph') { void deployPlanPanel.show(); return; }
 		if (action === 'log') { deployOutput.show(true); return; }
 		if (action === 'export') { void exportRun(); return; }
 		if (action === 'discard') {
 			if (deployReviewed && deployPhase === 'planned') {
-				const record = cancelledRun(deployReviewed, describeTargets(deployReviewed.plan.targets.map(({ signedInAs: _omit, ...target }) => target)), Date.now());
+				const record = cancelledRun(deployReviewed, describeTargets(deployReviewed.plan.targets.map(({ signedInAs: _omit, ...target }) => target), stripSignedInFromVerification(deployReviewed.targetVerification ?? deployReviewed.plan.targetVerification)), Date.now());
 				deployRuns = recordRun(deployRuns, record);
 				void context.workspaceState.update(DEPLOY_RUNS_KEY, deployRuns);
 				deployRunPlan = deployReviewed;
@@ -3993,6 +5247,10 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		if (!graph) { setDeployPhase('idle', { tone: 'warn', text: l10n.t('Open an architecture first.') }); return; }
+		if (action === 'startSharedRun') {
+			void startSharedDeploymentRun(graph);
+			return;
+		}
 		if (deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') { return; }
 		if (action === 'plan' || action === 'planDestroy') {
 			void planDeployment(graph, action === 'planDestroy').then(planned => { reviewedProviders = planned?.cloudProviders ?? []; });
@@ -4000,7 +5258,7 @@ export function activate(context: ExtensionContext): void {
 			void applyReviewedPlan(graph, deployReviewed, reviewedProviders);
 		}
 	}
-	const deploymentCenter = createDeploymentCenterView(deployCenterState, onDeployAction, () => { void loadDeployAccounts(); });
+	const deploymentCenter = createDeploymentCenterView(deployCenterState, onDeployAction, () => { void loadDeployAccounts(); void refreshCoordinatorRuns(); });
 	const deployPlanPanel = createDeployPlanPanel(context, planGraphPage, {
 		onAction: action => onDeployAction(action),
 		onContext: value => { deployShowConnected = value; void context.workspaceState.update('cloudforge.deploy.showConnected', value); refreshDeployCenter(); },
@@ -4013,20 +5271,38 @@ export function activate(context: ExtensionContext): void {
 	context.subscriptions.push(
 		deploymentCenter,
 		deployPlanPanel,
+		{ dispose: () => { stopCoordinatorPolling(); if (coordinatorViewRefresh) { clearTimeout(coordinatorViewRefresh); coordinatorViewRefresh = undefined; } } },
 		commands.registerCommand('cloudforge.deploy.openPlanGraph', () => deployPlanPanel.show()),
 		provider.onDidChangeGraph(() => {
 			// A plan belongs to the architecture and source revision it was made for.
 			const graph = provider.getGraph();
-			if (deployReviewed && deployPhase === 'planned' && (!graph || graph.architectureId !== deployReviewed.architectureId)) {
-				deployReviewed = undefined;
-				deployPhase = 'idle';
-			}
+			const switched = !graph || (deployReviewed && graph.architectureId !== deployReviewed.architectureId);
+			invalidateDeployReview(!!switched);
 			void loadDeployAccounts();
 		}),
-		workspace.onDidChangeTextDocument(event => { if (/\.tf(\.json)?$/i.test(event.document.fileName)) { refreshDeployCenter(); } }),
-		workspace.onDidSaveTextDocument(() => refreshDeployCenter()),
+		workspace.onDidChangeTextDocument(event => { if (/\.(tf|tofu|tfvars)(\.json)?$/i.test(event.document.fileName)) { refreshDeployCenter(); } }),
+		workspace.onDidSaveTextDocument(doc => {
+			if (/\.(tf|tofu|tfvars)(\.json)?$/i.test(doc.fileName)) {
+				invalidateDeployReview(false);
+				void loadDeployAccounts();
+			} else {
+				refreshDeployCenter();
+			}
+		}),
+		workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('cloudforge.plan.useLinkedCloudAccounts')) {
+				invalidateDeployReview(false);
+				refreshDeployCenter();
+			}
+		}),
 		commands.registerCommand('cloudforge.openDeploymentCenter', () => commands.executeCommand('cloudforge.deploy.focus')),
-		commands.registerCommand('cloudforge.deploy.plan', () => { const graph = provider.getGraph(); if (graph) { void planDeployment(graph, false).then(planned => { reviewedProviders = planned?.cloudProviders ?? []; }); } }),
+		commands.registerCommand('cloudforge.deploy.plan', () => {
+			const graph = provider.getGraph();
+			if (graph) {
+				const standaloneCommand = !selectedVarFileByArch.has(graph.architectureId);
+				void planDeployment(graph, false, { standaloneCommand }).then(planned => { reviewedProviders = planned?.cloudProviders ?? []; });
+			}
+		}),
 	);
 
 	context.subscriptions.push(commands.registerCommand('cloudforge.deployArchitecture', async (varFileArg?: unknown) => {
@@ -4035,10 +5311,10 @@ export function activate(context: ExtensionContext): void {
 			void window.showInformationMessage(l10n.t('Open an architecture before deploying.'));
 			return;
 		}
-		const varFile = typeof varFileArg === 'string' && !varFileArg.startsWith('.') && !/[<>:"/\\|?*]/.test(varFileArg) && /\.tfvars(\.json)?$/i.test(varFileArg)
-			? varFileArg
-			: undefined;
-		await deployArchitecture(graph, false, varFile);
+		const varFileExplicit = varFileArg !== undefined;
+		const varFile = normalizeVarFileName(varFileArg);
+		const standaloneCommand = !varFileExplicit && !selectedVarFileByArch.has(graph.architectureId);
+		await deployArchitecture(graph, false, { varFile, varFileExplicit, standaloneCommand });
 	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.destroyDeployment', async (varFileArg?: unknown) => {
 		const graph = provider.getGraph();
@@ -4046,10 +5322,10 @@ export function activate(context: ExtensionContext): void {
 			void window.showInformationMessage(l10n.t('Open an architecture before destroying its deployment.'));
 			return;
 		}
-		const varFile = typeof varFileArg === 'string' && !varFileArg.startsWith('.') && !/[<>:"/\\|?*]/.test(varFileArg) && /\.tfvars(\.json)?$/i.test(varFileArg)
-			? varFileArg
-			: undefined;
-		await deployArchitecture(graph, true, varFile);
+		const varFileExplicit = varFileArg !== undefined;
+		const varFile = normalizeVarFileName(varFileArg);
+		const standaloneCommand = !varFileExplicit && !selectedVarFileByArch.has(graph.architectureId);
+		await deployArchitecture(graph, true, { varFile, varFileExplicit, standaloneCommand });
 	}));
 	context.subscriptions.push(commands.registerCommand('cloudforge.runEnginePlan', async () => {
 		const graph = provider.getGraph();
@@ -6239,7 +7515,16 @@ export function activate(context: ExtensionContext): void {
 	// Stage 11: the CloudForge side panel (Project Status, Terraform State, Cloud Connections).
 	const projectChanged = new EventEmitter<void>();
 	context.subscriptions.push(projectChanged, projectControllerRef.current.onDidChange(() => {
+		const nextWorkspaceId = projectControllerRef.current?.current?.workspaceId;
+		if (!nextWorkspaceId || nextWorkspaceId !== lastProjectWorkspaceId) {
+			selectedVarFileByArch.clear();
+			lastProjectWorkspaceId = nextWorkspaceId;
+			deployTargetInventory = undefined;
+			invalidateDeployReview(true);
+			void loadDeployAccounts();
+		}
 		projectChanged.fire();
+		refreshCoordinatorView();
 		canvas.refreshStartScreen();
 	}));
 
@@ -6422,6 +7707,8 @@ export function activate(context: ExtensionContext): void {
 		reloadArchitecture: (workspaceId, architectureId) => reloadOpenArchitecture(workspaceId, architectureId).then(() => undefined),
 		onCloudConnectionsChanged: changed => {
 			clearLiveOfferingsCaches(changed);
+			invalidateDeployReview(false);
+			void loadDeployAccounts();
 			void refreshCloudOpsConnections();
 		},
 		onSignInChecked: (checkedProvider, check) => {
@@ -6642,6 +7929,8 @@ export function activate(context: ExtensionContext): void {
 							}
 							delete cloudOpsDefaultAccounts[msg.provider];
 							clearLiveOfferingsCaches(msg.provider);
+							invalidateDeployReview(false);
+							void loadDeployAccounts();
 							await refreshCloudOpsConnections();
 							await checkCloudOpsSignIn(msg.provider);
 							return;
