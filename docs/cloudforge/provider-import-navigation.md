@@ -54,9 +54,9 @@ Evidence: `extensions/cloudforge/studio/output/provider-import-navigation/{resul
 Use the isolated development-host launch documented in [installed-provider-verification.md](../../extensions/cloudforge/studio/research/installed-provider-verification.md), with the current extension, its own `studio/output/provider-import-navigation/launch.json`, and no Terraform folder needed for this manager-only check. From the repository root:
 
 ```powershell
-$env:PLAYWRIGHT_DIR = 'Z:/CloudForge-Code' # automation tooling only
+$env:PLAYWRIGHT_DIR = 'E:/CloudForge-Code' # automation tooling only
 node extensions/cloudforge/scripts/provider-import-navigation-verify.mts
-$env:CLOUDFORGE_REPO = 'Z:/CloudForge'
+$env:CLOUDFORGE_REPO = 'E:/CloudForge-Backend'
 $extensionTests = Get-ChildItem extensions/cloudforge/test -Filter '*.test.ts' | ForEach-Object FullName
 node --test @extensionTests
 ```

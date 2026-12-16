@@ -229,7 +229,7 @@ Next action after review: integrate this commit onto current main in an owned wo
   - `corepack pnpm --dir extensions/cloudforge/studio run test`: **198/198 PASS** (0 skipped; +4 Phase 4/5 positive+negative suites atop merged 194/194)
   - `corepack pnpm --dir extensions/cloudforge/studio run build` & `node extensions/cloudforge/esbuild.webview.mts`: **PASS**
   - `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts` on `technicalGraphPatterns.ts`, `technicalGraphPatterns.test.ts`, `technicalGraph.ts`, `technical-graph.css`, `package.json`: **PASS** (0 warnings/errors)
-  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **97/97 PASS** (0 skipped)
+  - Extension Node tests (`CLOUDFORGE_REPO=E:/CloudForge-Backend`): **97/97 PASS** (0 skipped)
 - **Exact next action:** once Codex's `codex/provider-editor-coverage` worktree merges to `main`, finish remaining Phase 5/6 items: promote `source-graph` edges in `technicalGraph.ts` with `readResourceValues` field expressions (via `App.tsx` once Codex lands), deduplicate the Phase 1–2 standalone workflow helpers against `technicalGraph.ts`, and run the Windows Edge `technical-view-verify.mjs` + installed Code OSS Phase 6 save/refresh/Undo proof.
 
 ### Technical Graph Rebuild — Phase 2 background workflow, tracing & routing engine (26 November 2026)
@@ -251,7 +251,7 @@ Next action after review: integrate this commit onto current main in an owned wo
   - `corepack pnpm --dir extensions/cloudforge/studio run test`: **173/173 PASS** (0 skipped; +7 Phase 2 tests covering 1/2/6/50/200 attachment scaling, lenses, tracing, troubleshooting, aggregation, port anchors, and route comparison)
   - `corepack pnpm --dir extensions/cloudforge/studio run build` & `node extensions/cloudforge/esbuild.webview.mts`: **PASS**
   - `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts`: **PASS** (0 warnings/errors)
-  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **97/97 PASS** (0 skipped)
+  - Extension Node tests (`CLOUDFORGE_REPO=E:/CloudForge-Backend`): **97/97 PASS** (0 skipped)
 - **Exact next action:** once Claude's Graph View UI improvements merge to `main`, connect these pure Phase 1–2 modules (`projectTechnicalGraph`, `filterTechnicalGraphByLens`, `traceNodeNeighborhood`, `inspectTechnicalGraphNode`, `computeNodeAttachmentLayout`, `computeTechnicalEdgeRoute`) into the contextual details pane and begin **Phase 3** (dedicated `TechnicalGraph` renderer extraction + D3/Canvas vs React Flow/ELK benchmark on identical fixtures).
 
 ### Technical Graph Rebuild — Phase 1 completed (26 November 2026)
@@ -273,7 +273,7 @@ Next action after review: integrate this commit onto current main in an owned wo
   - `corepack pnpm --dir extensions/cloudforge/studio run test`: **166/166 PASS** (0 skipped; 6 new Phase 1 contract tests covering zero-mutation deep-freeze invariant, structural vs visual grouping + bounded peer-keyed ports, `FileResourceValues` expression extraction + explicit unknowns, schema version + current/stale plan & validate revision binding, Tarjan SCC cycles + pin pruning, multi-provider AWS/GCP/K8s + positive/negative hub-spoke patterns)
   - `corepack pnpm --dir extensions/cloudforge/studio run build` & `node extensions/cloudforge/esbuild.webview.mts`: **PASS**
   - `node build/oxlint.ts` & `node --experimental-strip-types build/hygiene.ts` on all touched files: **PASS**
-  - Extension Node tests (`CLOUDFORGE_REPO=Z:/CloudForge`): **97/97 PASS** (0 skipped)
+  - Extension Node tests (`CLOUDFORGE_REPO=E:/CloudForge-Backend`): **97/97 PASS** (0 skipped)
   - Note: `research:verify` was not re-verified in this fresh worktree because `output/provider-research/` is gitignored; prior 88/88 hash verification remains inherited from the main integration entry below. No Rust, protocol, dependency, or Windows installer changes were made in this slice.
 - **Remaining Phase 1 / Phase 2 gaps & exact next action:**
   - AWS research source version applicability (`6.73.1` vs research revision) and Kubernetes Terraform provider adapter remain explicitly flagged as unknowns (`unverified-schema-version`, `kubernetes-manifest-unmapped`) until version-matched live schemas or a dedicated K8s adapter are supplied.
@@ -544,7 +544,7 @@ corepack pnpm --dir extensions/cloudforge/studio run check
 corepack pnpm --dir extensions/cloudforge/studio run test
 corepack pnpm --dir extensions/cloudforge/studio run build
 # Point this at the matching, separately owned Rust checkout for fixture tests.
-$env:CLOUDFORGE_REPO = 'Z:/CloudForge'
+$env:CLOUDFORGE_REPO = 'E:/CloudForge-Backend'
 $extensionTests = @(rg --files extensions/cloudforge/test -g '*.test.ts')
 node --test @extensionTests
 ```

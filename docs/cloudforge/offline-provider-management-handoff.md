@@ -4,7 +4,7 @@
 
 ## Ownership
 
-- Repository: fXrazor/cloudforge-code (`Z:/CloudForge-Code` Git common repository).
+- Repository: fXrazor/cloudforge-code (`E:/CloudForge-Code` Git common repository).
 - Isolated worktree: `C:/Users/dalep/.codex/worktrees/release-readiness/CloudForge-Code`; retained the tool-created path after Dale selected the offline-provider workstream.
 - Branch: `codex/offline-provider-management-spec`, based on `5b66f85cdba4564d2c4f8cf076714edcd0306785` (the locally available `origin/main` when this work began; no remote freshness claim).
 - This pass owns only these two documentation files and its root HANDOFF entry. No product code, configuration, dependencies, service, protocol or installer changes.

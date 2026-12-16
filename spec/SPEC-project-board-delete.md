@@ -24,7 +24,7 @@ Success looks like: a user can delete an architecture they no longer want withou
 ```
 Type check (ext):   npx tsc -p extensions/cloudforge/tsconfig.json --noEmit
 Type check (studio): npx tsc --noEmit   (in extensions/cloudforge/studio)
-Test (ext):         CLOUDFORGE_REPO=Z:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts
+Test (ext):         CLOUDFORGE_REPO=E:\CloudForge-Backend node --test extensions/cloudforge/test/*.test.ts
 Test (studio):      node --test src/*.test.ts   (in extensions/cloudforge/studio)
 Bundle:             node extensions/cloudforge/esbuild.mts
 ```

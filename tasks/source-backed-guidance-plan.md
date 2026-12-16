@@ -54,6 +54,6 @@
    - Studio `check` (`tsc --noEmit`) & `build:webview` (`node build.ts --stage-media`)
    - Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` & `esbuild.mts`
    - Full Studio unit tests (45 files)
-   - Full Extension unit tests (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 42 files)
+   - Full Extension unit tests (`CLOUDFORGE_REPO=E:\CloudForge-Backend`, 42 files)
    - `git diff --check`
 4. Update `GATE-A-DECISIONS.md` and `HANDOFF.md`, commit, push, open PR, and merge into `origin/main`.

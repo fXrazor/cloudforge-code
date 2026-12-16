@@ -52,7 +52,7 @@
 2. **GREEN:** Implement `tflintScan.ts`, `tflintRunner.ts`, and wire commands/settings/Problems/error-dot aggregation.
 3. **Full Fresh Verification:**
    - Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` & `node extensions/cloudforge/esbuild.mts`
-   - Full Extension unit tests (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 43 files)
+   - Full Extension unit tests (`CLOUDFORGE_REPO=E:\CloudForge-Backend`, 43 files)
    - Studio `check`, `build:webview`, and full Studio unit tests (46 files)
    - `package.json` / `package.nls.json` JSON validation & `git diff --check`
 4. **Handoff & Merge:** Update `HANDOFF.md`, commit, push, open PR, and merge into `origin/main`.

@@ -24,12 +24,12 @@
 #
 # Needs: Node, the repo's node_modules (pnpm install), Studio's node_modules
 # (pnpm install in extensions/cloudforge/studio), and for -Service a Rust toolchain and a
-# CloudForge-Backend checkout (-ServiceRepo, default: ..\CloudForge-Backend beside this repo).
+# CloudForge-Backend checkout (-ServiceRepo, default: E:\CloudForge-Backend).
 
 [CmdletBinding()]
 param(
 	[string]$InstallDir,
-	[string]$ServiceRepo,
+	[string]$ServiceRepo = 'E:\CloudForge-Backend',
 	[switch]$Service,
 	[switch]$ServiceOnly,
 	[switch]$Status,
@@ -153,7 +153,6 @@ if (-not $ServiceOnly) {
 }
 
 if ($Service -or $ServiceOnly) {
-	if (-not $ServiceRepo) { $ServiceRepo = Join-Path (Split-Path $repo -Parent) 'CloudForge-Backend' }
 	if (-not (Test-Path -LiteralPath (Join-Path $ServiceRepo 'service\Cargo.toml'))) {
 		throw "No backend checkout at $ServiceRepo. Pass -ServiceRepo with the CloudForge-Backend folder."
 	}
@@ -161,21 +160,19 @@ if ($Service -or $ServiceOnly) {
 	$manifest = Get-Content -LiteralPath (Join-Path $serviceFolder 'manifest.json') -Raw | ConvertFrom-Json
 	$desktopCommit = (Get-Content -LiteralPath (Join-Path $app 'product.json') -Raw | ConvertFrom-Json).commit
 	$serviceCommit = (& git -C $ServiceRepo rev-parse HEAD | Out-String).Trim()
+	if ($LASTEXITCODE -ne 0 -or $serviceCommit -notmatch '^[0-9a-f]{40}$') { throw "Unable to identify the service commit in $ServiceRepo." }
+	$targetDir = Join-Path 'E:\CFStage' ("svc-" + $serviceCommit.Substring(0, 12))
 	Write-Step "Building the service at $serviceCommit (protocol $($manifest.protocolVersion))..."
 	Push-Location (Join-Path $ServiceRepo 'service')
 	try {
 		$env:CLOUDFORGE_SERVICE_COMMIT = $serviceCommit
-		& cargo build --release --locked
+		& cargo build --release --locked --target-dir $targetDir
 		if ($LASTEXITCODE -ne 0) { throw "Service build failed (exit $LASTEXITCODE)." }
 	} finally {
 		Remove-Item Env:\CLOUDFORGE_SERVICE_COMMIT -ErrorAction SilentlyContinue
 		Pop-Location
 	}
-	# The service crate may have its own target folder or share the workspace's.
-	$exe = 'service\target\release\cloudforge-service.exe', 'target\release\cloudforge-service.exe' |
-		ForEach-Object { Join-Path $ServiceRepo $_ } | Where-Object { Test-Path -LiteralPath $_ } |
-		Get-Item | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-	if (-not $exe) { throw "Built service exe not found under $ServiceRepo." }
+	$exe = Get-Item -LiteralPath (Join-Path $targetDir 'release\cloudforge-service.exe')
 	if (-not (Test-Path -LiteralPath "$serviceFolder.installer")) {
 		Copy-Item -LiteralPath $serviceFolder -Destination "$serviceFolder.installer" -Recurse
 	}

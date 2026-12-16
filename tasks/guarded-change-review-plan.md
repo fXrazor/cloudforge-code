@@ -79,6 +79,6 @@
    - Full Studio unit test suite (all 44 files sequentially on Windows Node 24)
    - Studio `check` (`tsc --noEmit`) & `build:webview` (`node build.ts --stage-media`)
    - Extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` & `esbuild.mts`
-   - Full Extension unit test suite (`CLOUDFORGE_REPO=Z:\CloudForge-Backend`, 41 files)
+   - Full Extension unit test suite (`CLOUDFORGE_REPO=E:\CloudForge-Backend`, 41 files)
    - `git diff --check`
 5. **Handoff & Merge:** Update `docs/cloudforge/terraform-workspace/GATE-A-DECISIONS.md` and `HANDOFF.md`, commit, push, open PR, and merge into `fXrazor/cloudforge-code:main`.

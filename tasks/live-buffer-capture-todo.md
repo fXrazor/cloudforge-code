@@ -48,7 +48,7 @@ Spec: [SPEC-live-buffer-capture.md](../spec/SPEC-live-buffer-capture.md)
 **Verification:**
 - [x] Typecheck succeeds: `.\node_modules\.bin\tsc.cmd -p extensions\cloudforge\tsconfig.json --noEmit`
 - [x] Bundle succeeds: `node extensions\cloudforge\esbuild.mts`
-- [x] Full extension suite passes: `$env:CLOUDFORGE_REPO = 'Z:\CloudForge-Backend'; $files = (Get-ChildItem extensions\cloudforge\test\*.test.ts).FullName; node --test $files`
+- [x] Full extension suite passes: `$env:CLOUDFORGE_REPO = 'E:\CloudForge-Backend'; $files = (Get-ChildItem extensions\cloudforge\test\*.test.ts).FullName; node --test $files`
 - [x] Diff hygiene passes: `git diff --check`
 
 **Dependencies:** Task 1

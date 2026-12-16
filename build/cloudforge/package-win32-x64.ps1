@@ -15,7 +15,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPath
+# Gulp emits the payload beside the checkout and Inno writes under the checkout.
+$stageRoot = 'E:\CFStage'
+if ((Split-Path -Parent $repo) -ne $stageRoot) {
+    throw "Package from a clean checkout directly under $stageRoot (for example $stageRoot\code-<shortsha>)."
+}
 $service = (Resolve-Path -LiteralPath $ServiceExecutable).ProviderPath
+if (-not $service.StartsWith("$stageRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Pass a service executable staged under $stageRoot."
+}
 $hash = (Get-FileHash -LiteralPath $service).Hash.ToLowerInvariant()
 if ($hash -cne $ServiceSha256) {
     throw "The service SHA-256 is $hash. Expected $ServiceSha256."
@@ -37,7 +45,7 @@ try {
         if (-not $SignTimestampUrl -or $SignTimestampUrl -notmatch '^https://') {
             throw 'Pass an https:// RFC 3161 timestamp server URL in -SignTimestampUrl.'
         }
-        $signedTemp = Join-Path ([IO.Path]::GetTempPath()) ("cloudforge-service-signed-" + [guid]::NewGuid().ToString('N') + '.exe')
+        $signedTemp = Join-Path $stageRoot ("cloudforge-service-signed-" + [guid]::NewGuid().ToString('N') + '.exe')
         Copy-Item -LiteralPath $service -Destination $signedTemp -Force
         & $signTool sign /fd SHA256 /sha1 $SignCertificateThumbprint /tr $SignTimestampUrl /td SHA256 /v $signedTemp
         if ($LASTEXITCODE -ne 0) {

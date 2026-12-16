@@ -56,7 +56,7 @@ All commands run from the worktree root (`E:\Orca\CloudForge-Code\swordtail`):
 node --test extensions\cloudforge\test\bufferSnapshot.test.ts
 
 # Run full CloudForge extension unit test suite
-$env:CLOUDFORGE_REPO = 'Z:\CloudForge-Backend'; $files = (Get-ChildItem extensions\cloudforge\test\*.test.ts).FullName; node --test $files
+$env:CLOUDFORGE_REPO = 'E:\CloudForge-Backend'; $files = (Get-ChildItem extensions\cloudforge\test\*.test.ts).FullName; node --test $files
 
 # Bundle the extension with esbuild
 node extensions\cloudforge\esbuild.mts
@@ -133,7 +133,7 @@ export interface CapturedBufferEntry {
 - Distinguish `diskSourceRevision` from composite buffer `snapshotKey` everywhere.
 
 ### Ask First
-- Adding any Backend JSON-RPC method or modifying `docs/protocol/cloudforge-service-v1.md` / `Z:\CloudForge-Backend`.
+- Adding any Backend JSON-RPC method or modifying `docs/protocol/cloudforge-service-v1.md` / `E:\CloudForge-Backend`.
 - Changing Studio webview UI or installing `extensions/cloudforge/studio/node_modules`.
 - Automatically saving dirty VS Code editor buffers on the user's behalf.
 

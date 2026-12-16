@@ -179,7 +179,7 @@ export function registryDisplayName(addressOrHost: string): string {
 - Run `tsc --noEmit`, `node --check`, and the full extension test suite before finishing any implementation slice.
 
 ### Ask First
-- Adding any new Backend JSON-RPC method, modifying `docs/protocol/cloudforge-service-v1.md`, or touching `Z:\CloudForge-Backend`.
+- Adding any new Backend JSON-RPC method, modifying `docs/protocol/cloudforge-service-v1.md`, or touching `E:\CloudForge-Backend`.
 - Shipping any official HashiCorp Terraform or OpenTofu trademarked logo SVG (requires written/confirmed brand rights clearance first).
 - Adding any new npm/pnpm dependency.
 - Creating a second Activity Bar container instead of split views under `cloudforge-providers`.

@@ -41,7 +41,7 @@ Reviewed desktop `origin/main` at `755f42ec16ea381561c3c8d52403d3058a330b47`. Re
 - Terraform workspace M2–M7 and opt-in linting: the latest [M7 verification report](terraform-workspace/M7-VERIFICATION-REPORT.md) and Gate G entry supersede earlier “Next: implement” instructions. Keep genuine native/manual/release gaps distinct.
 - Complex literal controls and source-preserving form merge already exist in `LiteralFields.tsx`, `formDefinition.ts`, and `liveSchema.ts`. Unchecked C1–C3 boxes alone are not proof these functions are missing.
 - Technical Graph module drill-down was implemented; the later entry in `studio/STUDIO-CONTINUATION-2026-11-25.md:146` supersedes its older open-module checklist at `:429`.
-- Backend online package lifecycle is recorded as implemented in `Z:/CloudForge-Backend/HANDOFF.md` and active in its canonical protocol. Desktop wiring and the actual packaged service version still require verification; do not create the obsolete proposed `downloadTemplate` operation just because the old desktop handoff names it.
+- Backend online package lifecycle is recorded as implemented in `E:/CloudForge-Backend/HANDOFF.md` and active in its canonical protocol. Desktop wiring and the actual packaged service version still require verification; do not create the obsolete proposed `downloadTemplate` operation just because the old desktop handoff names it.
 
 ## Audit handoff
 

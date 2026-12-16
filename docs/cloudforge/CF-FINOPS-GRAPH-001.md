@@ -16,7 +16,7 @@ The rate table cannot establish a VM price, regional savings, total bill or GBP 
 | Authoring role | Principal software architecture and design engineer |
 | Parent system | CloudForge desktop cloud architecture / IaC workspace |
 | Suggested location | `docs/cloudforge/CF-FINOPS-GRAPH-001.md` (resolved to the existing CloudForge documentation convention) |
-| Applicable repositories | `Z:\CloudForge-Code` and `Z:\CloudForge-Backend` |
+| Applicable repositories | `E:\CloudForge-Code` and `E:\CloudForge-Backend` |
 | Dependencies | Existing graph model, resource/provider catalogues, project persistence, desktop shell, backend service, design tokens and handoff process |
 | Approval | Project owner; architecture and design decisions recorded before implementation |
 | Normative language | MUST = mandatory; SHOULD = recommended unless an ADR justifies deviation; MAY = optional |

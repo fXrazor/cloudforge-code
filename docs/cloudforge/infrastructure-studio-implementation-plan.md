@@ -285,7 +285,7 @@ Each phase is an independently reviewable slice. Effort is relative, with M for 
 
 #### Approved app-scoped deployment slice
 
-The approved V1 deployment slice is tracked with the Backend design and task plan in `Z:\CloudForge-Backend\tasks\plan.md`. The implementation worktrees were removed after their documentation commits reached `main`; create fresh isolated worktrees from the current repository revisions when implementation resumes. The design addresses long-running deployments across multiple open windows without adding a machine service or requiring user-managed infrastructure.
+The approved V1 deployment slice is tracked with the Backend design and task plan in `E:\CloudForge-Backend\tasks\plan.md`. The implementation worktrees were removed after their documentation commits reached `main`; create fresh isolated worktrees from the current repository revisions when implementation resumes. The design addresses long-running deployments across multiple open windows without adding a machine service or requiring user-managed infrastructure.
 
 - Electron main owns one app-scoped Rust coordinator; existing workspace sidecars remain per-window. Supervised Terraform/OpenTofu workers exist only while work is active.
 - The Stage 13 protocol and fixtures are reviewed and locked. Runs are shared across windows; duplicate active runs for the same architecture/target are prevented. Batches use explicit dependencies, and each eligible child gets its own plan and approval only after its prerequisites complete.

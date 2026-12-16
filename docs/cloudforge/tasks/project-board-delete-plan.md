@@ -12,7 +12,7 @@ Desktop:  client.deleteArchitecture → controller.deleteArchitecture → comman
           → gallery message/action → board-view health → layout CSS → tests
 ```
 
-## Backend (CloudForge-Backend, Z:\CloudForge-Backend)
+## Backend (CloudForge-Backend, E:\CloudForge-Backend)
 
 1. **Protocol doc** — add a `deleteArchitecture { workspaceId, architectureId }` row to `docs/protocol/cloudforge-service-v1.md`, modeled on `renameArchitecture`: returns the project result + `deletedArchitectureId`; removes `architectures/<name>/` for a local architecture (staged remove, create-new inverse) or the linked entry for a linked one; faults `SCOPE_DENIED` (unknown), `INVALID_STATE` (no project), `WORKSPACE_UNAVAILABLE`. Note it does not touch other architectures' files or recovery history.
 2. **Rust method** — `delete_architecture` in `service/src/workspace/project.rs`, mirroring `rename_architecture`'s grant lookup + local/linked split; local path removes the architecture directory via the guarded store; linked path removes the `linkedArchitectures[]` marker entry and rewrites the marker. Update the in-grant `architectures` list.

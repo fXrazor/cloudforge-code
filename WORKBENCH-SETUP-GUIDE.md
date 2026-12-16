@@ -8,7 +8,7 @@
 - **Profile:** Isolated throwaway profile
 
 ### 2. Rust Backend Service
-- **Location:** `Z:\CloudForge-Backend`
+- **Location:** `E:\CloudForge-Backend`
 - **Build:** Follow `HANDOFF.md` instructions
 - **Service:** CloudForge Rust service for graph/validation
 - **Ports:** As specified in backend handoff documentation
@@ -19,7 +19,7 @@
 - **Environment:** Isolated profile (`--profile github`)
 
 ### 4. Backend Service Startup
-From `Z:\CloudForge-Backend`:
+From `E:\CloudForge-Backend`:
 ```powershell
 # Follow HANDOFF.md for specific instructions
 # Typically:
@@ -28,7 +28,7 @@ cargo build --release
 ```
 
 ### 5. Launch Sequence
-1. **Start Rust backend** (from `Z:\CloudForge-Backend`)
+1. **Start Rust backend** (from `E:\CloudForge-Backend`)
 2. **Launch Code OSS** with isolated profile:
    ```powershell
    code --profile github --disable-gpu
@@ -67,7 +67,7 @@ cargo build --release
 | Port conflicts | Port already in use | Use different debug profile |
 
 ### 8. Quick Start Checklist
-- [ ] Rust backend running (`Z:\CloudForge-Backend`)
+- [ ] Rust backend running (`E:\CloudForge-Backend`)
 - [ ] Code OSS launched with `--profile github`
 - [ ] CloudForge extension loaded (no red errors)
 - [ ] Can select a resource and see forms

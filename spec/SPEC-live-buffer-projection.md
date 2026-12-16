@@ -58,7 +58,7 @@ All commands run from `E:\Orca\CloudForge-Code\swordtail`:
 # Extension typecheck, bundle & unit tests
 .\node_modules\.bin\tsc.cmd -p extensions\cloudforge\tsconfig.json --noEmit
 node extensions\cloudforge\esbuild.mts
-# Focused + full 41-file extension test suite (CLOUDFORGE_REPO=Z:\CloudForge-Backend)
+# Focused + full 41-file extension test suite (CLOUDFORGE_REPO=E:\CloudForge-Backend)
 
 # Studio typecheck, build & unit tests
 corepack pnpm --dir extensions/cloudforge/studio check

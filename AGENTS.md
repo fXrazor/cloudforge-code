@@ -8,7 +8,7 @@ For detailed project overview, architecture, coding guidelines, and validation s
 
 This repository owns the Windows Code OSS desktop, its built-in TypeScript extension, product identity, and installer. [CloudForge Backend](https://github.com/fXrazor/cloudforge-backend) owns the Rust service, workspace authorization, and guarded filesystem and process operations. The installer bundles the matching Rust executable as a child process supervised by Code OSS.
 
-Start with [HANDOFF.md](HANDOFF.md) and the adjacent CloudForge Backend checkout at Z:\CloudForge-Backend. Read the [backend handoff](Z:/CloudForge-Backend/HANDOFF.md) and the [canonical service protocol](Z:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md). A product build records the exact service commit, protocol version, architecture, and executable SHA-256 it packages.
+Start with [HANDOFF.md](HANDOFF.md) and the adjacent CloudForge Backend checkout at E:\CloudForge-Backend. Read the [backend handoff](E:/CloudForge-Backend/HANDOFF.md) and the [canonical service protocol](E:/CloudForge-Backend/docs/protocol/cloudforge-service-v1.md). A product build records the exact service commit, protocol version, architecture, and executable SHA-256 it packages.
 
 Use the Node and pnpm versions pinned in this checkout. Install dependencies with `corepack pnpm install --frozen-lockfile`. Follow the upstream Copilot instructions for coding, layering, and targeted verification. Keep the two build toolchains independent. Use isolated worktrees for implementation and record the repository, branch, revision, file ownership, and checks in the handoff.
 
@@ -18,8 +18,8 @@ Prefer supported Workbench extension contributions for the UI. Keep workspace gr
 
 - The shipped CloudForge product is one installable Code OSS desktop packaged with its Rust service. The repositories are separate source boundaries, not separate installed apps.
 - New desktop UI, product UX, Workbench contributions, Code OSS product configuration, and installer work belong in this repository.
-- Rust service and core changes belong in the adjacent CloudForge Backend repository at Z:\CloudForge-Backend.
-- The retired Tauri app is available for reference in Z:\CloudForge-Tauri-Legacy. Shipped desktop behavior belongs in this Code OSS repository.
+- Rust service and core changes belong in the adjacent CloudForge Backend repository at E:\CloudForge-Backend.
+- The retired Tauri app is available for reference at the backend Git tag `tauri-final`. Shipped desktop behavior belongs in this Code OSS repository.
 - Follow the current approval scope in the handoffs and canonical protocol.
 - Cross-repository work requires one named integration owner. Keep desktop and Rust implementation in separate worktrees and coordinate only through the canonical protocol and recorded revision/manifest.
 
@@ -34,14 +34,14 @@ Read the [repository map](docs/cloudforge/repository-map.md) and [service artifa
 - Follow the upstream validation guidance below. Run the smallest checks appropriate to the change; documentation work does not require rebuilding Code OSS. Distinguish newly verified results from results inherited from another handoff.
 - Update `HANDOFF.md` with the branch/worktree, source revision, files changed, checks, remaining gaps, and exact next action. Product releases also record the Rust commit, protocol version, extension inventory, and installer checksum.
 
-## Build, upgrade, and installer staging (`Z:\CFStage`)
+## Build, upgrade, and installer staging (`E:\CFStage`)
 
-Always use `Z:\CFStage` for desktop packaging, release service builds, upgrade staging, and installer outputs — **never** build or leave packaged desktop payloads (`VSCode-win32-x64`) or installers (`CloudForgeSetup-x64*.exe`) inside Orca worktrees on `E:`.
+Always use `E:\CFStage` for desktop packaging, release service builds, upgrade staging, and installer outputs — **never** build or leave packaged desktop payloads (`VSCode-win32-x64`) or installers (`CloudForgeSetup-x64*.exe`) inside Orca worktrees on `E:`.
 
-- **Desktop packaging worktrees & payloads:** stage clean packaging checkouts under `Z:\CFStage\code-<shortsha>` (so `package-win32-x64.ps1` emits its sibling `Z:\CFStage\VSCode-win32-x64`) and keep build logs in `Z:\CFStage\`.
-- **Installer destination prompt:** before copying or publishing a built installer, **always ask the user** where they want the installer placed (e.g., a new versioned file like `Z:\CFStage\CloudForgeSetup-x64-<shortsha>.exe`, another folder, or overwriting the latest `Z:\CFStage\CloudForgeSetup-x64.exe`).
-- **Service release builds:** build/stage release `cloudforge-service.exe` under `Z:\CFStage\svc-<shortsha>` / `Z:\CFStage\service-<shortsha>`.
-- **Dev upgrades & smoke:** use `Z:\CFStage` for staged upgrade/smoke artifacts and record the exact `Z:\CFStage` installer path, desktop commit, service commit, and SHA-256 checksums in `HANDOFF.md`.
+- **Desktop packaging worktrees & payloads:** stage clean packaging checkouts under `E:\CFStage\code-<shortsha>` (so `package-win32-x64.ps1` emits its sibling `E:\CFStage\VSCode-win32-x64`) and keep build logs in `E:\CFStage\`.
+- **Installer destination prompt:** before copying or publishing a built installer, **always ask the user** where they want the installer placed (e.g., a new versioned file like `E:\CFStage\CloudForgeSetup-x64-<shortsha>.exe`, another folder, or overwriting the latest `E:\CFStage\CloudForgeSetup-x64.exe`).
+- **Service release builds:** build/stage release `cloudforge-service.exe` under `E:\CFStage\svc-<shortsha>` / `E:\CFStage\service-<shortsha>`.
+- **Dev upgrades & smoke:** use `E:\CFStage` for staged upgrade/smoke artifacts and record the exact `E:\CFStage` installer path, desktop commit, service commit, and SHA-256 checksums in `HANDOFF.md`.
 
 ## Repository skills
 

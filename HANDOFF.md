@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## E drive workspace and release staging, 16 December 2026
+
+Use `E:\CloudForge-Code`, `E:\CloudForge-Backend` and `E:\CloudForge-Templates`. All new packaging, release builds, smoke tests, upgrades, logs and installers use `E:\CFStage`. Older drive paths in release evidence and archived worktree records describe past runs only.
+
+Codex coordinated `codex/forge-e-dec16` in `C:/Users/dalep/.codex/worktrees/forge-e-dec16/` against desktop `3b3bd3142ea` and backend `5a13bd43cf2`. Desktop changes cover agent instructions, setup and test guides, packaging and development service updates. Backend changes cover agent instructions, release commands, plans and research script paths. The archived index-cache experiment requires the optional `tauri-final` checkout. No protocol change.
+
+Verified 464 desktop extension tests, backend protocol fixtures, JavaScript syntax, PowerShell parsing, packaging path rejection and simulated Cargo paths for development and release. No installer was built or copied. Next time, stage a clean `E:\CFStage\code-<shortsha>` checkout, build the paired service under `E:\CFStage\service-<shortsha>` and confirm the installer destination before copying.
+
 ## Deploy panel refinement, Template Library speed/stability/guides & 10 new templates — 15 December 2026
 
 - **Desktop worktree & branch:** `E:\Orca\CloudForge-Code\doliolid`, branch `fXrazor/doliolid` (base `d93093851b45`).
@@ -67,7 +75,7 @@ Identity discovery is explicit, read-only and limited to the default linked acco
   - Electron-main Mocha (`cloudForgeService.test.ts` + `cloudForgeServiceChannel.test.ts` bundled via Studio `esbuild` + `mocha --ui=tdd`): **77 passing, 0 failed**.
   - `git diff --check`: **0 errors**.
   - Backend (paired): `node docs/protocol/fixtures/check-fixtures.mjs` (**passed**); `cargo clippy --locked --all-targets -- -D warnings` (**0 warnings**); `cargo test --locked -- --test-threads=1` (**468 passed, 0 failed, 1 ignored**, incl. **17/17** `stage13_coordinator`, **7/7** `state_safety_deploy`, **7/7** `deployment_engines_comparison`, **9/9** `stdio`).
-- **Remaining limitations & next action:** No live cloud operations, remote state changes, installer build, commit, merge, or push were performed under this handoff. **Next action:** Owner review and decision on committing/merging Modules 1–4 across `d3f9` and `inputs-d3f9` (or packaging a fresh Windows installer under `Z:\CFStage` once approved).
+- **Remaining limitations & next action:** No live cloud operations, remote state changes, installer build, commit, merge, or push were performed under this handoff. **Next action:** Owner review and decision on committing/merging Modules 1–4 across `d3f9` and `inputs-d3f9` (or packaging a fresh Windows installer under `E:\CFStage` once approved).
 
 ## Module 3 — App-scoped single-run deployment coordinator & Shared Deployment Center (Stage 13) · 14 December 2026
 
@@ -285,7 +293,7 @@ Open a trusted project and an architecture, choose Azure in Resources, then choo
 
 Both TypeScript checks, the production Studio preview build, 577 Studio tests, 396 extension tests and 408 Rust tests passed. One manual Rust graph benchmark was ignored. Native SDK HTTP fixtures tested two subscriptions and rejected mismatched or expired session tokens. Browser checks exercised the subscription button, unavailable regions, expired sign-in guidance and provider switching with a simulated host. No real Azure credentials, deployment, installed desktop or installer were used for these checks.
 
-Before release, verify the signed-in workflow against two authorized Azure subscriptions in a trusted desktop, including the unchanged global default. Packaging remains paused after earlier disk errors. Leave Z:/CFStage/CloudForgeSetup-x64.exe untouched. The source recovery folder is C:/Users/dalep/.codex/cloudforge-source-20261214/azure-session. Desktop integration checkout is C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code. Backend integration checkout is C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend.
+Before release, verify the signed-in workflow against two authorized Azure subscriptions in a trusted desktop, including the unchanged global default. Packaging remains paused after earlier disk errors. Leave E:/CFStage/CloudForgeSetup-x64.exe untouched. The source recovery folder is C:/Users/dalep/.codex/cloudforge-source-20261214/azure-session. Desktop integration checkout is C:/Users/dalep/.codex/worktrees/d3f9/CloudForge-Code. Backend integration checkout is C:/Users/dalep/.codex/worktrees/inputs-d3f9/CloudForge-Backend.
 
 ## Windows Verification of Merged Main (PRs #74–#76) & ID-Multiplexed Electron-Main Broker — 14 December 2026
 
@@ -301,7 +309,7 @@ Before release, verify the signed-in workflow against two authorized Azure subsc
   - `tsc --noEmit -p src/tsconfig.json --incremental false` (`cloudForgeService*`): **0 errors**.
   - Mocha (`cloudForgeService.test.ts` via esbuild): **32/32 passed** (clean natural exit, zero leaked timers).
   - `node --experimental-strip-types --test extensions/cloudforge/test/cloudTerminal.test.ts`: **2/2 passed**.
-- **Next:** Pair with Backend CLI worker pool on `main`; rebuild `Z:\CFStage\CloudForgeSetup-x64.exe` when the user confirms (either now or after PRs #77/#78 merge).
+- **Next:** Pair with Backend CLI worker pool on `main`; rebuild `E:\CFStage\CloudForgeSetup-x64.exe` when the user confirms (either now or after PRs #77/#78 merge).
 
 ## Template store folder (Q10)
 
@@ -424,7 +432,7 @@ Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" b
   - Extension tests: **356/356 passed** (including IPC parity test & Brainboard/Zip-Slip tests).
   - Studio tests: **552/552 passed**.
   - `tsc --noEmit` (core `src/tsconfig.json` `cloudForgeService*`, extension, Studio): **0 errors**.
-- **Next:** Stage a clean Windows x64 installer in `Z:\CFStage` when the user confirms the destination.
+- **Next:** Stage a clean Windows x64 installer in `E:\CFStage` when the user confirms the destination.
 
 ## CF-SDK-002: Cloud Intelligence Optimisation, Unified Secret Management, Workflow Completion & Security Hardening — 13 December 2026
 
@@ -438,7 +446,7 @@ Dale's "Advanced Deployment Centre and Real-Time Infrastructure Observability" b
   - Extension tests (`node --experimental-strip-types --test extensions/cloudforge/test/*.test.ts`): **354/354 passed**.
   - Studio tests (`npm --prefix extensions/cloudforge/studio test`): **549/549 passed**.
   - `tsc --noEmit` (extension, Studio, and core `cloudForgeService*`): **0 errors**.
-- **Remaining backlog / next action:** Optional async worker pool for slow CLI RPCs in Rust `main.rs`, provider-alias-aware Studio offerings, and clean Windows x64 installer packaging in `Z:\CFStage` (confirm destination with user before building/overwriting).
+- **Remaining backlog / next action:** Optional async worker pool for slow CLI RPCs in Rust `main.rs`, provider-alias-aware Studio offerings, and clean Windows x64 installer packaging in `E:\CFStage` (confirm destination with user before building/overwriting).
 
 ## FinOps cost estimate (activity bar + dashboard tab) — 13 December 2026
 
@@ -617,7 +625,7 @@ The "Restore graph: lane, side inspector, and activity icon" entry below describ
 - **Checks run here (fresh):**
   - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
   - CF-SDK extension tests (`azureVmOfferings`, `cloudOpsPanel`, `cloudTerminal`): **12/12 passed**.
-- **Next:** All three roadmap passes (#1 Quick Wins, #2 Studio Live Inventory Bridge, #3 Environment Safety) and CF-SDK-001 V1–V8 are complete on both `main` branches. Ready whenever the user wants to cut a staged Windows x64 installer in `Z:\CFStage` (remember to ask installer destination before publishing).
+- **Next:** All three roadmap passes (#1 Quick Wins, #2 Studio Live Inventory Bridge, #3 Environment Safety) and CF-SDK-001 V1–V8 are complete on both `main` branches. Ready whenever the user wants to cut a staged Windows x64 installer in `E:\CFStage` (remember to ask installer destination before publishing).
 
 ## Restore graph: lane, side inspector, and activity icon (8 December 2026)
 
@@ -639,7 +647,7 @@ Each architecture on that page is a lane plus a side inspector. The newest saved
 - **Checks run here (fresh):**
   - Extension `tsc --noEmit` + `node esbuild.mts` + CF-SDK extension tests (`azureVmOfferings`, `cloudOpsPanel`, `cloudTerminal`): **12/12 passed**.
   - Studio `pnpm run check` + `pnpm run build:webview` + CF-SDK Studio tests (`azureVmOfferings`, `awsOfferings`, `gcpOfferings`, `dbOfferings`, `storageZonesOfferings`, `inventoryOfferings`): **17/17 passed**.
-- **Next:** Ready for **#3 (Per-Architecture Environment Safety / Dev-Prod badges)** or a staged Windows x64 installer build in `Z:\CFStage` whenever you say go.
+- **Next:** Ready for **#3 (Per-Architecture Environment Safety / Dev-Prod badges)** or a staged Windows x64 installer build in `E:\CFStage` whenever you say go.
 
 ## CF-SDK-001 UX Quick Win Pass: 1-Click Account Linking, Guarded Terminal Reuse, Freshness & Used-Here Badges — 8 December 2026
 
@@ -651,7 +659,7 @@ Each architecture on that page is a lane plus a side inspector. The newest saved
 - **Checks run here (fresh):**
   - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
   - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
-- **Next:** Ready for **#2 (Studio ↔ Live Inventory Bridge: inline RG/VPC/Network pickers in `ResourceFields.tsx`)**, **#3 (Per-Architecture Environment Safety)**, or a staged Windows installer build in `Z:\CFStage` when you say go.
+- **Next:** Ready for **#2 (Studio ↔ Live Inventory Bridge: inline RG/VPC/Network pickers in `ResourceFields.tsx`)**, **#3 (Per-Architecture Environment Safety)**, or a staged Windows installer build in `E:\CFStage` when you say go.
 
 ## CF-SDK-001 V8: Audit Hardening & Cloud Operations Polish — 8 December 2026
 
@@ -666,7 +674,7 @@ Each architecture on that page is a lane plus a side inspector. The newest saved
   - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
   - Extension `tsc --noEmit` + `node esbuild.mts`: clean (exit 0).
   - Extension full test suite (`node --experimental-strip-types --test test/*.test.ts`): **311/311 passed** (0 failures).
-- **Next:** CF-SDK-001 V1–V8 is thoroughly completed, audited, and hardened across both repos; ready whenever the user wants a staged Windows installer build in `Z:\CFStage` (remember to ask installer destination before publishing).
+- **Next:** CF-SDK-001 V1–V8 is thoroughly completed, audited, and hardened across both repos; ready whenever the user wants a staged Windows installer build in `E:\CFStage` (remember to ask installer destination before publishing).
 
 ## CF-SDK-001 V7: GCP Compute Quotas & Read-Only Multi-Cloud Inventory in CloudForge Cloud Bottom Panel — 8 December 2026
 
@@ -727,7 +735,7 @@ Each architecture on that page is a lane plus a side inspector. The newest saved
   - Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
   - Extension `tsc --noEmit` + `node esbuild.mts` + `test/azureVmOfferings.test.ts`: **8/8 passed**.
   - Studio `pnpm run check` + `pnpm run build:webview` + CF-SDK unit tests (`azureVmOfferings`, `awsOfferings`, `gcpOfferings`, `dbOfferings`, `storageZonesOfferings`): **16/16 passed**.
-- **Next:** Live-smoke `Z:\CFStage\service-3a7a792\cloudforge-service.exe` across the V5 RPCs.
+- **Next:** Live-smoke `E:\CFStage\service-3a7a792\cloudforge-service.exe` across the V5 RPCs.
 
 ## CF-SDK-001 V4: Multi-Cloud Managed Database Offerings (`listAzurePostgresSkus`, `listAwsRdsOfferings`, `listGcpSqlTiers`) — 8 December 2026
 
@@ -741,7 +749,7 @@ Each architecture on that page is a lane plus a side inspector. The newest saved
   - Extension `tsc --noEmit` + `node esbuild.mts` + all `extensions/cloudforge/test/*.test.ts`: passed (including 7/7 in `azureVmOfferings.test.ts`).
   - Studio `pnpm run check` + `pnpm run build:webview`: clean (exit 0).
   - Studio `node --test src/dbOfferings.test.ts src/azureVmOfferings.test.ts src/awsOfferings.test.ts src/gcpOfferings.test.ts`: **14/14 passed** (full Studio suite 490/491; 1 unrelated pre-existing `providerForms.test.ts:44` failure on `origin/main` `3035af4aa598` where `azurerm_linux_virtual_machine_scale_set` now has 9 curated fields instead of 0).
-- **Next:** Stage and live-smoke the V4 release `cloudforge-service.exe` in `Z:\CFStage` against all 11 CF-SDK-001 RPCs.
+- **Next:** Stage and live-smoke the V4 release `cloudforge-service.exe` in `E:\CFStage` against all 11 CF-SDK-001 RPCs.
 
 ## Local lists are read after the first paint (7 December 2026)
 
@@ -804,7 +812,7 @@ Check: `node --experimental-strip-types --test` on `catalogue.test.ts` passed (6
   - `node build/cloudforge/serviceArtifact.ts --verify` (all flags pinned): passed (exit 0).
   - Framed JSON-RPC live smoke across all 8 `CF-SDK-001` RPCs against packaged `cloudforge-service.exe`: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing`); `stderr` 0 bytes; clean exit `0`.
   - Post-copy SHA-256 of `Z:\CFStage\CloudForgeSetup-x64.exe` verified byte-identical.
-- **Next:** Manual installed Workbench click-through of `Z:\CFStage\CloudForgeSetup-x64.exe`, then Stage 13 app-scoped deployment coordinator if approved.
+- **Next:** Manual installed Workbench click-through of `E:\CFStage\CloudForgeSetup-x64.exe`, then Stage 13 app-scoped deployment coordinator if approved.
 
 ## The diagram waits only for the icons it shows (7 December 2026)
 
@@ -869,7 +877,7 @@ Checks: `node --experimental-strip-types --test` on `templateLibraryModel.test.t
 - **Staged release service & all-8-RPC live smoke (`Z:\CFStage\service-e8e4fcf\cloudforge-service.exe`):**
   - Commit: `e8e4fcfca36da1f94580dd54fea2a9b5b350e408`, Protocol `1`, `x64`, `10,891,264` bytes, SHA-256 `f48571f2eb56bb899c1207a506d5b1ce1d4c205c07a4ddf2b12b674f47755c37`.
   - Live framed JSON-RPC smoke across all 8 `CF-SDK-001` RPCs: pre-init (`-32003`), wrong `workspaceId` (`-32004`), and metacharacter/flag-injection (`-32602`) all passed; live Azure ARM (`listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`), live AWS (`listAwsInstanceTypes=1000`, `listAwsEksVersions=6`), GCP (`listGcpMachineTypes=cliMissing`, `listGcpGkeVersions=cliMissing` — `gcloud` not installed on this host); `stderr` 0 bytes; clean exit `0`.
-- **Next:** Build a fresh paired Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first). The online-template shelf (`Q08`/`Q09`) is the section above.
+- **Next:** Build a fresh paired Windows x64 installer in `E:\CFStage` (asking user for installer destination/overwrite first). The online-template shelf (`Q08`/`Q09`) is the section above.
 
 ## A no-op canvas save no longer blocks Organise (7 December 2026)
 
@@ -897,7 +905,7 @@ Check: extension `tsc -p extensions/cloudforge/tsconfig.json --noEmit` after thi
   - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
   - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (6/6 in `test/azureVmOfferings.test.ts`).
   - Desktop Studio: `check`, `build:webview`, and **468/468** passed (3/3 in `src/gcpOfferings.test.ts`).
-- **Next:** All 3 major clouds (Azure V1 + AWS V2 + GCP V3) now have live SDK offerings wired end-to-end. Ready to stage a fresh paired release service + Windows x64 installer in `Z:\CFStage` (asking user for installer destination/overwrite first).
+- **Next:** All 3 major clouds (Azure V1 + AWS V2 + GCP V3) now have live SDK offerings wired end-to-end. Ready to stage a fresh paired release service + Windows x64 installer in `E:\CFStage` (asking user for installer destination/overwrite first).
 
 ## Plan initializes an incomplete lock, and Deploy names both engines (7 December 2026)
 
@@ -921,7 +929,7 @@ Checks: `node --experimental-strip-types --test` on `serviceAdapters.test.ts` an
   - Desktop Electron-main `tsc --project ./src/tsconfig.json --noEmit --skipLibCheck`: clean (exit 0).
   - Desktop Extension: `tsc`, `esbuild.mts`, and all extension tests passed (including 5/5 in `test/azureVmOfferings.test.ts`).
   - Desktop Studio: `check`, `build:webview`, and **465/465** passed (including 3/3 in `src/awsOfferings.test.ts`).
-- **Next:** **CF-SDK-001 V3 (GCP Live Offerings: `listGcpMachineTypes` & `listGcpGkeVersions`)**, or build a fresh release service + installer in `Z:\CFStage` (asking user for destination/overwrite first).
+- **Next:** **CF-SDK-001 V3 (GCP Live Offerings: `listGcpMachineTypes` & `listGcpGkeVersions`)**, or build a fresh release service + installer in `E:\CFStage` (asking user for destination/overwrite first).
 
 ## Project board shows health, provider and last edit (7 December 2026)
 
@@ -947,7 +955,7 @@ Checks: `node --experimental-strip-types --test` on `architectureStatus.test.ts`
   - Installer: `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` (`337,793,551` bytes, SHA-256 `54a3154b8eb07c26134e4e1dbbdb31adeb19f810636130f19ea4c6c4d1cce803`, unsigned local build).
   - Bundled `cloudforge-service.exe`: commit `76fbf9be77275a42369bedb7e06a33670f9bace5`, protocol `1`, `x64`, `10,407,936` bytes, SHA-256 `af5d6f6116b075ceba795db88eef83158b2d3d7694c574a5dfc2f1db703c0d44`.
   - Verification on packaged payload (`VSCode-win32-x64\resources\app`): `serviceArtifact.ts --verify` passed (all flags pinned); framed JSON-RPC live smoke against the packaged service passed in 12 s (pre-init/pre-workspace/wrong-workspace/metacharacter fail-closed checks OK; live Azure ARM returned `listAzureVmSizes=1000`, `listAzureAksVersions=37`, `listAzureDiskSkus=7`, `listAzureVmImages=18`; `stderr` 0 bytes; exit code 0).
-- **Important staging rule (`AGENTS.md` updated in both repos):** This one-off installer was left at `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` per user direction. **All future builds, upgrades, service release builds, and installers MUST be staged in `Z:\CFStage`**, and agents must **always ask the user** before copying/publishing an installer whether to place it at a specific path/name or overwrite `Z:\CFStage\CloudForgeSetup-x64.exe`.
+- **Important staging rule (`AGENTS.md` updated in both repos):** This one-off installer was left at `E:\Orca\CloudForge-Code\swordtail\.build\win32-x64\user-setup\CloudForgeSetup-x64.exe` per user direction. **All future builds, upgrades, service release builds, and installers MUST be staged in `E:\CFStage`**, and agents must **always ask the user** before copying/publishing an installer whether to place it at a specific path/name or overwrite `E:\CFStage\CloudForgeSetup-x64.exe`.
 - **Next:** Manual Workbench click-through of the installed app, or start `CF-SDK-001` V2 (AWS Live Offerings).
 
 ## Architecture rename prompt matches the Explorer folder (7 December 2026)
