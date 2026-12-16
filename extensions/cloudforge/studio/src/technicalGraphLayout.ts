@@ -12,7 +12,7 @@ import { layerLabels, type GraphEdge, type GraphNode, type TechnicalGraphSnapsho
 import type { Position } from './model.ts';
 
 /** `bundled` is drawn radially by technicalGraphBundle.ts; card layout falls back to layers (used by image export). */
-export type GraphLayoutKind = 'layers' | 'scopes' | 'tree' | 'bundled' | 'force';
+export type GraphLayoutKind = 'layers' | 'scopes' | 'tree' | 'bundled' | 'force' | 'globe';
 export type GraphSize = { width: number; height: number };
 export interface GraphLane { id: string; label: string; x: number; y: number; width: number; height: number; kind: 'layer' | 'scope' | 'inputs'; members?: string[] }
 export interface GraphLayoutResult { positions: Record<string, Position>; sizes: Record<string, GraphSize>; lanes: GraphLane[]; columns: GraphLane[]; /** Tree only: parent id → leaf children wrapped into a multi-column block. */ treeBlocks?: Record<string, string[]> }

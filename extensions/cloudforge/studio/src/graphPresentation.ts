@@ -76,14 +76,15 @@ const editablePatchKeys = new Set(['label', 'name', 'terraformName', 'region', '
 export function graphEditAllowed(action: Action): boolean {
 	switch (action.type) {
 		case 'update': return Object.keys(action.patch).every(key => editablePatchKeys.has(key));
-		case 'bindVariable': case 'bindResourceRef': case 'useInheritance': return true;
+		// A provider's default region is a project setting, not placement (the Globe view sets it).
+		case 'bindVariable': case 'bindResourceRef': case 'useInheritance': case 'setDefaultRegion': return true;
 		default: return false;
 	}
 }
 
 const allowed = {
 	lens: ['all', 'dependencies', 'topology', 'runtime', 'observability', 'security'],
-	layout: ['layers', 'scopes', 'tree', 'bundled', 'force'],
+	layout: ['layers', 'scopes', 'tree', 'bundled', 'force', 'globe'],
 	route: ['curved', 'orthogonal', 'straight'],
 	density: ['auto', 'detailed', 'compact'],
 	overlay: ['none', 'plan', 'order', 'impact'],

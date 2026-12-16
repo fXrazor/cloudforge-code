@@ -22,6 +22,7 @@ import {
 import type { HistoryItem, NodeStatus, PlanGraphNode, PlanGraphPage, PlanLane, PlanOperation, PlanTile, RiskImpact } from '../../../src/deploy/deployPlanModel.ts';
 import type { DiagnosticView, JobStatus, LogEntry, ResourceTiming, StageRow } from '../../../src/deploy/deployObservability.ts';
 import { catalogueIconFor } from '../catalogue.ts';
+import { DeployGlobe } from './DeployGlobe.tsx';
 
 type Action = 'plan' | 'confirm' | 'discard' | 'log' | 'export';
 type GroupBy = 'scope' | 'module' | 'service' | 'none';
@@ -597,6 +598,8 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 	const [groupBy, setGroupBy] = useState<GroupBy>('scope');
 	const [collapsed, setCollapsed] = useState<string[]>([]);
 	const [fitSignal, setFitSignal] = useState(0);
+	// Graph or globe; the choice lasts while the tab is open.
+	const [view, setView] = useState<'graph' | 'globe'>('graph');
 	useEffect(() => {
 		const listener = (event: MessageEvent) => { if (event.data?.type === 'state') { setPage(event.data.page as PlanGraphPage); } };
 		window.addEventListener('message', listener);
@@ -646,6 +649,10 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 			</div>
 			<div className="dp-top-actions">
 				{hint ? <span className="dp-hint dp-muted">{hint}</span> : null}
+				<div className="dp-view-switch" role="radiogroup" aria-label="View">
+					<button type="button" role="radio" aria-checked={view === 'graph'} onClick={() => setView('graph')} title="Dependency graph: what changes, in apply order">Graph</button>
+					<button type="button" role="radio" aria-checked={view === 'globe'} onClick={() => setView('globe')} title="Globe: where each resource deploys, by region and zone, live while it applies">Globe</button>
+				</div>
 				<button type="button" className={'dp-btn' + (drawer === 'history' ? ' is-on' : '')} aria-pressed={drawer === 'history'} onClick={() => setDrawer(drawer === 'history' ? undefined : 'history')}>History{page.history.length ? ` · ${page.history.length}` : ''}</button>
 				{page.phase === 'planned' && !viewingPast ? <button type="button" className="dp-btn" onClick={() => act('discard')}>Discard</button> : null}
 				{!viewingPast ? <button type="button" className="dp-btn" disabled={busy} onClick={() => act('plan')}>{graph ? 'Plan again' : 'Plan deployment'}</button> : null}
@@ -661,14 +668,15 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 				{offGraph ? <p className="dp-banner tone-neutral">{offGraph} change{offGraph === 1 ? ' is' : 's are'} not drawn (module or data resources). See Operations.</p> : null}
 			</div> : null}
 			<div className="dp-canvas">
-				{graph ? <ReactFlowProvider><Graph page={page} selected={selected} onSelect={select} query={query} filter={filter} onToggleGroup={toggleGroup} fitSignal={fitSignal} /></ReactFlowProvider>
+				{view === 'globe' ? <DeployGlobe page={page} selected={selected} onSelect={select} />
+					: graph ? <ReactFlowProvider><Graph page={page} selected={selected} onSelect={select} query={query} filter={filter} onToggleGroup={toggleGroup} fitSignal={fitSignal} /></ReactFlowProvider>
 					: <div className="dp-empty">
 						<div className="dp-empty-orb" aria-hidden="true"><Icon d="M12 3c3.2 2.2 4.8 5.4 4.6 9.6l2.1 2.6-2.9 1.2-1.6-1.9h-4.4l-1.6 1.9-2.9-1.2 2.1-2.6C7.2 8.4 8.8 5.2 12 3Z" /></div>
 						<b>{page.phase === 'planning' ? 'Planning with refresh and state locking…' : 'No plan yet'}</b>
 						<span className="dp-muted">{page.phase === 'planning' ? 'The graph appears when Terraform has finished the plan.' : 'Plan a deployment to see what Terraform would change, where it deploys it, and in what order.'}</span>
 						{page.phase !== 'planning' && !viewingPast ? <button type="button" className="dp-btn dp-primary" onClick={() => act('plan')}>Plan deployment</button> : null}
 					</div>}
-				{graph ? <div className="dp-toolbar" role="toolbar" aria-label="Graph tools">
+				{graph && view === 'graph' ? <div className="dp-toolbar" role="toolbar" aria-label="Graph tools">
 					<span className="dp-search"><Icon d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm9 3-4.5-4.5" /><input type="search" placeholder="Find a resource" aria-label="Find a resource" value={query} onChange={e => setQuery(e.target.value)} /></span>
 					<select aria-label="Filter by action" value={filter} onChange={e => setFilter(e.target.value)}>
 						<option value="all">All changes</option><option value="create">Create</option><option value="update">Update</option><option value="replace">Replace</option><option value="delete">Destroy</option>
@@ -684,7 +692,7 @@ export function DeployPlanApp({ host, initial }: { host: HostApi; initial?: Plan
 					<button type="button" className="dp-btn" onClick={() => { setQuery(''); setFilter('all'); setSelected(''); setFitSignal(n => n + 1); }} title="Clear find, filter and selection">Reset</button>
 					{drawer === undefined ? <button type="button" className="dp-btn" onClick={() => setDrawer('inspector')}>Details</button> : null}
 				</div> : null}
-				{graph ? <div className="dp-legend" aria-label="Legend">
+				{graph && view === 'graph' ? <div className="dp-legend" aria-label="Legend">
 					<span><i className="tone-create" />Create</span><span><i className="tone-update" />Update</span><span><i className="tone-replace" />Replace</span><span><i className="tone-delete" />Destroy</span>
 					<span className="dp-legend-sep" /><span><i className="tone-running" />Applying</span><span><i className="tone-done" />Done</span><span><i className="tone-error" />Failed</span>
 				</div> : null}

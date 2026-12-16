@@ -72,6 +72,8 @@ export interface GraphNode {
 	readonly layer: InfrastructureLayer;
 	readonly reviewStatus: 'documented' | 'unreviewed';
 	readonly region: { readonly value: string; readonly known: boolean };
+	/** Availability zone as written (`zone`, `availability_zone` or `zones`), for the globe. */
+	readonly zone?: string;
 	/** Nearest ownership scope (resource group, VNet, VPC …) from configured parentage, or undefined. */
 	readonly scope?: string;
 	/** Ownership chain root → nearest, for tree and scope layouts. */
@@ -270,10 +272,12 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
 			return fields.map(field => ({ id: portId(resource.id, field, edge.source), field, peer: edge.source, peerLabel: labelOf(edge.source), category: edge.category, edgeId: edge.id }));
 		});
 		const region = resource.region?.trim();
+		const zone = (resource.settings?.zone ?? resource.settings?.availability_zone ?? resource.settings?.zones ?? '').trim();
 		return {
 			id: resource.id, label: resource.label || resource.name, name: resource.name, address: safeAddress(resource), type: definition.type, typeLabel: definition.label, icon: definition.icon,
 			provider: definition.type.startsWith('kubernetes_') ? 'kubernetes' : resource.provider, layer: graphLayer(resource), reviewStatus: profile.reviewStatus,
 			region: { value: region || 'Unknown', known: !!region },
+			...(zone && zone.length <= 64 ? { zone } : {}),
 			scope: chain.at(-1), scopePath: chain, isScope: isScopeResource(resource),
 			costCategory: profile.costCategory, blastRadiusCategory: profile.blastRadiusCategory,
 			sourceFile: resource.sourceFile, sourceLine: resource.sourceLine, ports,
