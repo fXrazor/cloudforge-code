@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Status checkpoint — 16 December 2026, 20:15
+
+- MERGED on Dale's ask: cloudforge-code#89 (AI Studio Improve/Teach/Challenge/What-if, engine notices in the installer, canvas comments, detachable AI Studio, Choose AI Assistant) into main 2e2f3967; cloudforge-agent #4 (Windows test fixes), #5 (rule packs + impact), #6 (THIRD-PARTY-NOTICES.txt) and #7 (canvas comment tools) into dev 5c105875. Engine tests on merged dev: cloudforge-context 12, cloudforge-plugin 4, cloudforge 10 pass.
+- Next installer: build from desktop main 2e2f3967 + agent dev 5c105875 (`bun run build && bun run bundle` in packages/cloudforge, then `package-win32-x64.ps1 -AgentEngineDir <dist>`). Not built yet.
+- Open decision: @opentui/core native packages are LGPL-2.1-or-later (listed in the notices file).
+- Next phase: Claude and Codex inside CloudForge (Code OSS Agent Host) with the same context MCP, comment tools and safety as AI Studio.
+
 ## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
 
 - Asked by Dale (16 Dec 19:58): users choose AI Studio or Copilot; agents share the canvas so comments land on it; a detachable AI Studio together with the canvas.
