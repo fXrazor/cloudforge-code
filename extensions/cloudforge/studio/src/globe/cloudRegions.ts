@@ -25,7 +25,10 @@ export interface CloudRegion {
 	readonly zones: number;
 }
 
-export const PROVIDER_COLORS: Readonly<Record<GlobeProvider, string>> = { aws: '#FF9900', azure: '#0089D6', gcp: '#4285F4' };
+/** Brand colours. Google Cloud uses its red (#EA4335): its blue read as Azure on the globe. */
+export const PROVIDER_COLORS: Readonly<Record<GlobeProvider, string>> = { aws: '#FF9900', azure: '#0089D6', gcp: '#EA4335' };
+/** Provider marks shipped with Studio (relative to the webview's base, media/studio). */
+export const PROVIDER_LOGOS: Readonly<Record<GlobeProvider, string>> = { aws: './assets/provider-aws.svg', azure: './assets/provider-azure.svg', gcp: './assets/provider-gcp.svg' };
 export const PROVIDER_NAMES: Readonly<Record<GlobeProvider, string>> = { aws: 'AWS', azure: 'Azure', gcp: 'Google Cloud' };
 
 type Row = readonly [code: string, name: string, city: string, lat: number, lng: number, zones: number];

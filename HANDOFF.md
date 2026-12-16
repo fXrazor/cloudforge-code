@@ -67,6 +67,17 @@ Codex coordinated `codex/forge-e-dec16` in `C:/Users/dalep/.codex/worktrees/forg
 
 Verified 464 desktop extension tests, backend protocol fixtures, JavaScript syntax, PowerShell parsing, packaging path rejection and simulated Cargo paths for development and release. No installer was built or copied. Next time, stage a clean `E:\CFStage\code-<shortsha>` checkout, build the paired service under `E:\CFStage\service-<shortsha>` and confirm the installer destination before copying.
 
+## Globe polish — 16 December 2026
+
+- Branch `claude/project-thread-yu1ro5` (off main f132cb1b), follow-up to PR #86.
+- Google Cloud is red `#EA4335` (`PROVIDER_COLORS` in `studio/src/globe/cloudRegions.ts`); its blue looked like Azure. Arc palette moved off provider hues (violet/teal/amber/magenta).
+- New `studio/src/globe/RegionPicker.tsx`: glass popover region picker (search, "In this architecture" with counts, then all regions per provider, keyboard arrows/Enter/Escape) with provider logos on white tiles (`ProviderLogo`). Logos also in the provider switch, hover card, side-panel rows and badge.
+- Markers: glow beacons (`globeScene.ts`, sprites with a radial texture) that breathe, pulse faster while deploying/failed, swell on hover/selection and act as a larger hit target.
+- Cursor: pointer over the globe canvas, grabbing while dragging (`is-dragging` class from the orbit controls).
+- Dale's follow-up (20:03): the picker lists every region per provider (full catalogue, used ones carry a count; the side panel already lists the used ones). The selected location shows a ping (provider-coloured dot, two fixed rings, three ripples). Dale found the HTML version distracting, so it is now a flat WebGL disc on the surface (`pingMesh`/`drawPing` in `globeScene.ts`, canvas texture redrawn per frame, sRGB) that lies under spikes, arcs, glow and labels; the selected region's glow is dimmed so the ping keeps its colour.
+- Checks: studio `tsc` clean, `pnpm test` 614/614. Screenshots in project files `deployment-globe/` (tg-*, dp-*).
+- Next: Windows check of the picker in the real webview and the beacon animation cost on large estates.
+
 ## Deployment globe (Technical Graph "Globe" layout + Deployment Studio globe view) — 15 December 2026
 
 - **Branch:** `claude/project-thread-yu1ro5` (cloud session, base main `82aa01eb`). Desktop only; no backend change.
