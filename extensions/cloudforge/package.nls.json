@@ -202,5 +202,9 @@
 	"command.aiStudio.newChat": "New AI Studio Chat",
 	"command.aiStudio.restartEngine": "Restart AI Studio Engine",
 	"config.aiStudio.enginePath": "Folder with the CloudForge agent engine (`cloudforge-agent.exe`, `studio/`, `plugin/`). Leave empty to use the engine that ships with CloudForge. For development, point it at `cloudforge-agent/packages/cloudforge/dist` after `bun run build && bun run bundle`.",
-	"config.aiStudio.statusBar": "Show the AI Studio button in the status bar."
+	"config.aiStudio.statusBar": "Show the AI Studio button in the status bar.",
+	"command.aiStudio.improve": "AI Studio: Improve This Architecture",
+	"command.aiStudio.teach": "AI Studio: Teach Me This Architecture",
+	"command.aiStudio.challenge": "AI Studio: Give Me a Challenge",
+	"command.aiStudio.whatIf": "AI Studio: What If I Remove…"
 }

@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## CloudForge AI Studio phase D (notices) and phase E (Improve and Teach) — 16 December 2026
+
+- Installer with AI Studio built 16 Dec: E:\CFStage\CloudForgeSetup-x64.exe, SHA-256 dbd34276c1945136ea1ba3a02d6d3a315ff7e677a0ab9f0beea2a6299c8f8ada. Inputs: desktop f132cb1, service 57859b0, agent engine dev 183fd95 (exe SHA-256 87db35f1…b8e5). Not installed.
+- cloudforge-agent PRs, all on dev and open:
+  - `engine-notices`: `bun run bundle` also writes `dist/THIRD-PARTY-NOTICES.txt` (OpenCode MIT plus 516 runtime packages, walked from the lockfile). It includes `@opentui/core-*` native packages (MIT AND LGPL-2.1-or-later), which need a licence decision.
+  - `rule-packs`: `cloudforge_review` (20 fixed rules for security, reliability, cost, naming and tags across Azure, AWS and Google Cloud; scope it to a block, area or file) and `cloudforge_impact` (what-if: transitive dependents and the files involved). Agent prompts use them: Architect runs the review first, Teach builds challenges from real findings, Reviewer runs the review.
+  - `windows-test-fixes` (#4): the two Windows-only test failures.
+- This repo: AI Studio quick actions (Improve, Teach, Challenge, Security review) and commands `cloudforge.aiStudio.improve|teach|challenge|whatIf`. The packaging script now requires and copies the engine notices.
+- Signing: the engine exe is unsigned, like the service. Signing needs a certificate (`-SignCertificateThumbprint`).
+- Next: phase F polish (rewind and fork, prompt queue, session search, wide editor-tab view); Agent Host harnesses (Claude/Codex) with the context MCP.
+- Windows checklist: project files `agent-studio/PHASE-E-TEST-CHECKLIST.md`.
+
 ## CloudForge AI Studio phase C: Studio panel and chat entry points — 16 December 2026
 
 - Branch `claude/project-thread-29r313` (this repo) + `fXrazor/cloudforge-agent` branch `cloudforge-studio`, PR #3 (stacked on #2, #1). Merge the agent PRs first; this side only needs the engine files at run time.

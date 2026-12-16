@@ -47,7 +47,7 @@ import {
 	type StudioEvent,
 	type Transcript
 } from './aiStudioModel.ts';
-import { buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
+import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem, type EngineStatus } from './aiStudioView.ts';
 import { startModelBridge, type ModelBridge } from './modelBridge.ts';
 
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
@@ -403,6 +403,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 
 	private async onAction(action: string, id: string | undefined, answer: unknown): Promise<void> {
 		switch (action) {
+			case 'quick': {
+				const quick = QUICK_ACTIONS.find(q => q.id === id);
+				if (quick) {
+					await this.quick(quick.agent, quick.prompt);
+				}
+				return;
+			}
 			case 'new':
 				await this.newChat();
 				return;
@@ -425,6 +432,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				await this.restart();
 				return;
 		}
+	}
+
+	/** Starts a fresh chat with an agent and a prompt, as the quick actions and commands do. */
+	async quick(agent: string, prompt: string): Promise<void> {
+		await commands.executeCommand(`${AI_STUDIO_VIEW_ID}.focus`);
+		await this.newChat();
+		if (this.agents.some(a => a.id === agent)) {
+			this.agentId = agent;
+		}
+		await this.send(prompt);
 	}
 
 	async newChat(): Promise<void> {
@@ -537,6 +554,17 @@ export function activateAiStudio(context: ExtensionContext, host: AiStudioHost):
 		window.registerWebviewViewProvider(AI_STUDIO_VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: true } }),
 		commands.registerCommand('cloudforge.aiStudio.open', (prompt?: unknown) => provider.reveal(typeof prompt === 'string' ? prompt : undefined)),
 		commands.registerCommand('cloudforge.aiStudio.newChat', () => provider.newChat()),
+		...QUICK_ACTIONS.filter(q => q.id !== 'review').map(q => commands.registerCommand(`cloudforge.aiStudio.${q.id}`, () => provider.quick(q.agent, q.prompt))),
+		commands.registerCommand('cloudforge.aiStudio.whatIf', async () => {
+			const address = await window.showInputBox({
+				title: l10n.t('What if…'),
+				prompt: l10n.t('The block to change or remove, such as azurerm_subnet.app'),
+				validateInput: value => /^[\w.:/-]+\.[\w-]+$/.test(value.trim()) ? undefined : l10n.t('Enter a Terraform address such as azurerm_subnet.app')
+			});
+			if (address) {
+				await provider.quick('architect', `What if I remove ${address.trim()}? Use cloudforge_impact and list what would break.`);
+			}
+		}),
 		commands.registerCommand('cloudforge.aiStudio.restartEngine', () => provider.restart())
 	);
 }

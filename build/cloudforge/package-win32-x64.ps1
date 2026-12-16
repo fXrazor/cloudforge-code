@@ -219,7 +219,7 @@ try {
 
     if ($AgentEngineDir) {
         $agentSource = (Resolve-Path -LiteralPath $AgentEngineDir).ProviderPath
-        foreach ($requiredRel in @('cloudforge-agent.exe', 'cloudforge-agent.json', 'studio/cloudforge-agent-studio.cjs', 'plugin/index.js', 'context/cloudforge-context-mcp.mjs')) {
+        foreach ($requiredRel in @('cloudforge-agent.exe', 'cloudforge-agent.json', 'THIRD-PARTY-NOTICES.txt', 'studio/cloudforge-agent-studio.cjs', 'plugin/index.js', 'context/cloudforge-context-mcp.mjs')) {
             if (-not (Test-Path -LiteralPath (Join-Path $agentSource $requiredRel) -PathType Leaf)) {
                 throw "Missing AI Studio engine file: $requiredRel in $agentSource"
             }
@@ -231,7 +231,7 @@ try {
         $agentTarget = Join-Path $app 'cloudforge-agent'
         if (Test-Path -LiteralPath $agentTarget) { Remove-Item -LiteralPath $agentTarget -Recurse -Force }
         New-Item -ItemType Directory -Path $agentTarget | Out-Null
-        foreach ($item in @('cloudforge-agent.exe', 'cloudforge-agent.json', 'studio', 'plugin', 'context')) {
+        foreach ($item in @('cloudforge-agent.exe', 'cloudforge-agent.json', 'THIRD-PARTY-NOTICES.txt', 'studio', 'plugin', 'context')) {
             Copy-Item -LiteralPath (Join-Path $agentSource $item) -Destination $agentTarget -Recurse
         }
         $agentHash = (Get-FileHash -LiteralPath (Join-Path $agentTarget 'cloudforge-agent.exe')).Hash.ToLowerInvariant()

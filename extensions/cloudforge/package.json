@@ -1064,6 +1064,30 @@
 				"icon": "$(debug-restart)"
 			},
 			{
+				"command": "cloudforge.aiStudio.improve",
+				"title": "%command.aiStudio.improve%",
+				"category": "%displayName%",
+				"icon": "$(lightbulb-sparkle)"
+			},
+			{
+				"command": "cloudforge.aiStudio.teach",
+				"title": "%command.aiStudio.teach%",
+				"category": "%displayName%",
+				"icon": "$(mortar-board)"
+			},
+			{
+				"command": "cloudforge.aiStudio.challenge",
+				"title": "%command.aiStudio.challenge%",
+				"category": "%displayName%",
+				"icon": "$(target)"
+			},
+			{
+				"command": "cloudforge.aiStudio.whatIf",
+				"title": "%command.aiStudio.whatIf%",
+				"category": "%displayName%",
+				"icon": "$(question)"
+			},
+			{
 				"command": "cloudforge.agent.open",
 				"title": "%command.agent.open%",
 				"category": "%displayName%",

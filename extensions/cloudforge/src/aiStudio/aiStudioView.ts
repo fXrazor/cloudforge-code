@@ -93,11 +93,20 @@ export function renderEngineState(engine: EngineStatus, hasModels: boolean): str
 	}
 }
 
+/** One-click starts. Each picks an agent and sends its prompt. */
+export const QUICK_ACTIONS = [
+	{ id: 'improve', agent: 'architect', label: 'Improve this architecture', prompt: 'Improve this architecture. Run the CloudForge review first, then take the most important findings one area at a time and say what you would change.' },
+	{ id: 'teach', agent: 'teach', label: 'Teach me this architecture', prompt: 'Teach me this architecture, one idea at a time, using its real blocks.' },
+	{ id: 'challenge', agent: 'teach', label: 'Give me a challenge', prompt: 'Give me a challenge on this architecture.' },
+	{ id: 'review', agent: 'architect', label: 'Security review', prompt: 'Review this architecture for security only. List the findings by severity with file and line.' }
+] as const;
+
 export function renderStudioEmpty(hasArchitecture: boolean): string {
-	const suggestions = hasArchitecture
-		? ['Explain this architecture', 'What depends on the main network?', 'Review this architecture for security and cost', 'Add a private endpoint subnet']
-		: ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
-	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p><div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div></div>`;
+	const quick = hasArchitecture
+		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip quick" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div><p class="muted small">Or ask "What if I remove …?" to see what depends on a block.</p>`
+		: '';
+	const suggestions = hasArchitecture ? [] : ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
+	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${quick}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}</div>`;
 }
 
 export function buildStudioHtml(nonce: string, cspSource: string): string {
@@ -158,6 +167,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .empty h2 { font-size: 14px; margin: 0 0 6px; }
 .empty p { color: var(--vscode-descriptionForeground); margin: 0 0 12px; line-height: 1.5; }
 .chips { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.small { font-size: 11px; margin-top: 10px !important; }
+.chip.quick { border-color: var(--violet); }
 .chip { background: transparent; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); text-align: left; }
 .composer { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 textarea { width: 100%; min-height: 54px; max-height: 200px; resize: vertical; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 4px; padding: 6px; }
