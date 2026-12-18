@@ -1,5 +1,11 @@
 # CloudForge Code OSS handoff
 
+## Guided AI Studio design for review, 18 December 2026
+
+Codex owns integration on codex/guided-studio at E:/CFStage/guided-studio-design from desktop e3127bf00bb. Only HANDOFF.md and [the design and capability map](docs/superpowers/specs/2026-12-18-guided-studio-design.md) changed. No product, protocol, dependency or installer changes. Agent remote HEAD 5c10587588 includes the comment and rule pack merges. Its Studio adapter lacks explicit history search, rewind and fork methods. Local backend HEAD 57859b0 was unchanged.
+
+Browser checks on a standalone simulated Azure example covered setup, brief, refinement, SQL rationale, global routing increasing the service count from four to five and a simulated review receipt. No live model, desktop or service run. Builder review identified context disclosure and submission thresholds, now addressed as proposed safeguards. Next action is user review of the design and capability map before implementation planning.
+
 ## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
 
 - Asked by Dale (16 Dec 19:58): users choose AI Studio or Copilot; agents share the canvas so comments land on it; a detachable AI Studio together with the canvas.
