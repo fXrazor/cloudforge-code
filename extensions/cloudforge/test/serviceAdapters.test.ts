@@ -731,6 +731,16 @@ test('Stage 10 mirror package, readiness, offline init adapters and webview prot
 	assert.equal(initReport.status, 'initialized');
 	assert.equal(initReport.exitCode, 0);
 	assert.equal(parseEngineInitOfflineReport({ status: 'weird' }), undefined);
+	// Online runEngineInit reports `ok`, not `status` (Dale 20 Dec: "invalid init report").
+	const onlineInit = parseEngineInitOfflineReport({
+		sourceRevision: sha, engine: 'openTofu', engineVersion: '1.13.9', engineInferred: true,
+		ok: true, exitCode: 0, durationMs: 900, summary: 'OpenTofu has been successfully initialized!',
+	});
+	assert.equal(onlineInit?.status, 'initialized');
+	assert.equal(parseEngineInitOfflineReport({
+		sourceRevision: sha, engine: 'openTofu', engineVersion: '1.13.9', engineInferred: true,
+		ok: false, exitCode: 1, durationMs: 900, summary: 'Error: Failed to query available provider packages',
+	})?.status, 'failed');
 
 	assert.deepEqual(parseWebviewMessage({ type: 'requestEngineInitOffline' }), { type: 'requestEngineInitOffline' });
 	assert.deepEqual(parseWebviewMessage({ type: 'requestEngineInitOffline', engine: 'terraform' }), { type: 'requestEngineInitOffline', engine: 'terraform' });

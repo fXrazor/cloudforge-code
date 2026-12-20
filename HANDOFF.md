@@ -1,5 +1,12 @@
 # CloudForge Code OSS handoff
 
+## Deploy blockers: own provider line refused, "invalid init report" — 20 December 2026
+
+- Dale (20 Dec 10:14): Deployment Center and Studio Deploy tab showed "Unresolved deployment targets: Provider `azurerm` sets `subscription_id` using an expression that cannot be verified statically (providers.tf:4)" on a fresh Azure project; Init Providers showed "The CloudForge service returned an invalid init report."
+- Cause 1: Studio writes `subscription_id = var.azure_subscription_id != "" ? var.azure_subscription_id : null` (cloudlab-core/terraform.ts, quickSketch.ts) and the engine's target check (cloudforge-backend `deployment_targets.rs`) classed any conditional as an unverifiable expression. Fix on cloudforge-backend branch `claude/project-thread-cjv88g`: that exact null-fallback form is kind `variableOrUnset`; inputs.rs skips it when the value is empty (provider falls back to the linked account's ARM_SUBSCRIPTION_ID) and checks it against the linked account otherwise. Other conditionals still block. Workaround on old builds: delete the line.
+- Cause 2: online `runEngineInit` returned `ok` but no `status`; `parseEngineInitOfflineReport` requires `status`. Fixed both sides (service adds `status`, parser derives it from `ok`).
+- Checks: extension `test/serviceAdapters.test.ts` 17 pass; null-fallback matcher checked against hcl-edit 0.10 in a scratch crate. Rust tests (`null_fallback_subscription_*`, `other_conditionals_*`) need `cargo test` on Windows.
+
 ## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
 
 - Asked by Dale (16 Dec 19:58): users choose AI Studio or Copilot; agents share the canvas so comments land on it; a detachable AI Studio together with the canvas.
