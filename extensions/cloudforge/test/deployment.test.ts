@@ -176,6 +176,7 @@ test('parses studioInput inventory with azurerm.west alias-only satisfaction and
 	assert.equal(aliasOnly.targetSummary?.status, 'verified');
 	assert.equal(aliasOnly.targetSummary?.destinations.length, 1);
 	assert.equal(aliasOnly.targetSummary?.destinations[0].alias, 'west');
+	assert.equal(aliasOnly.targetSummary?.destinations[0].directoryOrRole, 'tenant …5555');
 	assert.equal(aliasOnly.review.rows[0].winningSource, 'Linked cloud account (azure.west)');
 
 	const competing = parseStudioInputInventory({
