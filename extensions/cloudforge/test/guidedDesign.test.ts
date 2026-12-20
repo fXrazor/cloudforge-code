@@ -25,6 +25,9 @@ test('design requires a safe file, rationale and known relationship endpoints',(
  assert.ok(parseDesign(JSON.stringify(proposal),[]));
  const multiline=JSON.stringify(proposal).replace(JSON.stringify(file.contents),'"""'+file.contents+'"""');
  assert.equal(parseDesign(multiline,[])?.files[0].contents,file.contents);
+ const code = 'resource "test" "site" {\n  name = "test"\n}';
+ const raw = JSON.stringify({...proposal,files:[{...file,contents:code}]}).replaceAll('\\n','\n');
+ assert.equal(parseDesign(raw,[])?.files[0].contents,code);
  for(const invalid of [{files:[{...file,fileName:'../x.tf'}]},{resources:[{...node,why:''}]},{resources:[{...node,dependsOn:['unknown.node']}]},{resources:[node,node]}]) assert.equal(parseDesign(JSON.stringify({...proposal,...invalid}),[]),undefined);
 });
 test('missing, skipped, stale or failed checks block submission',()=>{

@@ -32,8 +32,11 @@ function decode(text: string): unknown {
 			return JSON.parse(payload);
 		} catch {
 			// Some local models use a triple-quoted HCL field. Decode only that field as inert text.
-			return JSON.parse(payload.replace(/("contents"\s*:\s*)"""([\s\S]*?)"""(?=\s*[,}])/g,
-				(_, key: string, body: string) => key + JSON.stringify(body)));
+			const quoted = payload.replace(/("contents"\s*:\s*)"""([\s\S]*?)"""(?=\s*[,}])/g,
+				(_, key: string, body: string) => key + JSON.stringify(body));
+			// Preserve literal line breaks from providers that escape the quotes but not the newlines.
+			return JSON.parse(quoted.replace(/"contents"\s*:\s*"(?:[^"\\]|\\.)*"/g,
+				field => field.replace(/\r/g, '\\r').replace(/\n/g, '\\n')));
 		}
 	} catch {
 		return undefined;
