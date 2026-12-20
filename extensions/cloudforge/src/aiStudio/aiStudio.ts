@@ -168,57 +168,76 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private hasBrief = false;
 	private unscopedToolsDisabled = false;
 	private readonly contextChange = new EventEmitter<void>();
-	private lease?: { path: string; timer: ReturnType<typeof setTimeout> };
+	private lease?: { path: string; server: McpStdioServerDefinition; timer: ReturnType<typeof setTimeout> };
+	private sharing = false;
 
 	private revokeContext(): void {
 		const lease = this.lease;
 		if (!lease) { return; }
 		this.lease = undefined;
 		clearTimeout(lease.timer);
-		void unlink(lease.path).catch(() => undefined);
+		this.contextChange.fire();
+		if (!this.dead) { this.render(); }
+		void unlink(lease.path).catch(() => window.showWarningMessage('CloudForge could not remove the shared context file. Access will expire automatically.'));
 	}
 
 	private registerContext(): void {
 		if (!lm.registerMcpServerDefinitionProvider) { return; }
+		// Agent Host projects the published launch command without calling the lazy resolver.
+		// Do not advertise a server at all until the user has selected what to share.
 		this.disposables.push(this.contextChange, lm.registerMcpServerDefinitionProvider('cloudforge.studioContext', {
 			onDidChangeMcpServerDefinitions: this.contextChange.event,
-			provideMcpServerDefinitions: () => {
-				const graph = this.host.getGraph();
-				if (!graph || !workspace.isTrusted || !locateEngine().layout) { return []; }
-				return [new McpStdioServerDefinition('CloudForge architecture and comments', process.execPath, [], {}, this.currentScope)];
-			},
-			resolveMcpServerDefinition: async (server, token) => {
-				const { layout } = locateEngine();
-				const graph = this.host.getGraph();
-				const scope = this.currentScope;
-				if (!layout || !graph || !workspace.isTrusted || token.isCancellationRequested || server.version !== scope) { return; }
-				const module: EngineModule = createRequire(layout.studio)(layout.studio);
-				if (!existsSync(layout.contextMcp) || !module.Studio.supportsContextLease) {
-					void window.showWarningMessage('Update the CloudForge agent bundle to share context with Claude or Codex.');
-					return;
-				}
-				const share = 'Share graph';
-				const comments = 'Share graph and comments';
-				const answer = await window.showInformationMessage('Share resource names and relationships for ' + this.host.architectureName() + ' with this MCP client for 30 minutes? Comments also allow reading and replying to all threads. No Terraform files are shared.', {modal:true}, share, comments);
-				if (!answer || token.isCancellationRequested || scope !== this.currentScope) { return; }
-				const raw = await this.host.callService('readArchitecture', {workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision:graph.sourceRevision});
-				const context = raw.ok && engineContext(raw.value, this.host.architectureName());
-				if (!context || context.sourceRevision !== graph.sourceRevision || scope !== this.currentScope) { return; }
-				const dir = path.join(this.dataRoot(), 'shared', randomBytes(16).toString('hex'));
-				const file = path.join(dir, 'context.json');
-				await mkdir(dir, {recursive:true});
-				await writeFile(file, JSON.stringify({...context,graph:{nodes:context.graph.nodes.map(n => ({...n, source:null})),edges:context.graph.edges,diagnostics:[]}}));
-				if (token.isCancellationRequested || scope !== this.currentScope || this.dead) { await unlink(file); return; }
-				this.revokeContext();
-				const ttl = 30 * 60 * 1000;
-				this.lease = { path:file, timer:setTimeout(() => this.revokeContext(), ttl) };
-				const args = [layout.contextMcp,'--root',dir,'--engine',file,'--author','Agent Host','--lease',file,String(Date.now()+ttl)];
-				if (answer === comments) { args.push('--comments',this.commentsFile(graph.architectureId)); }
-				const resolved = new McpStdioServerDefinition(server.label, process.execPath, args, { ELECTRON_RUN_AS_NODE:'1' }, scope);
-				resolved.cwd = Uri.file(dir);
-				return resolved;
-			}
+			provideMcpServerDefinitions: () => this.lease && workspace.isTrusted ? [this.lease.server] : []
 		}));
+	}
+
+	private async shareContext(): Promise<void> {
+		if (this.sharing || this.lease) { return; }
+		const { layout } = locateEngine();
+		const graph = this.host.getGraph();
+		const scope = this.currentScope;
+		if (!graph || !workspace.isTrusted || !lm.registerMcpServerDefinitionProvider) {
+			void window.showInformationMessage('Open a trusted architecture in a desktop with MCP support first.');
+			return;
+		}
+		if (!layout || !existsSync(layout.contextMcp) || !(createRequire(layout.studio)(layout.studio) as EngineModule).Studio.supportsContextLease) {
+			void window.showWarningMessage('Update the CloudForge agent bundle to share context with Claude or Codex.');
+			return;
+		}
+		this.sharing = true;
+		try {
+			const share = 'Share graph';
+			const comments = 'Share graph and comments';
+			const answer = await window.showInformationMessage(
+				'Share resource names and relationships for ' + this.host.architectureName() + ' with enabled Workbench MCP clients, including Agent Host, for 30 minutes? Sharing comments also allows reading and replying to all threads. No Terraform files are shared.',
+				{ modal: true }, share, comments);
+			if (!answer || scope !== this.currentScope || this.dead) { return; }
+			const raw = await this.host.callService('readArchitecture', { workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision });
+			const context = raw.ok && engineContext(raw.value, this.host.architectureName());
+			if (!context || context.sourceRevision !== graph.sourceRevision || scope !== this.currentScope) {
+				void window.showWarningMessage('Refresh the architecture before sharing it.');
+				return;
+			}
+			const id = randomBytes(16).toString('hex');
+			const dir = path.join(this.dataRoot(), 'shared', id);
+			const file = path.join(dir, 'context.json');
+			await mkdir(dir, { recursive: true });
+			const nodes = context.graph.nodes.map(n => ({ ...n, source: null }));
+			await writeFile(file, JSON.stringify({ ...context, graph: { nodes, edges: context.graph.edges, diagnostics: [] } }));
+			if (scope !== this.currentScope || this.dead || !workspace.isTrusted) { await unlink(file); return; }
+			const ttl = 30 * 60 * 1000;
+			const args = [layout.contextMcp, '--root', dir, '--engine', file, '--author', 'Agent Host', '--lease', file, String(Date.now() + ttl)];
+			if (answer === comments) { args.push('--comments', this.commentsFile(graph.architectureId)); }
+			const server = new McpStdioServerDefinition('CloudForge architecture', process.execPath, args, { ELECTRON_RUN_AS_NODE: '1' }, id);
+			server.cwd = Uri.file(dir);
+			this.lease = { path: file, server, timer: setTimeout(() => this.revokeContext(), ttl) };
+			this.contextChange.fire();
+			this.render();
+		} catch {
+			void window.showErrorMessage('Could not share this architecture. Check the engine and try again.');
+		} finally {
+			this.sharing = false;
+		}
 	}
 
 	private async guidedRequest(prompt: string, signal: AbortSignal): Promise<string> {
@@ -601,7 +620,6 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			this.currentScope = key;
 			this.chatGeneration++;
 			this.revokeContext();
-			this.contextChange.fire();
 			this.guide?.contextChanged();
 			this.consent = undefined;
 			this.queue = [];
@@ -873,9 +891,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				}
 				return;
 			}
+			case 'scanLocalModels':
 			case 'configureModels':
-				await commands.executeCommand('cloudforge.configureAiProviders');
+				await commands.executeCommand(action === 'scanLocalModels' ? 'cloudforge.scanLocalModels' : 'cloudforge.configureAiProviders');
 				await this.refreshModels();
+				return;
+			case 'revokeContext':
+				this.revokeContext();
 				return;
 			case 'contextTools':
 				if (!this.host.getGraph()) { void window.showInformationMessage('Open an architecture to share its context.'); return; }
@@ -883,7 +905,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 					void window.showInformationMessage('Agent Host requires workbench AI features and an available Claude or Codex SDK. Enable these separately to use the CloudForge context server.');
 					return;
 				}
-				await commands.executeCommand('workbench.mcp.listServer');
+				await this.shareContext();
+				if (this.lease) { await commands.executeCommand('workbench.mcp.listServer'); }
 				return;
 			case 'openSettings':
 				await commands.executeCommand('workbench.action.openSettings', 'cloudforge.aiStudio');
@@ -1013,7 +1036,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			sessionId: this.transcript.sessionID,
 			scope: this.currentScope,
 			canSend: this.engine.state === 'ready' && this.models.length > 0 && (this.guide?.acceptsText ?? this.queue.length < 20),
-			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [] }),
+			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [] }) +
+				(this.lease ? '<button data-action="revokeContext">Stop sharing architecture</button>' : ''),
 			threadHtml: (this.hasBrief && !this.transcript.busy && !this.guide?.busy ? '<button data-action="resumeBrief">Resume saved brief</button>' : '') + thread + (!this.guide && queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : ''),
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,

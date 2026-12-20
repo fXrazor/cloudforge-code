@@ -89,7 +89,7 @@ export function renderEngineState(engine: EngineStatus, hasModels: boolean): str
 		case 'ready':
 			return hasModels
 				? ''
-				: '<div class="empty"><h2>Connect a model</h2><p>AI Studio uses the models you connect in CloudForge AI Providers: Anthropic, OpenAI, Gemini, OpenRouter, GitHub Models, or local Ollama and LM Studio. Keys stay in CloudForge; the engine never sees them.</p><div class="chips"><button class="chip" data-action="configureModels">Connect a model</button></div></div>';
+				: '<div class="empty"><h2>Connect a model</h2><p>Start Ollama or LM Studio and scan for local models. For a cloud model, connect your provider in CloudForge. Keep credentials out of chat.</p><div class="chips"><button class="primary" data-action="scanLocalModels">Scan local models</button><button class="chip" data-action="configureModels">Connect a provider</button></div></div>';
 	}
 }
 

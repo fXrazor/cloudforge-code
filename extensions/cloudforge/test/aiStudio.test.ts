@@ -189,6 +189,7 @@ test('panel HTML escapes model and tool text', () => {
 	assert.ok(permission.includes('run a command') && permission.includes('&lt;x&gt;') && !permission.includes('p"1'));
 	assert.ok(renderEngineState({ state: 'missing', searched: ['<dir>'] }, false).includes('&lt;dir&gt;'));
 	assert.equal(renderEngineState({ state: 'ready' }, true), '');
+	assert.match(renderEngineState({ state: 'ready' }, false), /data-action="scanLocalModels"/);
 	const page = buildStudioHtml('NONCE', 'vscode-resource:');
 	assert.ok(page.includes("script-src 'nonce-NONCE'") && !page.includes('unsafe-inline'));
 });
