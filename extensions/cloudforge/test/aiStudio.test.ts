@@ -28,7 +28,7 @@ import {
 	type StudioEvent,
 	type Transcript
 } from '../src/aiStudio/aiStudioModel.ts';
-import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
+import { QUICK_ACTIONS, buildStudioHtml, renderEngineState, renderStudioEmpty, renderStudioHeader, renderStudioItem } from '../src/aiStudio/aiStudioView.ts';
 
 test('engine layout matches what the cloudforge-agent bundle step writes', () => {
 	const win = engineLayout('C:\\CloudForge\\cloudforge-agent', 'win32');
@@ -212,4 +212,21 @@ test('AI Studio has the full sidebar on first launch with the older agent still 
 	assert.equal(studio.visibility ?? 'visible', 'visible');
 	assert.equal(legacy.id, 'cloudforge.agent');
 	assert.equal(legacy.visibility, 'collapsed');
+});
+
+test('Claude and Codex can launch the scoped context server', () => {
+	const source = readFileSync(new URL('../src/aiStudio/aiStudio.ts', import.meta.url), 'utf8');
+	const share = source.slice(source.indexOf('private async shareContext()'), source.indexOf('private async guidedRequest('));
+	assert.match(share, /new McpStdioServerDefinition\('cloudforge_architecture',/);
+	assert.match(share, /'--root', dir, '--engine', file/);
+	assert.match(share, /'--lease', file/);
+	assert.doesNotMatch(share, /server\.cwd\s*=/);
+});
+
+test('Studio identifies the active sharing scope and clears it on revoke', () => {
+	const header = { engine: { state: 'ready' } as const, architecture: { name: 'Lab', blocks: 1, problems: 0 }, agents: [], models: [] };
+	assert.match(renderStudioHeader(header), /1 block</);
+	assert.doesNotMatch(renderStudioHeader(header), /Sharing|revokeContext/);
+	assert.match(renderStudioHeader({ ...header, sharing: 'graph' }), /Sharing graph only/);
+	assert.match(renderStudioHeader({ ...header, sharing: 'comments' }), /Sharing graph and comments/);
 });

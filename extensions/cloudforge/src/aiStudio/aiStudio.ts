@@ -168,7 +168,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private hasBrief = false;
 	private unscopedToolsDisabled = false;
 	private readonly contextChange = new EventEmitter<void>();
-	private lease?: { path: string; server: McpStdioServerDefinition; timer: ReturnType<typeof setTimeout> };
+	private lease?: { sharing: 'graph' | 'comments'; path: string; server: McpStdioServerDefinition; timer: ReturnType<typeof setTimeout> };
 	private sharing = false;
 
 	private revokeContext(): void {
@@ -206,16 +206,20 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		this.sharing = true;
 		try {
-			const share = 'Share graph';
-			const comments = 'Share graph and comments';
-			const answer = await window.showInformationMessage(
-				'Share resource names and relationships for ' + this.host.architectureName() + ' with enabled Workbench MCP clients, including Agent Host, for 30 minutes? Sharing comments also allows reading and replying to all threads. No Terraform files are shared.',
-				{ modal: true }, share, comments);
+			const answer = await window.showQuickPick([
+				{ sharing: 'graph' as const, label: 'Share graph only', detail: 'Read resource names and relationships.' },
+				{ sharing: 'comments' as const, label: 'Share graph and comments', detail: 'Also read every thread, pin comments and reply.' }
+			], {
+				title: 'Share ' + this.host.architectureName() + ' with enabled Workbench MCP clients including Agent Host for 30 minutes?',
+				placeHolder: 'No Terraform files are shared. Press Escape to cancel.'
+			});
 			if (!answer || scope !== this.currentScope || this.dead) { return; }
 			const raw = await this.host.callService('readArchitecture', { workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision });
 			const context = raw.ok && engineContext(raw.value, this.host.architectureName());
 			if (!context || context.sourceRevision !== graph.sourceRevision || scope !== this.currentScope) {
-				void window.showWarningMessage('Refresh the architecture before sharing it.');
+				void window.showWarningMessage(!raw.ok && raw.error.code === 'SCOPE_DENIED'
+					? 'Reopen the workspace or reload this window before sharing the architecture.'
+					: 'Refresh the architecture before sharing it.');
 				return;
 			}
 			const id = randomBytes(16).toString('hex');
@@ -227,10 +231,11 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (scope !== this.currentScope || this.dead || !workspace.isTrusted) { await unlink(file); return; }
 			const ttl = 30 * 60 * 1000;
 			const args = [layout.contextMcp, '--root', dir, '--engine', file, '--author', 'Agent Host', '--lease', file, String(Date.now() + ttl)];
-			if (answer === comments) { args.push('--comments', this.commentsFile(graph.architectureId)); }
-			const server = new McpStdioServerDefinition('CloudForge architecture', process.execPath, args, { ELECTRON_RUN_AS_NODE: '1' }, id);
-			server.cwd = Uri.file(dir);
-			this.lease = { path: file, server, timer: setTimeout(() => this.revokeContext(), ttl) };
+			const { sharing } = answer;
+			if (sharing === 'comments') { args.push('--comments', this.commentsFile(graph.architectureId)); }
+			const server = new McpStdioServerDefinition('cloudforge_architecture', process.execPath, args, { ELECTRON_RUN_AS_NODE: '1' }, id);
+			// Claude inherits the workspace cwd. The absolute --root and --lease scope all reads.
+			this.lease = { sharing, path: file, server, timer: setTimeout(() => this.revokeContext(), ttl) };
 			this.contextChange.fire();
 			this.render();
 		} catch {
@@ -907,7 +912,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 					return;
 				}
 				await this.shareContext();
-				if (this.lease) { await commands.executeCommand('workbench.mcp.listServer'); }
+				if (this.lease) { void window.showInformationMessage('Architecture shared for 30 minutes. Start a new Claude or Codex chat and ask it to use cloudforge_architecture. Stop sharing from AI Studio at any time.'); }
 				return;
 			case 'openSettings':
 				await commands.executeCommand('workbench.action.openSettings', 'cloudforge.aiStudio');
@@ -1037,8 +1042,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			sessionId: this.transcript.sessionID,
 			scope: this.currentScope,
 			canSend: this.engine.state === 'ready' && this.models.length > 0 && (this.guide?.acceptsText ?? this.queue.length < 20),
-			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [] }) +
-				(this.lease ? '<button data-action="revokeContext">Stop sharing architecture</button>' : ''),
+			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [], sharing: this.lease?.sharing }),
 			threadHtml: (this.hasBrief && !this.transcript.busy && !this.guide?.busy ? '<button data-action="resumeBrief">Resume saved brief</button>' : '') + thread + (!this.guide && queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : ''),
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,

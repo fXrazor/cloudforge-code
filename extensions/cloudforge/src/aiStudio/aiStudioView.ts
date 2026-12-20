@@ -16,6 +16,7 @@ export type EngineStatus =
 	| { readonly state: 'failed'; readonly message: string };
 
 export interface StudioHeader {
+	readonly sharing?: 'graph' | 'comments';
 	readonly engine: EngineStatus;
 	readonly architecture?: { readonly name: string; readonly blocks: number; readonly problems: number };
 	readonly agents: readonly { readonly id: string; readonly name: string; readonly description?: string }[];
@@ -73,9 +74,11 @@ export function renderStudioItem(item: StudioItem): string {
 
 export function renderStudioHeader(header: StudioHeader): string {
 	const arch = header.architecture
-		? `<div class="context"><strong>${escapeHtml(header.architecture.name)}</strong><span>${header.architecture.blocks} blocks</span>${header.architecture.problems ? `<span class="warn">${header.architecture.problems} problems</span>` : ''}</div>`
+		? `<div class="context"><strong>${escapeHtml(header.architecture.name)}</strong><span>${header.architecture.blocks} block${header.architecture.blocks === 1 ? '' : 's'}</span>${header.architecture.problems ? `<span class="warn">${header.architecture.problems} problems</span>` : ''}</div>`
 		: '<div class="context muted">No architecture open. The agent can still answer general questions.</div>';
-	return arch;
+	return arch + (header.sharing
+		? `<div class="context" role="status">Sharing ${header.sharing === 'comments' ? 'graph and comments' : 'graph only'}</div><button data-action="revokeContext">Stop sharing architecture</button>`
+		: '');
 }
 
 export function renderEngineState(engine: EngineStatus, hasModels: boolean): string {
