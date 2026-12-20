@@ -1499,6 +1499,7 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'createProjectFromSetup'; readonly setup: CanvasProjectSetup }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
+	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
@@ -1561,6 +1562,8 @@ export interface CanvasDeployContext {
 	readonly environment?: string;
 	readonly targetSummary?: CanvasDeployTargetSummary;
 	readonly stateSummary?: CanvasDeployStateSummary;
+	/** Engine picked for this architecture; `auto` lets the service choose from the lock file. */
+	readonly engineChoice?: 'auto' | 'openTofu' | 'terraform';
 }
 
 /** The canvas start screen: whether a project is open and which architectures it can open. */
@@ -2594,6 +2597,8 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			const setup = parseProjectSetup(value.setup);
 			return setup ? { type: 'createProjectFromSetup', setup } : undefined;
 		}
+		case 'setEngineChoice':
+			return value.choice === 'auto' || value.choice === 'openTofu' || value.choice === 'terraform' ? { type: 'setEngineChoice', choice: value.choice } : undefined;
 		case 'selectVarFile':
 			if (value.varFile === undefined || value.varFile === null || value.varFile === '') {
 				return { type: 'selectVarFile' };

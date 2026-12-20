@@ -27,6 +27,9 @@ export interface IssuesHostContext {
 	readonly availableEngine?: 'openTofu' | 'terraform';
 	/** Every engine detectEngines reported as available, including the one this plan uses. */
 	readonly installedEngines?: readonly ('openTofu' | 'terraform')[];
+	/** Engine picked for this architecture (Deploy tab); `auto` lets the service choose from the lock file. */
+	readonly engineChoice?: 'auto' | 'openTofu' | 'terraform';
+	readonly onSetEngineChoice?: (choice: 'auto' | 'openTofu' | 'terraform') => void;
 	readonly validating?: boolean;
 	readonly planning?: boolean;
 	readonly initializingOffline?: boolean;

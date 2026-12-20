@@ -962,6 +962,7 @@ export type HostInboundMessage =
 		readonly environment?: string;
 		readonly targetSummary?: HostDeployTargetSummary;
 		readonly stateSummary?: HostDeployStateSummary;
+		readonly engineChoice?: 'auto' | 'openTofu' | 'terraform';
 	}
 	| { readonly type: 'runValidation'; readonly scope: 'architecture' | 'resource'; readonly nodeId?: string; readonly localOnly?: boolean }
 	| { readonly type: 'cancelValidation' }
@@ -1087,6 +1088,7 @@ export type HostOutboundMessage =
 	| { readonly type: 'exportArtifact'; readonly format: 'svg' | 'png' | 'markdown' | 'bundle'; readonly suggestedFileName: string; readonly content: string; readonly encoding: 'utf8' | 'base64' }
 	| { readonly type: 'runHostAction'; readonly action: HostCanvasAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
+	| { readonly type: 'setEngineChoice'; readonly choice: 'auto' | 'openTofu' | 'terraform' }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'renameArchitecture'; readonly name: string }
 	/** A comment pin was used: AI Studio opens, resolves or asks the agent about the comment. */

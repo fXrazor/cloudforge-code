@@ -1028,6 +1028,11 @@
 				"icon": "$(checklist)"
 			},
 			{
+				"command": "cloudforge.deploy.chooseEngine",
+				"title": "%command.deploy.chooseEngine%",
+				"category": "%displayName%"
+			},
+			{
 				"command": "cloudforge.deploy.openPlanGraph",
 				"title": "%command.deploy.openPlanGraph%",
 				"category": "%displayName%",

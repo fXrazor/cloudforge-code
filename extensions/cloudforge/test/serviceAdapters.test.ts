@@ -743,6 +743,9 @@ test('Stage 10 mirror package, readiness, offline init adapters and webview prot
 	})?.status, 'failed');
 
 	assert.deepEqual(parseWebviewMessage({ type: 'requestEngineInitOffline' }), { type: 'requestEngineInitOffline' });
+	assert.deepEqual(parseWebviewMessage({ type: 'setEngineChoice', choice: 'terraform' }), { type: 'setEngineChoice', choice: 'terraform' });
+	assert.deepEqual(parseWebviewMessage({ type: 'setEngineChoice', choice: 'auto' }), { type: 'setEngineChoice', choice: 'auto' });
+	assert.equal(parseWebviewMessage({ type: 'setEngineChoice', choice: 'opentofu' }), undefined);
 	assert.deepEqual(parseWebviewMessage({ type: 'requestEngineInitOffline', engine: 'terraform' }), { type: 'requestEngineInitOffline', engine: 'terraform' });
 	assert.equal(parseWebviewMessage({ type: 'requestEngineInitOffline', engine: 'bash' }), undefined);
 });
