@@ -1,5 +1,29 @@
 # CloudForge Code OSS handoff
 
+## Guided AI Studio implementation and verification, 20 December 2026
+
+Codex owns integration. The approved [design](docs/superpowers/specs/2026-12-18-guided-studio-design.md), [plan](docs/superpowers/plans/2026-12-18-guided-studio.md) and [checklist](tasks/guided-studio-todo.md) are on the local codex/guided-studio branches. No push, merge, installer, deployment or user installation update.
+
+| Repository | Worktree and revisions | Ownership |
+| --- | --- | --- |
+| CloudForge-Code | E:/CFStage/guided-studio-design, e3127bf00bb through 2b13697e4c4 | extensions/cloudforge package contributions, src/aiStudio, canvas protocol and panel, extension host, Studio App, webview bridge, GuidedPreview, guidedDesign and aiStudio tests |
+| cloudforge-agent | E:/CFStage/agent-guided, 5c10587588 through 0450b6f3b4 | packages/cloudforge engine policies, Studio session adapter, Windows smoke and tests, packages/cloudforge-context MCP lease and tests |
+| CloudForge-Backend | E:/CloudForge-Backend, 57859b0451ba31bbb97c11b14910c601782ed2e2 | Unchanged. Used protocol 1 and x64 service SHA-256 82ef7b2235ddc37fd4e9ebf518ab9e242f0809a70f132036003ac45008dfadae |
+
+The Windows agent build at E:/CFStage/agent-guided/packages/cloudforge/dist is 2f0cf606ca5b39e8422682ae8d438414501ddb88, SHA-256 c5c031f6ec8110199c4e7d1e066ef5c22ab5460a3b14f6cd2021a47feaf8e54f. The subsequent agent commit changes only the smoke assertion to compare parsed config paths on Windows. Use the matching Studio, plugin and MCP bundles with the exe. The isolated test app at E:/CFStage/guided-smoke/app used an existing Workbench b0b124d570f with the new built-in extension, Studio assets and replacement agent. It is a test fixture, not a release.
+
+### Behavior and verification
+
+- Open AI Studio and select Design with AI. First use guides the user through a minimal provider test, plain language brief, clarification, consent, scoped preview and review. Guided calls use the selected model through the existing CloudForge bridge without workspace tools. The preview uses Rust's ephemeral projection, a read-only diagram and text alternatives. Normal chat uses separate scope consent. A saved brief can be resumed for 30 minutes. No provider credentials are requested in chat.
+- The independent review led to fixes for cross-project fallback directories, late chat creation, stale model, scope and draft actions, unsaved buffer state, and restoring a previous draft. Context sharing publishes an MCP launch command only after consent. Sharing expires, can be stopped, and is revoked when the scope changes.
+- Fresh checks passed with Node 24.22.1 and pnpm 12.16.0. Extension tsc6, esbuild and 503 tests, Studio type check, webview build and 615 tests, engine and context type checks, 11 engine tests, 12 context tests and 4 plugin tests passed. The Windows executable passed all six smoke assertions. The packaged context server pinned and read a comment and refused access after revocation. A local fixture model verified search, fork and rewind across an engine restart.
+- Windows extension-host tests in disposable projects used real local Ollama models and the service. The latest run on profile20093359 used Ministral 3 8B. The Pilot and AI Studio tabs opened, the controller verified and projected a resource, submitted a pending proposal once, and read the same disk revision afterward. Detach returned with both tabs listed. Earlier Llama 3.1 tests included a network change from 10.20.0.0/16 to 10.42.0.0/16 and rejected an invented resource. A fixture replay rechecked the revision and double submission guard with draft IDs. Browser checks used the actual webview and React preview with fixture messages and a recorded network graph, including selection, dependency rationale, dirty buffer warning and Escape.
+- Local evidence lives under E:/CFStage in guided-*.log and guided-smoke/windows.log. The controller test captured preview callbacks separately from the rendered component test. It did not automate every action through a single desktop UI session.
+
+### Remaining verification
+
+The staged desktop registered Claude and Codex with development SDK root overrides. This does not establish a signed-in model turn for either harness or availability in the stock installer. No external provider received a project. Cost is reported as unknown in guided preview. The exact next check is a signed-in, disposable Windows session per harness using the approved SDK distribution, with explicit graph sharing, comment reply, revoke and detached keyboard focus checks. Verify a remote provider connection and denial recovery there. Confirm packaging licences and signing separately before release.
+
 ## Guided AI Studio design for review, 18 December 2026
 
 Codex owns integration on codex/guided-studio at E:/CFStage/guided-studio-design from desktop e3127bf00bb. Only HANDOFF.md and [the design and capability map](docs/superpowers/specs/2026-12-18-guided-studio-design.md) changed. No product, protocol, dependency or installer changes. Agent remote HEAD 5c10587588 includes the comment and rule pack merges. Its Studio adapter lacks explicit history search, rewind and fork methods. Local backend HEAD 57859b0 was unchanged.

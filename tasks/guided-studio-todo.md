@@ -4,12 +4,14 @@
 
 - [ ] Isolate sessions in src/aiStudio/aiStudio.ts and aiStudioModel.ts. Test late events, cancelled startup, revocation and failed refresh in test/aiStudio.test.ts. Key by workspace, architecture, session and revision. Start unscoped work in scratch without workspace tools.
 - [ ] Connect through src/aiStudio/modelBridge.ts, aiStudio.ts and aiStudioView.ts. Test missing engine, offline, denied and changed models, return from settings and a disclosed minimal probe. Verify no project data reaches the probe.
-- [ ] Build the brief in src/aiStudio/guidedDesign.ts, aiStudio.ts and aiStudioView.ts. Test adaptive questions, free answers, assumptions, cancellation, summary editing and explicit scoped sharing in test/guidedDesign.test.ts.
-- [ ] Validate structured output in guidedDesign.ts with src/agent/agentModel.ts and the existing agentVerifyChangeSet contract. Test unsupported resources, invalid dependencies, hidden or malformed data, incomplete checks and re-verification after edits.
+- [x] Build the brief in src/aiStudio/guidedDesign.ts, aiStudio.ts and aiStudioView.ts. Test adaptive questions, free answers, assumptions, cancellation, summary editing and explicit scoped sharing in test/guidedDesign.test.ts.
+- [x] Validate structured output in guidedDesign.ts with src/agent/agentModel.ts and the existing agentVerifyChangeSet contract. Test unsupported resources, invalid dependencies, hidden or malformed data, incomplete checks and re-verification after edits.
 - [ ] Route scoped preview and selection through src/extension.ts, src/canvas/canvasPanel.ts and studio/src/webviewBridge.ts. Test reject-on-stale and clear-on-discard with two projects and pending editor buffers.
 - [ ] Render the delta using studio/src/App.tsx, canvasProjection.ts and DesignCanvas.tsx. Test changed edges, resource rationale, keyboard access and text equivalents in canvasProjection.test.ts. Preserve theme, grid, viewport and history.
-- [ ] Show diffs, approvals and real receipts in aiStudio.ts and aiStudioView.ts using submitProposal. Test double submit, stale base, missing mandatory checks, retry and opening Proposals in test/guidedDesign.test.ts.
-- [ ] In cloudforge-agent packages/cloudforge/src/studio.ts expose scoped session listing, reading and branching using the existing client. Verify completed-turn boundaries, cross-project rejection and no tool replay in test/studio.test.ts.
+- [x] Show diffs, approvals and real receipts in aiStudio.ts and aiStudioView.ts using submitProposal. Test double submit, stale base, missing mandatory checks, retry and opening Proposals in test/guidedDesign.test.ts.
+- [x] In cloudforge-agent packages/cloudforge/src/studio.ts expose scoped session listing, reading and branching using the existing client. Verify completed-turn boundaries, cross-project rejection and no tool replay in test/studio.test.ts.
 - [ ] Add history, resume, fork, rewind and editable pending queue to aiStudio.ts, aiStudioModel.ts and aiStudioView.ts. Test restart, ordering, cancellation, model changes and permission pauses in test/aiStudio.test.ts.
 - [ ] Connect consent-limited context and comments to Agent Host using the bundled context MCP server. Check packages/cloudforge-context and src/vs/platform/agentHost/node/{claude,codex} adapters. Test denied tools, isolation, revocation and unavailable harnesses before enabling either.
 - [ ] Verify both model paths, two briefs, review, restart, comment round trips and window focus in an isolated Windows desktop. Record observed results separately from fixture tests in HANDOFF.md.
+
+See the [20 December handoff](../HANDOFF.md) for implementation and check results. Open items include acceptance scenarios still to verify, even where code is present.
