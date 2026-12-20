@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Upstream VS Code sync (1.148 to 1.152) and violet workbench accents — 20 December 2026
+
+- Asked by Dale (20 Dec 20:33): pull upstream VS Code into the fork, check for breaking changes, improve the workbench and replace the default blue buttons with CloudForge branding.
+- Branch `claude/project-thread-3agrld`. Upstream `microsoft/vscode` main `7c72ad73f` (20 Dec 2026, version 1.152.0) merged over our baseline `a3cabfed1` (1.148.0): 2,355 upstream commits. AGENTS.md records the new pinned baseline.
+- Conflicts (3): `.gitattributes` (kept both rules), `AGENTS.md` (kept our sections), `src/vs/sessions/browser/workbench.ts` (upstream's new session activity bar layout plus our `workbenchGrid` startup guard).
+- Breaking changes to know about:
+  - Electron 43.8.9 to 45.8.2, Node 24.22.1 to 24.23.0, pnpm 12.16 to 12.26. The Windows build needs `corepack pnpm install --frozen-lockfile` again on a clean `E:\CFStage\code-<sha>` checkout (new native modules for Electron 45).
+  - JavaScript Debugger is pinned to 1.151.0 upstream. Our `product.json` vsix path, `build/cloudforge/package-win32-x64.ps1` (version check and download) and the docs now say 1.151.0. SHA-256 `d2192e1d…a4a1` checked against the GitHub release.
+  - Upstream dropped `@anthropic-ai/sdk` and `@github/copilot-sdk` from the root package (now `@microsoft/copilot-sdk`). Only upstream agent-host code used them; the CloudForge extensions do not.
+  - Stable `vscode.d.ts` only gained APIs; the CloudForge extensions use no proposed APIs.
+- Branding: the default themes (Tokyo Night, Storm, Light) now use the CloudForge violet instead of Tokyo blue for buttons, extension buttons, badges, progress bar, active tab/panel/activity bar borders, focus ring, input toggles, links, remote status item, checkboxes and settings headers. Dark: button `#6d4aff` (hover `#7c5cff`), accents `#8b5cf6`, links `#a48bff`. Light: button `#5937d5` (hover `#4a2bbd`), accents `#6d4aff`. Editor, git, terminal and syntax colours are unchanged. `COLOR_THEME_*_INITIAL_COLORS` match, so the first paint is violet too. Template Library CSS fallbacks moved from `#005fb8` to violet.
+- Checks (cloud, Node 24.23.0): `tsc -p src/tsconfig.json --noEmit --skipLibCheck` clean after the merge (with `.build/typings/electron.d.ts` for Electron 45); `extensions/cloudforge` and `extensions/cloudforge/studio` tsc clean. `build/tsconfig.json` only reports the generated `policyDto.ts` that `copyPolicyDto` writes (same as before). Theme JSON parses. No Windows build or Playwright run.
+- Next: build an installer from this branch on `E:\CFStage` and run the test checklist (project files `upstream-sync/TEST-CHECKLIST.md`).
+
 ## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
 
 - Asked by Dale (16 Dec 19:58): users choose AI Studio or Copilot; agents share the canvas so comments land on it; a detachable AI Studio together with the canvas.
