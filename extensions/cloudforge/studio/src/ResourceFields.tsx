@@ -1,4 +1,5 @@
 import { IdentityInspector } from './IdentityInspector.tsx';
+import { AccessGrants } from './AccessGrants.tsx';
 import { schemaKey } from './liveSchema.ts';
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -839,6 +840,7 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	return (
 		<div className="resource-fields">
 			{architecture && <IdentityInspector key={'identity-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch} schemas={liveSchemas}/>}
+			{architecture && <AccessGrants key={'access-' + resource.id} resource={resource} architecture={architecture} dispatch={dispatch}/>}
 			<div className="resource-primary-name">
 				<SchemaField name="Name" value={resource.name} definition={{name:'name',type:'string',description:'The name shown in your cloud account. Terraform uses a separate label to link resources in code.'}} onChange={value => dispatch({ type:'update', id:resource.id, patch:namePatch(resource,value,architecture,!!hasSource) })} {...binding({kind:'name'})}/>
 			</div>

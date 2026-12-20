@@ -196,7 +196,7 @@ export function eligibleReferenceTargets(architecture: Architecture, resource: R
 			const candidateType = resourceDefinition(candidate).type;
 			if (!definition.refTypes!.includes(candidateType)) { return false; }
 			const pinned = liveSchemas?.[schemaKey(candidateType,candidate.blockKind)];
-			if (mapping && pinned && !liveSchemaOutputs(pinned).includes(output(candidate))) { return false; }
+			if (mapping && pinned && !liveSchemaOutputs(pinned).includes(output(candidate).split(/[.[]/)[0])) { return false; }
 			if (!mapping && !referenceableAttribute(candidateType, output(candidate), definition, liveSchemas)) { return false; }
 			cyclic ??= cyclicReferenceTargets(architecture, resource.id);
 			return !cyclic.has(candidate.id);

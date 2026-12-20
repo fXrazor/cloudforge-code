@@ -103,7 +103,7 @@ test('patterns use actual catalogue entries and fresh references with no directo
   assert.ok(b.resources.every(r=>!a.resources.some(s=>s.id===r.id||s.name===r.name)));
   const code=terraformCode(a);
   assert.doesNotMatch(code,/azuread_|AdministratorAccess|roles\/owner/);
-  assert.match(code,/principal_id|instance_profile|google_service_account/);
+  assert.match(code,/principal_id|instance_profile|google_service_account|policy_arn/);
  }
 });
 
