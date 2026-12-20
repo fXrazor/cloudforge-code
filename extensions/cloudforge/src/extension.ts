@@ -2003,10 +2003,13 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	async function inspectArchitectureDependenciesOutcome(workspaceId: string, architectureId: string, sourceRevision: string) {
+		// The chosen engine decides which registry host unqualified sources (`hashicorp/azurerm`) resolve to.
+		const engine = effectiveEngine(engineChoiceFor(architectureId));
 		const result = await callService<unknown>('inspectDependencies', {
 			workspaceId,
 			architectureId,
 			expectedSourceRevision: sourceRevision,
+			...(engine ? { engine } : {}),
 		});
 		if (!result.ok) {
 			return { ok: false as const, code: result.error.code };
@@ -2267,10 +2270,12 @@ export function activate(context: ExtensionContext): void {
 		architectureId: string,
 		sourceRevision: string
 	) {
+		const engine = effectiveEngine(engineChoiceFor(architectureId));
 		const result = await callService<unknown>('checkOfflineMirrorReadiness', {
 			workspaceId,
 			architectureId,
 			expectedSourceRevision: sourceRevision,
+			...(engine ? { engine } : {}),
 		});
 		if (!result.ok) {
 			return undefined;
@@ -5036,6 +5041,8 @@ export function activate(context: ExtensionContext): void {
 		// A plan reviewed with the other engine no longer matches what Deploy would run.
 		invalidateDeployReview(false);
 		void loadDeployAccounts();
+		// Unqualified provider sources resolve to the chosen engine's registry, so the Providers view changes too.
+		void providersView.refresh();
 	};
 
 	/** Target verification and account display names for Deployment Center and Studio, with stale-response protection. */
@@ -6392,7 +6399,8 @@ export function activate(context: ExtensionContext): void {
 			for (const [index, item] of items.entries()) {
 				const label = `${shortProviderName(item.address)} ${item.version}`;
 				progress.report({ message: l10n.t('{0} ({1} of {2})', label, index + 1, items.length), increment: index ? 100 / items.length : 0 });
-				const downloaded = await callService<unknown>('downloadProviderPackage', { address: item.address, version: item.version, platforms: [...platforms] });
+				const downloadEngine = effectiveEngine(engineChoiceFor(provider.getGraph()?.architectureId));
+				const downloaded = await callService<unknown>('downloadProviderPackage', { address: item.address, version: item.version, platforms: [...platforms], ...(downloadEngine ? { engine: downloadEngine } : {}) });
 				if (!downloaded.ok && downloaded.error.code !== 'ALREADY_EXISTS') {
 					failed.push(label + ': ' + providerErrorMessage(downloaded.error.code));
 					continue;
