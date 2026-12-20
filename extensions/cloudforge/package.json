@@ -1348,6 +1348,7 @@
 				{
 					"type": "webview",
 					"id": "cloudforge.agent",
+					"visibility": "collapsed",
 					"name": "%view.agent%",
 					"icon": "resources/agent/agent-mark.svg"
 				}

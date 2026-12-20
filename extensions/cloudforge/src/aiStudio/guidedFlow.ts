@@ -42,12 +42,14 @@ export class GuidedFlow {
 	private bound?: string;
 	private uncertain = false;
 
+	private reconnectBrief?: string;
 	private readonly host: AiStudioHost;
 	private readonly model: () => string | undefined;
 	private readonly request: (prompt: string, signal: AbortSignal) => Promise<string>;
 	private readonly render: () => void;
 
-	constructor(host: AiStudioHost, model: () => string | undefined, request: GuidedFlow['request'], render: () => void) {
+	constructor(host: AiStudioHost, model: () => string | undefined, request: GuidedFlow['request'], render: () => void, reconnectBrief?: string) {
+		this.reconnectBrief = reconnectBrief;
 		this.host = host;
 		this.model = model;
 		this.request = request;
@@ -86,6 +88,9 @@ export class GuidedFlow {
 	}
 
 	saveBrief(): string | undefined {
+		if (this.step === 'connect') {
+			return this.reconnectBrief;
+		}
 		if (this.step !== 'confirm' || !this.brief || !this.answers.length) {
 			return;
 		}
@@ -178,9 +183,11 @@ export class GuidedFlow {
 
 	private async ask(): Promise<void> {
 		await this.run(async (signal) => {
+			// Terraform labels such as "site" are identifiers, not evidence of a website.
+			const requirements = this.input().replace(/\b((?:azurerm|aws|google)_[a-z0-9_]+)\.[A-Za-z_][\w-]*\b/g, '$1');
 			const response = await this.request(
-				'Ask exactly one unanswered question that changes this cloud design. Respect all stated decisions. Never ask to switch a specified provider. Ask about the most important missing requirement for this particular workload, such as network connectivity or access. Use plain English for a first-time user. Ask about their needs, never ask them to choose implementation details. Do not assume anything they have not said. Limit each sentence to 18 words and each choice to 5 words. No jargon or Markdown. No architecture yet. Return only JSON {"question":"...?","why":"why this matters","choices":["option","option"]}. User brief and decisions ' +
-					this.input(),
+				'Ask exactly one unanswered question that changes this cloud design. Respect all stated decisions. Never ask to switch a specified provider. Ask about the most important missing requirement within the stated scope. Each choice must directly answer the question without adding services or contradicting prior answers. If the scope is complete, ask whether any constraints remain and offer “No other constraints”. Use plain English for a first-time user. Ask about their needs, never ask them to choose implementation details. Do not assume anything they have not said. Limit each sentence to 18 words and each choice to 5 words. No jargon or Markdown. No architecture yet. Return only JSON {"question":"...?","why":"why this matters","choices":["option","option"]}. User brief and decisions ' +
+					requirements,
 				signal
 			);
 			signal.throwIfAborted();
@@ -215,7 +222,10 @@ export class GuidedFlow {
 				if (!answer.trim()) {
 					throw new Error('No response. Check your provider and retry.');
 				}
-				this.step = 'describe';
+				if (!this.reconnectBrief || !this.restoreBrief(this.reconnectBrief)) {
+					this.step = 'describe';
+				}
+				this.reconnectBrief = undefined;
 			});
 		} else if (action === 'choice' && this.question) {
 			const choice = this.question.choices[Number(id)];

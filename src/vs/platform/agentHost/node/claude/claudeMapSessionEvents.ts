@@ -539,7 +539,7 @@ function mapResult(
 				turnId,
 				duration: typeof turnDuration === 'number' && Number.isFinite(turnDuration) ? Math.max(0, turnDuration) : 0,
 				part: createErrorResponsePart({
-					errorType: message.subtype,
+					errorType: message.subtype === 'success' ? 'error_during_execution' : message.subtype,
 					...extractForwardedErrorInfo(errorText),
 				}),
 			},

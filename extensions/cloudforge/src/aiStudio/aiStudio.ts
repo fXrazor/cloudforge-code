@@ -265,10 +265,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
-	private startGuide(): void {
+	private startGuide(reconnectBrief?: string): void {
 		if (this.transcript.busy || this.guide?.busy) { return; }
 		this.guide?.clear();
-		this.guide = new GuidedFlow(this.host, () => this.selectedModel()?.name, (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render());
+		this.guide = new GuidedFlow(this.host, () => this.selectedModel()?.name, (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render(), reconnectBrief);
 		this.render();
 	}
 
@@ -590,7 +590,8 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			if (!this.agentId || !agents.some(a => a.id === this.agentId)) {
 				this.agentId = agents[0]?.id;
 			}
-			if (!this.model || !this.models.some(m => modelKey(m) === this.model)) {
+			// Empty discovery polls must not erase a saved selection before providers load.
+			if (this.models.length && (!this.model || !this.models.some(m => modelKey(m) === this.model))) {
 				const preferred = this.models.find(m => models.default && modelKey(m) === modelKey(models.default)) ?? this.models[0];
 				this.model = preferred ? modelKey(preferred) : undefined;
 			}
@@ -752,7 +753,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 					this.paused = true;
 					this.queue = [];
 					this.consent = undefined;
-					if (this.guide) { this.startGuide(); }
+					if (this.guide) { this.startGuide(this.guide.saveBrief()); }
 					this.model = modelKey(model);
 					void this.context.globalState.update(MODEL_STATE_KEY, this.model);
 					if (live && sessionID) { await this.restart(); } else { this.render(); }

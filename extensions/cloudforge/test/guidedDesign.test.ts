@@ -115,14 +115,26 @@ test('connection, questions, brief transfer and stale context never leak files o
 		}
 	);
 	await flow.action('test');
-	await flow.send('A <private> app');
+	await flow.send('A <private> app using azurerm_resource_group.site');
 	await flow.action('choice', '0');
 	await flow.action('confirm');
 	assert.match(html, /&lt;private&gt;/);
 	assert.deepEqual(methods, []);
 	assert.ok(prompts.every((p) => !p.includes('private_type') && !p.includes('secret.tf')));
+	assert.ok(prompts[1].includes('azurerm_resource_group'));
+	assert.ok(!prompts[1].includes('.site'));
 	const saved = flow.saveBrief();
 	assert.ok(saved);
+	const reconnect = new GuidedFlow(host, () => 'Other', async (prompt) => {
+		assert.equal(prompt, 'Reply with OK.');
+		return 'OK';
+	}, () => {}, saved);
+	assert.match(reconnect.html(), /Test connection/);
+	assert.doesNotMatch(reconnect.html(), /Staff/);
+	await reconnect.action('test');
+	assert.match(reconnect.html(), /Check your brief/);
+	assert.match(reconnect.html(), /Staff/);
+	assert.match(reconnect.html(), /Share and preview/);
 	const resumed = new GuidedFlow(
 		host,
 		() => 'Local',
@@ -136,12 +148,13 @@ test('connection, questions, brief transfer and stale context never leak files o
 	assert.equal(resumed.restoreBrief('{"answers":[]}'), false);
 	await flow.action('preview');
 	assert.ok(prompts.at(-1)?.includes('private_type.existing'));
+	assert.ok(prompts.at(-1)?.includes('azurerm_resource_group.site'));
 	assert.ok(!prompts.at(-1)?.includes('secret.tf'));
 	graph = { ...graph, sourceRevision: 'new' };
 	flow.contextChanged();
 	await flow.action('submit');
 	assert.match(html, /architecture changed/);
-	assert.deepEqual(methods, []);
+	assert.deepEqual(methods, ['agentDescribeSchema']);
 });
 
 test('a cancelled connection cannot advance after a late response', async () => {

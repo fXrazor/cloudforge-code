@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import test from 'node:test';
 import {
@@ -202,4 +203,13 @@ test('quick actions show only with an architecture and name real agents', () => 
 	}
 	assert.ok(!renderStudioEmpty(false).includes('data-action="quick"'));
 	assert.equal(toolLabel('cloudforge_review'), 'Ran the CloudForge rule packs');
+});
+
+test('AI Studio has the full sidebar on first launch with the older agent still available', () => {
+	const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+	const [studio, legacy] = manifest.contributes.views['cloudforge-agent'];
+	assert.equal(studio.id, 'cloudforge.aiStudio');
+	assert.equal(studio.visibility ?? 'visible', 'visible');
+	assert.equal(legacy.id, 'cloudforge.agent');
+	assert.equal(legacy.visibility, 'collapsed');
 });
