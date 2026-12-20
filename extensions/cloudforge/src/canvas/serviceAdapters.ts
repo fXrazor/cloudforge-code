@@ -2128,6 +2128,27 @@ export function newestPaletteSnapshots(snapshots: readonly CanvasCatalogueSnapsh
 	return [...best].map(([provider, snapshot]) => ({ provider, snapshot }));
 }
 
+/**
+ * The schema snapshot the palette lists for each provider: the one the user chose in the version
+ * picker when it is still downloaded, otherwise the newest. Also every downloaded version, newest first.
+ * A provider set to 'bundled' gets no snapshot, so Studio shows its bundled catalogue.
+ */
+export function paletteSnapshots(snapshots: readonly CanvasCatalogueSnapshot[], preferred: Readonly<Partial<Record<string, string>>> = {}): { readonly provider: CanvasCatalogueTypes['provider']; readonly snapshot?: CanvasCatalogueSnapshot; readonly versions: readonly string[] }[] {
+	const byProvider = new Map<CanvasCatalogueTypes['provider'], CanvasCatalogueSnapshot[]>();
+	for (const snapshot of snapshots) {
+		const segments = snapshot.address.toLowerCase().split('/');
+		const provider = segments.length === 3 && segments[1] === 'hashicorp' ? paletteProviders[segments[2]] : undefined;
+		if (provider) { byProvider.set(provider, [...(byProvider.get(provider) ?? []), snapshot]); }
+	}
+	return [...byProvider].map(([provider, list]) => {
+		const sorted = [...list].sort((a, b) => compareSemverDescending(a.version, b.version));
+		const versions = [...new Set(sorted.map(item => item.version))];
+		const choice = preferred[provider];
+		if (choice === 'bundled') { return { provider, versions }; }
+		return { provider, snapshot: sorted.find(item => item.version === choice) ?? sorted[0], versions };
+	});
+}
+
 /** Validates a `listCatalogueTypes` result into palette types (resources only, bounded). */
 export function parseCatalogueTypes(value: unknown, provider: CanvasCatalogueTypes['provider'], version: string): CanvasCatalogueTypes | undefined {
 	if (typeof value !== 'object' || value === null || !Array.isArray((value as { resources?: unknown }).resources)) {
