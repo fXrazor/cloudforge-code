@@ -2,7 +2,7 @@ import { useMemo, useState, type Dispatch } from 'react';
 import { catalogueReady } from './catalogue.ts';
 import { ensureTypes } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
-import { grantAccess, grantProblem, grantSummaries, grantType, principalCandidates, principalOutput, principalProvider, rolesForPrincipal, rolesForService, searchRoles, serviceRole, targetCandidates, type ServiceRole } from './roleLibrary.ts';
+import { grantAccess, grantProblem, grantSummaries, grantType, principalCandidates, principalOutput, principalProvider, roleDocsUrl, rolesForPrincipal, rolesForService, searchRoles, serviceRole, targetCandidates, terraformDocsUrl, type ServiceRole } from './roleLibrary.ts';
 import type { Action, Architecture, Resource } from './model.ts';
 
 const levelText = { read: 'Read', invoke: 'Invoke', write: 'Write', admin: 'Admin' } as const;
@@ -103,6 +103,7 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 				</label>}
 				{role && <p>{role.detail}{role.roleId ? ' Role id ' + role.roleId + '.' : ''}</p>}
 				{role?.note && <p role="note">{role.note}</p>}
+				{role && <p className="access-links">{roleDocsUrl(role) && <a href={roleDocsUrl(role)} target="_blank" rel="noreferrer">{role.provider === 'azure' ? 'Role on Microsoft Learn' : role.provider === 'aws' ? (role.actions ? 'AWS actions reference' : 'Managed policy reference') : 'Role on Google Cloud'}</a>}{terraformDocsUrl(grantType(role, targetType)) && <a href={terraformDocsUrl(grantType(role, targetType))} target="_blank" rel="noreferrer">Terraform: {grantType(role, targetType)}</a>}</p>}
 				{role?.provider === 'aws' && role.actions && <p className="faint">Adds an inline policy on the role, limited to this resource: {role.actions.join(', ')}.</p>}
 				{role?.provider === 'aws' && !role.actions && <p className="faint">Attaches the AWS managed policy {role.role}. It is not limited to one resource.</p>}
 				{kubelet && <p className="faint">Uses the cluster's kubelet identity (kubelet_identity[0].object_id), which nodes use to pull images and reach storage.</p>}

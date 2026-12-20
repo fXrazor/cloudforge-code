@@ -164,3 +164,49 @@ test('identity ports now accept any library scope and workload principal', () =>
 	assert.deepEqual(principals.map(c => c.expression).sort(), ['azurerm_linux_function_app.fn.identity[0].principal_id', 'azurerm_servicebus_namespace.bus.identity[0].principal_id'], 'any resource with an identity block can be the principal');
 	assert.ok(identityIssues(a).some(issue => /Choose the scope/.test(issue.message)));
 });
+
+import { readFileSync } from 'node:fs';
+import { grantType, terraformDocsUrl, roleDocsUrl, azureScopeTargets, azurePrincipalSources, gcpMemberTargets } from './roleLibrary.ts';
+type FormAttr = { name: string; type: string; children?: FormAttr[] };
+type Form = { type: string; exported: string[]; attributes: FormAttr[] };
+function forms(provider: string): Map<string, Form> {
+	const data = JSON.parse(readFileSync(new URL('../assets/provider-forms/' + provider + '/resources.json', import.meta.url), 'utf8')) as { resources: Form[] };
+	return new Map(data.resources.map(form => [form.type, form]));
+}
+test('audit: every role, grant field and reference exists in the bundled AzureRM 5.16, AWS 6.75 and Google 8.12 schemas', () => {
+	const schema = new Map([...forms('azurerm'), ...forms('aws'), ...forms('google')]);
+	const problems: string[] = [];
+	const has = (type: string, field: string) => { const form = schema.get(type); return !!form && (form.attributes.some(attr => attr.name === field) || form.exported.includes(field)); };
+	const exports = (type: string, attribute: string) => { const root = attribute.split(/[.[]/)[0]; const form = schema.get(type); return !!form && (form.exported.includes(root) || form.attributes.some(attr => attr.name === root)); };
+	for (const role of serviceRoles) {
+		const types = role.targets.length ? role.targets : [undefined];
+		for (const target of types) {
+			const grant = grantType(role, target);
+			if (!schema.has(grant)) { problems.push(role.id + ': grant type ' + grant + ' missing'); continue; }
+			if (target && !schema.has(target)) { problems.push(role.id + ': target ' + target + ' missing'); continue; }
+			if (role.provider === 'azure') { for (const field of ['scope', 'principal_id', 'principal_type', 'role_definition_name']) { if (!has(grant, field)) { problems.push(grant + '.' + field); } } if (target && !exports(target, 'id')) { problems.push(target + '.id'); } }
+			if (role.provider === 'aws') { for (const field of role.actions ? ['role', 'name', 'policy'] : ['role', 'policy_arn']) { if (!has(grant, field)) { problems.push(grant + '.' + field); } } if (target && !exports(target, 'arn')) { problems.push(target + '.arn'); } }
+			if (role.provider === 'gcp') { for (const field of ['role', 'member']) { if (!has(grant, field)) { problems.push(grant + '.' + field); } } }
+		}
+	}
+	for (const [member, fields] of Object.entries(gcpMemberTargets())) {
+		for (const [field, target] of Object.entries(fields)) {
+			if (!has(member, field)) { problems.push(member + '.' + field); }
+			if (!exports(target.type, target.attribute)) { problems.push(target.type + '.' + target.attribute); }
+		}
+	}
+	for (const [type, attribute] of Object.entries(azurePrincipalSources())) {
+		if (type.startsWith('azuread_')) { continue; } // AzureAD is optional and not bundled
+		if (!exports(type, attribute)) { problems.push('principal ' + type + '.' + attribute); }
+	}
+	for (const type of Object.keys(azureScopeTargets())) { if (!exports(type, 'id')) { problems.push('scope ' + type + '.id'); } }
+	if (!exports('google_service_account', 'member') || !exports('aws_iam_role', 'name')) { problems.push('principal outputs'); }
+	assert.deepEqual(problems, []);
+});
+test('every role links to its Terraform resource and its cloud reference page', () => {
+	for (const role of serviceRoles) {
+		assert.match(terraformDocsUrl(grantType(role, role.targets[0]))!, /^https:\/\/registry\.terraform\.io\/providers\/hashicorp\/(azurerm|aws|google)\/[\d.]+\/docs\/resources\/[a-z0-9_]+$/);
+		assert.match(roleDocsUrl(role)!, /^https:\/\/(learn\.microsoft\.com|docs\.aws\.amazon\.com|cloud\.google\.com)\//, role.id);
+	}
+	assert.equal(roleDocsUrl(serviceRole('azure.acrpull')!), 'https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/containers#acrpull');
+});

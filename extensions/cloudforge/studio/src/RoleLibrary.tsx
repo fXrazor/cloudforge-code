@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { azureBuiltInRoles } from './azureBuiltInRoles.ts';
-import { searchRoles, serviceRoles, type RoleProvider, type ServiceRole } from './roleLibrary.ts';
+import { grantType, roleDocsUrl, searchRoles, serviceRoles, terraformDocsUrl, type RoleProvider, type ServiceRole } from './roleLibrary.ts';
 
 const names: Record<RoleProvider, string> = { azure: 'Azure', aws: 'AWS', gcp: 'Google Cloud' };
 const short = (type: string) => type.replace(/^(azurerm|aws|google)_/, '').replaceAll('_', ' ');
@@ -30,6 +30,7 @@ export function RoleLibrary({ provider, search }: { provider?: RoleProvider; sea
 					{role.roleId && <p className="faint">Role id {role.roleId}</p>}
 					{role.actions && <p className="faint">Inline policy on the target ARN: {role.actions.join(', ')}</p>}
 					{role.note && <p role="note">{role.note}</p>}
+					<p className="access-links">{roleDocsUrl(role) && <a href={roleDocsUrl(role)} target="_blank" rel="noreferrer">Role reference</a>}<a href={terraformDocsUrl(grantType(role, role.targets[0]))} target="_blank" rel="noreferrer">Terraform: {grantType(role, role.targets[0])}</a></p>
 					{(role.roleId || role.role) && <button type="button" onClick={() => copy(role)}>{copied === role.id ? 'Copied' : role.roleId ? 'Copy role id' : 'Copy role'}</button>}
 				</div>}
 			</div>)}

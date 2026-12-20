@@ -1491,3 +1491,5 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .access-grants .link-button:focus-visible { outline:1px solid var(--vscode-focusBorder, #007fd4); }
 .provider-mark.small { width: 16px; height: 16px; padding: 1px; border-radius: 3px; }
 .identity-library .lib-subhead { display:flex; align-items:center; gap:6px; }
+.access-links { display:flex; flex-wrap:wrap; gap:4px 12px; }
+.access-links a { color:var(--vscode-textLink-foreground, #3794ff); }

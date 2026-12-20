@@ -442,3 +442,24 @@ export function principalCandidates(architecture: Architecture, provider: Provid
 export function targetCandidates(architecture: Architecture, principal: Resource): Resource[] {
 	return architecture.resources.filter(resource => resource.id !== principal.id && resource.provider === principal.provider && resource.kind !== 'module' && rolesForService(resourceDefinition(resource).type).length > 0);
 }
+
+// ---------- Documentation links ----------
+const providerDocs: Record<string, [string, string]> = { azurerm: ['azurerm', '5.16.0'], azuread: ['azuread', 'latest'], aws: ['aws', '6.75.0'], google: ['google', '8.12.0'] };
+/** Terraform Registry page for a resource type, at the bundled provider version. */
+export function terraformDocsUrl(type: string, kind: 'resources' | 'data-sources' = 'resources'): string | undefined {
+	const prefix = type.split('_')[0];
+	const provider = providerDocs[prefix];
+	return provider ? 'https://registry.terraform.io/providers/hashicorp/' + provider[0] + '/' + provider[1] + '/docs/' + kind + '/' + type.slice(prefix.length + 1) : undefined;
+}
+/** The cloud's own reference page for a role: Microsoft Learn, AWS managed policy reference or Google IAM roles. */
+export function roleDocsUrl(role: ServiceRole): string | undefined {
+	if (role.provider === 'azure') {
+		const row = builtIn.get(role.role);
+		return row ? 'https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/' + row[2] + '#' + row[0].toLowerCase().replace(/[^a-z0-9 -]/g, '').replace(/ /g, '-') : undefined;
+	}
+	if (role.provider === 'aws') {
+		return role.actions ? 'https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html' : 'https://docs.aws.amazon.com/aws-managed-policy/latest/reference/' + role.role.split('/').at(-1) + '.html';
+	}
+	const match = /^roles\/([a-z]+)\.(.+)$/.exec(role.role);
+	return match ? 'https://cloud.google.com/iam/docs/roles-permissions/' + match[1] + '#' + match[1] + '.' + match[2] : undefined;
+}
