@@ -10,7 +10,7 @@ This guide explains how identities, roles and grants work in Studio, how they fi
 | **Attachment** | Which identity a workload runs as | `identity` block on the workload | [`aws_iam_instance_profile`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_instance_profile) for EC2, `role` on Lambda, `task_role_arn` on ECS | `service_account` on Compute, Cloud Run and Functions |
 | **Role** | A named set of permissions | Built-in role such as Key Vault Secrets User | Inline policy actions or an AWS managed policy | Predefined role such as `roles/secretmanager.secretAccessor` |
 | **Scope** (target) | What the role applies to | Resource, resource group or subscription id | Resource ARN | The resource (bucket, secret…) or the project |
-| **Grant** | Role + identity + scope | [`azurerm_role_assignment`](https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/role_assignment) | [`aws_iam_role_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_role_policy) or [`aws_iam_role_policy_attachment`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_role_policy_attachment) | the service's `google_*_iam_member`, or [`google_project_iam_member`](https://registry.terraform.io/providers/hashicorp/google/8.12.0/docs/resources/google_project_iam) |
+| **Grant** | Role + identity + scope | [`azurerm_role_assignment`](https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/role_assignment); Cosmos DB data: [`azurerm_cosmosdb_sql_role_assignment`](https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/cosmosdb_sql_role_assignment); tenant-wide Entra roles: [`azuread_directory_role_assignment`](https://registry.terraform.io/providers/hashicorp/azuread/latest/docs/resources/directory_role_assignment) | [`aws_iam_role_policy`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_role_policy) or [`aws_iam_role_policy_attachment`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_role_policy_attachment) | the service's `google_*_iam_member`, or [`google_project_iam_member`](https://registry.terraform.io/providers/hashicorp/google/8.12.0/docs/resources/google_project_iam) |
 | **Trust** (federation) | Who may become the identity | [`azurerm_federated_identity_credential`](https://registry.terraform.io/providers/hashicorp/azurerm/5.16.0/docs/resources/federated_identity_credential) | `assume_role_policy` on the role, [`aws_iam_openid_connect_provider`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_openid_connect_provider) | [`google_iam_workload_identity_pool_provider`](https://registry.terraform.io/providers/hashicorp/google/8.12.0/docs/resources/iam_workload_identity_pool_provider) |
 
 **Attachment and permission are separate.** Attaching an identity to a web app lets the app sign in as that identity; it grants nothing. A grant gives the identity a role on a target; it does not attach it anywhere. A working design needs both. A line drawn on the canvas is neither: it is decoration only.
@@ -48,6 +48,10 @@ In Terraform each arrow is a reference, for example `principal_id = azurerm_user
 3. Read the description, the note and the links under the role, then press **Grant**. One undo removes everything the grant added.
 4. Open Code to see the result. Plan before applying.
 
+**Tenant-wide Microsoft Entra roles.** Select the **identity** (a managed identity, a workload or a service principal), open **Access**, choose *This resource's identity access to something else* if asked, and leave **Resource** on *Whole tenant*. Suggested directory roles appear (Directory Readers first); **Find another Entra directory role** searches all 139. The identity running Terraform needs Privileged Role Administrator or `RoleManagement.ReadWrite.Directory`.
+
+**Cosmos DB data.** Select the Cosmos DB account, open **Access** and choose *Read Cosmos DB data* or *Read and write Cosmos DB data*. These are the NoSQL API built-in data roles; the account-level roles (Account Reader, DocumentDB Account Contributor) do not reach data.
+
 What Studio writes:
 
 ```hcl
@@ -79,6 +83,24 @@ resource "aws_iam_role_policy" "worker_read_objects_uploads" {
   })
 }
 
+# Azure: a function app reads Cosmos DB data (NoSQL API)
+resource "azurerm_cosmosdb_sql_role_assignment" "fn_cosmos_db_built_in_data_reader_docs" {
+  resource_group_name = azurerm_resource_group.rg.name      # same as the account
+  account_name        = azurerm_cosmosdb_account.docs.name
+  scope               = azurerm_cosmosdb_account.docs.id
+  principal_id        = azurerm_linux_function_app.fn.identity[0].principal_id
+  role_definition_id  = "${azurerm_cosmosdb_account.docs.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000001"
+}
+
+# Entra: a managed identity reads the directory (tenant-wide)
+resource "azuread_directory_role" "directory_role_directory_readers" {
+  template_id = "88d8e3e3-8f55-4a1e-953a-9b9898b8876b"   # added once per role
+}
+resource "azuread_directory_role_assignment" "uai_directory_readers" {
+  role_id             = azuread_directory_role.directory_role_directory_readers.template_id
+  principal_object_id = azurerm_user_assigned_identity.uai.principal_id
+}
+
 # Google: a service account reads one secret
 resource "google_secret_manager_secret_iam_member" "runner_secret_accessor_token" {
   secret_id = google_secret_manager_secret.token.id
@@ -104,7 +126,8 @@ resource "google_secret_manager_secret_iam_member" "runner_secret_accessor_token
 | --- | --- |
 | Key Vault role on a vault without `rbac_authorization_enabled = true` (access policies ignore roles) | Problems |
 | A library role on a service it is not designed for | Problems |
-| Role assignment missing scope, principal or role | Problems |
+| Role assignment missing scope, principal or role (also Cosmos DB data and directory role assignments) | Problems |
+| Global Administrator, Privileged Role Administrator or Privileged Authentication Administrator given to a workload | Problems |
 | Grant referencing an identity that was removed | Problems (error) |
 | Wrong identifier kind, for example a client id where an object id is needed | Problems (error) |
 | Broad roles (Owner, Contributor, AdministratorAccess, `roles/owner`) and public members (`allUsers`) | Problems and before Deploy |
@@ -153,14 +176,16 @@ On a new Azure managed identity or Entra application federated credential, **Tru
 | Key Vault returns 403 after apply | The vault uses access policies. Set `rbac_authorization_enabled = true` (AzureRM 5.x name) or use an access policy instead. |
 | `PrincipalNotFound` on first apply | A new identity can take a minute to replicate. `principal_type = "ServicePrincipal"` (set by Studio) avoids most cases; re-run apply if it persists. |
 | AKS cannot pull from ACR | Grant AcrPull to the AKS cluster (kubelet identity), not to the control-plane identity. |
-| Cosmos DB data access denied | Data-plane access uses `azurerm_cosmosdb_sql_role_assignment`, not Azure RBAC. Not in the library yet. |
+| Cosmos DB data access denied | Use *Read Cosmos DB data* or *Read and write Cosmos DB data* (a `azurerm_cosmosdb_sql_role_assignment`); account roles do not reach data. The account must use the NoSQL API. |
+| Directory role assignment fails with 403 | The identity running Terraform needs Privileged Role Administrator or the `RoleManagement.ReadWrite.Directory` application permission. |
 | AWS SecureString parameter unreadable | Also grant **Decrypt with key** on its KMS key. |
 
 ## Maintenance
 
 - Azure built-in roles: `node scripts/build-azure-roles.mjs` in `extensions/cloudforge/studio` refetches Microsoft's list (MicrosoftDocs/azure-docs) and the AzureRM identity workload list.
+- Entra directory roles: `node scripts/build-entra-roles.mjs` refetches the template ids from MicrosoftDocs/entra-docs (permissions-reference.md) into `src/entraDirectoryRoles.ts`.
 - Role reference: `node scripts/build-identity-docs.ts` rewrites [identity-role-reference.md](identity-role-reference.md) from the library.
-- `src/roleLibrary.test.ts` audits every role, grant field and reference against the bundled AzureRM 5.16.0, AWS 6.75.0 and Google 8.12.0 schemas, and checks every documentation link. After a provider upgrade, re-run it with the new forms.
+- `src/roleLibrary.test.ts` audits every role, grant field and reference against the bundled AzureRM 5.16.0, AWS 6.75.0 and Google 8.12.0 schemas (and the two AzureAD 3.10.0 types grants use), and checks every documentation link. After a provider upgrade, re-run it with the new forms.
 - Identity icons come from the official Azure, AWS and Google icon sets in the icon library (`src/identityIcons.ts`).
 
 See the [six specifications](../../spec/capability-map.md#independent-identity-providers-and-identity--access) and [original audit and sources](terraform-workspace/research/identity-library-review.md).

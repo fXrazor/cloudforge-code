@@ -85,6 +85,16 @@ export function identityIssues(a: Architecture) {
    if(!hasValue('principal_id')) warn('Choose the identity that receives this role.');
    if(!hasValue('role_definition_name')&&!hasValue('role_definition_id')) warn('Choose a role for this assignment.');
   }
+  if(t==='azurerm_cosmosdb_sql_role_assignment'){
+   if(!hasValue('scope')||!hasValue('account_name')) warn('Choose the Cosmos DB account this data role applies to.');
+   if(!hasValue('principal_id')) warn('Choose the identity that receives this data role.');
+   if(!hasValue('role_definition_id')) warn('Choose a Cosmos DB data role.');
+  }
+  if(t==='azuread_directory_role_assignment'){
+   if(!hasValue('principal_object_id')) warn('Choose the identity that receives this directory role.');
+   if(!hasValue('role_id')) warn('Choose a directory role.');
+   if(/Global Administrator|Privileged Role Administrator|Privileged Authentication Administrator/.test(summary.role)) warn(summary.role+' is a highly privileged directory role for a workload. Prefer a narrower role.');
+  }
   const role=serviceRoles.find(entry=>entry.provider!=='aws'&&entry.role===summary.role);
   if(role&&target&&role.targets.length&&!role.targets.includes(typeOf(target))) warn(role.role+' is not designed for '+typeOf(target)+'. Check the role and scope.');
   if(target&&typeOf(target)==='azurerm_key_vault'&&/^Key Vault /.test(summary.role)&&!/^true$/i.test(target.settings.rbac_authorization_enabled??target.settings.enable_rbac_authorization??'')) {

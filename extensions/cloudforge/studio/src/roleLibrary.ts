@@ -8,13 +8,19 @@
  *   `aws_iam_role_policy_attachment` for an AWS managed policy that covers the whole role.
  * - Google grants are resource-level `google_*_iam_member` resources (additive), or a project
  *   `google_project_iam_member` for roles that only exist at project level.
+ * - Cosmos DB data access (NoSQL API) is an `azurerm_cosmosdb_sql_role_assignment` with a built-in
+ *   data role, because Azure RBAC alone does not reach Cosmos DB data.
+ * - Microsoft Entra directory roles are an `azuread_directory_role_assignment` on the tenant, with
+ *   the role activated by an `azuread_directory_role` (entraDirectoryRoles.ts, generated from Learn).
  *
  * A grant never comes from a drawn line: it is a real resource with typed references to the
  * principal and the target, made in one undoable edit.
  */
 import { azureBuiltInRoles } from './azureBuiltInRoles.ts';
 import { azureIdentityWorkloads } from './azureIdentityWorkloads.ts';
+import { entraDirectoryRoles } from './entraDirectoryRoles.ts';
 import { bindingKey } from './fieldBindings.ts';
+import { identityIcon } from './identityIcons.ts';
 import { resourceDefinition } from './fixture.ts';
 import { jsonencodeText, type Json } from './policyDocuments.ts';
 import type { Architecture, CatalogueEntry, Provider, Resource, ResourceBlock } from './model.ts';
@@ -45,6 +51,8 @@ export interface ServiceRole {
 	readonly targets: readonly string[];
 	/** Shown when the grant needs something else on the target to work. */
 	readonly note?: string;
+	/** Azure grants that are not an Azure RBAC role assignment: Cosmos DB data roles, Entra directory roles. */
+	readonly grant?: 'cosmos-sql' | 'entra-directory';
 }
 
 const builtIn = new Map(azureBuiltInRoles.map(row => [row[0], row]));
@@ -195,17 +203,48 @@ const gcpSpecs: GcpSpec[] = [
 	['Report errors', 'write', 'roles/errorreporting.writer', [], 'Send errors to Error Reporting.', true],
 ];
 
+// Cosmos DB for NoSQL built-in data roles: fixed ids under every account's sqlRoleDefinitions.
+const cosmosNote = 'Applies to the NoSQL (SQL) API. Account keys still work until local_authentication_enabled = false.';
+const cosmosData: [title: string, role: string, guid: string, level: AccessLevel, detail: string][] = [
+	['Read Cosmos DB data', 'Cosmos DB Built-in Data Reader', '00000000-0000-0000-0000-000000000001', 'read', 'Read items, run queries and read the change feed in every database and container.'],
+	['Read and write Cosmos DB data', 'Cosmos DB Built-in Data Contributor', '00000000-0000-0000-0000-000000000002', 'write', 'Create, read, change and delete items in every database and container.'],
+];
+
+// Microsoft Entra directory roles offered first; every other one is found by search.
+const entraRows = new Map(entraDirectoryRoles.map(row => [row[0], row]));
+const entraPicks: [title: string, role: string, level: AccessLevel][] = [
+	['Read the directory', 'Directory Readers', 'read'],
+	['Read everything in the tenant', 'Global Reader', 'read'],
+	['Read security information', 'Security Reader', 'read'],
+	['Read usage reports', 'Reports Reader', 'read'],
+	['Register applications', 'Application Developer', 'write'],
+	['Manage app registrations', 'Cloud Application Administrator', 'admin'],
+	['Manage all applications', 'Application Administrator', 'admin'],
+	['Manage groups', 'Groups Administrator', 'admin'],
+	['Manage users', 'User Administrator', 'admin'],
+	['Assign directory roles', 'Privileged Role Administrator', 'admin'],
+	['Global administrator', 'Global Administrator', 'admin'],
+];
+const entraNote = 'Assigned on the whole tenant. The identity running Terraform needs Privileged Role Administrator (or RoleManagement.ReadWrite.Directory).';
+function entraRole(row: readonly [string, string, string, string, 0 | 1], title?: string, level?: AccessLevel): ServiceRole {
+	return { id: 'entra.' + row[1], provider: 'azure', grant: 'entra-directory', title: title ?? row[0], role: row[0], roleId: row[1], level: level ?? (/administrator/i.test(row[0]) ? 'admin' : /reader/i.test(row[0]) ? 'read' : 'write'), targets: [], detail: row[3], note: entraNote };
+}
+
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 export const serviceRoles: readonly ServiceRole[] = [
 	...azureSpecs.map(([title, role, level, targets, detail, note]): ServiceRole => ({ id: 'azure.' + slug(role), provider: 'azure', title, role, roleId: azureRoleId(role), level, targets, detail, ...(note ? { note } : {}) })),
 	...awsSpecs.map(([title, level, target, actions, arnSuffixes, detail, accountActions]): ServiceRole => ({ id: 'aws.' + target.slice(4) + '.' + slug(title), provider: 'aws', title, role: '', level, targets: [target], actions, arnSuffixes, detail, ...(accountActions ? { accountActions } : {}) })),
 	...awsManaged.map(([title, level, arn, detail]): ServiceRole => ({ id: 'aws.managed.' + slug(arn.split('/').at(-1)!), provider: 'aws', title, role: arn, level, targets: [], detail })),
+	...cosmosData.map(([title, role, guid, level, detail]): ServiceRole => ({ id: 'azure.cosmos.' + slug(role), provider: 'azure', grant: 'cosmos-sql', title, role, roleId: guid, level, targets: ['azurerm_cosmosdb_account'], detail, note: cosmosNote })),
+	...entraPicks.flatMap(([title, role, level]) => { const row = entraRows.get(role); return row ? [entraRole(row, title, level)] : []; }),
 	...gcpSpecs.map(([title, level, role, targets, detail, projectLevel]): ServiceRole => ({ id: 'gcp.' + slug(role), provider: 'gcp', title, role, level, targets, detail, ...(projectLevel ? { projectLevel } : {}) })),
 ];
 const byId = new Map(serviceRoles.map(role => [role.id, role]));
 export function serviceRole(id: string): ServiceRole | undefined {
 	if (byId.has(id)) { return byId.get(id); }
+	const entra = /^entra\.([0-9a-f-]{36})$/.exec(id);
+	if (entra) { const row = entraDirectoryRoles.find(entry => entry[1] === entra[1]); return row ? entraRole(row) : undefined; }
 	// Any other Azure built-in role, by its definition id: assignable at a resource group or a listed scope.
 	const match = /^azure\.builtin\.([0-9a-f-]{36})$/.exec(id);
 	const row = match && azureBuiltInRoles.find(entry => entry[1] === match[1]);
@@ -226,13 +265,19 @@ export function rolesForPrincipal(type: string): ServiceRole[] {
 /** Search the whole library, including every Azure built-in role. */
 export function searchRoles(query: string, provider?: RoleProvider, limit = 80): ServiceRole[] {
 	const term = query.trim().toLowerCase();
-	const curated = serviceRoles.filter(role => (!provider || role.provider === provider));
+	const curated = serviceRoles.filter(role => (!provider || role.provider === provider) && role.grant !== 'entra-directory');
 	const names = new Set(curated.filter(role => role.provider === 'azure').map(role => role.role));
 	const azure = !provider || provider === 'azure' ? azureBuiltInRoles.filter(row => !names.has(row[0])).map(row => serviceRole('azure.builtin.' + row[1])!) : [];
 	const all = [...curated, ...azure];
 	if (!term) { return all.slice(0, limit); }
 	const words = term.split(/\s+/);
 	return all.filter(role => { const text = [role.title, role.role, role.detail, role.roleId ?? '', ...role.targets, ...(role.actions ?? [])].join(' ').toLowerCase(); return words.every(word => text.includes(word)); }).slice(0, limit);
+}
+
+/** Search the Microsoft Entra built-in directory roles. */
+export function searchDirectoryRoles(query: string, limit = 40): ServiceRole[] {
+	const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	return entraDirectoryRoles.filter(row => words.every(word => (row[0] + ' ' + row[3] + ' ' + row[1]).toLowerCase().includes(word))).slice(0, limit).map(row => serviceRole('entra.' + row[1])!);
 }
 
 // ---------- Principals ----------
@@ -300,6 +345,8 @@ export type EntryLookup = (type: string) => CatalogueEntry | undefined;
 
 /** The Terraform resource type a grant creates. */
 export function grantType(role: ServiceRole, targetType?: string): string {
+	if (role.grant === 'cosmos-sql') { return 'azurerm_cosmosdb_sql_role_assignment'; }
+	if (role.grant === 'entra-directory') { return 'azuread_directory_role_assignment'; }
 	if (role.provider === 'azure') { return 'azurerm_role_assignment'; }
 	if (role.provider === 'aws') { return role.actions ? 'aws_iam_role_policy' : 'aws_iam_role_policy_attachment'; }
 	if (role.projectLevel || !targetType) { return 'google_project_iam_member'; }
@@ -308,7 +355,7 @@ export function grantType(role: ServiceRole, targetType?: string): string {
 
 const terraformId = (text: string) => text.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, '_$1').slice(0, 60) || 'grant';
 function entryOrFallback(type: string, lookup: EntryLookup, provider: Provider): CatalogueEntry {
-	return lookup(type) ?? { type, label: type.split('_').slice(1).join(' ').replace(/\b\w/g, l => l.toUpperCase()), category: 'Security & Identity', icon: '', service: provider === 'azure' ? 'Azure RBAC' : provider === 'aws' ? 'IAM' : 'Cloud IAM', fields: [] };
+	return lookup(type) ?? { type, label: type.split('_').slice(1).join(' ').replace(/\b\w/g, l => l.toUpperCase()), category: 'Security & Identity', icon: identityIcon(type) ?? '', service: provider === 'azure' ? 'Azure RBAC' : provider === 'aws' ? 'IAM' : 'Cloud IAM', fields: [] };
 }
 const ref = (resourceId: string, attribute: string) => ({ refs: [{ resourceId, attribute }] });
 
@@ -322,6 +369,7 @@ export function grantProblem(architecture: Architecture, request: GrantRequest):
 	if (principalProvider(principalType) !== role.provider) { return 'This role belongs to a different cloud than the identity.'; }
 	const target = request.targetId ? architecture.resources.find(resource => resource.id === request.targetId) : undefined;
 	if (request.targetId && !target) { return 'The target resource no longer exists.'; }
+	if (role.grant === 'entra-directory') { return target ? 'Directory roles apply to the whole tenant, not to one resource.' : undefined; }
 	if (role.targets.length && !target) { return 'Choose the resource this role applies to.'; }
 	if (target) {
 		const targetType = resourceDefinition(target).type;
@@ -368,10 +416,43 @@ export function grantAccess(architecture: Architecture, request: GrantRequest, l
 	};
 
 	if (role.provider === 'azure') {
-		grant.settings.role_definition_name = role.role;
-		bind('scope', target!.id, 'id');
-		bind('principal_id', principal.id, principalOutput(principalType)!);
-		grant.settings.principal_type = 'ServicePrincipal';
+		if (role.grant === 'entra-directory') {
+			// The role is activated once per tenant by azuread_directory_role; reuse one already in the architecture.
+			const directory = { source: 'hashicorp/azuread', service: 'Microsoft Entra ID' };
+			grant.catalogue = { ...grant.catalogue!, providerSource: grant.catalogue?.providerSource ?? directory.source, service: directory.service };
+			delete grant.meta;
+			let activation = resources.find(resource => resource.blockKind !== 'data' && resourceDefinition(resource).type === 'azuread_directory_role' && resource.settings.template_id === role.roleId);
+			if (!activation) {
+				let roleName = 'directory_role_' + terraformId(role.role);
+				for (let i = 2; names.has(roleName); i++) { roleName = 'directory_role_' + terraformId(role.role) + '_' + i; }
+				names.add(roleName);
+				const entry = entryOrFallback('azuread_directory_role', lookup, provider);
+				activation = {
+					id: crypto.randomUUID(), name: roleName.replaceAll('_', '-'), terraformName: roleName, kind: 'generic', provider, region: '',
+					catalogue: { ...entry, providerSource: entry.providerSource ?? directory.source, service: directory.service }, settings: { template_id: role.roleId! }, blocks: [], resourceRefs: {},
+					positions: { visual: { x: at.x - 160, y: at.y }, technical: { x: grant.positions.technical.x - 160, y: grant.positions.technical.y } },
+				};
+				resources = [...resources, activation];
+			}
+			bind('role_id', activation.id, 'template_id');
+			bind('principal_object_id', principal.id, principalOutput(principalType)!);
+		} else if (role.grant === 'cosmos-sql') {
+			const address = targetType + '.' + (target!.terraformName ?? target!.name);
+			// Same resource group as the account: reuse its reference (or value) so Studio's picker accepts it.
+			const groupKey = bindingKey({ kind: 'setting', name: 'resource_group_name' });
+			const group = target!.resourceRefs?.[groupKey];
+			const groupValue = target!.settings.resource_group_name?.trim();
+			if (group) { grant.settings.resource_group_name = ''; grant.resourceRefs![groupKey] = structuredClone(group); } else if (groupValue) { grant.settings.resource_group_name = groupValue; }
+			bind('account_name', target!.id, 'name');
+			bind('scope', target!.id, 'id');
+			bind('principal_id', principal.id, principalOutput(principalType)!);
+			grant.terraformExtras = { attrs: { role_definition_id: { $expr: '"${' + address + '.id}/sqlRoleDefinitions/' + role.roleId + '"' }, ...(group || groupValue ? {} : { resource_group_name: { $expr: address + '.resource_group_name' } }) }, blocks: [] };
+		} else {
+			grant.settings.role_definition_name = role.role;
+			bind('scope', target!.id, 'id');
+			bind('principal_id', principal.id, principalOutput(principalType)!);
+			grant.settings.principal_type = 'ServicePrincipal';
+		}
 		// A system-assigned principal exists only once the workload enables it.
 		if (azureIdentityWorkloads.has(principalType) && principalType !== 'azurerm_kubernetes_cluster') {
 			const identity = principal.blocks.find(block => block.type === 'identity');
@@ -423,12 +504,22 @@ export function grantSummaries(architecture: Architecture): GrantSummary[] {
 	for (const grant of architecture.resources) {
 		if (grant.blockKind === 'data') { continue; }
 		const type = resourceDefinition(grant).type;
-		const isGrant = type === 'azurerm_role_assignment' || type === 'aws_iam_role_policy' || type === 'aws_iam_role_policy_attachment' || /^google_.*_iam_member$/.test(type);
+		const isGrant = type === 'azurerm_role_assignment' || type === 'azurerm_cosmosdb_sql_role_assignment' || type === 'azuread_directory_role_assignment' || type === 'aws_iam_role_policy' || type === 'aws_iam_role_policy_attachment' || /^google_.*_iam_member$/.test(type);
 		if (!isGrant) { continue; }
-		const role = grant.settings.role_definition_name || grant.settings.role || grant.settings.policy_arn || (type === 'aws_iam_role_policy' ? 'Inline policy' : '');
-		const principalId = refOf(grant, 'principal_id') ?? refOf(grant, 'member') ?? (type.startsWith('aws_') ? refOf(grant, 'role') : undefined);
-		const targetId = type === 'aws_iam_role_policy' ? awsPolicyTarget(architecture, grant) : targetFields.map(field => refOf(grant, field)).find(Boolean);
-		const known = serviceRoles.find(entry => entry.role && entry.role === role);
+		let role = grant.settings.role_definition_name || grant.settings.role || grant.settings.policy_arn || (type === 'aws_iam_role_policy' ? 'Inline policy' : '');
+		let known = serviceRoles.find(entry => entry.role && entry.role === role && !entry.grant);
+		if (type === 'azurerm_cosmosdb_sql_role_assignment') {
+			const text = JSON.stringify(grant.terraformExtras?.attrs.role_definition_id ?? grant.settings.role_definition_id ?? '');
+			known = serviceRoles.find(entry => entry.grant === 'cosmos-sql' && text.includes(entry.roleId!));
+			role = known?.role ?? 'Cosmos DB data role';
+		} else if (type === 'azuread_directory_role_assignment') {
+			const activation = architecture.resources.find(resource => resource.id === refOf(grant, 'role_id'));
+			const templateId = activation?.settings.template_id || grant.settings.role_id;
+			known = templateId ? serviceRole('entra.' + templateId) : undefined;
+			role = known?.role ?? 'Directory role';
+		}
+		const principalId = refOf(grant, 'principal_id') ?? refOf(grant, 'principal_object_id') ?? refOf(grant, 'member') ?? (type.startsWith('aws_') ? refOf(grant, 'role') : undefined);
+		const targetId = type === 'aws_iam_role_policy' ? awsPolicyTarget(architecture, grant) : type === 'azuread_directory_role_assignment' ? undefined : targetFields.map(field => refOf(grant, field)).find(Boolean);
 		out.push({ grant, role, title: known?.title ?? role, ...(known ? { level: known.level } : {}), ...(principalId ? { principalId } : {}), ...(targetId ? { targetId } : {}) });
 	}
 	return out;
@@ -453,6 +544,11 @@ export function terraformDocsUrl(type: string, kind: 'resources' | 'data-sources
 }
 /** The cloud's own reference page for a role: Microsoft Learn, AWS managed policy reference or Google IAM roles. */
 export function roleDocsUrl(role: ServiceRole): string | undefined {
+	if (role.grant === 'entra-directory') {
+		const row = entraRows.get(role.role) ?? entraDirectoryRoles.find(entry => entry[1] === role.roleId);
+		return row ? 'https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference#' + row[2] : undefined;
+	}
+	if (role.grant === 'cosmos-sql') { return 'https://learn.microsoft.com/en-us/azure/cosmos-db/how-to-setup-rbac'; }
 	if (role.provider === 'azure') {
 		const row = builtIn.get(role.role);
 		return row ? 'https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/' + row[2] + '#' + row[0].toLowerCase().replace(/[^a-z0-9 -]/g, '').replace(/ /g, '-') : undefined;

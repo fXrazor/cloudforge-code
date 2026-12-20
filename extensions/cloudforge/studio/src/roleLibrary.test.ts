@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { azureBuiltInRoles } from './azureBuiltInRoles.ts';
-import { azureRoleId, grantAccess, grantProblem, grantSummaries, rolesForPrincipal, rolesForService, searchRoles, serviceRole, serviceRoles } from './roleLibrary.ts';
+import { azureRoleId, grantAccess, grantProblem, grantSummaries, rolesForPrincipal, rolesForService, searchDirectoryRoles, searchRoles, serviceRole, serviceRoles } from './roleLibrary.ts';
 import { terraformCode } from './terraformProjection.ts';
-import { acceptsResourceRefs, eligibleReferenceTargets, fieldDefinition, bindingTarget } from './fieldBindings.ts';
+import { acceptsResourceRefs, bindingKey, eligibleReferenceTargets, fieldDefinition, bindingTarget } from './fieldBindings.ts';
 import { identityIssues } from './identityReview.ts';
 import { createHistory, historyReducer, type Architecture, type Resource } from './model.ts';
 import { policyFindings, readPolicy, policyKind } from './policyDocuments.ts';
@@ -173,6 +173,12 @@ function forms(provider: string): Map<string, Form> {
 	const data = JSON.parse(readFileSync(new URL('../assets/provider-forms/' + provider + '/resources.json', import.meta.url), 'utf8')) as { resources: Form[] };
 	return new Map(data.resources.map(form => [form.type, form]));
 }
+// AzureAD is optional and not bundled as forms: arguments of the two types grants use, from
+// `terraform providers schema -json` for hashicorp/azuread 3.10.0.
+const azuread: Record<string, string[]> = {
+	azuread_directory_role: ['description', 'display_name', 'id', 'object_id', 'template_id'],
+	azuread_directory_role_assignment: ['app_scope_id', 'directory_scope_id', 'id', 'principal_object_id', 'role_id'],
+};
 test('audit: every role, grant field and reference exists in the bundled AzureRM 5.16, AWS 6.75 and Google 8.12 schemas', () => {
 	const schema = new Map([...forms('azurerm'), ...forms('aws'), ...forms('google')]);
 	const problems: string[] = [];
@@ -182,8 +188,10 @@ test('audit: every role, grant field and reference exists in the bundled AzureRM
 		const types = role.targets.length ? role.targets : [undefined];
 		for (const target of types) {
 			const grant = grantType(role, target);
-			if (!schema.has(grant)) { problems.push(role.id + ': grant type ' + grant + ' missing'); continue; }
+			if (!schema.has(grant) && !Object.hasOwn(azuread, grant)) { problems.push(role.id + ': grant type ' + grant + ' missing'); continue; }
 			if (target && !schema.has(target)) { problems.push(role.id + ': target ' + target + ' missing'); continue; }
+			if (role.grant === 'entra-directory') { for (const field of ['role_id', 'principal_object_id']) { if (!azuread[grant]?.includes(field)) { problems.push(grant + '.' + field); } } if (!azuread.azuread_directory_role.includes('template_id')) { problems.push('azuread_directory_role.template_id'); } continue; }
+			if (role.grant === 'cosmos-sql') { for (const field of ['scope', 'principal_id', 'account_name', 'resource_group_name', 'role_definition_id']) { if (!has(grant, field)) { problems.push(grant + '.' + field); } } for (const attribute of ['id', 'name', 'resource_group_name']) { if (!exports(target!, attribute)) { problems.push(target + '.' + attribute); } } continue; }
 			if (role.provider === 'azure') { for (const field of ['scope', 'principal_id', 'principal_type', 'role_definition_name']) { if (!has(grant, field)) { problems.push(grant + '.' + field); } } if (target && !exports(target, 'id')) { problems.push(target + '.id'); } }
 			if (role.provider === 'aws') { for (const field of role.actions ? ['role', 'name', 'policy'] : ['role', 'policy_arn']) { if (!has(grant, field)) { problems.push(grant + '.' + field); } } if (target && !exports(target, 'arn')) { problems.push(target + '.arn'); } }
 			if (role.provider === 'gcp') { for (const field of ['role', 'member']) { if (!has(grant, field)) { problems.push(grant + '.' + field); } } }
@@ -205,8 +213,57 @@ test('audit: every role, grant field and reference exists in the bundled AzureRM
 });
 test('every role links to its Terraform resource and its cloud reference page', () => {
 	for (const role of serviceRoles) {
-		assert.match(terraformDocsUrl(grantType(role, role.targets[0]))!, /^https:\/\/registry\.terraform\.io\/providers\/hashicorp\/(azurerm|aws|google)\/[\d.]+\/docs\/resources\/[a-z0-9_]+$/);
+		assert.match(terraformDocsUrl(grantType(role, role.targets[0]))!, /^https:\/\/registry\.terraform\.io\/providers\/hashicorp\/(azurerm|azuread|aws|google)\/([\d.]+|latest)\/docs\/resources\/[a-z0-9_]+$/);
 		assert.match(roleDocsUrl(role)!, /^https:\/\/(learn\.microsoft\.com|docs\.aws\.amazon\.com|cloud\.google\.com)\//, role.id);
 	}
 	assert.equal(roleDocsUrl(serviceRole('azure.acrpull')!), 'https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/containers#acrpull');
+	assert.equal(roleDocsUrl(serviceRole('entra.88d8e3e3-8f55-4a1e-953a-9b9898b8876b')!), 'https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/permissions-reference#directory-readers');
+});
+
+test('Cosmos DB: a function app gets the built-in data reader through a SQL role assignment', () => {
+	const app = item('azurerm_linux_function_app', 'fn');
+	const group = item('azurerm_resource_group', 'rg');
+	const account = { ...item('azurerm_cosmosdb_account', 'docs'), resourceRefs: { [bindingKey({ kind: 'setting', name: 'resource_group_name' })]: { refs: [{ resourceId: 'rg', attribute: 'name' }] } } };
+	const offered = rolesForService('azurerm_cosmosdb_account');
+	assert.ok(offered.some(role => role.id === 'azure.cosmos.cosmos-db-built-in-data-reader' && role.level === 'read'));
+	assert.ok(offered.some(role => role.grant === 'cosmos-sql' && role.level === 'write'));
+	const { architecture, grant } = granted(graph(group, app, account), { principalId: 'fn', targetId: 'docs', roleId: 'azure.cosmos.cosmos-db-built-in-data-reader' });
+	assert.equal(grantType(serviceRole('azure.cosmos.cosmos-db-built-in-data-reader')!, 'azurerm_cosmosdb_account'), 'azurerm_cosmosdb_sql_role_assignment');
+	const code = terraformCode(architecture);
+	assert.match(code, /resource "azurerm_cosmosdb_sql_role_assignment"/);
+	assert.match(code, /account_name\s*=\s*azurerm_cosmosdb_account\.docs\.name/);
+	assert.match(code, /resource_group_name\s*=\s*azurerm_resource_group\.rg\.name/);
+	assert.match(code, /scope\s*=\s*azurerm_cosmosdb_account\.docs\.id/);
+	assert.match(code, /principal_id\s*=\s*azurerm_linux_function_app\.fn\.identity\[0\]\.principal_id/);
+	assert.match(code, /role_definition_id\s*=\s*"\$\{azurerm_cosmosdb_account\.docs\.id\}\/sqlRoleDefinitions\/00000000-0000-0000-0000-000000000001"/);
+	assertTypedRefs(architecture, grant);
+	const [summary] = grantSummaries(architecture);
+	assert.equal(summary.role, 'Cosmos DB Built-in Data Reader');
+	assert.equal(summary.principalId, 'fn');
+	assert.equal(summary.targetId, 'docs');
+	assert.deepEqual(identityIssues(architecture).filter(issue => issue.id === grant.id), []);
+});
+
+test('Entra: a managed identity gets a directory role on the tenant, activating the role once', () => {
+	const uai = item('azurerm_user_assigned_identity', 'uai');
+	assert.ok(rolesForPrincipal('azurerm_user_assigned_identity').some(role => role.role === 'Directory Readers' && role.grant === 'entra-directory'));
+	assert.ok(searchDirectoryRoles('security administrator').some(role => role.roleId === '194ae4cb-b126-40b2-bd5b-6091b380977d'));
+	assert.ok(!searchRoles('directory readers', 'azure').some(role => role.grant === 'entra-directory'), 'directory roles are not offered as Azure RBAC roles');
+	const readers = 'entra.88d8e3e3-8f55-4a1e-953a-9b9898b8876b';
+	assert.match(grantProblem(graph(uai, item('azurerm_resource_group', 'rg')), { principalId: 'uai', roleId: readers, targetId: 'rg' }) ?? '', /whole tenant/);
+	const first = granted(graph(uai), { principalId: 'uai', roleId: readers });
+	assert.equal(grantType(serviceRole(readers)!), 'azuread_directory_role_assignment');
+	const code = terraformCode(first.architecture);
+	assert.match(code, /resource "azuread_directory_role" "directory_role_directory_readers"/);
+	assert.match(code, /template_id\s*=\s*"88d8e3e3-8f55-4a1e-953a-9b9898b8876b"/);
+	assert.match(code, /role_id\s*=\s*azuread_directory_role\.directory_role_directory_readers\.template_id/);
+	assert.match(code, /principal_object_id\s*=\s*azurerm_user_assigned_identity\.uai\.principal_id/);
+	assertTypedRefs(first.architecture, first.grant);
+	const sp = item('azuread_service_principal', 'sp');
+	const second = granted({ ...first.architecture, resources: [...first.architecture.resources, sp] }, { principalId: 'sp', roleId: readers });
+	assert.equal(second.architecture.resources.filter(resource => resource.catalogue?.type === 'azuread_directory_role').length, 1, 'one activation per role');
+	const summaries = grantSummaries(second.architecture);
+	assert.deepEqual(summaries.map(summary => [summary.role, summary.principalId]), [['Directory Readers', 'uai'], ['Directory Readers', 'sp']]);
+	const admin = granted(graph(uai), { principalId: 'uai', roleId: 'entra.62e90394-69f5-4237-9190-012177145e10' });
+	assert.ok(identityIssues(admin.architecture).some(issue => /highly privileged/.test(issue.message)));
 });

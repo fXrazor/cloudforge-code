@@ -2,7 +2,8 @@ import { useMemo, useState, type Dispatch } from 'react';
 import { catalogueReady } from './catalogue.ts';
 import { ensureTypes } from './cloudlab-core/catalog/index.ts';
 import { resourceDefinition } from './fixture.ts';
-import { grantAccess, grantProblem, grantSummaries, grantType, principalCandidates, principalOutput, principalProvider, roleDocsUrl, rolesForPrincipal, rolesForService, searchRoles, serviceRole, targetCandidates, terraformDocsUrl, type ServiceRole } from './roleLibrary.ts';
+import { directoryResourceEntry } from './identityCatalogue.ts';
+import { grantAccess, grantProblem, grantSummaries, grantType, principalCandidates, principalOutput, principalProvider, roleDocsUrl, rolesForPrincipal, rolesForService, searchDirectoryRoles, searchRoles, serviceRole, targetCandidates, terraformDocsUrl, type ServiceRole } from './roleLibrary.ts';
 import type { Action, Architecture, Resource } from './model.ts';
 
 const levelText = { read: 'Read', invoke: 'Invoke', write: 'Write', admin: 'Admin' } as const;
@@ -37,7 +38,8 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 	const principal = isPrincipal ? resource : (principalId ? byId.get(principalId) : undefined);
 	const targetType = target ? resourceDefinition(target).type : undefined;
 	const offered = target ? rolesForService(targetType!) : isPrincipal ? rolesForPrincipal(type) : [];
-	const azureSearch = principal?.provider === 'azure' && target && query.trim() ? searchRoles(query, 'azure', 30).filter(role => !offered.some(item => item.id === role.id)) : [];
+	const directoryMode = isPrincipal && !target && resource.provider === 'azure';
+	const azureSearch = principal?.provider === 'azure' && query.trim() ? (target ? searchRoles(query, 'azure', 30) : directoryMode ? searchDirectoryRoles(query, 30) : []).filter(role => !offered.some(item => item.id === role.id)) : [];
 	const role = roleId ? serviceRole(roleId) : undefined;
 	const request = principal ? { principalId: principal.id, roleId, ...(target ? { targetId: target.id } : {}) } : undefined;
 	const problem = request && roleId ? grantProblem(architecture, request) : undefined;
@@ -46,8 +48,8 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 		if (!request || !role || problem) { return; }
 		setBusy(true);
 		const kind = grantType(role, targetType);
-		void ensureTypes([kind]).catch(() => undefined).then(() => {
-			const result = grantAccess(architecture, request, entryType => catalogueReady(resource.provider)?.entries.find(entry => entry.type === entryType && entry.blockKind !== 'data'));
+		void (kind.startsWith('azuread_') ? Promise.resolve() : ensureTypes([kind])).catch(() => undefined).then(() => {
+			const result = grantAccess(architecture, request, entryType => directoryResourceEntry(entryType) ?? catalogueReady(resource.provider)?.entries.find(entry => entry.type === entryType && entry.blockKind !== 'data'));
 			setBusy(false);
 			if (typeof result === 'string') { setStatus(result); return; }
 			dispatch({ type: 'applyContent', label: result.label, architecture: result.architecture });
@@ -87,7 +89,7 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 				</label>}
 				{isPrincipal && <label>Resource
 					<select value={targetId} onChange={event => { setTargetId(event.target.value); setRoleId(''); setStatus(''); }}>
-						<option value="">{type.startsWith('azure') ? 'Choose a resource or resource group' : 'Whole identity (no specific resource)'}</option>
+						<option value="">{resource.provider === 'azure' ? 'Whole tenant (Microsoft Entra directory role)' : 'Whole identity (no specific resource)'}</option>
 						{targets.map(item => <option key={item.id} value={item.id}>{item.name} · {item.catalogue?.label ?? resourceDefinition(item).type}</option>)}
 					</select>
 				</label>}
@@ -95,17 +97,19 @@ export function AccessGrants({ resource, architecture, dispatch }: { resource: R
 					<select value={roleId} onChange={event => { setRoleId(event.target.value); setStatus(''); }}>
 						<option value="">Choose a role</option>
 						<optgroup label="Suggested">{offered.map(item => <option key={item.id} value={item.id}>{roleLabel(item)}</option>)}</optgroup>
-						{azureSearch.length > 0 && <optgroup label="Azure built-in roles">{azureSearch.map(item => <option key={item.id} value={item.id}>{roleLabel(item)}</option>)}</optgroup>}
+						{azureSearch.length > 0 && <optgroup label={directoryMode ? 'Entra directory roles' : 'Azure built-in roles'}>{azureSearch.map(item => <option key={item.id} value={item.id}>{roleLabel(item)}</option>)}</optgroup>}
 					</select>
 				</label>}
-				{principal?.provider === 'azure' && target && <label>Find another Azure built-in role
-					<input type="search" value={query} placeholder="For example Monitoring Contributor" onChange={event => setQuery(event.target.value)}/>
+				{principal?.provider === 'azure' && (target || directoryMode) && <label>{directoryMode ? 'Find another Entra directory role' : 'Find another Azure built-in role'}
+					<input type="search" value={query} placeholder={directoryMode ? 'For example Security Administrator' : 'For example Monitoring Contributor'} onChange={event => setQuery(event.target.value)}/>
 				</label>}
 				{role && <p>{role.detail}{role.roleId ? ' Role id ' + role.roleId + '.' : ''}</p>}
 				{role?.note && <p role="note">{role.note}</p>}
-				{role && <p className="access-links">{roleDocsUrl(role) && <a href={roleDocsUrl(role)} target="_blank" rel="noreferrer">{role.provider === 'azure' ? 'Role on Microsoft Learn' : role.provider === 'aws' ? (role.actions ? 'AWS actions reference' : 'Managed policy reference') : 'Role on Google Cloud'}</a>}{terraformDocsUrl(grantType(role, targetType)) && <a href={terraformDocsUrl(grantType(role, targetType))} target="_blank" rel="noreferrer">Terraform: {grantType(role, targetType)}</a>}</p>}
+				{role && <p className="access-links">{roleDocsUrl(role) && <a href={roleDocsUrl(role)} target="_blank" rel="noreferrer">{role.grant === 'entra-directory' ? 'Directory role on Microsoft Learn' : role.grant === 'cosmos-sql' ? 'Cosmos DB data roles on Microsoft Learn' : role.provider === 'azure' ? 'Role on Microsoft Learn' : role.provider === 'aws' ? (role.actions ? 'AWS actions reference' : 'Managed policy reference') : 'Role on Google Cloud'}</a>}{terraformDocsUrl(grantType(role, targetType)) && <a href={terraformDocsUrl(grantType(role, targetType))} target="_blank" rel="noreferrer">Terraform: {grantType(role, targetType)}</a>}</p>}
 				{role?.provider === 'aws' && role.actions && <p className="faint">Adds an inline policy on the role, limited to this resource: {role.actions.join(', ')}.</p>}
 				{role?.provider === 'aws' && !role.actions && <p className="faint">Attaches the AWS managed policy {role.role}. It is not limited to one resource.</p>}
+				{role?.grant === 'cosmos-sql' && <p className="faint">Adds a Cosmos DB SQL role assignment on the account with the built-in role definition {role.roleId}.</p>}
+				{role?.grant === 'entra-directory' && <p className="faint">Adds a directory role assignment, and an azuread_directory_role that activates {role.role} unless the architecture has one.</p>}
 				{kubelet && <p className="faint">Uses the cluster's kubelet identity (kubelet_identity[0].object_id), which nodes use to pull images and reach storage.</p>}
 				{role?.level === 'admin' && <p role="alert">Broad access. Prefer a narrower role where one fits.</p>}
 				{problem && <p role="status">{problem}</p>}

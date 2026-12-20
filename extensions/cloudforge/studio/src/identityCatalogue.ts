@@ -5,14 +5,14 @@ import { entraIcon, identityIcon } from './identityIcons.ts';
 export const identitySources = ['azuread','azure','aws','gcp'] as const;
 export type IdentitySource = typeof identitySources[number];
 export const sourceNames = { azuread: 'Microsoft Entra ID', azure: 'AzureRM', aws: 'AWS', gcp: 'Google Cloud' };
-const directoryTypes = ['azuread_application_registration','azuread_application','azuread_service_principal','azuread_application_federated_identity_credential','azuread_group','azuread_group_member','azuread_app_role_assignment'];
+const directoryTypes = ['azuread_application_registration','azuread_application','azuread_service_principal','azuread_application_federated_identity_credential','azuread_group','azuread_group_member','azuread_app_role_assignment','azuread_directory_role','azuread_directory_role_assignment'];
 const directoryReads = ['azuread_application','azuread_service_principal','azuread_client_config','azuread_group'];
 
 export function identityCategory(type: string) {
  if (/^(?:azuread_application_federated_identity_credential|azurerm_federated_identity_credential|aws_iam_(?:openid_connect_provider|saml_provider)|aws_eks_pod_identity_association|google_iam_workload_identity_pool(?:_provider)?)$/.test(type)) return 'Trust and federation';
  if (/^(?:azuread_application(?:_registration)?|azuread_service_principal|azuread_client_config)$/.test(type)) return 'Directory applications';
  if (/^(?:azurerm_user_assigned_identity|aws_iam_(?:role|instance_profile)|google_service_account)$/.test(type)) return 'Workload identities';
- if (/^(?:azurerm_role_(?:assignment|definition)|azurerm_pim_(?:active|eligible)_role_assignment|azurerm_cosmosdb_sql_role_(?:assignment|definition)|azuread_app_role_assignment|aws_iam_(?:(?:role|user|group)_policy(?:_attachment)?|policy(?:_attachment)?)|google_(?:project_iam_custom_role|(?:project|folder|organization)_iam_binding|[a-z0-9_]+_iam_member))$/.test(type)) return 'Permissions';
+ if (/^(?:azurerm_role_(?:assignment|definition)|azurerm_pim_(?:active|eligible)_role_assignment|azurerm_cosmosdb_sql_role_(?:assignment|definition)|azuread_app_role_assignment|azuread_directory_role(?:_assignment)?|aws_iam_(?:(?:role|user|group)_policy(?:_attachment)?|policy(?:_attachment)?)|google_(?:project_iam_custom_role|(?:project|folder|organization)_iam_binding|[a-z0-9_]+_iam_member))$/.test(type)) return 'Permissions';
  if (/^(?:azuread_group(?:_member)?|aws_iam_(?:user|group|group_membership|user_group_membership))$/.test(type)) return 'Users and groups';
  return undefined;
 }
@@ -45,6 +45,12 @@ export async function identityEntries(source:IdentitySource):Promise<IdentityCho
  const reads = downloadedCatalogue(source)?.dataSources ?? [];
  return [...items, ...items.filter(item => reads.includes(item.type)).map(item => ({...item,blockKind:'data' as const,fields:[]}))]
   .map(entry=>({source,provider:source,entry}));
+}
+
+/** Catalogue entry for a Microsoft Entra resource type, at the downloaded azuread version when there is one. */
+export function directoryResourceEntry(type:string):CatalogueEntry|undefined {
+ if (!type.startsWith('azuread_')) return undefined;
+ return directoryEntry(type,'resource',downloadedCatalogue('azuread')?.version ?? '');
 }
 
 function directoryEntry(type:string,blockKind:'resource'|'data',version:string):CatalogueEntry {

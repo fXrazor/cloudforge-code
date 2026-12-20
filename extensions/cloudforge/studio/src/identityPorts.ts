@@ -36,7 +36,12 @@ let generated:Record<string,Record<string,Port>>|undefined;
 /** Role assignment and resource-level IAM member ports come from the role library. */
 function libraryPorts() {
  if (generated) return generated;
- generated={azurerm_role_assignment:{principal_id:port('Grant',azurePrincipalSources()),scope:port('Grant',azureScopeTargets())}};
+ const cosmos={azurerm_cosmosdb_account:'id'};
+ generated={
+  azurerm_role_assignment:{principal_id:port('Grant',azurePrincipalSources()),scope:port('Grant',azureScopeTargets())},
+  azurerm_cosmosdb_sql_role_assignment:{principal_id:port('Grant',azurePrincipalSources()),scope:port('Grant',cosmos),account_name:port('Grant',{azurerm_cosmosdb_account:'name'}),resource_group_name:port('Attachment',{azurerm_resource_group:'name'})},
+  azuread_directory_role_assignment:{principal_object_id:port('Grant',{...azurePrincipalSources(),azuread_group:'object_id',azuread_user:'object_id'}),role_id:port('Grant',{azuread_directory_role:'template_id',azuread_custom_directory_role:'object_id'})},
+ };
  for (const [type,fields] of Object.entries(gcpMemberTargets())) {
   generated[type]={member:port('Grant',grants),...Object.fromEntries(Object.entries(fields).map(([field,target])=>[field,port('Grant',{[target.type]:target.attribute})]))};
  }
