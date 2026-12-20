@@ -3702,6 +3702,10 @@ export function activate(context: ExtensionContext): void {
 	let tfSaveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 	const isTerraformUri = (uri: Uri) => {
 		const lower = uri.path.toLowerCase();
+		// `terraform init` writes module copies under .terraform; they are not the architecture's files.
+		if (lower.includes('/.terraform/') || lower.includes('/.terragrunt-cache/')) {
+			return false;
+		}
 		return lower.endsWith('.tf') || lower.endsWith('.tf.json') || lower.endsWith('.tfvars') || lower.endsWith('.tfvars.json');
 	};
 	const scheduleTfRefresh = () => {

@@ -2235,7 +2235,15 @@
 			]
 		},
 		"configurationDefaults": {
-			"chat.disableAIFeatures": true
+			"chat.disableAIFeatures": true,
+			"files.watcherExclude": {
+				"**/.terraform/**": true,
+				"**/.terragrunt-cache/**": true
+			},
+			"search.exclude": {
+				"**/.terraform": true,
+				"**/.terragrunt-cache": true
+			}
 		}
 	},
 	"activationEvents": [

@@ -5,6 +5,7 @@
 import { context } from 'esbuild';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { shardProviderForms } from './providerFormShards.ts';
 
 const directory = import.meta.dirname;
 const stageMedia = process.argv.includes('--stage-media');
@@ -56,6 +57,10 @@ if (!stageMedia) {
 	await cp(path.join(directory, 'index.html'), path.join(output, 'index.html'));
 }
 await copyStudioAssets(output, stageMedia);
+// The shipped webview and the production preview fetch provider forms one service at a time.
+if (stageMedia || production) {
+	await shardProviderForms(path.join(output, 'assets'));
+}
 const build = await context({
 	entryPoints: { studio: path.join(directory, 'src/preview.tsx'), 'deploy-plan': path.join(directory, 'src/deployPlan/main.tsx') },
 	outdir: output,

@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Speed pass: .terraform exclusions, provider forms per service, lazy Studio panels — 20 December 2026
+
+- Asked by Dale (20 Dec 22:29): speed up Electron and the application. Same branch and PR as the upstream sync (`claude/project-thread-3agrld`, code#95).
+- What was measured (cloud, headless Chromium, Studio production preview): the Studio fetched and parsed a whole provider's `provider-forms/<provider>/resources.json` the first time a form was used (azurerm 7.9 MB, google 12.5 MB, aws 23.6 MB) and kept every definition in memory. The main `studio.js` was 2.17 MB.
+- Changes:
+  - `studio/providerFormShards.ts` (run by `build.ts` for `--stage-media` and `--production`): the shipped webview gets one file per documentation service (`provider-forms/<p>/shards/<service>.json`) and an index that points each type at it; the staged `resources.json` is removed. The catalogue's existing shard loader then reads only the services in use. The Azure sample now loads about 1.1 MB instead of 7.75 MB. Source assets are unchanged, so tests and scripts still read `resources.json`. `providerCatalogue.ts` accepts `shards/<slug>.json` paths. Test: `providerFormShards.test.ts` (every resource lands in exactly the shard its index entry names).
+  - Configuration view (`TechnicalGraph`), Deployment Centre and the policy editor load on first use (`React.lazy`). Main `studio.js` 2.17 MB to 1.43 MB (about 160 KB less code parsed in total on open).
+  - `extensions/cloudforge/package.json` `configurationDefaults`: `files.watcherExclude` and `search.exclude` for `**/.terraform` and `**/.terragrunt-cache` (provider binaries are hundreds of MB). `extension.ts` `isTerraformUri` ignores those folders, so `terraform init` no longer triggers canvas refreshes.
+- Looked at and left alone: CloudForge extension load (36 ms to require the 1.4 MB bundle) and `onStartupFinished` (runs after the window is up); the Agent Host only starts when AI features are on (CloudForge turns them off); Copilot is not packaged. The service SHA-256 check runs for every window; caching it would weaken a security check, so it stays.
+- Checks: studio tsc clean, extension tsc clean, `node --test providerFormShards.test.ts` 3 pass, catalogue/providerForms/policyDocuments/technicalGraph/deploymentCentre tests 68 pass. Playwright: the preview opens, a form shows the same 29 fields as before, Configuration view loads its chunk with no errors.
+- Next: Dale to run Help > "Developer: Startup Performance" on Windows with this build and share it, to pick the next target from real timings.
+
 ## Upstream VS Code sync (1.148 to 1.152) and violet workbench accents — 20 December 2026
 
 - Asked by Dale (20 Dec 20:33): pull upstream VS Code into the fork, check for breaking changes, improve the workbench and replace the default blue buttons with CloudForge branding.
