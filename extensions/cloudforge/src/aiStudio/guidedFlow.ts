@@ -285,13 +285,13 @@ export class GuidedFlow {
 		const prompt =
 			'You are a CloudForge architect. Return only one compact JSON object. Use plain text and a single short sentence for each explanation, trade-off and assumption. No Markdown, commentary or invented facts. Use actual supported Terraform resources with valid multiline HCL, no credentials, provisioners or external programs. Only write resource blocks, no terraform or provider blocks. Locations and regions must be literal strings or references to an existing resource attribute. Use a new file guided.tf. Never replace existing files unless explicitly requested. Include every new resource and its actual references. Format {"title":"...","summary":"...","files":[{"fileName":"guided.tf","contents":"..."}],"resources":[{"address":"' +
 			(named[0] ?? 'resourceType.resourceName') +
-			'","why":"requirement and reason","tradeoff":"alternative and trade-off","dependsOn":[]}],"assumptions":["..."]}. Requirements ' +
+			'","why":"","tradeoff":"","dependsOn":[]}],"assumptions":["..."]}. Requirements ' +
 			this.input() +
 			' Existing addresses ' +
 			JSON.stringify(existing.slice(0, 400)) +
 			' Exact requested addresses and their required arguments from the provider schema ' +
 			JSON.stringify(schema) +
-			'. Include precisely the requested resources and use matching addresses in the explanations. Do not invent location resources. Escape quotes and newlines in JSON strings. Keep the rationale under 25 words per field.';
+			'. Include precisely the requested resources and use matching addresses in the explanations. Do not invent location resources. Escape quotes and newlines in JSON strings. Fill in why and tradeoff for every resource. Explain how it meets this specific need and what the user gives up compared with a concrete alternative. Use under 25 words per field.';
 		if (scopeKey(this.host.getGraph()) !== this.bound) {
 			throw new Error('The target changed. Review the brief again.');
 		}

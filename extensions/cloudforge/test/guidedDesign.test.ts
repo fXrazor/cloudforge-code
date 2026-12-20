@@ -54,6 +54,8 @@ test('design requires a safe file, rationale and known relationship endpoints', 
 	for (const invalid of [
 		{ files: [{ ...file, fileName: '../x.tf' }] },
 		{ resources: [{ ...node, why: '' }] },
+		{ resources: [{ ...node, why: 'requirement and reason' }] },
+		{ resources: [{ ...node, tradeoff: 'alternative and trade-off' }] },
 		{ resources: [{ ...node, dependsOn: ['unknown.node'] }] },
 		{ resources: [node, node] }
 	])

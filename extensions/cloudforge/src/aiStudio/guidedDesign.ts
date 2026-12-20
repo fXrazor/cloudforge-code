@@ -122,6 +122,8 @@ export function parseDesign(text: string, existing: readonly string[]): Design |
 			declared.has(r.address) ||
 			!short(r.why) ||
 			!short(r.tradeoff) ||
+			/^(?:requirement and reason|\.{3})[.]?$/i.test(r.why.trim()) ||
+			/^(?:alternative and trade-off|\.{3})[.]?$/i.test(r.tradeoff.trim()) ||
 			!list(r.dependsOn, 100)
 		) {
 			return;
