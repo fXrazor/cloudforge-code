@@ -7,8 +7,8 @@ import { schemaKey } from './liveSchema.ts';
  *--------------------------------------------------------------------------------------------*/
 import { FieldIssueMarker } from './FieldIssueMarker.tsx';
 import { listedRegion, regionPatch } from './regionMatch.ts';
-import { Code2, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
-import { VmSkuPicker } from './VmSkuPicker.tsx';
+import { Code2, ExternalLink, Trash2 } from 'lucide-react';
+import { LiveOfferingPicker, type LiveOfferingPickerProps, type OfferingColumn, type OfferingRow } from './LiveOfferingPicker.tsx';
 import { vmPriceOs, vmPricesNotice, vmSkuPrice } from './vmPrices.ts';
 import { useEffect, useState, useSyncExternalStore, type Dispatch } from 'react';
 import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
@@ -37,12 +37,12 @@ export type AddChildResourceOptions = {
 import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier } from './resourceHierarchy.ts';
 import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
 import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmPricesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
-import { aksVersionPreviewWarning, formatSkuSpecs, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
-import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
-import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
-import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, filterAwsRdsClasses, filterAzurePostgresSkus, filterGcpSqlTiers, formatAzurePostgresSkuSpecs, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
+import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, azureVmSkuFieldName, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
+import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
+import { gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
+import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
 import { AWS_AZ_RESOURCE_TYPES, GCP_ZONE_RESOURCE_TYPES, awsAzsStatusNotice, azureStorageSkusStatusNotice, filterAzureStorageSkus, gcpZonesStatusNotice } from './storageZonesOfferings.ts';
-import { awsVpcsNotice, azureResourceGroupsNotice, filterAwsVpcs, filterAzureResourceGroups, filterGcpNetworks, gcpNetworksNotice } from './inventoryOfferings.ts';
+import { awsVpcsNotice, azureResourceGroupsNotice, gcpNetworksNotice } from './inventoryOfferings.ts';
 import { resolveProviderRegions } from './serviceAdapter.ts';
 import { fieldImpact } from './fieldImpact.ts';
 import { catalogRevision, getDef, indexedVersion, providerIndexLoaded, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
@@ -186,9 +186,6 @@ function fieldState(resource:Resource,architecture:Architecture|undefined,target
 const policyOrder = (type: string, name: string) => { const kind = policyKind(type, name); return !kind ? 0 : kind.dialect === 'azure-policy-metadata' ? 3 : /parameters$/.test(kind.dialect) ? 2 : 1; };
 
 export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
-	const [skuQueries, setSkuQueries] = useState<Record<string, string>>({});
-	const queryFor = (key: string) => skuQueries[key] ?? '';
-	const setQueryFor = (key: string, value: string) => setSkuQueries(prev => ({ ...prev, [key]: value }));
 	const typeName = resourceDefinition(resource).type;
 	const liveSchema = liveSchemas?.[schemaKey(typeName, resource.blockKind)];
 	const properties = editableFields(resource, liveSchemas);
@@ -215,7 +212,6 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
 	const vmPriceState = vmLocation && azureVmOfferings?.pricesByLocation ? azureVmOfferings.pricesByLocation[vmLocation] : undefined;
 	const vmPrices = vmPriceState?.data ?? null;
 	const vmOs = vmPriceOs(typeName);
-	const selectedVmPrice = vmSkuPrice(vmPrices, selectedVmSize, vmOs);
 	const loadVmPrices = azureVmOfferings?.onLoadPrices;
 	// List prices are public and need no sign-in, so fetch them once per region as soon as a VM is shown.
 	// Live VM sizes load once per region on their own, so the size list is ready without pressing a button.
@@ -268,90 +264,52 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    }
    return undefined;
   })();
-  const fieldQuery = queryFor(path);
-  if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
+  const live = (props: Omit<LiveOfferingPickerProps, 'value' | 'onSelect'> & { warning?: string }) => {
+   const { warning, ...picker } = props;
    return <div key={name} className="vm-size-field-wrap">
     {fieldNode}
-    <div className="live-sku-panel">
-     <div className="live-sku-bar vm-size-bar">
-      {vmOfferingPayload?.status === 'ok' ? <>
-       <select className="vm-size-select" aria-label={'VM size in ' + vmLocation} value={vmOfferingPayload.skus.some(sku => sku.name.toLowerCase() === display.trim().toLowerCase()) ? vmOfferingPayload.skus.find(sku => sku.name.toLowerCase() === display.trim().toLowerCase())!.name : ''} onChange={event => { if (event.target.value) { update(event.target.value); } }}>
-        <option value="">{display.trim() ? display.trim() + ' (not in the live list)' : 'Choose a size…'}</option>
-        {vmOfferingPayload.skus.map(sku => { const price = vmPrices && (vmPrices.status === 'ok' || vmPrices.status === 'partial') ? vmSkuPrice(vmPrices, sku.name, vmOs) : undefined; return <option key={sku.name} value={sku.name}>{sku.name} · {formatSkuSpecs(sku) || sku.family || ''}{price ? ' · ' + price.label : ''}{sku.restricted ? ' · restricted' : ''}</option>; })}
-       </select>
-       <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} prices={vmPrices} os={vmOs} />
-      </> : <span className="field-help">{vmOfferingState?.loading || !vmOfferingPayload ? 'Loading sizes for ' + vmLocation + '…' : vmSizesStatusNotice(vmOfferingPayload)}</span>}
-      <button type="button" className="icon-button vm-size-refresh" disabled={!!vmOfferingState?.loading} onClick={() => azureVmOfferings.onLoad(vmLocation, true)} aria-label={'Refresh live VM sizes for ' + vmLocation} title={'Refresh live VM sizes for ' + vmLocation}><RefreshCw size={13} aria-hidden="true"/></button>
-     </div>
-     {selectedVmPrice && <p className="field-help live-sku-selected-price" title={vmPricesNotice(vmPrices, vmOs)}>{selectedVmSize}: about {selectedVmPrice.label} list price ({vmOs === 'windows' ? 'Windows' : 'Linux'}, pay-as-you-go, {vmLocation})</p>}
-     {!selectedVmPrice && vmPrices && selectedVmSize && (vmPrices.status === 'ok' || vmPrices.status === 'partial') && <p className="field-help">No list price found for {selectedVmSize} in {vmLocation}.</p>}
-     {vmPrices && (vmPrices.status === 'unavailable' || vmPrices.status === 'disabled') && <p className="field-help">{vmPricesNotice(vmPrices, vmOs)}{vmPrices.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
+    <LiveOfferingPicker {...picker} value={display} onSelect={update}>
+     {warning && <p className="live-sku-warning" role="status">{warning}</p>}
+    </LiveOfferingPicker>
+   </div>;
+  };
+  const ok = <T,>(payload: { status: string } | undefined | null, list: (payload: never) => readonly T[]): readonly T[] => payload?.status === 'ok' ? list(payload as never) : [];
+  const problemOf = (payload: { status: string } | undefined | null, notice: (payload: never) => string | undefined) => payload && payload.status !== 'ok' ? notice(payload as never) : undefined;
+  if (vmSkuField && path === vmSkuField && isAzureVmType(typeName) && azureVmOfferings && vmLocation) {
+   const priced = !!vmPrices && (vmPrices.status === 'ok' || vmPrices.status === 'partial');
+   const columns: OfferingColumn[] = [{ key: 'name', label: 'Size' }, { key: 'family', label: 'Family', hideInSummary: true }, { key: 'cpu', label: 'vCPU', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'zones', label: 'Zones', hideInSummary: true }, ...(priced ? [{ key: 'price', label: 'Price / month', numeric: true }] : [])];
+   const rows = ok(vmOfferingPayload, (payload: HostAzureVmSizesPayload) => payload.skus).map((sku): OfferingRow => {
+    const price = priced ? vmSkuPrice(vmPrices, sku.name, vmOs) : undefined;
+    const zones = availableZonesForSku(sku);
+    return { value: sku.name, restricted: sku.restricted, title: sku.restrictionReason, cells: { name: sku.name, family: sku.family, cpu: sku.vCpus ? sku.vCpus + ' vCPU' : undefined, memory: sku.memoryGb ? (Number.isInteger(sku.memoryGb) ? sku.memoryGb : sku.memoryGb.toFixed(1)) + ' GB' : undefined, zones: zones.length ? zones.join(', ') : '', price: price?.label }, sort: { cpu: sku.vCpus, memory: sku.memoryGb, price: price ? Number(price.monthly) : undefined } };
+   });
+   const priceProblem = vmPrices && (vmPrices.status === 'unavailable' || vmPrices.status === 'disabled') ? vmPricesNotice(vmPrices, vmOs) : undefined;
+   return <div key={name} className="vm-size-field-wrap">
+    {fieldNode}
+    <LiveOfferingPicker noun="VM size" location={vmLocation} loading={!!vmOfferingState?.loading} loaded={!!vmOfferingPayload} problem={problemOf(vmOfferingPayload, vmSizesStatusNotice)} rows={rows} columns={columns} value={display} onSelect={update} onLoad={refresh => azureVmOfferings.onLoad(vmLocation, refresh)} notice={vmPricesNotice(vmPrices, vmOs)}>
+     {priceProblem && <p className="field-help">{priceProblem}{vmPrices?.status === 'unavailable' && loadVmPrices && <> <button type="button" className="quiet-button" disabled={!!vmPriceState?.loading} onClick={() => loadVmPrices(vmLocation, true)}>Retry prices</button></>}</p>}
      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
-    </div>
+    </LiveOfferingPicker>
    </div>;
   }
   if (path === 'kubernetes_version' && typeName === 'azurerm_kubernetes_cluster' && azureAksOfferings) {
    const aksLocation = normalizeAzureLocation(resource.region);
    const aksState = aksLocation ? azureAksOfferings.byLocation[aksLocation] : undefined;
    const aksPayload = aksState?.data ?? undefined;
-   const previewWarning = aksVersionPreviewWarning(aksPayload, display);
    if (aksLocation) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!aksState?.loading} onClick={() => azureAksOfferings.onLoad(aksLocation, !!aksPayload)}>
-        {aksState?.loading ? 'Loading AKS versions…' : aksPayload ? 'Refresh AKS versions (' + aksLocation + ')' : 'Load live AKS versions (' + aksLocation + ')'}
-       </button>
-      </div>
-      {previewWarning && <p className="live-sku-warning" role="status">{previewWarning}</p>}
-      {aksPayload && <p className="field-help">{aksVersionsStatusNotice(aksPayload)}</p>}
-      {aksPayload?.status === 'ok' && aksPayload.versions.length > 0 && (
-       <ul className="live-sku-list" aria-label={'Azure AKS versions in ' + aksLocation}>
-        {aksPayload.versions.slice(0, 30).map(item => (
-         <li key={item.version}>
-          <button type="button" className={'live-sku-item' + (item.version === display.trim() ? ' is-selected' : '')} onClick={() => update(item.version)}>
-           <span className="live-sku-name">{item.version}{item.isPreview && <em className="live-sku-badge">Preview</em>}</span>
-           <span className="live-sku-specs">{[item.isDefault ? 'Default' : '', item.isLts ? 'LTS' : ''].filter(Boolean).join(' · ')}</span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Kubernetes version', location: aksLocation, loading: !!aksState?.loading, loaded: !!aksPayload, problem: problemOf(aksPayload, aksVersionsStatusNotice), loadLabel: 'Load live AKS versions (' + aksLocation + ')', onLoad: refresh => azureAksOfferings.onLoad(aksLocation, refresh), warning: aksVersionPreviewWarning(aksPayload, display),
+     columns: [{ key: 'version', label: 'Version' }, { key: 'support', label: 'Support' }],
+     rows: ok(aksPayload, (payload: HostAzureAksVersionsPayload) => payload.versions).map(item => ({ value: item.version, badges: item.isPreview ? ['Preview'] : [], cells: { version: item.version, support: [item.isDefault ? 'Default' : '', item.isLts ? 'LTS' : ''].filter(Boolean).join(', ') } })) });
    }
   }
   if (path === 'storage_account_type' && typeName === 'azurerm_managed_disk' && azureDiskOfferings) {
    const diskLocation = normalizeAzureLocation(resource.region);
    const diskState = diskLocation ? azureDiskOfferings.byLocation[diskLocation] : undefined;
    const diskPayload = diskState?.data ?? undefined;
-   const diskWarning = diskSkuRestrictionWarning(diskPayload, display);
    if (diskLocation) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!diskState?.loading} onClick={() => azureDiskOfferings.onLoad(diskLocation, !!diskPayload)}>
-        {diskState?.loading ? 'Loading disk SKUs…' : diskPayload ? 'Refresh disk SKUs (' + diskLocation + ')' : 'Load live disk SKUs (' + diskLocation + ')'}
-       </button>
-      </div>
-      {diskWarning && <p className="live-sku-warning" role="status">{diskWarning}</p>}
-      {diskPayload && <p className="field-help">{diskSkusStatusNotice(diskPayload)}</p>}
-      {diskPayload?.status === 'ok' && diskPayload.skus.length > 0 && (
-       <ul className="live-sku-list" aria-label={'Azure Managed Disk SKUs in ' + diskLocation}>
-        {diskPayload.skus.map(sku => (
-         <li key={sku.name}>
-          <button type="button" className={'live-sku-item' + (sku.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(sku.name)}>
-           <span className="live-sku-name">{sku.name}{sku.restricted && <em className="live-sku-badge">Restricted</em>}</span>
-           <span className="live-sku-specs">{[sku.tier ?? '', sku.zones.length ? 'Zones ' + sku.zones.join(',') : ''].filter(Boolean).join(' · ')}</span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Disk SKU', location: diskLocation, loading: !!diskState?.loading, loaded: !!diskPayload, problem: problemOf(diskPayload, diskSkusStatusNotice), loadLabel: 'Load live disk SKUs (' + diskLocation + ')', onLoad: refresh => azureDiskOfferings.onLoad(diskLocation, refresh), warning: diskSkuRestrictionWarning(diskPayload, display),
+     columns: [{ key: 'name', label: 'SKU' }, { key: 'tier', label: 'Tier' }, { key: 'zones', label: 'Zones' }],
+     rows: ok(diskPayload, (payload: HostAzureDiskSkusPayload) => payload.skus).map(sku => ({ value: sku.name, restricted: sku.restricted, title: sku.restrictionReason, cells: { name: sku.name, tier: sku.tier, zones: sku.zones.join(', ') } })) });
    }
   }
   if (path === 'instance_type' && isAwsEc2InstanceTypeResource(typeName) && awsInstanceTypeOfferings) {
@@ -359,71 +317,19 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const ec2State = awsRegion ? awsInstanceTypeOfferings.byRegion[awsRegion] : undefined;
    const ec2Payload = ec2State?.data ?? undefined;
    if (awsRegion) {
-    const filteredTypes = ec2Payload?.status === 'ok' ? filterAwsInstanceTypes(ec2Payload.instanceTypes, fieldQuery, 50) : [];
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!ec2State?.loading} onClick={() => awsInstanceTypeOfferings.onLoad(awsRegion, !!ec2Payload)}>
-        {ec2State?.loading ? 'Loading instance types…' : ec2Payload ? 'Refresh instance types (' + awsRegion + ')' : 'Load live instance types (' + awsRegion + ')'}
-       </button>
-      </div>
-      {ec2Payload && <p className="field-help">{awsInstanceTypesStatusNotice(ec2Payload)}</p>}
-      {ec2Payload?.status === 'ok' && ec2Payload.instanceTypes.length > 0 && (
-       <>
-        <div className="live-sku-controls">
-         <input type="search" value={fieldQuery} onChange={event => setQueryFor(path, event.target.value)} placeholder="Filter instance types (e.g. t3, m6i, c7g)…" aria-label="Filter live AWS EC2 instance types" />
-        </div>
-        <ul className="live-sku-list" aria-label={'AWS EC2 instance types in ' + awsRegion}>
-         {filteredTypes.map(item => (
-          <li key={item.name}>
-           <button type="button" className={'live-sku-item' + (item.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(item.name)}>
-            <span className="live-sku-name">{item.name}</span>
-            <span className="live-sku-specs">{item.zones.length ? item.zones.length + ' AZ' + (item.zones.length === 1 ? '' : 's') : awsRegion}</span>
-           </button>
-          </li>
-         ))}
-        </ul>
-       </>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Instance type', location: awsRegion, loading: !!ec2State?.loading, loaded: !!ec2Payload, problem: problemOf(ec2Payload, awsInstanceTypesStatusNotice), loadLabel: 'Load live instance types (' + awsRegion + ')', onLoad: refresh => awsInstanceTypeOfferings.onLoad(awsRegion, refresh),
+     columns: [{ key: 'name', label: 'Instance type' }, { key: 'family', label: 'Family' }, { key: 'zones', label: 'Availability zones', numeric: true }],
+     rows: ok(ec2Payload, (payload: HostAwsInstanceTypesPayload) => payload.instanceTypes).map(item => ({ value: item.name, cells: { name: item.name, family: item.family, zones: item.zones.length ? item.zones.length + ' AZ' + (item.zones.length === 1 ? '' : 's') : undefined } })) });
    }
   }
   if (path === 'version' && typeName === 'aws_eks_cluster' && awsEksOfferings) {
    const awsRegion = normalizeAwsRegion(resource.region);
    const eksState = awsRegion ? awsEksOfferings.byRegion[awsRegion] : undefined;
    const eksPayload = eksState?.data ?? undefined;
-   const supportWarning = awsEksVersionSupportWarning(eksPayload, display);
    if (awsRegion) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!eksState?.loading} onClick={() => awsEksOfferings.onLoad(awsRegion, !!eksPayload)}>
-        {eksState?.loading ? 'Loading EKS versions…' : eksPayload ? 'Refresh EKS versions (' + awsRegion + ')' : 'Load live EKS versions (' + awsRegion + ')'}
-       </button>
-      </div>
-      {supportWarning && <p className="live-sku-warning" role="status">{supportWarning}</p>}
-      {eksPayload && <p className="field-help">{awsEksVersionsStatusNotice(eksPayload)}</p>}
-      {eksPayload?.status === 'ok' && eksPayload.versions.length > 0 && (
-       <ul className="live-sku-list" aria-label={'AWS EKS Kubernetes versions in ' + awsRegion}>
-        {eksPayload.versions.map(v => (
-         <li key={v.version}>
-          <button type="button" className={'live-sku-item' + (v.version === display.trim() ? ' is-selected' : '')} onClick={() => update(v.version)}>
-           <span className="live-sku-name">
-            {v.version}
-            {v.isDefault && <em className="live-sku-badge">Default</em>}
-            {v.status === 'EXTENDED_SUPPORT' && <em className="live-sku-badge">Extended</em>}
-           </span>
-           <span className="live-sku-specs">{[v.status?.replaceAll('_', ' ') ?? '', v.defaultPlatformVersion ?? ''].filter(Boolean).join(' · ')}</span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Kubernetes version', location: awsRegion, loading: !!eksState?.loading, loaded: !!eksPayload, problem: problemOf(eksPayload, awsEksVersionsStatusNotice), loadLabel: 'Load live EKS versions (' + awsRegion + ')', onLoad: refresh => awsEksOfferings.onLoad(awsRegion, refresh), warning: awsEksVersionSupportWarning(eksPayload, display),
+     columns: [{ key: 'version', label: 'Version' }, { key: 'status', label: 'Support' }, { key: 'platform', label: 'Platform version', hideInSummary: true }],
+     rows: ok(eksPayload, (payload: HostAwsEksVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: [v.isDefault ? 'Default' : '', v.status === 'EXTENDED_SUPPORT' ? 'Extended' : ''].filter(Boolean), cells: { version: v.version, status: v.status?.replaceAll('_', ' ').toLowerCase(), platform: v.defaultPlatformVersion } })) });
    }
   }
   if (path === 'machine_type' && isGcpComputeInstanceResource(typeName) && gcpMachineTypeOfferings) {
@@ -431,70 +337,19 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const mtState = gcpLoc ? gcpMachineTypeOfferings.byLocation[gcpLoc] : undefined;
    const mtPayload = mtState?.data ?? undefined;
    if (gcpLoc) {
-    const filteredTypes = mtPayload?.status === 'ok' ? filterGcpMachineTypes(mtPayload.machineTypes, fieldQuery, 50) : [];
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!mtState?.loading} onClick={() => gcpMachineTypeOfferings.onLoad(gcpLoc, !!mtPayload)}>
-        {mtState?.loading ? 'Loading machine types…' : mtPayload ? 'Refresh machine types (' + gcpLoc + ')' : 'Load live machine types (' + gcpLoc + ')'}
-       </button>
-      </div>
-      {mtPayload && <p className="field-help">{gcpMachineTypesStatusNotice(mtPayload)}</p>}
-      {mtPayload?.status === 'ok' && mtPayload.machineTypes.length > 0 && (
-       <>
-        <div className="live-sku-controls">
-         <input type="search" value={fieldQuery} onChange={event => setQueryFor(path, event.target.value)} placeholder="Filter machine types (e.g. e2, n2, c3)…" aria-label="Filter live GCP machine types" />
-        </div>
-        <ul className="live-sku-list" aria-label={'GCP machine types in ' + gcpLoc}>
-         {filteredTypes.map(item => (
-          <li key={item.name}>
-           <button type="button" className={'live-sku-item' + (item.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(item.name)}>
-            <span className="live-sku-name">{item.name}</span>
-            <span className="live-sku-specs">{formatGcpMachineSpecs(item)}</span>
-           </button>
-          </li>
-         ))}
-        </ul>
-       </>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Machine type', location: gcpLoc, loading: !!mtState?.loading, loaded: !!mtPayload, problem: problemOf(mtPayload, gcpMachineTypesStatusNotice), loadLabel: 'Load live machine types (' + gcpLoc + ')', onLoad: refresh => gcpMachineTypeOfferings.onLoad(gcpLoc, refresh),
+     columns: [{ key: 'name', label: 'Machine type' }, { key: 'cpu', label: 'vCPU', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'description', label: 'Description', hideInSummary: true }],
+     rows: ok(mtPayload, (payload: HostGcpMachineTypesPayload) => payload.machineTypes).map(item => ({ value: item.name, badges: item.isSharedCpu ? ['Shared core'] : [], cells: { name: item.name, cpu: item.guestCpus ? item.guestCpus + ' vCPU' : undefined, memory: item.memoryMb ? +(item.memoryMb / 1024).toFixed(2) + ' GB' : undefined, description: item.description }, sort: { cpu: item.guestCpus, memory: item.memoryMb } })) });
    }
   }
   if (path === 'min_master_version' && typeName === 'google_container_cluster' && gcpGkeOfferings) {
    const gcpLoc = normalizeGcpLocation(resource.settings.location || resource.region);
    const gkeState = gcpLoc ? gcpGkeOfferings.byLocation[gcpLoc] : undefined;
    const gkePayload = gkeState?.data ?? undefined;
-   const rapidWarning = gcpGkeRapidWarning(gkePayload, display);
    if (gcpLoc) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!gkeState?.loading} onClick={() => gcpGkeOfferings.onLoad(gcpLoc, !!gkePayload)}>
-        {gkeState?.loading ? 'Loading GKE versions…' : gkePayload ? 'Refresh GKE versions (' + gcpLoc + ')' : 'Load live GKE versions (' + gcpLoc + ')'}
-       </button>
-      </div>
-      {rapidWarning && <p className="live-sku-warning" role="status">{rapidWarning}</p>}
-      {gkePayload && <p className="field-help">{gcpGkeVersionsStatusNotice(gkePayload)}</p>}
-      {gkePayload?.status === 'ok' && gkePayload.versions.length > 0 && (
-       <ul className="live-sku-list" aria-label={'GCP GKE versions in ' + gcpLoc}>
-        {gkePayload.versions.map(v => (
-         <li key={v.version}>
-          <button type="button" className={'live-sku-item' + (v.version === display.trim() ? ' is-selected' : '')} onClick={() => update(v.version)}>
-           <span className="live-sku-name">
-            {v.version}
-            {v.isDefault && <em className="live-sku-badge">Default</em>}
-            {v.channel && <em className="live-sku-badge">{v.channel}</em>}
-           </span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'GKE version', location: gcpLoc, loading: !!gkeState?.loading, loaded: !!gkePayload, problem: problemOf(gkePayload, gcpGkeVersionsStatusNotice), loadLabel: 'Load live GKE versions (' + gcpLoc + ')', onLoad: refresh => gcpGkeOfferings.onLoad(gcpLoc, refresh), warning: gcpGkeRapidWarning(gkePayload, display),
+     columns: [{ key: 'version', label: 'Version' }, { key: 'channel', label: 'Channel' }],
+     rows: ok(gkePayload, (payload: HostGcpGkeVersionsPayload) => payload.versions).map(v => ({ value: v.version, badges: v.isDefault ? ['Default'] : [], cells: { version: v.version, channel: v.channel } })) });
    }
   }
   if ((path === 'sku_name' || path === 'version') && typeName === 'azurerm_postgresql_flexible_server' && azurePostgresOfferings) {
@@ -502,43 +357,12 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const pgState = pgLoc ? azurePostgresOfferings.byLocation[pgLoc] : undefined;
    const pgPayload = pgState?.data ?? undefined;
    if (pgLoc) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!pgState?.loading} onClick={() => azurePostgresOfferings.onLoad(pgLoc, !!pgPayload)}>
-        {pgState?.loading ? 'Loading PostgreSQL SKUs…' : pgPayload ? 'Refresh PostgreSQL SKUs (' + pgLoc + ')' : 'Load live PostgreSQL SKUs (' + pgLoc + ')'}
-       </button>
-      </div>
-      {pgPayload && <p className="field-help">{azurePostgresStatusNotice(pgPayload)}</p>}
-      {path === 'sku_name' && pgPayload?.status === 'ok' && pgPayload.skus.length > 0 && (
-       <>
-        <input type="search" className="live-sku-search" aria-label="Filter Azure PostgreSQL SKUs" placeholder="Filter SKUs (e.g. B1ms, D2ds, GeneralPurpose)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
-        <ul className="live-sku-list" aria-label={'Azure PostgreSQL SKUs in ' + pgLoc}>
-         {filterAzurePostgresSkus(pgPayload.skus, fieldQuery).map(sku => (
-          <li key={sku.skuName}>
-           <button type="button" className={'live-sku-item' + (sku.skuName === display.trim() ? ' is-selected' : '')} onClick={() => update(sku.skuName)}>
-            <span className="live-sku-name">{sku.skuName}</span>
-            <span className="live-sku-specs">{formatAzurePostgresSkuSpecs(sku)}</span>
-           </button>
-          </li>
-         ))}
-        </ul>
-       </>
-      )}
-      {path === 'version' && pgPayload?.status === 'ok' && pgPayload.versions.length > 0 && (
-       <ul className="live-sku-list" aria-label={'Azure PostgreSQL versions in ' + pgLoc}>
-        {pgPayload.versions.map(v => (
-         <li key={v}>
-          <button type="button" className={'live-sku-item' + (v === display.trim() ? ' is-selected' : '')} onClick={() => update(v)}>
-           <span className="live-sku-name">PostgreSQL {v}</span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    const common = { location: pgLoc, loading: !!pgState?.loading, loaded: !!pgPayload, problem: problemOf(pgPayload, azurePostgresStatusNotice), loadLabel: 'Load live PostgreSQL SKUs (' + pgLoc + ')', onLoad: (refresh: boolean) => azurePostgresOfferings.onLoad(pgLoc, refresh) };
+    return path === 'sku_name'
+     ? live({ ...common, noun: 'PostgreSQL SKU', columns: [{ key: 'name', label: 'SKU' }, { key: 'tier', label: 'Tier' }, { key: 'cores', label: 'vCores', numeric: true }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'zones', label: 'Zones', hideInSummary: true }, { key: 'ha', label: 'Zone-redundant HA', hideInSummary: true }],
+      rows: ok(pgPayload, (payload: HostAzurePostgresSkusPayload) => payload.skus).map(sku => ({ value: sku.skuName, cells: { name: sku.skuName, tier: sku.tier, cores: sku.vCores ? sku.vCores + ' vCores' : undefined, memory: sku.memoryGb ? sku.memoryGb + ' GB' : undefined, zones: sku.zones.join(', '), ha: sku.zoneRedundantHa ? 'Yes' : 'No' }, sort: { cores: sku.vCores, memory: sku.memoryGb } })) })
+     : live({ ...common, noun: 'PostgreSQL version', columns: [{ key: 'version', label: 'Version', numeric: true }],
+      rows: ok(pgPayload, (payload: HostAzurePostgresSkusPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
    }
   }
   if ((path === 'instance_class' || path === 'engine_version') && typeName === 'aws_db_instance' && awsRdsOfferings) {
@@ -547,45 +371,12 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const rdsState = rdsRegion ? awsRdsOfferings.byKey[awsRdsCacheKey(rdsRegion, rdsEngine)] : undefined;
    const rdsPayload = rdsState?.data ?? undefined;
    if (rdsRegion) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!rdsState?.loading} onClick={() => awsRdsOfferings.onLoad(rdsRegion, rdsEngine, !!rdsPayload)}>
-        {rdsState?.loading ? 'Loading RDS offerings…' : rdsPayload ? `Refresh RDS ${rdsEngine} (${rdsRegion})` : `Load live RDS ${rdsEngine} (${rdsRegion})`}
-       </button>
-      </div>
-      {rdsPayload && <p className="field-help">{awsRdsStatusNotice(rdsPayload)}</p>}
-      {path === 'instance_class' && rdsPayload?.status === 'ok' && rdsPayload.instanceClasses.length > 0 && (
-       <>
-        <input type="search" className="live-sku-search" aria-label="Filter AWS RDS instance classes" placeholder="Filter classes (e.g. db.t4g, db.m6g)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
-        <ul className="live-sku-list" aria-label={`AWS RDS ${rdsEngine} classes in ${rdsRegion}`}>
-         {filterAwsRdsClasses(rdsPayload.instanceClasses, fieldQuery).map(cls => (
-          <li key={cls.name}>
-           <button type="button" className={'live-sku-item' + (cls.name === display.trim() ? ' is-selected' : '')} onClick={() => update(cls.name)}>
-            <span className="live-sku-name">
-             {cls.name}
-             {cls.multiAz && <em className="live-sku-badge">Multi-AZ</em>}
-            </span>
-           </button>
-          </li>
-         ))}
-        </ul>
-       </>
-      )}
-      {path === 'engine_version' && rdsPayload?.status === 'ok' && rdsPayload.versions.length > 0 && (
-       <ul className="live-sku-list" aria-label={`AWS RDS ${rdsEngine} versions in ${rdsRegion}`}>
-        {rdsPayload.versions.map(v => (
-         <li key={v}>
-          <button type="button" className={'live-sku-item' + (v === display.trim() ? ' is-selected' : '')} onClick={() => update(v)}>
-           <span className="live-sku-name">{v}</span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    const common = { location: rdsRegion, loading: !!rdsState?.loading, loaded: !!rdsPayload, problem: problemOf(rdsPayload, awsRdsStatusNotice), loadLabel: `Load live RDS ${rdsEngine} (${rdsRegion})`, onLoad: (refresh: boolean) => awsRdsOfferings.onLoad(rdsRegion, rdsEngine, refresh) };
+    return path === 'instance_class'
+     ? live({ ...common, noun: 'Instance class', columns: [{ key: 'name', label: 'Instance class' }, { key: 'multiAz', label: 'Multi-AZ' }],
+      rows: ok(rdsPayload, (payload: HostAwsRdsOfferingsPayload) => payload.instanceClasses).map(cls => ({ value: cls.name, cells: { name: cls.name, multiAz: cls.multiAz ? 'Yes' : 'No' } })) })
+     : live({ ...common, noun: rdsEngine + ' version', columns: [{ key: 'version', label: 'Version', numeric: true }],
+      rows: ok(rdsPayload, (payload: HostAwsRdsOfferingsPayload) => payload.versions).map(v => ({ value: v, cells: { version: v } })) });
    }
   }
   if (path === 'tier' && typeName === 'google_sql_database_instance' && gcpSqlOfferings) {
@@ -593,32 +384,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const sqlState = sqlLoc ? gcpSqlOfferings.byLocation[sqlLoc] : undefined;
    const sqlPayload = sqlState?.data ?? undefined;
    if (sqlLoc) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!sqlState?.loading} onClick={() => gcpSqlOfferings.onLoad(sqlLoc, !!sqlPayload)}>
-        {sqlState?.loading ? 'Loading Cloud SQL tiers…' : sqlPayload ? 'Refresh Cloud SQL tiers (' + sqlLoc + ')' : 'Load live Cloud SQL tiers (' + sqlLoc + ')'}
-       </button>
-      </div>
-      {sqlPayload && <p className="field-help">{gcpSqlTiersStatusNotice(sqlPayload)}</p>}
-      {sqlPayload?.status === 'ok' && sqlPayload.tiers.length > 0 && (
-       <>
-        <input type="search" className="live-sku-search" aria-label="Filter GCP Cloud SQL tiers" placeholder="Filter tiers (e.g. db-f1-micro, db-custom)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
-        <ul className="live-sku-list" aria-label={'GCP Cloud SQL tiers in ' + sqlLoc}>
-         {filterGcpSqlTiers(sqlPayload.tiers, fieldQuery).map(tier => (
-          <li key={tier.name}>
-           <button type="button" className={'live-sku-item' + (tier.name === display.trim() ? ' is-selected' : '')} onClick={() => update(tier.name)}>
-            <span className="live-sku-name">{tier.name}</span>
-            {formatGcpSqlTierSpecs(tier) && <span className="live-sku-specs">{formatGcpSqlTierSpecs(tier)}</span>}
-           </button>
-          </li>
-         ))}
-        </ul>
-       </>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Cloud SQL tier', location: sqlLoc, loading: !!sqlState?.loading, loaded: !!sqlPayload, problem: problemOf(sqlPayload, gcpSqlTiersStatusNotice), loadLabel: 'Load live Cloud SQL tiers (' + sqlLoc + ')', onLoad: refresh => gcpSqlOfferings.onLoad(sqlLoc, refresh),
+     columns: [{ key: 'name', label: 'Tier' }, { key: 'memory', label: 'Memory', numeric: true }, { key: 'disk', label: 'Disk quota', numeric: true, hideInSummary: true }],
+     rows: ok(sqlPayload, (payload: HostGcpSqlTiersPayload) => payload.tiers).map(tier => ({ value: tier.name, cells: { name: tier.name, memory: tier.ramBytes ? +(tier.ramBytes / 1024 ** 3).toFixed(2) + ' GB' : undefined, disk: tier.diskQuotaBytes ? +(tier.diskQuotaBytes / 1024 ** 3).toFixed(0) + ' GB' : undefined }, sort: { memory: tier.ramBytes, disk: tier.diskQuotaBytes } })) });
    }
   }
   if ((path === 'account_replication_type' || path === 'account_tier') && typeName === 'azurerm_storage_account' && azureStorageOfferings) {
@@ -626,35 +394,18 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const stState = stLoc ? azureStorageOfferings.byLocation[stLoc] : undefined;
    const stPayload = stState?.data ?? undefined;
    if (stLoc) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!stState?.loading} onClick={() => azureStorageOfferings.onLoad(stLoc, !!stPayload)}>
-        {stState?.loading ? 'Loading Storage SKUs…' : stPayload ? 'Refresh Storage SKUs (' + stLoc + ')' : 'Load live Storage SKUs (' + stLoc + ')'}
-       </button>
-      </div>
-      {stPayload && <p className="field-help">{azureStorageSkusStatusNotice(stPayload)}</p>}
-      {stPayload?.status === 'ok' && stPayload.skus.length > 0 && (
-       <>
-        <input type="search" className="live-sku-search" aria-label="Filter Azure Storage SKUs" placeholder="Filter SKUs (e.g. LRS, ZRS, GRS, StorageV2)…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
-        <ul className="live-sku-list" aria-label={'Azure Storage SKUs in ' + stLoc}>
-         {filterAzureStorageSkus(stPayload.skus, path === 'account_replication_type' ? resource.settings.account_tier : undefined, resource.settings.account_kind, fieldQuery).map(sku => (
-          <li key={sku.name + ':' + sku.kind}>
-           <button type="button" className={'live-sku-item' + ((path === 'account_replication_type' ? sku.replication : sku.tier) === display.trim() ? ' is-selected' : '')} onClick={() => update(path === 'account_replication_type' ? sku.replication : sku.tier)}>
-            <span className="live-sku-name">
-             {sku.name}
-             {sku.restricted && <em className="live-sku-badge is-warn">Restricted</em>}
-            </span>
-            <span className="live-sku-specs">{sku.kind}{sku.zones.length ? ` · Zones ${sku.zones.join(',')}` : ''}</span>
-           </button>
-          </li>
-         ))}
-        </ul>
-       </>
-      )}
-     </div>
-    </div>;
+    const replication = path === 'account_replication_type';
+    const skus = stPayload?.status === 'ok' ? filterAzureStorageSkus(stPayload.skus, replication ? resource.settings.account_tier : undefined, resource.settings.account_kind, '') : [];
+    const byValue = new Map<string, OfferingRow>();
+    for (const sku of skus) {
+     const value = replication ? sku.replication : sku.tier;
+     const previous = byValue.get(value);
+     const kinds = new Set([...(String(previous?.cells.kinds ?? '').split(', ').filter(Boolean)), sku.kind]);
+     byValue.set(value, { value, restricted: (previous?.restricted ?? true) && sku.restricted, title: sku.restrictionReason, cells: { value, sku: previous?.cells.sku ?? sku.name, kinds: [...kinds].join(', '), zones: previous?.cells.zones || sku.zones.join(', ') } });
+    }
+    return live({ noun: replication ? 'Replication' : 'Performance tier', location: stLoc, loading: !!stState?.loading, loaded: !!stPayload, problem: problemOf(stPayload, azureStorageSkusStatusNotice), loadLabel: 'Load live Storage SKUs (' + stLoc + ')', onLoad: refresh => azureStorageOfferings.onLoad(stLoc, refresh),
+     columns: [{ key: 'value', label: replication ? 'Replication' : 'Tier' }, { key: 'sku', label: 'SKU' }, { key: 'kinds', label: 'Account kinds', hideInSummary: true }, { key: 'zones', label: 'Zones', hideInSummary: true }],
+     rows: [...byValue.values()] });
    }
   }
   if (path === 'availability_zone' && AWS_AZ_RESOURCE_TYPES.has(typeName) && awsAzOfferings) {
@@ -662,30 +413,9 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const azState = azRegion ? awsAzOfferings.byRegion[azRegion] : undefined;
    const azPayload = azState?.data ?? undefined;
    if (azRegion) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!azState?.loading} onClick={() => awsAzOfferings.onLoad(azRegion, !!azPayload)}>
-        {azState?.loading ? 'Loading AZs…' : azPayload ? 'Refresh AZs (' + azRegion + ')' : 'Load live AZs (' + azRegion + ')'}
-       </button>
-      </div>
-      {staleRegionWarning && <p className="live-sku-warning" role="status">{staleRegionWarning}</p>}
-      {azPayload && <p className="field-help">{awsAzsStatusNotice(azPayload)}</p>}
-      {azPayload?.status === 'ok' && azPayload.zones.length > 0 && (
-       <ul className="live-sku-list" aria-label={'AWS availability zones in ' + azRegion}>
-        {azPayload.zones.map(z => (
-         <li key={z.zoneName}>
-          <button type="button" className={'live-sku-item' + (z.zoneName === display.trim() ? ' is-selected' : '')} onClick={() => update(z.zoneName)}>
-           <span className="live-sku-name">{z.zoneName}</span>
-           {z.zoneId && <span className="live-sku-specs">{z.zoneId}</span>}
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Availability zone', location: azRegion, loading: !!azState?.loading, loaded: !!azPayload, problem: problemOf(azPayload, awsAzsStatusNotice), loadLabel: 'Load live AZs (' + azRegion + ')', onLoad: refresh => awsAzOfferings.onLoad(azRegion, refresh), warning: staleRegionWarning,
+     columns: [{ key: 'name', label: 'Zone' }, { key: 'id', label: 'Zone ID' }],
+     rows: ok(azPayload, (payload: HostAwsAvailabilityZonesPayload) => payload.zones).map(z => ({ value: z.zoneName, cells: { name: z.zoneName, id: z.zoneId } })) });
    }
   }
   if (path === 'zone' && GCP_ZONE_RESOURCE_TYPES.has(typeName) && gcpZoneOfferings) {
@@ -693,127 +423,34 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
    const gzState = gzLoc ? gcpZoneOfferings.byLocation[gzLoc] : undefined;
    const gzPayload = gzState?.data ?? undefined;
    if (gzLoc) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!gzState?.loading} onClick={() => gcpZoneOfferings.onLoad(gzLoc, !!gzPayload)}>
-        {gzState?.loading ? 'Loading GCP zones…' : gzPayload ? 'Refresh GCP zones (' + gzLoc + ')' : 'Load live GCP zones (' + gzLoc + ')'}
-       </button>
-      </div>
-      {staleRegionWarning && <p className="live-sku-warning" role="status">{staleRegionWarning}</p>}
-      {gzPayload && <p className="field-help">{gcpZonesStatusNotice(gzPayload)}</p>}
-      {gzPayload?.status === 'ok' && gzPayload.zones.length > 0 && (
-       <ul className="live-sku-list" aria-label={'GCP zones in ' + gzLoc}>
-        {gzPayload.zones.map(z => (
-         <li key={z.name}>
-          <button type="button" className={'live-sku-item' + (z.name === display.trim() ? ' is-selected' : '')} onClick={() => update(z.name)}>
-           <span className="live-sku-name">{z.name}</span>
-           {z.status && <span className="live-sku-specs">{z.status}</span>}
-          </button>
-         </li>
-        ))}
-       </ul>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'Zone', location: gzLoc, loading: !!gzState?.loading, loaded: !!gzPayload, problem: problemOf(gzPayload, gcpZonesStatusNotice), loadLabel: 'Load live GCP zones (' + gzLoc + ')', onLoad: refresh => gcpZoneOfferings.onLoad(gzLoc, refresh), warning: staleRegionWarning,
+     columns: [{ key: 'name', label: 'Zone' }, { key: 'status', label: 'Status' }],
+     rows: ok(gzPayload, (payload: HostGcpZonesPayload) => payload.zones).map(z => ({ value: z.name, cells: { name: z.name, status: z.status } })) });
    }
   }
   if (path === 'resource_group_name' && typeName.startsWith('azurerm_') && liveInventoryOfferings) {
    const rgState = liveInventoryOfferings.azureResourceGroups;
    const rgPayload = rgState.data ?? undefined;
-   return <div key={name} className="vm-size-field-wrap">
-    {fieldNode}
-    <div className="live-sku-panel">
-     <div className="live-sku-bar">
-      <button type="button" className="quiet-button" disabled={rgState.loading} onClick={() => liveInventoryOfferings.onLoadAzureResourceGroups(!!rgPayload)}>
-       {rgState.loading ? 'Loading Resource Groups…' : rgPayload ? 'Refresh live Resource Groups' : 'Use existing Azure Resource Group'}
-      </button>
-     </div>
-     {rgPayload && <p className="field-help">{azureResourceGroupsNotice(rgPayload)}</p>}
-     {rgPayload?.status === 'ok' && rgPayload.groups.length > 0 && (
-      <>
-       <input type="search" className="live-sku-search" aria-label="Filter Azure Resource Groups" placeholder="Filter by name or location…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
-       <ul className="live-sku-list" aria-label="Existing Azure Resource Groups">
-        {filterAzureResourceGroups(rgPayload.groups, fieldQuery).map(g => (
-         <li key={g.name}>
-          <button type="button" className={'live-sku-item' + (g.name === display.trim() ? ' is-selected' : '')} onClick={() => update(g.name)}>
-           <span className="live-sku-name">{g.name}</span>
-           <span className="live-sku-specs">{g.location}{g.state ? ` · ${g.state}` : ''}</span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      </>
-     )}
-    </div>
-   </div>;
+   return live({ noun: 'Resource group', loading: rgState.loading, loaded: !!rgPayload, problem: problemOf(rgPayload, azureResourceGroupsNotice), loadLabel: 'Use existing Azure Resource Group', onLoad: refresh => liveInventoryOfferings.onLoadAzureResourceGroups(refresh),
+    columns: [{ key: 'name', label: 'Resource group' }, { key: 'location', label: 'Location' }, { key: 'state', label: 'State', hideInSummary: true }],
+    rows: ok(rgPayload, (payload: HostAzureResourceGroupsPayload) => payload.groups).map(g => ({ value: g.name, cells: { name: g.name, location: g.location, state: g.state } })) });
   }
   if (path === 'vpc_id' && typeName.startsWith('aws_') && liveInventoryOfferings) {
    const vpcRegion = normalizeAwsRegion(resource.region);
    const vpcState = vpcRegion ? liveInventoryOfferings.awsVpcsByRegion[vpcRegion] : undefined;
    const vpcPayload = vpcState?.data ?? undefined;
    if (vpcRegion) {
-    return <div key={name} className="vm-size-field-wrap">
-     {fieldNode}
-     <div className="live-sku-panel">
-      <div className="live-sku-bar">
-       <button type="button" className="quiet-button" disabled={!!vpcState?.loading} onClick={() => liveInventoryOfferings.onLoadAwsVpcs(vpcRegion, !!vpcPayload)}>
-        {vpcState?.loading ? 'Loading VPCs…' : vpcPayload ? 'Refresh live VPCs (' + vpcRegion + ')' : 'Use existing AWS VPC (' + vpcRegion + ')'}
-       </button>
-      </div>
-      {vpcPayload && <p className="field-help">{awsVpcsNotice(vpcPayload)}</p>}
-      {vpcPayload?.status === 'ok' && vpcPayload.vpcs.length > 0 && (
-       <>
-        <input type="search" className="live-sku-search" aria-label="Filter AWS VPCs" placeholder="Filter by VPC ID, name, or CIDR…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
-        <ul className="live-sku-list" aria-label={'Existing AWS VPCs in ' + vpcRegion}>
-         {filterAwsVpcs(vpcPayload.vpcs, fieldQuery).map(v => (
-          <li key={v.vpcId}>
-           <button type="button" className={'live-sku-item' + (v.vpcId === display.trim() ? ' is-selected' : '')} onClick={() => update(v.vpcId)}>
-            <span className="live-sku-name">
-             {v.vpcId}
-             {v.isDefault && <em className="live-sku-badge">Default</em>}
-            </span>
-            <span className="live-sku-specs">{[v.name, v.cidrBlock].filter(Boolean).join(' · ')}</span>
-           </button>
-          </li>
-         ))}
-        </ul>
-       </>
-      )}
-     </div>
-    </div>;
+    return live({ noun: 'VPC', location: vpcRegion, loading: !!vpcState?.loading, loaded: !!vpcPayload, problem: problemOf(vpcPayload, awsVpcsNotice), loadLabel: 'Use existing AWS VPC (' + vpcRegion + ')', onLoad: refresh => liveInventoryOfferings.onLoadAwsVpcs(vpcRegion, refresh),
+     columns: [{ key: 'id', label: 'VPC ID' }, { key: 'name', label: 'Name' }, { key: 'cidr', label: 'CIDR' }, { key: 'state', label: 'State', hideInSummary: true }],
+     rows: ok(vpcPayload, (payload: HostAwsVpcsPayload) => payload.vpcs).map(v => ({ value: v.vpcId, badges: v.isDefault ? ['Default'] : [], cells: { id: v.vpcId, name: v.name, cidr: v.cidrBlock, state: v.state } })) });
    }
   }
   if (path === 'network' && typeName.startsWith('google_') && liveInventoryOfferings) {
    const netState = liveInventoryOfferings.gcpNetworks;
    const netPayload = netState.data ?? undefined;
-   return <div key={name} className="vm-size-field-wrap">
-    {fieldNode}
-    <div className="live-sku-panel">
-     <div className="live-sku-bar">
-      <button type="button" className="quiet-button" disabled={netState.loading} onClick={() => liveInventoryOfferings.onLoadGcpNetworks(!!netPayload)}>
-       {netState.loading ? 'Loading GCP Networks…' : netPayload ? 'Refresh live GCP Networks' : 'Use existing GCP Network'}
-      </button>
-     </div>
-     {netPayload && <p className="field-help">{gcpNetworksNotice(netPayload)}</p>}
-     {netPayload?.status === 'ok' && netPayload.networks.length > 0 && (
-      <>
-       <input type="search" className="live-sku-search" aria-label="Filter GCP Networks" placeholder="Filter by name or routing mode…" value={fieldQuery} onChange={e => setQueryFor(path, e.target.value)} />
-       <ul className="live-sku-list" aria-label="Existing GCP VPC Networks">
-        {filterGcpNetworks(netPayload.networks, fieldQuery).map(n => (
-         <li key={n.name}>
-          <button type="button" className={'live-sku-item' + (n.name === display.trim() ? ' is-selected' : '')} onClick={() => update(n.name)}>
-           <span className="live-sku-name">{n.name}</span>
-           <span className="live-sku-specs">{[n.routingMode, n.autoCreateSubnetworks ? 'Auto subnets' : 'Custom subnets'].filter(Boolean).join(' · ')}</span>
-          </button>
-         </li>
-        ))}
-       </ul>
-      </>
-     )}
-    </div>
-   </div>;
+   return live({ noun: 'Network', loading: netState.loading, loaded: !!netPayload, problem: problemOf(netPayload, gcpNetworksNotice), loadLabel: 'Use existing GCP Network', onLoad: refresh => liveInventoryOfferings.onLoadGcpNetworks(refresh),
+    columns: [{ key: 'name', label: 'Network' }, { key: 'routing', label: 'Routing mode' }, { key: 'subnets', label: 'Subnets' }],
+    rows: ok(netPayload, (payload: HostGcpNetworksPayload) => payload.networks).map(n => ({ value: n.name, cells: { name: n.name, routing: n.routingMode, subnets: n.autoCreateSubnetworks ? 'Auto' : 'Custom' } })) });
   }
   if (staleRegionWarning) {
    return <div key={name} className="vm-size-field-wrap">

@@ -257,6 +257,8 @@ export interface CanvasPanelHost {
 	onCreateProjectFromSetup?(setup: CanvasProjectSetup): Promise<{ readonly ok: boolean; readonly cancelled?: boolean; readonly message?: string }>;
 	/** `fromArchitecture` is true when the tab shows a saved architecture, not an unsaved drawing. */
 	onRunHostAction?(action: CanvasHostAction, fromArchitecture: boolean, varFile?: string): Promise<void>;
+	/** The palette version picker chose a schema version for a provider (null: newest; 'bundled': bundled catalogue). */
+	onSelectPaletteVersion?(provider: 'azure' | 'aws' | 'gcp', version: string | null): void;
 	/** The canvas asked to save the selected resources (by Terraform address) as a template. */
 	onSaveSelectionAsTemplate?(addresses: readonly string[]): Promise<void>;
 	/** Creates an architecture from a canvas drawn before any architecture was open. */
@@ -1885,6 +1887,9 @@ export class CloudForgeCanvasPanel implements Disposable {
 				await this.host.onRunHostAction?.(message.action, !!this.graph, message.varFile);
 				return;
 			}
+			case 'selectPaletteVersion':
+				this.host.onSelectPaletteVersion?.(message.provider, message.version);
+				return;
 			case 'selectVarFile': {
 				if (this.graph) {
 					this.host.onSelectVarFile?.(this.graph.architectureId, message.varFile);

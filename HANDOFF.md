@@ -1,5 +1,14 @@
 # CloudForge Code OSS handoff
 
+## Studio pickers, version picker and Deploy layout — 20 December 2026 (evening)
+
+Dale (20:56, screenshots): fix the Deploy panel layout, the provider version chip that "never worked", the Value/Variable pill alignment, and the VM size picker (no repeated Browse sizes list; an enlarge icon opening a modal with Select on the right), and use the same method for other resources. Branch `claude/project-thread-6thiaz` (from main 5ef67df3).
+
+- `studio/src/LiveOfferingPicker.tsx` + `liveOfferings.ts` (+test): one dropdown, an enlarge button that opens a modal browser (search, Hide restricted, sortable columns, Select per row, double-click), and refresh. Replaces the inline lists and `VmSkuPicker.tsx` (removed) for all 16 live lists in `ResourceFields.tsx` (VM size, AKS/EKS/GKE versions, disk, EC2, GCP machine, PostgreSQL SKU/version, RDS class/version, Cloud SQL tier, Storage replication/tier, AWS AZ, GCP zone, resource groups, VPCs, networks). The separate selected-price line is gone (price is in the dropdown and the browser).
+- Provider version chip (`ProviderVersionPicker.tsx`): lists downloaded schema versions and the bundled catalogue; picking one posts `selectPaletteVersion` and the host (`extension.ts`, workspace state `cloudforge.paletteVersions`, `paletteSnapshots` in `serviceAdapters.ts`) lists that version's types. Also "Change this architecture's version…" (existing `cloudforge.upgradeProvider`) and "Download another version…" (new host action `openProviderLibrary`). Forms still follow the lock file.
+- Deploy: pre-flight rows are a two-column grid (labels never wrap); targets show name, detail and action buttons on separate rows. Value/Variable pill segments share one box height.
+- Checks: studio tsc, 631/631 tests, build; extension tsc; `test/serviceAdapters.test.ts` 18/18 (palette version + message parsing). Checklist: project files `studio-pickers/TEST-CHECKLIST.md`.
+
 ## Identity: role library and "Grant access" on services — 20 December 2026
 
 - Asked by Dale (20 Dec 15:44): finish the identity work Codex started, add a full library, attach roles to services, audit and test. Codex's `codex/identity-dec14` work (Entra provider, Identity & Access view, typed ports, review, discovery, federation) was already on main; nothing newer was left in `C:/Users/dalep/.codex/worktrees/identity-dec14` (checked by file times).

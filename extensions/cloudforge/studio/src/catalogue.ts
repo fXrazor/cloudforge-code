@@ -91,7 +91,7 @@ export function groupServices(entries: CatalogueEntry[]) {
 }
 
 /** Resource types listed by an imported provider schema snapshot (`listCatalogueTypes` via the host). */
-export interface ServiceCatalogueTypes { provider: Provider | 'azuread'; dataSources?: readonly string[]; readonly configurationFields?: readonly string[]; version: string; resources: readonly string[]; }
+export interface ServiceCatalogueTypes { provider: Provider | 'azuread'; dataSources?: readonly string[]; readonly configurationFields?: readonly string[]; version: string; resources: readonly string[]; readonly versions?: readonly string[]; readonly bundled?: boolean; }
 
 const genericIcons: Record<Provider, string> = {
  azure: 'catalog-icons/azure/azure-key-vaults.svg',
@@ -100,6 +100,8 @@ const genericIcons: Record<Provider, string> = {
 };
 const typePrefixes: Record<string, string> = { azuread: 'azuread_', azure: 'azurerm_', aws: 'aws_', gcp: 'google_' };
 const serviceTypes = new Map<ServiceCatalogueTypes['provider'], ServiceCatalogueTypes>();
+/** Downloaded schema versions per provider and whether the palette uses the bundled catalogue instead. */
+const schemaChoices = new Map<ServiceCatalogueTypes['provider'], { versions: readonly string[]; bundled: boolean }>();
 const listeners = new Set<() => void>();
 let serviceTypesVersion = 0;
 
@@ -109,9 +111,13 @@ function labelFor(type: string, prefix: string) {
 
 export function registerServiceTypes(inventory: readonly ServiceCatalogueTypes[]) {
  serviceTypes.clear();
+ schemaChoices.clear();
  for (const value of inventory) {
   const prefix = typePrefixes[value.provider];
   if (!prefix) { continue; }
+  const versions = (value.versions ?? (value.version ? [value.version] : [])).filter(version => /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/.test(version)).slice(0, 50);
+  schemaChoices.set(value.provider, { versions, bundled: value.bundled === true });
+  if (value.bundled) { continue; }
   const resources = [...new Set(value.resources.filter(type => /^[a-z0-9_]{1,128}$/.test(type) && type.startsWith(prefix)).slice(0, 5000))];
   const dataSources = value.dataSources?.filter(type => /^[a-z0-9_]{1,128}$/.test(type) && type.startsWith(prefix)).slice(0, 5000);
   if (resources.length || dataSources?.length) { serviceTypes.set(value.provider, { ...value, resources, ...(dataSources ? { dataSources } : {}) }); }
@@ -121,6 +127,8 @@ export function registerServiceTypes(inventory: readonly ServiceCatalogueTypes[]
 }
 
 export function downloadedCatalogue(provider: ServiceCatalogueTypes['provider']) { return serviceTypes.get(provider); }
+/** Downloaded schema versions the palette can switch between, newest first, and whether the bundled catalogue is in use. */
+export function paletteSchemaChoices(provider: ServiceCatalogueTypes['provider']) { return schemaChoices.get(provider) ?? { versions: [], bundled: false }; }
 
 /** Use curated labels and icons only for types the installed schema actually exposes. */
 export function paletteEntries(provider: Provider, bundled: readonly CatalogueEntry[]): readonly CatalogueEntry[] {

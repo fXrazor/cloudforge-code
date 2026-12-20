@@ -142,7 +142,7 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 				<summary>Deployment targets<span>{targetStatusLabel(targetSummary.status)}</span></summary>
 				<div className="workspace-readiness-body">
 					{targetSummary.destinations.length > 0 && (
-						<ul className="readiness-list">
+						<ul className="readiness-list deploy-target-list">
 							{targetSummary.destinations.map((dest, idx) => {
 								const label = (dest.providerType ?? dest.provider) + (dest.alias ? '.' + dest.alias : ' (default)');
 								const details = [
@@ -154,39 +154,31 @@ export function DeployPanel({ host, deployment, onOpenDeploymentCentre }: { host
 								].filter(Boolean).join(' · ');
 								const cloud = cloudProviderOf(dest.providerType ?? dest.provider);
 								return (
-									<li key={`${label}-${idx}`}>
+									<li key={`${label}-${idx}`} className={`deploy-target is-${dest.status === 'unresolved' ? 'err' : 'ok'}`}>
 										<code>{label}</code>
-										<span>
-											{details}
-											{dest.sourceFile && host.onOpenSourceFile && (
-												<> · <button type="button" className="quiet-button" onClick={() => host.onOpenSourceFile?.(dest.sourceFile!, dest.sourceLine)}>Open file</button></>
-											)}
-											{cloud && host.onOpenCloudAccounts && (
-												<> · <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Open Cloud Accounts</button></>
-											)}
-										</span>
+										<span className="deploy-target-detail">{details}</span>
+										{((dest.sourceFile && host.onOpenSourceFile) || (cloud && host.onOpenCloudAccounts)) && <span className="deploy-target-actions">
+											{dest.sourceFile && host.onOpenSourceFile && <button type="button" className="quiet-button" onClick={() => host.onOpenSourceFile?.(dest.sourceFile!, dest.sourceLine)}>Open file</button>}
+											{cloud && host.onOpenCloudAccounts && <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Open Cloud Accounts</button>}
+										</span>}
 									</li>
 								);
 							})}
 						</ul>
 					)}
 					{targetSummary.blockers.length > 0 && (
-						<ul className="readiness-list">
+						<ul className="readiness-list deploy-target-list">
 							{targetSummary.blockers.map((blocker, idx) => {
 								const cloud = cloudProviderOf(blocker.provider);
 								const linkRelated = blocker.code === 'missingLink' || blocker.code === 'targetMismatch' || blocker.code === 'linkStoreUnavailable' || blocker.code === 'identityInputConflict';
 								return (
-									<li key={`${blocker.code}-${idx}`}>
+									<li key={`${blocker.code}-${idx}`} className="deploy-target is-err">
 										<code>{blocker.sourceFile ? blocker.sourceFile + (blocker.sourceLine ? ':' + blocker.sourceLine : '') : blocker.code}</code>
-										<span>
-											{blocker.message}
-											{blocker.sourceFile && host.onOpenSourceFile && (
-												<> · <button type="button" className="quiet-button" onClick={() => host.onOpenSourceFile?.(blocker.sourceFile!, blocker.sourceLine)}>Open file</button></>
-											)}
-											{(cloud || linkRelated) && host.onOpenCloudAccounts && (
-												<> · <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Open Cloud Accounts</button></>
-											)}
-										</span>
+										<span className="deploy-target-detail">{blocker.message}</span>
+										{((blocker.sourceFile && host.onOpenSourceFile) || ((cloud || linkRelated) && host.onOpenCloudAccounts)) && <span className="deploy-target-actions">
+											{blocker.sourceFile && host.onOpenSourceFile && <button type="button" className="quiet-button" onClick={() => host.onOpenSourceFile?.(blocker.sourceFile!, blocker.sourceLine)}>Open file</button>}
+											{(cloud || linkRelated) && host.onOpenCloudAccounts && <button type="button" className="quiet-button" onClick={() => host.onOpenCloudAccounts?.(cloud)}>Open Cloud Accounts</button>}
+										</span>}
 									</li>
 								);
 							})}
