@@ -1025,3 +1025,4 @@ input.sketch-bar-name { min-width: 140px; padding: 3px 8px; border: 1px solid va
 .variable-configurator .variable-add-rule button { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; padding: 4px 10px; border-radius: 999px; }
 .variable-configurator .variable-choice input[type=radio], .variable-configurator .variable-toggle input[type=checkbox] { width: 16px; height: 16px; min-height: 0; flex: 0 0 auto; margin: 2px 0 0; padding: 0; accent-color: #6d4aff; }
 .variable-configurator .variable-choice label > span { min-width: 0; }
+.configured-part .configured-shared-note { flex: 1 0 100%; margin: 4px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
