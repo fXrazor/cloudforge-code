@@ -3,11 +3,15 @@ import type { Architecture, CatalogueEntry, Provider, Resource } from './model.t
 import type { VariableDefinition } from './variables.ts';
 
 export interface IdentityPattern {
- id:'storage'|'ec2'|'google'; title:string; detail:string; provider:Provider; types:string[];
+ id:'storage'|'keyvault'|'acr'|'ec2'|'lambda'|'ecs'|'google'; title:string; detail:string; provider:Provider; types:string[];
 }
 export const patterns:IdentityPattern[]=[
  {id:'storage',title:'Azure · Read storage blobs',provider:'azure',types:['azurerm_user_assigned_identity','azurerm_role_assignment'],detail:'Create a managed identity and grant Storage Blob Data Reader at a scope you supply. Attach it to a workload separately.'},
+ {id:'keyvault',title:'Azure · Read Key Vault secrets',provider:'azure',types:['azurerm_user_assigned_identity','azurerm_role_assignment'],detail:'Create a managed identity and grant Key Vault Secrets User on a vault you supply. The vault must use Azure RBAC.'},
+ {id:'acr',title:'Azure · Pull container images',provider:'azure',types:['azurerm_user_assigned_identity','azurerm_role_assignment'],detail:'Create a managed identity and grant AcrPull on a container registry you supply.'},
  {id:'ec2',title:'AWS · EC2 instance profile',provider:'aws',types:['aws_iam_role','aws_iam_instance_profile'],detail:'Create an EC2 trust role and instance profile. No data permissions. Attach the profile to an instance.'},
+ {id:'lambda',title:'AWS · Lambda execution role',provider:'aws',types:['aws_iam_role','aws_iam_role_policy_attachment'],detail:'Create a role Lambda can assume with the AWSLambdaBasicExecutionRole managed policy (logs only). Grant data access from each service.'},
+ {id:'ecs',title:'AWS · ECS task execution role',provider:'aws',types:['aws_iam_role','aws_iam_role_policy_attachment'],detail:'Create a role ECS tasks can assume with AmazonECSTaskExecutionRolePolicy (pull images, write logs). Use a separate task role for application access.'},
  {id:'google',title:'Google · Log writer',provider:'gcp',types:['google_service_account','google_project_iam_member'],detail:'Create a service account and add the Logs Writer role to the selected project.'},
 ];
 
@@ -32,13 +36,20 @@ export function patternResources(pattern:IdentityPattern,entries:CatalogueEntry[
   link.settings[name]='';
   link.resourceRefs={[bindingKey({kind:'setting',name})]:{refs:[{resourceId:identity.id,attribute}]}};
  };
- if (pattern.id==='storage') {
+ const azure:Record<string,[string,string]>={storage:['Storage Blob Data Reader','Resource ID of the target container or storage account'],keyvault:['Key Vault Secrets User','Resource ID of the target key vault'],acr:['AcrPull','Resource ID of the target container registry']};
+ const trust=(service:string)=>JSON.stringify({Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{Service:service},Action:'sts:AssumeRole'}]});
+ if (Object.hasOwn(azure,pattern.id)) {
+  const [role,scope]=azure[pattern.id];
   identity.settings={resource_group_name:input('group','Existing resource group name'),location:input('location','Azure region for the managed identity')};
-  link.settings={role_definition_name:'Storage Blob Data Reader',scope:input('scope','Resource ID of the target container or storage account')};
+  link.settings={role_definition_name:role,scope:input('scope',scope),principal_type:'ServicePrincipal'};
   bind('principal_id','principal_id');
  } else if (pattern.id==='ec2') {
-  identity.settings={assume_role_policy:JSON.stringify({Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{Service:'ec2.amazonaws.com'},Action:'sts:AssumeRole'}]})};
+  identity.settings={assume_role_policy:trust('ec2.amazonaws.com')};
   bind('role','name');
+ } else if (pattern.id==='lambda'||pattern.id==='ecs') {
+  identity.settings={assume_role_policy:trust(pattern.id==='lambda'?'lambda.amazonaws.com':'ecs-tasks.amazonaws.com')};
+  bind('role','name');
+  link.settings.policy_arn=pattern.id==='lambda'?'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole':'arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy';
  } else {
   const project=input('project','Target Google Cloud project ID');
   identity.settings={account_id:identity.name,project};

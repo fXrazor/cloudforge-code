@@ -16,11 +16,25 @@ Entra is optional. Open Provider Library to obtain the matching Microsoft Entra 
 
 ## Model a workload
 
-1. In **Identity & Access**, open **Workload patterns**. Each choice previews the resources it will insert. The Azure pattern grants blob reading at a supplied scope, the AWS pattern creates an EC2 trust role and instance profile, and the Google pattern creates a service account and project log-writer membership.
+1. In **Identity & Access**, open **Workload patterns**. Each choice previews the resources it will insert. The Azure patterns grant blob reading, Key Vault secret reading or image pulling at a supplied scope. The AWS patterns create an EC2 trust role and instance profile, a Lambda execution role or an ECS task execution role. The Google pattern creates a service account and project log-writer membership.
 2. Review the inputs in Variables. Attach the identity in the workload inspector where supported. Attachment and permission are separate. The AWS pattern grants no S3 permissions.
 3. For a directory application, use its client ID on the service principal. In the role assignment, select the receiving directory's service principal object ID or the managed identity's principal ID. Verify the subscription and tenant before planning. The inspector's provider control selects a configuration already declared in source.
 4. Toggle **Identity relationships** in canvas visibility settings. Typed links use the shared resource model. The generated references, roles and supporting resources are visible in Code. A decorative line creates no grant. Undo removes a pattern as one edit.
 5. Check the Studio identity summary and then inspect the actual changes in Deployment Center. The summary covers the architecture. It cannot establish effective cloud permissions or prove which principal the provider process uses.
+
+## Give an identity access to a service
+
+Select a service on the canvas and open **Access** in the inspector. It lists who can already use the service. Choose an identity and a role, then **Grant**. On an identity, Access lists what it can use and grants a role on a chosen resource, or an identity-wide AWS managed policy or Google project role.
+
+Each grant is a real resource, added as one undoable edit, with typed references you can see in Code:
+
+| Cloud | Resource | Principal | Target |
+| --- | --- | --- | --- |
+| Azure | `azurerm_role_assignment` | managed identity `principal_id`, service principal `object_id`, a workload's `identity[0].principal_id` (SystemAssigned is turned on if needed), AKS `kubelet_identity[0].object_id` | `scope = <service>.id` |
+| AWS | `aws_iam_role_policy` limited to the target ARN, or `aws_iam_role_policy_attachment` for a managed policy | `role = aws_iam_role.<name>.name` | ARN in the policy |
+| Google | the service's `google_*_iam_member` (additive), or `google_project_iam_member` | `member = google_service_account.<name>.member` | bucket, topic, secret, repository and so on |
+
+Suggested roles are listed least privilege first. For Azure you can also search all built-in roles. The **Role library** in Identity & Access lists every role with its id and the services it applies to. Studio warns when a Key Vault role targets a vault that still uses access policies, when a role does not fit the service, and when an assignment has no scope, principal or role.
 
 ## Reference an existing identity
 

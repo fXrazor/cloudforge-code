@@ -3,6 +3,7 @@ import { patterns, type IdentityPattern } from './identityPatterns.ts';
 import { useEffect, useState } from 'react';
 import { identitySources, identityEntries, identityScope, identityCategory, sourceNames, type IdentityChoice, type IdentitySource } from './identityCatalogue.ts';
 import type { CatalogueEntry, Provider } from './model.ts';
+import { RoleLibrary } from './RoleLibrary.tsx';
 
 export function IdentityLibrary({directory, search, revision, add, onPattern}:{
  onPattern?:(pattern:IdentityPattern, entries:CatalogueEntry[])=>void; directory:boolean; search:string; revision:number; add:(entry:CatalogueEntry,provider:Provider)=>void;
@@ -46,6 +47,7 @@ export function IdentityLibrary({directory, search, revision, add, onPattern}:{
      {pending===p.id && <div className="identity-editor lib-note"><p>{p.detail}</p><p className="faint">{p.types.join(' · ')}</p>
       <button type="button" onClick={()=>{onPattern(p,items.map(i=>i.entry));setPending('');}}>Add {p.types.length} resources</button></div>}
     </div>)}</div></details>}
+  {!directory && <RoleLibrary provider={source==='all'||source==='azuread'?undefined:source==='azure'?'azure':source} search={query}/>}
   {schema && (source==='azuread'||source==='all') && <details className="lab-category"><summary>Entra ID · v{schema.version}</summary>
     <div className="lib-note"><p>hashicorp/azuread · Directory scope</p><p>{schema.configurationFields?.length ? 'Supported configuration fields · '+schema.configurationFields.join(', ') : 'Review provider settings in source.'}</p>
     <p>Select an existing configuration in the resource’s provider settings. Keep credentials outside the architecture.</p></div></details>}

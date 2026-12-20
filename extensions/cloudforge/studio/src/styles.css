@@ -1484,3 +1484,8 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .node-comment-pin.is-info { border-color: var(--border); color: var(--text); }
 .node-comment-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .resource-node.visual .node-comment-pin { position: absolute; left: -7px; top: -7px; margin-left: 0; }
+.access-grants { display:grid; gap:4px; margin:0; padding:0; list-style:none; }
+.access-grants li { display:flex; align-items:center; gap:6px; min-width:0; }
+.access-grants li > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
+.access-grants .link-button { padding:0 2px; color:var(--vscode-textLink-foreground, #3794ff); background:none; border:0; cursor:pointer; }
+.access-grants .link-button:focus-visible { outline:1px solid var(--vscode-focusBorder, #007fd4); }
