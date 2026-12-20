@@ -6,7 +6,7 @@ Codex owns integration. The approved [design](docs/superpowers/specs/2026-12-18-
 
 | Repository | Worktree and revisions | Ownership |
 | --- | --- | --- |
-| CloudForge-Code | E:/CFStage/guided-studio-design, e3127bf00bb through 37b396985b7 | extensions/cloudforge package contributions, src/aiStudio, canvas protocol and panel, extension host, Studio App, webview bridge, GuidedPreview, guidedDesign and aiStudio tests, Claude session event mapper and its tests |
+| CloudForge-Code | E:/CFStage/guided-studio-design, e3127bf00bb through 5c04c0885ae | extensions/cloudforge package contributions, src/aiStudio, canvas protocol and panel, extension host, Studio App, webview bridge, GuidedPreview, guidedDesign and aiStudio tests, Claude session event mapper and its tests |
 | cloudforge-agent | E:/CFStage/agent-guided, 5c10587588 through 0450b6f3b4 | packages/cloudforge engine policies, Studio session adapter, Windows smoke and tests, packages/cloudforge-context MCP lease and tests |
 | CloudForge-Backend | E:/CloudForge-Backend, 57859b0451ba31bbb97c11b14910c601782ed2e2 | Unchanged. Used protocol 1 and x64 service SHA-256 82ef7b2235ddc37fd4e9ebf518ab9e242f0809a70f132036003ac45008dfadae |
 
@@ -31,9 +31,18 @@ Codex tested the isolated staged Workbench with development SDK roots and Agent 
 
 - Final controller replay with Llama and Rust rejected a missing draft ID in the old harness. The model also echoed example rationale literally, so the final prompt leaves those values blank and the parser rejects the placeholder phrases. With the current draft ID the fresh live run generated a specific explanation, discarded and regenerated, verified twice and submitted exactly one pending proposal from concurrent clicks. Disk revision stayed unchanged. See E:/CFStage/guided-real-final.log (PASS 5 1). Fixture replay and packaged MCP pin, read and revocation checks passed again. The last live run used the controller outside the UI.
 
-### Remaining verification
+### Desktop integration retest, 20 December 2026
 
-Restore the configured Claude endpoint or sign in directly and retest Claude on synthetic data. Verify agent context sharing, comment replies and revocation through both agent UIs, detached keyboard focus and remote guided provider denial recovery. Packaging, SDK redistribution and signing remain separate. No installer was produced.
+Codex tested the Windows desktop in E:/CFStage/guided-smoke using the same isolated profile and SDK roots. The approved Claude Code route uses FreeLLMAPI auto on 127.0.0.1 port 31415. Starting the installed gateway restored connectivity. It must be running. No startup policy, Claude credentials or user routing settings changed. Auto may choose other providers and does not establish direct Anthropic authentication.
+
+Desktop commit 5c04c0885ae updates the built-in extension's aiStudio.ts, aiStudioView.ts and aiStudio.test.ts. Claude skipped a server with a separate working directory and Codex rejected a server name containing spaces. Both now use cloudforge_architecture with explicit absolute scope files and a time-limited grant. Studio shows the exact permission and how to stop sharing. The older, separate architecture service is outside this grant.
+
+- On the synthetic AgentFixture architecture, cancelling sharing left the graph private. The graph-only grant allowed Codex to identify the resource but refused its comment. A fresh graph-and-comments grant let signed-in ChatGPT Codex pin cmxwaj330goe1. Claude Code read the brief and replied to the same thread using FreeLLMAPI auto. One-time tool approvals were used. The Studio thread and canvas badge showed both messages. Stop sharing removed the context file. The detached window retained the thread and keyboard focus switched between both editors. The service source revision stayed b82da69c.
+- The final extension type check, bundle, git diff check and 506 extension tests passed. Evidence is in E:/CFStage/guided-final-remote.log and guided-claude-recheck.log. The live desktop used the same behavior before a final internal change to carry the chosen permission by value instead of comparing its visible label.
+
+- The guided picker and Workbench Chat are separate. In the detached desktop, Auto (copilotcli) returned no response. The custom provider recovered from that failure and from cancelling a slow Claude Code clarification. Temporary test-only adapters in E:/CFStage/guided-smoke exposed Claude Code and then the signed-in Codex CLI through the custom model endpoint. They were restricted to the synthetic test, stopped after use, and the profile settings were restored. Neither adapter ships in the extension. No Ollama requests were made during this retest.
+- The Codex CLI adapter completed the six desktop steps. The plain-language brief requested an empty Azure training group. The model asked for its location. The reviewer entered East US and checked the sharing disclosure, canvas, trade-off about shared quotas and policies, Terraform diff and all six passing checks. Proposals displayed prop-4b4b315dd07c916d6fa56a45cbc323f6 pending. Only main.tf remained on disk at b82da69c. The thread survived review. Evidence is in E:/CFStage/qa-codex.log. No deployment or install occurred.
+- For release, verify the approved SDK distribution and signing in a clean package. Recheck the separate Copilot CLI provider with a working Copilot account before claiming its availability. A native Claude or Codex chat session alone does not register a guided language model.
 
 ## Guided AI Studio design for review, 18 December 2026
 

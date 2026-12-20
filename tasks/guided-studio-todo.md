@@ -11,11 +11,14 @@
 - [x] Show diffs, approvals and real receipts in aiStudio.ts and aiStudioView.ts using submitProposal. Test double submit, stale base, missing mandatory checks, retry and opening Proposals in test/guidedDesign.test.ts.
 - [x] In cloudforge-agent packages/cloudforge/src/studio.ts expose scoped session listing, reading and branching using the existing client. Verify completed-turn boundaries, cross-project rejection and no tool replay in test/studio.test.ts.
 - [ ] Add history, resume, fork, rewind and editable pending queue to aiStudio.ts, aiStudioModel.ts and aiStudioView.ts. Test restart, ordering, cancellation, model changes and permission pauses in test/aiStudio.test.ts.
-- [ ] Connect consent-limited context and comments to Agent Host using the bundled context MCP server. Check packages/cloudforge-context and src/vs/platform/agentHost/node/{claude,codex} adapters. Test denied tools, isolation, revocation and unavailable harnesses before enabling either.
-- [ ] Verify both model paths, two briefs, review, restart, comment round trips and window focus in an isolated Windows desktop. Record observed results separately from fixture tests in HANDOFF.md.
+- [x] Connect consent-limited context and comments to Agent Host using the bundled context MCP server. Check packages/cloudforge-context and src/vs/platform/agentHost/node/{claude,codex} adapters. Test denied tools, isolation, revocation and unavailable harnesses before enabling either.
+- [x] Verify both model paths, two briefs, review, restart, comment round trips and window focus in an isolated Windows desktop. Record observed results separately from fixture tests in HANDOFF.md.
 
 - [x] Walk the six desktop steps on Pilot through the Proposals pane with a real local model. Verify the explanation, trade-off, diff, original revision and pending receipt.
 - [x] Check signed-in Codex in desktop Chat and verify synthetic resource lookup and pinning separately via bundled MCP.
-- [ ] Repeat with Claude once the configured local gateway accepts connections or direct Claude authentication is available.
+- [x] Verify Claude Code using the approved FreeLLMAPI auto route in the desktop and separately via bundled MCP.
+- [x] Verify graph-only denial, temporary comment access, Codex pin, Claude reply on the same thread, canvas badge, detached keyboard navigation and removal of the shared context.
+
+- [x] Run the remote guided workflow in the detached desktop with a temporary Codex CLI custom provider, inspect the rationale and pending proposal, revoke sharing and restore the test profile.
 
 See the [20 December handoff](../HANDOFF.md) for implementation and check results. Open items include acceptance scenarios still to verify, even where code is present.
