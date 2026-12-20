@@ -969,6 +969,7 @@ dialog::backdrop { background: #12152488; backdrop-filter: blur(3px); }
 .local-check-clear { font-size: 12px; line-height: 1.6; }
 .node-variable { display: inline-flex; align-items: center; gap: 4px; max-width: 146px; overflow-wrap: anywhere; font-size: 11px; color: var(--accent); }
 .studio .summary-variable { color: var(--accent); }
+.studio .summary-expression { display: block; color: var(--muted); font-family: var(--vscode-editor-font-family, ui-monospace, monospace); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-mobile-tabs { display: none; }
 .workspace-code-closed .workspace-code, .workspace-context-closed .workspace-context { display: none; }
 .resource-workspace.workspace-code-closed .workspace-columns { grid-template-columns: minmax(320px,1fr) 280px; }

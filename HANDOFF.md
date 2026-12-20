@@ -1,5 +1,19 @@
 # CloudForge Code OSS handoff
 
+## Template import end to end: merged files, typed ranges, canvas values, library speed — 20 December 2026
+
+- Asked by Dale (20 Dec 09:40): an added template landed as `template-azure-basic-vnet.tf` with its variables at the bottom; the 10.10.0.0/16 typed in the wizard never showed on the canvas (subnets showed 10.20.1.0/24 and clashed); the library loads slowly. Wanted a Brainboard-style layout: template code merged into the architecture's own files.
+- Branch `claude/project-thread-40j35c` here and in cloudforge-backend. Revisits the locked "`<name>.tf` on clash" rule: Dale asked for this.
+- Desktop:
+  - `src/templates/importPlan.ts`: Add to architecture appends resources/data/modules to `main.tf`, variables to `variables.tf`, outputs to `outputs.tf`, locals to `locals.tf` only when one exists, each under one `# <template> (template <id> <version>)` comment. Existing files are extended (`change: 'update'`), missing ones created. Comments above a block travel with it. No `template-*.tf` any more. `templateDraftFiles` (Create architecture) sorts blocks into versions.tf, providers.tf, main.tf, variables.tf, outputs.tf and keeps a template's own purpose files (network.tf) for resources.
+  - CIDR clash check now reads ranges written as `var.NAME`/`[var.NAME]` on both sides. A template default moves to a free range as before. A value the user typed, or a variable the architecture already declares, is reported with a free range, never moved.
+  - `extension.ts` `applyNewArchitectureFiles`: accepts `update` files but refuses any preview where an updated file loses lines or a planned new file already exists. Restore checkpoint still runs first. The post-add "Organise Terraform files" prompt is gone.
+  - `resources/templates/library.js`: review lists each file as new or "added to".
+  - Studio `resourceValues.ts`: when the file sets a field with an expression, the canvas's own value (palette defaults such as 10.20.1.0/24) is blanked. That was why both subnets showed 10.20.1.0/24, the overlap warning and the 1 error. `networkAddressing.ts` evaluates mixed lists (`[var.address_space]`), extras lists (`[cidrsubnet(var.address_space, 4, 1)]`) and a variable's tfvars value before its default. `summaryValue.ts` + `ArchitectureOverview.tsx` show the value Terraform will use with the expression under it.
+- Backend: `service/src/templates/service.rs` keeps the opened local store and online catalogue until a file under the template store changes (path/size/mtime fingerprint). Before, every list and every card preview re-opened, re-verified and re-scanned every package, about N² package loads per library open.
+- Checks (cloud): studio `npm test` 618 pass, studio tsc clean; extension `node --test test/*.test.ts` 495 pass, extension tsc clean; backend `cargo clippy --tests --target x86_64-pc-windows-gnu` clean, rustfmt clean on the changed file. Not run: Windows `cargo test` (new `store_fingerprint_changes_only_when_a_store_file_changes`), the built app.
+- Windows checklist: project files `template-import/TEST-CHECKLIST.md`.
+
 ## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
 
 - Asked by Dale (16 Dec 19:58): users choose AI Studio or Copilot; agents share the canvas so comments land on it; a detachable AI Studio together with the canvas.
