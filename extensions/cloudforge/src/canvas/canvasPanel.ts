@@ -441,14 +441,14 @@ export class CloudForgeCanvasPanel implements Disposable {
 	}
 
 	/** Brings the Architecture Canvas tab forward without reloading the diagram. */
-	reveal(): void {
+	reveal(preserveFocus = false): void {
 		if (!this.panel) {
 			if (this.graph) {
 				this.show(this.graph, false);
 			}
 			return;
 		}
-		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, false);
+		this.panel.reveal(this.panel.viewColumn ?? ViewColumn.One, preserveFocus);
 	}
 
 
@@ -902,6 +902,13 @@ export class CloudForgeCanvasPanel implements Disposable {
 		}
 	}
 
+	private guidedPreview?: import('./protocol.ts').GuidedPreview | null;
+
+	setGuidedPreview(data: import('./protocol.ts').GuidedPreview | null): void {
+		this.guidedPreview = data;
+		if (this.ready) { this.post({ type: 'guidedPreview', data }); }
+	}
+
 	private canvasComments: CanvasComments | null | undefined;
 
 	/** AI Studio comment pins for this tab; kept so a reloaded webview gets them again. */
@@ -941,6 +948,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 				if (this.costBadges !== undefined) {
 					this.post({ type: 'costBadges', data: this.costBadges });
 				}
+				if (this.guidedPreview) { this.post({ type: 'guidedPreview', data: this.guidedPreview }); }
 				if (this.canvasComments !== undefined) {
 					this.post({ type: 'canvasComments', data: this.canvasComments });
 				}
@@ -2316,6 +2324,16 @@ export class CloudForgeCanvasTabs implements Disposable {
 	}
 
 	/** Sends AI Studio comment pins to the tab showing this architecture, if one is open. */
+	revealGuided(graph: CanvasGraphSnapshot): void {
+		const tab = this.tabs.get(this.key(graph));
+		if (tab?.panel.isOpen) { tab.panel.reveal(true); }
+		else { this.show(graph, true); }
+	}
+
+	setGuidedPreview(scope: ArchitectureScope, data: import('./protocol.ts').GuidedPreview | null): void {
+		this.tabs.get(this.key(scope))?.panel.setGuidedPreview(data);
+	}
+
 	setCanvasComments(scope: ArchitectureScope, data: CanvasComments | null): void {
 		this.tabs.get(this.key(scope))?.panel.setCanvasComments(data);
 	}

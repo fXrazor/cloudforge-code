@@ -69,6 +69,7 @@ import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
 import { templateAttribute, templateName, type PolicyTemplate } from './policyTemplates.ts';
 import { buildAssociation, type AssociationOption } from './resourceLinks.ts';
 import { workflowTemplate } from './workflowTemplate.ts';
+import { GuidedPreview, type Preview } from './GuidedPreview.tsx';
 import { createHostBridge, type HostDeployStateSummary, type HostDeployTargetSummary, type HostDeploymentView, type HostCostBadges, type HostCanvasComments, type HostSketchSummary, type HostProjectSetup, type HostAwsAvailabilityZonesPayload, type HostAwsEksVersionsPayload, type HostAwsInstanceTypesPayload, type HostAwsRdsOfferingsPayload, type HostAwsVpcsPayload, type HostAzureAksVersionsPayload, type HostAzureDiskSkusPayload, type HostAzurePostgresSkusPayload, type HostAzureResourceGroupsPayload, type HostAzureStorageSkusPayload, type HostAzureVmImagesPayload, type HostAzureVmSizesPayload, type HostAzureVmPricesPayload, type HostCloudRegionsPayload, type HostDependencyReport, type HostDetectedEngine, type HostDraftSaveError, type HostDraftSavePreview, type HostEngineInitOfflineReport, type HostEnginePlanReport, type HostEngineValidateReport, type HostSaveAllPreview, type HostExportAuditReport, type HostGcpGkeVersionsPayload, type HostGcpMachineTypesPayload, type HostGcpNetworksPayload, type HostGcpSqlTiersPayload, type HostGcpZonesPayload, type HostGraphSnapshot, type HostModuleInspection, type HostNotice, type HostOfflineMirrorReadiness, type HostStartContext, type HostValidationRun } from './webviewBridge.ts';
 import { schemaKey, type LiveSchemaMap } from './liveSchema.ts';
 import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
@@ -226,6 +227,7 @@ export function Studio() {
 	const cloudRegions = useMemo(() => ({ ...offlineRegions, ...hostCloudRegions }), [offlineRegions, hostCloudRegions]);
 	const [azureVmSizesByLocation, setAzureVmSizesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmSizesPayload | null }>>({});
 	const [costBadges, setCostBadges] = useState<HostCostBadges | null>(null);
+	const [guided, setGuided] = useState<Preview | null>(null);
 	const [canvasComments, setCanvasComments] = useState<HostCanvasComments | null>(null);
 	const openCanvasComment = useCallback((id: string) => { hostBridge.post({ type: 'canvasComment', action: 'open', id }); }, [hostBridge]);
 	const [azureVmPricesByLocation, setAzureVmPricesByLocation] = useState<Record<string, { loading: boolean; data: HostAzureVmPricesPayload | null }>>({});
@@ -1122,6 +1124,9 @@ export function Studio() {
 					break;
 				case 'costBadges':
 					setCostBadges(incoming.data);
+					break;
+				case 'guidedPreview':
+					setGuided(incoming.data);
 					break;
 				case 'canvasComments':
 					setCanvasComments(incoming.data && Array.isArray(incoming.data.items) ? incoming.data : null);
@@ -2666,7 +2671,8 @@ export function Studio() {
 		<InputContext.Provider value={studioInputs}>
 		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen || centreShown ? ' library-closed' : '') + (!inspectorOpen || centreShown ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
-			 {identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
+			 {guided && hostSnapshot && guided.workspaceId === hostSnapshot.workspaceId && guided.architectureId === hostSnapshot.architectureId && guided.sourceRevision === hostSnapshot.sourceRevision && <GuidedPreview preview={guided} theme={theme} dirty={canvasDirty || liveProjection.dirtyFiles.length > 0} close={() => setGuided(null)}/>}
+			{identityReviewAction && <IdentityReviewDialog architecture={architecture} destroy={identityReviewAction==='destroyDeployment'} close={accepted=>{
 				setIdentityReviewAction(undefined);
 				if (accepted) hostBridge.post({type:'runHostAction',action:identityReviewAction,...(selectedVarFile?{varFile:selectedVarFile}:{})});
 			}}/>}

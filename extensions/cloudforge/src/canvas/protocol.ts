@@ -1220,6 +1220,7 @@ export type ExtensionToWebviewMessage =
 	/** FinOps list-price estimate per Terraform address for the saved files; `null` hides the badges. */
 	| { readonly type: 'costBadges'; readonly data: CanvasCostBadges | null }
 	/** Open AI Studio and user comments pinned to resources; `null` hides the pins. Never part of undo history. */
+	| { readonly type: 'guidedPreview'; readonly data: GuidedPreview | null }
 	| { readonly type: 'canvasComments'; readonly data: CanvasComments | null }
 	| {
 		readonly type: 'azureVmSizes';
@@ -2640,4 +2641,10 @@ function isValidVarFileName(value: unknown): value is string {
 		&& !value.includes('..')
 		&& !/[<>:"/\\|?*\u0000-\u001f\u007f]/.test(value)
 		&& /\.tfvars(\.json)?$/i.test(value);
+}
+
+export interface GuidedPreview {
+	workspaceId: string; architectureId: string; sourceRevision: string;
+	title: string;
+	nodes: {address: string; change: string; why: string; tradeoff: string; dependsOn: string[]}[];
 }

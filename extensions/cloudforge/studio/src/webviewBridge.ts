@@ -924,6 +924,7 @@ export type HostInboundMessage =
 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
 	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
 	| { readonly type: 'costBadges'; readonly data: HostCostBadges | null }
+	| { readonly type: 'guidedPreview'; readonly data: import('./GuidedPreview.tsx').Preview | null }
 	| { readonly type: 'canvasComments'; readonly data: HostCanvasComments | null }
 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
 	| { readonly type: 'azureVmPrices'; readonly data: HostAzureVmPricesPayload }

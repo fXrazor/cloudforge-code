@@ -11,13 +11,14 @@
 //  - the model bridge, so models come from CloudForge AI Providers without handing keys to the engine,
 // and draws the engine's event feed. Terraform is never applied from here.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, unlink } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import {
 	Disposable,
+	CancellationTokenSource, EventEmitter, LanguageModelChatMessage, McpStdioServerDefinition, lm,
 	StatusBarAlignment,
 	Uri,
 	ViewColumn,
@@ -56,10 +57,15 @@ import { addComment, canvasComments, commentsFileFor, nodeAddress, readComments,
 import type { CanvasCommentAction, CanvasComments } from '../canvas/protocol.ts';
 import { renderComments } from './aiStudioView.ts';
 
+import { GuidedFlow, type GuidedPreview } from './guidedFlow.ts';
+import { matchesTarget, sameModels, scopeKey, editQueue, type Scope } from './guidedDesign.ts';
+import { escapeHtml } from '../agent/agentModel.ts';
+
 export const AI_STUDIO_VIEW_ID = 'cloudforge.aiStudio';
 const AI_STUDIO_PANEL_TYPE = 'cloudforge.aiStudioPanel';
 const AGENT_STATE_KEY = 'cloudforge.aiStudio.agent';
 const MODEL_STATE_KEY = 'cloudforge.aiStudio.model';
+const BRIEF_KEY = 'cloudforge.aiStudio.pendingBrief';
 const GRANT_LABEL = 'cloudforge-ai-studio';
 
 type ServiceResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } };
@@ -73,6 +79,7 @@ interface GraphScope {
 }
 
 export interface AiStudioHost {
+	setGuidedPreview(scope: Scope, data: GuidedPreview | null): void;
 	callService<T>(method: string, params: Record<string, unknown>): Promise<ServiceResult<T>>;
 	getGraph(): GraphScope | undefined;
 	architectureName(): string | undefined;
@@ -88,6 +95,9 @@ interface StudioModel { readonly providerID: string; readonly id: string; readon
 interface StudioAgent { readonly id: string; readonly name: string; readonly description?: string }
 interface Running { readonly url: string; readonly headers: Readonly<Record<string, string>>; stop(): Promise<void> }
 interface Connection {
+	history?(search?: string): Promise<{id: string; title: string}[]>;
+	read?(sessionID: string): Promise<{items: Transcript['items']; agent?: string; model?: {id: string; providerID: string}}>;
+	branch?(sessionID: string, before?: string): Promise<{id: string}>;
 	agents(): Promise<StudioAgent[]>;
 	models(): Promise<{ readonly models: StudioModel[]; readonly default?: StudioModel }>;
 	create(input: { agent?: string; model?: StudioModel; title?: string }): Promise<{ id: string }>;
@@ -100,7 +110,7 @@ interface Connection {
 }
 interface EngineModule {
 	readonly Engine: { start(input: Record<string, unknown>): Promise<Running> };
-	readonly Studio: { connect(engine: Running, directory: string): Connection };
+	readonly Studio: { readonly supportsContextLease?: boolean; connect(engine: Running, directory: string): Connection };
 }
 
 interface Live {
@@ -144,13 +154,129 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private agentId: string | undefined;
 	private model: string | undefined;
 	private renderTimer: ReturnType<typeof setTimeout> | undefined;
-	private writtenRevision: string | undefined;
+	private guide?: GuidedFlow;
+	private generation = 0;
+	private chatGeneration = 0;
+	private dead = false;
+	private queue: string[] = [];
+	private paused = false;
+	private refreshPending = false;
+	private consent?: string;
+	private approvedModel?: string;
+	private currentScope = '';
+	private chatMode = false;
+	private hasBrief = false;
+	private unscopedToolsDisabled = false;
+	private readonly contextChange = new EventEmitter<void>();
+	private lease?: { path: string; timer: ReturnType<typeof setTimeout> };
+
+	private revokeContext(): void {
+		const lease = this.lease;
+		if (!lease) { return; }
+		this.lease = undefined;
+		clearTimeout(lease.timer);
+		void unlink(lease.path).catch(() => undefined);
+	}
+
+	private registerContext(): void {
+		if (!lm.registerMcpServerDefinitionProvider) { return; }
+		this.disposables.push(this.contextChange, lm.registerMcpServerDefinitionProvider('cloudforge.studioContext', {
+			onDidChangeMcpServerDefinitions: this.contextChange.event,
+			provideMcpServerDefinitions: () => {
+				const graph = this.host.getGraph();
+				if (!graph || !workspace.isTrusted || !locateEngine().layout) { return []; }
+				return [new McpStdioServerDefinition('CloudForge architecture and comments', process.execPath, [], {}, this.currentScope)];
+			},
+			resolveMcpServerDefinition: async (server, token) => {
+				const { layout } = locateEngine();
+				const graph = this.host.getGraph();
+				const scope = this.currentScope;
+				if (!layout || !graph || !workspace.isTrusted || token.isCancellationRequested || server.version !== scope) { return; }
+				const module: EngineModule = createRequire(layout.studio)(layout.studio);
+				if (!existsSync(layout.contextMcp) || !module.Studio.supportsContextLease) {
+					void window.showWarningMessage('Update the CloudForge agent bundle to share context with Claude or Codex.');
+					return;
+				}
+				const share = 'Share graph';
+				const comments = 'Share graph and comments';
+				const answer = await window.showInformationMessage('Share resource names and relationships for ' + this.host.architectureName() + ' with this MCP client for 30 minutes? Comments also allow reading and replying to all threads. No Terraform files are shared.', {modal:true}, share, comments);
+				if (!answer || token.isCancellationRequested || scope !== this.currentScope) { return; }
+				const raw = await this.host.callService('readArchitecture', {workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision:graph.sourceRevision});
+				const context = raw.ok && engineContext(raw.value, this.host.architectureName());
+				if (!context || context.sourceRevision !== graph.sourceRevision || scope !== this.currentScope) { return; }
+				const dir = path.join(this.dataRoot(), 'shared', randomBytes(16).toString('hex'));
+				const file = path.join(dir, 'context.json');
+				await mkdir(dir, {recursive:true});
+				await writeFile(file, JSON.stringify({...context,graph:{nodes:context.graph.nodes.map(n => ({...n, source:null})),edges:context.graph.edges,diagnostics:[]}}));
+				if (token.isCancellationRequested || scope !== this.currentScope || this.dead) { await unlink(file); return; }
+				this.revokeContext();
+				const ttl = 30 * 60 * 1000;
+				this.lease = { path:file, timer:setTimeout(() => this.revokeContext(), ttl) };
+				const args = [layout.contextMcp,'--root',dir,'--engine',file,'--author','Agent Host','--lease',file,String(Date.now()+ttl)];
+				if (answer === comments) { args.push('--comments',this.commentsFile(graph.architectureId)); }
+				const resolved = new McpStdioServerDefinition(server.label, process.execPath, args, { ELECTRON_RUN_AS_NODE:'1' }, scope);
+				resolved.cwd = Uri.file(dir);
+				return resolved;
+			}
+		}));
+	}
+
+	private async guidedRequest(prompt: string, signal: AbortSignal): Promise<string> {
+		const model = this.selectedModel();
+		const chat = model && (await (await this.bridge)?.models())?.chats.get(model.id);
+		signal.throwIfAborted();
+		if (!chat) { throw new Error('Select a connected model and retry.'); }
+		const token = new CancellationTokenSource();
+		const abort = () => token.cancel();
+		signal.addEventListener('abort', abort);
+		try {
+			const response = await chat.sendRequest([LanguageModelChatMessage.User(prompt)], { justification: 'CloudForge guided architecture design' }, token.token);
+			let answer = '';
+			for await (const part of response.text) {
+				signal.throwIfAborted();
+				answer += part;
+				if (answer.length > 256000) { token.cancel(); throw new Error(); }
+			}
+			return answer;
+		} catch {
+			throw new Error('The model did not respond successfully. Check access, model settings and connectivity, then retry.');
+		} finally {
+			signal.removeEventListener('abort', abort);
+			token.dispose();
+		}
+	}
+
+	private startGuide(): void {
+		if (this.transcript.busy || this.guide?.busy) { return; }
+		this.guide?.clear();
+		this.guide = new GuidedFlow(this.host, () => this.selectedModel()?.name, (prompt, signal) => this.guidedRequest(prompt, signal), () => this.render());
+		this.render();
+	}
+
+	private async refreshModels(): Promise<void> {
+		if (!this.bridge || this.dead) { return; }
+		if (this.transcript.busy || this.guide?.busy || this.starting) { this.refreshPending = true; return; }
+		this.refreshPending = false;
+		const available = (await (await this.bridge).models()).models;
+		if (!sameModels(available.map(m => m.key), this.models.map(m => m.id))) {
+			this.paused = true;
+			this.queue = [];
+			this.guide?.clear();
+			this.guide = undefined;
+			this.consent = undefined;
+			await this.restart();
+		}
+	}
 	private readonly disposables: Disposable[] = [];
 
 	constructor(private readonly context: ExtensionContext, private readonly host: AiStudioHost) {
 		this.agentId = context.globalState.get<string>(AGENT_STATE_KEY);
 		this.model = context.globalState.get<string>(MODEL_STATE_KEY);
 		this.disposables.push(host.onDidChangeGraph(() => { void this.onGraph(); }));
+		this.currentScope = scopeKey(host.getGraph());
+		this.disposables.push(lm.onDidChangeChatModels(() => { queueMicrotask(() => { void this.refreshModels().catch(() => this.notice('Could not refresh models.', 'warning')); }); }));
+		void this.context.secrets.get(BRIEF_KEY).then(value => { this.hasBrief = !!value; this.render(); });
+		this.registerContext();
 		this.watchComments();
 	}
 
@@ -342,7 +468,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private wantedKey(): string {
-		return this.host.getGraph()?.architectureId ?? '(none)';
+		return this.consent === this.currentScope ? this.currentScope : 'scratch';
 	}
 
 	/** Starts the engine for the open architecture, or returns the running one. */
@@ -350,15 +476,22 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (this.live && this.live.key === this.wantedKey()) {
 			return Promise.resolve(this.live);
 		}
-		if (this.live && this.transcript.busy) {
-			// Never pull the engine out from under a running turn; switch once it is idle.
-			return Promise.resolve(this.live);
+		if (this.dead) { return Promise.resolve(undefined); }
+		if (!this.starting) {
+			const pending = this.start(this.generation).finally(() => {
+				if (this.starting === pending) {
+					this.starting = undefined;
+					if (this.refreshPending) { void this.refreshModels(); }
+				}
+			});
+			this.starting = pending;
 		}
-		return this.starting ??= this.start().finally(() => { this.starting = undefined; });
+		return this.starting;
 	}
 
-	private async start(): Promise<Live | undefined> {
+	private async start(generation: number): Promise<Live | undefined> {
 		await this.stopLive();
+		if (generation !== this.generation) { return; }
 		const located = locateEngine();
 		if (!located.layout) {
 			this.engine = { state: 'missing', searched: located.searched };
@@ -369,43 +502,57 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		this.engine = { state: 'starting' };
 		this.render();
 		const key = this.wantedKey();
-		const graph = this.host.getGraph();
+		const graph = key === 'scratch' ? undefined : this.host.getGraph();
 		let grantId: string | undefined;
 		try {
 			const bridge = await (this.bridge ??= startModelBridge());
 			const { models } = await bridge.models();
-			const directory = (graph && await this.folderOf(graph)) ?? workspace.workspaceFolders?.[0]?.uri.fsPath ?? path.join(this.dataRoot(), 'scratch');
+			const directory = graph
+				? await this.folderOf(graph) ?? path.join(this.dataRoot(), 'empty', createHash('sha256').update(key).digest('hex'))
+				: path.join(this.dataRoot(), 'scratch');
 			await mkdir(directory, { recursive: true });
 			const engineFile = graph ? await this.writeContext(graph) : undefined;
-			this.writtenRevision = graph?.sourceRevision;
+			if (generation !== this.generation) { return; }
+			if (graph && !engineFile) { throw new Error('The architecture context could not be loaded. Refresh it and retry.'); }
 			const grant = graph ? await this.issueGrant(graph) : undefined;
 			grantId = grant?.grantId;
 			const loaded: EngineModule = createRequire(layout.studio)(layout.studio);
+			this.unscopedToolsDisabled = loaded.Studio.supportsContextLease === true;
 			const running = await loaded.Engine.start({
 				command: [layout.exe],
 				dataRoot: this.dataRoot(),
 				cwd: directory,
 				base: { ...process.env, [BRIDGE_KEY_ENV]: bridge.key },
 				extras: {
+					noTools: !graph,
 					plugin: { dir: layout.plugin, options: { engineFile, cache: path.join(this.dataRoot(), 'context', 'graph-cache.json'), commentsFile: graph ? this.commentsFile(graph.architectureId) : undefined } },
 					mcp: grant ? { cloudforge: { command: grant.command, environment: grant.environment } } : undefined,
 					providers: models.length ? bridgeProviderConfig(bridge.baseURL, models) : undefined
 				}
 			});
+			if (generation !== this.generation || key !== this.wantedKey()) {
+				await running.stop();
+				if (grantId) { await this.host.callService('revokeMcpGrant', { grantId }); }
+				return;
+			}
 			const connection = loaded.Studio.connect(running, directory);
 			const abort = new AbortController();
 			const live: Live = { key, running, connection, abort, grantId, directory };
 			this.live = live;
 			this.transcript = emptyTranscript;
-			void connection.events(event => this.onEvent(event), abort.signal);
+			this.models = [];
+			void connection.events(event => { if (this.live === live) { this.onEvent(event); } }, abort.signal);
 			this.engine = { state: 'ready' };
 			await this.loadChoices(live);
+			if (this.live !== live) { return; }
+			if (!this.chatMode && !this.guide && !this.context.globalState.get('cloudforge.aiStudio.onboarded')) { this.startGuide(); }
 			this.render();
 			return live;
 		} catch (error) {
 			if (grantId) {
 				void this.host.callService('revokeMcpGrant', { grantId }).catch(() => undefined);
 			}
+			if (generation !== this.generation) { return; }
 			this.engine = { state: 'failed', message: error instanceof Error ? error.message : String(error) };
 			this.render();
 			return undefined;
@@ -416,6 +563,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private async loadChoices(live: Live): Promise<void> {
 		for (let attempt = 0; attempt < 20 && this.live === live; attempt++) {
 			const [agents, models] = await Promise.all([live.connection.agents().catch(() => []), live.connection.models().catch(() => ({ models: [] as StudioModel[], default: undefined }))]);
+			if (this.live !== live) { return; }
 			this.agents = agents;
 			// Only CloudForge's own models. The engine also lists providers it finds credentials for in the
 			// environment (for example AWS keys kept for Terraform), and prompts must never go there by surprise.
@@ -448,11 +596,19 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	private async onGraph(): Promise<void> {
-		const graph = this.host.getGraph();
-		if (this.live && graph && this.live.key === graph.architectureId && graph.sourceRevision !== this.writtenRevision) {
-			this.writtenRevision = graph.sourceRevision;
-			// Same architecture, new revision: refresh the context file; the plugin picks it up on its next call.
-			await this.writeContext(graph).catch(() => undefined);
+		const key = scopeKey(this.host.getGraph());
+		if (this.currentScope !== key) {
+			this.currentScope = key;
+			this.chatGeneration++;
+			this.revokeContext();
+			this.contextChange.fire();
+			this.guide?.contextChanged();
+			this.consent = undefined;
+			this.queue = [];
+			this.transcript = emptyTranscript;
+			this.approvedModel = undefined;
+			this.focusedComment = undefined;
+			if (this.webviews().length || this.live || this.starting) { await this.restart(); }
 		}
 		this.loadComments();
 	}
@@ -462,10 +618,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	private onEvent(event: StudioEvent): void {
 		if (event.type === 'disconnected') {
 			this.engine = { state: 'failed', message: event.message };
-			this.live = undefined;
-		}
+			void this.stopLive();
+		} else if (event.sessionID !== this.transcript.sessionID) { return; }
+		if (event.type === 'permission' || event.type === 'failed' || event.type === 'disconnected') { this.paused = true; }
 		this.transcript = applyEvent(this.transcript, event);
 		this.scheduleRender();
+		if (event.type === 'idle') {
+			if (this.refreshPending) { void this.refreshModels(); }
+			else if (this.queue.length && !this.paused) { void this.send(this.queue.shift()!); }
+		}
 	}
 
 	private selectedModel(): StudioModel | undefined {
@@ -478,25 +639,51 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	async send(text: string): Promise<void> {
-		const live = await this.ensure();
-		if (!live) {
+		if (this.guide) { await this.guide.send(text); if (this.refreshPending) { await this.refreshModels(); } return; }
+		if (this.transcript.busy) {
+			if (this.queue.length < 20) { this.queue.push(text); }
+			this.render();
 			return;
 		}
+		if (!this.host.getGraph() && !this.unscopedToolsDisabled) {
+			this.notice('Open an architecture or update the CloudForge agent bundle for tool-free chat.', 'warning');
+			return;
+		}
+		const turn = this.chatGeneration;
+		const scope = this.currentScope;
+		if (this.host.getGraph() && (this.consent !== scope || this.approvedModel !== this.model)) {
+			const destination = this.model;
+			const yes = 'Allow architecture chat';
+			if (await window.showInformationMessage('Allow ' + (this.selectedModel()?.name ?? 'the selected model') + ' to use architecture tools, files and comments for ' + this.host.architectureName() + '? Guided design shares only the confirmed brief and resource addresses.', {modal:true}, yes) !== yes || scope !== this.currentScope || destination !== this.model) { return; }
+			this.approvedModel = destination;
+			if (this.consent !== scope) {
+				this.consent = scope;
+				await this.restart();
+			}
+			if (destination !== this.model) { return; }
+		}
+		const live = await this.ensure();
+		if (turn !== this.chatGeneration || !live || live !== this.live || scope !== this.currentScope || this.transcript.busy) { return; }
 		const model = this.selectedModel();
 		if (!model) {
 			this.notice(l10n.t('Connect a model in CloudForge AI Providers first.'), 'warning');
 			return;
 		}
 		try {
+			this.transcript = { ...this.transcript, busy: true };
+			this.render();
 			let sessionID = this.transcript.sessionID;
 			if (!sessionID) {
 				sessionID = (await live.connection.create({ agent: this.agentId, model, title: sessionTitle(text) })).id;
+				if (turn !== this.chatGeneration || live !== this.live || !this.transcript.busy) { return; }
 				this.transcript = { ...this.transcript, sessionID };
 			}
 			this.transcript = { ...this.transcript, busy: true, items: [...this.transcript.items, { kind: 'user', id: `user-${this.transcript.items.length}`, text }] };
 			this.render();
 			await live.connection.prompt(sessionID, text);
 		} catch (error) {
+			if (turn !== this.chatGeneration || live !== this.live) { return; }
+			this.paused = true;
 			this.transcript = { ...this.transcript, busy: false };
 			this.notice(error instanceof Error ? error.message : String(error), 'error');
 		}
@@ -506,9 +693,13 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		if (typeof message !== 'object' || message === null) {
 			return;
 		}
-		const m = message as { type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown };
+		const m = message as { scope?: unknown; modelKey?: unknown; session?: unknown; type?: string; text?: unknown; id?: unknown; key?: unknown; action?: unknown; answer?: unknown };
 		const live = this.live;
 		const sessionID = this.transcript.sessionID;
+		if (m.type !== 'ready' && !matchesTarget(m, {scope:this.currentScope, modelKey:this.model, session:sessionID})) {
+			this.render();
+			return;
+		}
 		switch (m.type) {
 			case 'ready':
 				this.render();
@@ -519,11 +710,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				}
 				return;
 			case 'stop':
+				if (this.guide) { this.guide.cancel(); return; }
+				this.paused = true;
+				this.chatGeneration++;
+				if (!sessionID) { this.transcript = { ...this.transcript, busy: false }; this.render(); }
 				if (live && sessionID) {
 					await live.connection.interrupt(sessionID).catch(() => undefined);
 				}
 				return;
 			case 'agent':
+				if (this.guide || this.transcript.busy) { return; }
 				if (typeof m.id === 'string' && this.agents.some(a => a.id === m.id)) {
 					this.agentId = m.id;
 					void this.context.globalState.update(AGENT_STATE_KEY, m.id);
@@ -534,12 +730,14 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 				return;
 			case 'model': {
 				const model = this.models.find(x => modelKey(x) === m.key);
-				if (model) {
+				if (model && !this.transcript.busy && !this.guide?.busy) {
+					this.paused = true;
+					this.queue = [];
+					this.consent = undefined;
+					if (this.guide) { this.startGuide(); }
 					this.model = modelKey(model);
 					void this.context.globalState.update(MODEL_STATE_KEY, this.model);
-					if (live && sessionID) {
-						await live.connection.switchModel(sessionID, model).catch(error => this.notice(String(error), 'error'));
-					}
+					if (live && sessionID) { await this.restart(); } else { this.render(); }
 				}
 				return;
 			}
@@ -548,8 +746,114 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 	}
 
+	private async browse(action: 'history' | 'branch' | 'rewind'): Promise<void> {
+		if (this.transcript.busy || this.guide) { return; }
+		const scope = this.currentScope;
+		if (this.host.getGraph() && this.consent !== scope) {
+			if (await window.showInformationMessage('Open chat history and enable architecture tools for ' + this.host.architectureName() + '?', {modal:true}, 'Continue') !== 'Continue' || scope !== this.currentScope) { return; }
+			this.consent = scope;
+			this.approvedModel = undefined;
+			await this.restart();
+		}
+		const live = await this.ensure();
+		const connection = live?.connection;
+		if (!connection?.history || !connection.read || !connection.branch) {
+			this.notice('Update the CloudForge agent bundle to use conversation history.', 'warning');
+			return;
+		}
+		const original = this.transcript;
+		const valid = () => live === this.live && scope === this.currentScope && this.transcript === original && !this.guide;
+		try {
+			let session = original.sessionID;
+			if (action === 'history') {
+				const search = await window.showInputBox({title:'Search this project’s conversations', placeHolder:'Enter a search or press Enter for recent conversations'});
+				if (search === undefined || !valid()) { return; }
+				const rows = await connection.history(search.trim() || undefined);
+				if (!valid()) { return; }
+				if (!rows.length) { this.notice('No matching conversations.'); return; }
+				session = (await window.showQuickPick(rows.map(row => ({label:row.title, id:row.id})), {title:'Resume conversation'}))?.id;
+			}
+			if (!session || !valid()) { return; }
+			let restored = await connection.read(session);
+			if (!valid()) { return; }
+			if (!restored.model || restored.model.providerID !== BRIDGE_PROVIDER_ID || !this.models.some(m => m.id === restored.model?.id)) {
+				this.notice('Reconnect the original model to continue this conversation.', 'warning');
+				return;
+			}
+			if (action !== 'history') {
+				let before: string | undefined;
+				if (action === 'rewind') {
+					const turns = restored.items.flatMap((item,i) => item.kind === 'user' && i > 0 ? [{label:item.text.slice(0,120), id:item.id}] : []);
+					if (!turns.length) { this.notice('Rewind becomes available after a second turn.'); return; }
+					before = (await window.showQuickPick(turns, {title:'Branch before this prompt · Files stay unchanged'}))?.id;
+					if (!before || !valid()) { return; }
+				}
+				session = (await connection.branch(session, before)).id;
+				restored = await connection.read(session);
+			}
+			if (!valid() || !restored.model || restored.model.providerID !== BRIDGE_PROVIDER_ID || !this.models.some(m => m.id === restored.model?.id)) { return; }
+			this.approvedModel = undefined;
+			this.model = modelKey({ ...restored.model, name: '' });
+			this.agentId = restored.agent;
+			this.queue = [];
+			this.paused = false;
+			this.transcript = {sessionID: session, items: restored.items, busy: false};
+			this.render();
+		} catch {
+			if (valid()) { this.notice('Could not open this conversation. Check its project and model.', 'error'); }
+		}
+	}
+
 	private async onAction(action: string, id: string | undefined, answer: unknown): Promise<void> {
+		if (action === 'resumeBrief' && !this.transcript.busy && !this.guide?.busy) {
+			const saved = await this.context.secrets.get(BRIEF_KEY);
+			this.startGuide();
+			if (!saved || !this.guide?.restoreBrief(saved)) { void window.showInformationMessage('The previous brief has expired.'); }
+			await this.context.secrets.delete(BRIEF_KEY);
+			this.hasBrief = false;
+			this.render();
+			return;
+		}
+		if (action === 'guide') { this.startGuide(); return; }
+		if (action.startsWith('guide-') && this.guide) {
+			switch (action) {
+				case 'guide-exit':
+					this.guide.clear();
+					this.guide = undefined;
+					this.chatMode = true;
+					void this.context.globalState.update('cloudforge.aiStudio.onboarded', true);
+					this.render();
+					return;
+				case 'guide-open':
+				case 'guide-create':
+				case 'guide-architecture': {
+					const saved = this.guide.saveBrief();
+					if (!saved) { return; }
+					await this.context.secrets.store(BRIEF_KEY, saved);
+					this.hasBrief = true;
+					await commands.executeCommand(action === 'guide-create' ? 'cloudforge.createProject' : action === 'guide-architecture' ? 'cloudforge.createArchitecture' : 'cloudforge.openProjectGallery');
+					return;
+				}
+				case 'guide-proposals': await commands.executeCommand('cloudforge.openLearningStudio', 'proposals'); return;
+				case 'guide-show': this.guide.show(); return;
+				default: await this.guide.action(action.slice(6), id);
+			}
+			if (this.refreshPending) { await this.refreshModels(); }
+			return;
+		}
 		switch (action) {
+			case 'history':
+			case 'branch':
+			case 'rewind':
+				return this.browse(action);
+			case 'up':
+			case 'remove':
+				this.queue = editQueue(this.queue, Number(id), action);
+				this.render();
+				return;
+			case 'resumeQueue':
+				if (!this.transcript.busy && this.queue.length) { this.paused = false; await this.send(this.queue.shift()!); }
+				return;
 			case 'quick': {
 				const quick = QUICK_ACTIONS.find(q => q.id === id);
 				if (quick) {
@@ -571,6 +875,15 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			}
 			case 'configureModels':
 				await commands.executeCommand('cloudforge.configureAiProviders');
+				await this.refreshModels();
+				return;
+			case 'contextTools':
+				if (!this.host.getGraph()) { void window.showInformationMessage('Open an architecture to share its context.'); return; }
+				if (workspace.getConfiguration('chat').get<boolean>('disableAIFeatures')) {
+					void window.showInformationMessage('Agent Host requires workbench AI features and an available Claude or Codex SDK. Enable these separately to use the CloudForge context server.');
+					return;
+				}
+				await commands.executeCommand('workbench.mcp.listServer');
 				return;
 			case 'openSettings':
 				await commands.executeCommand('workbench.action.openSettings', 'cloudforge.aiStudio');
@@ -616,6 +929,12 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	async newChat(): Promise<void> {
+		this.chatGeneration++;
+		this.chatMode = true;
+		this.guide?.clear();
+		this.guide = undefined;
+		this.queue = [];
+		this.paused = false;
 		if (this.live && this.transcript.sessionID && this.transcript.busy) {
 			await this.live.connection.interrupt(this.transcript.sessionID).catch(() => undefined);
 		}
@@ -631,14 +950,16 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 			return;
 		}
 		const bridge = this.bridge ? await this.bridge : undefined;
-		const connected = bridge ? (await bridge.models()).models.length : 0;
-		const offered = this.models.filter(m => m.providerID === BRIDGE_PROVIDER_ID).length;
-		if (connected !== offered) {
+		const connected = bridge ? (await bridge.models()).models.map(m => m.key) : [];
+		const offered = this.models.filter(m => m.providerID === BRIDGE_PROVIDER_ID).map(m => m.id);
+		if (!sameModels(connected, offered)) {
 			await this.restart();
 		}
 	}
 
 	async restart(): Promise<void> {
+		this.generation++;
+		this.starting = undefined;
 		await this.stopLive();
 		await this.ensure();
 	}
@@ -652,6 +973,7 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		}
 		await this.ensure();
 		if (prompt) {
+			if (this.guide) { await this.newChat(); }
 			await this.send(prompt);
 		} else {
 			for (const webview of this.webviews()) {
@@ -681,13 +1003,18 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 		const architecture = graph ? { name: this.host.architectureName() ?? graph.architectureId, blocks: graph.nodes.length, problems: graph.diagnostics.length } : undefined;
 		const state = renderEngineState(this.engine, this.models.length > 0);
 		const comments = architecture && !state ? renderComments(this.comments.filter(c => !c.resolved), this.focusedComment) : '';
-		const thread = state || comments + (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture));
+		const queue = this.queue.map((text,i) => '<div class="note">' + escapeHtml(text) + ' <button data-action="up" data-id="' + i + '">Move up</button> <button data-action="remove" data-id="' + i + '">Remove</button></div>').join('');
+		const thread = state || this.guide?.html() || comments + (this.transcript.items.length ? this.transcript.items.map(renderStudioItem).join('') : renderStudioEmpty(!!architecture));
 		const message = {
 			type: 'render',
-			busy: this.transcript.busy,
-			canSend: this.engine.state === 'ready' && this.models.length > 0,
+			busy: this.guide?.busy ?? this.transcript.busy,
+			guiding: !!this.guide,
+			session: !!this.transcript.sessionID,
+			sessionId: this.transcript.sessionID,
+			scope: this.currentScope,
+			canSend: this.engine.state === 'ready' && this.models.length > 0 && (this.guide?.acceptsText ?? this.queue.length < 20),
 			headerHtml: renderStudioHeader({ engine: this.engine, architecture, agents: this.agents, models: [] }),
-			threadHtml: thread,
+			threadHtml: (this.hasBrief && !this.transcript.busy && !this.guide?.busy ? '<button data-action="resumeBrief">Resume saved brief</button>' : '') + thread + (!this.guide && queue ? '<h3>Queued</h3>' + queue + (this.paused ? '<button data-action="resumeQueue">Resume queue</button>' : '') : ''),
 			agents: this.agents.map(a => ({ value: a.id, label: a.name, title: a.description })),
 			agentId: this.agentId,
 			models: this.models.map(m => ({ value: modelKey(m), label: m.name })),
@@ -700,6 +1027,10 @@ class AiStudioProvider implements WebviewViewProvider, Disposable {
 	}
 
 	dispose(): void {
+		this.dead = true;
+		this.revokeContext();
+		this.generation++;
+		this.guide?.clear();
 		if (this.renderTimer) {
 			clearTimeout(this.renderTimer);
 		}

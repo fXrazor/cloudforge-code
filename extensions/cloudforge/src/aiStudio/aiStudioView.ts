@@ -106,7 +106,7 @@ export function renderStudioEmpty(hasArchitecture: boolean): string {
 		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip quick" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div><p class="muted small">Or ask "What if I remove …?" to see what depends on a block.</p>`
 		: '';
 	const suggestions = hasArchitecture ? [] : ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
-	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a></p>`;
+	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a> · <a href="#" data-action="contextTools">Agent Host context</a></p>`;
 	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${quick}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${more}</div>`;
 }
 
@@ -214,6 +214,19 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .comment .actions { margin-top: 4px; }
 .comment .actions button { padding: 1px 8px; font-size: 11px; }
 .reply { font-size: 12px; padding-left: 8px; color: var(--vscode-descriptionForeground); }
+
+.top .row + .row, #header + .row { flex-wrap:wrap; }
+[hidden] { display:none !important; }
+.guide { padding: 12px 3px; overflow-wrap:anywhere; }
+.guide progress { width:100%; height:5px; display:block; accent-color:var(--violet); margin:8px 0 18px; }
+.guide small { color:var(--vscode-descriptionForeground); letter-spacing:.07em; }
+.guide h2 { font-size:17px; line-height:1.3; }
+.guide button { margin:3px 4px 3px 0; white-space:normal; }
+.guide p { line-height:1.55; }
+.guide details { padding:6px 0; }
+.guide summary { cursor:pointer; }
+.guide hr { border:0; border-top:1px solid var(--vscode-panel-border); margin:18px 0; }
+.guide [role=alert] { color:var(--vscode-errorForeground); }
 </style>
 </head>
 <body>
@@ -225,11 +238,11 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		<button id="tab" class="icon-btn" data-action="openInEditor" title="Open AI Studio in an editor tab" aria-label="Open AI Studio in an editor tab">⧉</button>
 		<button class="icon-btn" data-action="detach" title="AI Studio and the canvas together in a new window" aria-label="Open AI Studio and the canvas in a new window">⇱</button>
 	</div>
-	<div id="header"></div>
+	<div id="header"></div><div class="row"><button id="guide" data-action="guide">Design with AI</button><button id="history" data-action="history">History</button><button id="branch" data-action="branch">Fork</button><button id="rewind" data-action="rewind">Rewind</button><button id="stop" data-action="stop" hidden>Stop</button></div>
 </div>
 <main id="thread" aria-live="polite"></main>
 <div class="composer">
-	<textarea id="input" placeholder="Ask about this architecture or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
+	<textarea id="input" placeholder="Ask a question or describe a change" aria-label="Message CloudForge AI Studio"></textarea>
 	<div class="row">
 		<span class="hint">Enter to send, Shift+Enter for a new line</span>
 		<span>
@@ -247,17 +260,17 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 	const send = document.getElementById('send');
 	const agent = document.getElementById('agent');
 	const model = document.getElementById('model');
-	let busy = false;
+	let busy = false, guiding = false, scope, targetState = {}, canSend = false;
 	let commentsOpen;
 	let stick = true;
 	const saved = vscode.getState();
 	if (saved && typeof saved.draft === 'string') { input.value = saved.draft; }
 	thread.addEventListener('scroll', () => { stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 24; });
 	function submit() {
-		if (busy) { vscode.postMessage({ type: 'stop' }); return; }
+		if (!canSend || (guiding && busy)) { return; }
 		const text = input.value.trim();
 		if (!text) { return; }
-		vscode.postMessage({ type: 'send', text });
+		vscode.postMessage({ ...targetState, type: 'send', text });
 		input.value = '';
 		vscode.setState({ draft: '' });
 		stick = true;
@@ -268,18 +281,19 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		for (const item of items) { const o = document.createElement('option'); o.value = item.value; o.textContent = item.label; if (item.title) { o.title = item.title; } select.appendChild(o); }
 		select.value = value || (items[0] && items[0].value) || '';
 	}
-	input.addEventListener('input', () => vscode.setState({ draft: input.value }));
+	input.addEventListener('input', () => vscode.setState({ draft: input.value, scope }));
 	input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
-	agent.addEventListener('change', () => vscode.postMessage({ type: 'agent', id: agent.value }));
-	model.addEventListener('change', () => vscode.postMessage({ type: 'model', key: model.value }));
+	agent.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'agent', id: agent.value }));
+	model.addEventListener('change', () => vscode.postMessage({ ...targetState, type: 'model', key: model.value }));
 	document.body.addEventListener('click', e => {
 		const target = e.target instanceof Element ? e.target.closest('[data-action]') : null;
 		if (!target) { return; }
 		const action = target.getAttribute('data-action');
 		e.preventDefault();
+		if (action === 'stop') { vscode.postMessage({...targetState,type:'stop'}); return; }
 		if (action === 'send') { submit(); return; }
 		if (action === 'suggest') { input.value = target.getAttribute('data-text') || ''; input.focus(); return; }
-		vscode.postMessage({ type: 'action', action, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
+		vscode.postMessage({ ...targetState, type: 'action', action, id: target.getAttribute('data-id') || undefined, answer: target.getAttribute('data-answer') || undefined });
 	});
 	window.addEventListener('message', event => {
 		const m = event.data;
@@ -288,11 +302,31 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		if (m.type === 'prefill') { input.value = m.text || ''; input.focus(); return; }
 		if (m.type !== 'render') { return; }
 		busy = !!m.busy;
-		send.textContent = busy ? 'Stop' : 'Send';
+		guiding = m.guiding;
+		if ((scope !== undefined && scope !== m.scope) || (saved && saved.scope !== m.scope && scope === undefined)) { input.value = ''; vscode.setState({draft:'',scope:m.scope}); }
+		scope = m.scope;
+		targetState = {scope, modelKey:m.modelKey, session:m.sessionId};
+		canSend = m.canSend;
+		input.disabled = !canSend || (busy && guiding);
+		input.placeholder = guiding ? 'Describe your idea or answer here' : 'Ask a question or describe a change';
+		send.textContent = busy && !guiding ? 'Queue' : 'Send';
+		document.getElementById('stop').hidden = !busy;
+		document.getElementById('guide').hidden = guiding || busy;
+		document.getElementById('history').hidden = guiding || busy;
+		document.getElementById('branch').hidden = document.getElementById('rewind').hidden = guiding || busy || !m.session;
+		agent.hidden = guiding;
+		model.disabled = busy;
+		agent.disabled = busy;
 		send.className = busy ? '' : 'primary';
-		send.disabled = !m.canSend && !busy;
+		send.disabled = input.disabled;
 		header.innerHTML = m.headerHtml;
+		const previous = document.activeElement;
+		const restoreFocus = thread.contains(previous) || (previous === input && input.disabled);
 		thread.innerHTML = m.threadHtml;
+		if (restoreFocus && guiding && !busy) {
+			const next = thread.querySelector('h2');
+			if (next) { next.tabIndex = -1; next.focus({preventScroll:true}); }
+		}
 		document.getElementById('tab').style.display = m.detached ? 'none' : '';
 		const comments = thread.querySelector('details.comments');
 		if (comments) {
@@ -301,9 +335,9 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 		}
 		fill(agent, m.agents, m.agentId, 'No agents');
 		fill(model, m.models, m.modelKey, 'No model connected');
-		if (stick) { thread.scrollTop = thread.scrollHeight; }
+		if (guiding) { thread.scrollTop = 0; } else if (stick) { thread.scrollTop = thread.scrollHeight; }
 	});
-	vscode.postMessage({ type: 'ready' });
+	vscode.postMessage({ ...targetState, type: 'ready' });
 }());
 </script>
 </body>

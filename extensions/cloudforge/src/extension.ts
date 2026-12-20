@@ -8559,6 +8559,13 @@ export function activate(context: ExtensionContext): void {
 		getGraph: () => provider.getGraph(),
 		onDidChangeGraph: provider.onDidChangeTreeData,
 		architectureName: () => provider.getGraph() ? currentArchitectureName : undefined,
+		setGuidedPreview(scope, data) {
+			const graph = provider.getGraph();
+			if (data && graph && graph.workspaceId === scope.workspaceId && graph.architectureId === scope.architectureId && graph.sourceRevision === scope.sourceRevision) {
+				canvas.revealGuided(toCanvasSnapshot(graph, currentArchitectureName));
+			}
+			canvas.setGuidedPreview(scope, data);
+		},
 		setCanvasComments: (scope, data) => canvas.setCanvasComments(scope, data),
 		async revealCanvas() {
 			const graph = provider.getGraph();

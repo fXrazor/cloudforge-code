@@ -1143,6 +1143,7 @@
 			}
 		],
 		"mcpServerDefinitionProviders": [
+			{ "id": "cloudforge.studioContext", "label": "CloudForge AI Studio context" },
 			{
 				"id": "cloudforge.mcp",
 				"label": "%mcp.provider%"
