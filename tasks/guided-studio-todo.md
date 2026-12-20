@@ -14,4 +14,8 @@
 - [ ] Connect consent-limited context and comments to Agent Host using the bundled context MCP server. Check packages/cloudforge-context and src/vs/platform/agentHost/node/{claude,codex} adapters. Test denied tools, isolation, revocation and unavailable harnesses before enabling either.
 - [ ] Verify both model paths, two briefs, review, restart, comment round trips and window focus in an isolated Windows desktop. Record observed results separately from fixture tests in HANDOFF.md.
 
+- [x] Walk the six desktop steps on Pilot through the Proposals pane with a real local model. Verify the explanation, trade-off, diff, original revision and pending receipt.
+- [x] Check signed-in Codex in desktop Chat and verify synthetic resource lookup and pinning separately via bundled MCP.
+- [ ] Repeat with Claude once the configured local gateway accepts connections or direct Claude authentication is available.
+
 See the [20 December handoff](../HANDOFF.md) for implementation and check results. Open items include acceptance scenarios still to verify, even where code is present.
