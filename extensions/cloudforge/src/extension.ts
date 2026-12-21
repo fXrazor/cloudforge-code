@@ -276,6 +276,10 @@ interface ArchitectureGraph {
 	readonly nodes: readonly GraphNode[];
 	readonly edges: readonly GraphEdge[];
 	readonly diagnostics: readonly GraphDiagnostic[];
+	/** CLI validate -json report error/warning counts, when available. Stale if sourceRevision differs. */
+	engineValidateReport?: { readonly errorCount: number; readonly warningCount: number } | null;
+	/** Rust service validation run error/warning counts, when available. Stale if sourceRevision differs. */
+	validationRunSummary?: { readonly errorCount: number; readonly warningCount: number } | null;
 }
 
 interface ServiceError {
@@ -732,6 +736,65 @@ async function showGraph(provider: CloudForgeGraphProvider, treeView: TreeView<G
 	const graph = await readArchitecture(workspaceId, architectureId);
 	if (!graph || generation !== provider.scopeGeneration) {
 		return undefined;
+	}
+	// Fetch CLI validate -json findings so the side panel and Problems show the same
+	// counts as Studio's unified findings (graph diagnostics + validation + CLI).
+	// Runs once per architecture load; skipped gracefully when no engine is installed.
+	try {
+		const validationResult = await callService<unknown>('runEngineValidate', {
+			workspaceId,
+			architectureId,
+			expectedSourceRevision: graph.sourceRevision,
+		});
+		if (validationResult.ok) {
+			const report = parseEngineValidateReport(validationResult.value);
+			if (report && report.sourceRevision === graph.sourceRevision) {
+				graph.engineValidateReport = { errorCount: report.errorCount, warningCount: report.warningCount };
+			}
+		}
+	} catch {
+		// Validation not available in this window; graph diagnostics alone are shown.
+	}
+	// Fetch Rust service validation run results so side panel counts match Studio's unified findings.
+	// Start a validation run, then poll once for its node findings; staleness is checked by
+	// comparing capturedRevision to the graph's sourceRevision.
+	try {
+		const startResult = await callService<unknown>('startValidationRun', {
+			workspaceId,
+			architectureId,
+			expectedSourceRevision: graph.sourceRevision,
+		});
+		if (startResult.ok) {
+			const runId = (startResult.value as { readonly runId: string }).runId;
+			if (typeof runId === 'string' && runId.length > 0) {
+				const pollResult = await callService<unknown>('pollValidationRun', {
+					workspaceId,
+					runId,
+					cursor: 0,
+					maxEvents: 100,
+					includeSnapshot: false,
+				});
+				if (pollResult.ok) {
+					const run = pollResult.value as { readonly outcome?: string; readonly capturedRevision?: string; readonly nodeResults?: Readonly<Record<string, { readonly findings?: readonly { readonly severity: string }[] }>> };
+					if (run.capturedRevision === graph.sourceRevision && run.nodeResults) {
+						let errorCount = 0;
+						let warningCount = 0;
+						for (const nodeResult of Object.values(run.nodeResults)) {
+							for (const finding of nodeResult.findings ?? []) {
+								if (finding.severity === 'error') {
+									errorCount++;
+								} else if (finding.severity === 'warning') {
+									warningCount++;
+								}
+							}
+						}
+						graph.validationRunSummary = { errorCount, warningCount };
+					}
+				}
+			}
+		}
+	} catch {
+		// Rust validation not available in this window; graph diagnostics alone are shown.
 	}
 	provider.setGraph(graph);
 	treeView.message = graphMessage(graph);
