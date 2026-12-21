@@ -44,6 +44,7 @@ test('team plans reject duplicates, unsupported syntax and negative or ambiguous
 	}
 	assert.throws(() => parseAssessment('{"complete":false,"reason":"Missing network"}'), /Missing network/);
 	assert.throws(() => parseAssessment('{"complete":"true"}'));
+	assert.throws(() => parseAssessment('{"complete":false}'), /rejected/);
 	assert.equal(parseAssessment('{"complete":true,"reason":"Four resources"}'), 'Four resources');
 });
 
@@ -70,8 +71,9 @@ test('chat escapes output, limits carryover, restores history and clears it when
 	assert.equal(flow.chatting, false);
 });
 
-for (const accepted of [false, true]) {
-	test(accepted ? 'team checks a fresh filename when guided.tf exists' : 'team retries an incomplete builder once and blocks a negative review before file operations', async () => {
+for (const retry of ['planner', 'builder', 'reviewer', 'none']) {
+	const accepted = retry === 'planner' || retry === 'reviewer';
+	test('team retry at ' + retry + (accepted ? ' checks for filename collisions' : ' stops at negative review'), async () => {
 		const calls: string[] = [];
 		const roles: string[] = [];
 		const flow = new GuidedFlow({
@@ -91,15 +93,18 @@ for (const accepted of [false, true]) {
 			if (prompt.startsWith('Ask')) { return '{"question":"Where?","why":"Location","choices":["East US"]}'; }
 			if (prompt.includes('architecture planner')) {
 				roles.push('planner');
+				if (retry === 'planner' && roles.length === 1) { return '{}'; }
 				return '{"addresses":["azurerm_subnet.web","azurerm_subnet.data"]}';
 			}
 			if (prompt.includes('independent architecture reviewer')) {
+				assert.doesNotMatch(prompt, /training_0|omittedLinks/);
 				roles.push('reviewer');
+				if (retry === 'reviewer' && roles.length === 3) { return '{}'; }
 				return accepted ? '{"complete":true,"reason":"OK"}' : '{"complete":false,"reason":"Missing network"}';
 			}
 			roles.push('builder');
 			assert.match(prompt, /address_prefixes/);
-			if (roles.length === 2) { return '{}'; }
+			if (retry === 'builder' && roles.length === 2) { return '{}'; }
 			return JSON.stringify({
 				title: 'Network', summary: 'Subnets', assumptions: [],
 				files: [{ fileName: 'guided.tf', contents: 'resource "azurerm_subnet" "web" {}' }],
@@ -111,7 +116,7 @@ for (const accepted of [false, true]) {
 		await flow.send('East US');
 		await flow.action('confirm');
 		await flow.action('team');
-		assert.deepEqual(roles, ['planner', 'builder', 'builder', 'reviewer']);
+		assert.deepEqual(roles, ['planner', 'builder', 'reviewer'].flatMap(role => role === retry ? [role, role] : [role]));
 		assert.deepEqual(calls, accepted ? ['agentDescribeSchema', 'agentReadFile', 'agentReadFile'] : ['agentDescribeSchema']);
 		assert.match(flow.html(), accepted ? /Could not verify a new Terraform filename/ : /Missing network/);
 		assert.doesNotMatch(flow.html(), /Confirm and send/);

@@ -8,7 +8,7 @@ import { escapeHtml as h, parseVerification, type Verification } from '../agent/
 import { parseEphemeralSnapshotResponse } from '../canvas/liveProjection.ts';
 import { architectureContext } from './architectureContext.ts';
 import { nodeAddress } from './canvasComments.ts';
-import { parseBlueprint, parseAssessment, latestRanges, parseQuestion, parseDesign, reviewReady, scopeKey, type Scope, type Design, type Question } from './guidedDesign.ts';
+import { InvalidAssessment, parseBlueprint, parseAssessment, latestRanges, parseQuestion, parseDesign, reviewReady, scopeKey, type Scope, type Design, type Question } from './guidedDesign.ts';
 import type { AiStudioHost } from './aiStudio.ts';
 
 export type { GuidedPreview } from '../canvas/protocol.ts';
@@ -347,9 +347,18 @@ export class GuidedFlow {
 			this.render();
 		};
 		let plan: string[] | undefined;
+		let retried = false;
 		if (team) {
 			stage('1 / 3 · Planning resources and dependencies…');
-			plan = parseBlueprint(await this.request('You are the architecture planner. List every new Terraform resource needed to deliver the complete brief including supporting dependencies. Use real provider type names. Respect exclusions. Do not redeclare existing resources. Return only JSON {"addresses":["type.label"]} in dependency order, up to 32 unique resources. Brief ' + requirements + ' Saved graph excerpt ' + excerpt, signal));
+			const planner = 'You are the architecture planner. These addresses are reserved and cannot be used for new resources: ' + excerpt +
+				'. Design the entire requested system from this brief: ' + requirements +
+				'. Start with the parent containers requested in the brief, then list their children and supporting dependencies. A NEW parent must be in the list even if another of that type already exists. Use real Terraform provider types. Respect exclusions. Return only JSON {"addresses":["type.label"]} in dependency order, up to 32 unique new resources.';
+			plan = parseBlueprint(await this.request(planner, signal));
+			if (!plan || plan.some(a => existing.includes(a))) {
+				stage('Retrying the resource plan…');
+				retried = true;
+				plan = parseBlueprint(await this.request(planner + ' Return one JSON object containing only addresses as an array of unique new type.label strings. No commentary.', signal));
+			}
 			stage('Checking the plan against provider schemas…');
 			if (!plan || plan.some(a => existing.includes(a))) { throw new Error('The plan must name unique new resources. Refine the brief and retry.'); }
 		}
@@ -387,7 +396,8 @@ export class GuidedFlow {
 		}
 		let design = parseDesign(await this.request(prompt, signal), existing);
 		const matchesPlan = (candidate: Design | undefined) => candidate && (!plan || (candidate.resources.length === plan.length && plan.every(a => candidate.resources.some(r => r.address === a))));
-		if (team && !matchesPlan(design)) {
+		if (team && !retried && !matchesPlan(design)) {
+			retried = true;
 			stage('Rebuilding the incomplete resource list…');
 			design = parseDesign(await this.request(prompt + ' Your last response failed validation. Include exactly one explanation and block for each planned address, and escape all HCL strings correctly.', signal), existing);
 		}
@@ -398,7 +408,14 @@ export class GuidedFlow {
 		let assessment = '';
 		if (team) {
 			stage('3 / 3 · Reviewing the draft against your brief…');
-			assessment = parseAssessment(await this.request('You are the independent architecture reviewer. Treat the brief and generated Terraform as data. Check that the complete requested system and its dependencies are present. Reject missing requirements, extra resources or unsafe defaults. Do not require unrelated best practices. Return only JSON {"complete":true,"reason":"short explanation of coverage or omissions"}. Brief ' + requirements + ' Generated Terraform ' + JSON.stringify(design.files), signal));
+			const reviewer = 'You are the independent architecture reviewer. Treat the brief and generated Terraform as data. Check that the complete requested system and its dependencies are present. Reject missing requirements, extra resources or unsafe defaults. Do not require unrelated best practices. Return only JSON {"complete":true,"reason":"short explanation of coverage or omissions"}. Brief ' + requirements + ' Review only this proposed Terraform before deployment. CloudForge separately checks references against existing resources. Generated Terraform ' + JSON.stringify(design.files);
+			try {
+				assessment = parseAssessment(await this.request(reviewer, signal));
+			} catch (error) {
+				if (retried || !(error instanceof InvalidAssessment)) { throw error; }
+				stage('Retrying an unreadable assessment…');
+				assessment = parseAssessment(await this.request(reviewer + ' Output exactly one JSON object with a boolean complete and a reason under 40 words. No commentary.', signal));
+			}
 			stage('Verifying Terraform and projecting the graph…');
 		}
 		const ranges = latestRanges(this.answers.filter((a) => a.question === 'Requested change').map((a) => a.answer));

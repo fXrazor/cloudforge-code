@@ -11,7 +11,7 @@ Verify each in extensions/cloudforge with node --test "test/*.test.ts", ../../no
 
 ## Coordinated design
 
-After consent, Plan, build and review runs three separate calls with the selected provider. The planner lists up to 32 new addresses. CloudForge looks up required schema arguments once per resource type. The builder returns Terraform and per-resource rationale, with one retry for an incomplete response. The reviewer checks the brief against generated Terraform. A negative or unclear assessment stops the draft. Preserve existing files, verify the change set through the service and compare the projected resources with the explanations before offering submission for human review.
+After consent, Plan, build and review runs three separate calls with the selected provider. The planner lists up to 32 new addresses. CloudForge looks up required schema arguments once per resource type. The builder returns Terraform and per-resource rationale. The three roles share a single retry for an invalid plan, incomplete build or unreadable assessment. An explicit rejection is final for that draft. The reviewer checks the brief against generated Terraform. A negative or unclear assessment stops the draft. Preserve existing files, verify the change set through the service and compare the projected resources with the explanations before offering submission for human review.
 
 Verify with a new Azure lab resource group, a virtual network and standalone web and data subnets. Inspect both subnet references and every rationale. Check that the proposal stays pending and the source revision is unchanged. Include a lighter native model, a failed review and an existing guided.tf in coverage.
 
