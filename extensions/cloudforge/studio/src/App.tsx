@@ -46,7 +46,7 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
 import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
-import { loadCatalogue, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
+import { loadCatalogue, paletteEntries, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
@@ -2732,7 +2732,7 @@ export function Studio() {
 							onOpenShapes={openShapes} ink={ink} onInkChange={setInk} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
-        void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
+        void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
        }} />}
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}

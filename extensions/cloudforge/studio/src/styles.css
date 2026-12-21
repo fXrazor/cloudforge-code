@@ -1506,3 +1506,20 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .provider-version-note { color: var(--muted); font-size: 11px; justify-self: end; }
 .provider-version-actions { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
 .provider-version-actions .quiet-button { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; }
+/* Quick add ("/" or double-click on the canvas) */
+.quick-add { position: absolute; z-index: 9; display: flex; flex-direction: column; width: 380px; max-height: 412px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: 0 12px 32px #0000002e; overflow: hidden; }
+.quick-add-search { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.quick-add-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.quick-add-providers { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.quick-add-providers button { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
+.quick-add-providers button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); }
+.quick-add-list { flex: 1; min-height: 0; margin: 0; padding: 4px; list-style: none; overflow-y: auto; }
+.quick-add-list li[role="option"] { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.quick-add-list li[aria-selected="true"] { background: var(--hover); box-shadow: inset 2px 0 var(--accent); }
+.quick-add-list img, .quick-add-list svg { flex: none; width: 22px; height: 22px; }
+.quick-add-text { display: grid; min-width: 0; flex: 1; }
+.quick-add-label { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-add-detail { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-add-provider { flex: none; padding: 1px 6px; border-radius: 4px; background: var(--input); color: var(--muted); font-size: 10px; }
+.quick-add-empty { padding: 14px 8px; color: var(--muted); font-size: 12px; }
+.quick-add-hint { padding: 6px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }

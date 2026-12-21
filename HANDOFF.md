@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Quick add on the Studio canvas — 21 December 2026
+
+Dale (21 Dec): continue refining the UI and workflow gaps. Quick add was first on the design-gap list (quick add, cloud-neutral blocks, free connector ends, multiple views, pinned comments, draw.io import, environments, present mode). Branch `claude/project-thread-vl4ww3` (from main 18145f11). Studio only.
+
+- `studio/src/quickAdd.ts` (+test): ranking over the palette entries of all three providers plus drawings (note, text, frame, rectangle, ellipse, diamond). Every typed word must match a label, type or service word; aliases (vm, vnet, nsg, k8s, aks, kv, s3, vpc, rg, pip, law and others) count only when a whole phrase matches; an exact Terraform type always wins; recent picks (webview localStorage `cloudforge.quickAdd.recent`, 8) come first on an empty search.
+- `studio/src/QuickAdd.tsx`: floating combobox (search, All/Azure/AWS/Google chips, Tab cycles provider, arrows/Page keys, Enter, Esc, click outside closes). Footer names the container the resource will go into.
+- `DesignCanvas.tsx`: `/` opens it at the pointer, double-click on empty canvas opens it there (`zoomOnDoubleClick` now off in Architecture view only), new `+` button in the tool rail. Resources go through the existing `onAddCatalogue` path centred on the point, into the container under it (`containerAt`); drawings through `onAddItem`. Listed in View > Keyboard shortcuts.
+- `App.tsx`: `onAddCatalogue` also finds types that only a downloaded schema has (`paletteEntries`), so Quick add can place them.
+- Checks (cloud): studio `tsc --noEmit` clean, `pnpm test` 639/639 (8 new), `node build.ts` ok, Chromium preview: double-click > `vm` > Enter put a Linux VM inside snet-applications; `/` > `sticky` placed a note at the pointer. Not run: Windows app.
+- Checklist: project files `quick-add/TEST-CHECKLIST.md`.
+- Next gap: cloud-neutral blocks or free connector ends.
+
 ## Studio pickers, version picker and Deploy layout — 20 December 2026 (evening)
 
 Dale (20:56, screenshots): fix the Deploy panel layout, the provider version chip that "never worked", the Value/Variable pill alignment, and the VM size picker (no repeated Browse sizes list; an enlarge icon opening a modal with Select on the right), and use the same method for other resources. Branch `claude/project-thread-6thiaz` (from main 5ef67df3).
