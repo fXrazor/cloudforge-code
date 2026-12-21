@@ -1148,7 +1148,8 @@
 		const kept = (Array.isArray(plan.variables) ? plan.variables : []).filter(item => item.action === 'reuse' && item.value === 'kept');
 		const ranges = Array.isArray(plan.cidrConflicts) ? plan.cidrConflicts : [];
 		const body = '<p>' + esc(plan.summary || '') + '</p>' +
-			'<div><strong>Files to add</strong><div class="files">' + (files.length ? files.map(file => '<span class="pill mono">' + esc(file.fileName) + '</span>').join('') : '<span class="note">Nothing to add</span>') + '</div></div>' +
+			'<div><strong>Where the code goes</strong><div class="files">' + (files.length ? files.map(file => '<span class="pill mono" title="' + (file.change === 'update' ? 'Added to the end of the existing file' : 'New file') + '">' + esc(file.fileName) + '<span class="note"> · ' + (file.change === 'update' ? 'added to' : 'new') + '</span></span>').join('') : '<span class="note">Nothing to add</span>') + '</div>' +
+			'<p class="note">Resources go in main.tf, variables in variables.tf and outputs in outputs.tf, like the rest of the architecture. Nothing already in those files changes.</p></div>' +
 			(remaps.length ? '<p><strong>Renamed so they do not collide</strong></p>' + addRows(remaps.map(item => esc(item.from) + ' → ' + esc(item.to))) : '') +
 			(variables.length ? '<p><strong>Variables</strong></p>' + addRows(variables.map(item => esc(item.from) + (item.action === 'rename' ? ' → ' + esc(item.to) : ' added') + (item.value === 'set' ? ', default set to your value' : ''))) : '') +
 			(kept.length ? '<p><strong>Kept as they are</strong></p>' + addRows(kept.map(item => esc(item.from) + ': the architecture already declares it, so your value is not used')) : '') +

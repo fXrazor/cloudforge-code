@@ -533,9 +533,16 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 						const key = !blockId ? existingBindings.find(binding => binding.path.length === 1 && binding.path[0] === definition.name && binding.target === 'setting')?.key ?? definition.name : definition.name;
 						const target: FieldTarget = blockId ? { kind: 'block', blockId, name: definition.name } : definition.name === 'name' ? { kind: 'name' } : ['location', 'region'].includes(definition.name) ? { kind: 'region' } : { kind: 'setting', name: key };
 						const clearBinding = () => { const id = bindingKey(target); if (next.fieldBindings?.[id]) { next.fieldBindings = { ...next.fieldBindings }; delete next.fieldBindings[id]; } if (next.resourceRefs?.[id]) { next.resourceRefs = { ...next.resourceRefs }; delete next.resourceRefs[id]; } };
+						// The file sets this field with an expression, so a value the canvas held for it (a palette
+						// default such as 10.20.1.0/24) is not what Terraform uses. Blank it, or the canvas shows,
+						// checks and overlaps a range the code never writes. A blank field is not written.
+						const forgetCanvasValue = () => {
+							const held = target.kind === 'block' ? previous.find(block => block.id === blockId)?.values[key] : target.kind === 'setting' ? next.settings[key] : undefined;
+							if (held) { result.values[key] = ''; }
+						};
 						if (field.kind === 'expression' && typeof field.text === 'string' && field.text.length < 128 * 1024) {
 							const reference = variableReference(field.text);
-							if (reference && variableIdByName.has(reference.name)) { clearBinding(); next.fieldBindings = { ...next.fieldBindings, [bindingKey(target)]: reference.path.length ? { variableId: variableIdByName.get(reference.name)!, path: reference.path } : { variableId: variableIdByName.get(reference.name)! } }; delete result.extras.attrs[definition.name]; continue; }
+							if (reference && variableIdByName.has(reference.name)) { clearBinding(); forgetCanvasValue(); next.fieldBindings = { ...next.fieldBindings, [bindingKey(target)]: reference.path.length ? { variableId: variableIdByName.get(reference.name)!, path: reference.path } : { variableId: variableIdByName.get(reference.name)! } }; delete result.extras.attrs[definition.name]; continue; }
 							try {
 								const parsed = parseHcl('value = ' + field.text);
 								if (!parsed.blocks.length && Object.keys(parsed.attrs).length === 1 && Object.hasOwn(parsed.attrs, 'value')) {
@@ -544,9 +551,10 @@ export function hydrateResourceValues(architecture: Architecture, snapshot: Host
 									if (mixed) {
 										next.resourceRefs = { ...next.resourceRefs, [bindingKey(target)]: mixed };
 										delete result.extras.attrs[definition.name];
-										result.values[key] = (blockId ? previous.find(block => block.id === blockId)?.values[key] : next.settings[key]) ?? '';
+										forgetCanvasValue();
 									} else {
 										result.extras.attrs[definition.name] = parsed.attrs.value;
+										forgetCanvasValue();
 									}
 								}
 							} catch { /* Preserve the source file; do not claim an unparsed expression is configured in the model. */ }

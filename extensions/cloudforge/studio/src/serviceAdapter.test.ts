@@ -597,7 +597,7 @@ test('an empty save adopts a replaced canvas that still generates the same Terra
 	assert.equal(baselineAfterEmptySavePreview(replaced, null, null), null);
 });
 
-test('the canvas takes literal values from the files and keeps its own for expressions and secrets', () => {
+test('the canvas takes literal values from the files, forgets its own for expressions and keeps secrets', () => {
 	const architecture = schemaSample();
 	const network = architecture.resources.find(resource => resource.id === 'network')!;
 	const name = network.terraformName ?? network.name;
@@ -618,7 +618,10 @@ test('the canvas takes literal values from the files and keeps its own for expre
 	const next = hydrated.resources.find(resource => resource.id === 'network')!;
 	assert.equal(next.name, 'vnet-from-file');
 	assert.equal(next.region, 'West Europe');
-	assert.deepEqual(next.settings, network.settings);
+	// The file sets the range with an expression: the palette's own range is not what Terraform uses.
+	assert.ok(network.settings['Address space']);
+	assert.deepEqual(next.settings, { ...network.settings, 'Address space': '' });
+	assert.match(terraformCode({ ...hydrated }, 'network'), /address_space\s*=\s*var\.space/);
 	assert.equal(hydrateResourceValues(architecture, snapshot, []), architecture);
 	assert.equal(parseResourceValues({ resources: [] }), undefined);
 });

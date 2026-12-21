@@ -377,7 +377,8 @@ export function parseTargetVerification(value: unknown): TargetVerification | un
 			?? binding?.profile
 			?? binding?.projectId;
 		const signedInAs = text(item.signedInAs, 160);
-		const directoryOrRole = text(item.directoryOrRole, 160) ?? binding?.tenantId;
+		// Unverified rows fall back to the stored link: say it is the tenant, or it reads like a second subscription id.
+		const directoryOrRole = text(item.directoryOrRole, 160) ?? (binding?.tenantId ? `tenant ${binding.tenantId}` : undefined);
 		const locations = Array.isArray(item.locations)
 			? item.locations.slice(0, 32).map(loc => text(loc, 64)).filter((loc): loc is string => !!loc)
 			: [];

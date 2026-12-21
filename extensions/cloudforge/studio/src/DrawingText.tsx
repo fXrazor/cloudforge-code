@@ -77,11 +77,29 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 
 	const start = () => { if (item.canvasLocked) { return; } done.current = false; setDraft(item.text); setEditing(true); };
 	useEffect(() => { if (editToken) { start(); } }, [editToken]);
+	// A new node stays hidden until React Flow has measured it, and a hidden textarea cannot take
+	// focus, so keep trying for a few frames until typing goes into the note.
+	useEffect(() => {
+		if (!editing) { return; }
+		let frame = 0; let tries = 0;
+		const focus = () => {
+			const element = editor.current;
+			if (!element || document.activeElement === element || tries++ > 20) { return; }
+			element.focus({ preventScroll: true });
+			const end = element.value.length; element.setSelectionRange(end, end);
+			frame = requestAnimationFrame(focus);
+		};
+		frame = requestAnimationFrame(focus);
+		return () => cancelAnimationFrame(frame);
+	}, [editing]);
 	const finish = (cancel = false, restoreFocus = false) => {
 		if (done.current) { return; } done.current = true;
 		const node = editor.current?.closest<HTMLElement>('.react-flow__node');
+		const surface = editor.current?.closest<HTMLElement>('main.canvas');
+		// Like Miro, a text box left empty is removed; notes and shapes stay as they are.
+		if (!cancel && item.kind === 'text' && !draft.trim() && !item.text.trim()) { dispatch({ type: 'deleteItem', id: item.id }); setEditing(false); if (restoreFocus) { requestAnimationFrame(() => surface?.focus({ preventScroll: true })); } return; }
 		if (!cancel && draft !== item.text) { dispatch({ type: 'updateItem', id: item.id, patch: { text: draft } }); }
-		setEditing(false); if (restoreFocus) { requestAnimationFrame(() => node?.focus()); }
+		setEditing(false); if (restoreFocus) { requestAnimationFrame(() => { node?.focus({ preventScroll: true }); if (document.activeElement !== node) { surface?.focus({ preventScroll: true }); } }); }
 	};
 	const vertical = item.verticalAlign ?? (item.kind === 'shape' ? 'middle' : 'top');
 	const displayText = activeText || 'Double-click to add text';
@@ -90,6 +108,13 @@ export function DrawingText({ item, dispatch, editToken = 0 }: { item: BoardItem
 		: undefined;
 	return <div ref={container} className={'drawing-content' + (item.kind === 'frame' ? ' frame-label' : '')} style={{ ...drawingTextStyle(item, autoFits ? fittedFont : targetFont), ...shapeInsetStyle, ...(item.fill === 'transparent' && !item.textColor ? { color: 'var(--text)' } : {}), justifyContent: vertical === 'top' ? 'flex-start' : vertical === 'bottom' ? 'flex-end' : 'center' }} onDoubleClick={event => { event.stopPropagation(); start(); }}>
 		{autoFits && <span ref={measure} className={'drawing-text-measure' + (editing ? ' is-editing' : '')} aria-hidden="true">{displayText}</span>}
-		{editing ? <textarea ref={editor} className="drawing-inline-editor nodrag nopan" aria-label="Edit drawing text" autoFocus value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => finish()} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); finish(true, true); } else if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); finish(false, true); } }}/> : <span className={item.text ? undefined : 'drawing-placeholder'}>{displayText}</span>}
+		{editing ? <textarea ref={editor} className="drawing-inline-editor nodrag nopan" aria-label="Edit drawing text" aria-keyshortcuts="Escape Control+Enter" autoFocus value={draft} placeholder={item.kind === 'note' ? 'Type something' : 'Add text'} rows={1}
+			onFocus={event => { const end = event.currentTarget.value.length; event.currentTarget.setSelectionRange(end, end); }}
+			onChange={event => setDraft(event.target.value)} onBlur={() => finish()}
+			onKeyDown={event => {
+				event.stopPropagation();
+				// Miro: Enter starts a new line; Escape or Ctrl/Cmd+Enter keeps the text and leaves editing.
+				if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) { event.preventDefault(); finish(false, true); }
+			}}/> : <span className={item.text ? undefined : 'drawing-placeholder'}>{displayText}</span>}
 	</div>;
 }

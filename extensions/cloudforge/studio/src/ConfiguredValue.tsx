@@ -6,7 +6,8 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowUpRight, Braces, Plus, SlidersHorizontal, Trash2, Variable } from 'lucide-react';
 import type { Architecture, Resource } from './model.ts';
 import { terraformIdentifier } from './resourceHierarchy.ts';
-import type { VariableDefinition, VariableValue } from './variables.ts';
+import { variableUses, type VariableDefinition, type VariableValue } from './variables.ts';
+import { evaluateCidrExpression } from './networkAddressing.ts';
 import { describeExpression, expressionParts, expressionPreview, replaceReference, sameTypeResources, variableCurrentValue } from './terraformExpression.ts';
 import { editableNameSuffix, formatStructuredExpression, parseStructuredExpression, validateStructuredExpression, type StructuredExpression, type TemplateSegment } from './structuredExpression.ts';
 import { resourceDefinition } from './fixture.ts';
@@ -72,7 +73,9 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 
 	if (!architecture) { return null; }
 	const parts = expressionParts(expression, architecture);
-	const preview = expressionPreview(expression, architecture.variables);
+	// cidrsubnet(var.address_space, 4, 1) has a known value before plan too: 10.10.16.0/20.
+	const preview = expressionPreview(expression, architecture.variables) ?? evaluateCidrExpression(expression, architecture.variables);
+	const uses = variableUses(architecture as Architecture);
 	const suffix = isName && onChange ? editableNameSuffix(expression, parsed) : undefined;
 	const defaultVarName = variables[0]?.name ?? 'prefix';
 	const defaultResource = resources[0];
@@ -172,18 +175,24 @@ export function ConfiguredValue({ expression, isName, architecture, onRevealReso
 				if (part.kind === 'variable') {
 					const variable = part.variable;
 					const current = variable ? variableCurrentValue(variable) : undefined;
-					const scalar = variable && !variable.sensitive && (variable.type === 'string' || variable.type === 'number' || variable.type === 'bool' || variable.type === 'any' && (typeof current === 'string' || typeof current === 'number'));
+					// A variable other resources also use is not edited from one field: typing a subnet range
+					// here used to change every subnet carved from it. Its value is shown; Variables edits it.
+					const sharedWith = [...(uses.get(part.name) ?? [])].map(id => architecture.resources.find(item => item.id === id)).filter((item): item is Resource => !!item);
+					const shared = sharedWith.length > 1;
+					const scalar = variable && !variable.sensitive && !shared && (variable.type === 'string' || variable.type === 'number' || variable.type === 'bool' || variable.type === 'any' && (typeof current === 'string' || typeof current === 'number'));
 					return <li key={'v:' + part.name} className="configured-part is-variable">
 						<Variable size={14} aria-hidden="true" />
-						<span className="configured-part-name"><strong>var.{part.name}</strong>{variable && <small>{scalar && onSaveVariable ? 'Studio preview' : variable.value !== undefined ? 'value' : 'default'}</small>}</span>
+						<span className="configured-part-name"><strong>var.{part.name}</strong>{variable && <small>{shared ? 'shared by ' + sharedWith.length + ' resources' : scalar && onSaveVariable ? 'Studio preview' : variable.value !== undefined ? 'value' : 'default'}</small>}</span>
 						{!variable ? <small className="configured-missing">Not declared in variables</small>
 							: variable.sensitive ? <small>Sensitive value</small>
+							: shared ? <code className="configured-json" title={'Used by ' + sharedWith.map(choiceLabel).join(', ') + '. Change it in Variables, or use Set value in form instead to give this field its own value.'}>{current === undefined ? 'Required input' : typeof current === 'string' ? current : JSON.stringify(current)}</code>
 							: scalar && onSaveVariable ? variable.type === 'bool'
 								? <select aria-label={'Value of variable ' + part.name} value={current === undefined ? '' : String(current)} onChange={event => editVariable(variable, event.target.value === 'true')}><option value="" disabled>Not set</option><option value="true">true</option><option value="false">false</option></select>
 								: <input aria-label={'Value of variable ' + part.name} value={current === undefined || current === null ? '' : String(current)} inputMode={variable.type === 'number' ? 'decimal' : undefined} placeholder="Required input" spellCheck={false}
 									onChange={event => { const text = event.target.value; const number = Number(text); editVariable(variable, variable.type === 'number' && text.trim() !== '' && Number.isFinite(number) ? number : text); }} />
 							: <code className="configured-json">{current === undefined ? 'Required input' : JSON.stringify(current)}</code>}
 						{onManageVariables && <button type="button" className="quiet-button" title="Open the Variables list" onClick={onManageVariables}>Variables<ArrowUpRight size={12} aria-hidden="true" /></button>}
+						{shared && <p className="configured-shared-note">Used by {sharedWith.filter(item => item.name).map(choiceLabel).join(', ')}. Changing var.{part.name} changes all of them. To give only this field its own value, use Set value in form instead.</p>}
 					</li>;
 				}
 				return <li key={'l:' + part.name} className="configured-part is-local"><Braces size={14} aria-hidden="true" /><span className="configured-part-name"><strong>local.{part.name}</strong><small>Defined in a locals block</small></span></li>;

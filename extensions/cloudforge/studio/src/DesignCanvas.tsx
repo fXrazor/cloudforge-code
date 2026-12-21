@@ -14,7 +14,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch,
 import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
-import { CanvasActionMenu, SelectionControls, resizable, type SelectionAction } from './SelectionControls.tsx';
+import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
 import { InkCapture } from './InkCapture.tsx';
 import { PenOptions } from './PenOptions.tsx';
@@ -24,7 +24,7 @@ import { droppedItem } from './connectorDrop.ts';
 import { elementEndpoint, endpointElementId, endpointPorts, needsConnectionOverlay, pointEndpoint, type EndpointPort } from './connectionEndpoints.ts';
 import { connectionPathBounds } from './connectionGeometry.ts';
 import { resizeBounds } from './resizeGeometry.ts';
-import { resourceIconSize } from './resourceGeometry.ts';
+import { iconSizeLimits, resourceIconSize } from './resourceGeometry.ts';
 import { inheritedDependencies, isResourceContainer, visualAncestors, visualDescendants, resourceDimensions, visualResourcePlacement, visualParentId, resourceById } from './resourceHierarchy.ts';
 import { architectureDiagnostics } from './diagnostics.ts';
 import { infrastructureRelationships } from './infrastructureRelationships.ts';
@@ -33,6 +33,8 @@ import { dispatchCanvasAction } from './canvasMutationPolicy.ts';
 import { SelectionAnchor } from './SelectionAnchor.tsx';
 import { alignmentGuides, type GuideLine } from './alignmentGuides.ts';
 import { AlignmentGuides } from './AlignmentGuides.tsx';
+import { QuickAdd } from './QuickAdd.tsx';
+import { quickAddDefaultProvider, rememberQuickAdd, type QuickAddChoice } from './quickAdd.ts';
 import {
 	Background, BackgroundVariant, ConnectionMode, MarkerType, MiniMap, ReactFlow, SelectionMode,
 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
@@ -45,7 +47,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -97,6 +99,7 @@ function CanvasDetail({ target }: { target: RefObject<HTMLElement | null> }) {
 }
 const zoomPresets = [0.1, 0.25, 0.5, 0.7, 1, 2, 4, 12, 20];
 const canvasShortcuts = [
+	['Quick add a resource or drawing', '/ or double-click'],
 	['Find on canvas', 'Ctrl / Cmd + F'],
 	['Fit all / selection / 100%', 'Shift + 1 / 2 / 0'],
 	['Zoom in / out', '+ / −'],
@@ -139,7 +142,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 	onInit: (instance: ReactFlowInstance<CanvasNode, DesignEdgeType>) => void;
 	viewports: RefObject<Partial<Record<DesignMode, Viewport>>>;
  onOpenShapes: () => void;
-	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string) => void;
+	onAddItem: (kind: BoardItem['kind'], position: { x: number; y: number }, caption?: string, shape?: ShapeId, icon?: string) => string | undefined;
 	onAddResource: (kind: ResourceKind, provider: Provider, position?: Position, parentId?: string) => void;
  onAddCatalogue: (type:string, provider:Provider, position:Position, parentId?: string) => void;
 	/** Pen preset lives in App so it survives the Configuration view unmounting this canvas. */
@@ -195,8 +198,12 @@ export const DesignCanvas = memo(function DesignCanvas({
 	const bounds = useRef<HTMLDivElement>(null);
 	// Ctrl / Cmd held while drawing a connector turns off snapping to elements.
 	const freeDrop = useRef(false);
+	const lastPointer = useRef<{ x: number; y: number } | undefined>(undefined);
+	const rightPress = useRef<{ x: number; y: number } | undefined>(undefined);
+	const contextPoint = useRef<{ x: number; y: number } | undefined>(undefined);
+	const [quickAdd, setQuickAdd] = useState<{ left: number; top: number; point: Position; containerId?: string }>();
 	useEffect(() => {
-		const track = (event: KeyboardEvent | PointerEvent) => { freeDrop.current = event.ctrlKey || event.metaKey; };
+		const track = (event: KeyboardEvent | PointerEvent) => { freeDrop.current = event.ctrlKey || event.metaKey; if ('clientX' in event) { lastPointer.current = { x: event.clientX, y: event.clientY }; } };
 		window.addEventListener('keydown', track, true); window.addEventListener('keyup', track, true); window.addEventListener('pointermove', track, true);
 		return () => { window.removeEventListener('keydown', track, true); window.removeEventListener('keyup', track, true); window.removeEventListener('pointermove', track, true); };
 	}, []);
@@ -377,8 +384,40 @@ export const DesignCanvas = memo(function DesignCanvas({
 		const rectangle = bounds.current?.getBoundingClientRect();
 		if (flow && rectangle) {
 			const def = shape ? shapeDefinitions.find(item => item.id === shape) : undefined;
-			onAddItem(kind, flow.screenToFlowPosition({ x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 }), def?.label, shape);
+			const id = onAddItem(kind, flow.screenToFlowPosition({ x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 }), def?.label, shape);
+			editNew(id, kind);
 		}
+	}
+
+	/** Opens Quick add at a screen point inside the canvas, or at the centre when the point is outside it. */
+	function openQuickAdd(client?: { x: number; y: number }) {
+		const rectangle = bounds.current?.getBoundingClientRect();
+		if (mode !== 'visual' || !flow || !rectangle) { return; }
+		const inside = client && client.x >= rectangle.left && client.x <= rectangle.right && client.y >= rectangle.top && client.y <= rectangle.bottom;
+		const at = inside ? client : { x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 };
+		const point = flow.screenToFlowPosition(at);
+		setPen(false); setHand(false);
+		setQuickAdd({ left: Math.max(8, Math.min(at.x - rectangle.left, rectangle.width - 388)), top: Math.max(8, Math.min(at.y - rectangle.top, rectangle.height - 420)), point, containerId: containerAt(point)?.id });
+	}
+	function pickQuickAdd(choice: QuickAddChoice) {
+		const target = quickAdd; setQuickAdd(undefined);
+		if (!target) { return; }
+		if (choice.kind === 'resource') {
+			rememberQuickAdd(choice.key);
+			// Resources sit centred on the chosen point, like a palette drop.
+			const size = iconSizeLimits.default;
+			onAddCatalogue(choice.type, choice.provider, { x: target.point.x - size / 2, y: target.point.y - size / 2 }, target.containerId);
+		} else {
+			const caption = choice.shape ? shapeDefinitions.find(item => item.id === choice.shape)?.label : undefined;
+			editNew(onAddItem(choice.item, target.point, caption, choice.shape), choice.item);
+		}
+		requestAnimationFrame(() => bounds.current?.focus({ preventScroll: true }));
+	}
+
+	/** A new sticky note or text box opens straight into typing, as in Miro. */
+	function editNew(id: string | undefined, kind: BoardItem['kind']) {
+		if (!id || (kind !== 'note' && kind !== 'text')) { return; }
+		requestAnimationFrame(() => setEditRequest(request => ({ id, token: request.token + 1 })));
 	}
 
 	function copySelection() {
@@ -586,6 +625,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 					const id = crypto.randomUUID(); const connectionId = crypto.randomUUID();
 					const direction = key === 'arrowright' ? 'right' : key === 'arrowleft' ? 'left' : key === 'arrowdown' ? 'down' : 'up';
 					dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: source.id, id, connectionId, direction, mode } });
+					editNew(id, source.kind);
 					onSelectionChange([id]);
 					setShowConnections(true);
 					return;
@@ -631,19 +671,47 @@ export const DesignCanvas = memo(function DesignCanvas({
 		else if (key === 'd' && !event.shiftKey && !event.altKey) { createItem('shape', 'diamond'); }
 		else if (key === 'l' && !event.shiftKey && !event.altKey && mode === 'visual') { setSelectedConnectionId(''); setConnectionSourceId(selectedId); onSelect(''); setCreatingConnection(value => !value); }
 		else if (key === 't') { createItem('text'); } else if (key === 'n') { createItem('note'); }
+		else if (event.key === '/' && mode === 'visual') { event.preventDefault(); event.stopPropagation(); openQuickAdd(lastPointer.current); return; }
 		if (action) { event.preventDefault(); event.stopPropagation(); run(action); }
 	}
 
+	const addAt = (kind: BoardItem['kind'], shape?: ShapeId) => {
+		const point = contextPoint.current; if (!flow || !point) { return; }
+		editNew(onAddItem(kind, flow.screenToFlowPosition(point), undefined, shape), kind);
+	};
+	const addHere: CanvasAddChoice[] = mode !== 'visual' ? [] : [
+		{ id: 'quick', label: 'Resource or drawing…', shortcut: '/', icon: Plus, run: () => openQuickAdd(contextPoint.current) },
+		{ id: 'note', label: 'Sticky note', shortcut: 'N', icon: StickyNote, run: () => addAt('note') },
+		{ id: 'text', label: 'Text', shortcut: 'T', icon: Type, run: () => addAt('text') },
+		{ id: 'rectangle', label: 'Rectangle', shortcut: 'R', icon: Square, run: () => addAt('shape', 'rectangle') },
+		{ id: 'frame', label: 'Frame', icon: Frame, run: () => addAt('frame') },
+	];
+	// Miro-style "+" handles on every side of one selected note, shape or text box.
+	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 	return (
-		<CanvasActionMenu architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
+		<CanvasActionMenu addHere={addHere} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
 		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={handleKeys}
+			onPointerUpCapture={event => {
+				// Right-drag pans, so React Flow swallows the pane's contextmenu event. A right click
+				// that did not move opens the canvas menu here instead (Add here, Paste, Select all).
+				const start = rightPress.current; rightPress.current = undefined;
+				if (event.button !== 2 || !start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) { return; }
+				const surface = bounds.current; const { clientX, clientY } = event;
+				setTimeout(() => surface?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY, button: 2 })), 0);
+			}}
 			onPointerDownCapture={event => {
+				rightPress.current = event.button === 2 && (event.target as Element).classList?.contains('react-flow__pane') ? { x: event.clientX, y: event.clientY } : undefined;
 				// The canvas handles touch gestures directly and may suppress the click used for dismissal.
 				marqueeOrigin.current = event.isPrimary && event.button === 0 ? flow?.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false }) : undefined;
 				if (viewOpen && event.pointerType === 'touch' && event.target instanceof Element && event.target.closest('.react-flow')) {
 					viewDismissedByTouch.current = true;
 					setViewOpen(false);
 				}
+			}}
+			onDoubleClick={event => {
+				// Double-click on empty canvas opens Quick add there (instead of zooming in).
+				if (mode !== 'visual' || pen || hand || !(event.target instanceof Element) || !event.target.classList.contains('react-flow__pane')) { return; }
+				openQuickAdd({ x: event.clientX, y: event.clientY });
 			}}
 			onPaste={event => {
 				const target = event.target as HTMLElement;
@@ -660,6 +728,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}}
 			onContextMenuCapture={event => {
 				const node = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node');
+				// Right-click on empty canvas: the menu offers things to add at that point (Miro).
+				contextPoint.current = { x: event.clientX, y: event.clientY };
+				if (!node && (event.target === bounds.current || (event.target as Element).classList?.contains('react-flow__pane')) && selectedIds.length) { onSelectionChange([]); }
 				if (node?.dataset.id && !selectedIds.includes(node.dataset.id)) { onSelectionChange(expandGroups(architecture, [node.dataset.id])); }
 			}}
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
@@ -697,6 +768,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 				<button aria-label="Add sticky note" title="Add sticky note" onClick={() => createItem('note')}><StickyNote /></button>
 				<button aria-label="Add shape" title="Add shape" onClick={onOpenShapes}><Shapes /></button>
 				<button aria-label="Add frame" title="Add frame" onClick={() => createItem('frame')}><Frame /></button>
+				<button aria-label="Quick add" title="Quick add a resource or drawing (/ or double-click the canvas)" aria-expanded={!!quickAdd} onClick={() => openQuickAdd()}><Plus /></button>
 				<button aria-label="Connect elements" title="Connect elements" aria-expanded={creatingConnection} onClick={() => { setSelectedConnectionId(''); if (!creatingConnection) { setConnectionSourceId(selectedId); onSelect(''); } setCreatingConnection(value => !value); }}><Cable /></button>
 				</>}
 			</div>
@@ -773,21 +845,22 @@ export const DesignCanvas = memo(function DesignCanvas({
 				nodesDraggable={mode === 'visual' && !hand} nodesConnectable={mode === 'visual'} selectionOnDrag={!hand} selectionMode={SelectionMode.Partial}
 				elevateNodesOnSelect={false}
 				multiSelectionKeyCode={multiSelectKeys} selectionKeyCode="Shift"
-				deleteKeyCode={null} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
+				deleteKeyCode={null} zoomOnDoubleClick={mode !== 'visual'} snapToGrid={snap} snapGrid={[20, 20]} onlyRenderVisibleElements
 			>
 				<CanvasDetail target={bounds} /><CanvasBackground grid={grid} />
 				<AlignmentGuides lines={guideLines}/>
 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
-				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text')) && <ConnectedCopyHandles id={selectedIds[0]} onSpawn={direction => {
+				{copyHandles && <ConnectedCopyHandles id={selectedIds[0]} onSpawn={direction => {
 					const id = crypto.randomUUID(); const connectionId = crypto.randomUUID();
 					dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: selectedIds[0], id, connectionId, direction, mode } });
+					editNew(id, architecture.items.find(item => item.id === selectedIds[0])?.kind ?? 'shape');
 					onSelectionChange([id]);
 					setShowConnections(true);
 				}}/>}
 				{minimap && <MiniMap<CanvasNode> pannable zoomable ariaLabel="Canvas minimap" style={{ width: 176, height: 112 }} nodeComponent={CanvasMinimapNode}
 					nodeClassName={minimapNodeClass} maskColor="color-mix(in srgb, var(--canvas) 45%, transparent)" maskStrokeColor="var(--muted)" />}
-				{!creatingConnection && !selectedConnection && selectedIds.some(id=>canvasElements(architecture).some(item=>item.id===id)) && <SelectionAnchor ids={selectedIds.filter(id=>canvasElements(architecture).some(item=>item.id===id))} canvas={bounds}>{mode === 'visual' ? <SelectionControls architecture={architecture} ids={selectedIds} dispatch={dispatch} run={run} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} mode={mode} onInspect={onOpen} container={bounds.current}/> : <section className="selection-controls" aria-label="Graph inspection controls">{selectedIds.length === 1 && architecture.resources.some(resource => resource.id === selectedIds[0]) && <button onClick={() => onOpenDetails(selectedIds[0])}>Inspect resource</button>}<button onClick={() => run('fit')}>Focus selection</button><button onClick={() => run('clear')}>Clear selection</button></section>}</SelectionAnchor>}
+				{!creatingConnection && !selectedConnection && selectedIds.some(id=>canvasElements(architecture).some(item=>item.id===id)) && <SelectionAnchor ids={selectedIds.filter(id=>canvasElements(architecture).some(item=>item.id===id))} canvas={bounds} offset={copyHandles ? 46 : 14}>{mode === 'visual' ? <SelectionControls architecture={architecture} ids={selectedIds} dispatch={dispatch} run={run} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} mode={mode} onInspect={onOpen} container={bounds.current}/> : <section className="selection-controls" aria-label="Graph inspection controls">{selectedIds.length === 1 && architecture.resources.some(resource => resource.id === selectedIds[0]) && <button onClick={() => onOpenDetails(selectedIds[0])}>Inspect resource</button>}<button onClick={() => run('fit')}>Focus selection</button><button onClick={() => run('clear')}>Clear selection</button></section>}</SelectionAnchor>}
 			</ReactFlow>
 			{selectedDependency && dependencyPick && mode === 'visual' && <DependencyTools architecture={architecture} dependency={selectedDependency} at={dependencyPick} dispatch={dispatch} onOpen={id => { setDependencyPick(undefined); onOpen(id); }} onClose={() => { setDependencyPick(undefined); bounds.current?.focus(); }}/>}
 			{connectorDrop && <ConnectorDropMenu at={connectorDrop} onClose={() => { setConnectorDrop(undefined); bounds.current?.focus(); }} onKeepLooseEnd={() => {
@@ -799,6 +872,7 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}}/>}
 			{pen && flow && <InkCapture flow={flow} zoom={zoom} ink={ink} onStroke={(position, size, path, ink) => { const id = crypto.randomUUID(); dispatch({ type: 'addItem', item: { id, kind: 'ink', text: '', path, strokeColor: ink.strokeColor, strokeWidth: ink.strokeWidth, positions: { visual: position, technical: position }, width: size.width, height: size.height, members: [] } }); }}/>}
 			{creatingConnection ? <ConnectionCreate architecture={architecture} selectedId={connectionSourceId} dispatch={dispatch} onClose={() => { setCreatingConnection(false); bounds.current?.querySelector<HTMLButtonElement>('[aria-label="Connect elements"]')?.focus(); }}/> : null}
+			{quickAdd && <QuickAdd at={quickAdd} containerName={architecture.resources.find(item => item.id === quickAdd.containerId)?.name} defaultProvider={quickAddDefaultProvider(architecture.resources.map(item => item.provider))} onPick={pickQuickAdd} onClose={() => { setQuickAdd(undefined); bounds.current?.focus({ preventScroll: true }); }} />}
 			{findOpen && <div className="canvas-find-bar nodrag nopan" role="search" aria-label="Find on canvas">
 				<Search size={14} aria-hidden="true" />
 				<input ref={findInput} aria-label="Find on canvas" placeholder="Find resource, note, shape or frame…" value={findQuery}

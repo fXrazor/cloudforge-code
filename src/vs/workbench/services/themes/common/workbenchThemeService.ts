@@ -51,6 +51,21 @@ export namespace ThemeSettingDefaults {
 }
 
 /**
+ * Returns inactive light and dark theme preferences to reset without overwriting the active scheme's selection.
+ */
+export function getPreferredColorThemeSettingsToReset(
+	colorScheme: ColorScheme | undefined
+): (ThemeSettings.PREFERRED_LIGHT_THEME | ThemeSettings.PREFERRED_DARK_THEME)[] {
+	if (colorScheme === ColorScheme.LIGHT) {
+		return [ThemeSettings.PREFERRED_DARK_THEME];
+	}
+	if (colorScheme === ColorScheme.DARK) {
+		return [ThemeSettings.PREFERRED_LIGHT_THEME];
+	}
+	return [ThemeSettings.PREFERRED_LIGHT_THEME, ThemeSettings.PREFERRED_DARK_THEME];
+}
+
+/**
  * Migrates legacy theme settings IDs to their current equivalents.
  * Theme IDs were simplified: "Default" prefix was removed from built-in themes,
  * and "Experimental" prefix was replaced when VS Code themes became GA.
@@ -72,20 +87,22 @@ export function migrateThemeSettingsId(settingsId: string): string {
 }
 
 export const COLOR_THEME_DARK_INITIAL_COLORS = {
+	'activityBar.activeBorder': '#8b5cf6',
 	'activityBar.background': '#16161e',
 	'activityBar.border': '#16161e',
 	'activityBar.foreground': '#787c99',
 	'activityBar.inactiveForeground': '#3b3e52',
-	'activityBarBadge.background': '#3d59a1',
+	'activityBarBadge.background': '#6d4aff',
 	'activityBarBadge.foreground': '#fff',
 	'badge.background': '#7e83b230',
 	'badge.foreground': '#acb0d0',
-	'button.background': '#3d59a1dd',
+	'button.background': '#6d4aff',
+	'button.border': '#ffffff12',
 	'button.foreground': '#ffffff',
-	'button.hoverBackground': '#3d59a1AA',
+	'button.hoverBackground': '#7c5cff',
 	'button.secondaryBackground': '#3b3e52',
 	'chat.slashCommandBackground': '#14141b',
-	'chat.slashCommandForeground': '#7aa2f7',
+	'chat.slashCommandForeground': '#b29aff',
 	'debugToolBar.background': '#101014',
 	'descriptionForeground': '#515670',
 	'dropdown.background': '#14141b',
@@ -109,14 +126,15 @@ export const COLOR_THEME_DARK_INITIAL_COLORS = {
 	'editorOverviewRuler.border': '#101014',
 	'editorWidget.background': '#16161e',
 	'errorForeground': '#515670',
-	'focusBorder': '#545c7e33',
+	'focusBorder': '#8b5cf699',
 	'foreground': '#787c99',
 	'icon.foreground': '#787c99',
 	'input.background': '#14141b',
 	'input.border': '#0f0f14',
 	'input.foreground': '#a9b1d6',
 	'input.placeholderForeground': '#787c998A',
-	'inputOption.activeBackground': '#3d59a144',
+	'inputOption.activeBackground': '#8b5cf640',
+	'inputOption.activeBorder': '#8b5cf6',
 	'list.dropBackground': '#1e202e',
 	'menu.background': '#16161e',
 	'menu.border': '#101014',
@@ -128,7 +146,7 @@ export const COLOR_THEME_DARK_INITIAL_COLORS = {
 	'panel.background': '#16161e',
 	'panel.border': '#101014',
 	'panelInput.border': '#16161e',
-	'panelTitle.activeBorder': '#16161e',
+	'panelTitle.activeBorder': '#8b5cf6',
 	'panelTitle.activeForeground': '#787c99',
 	'panelTitle.inactiveForeground': '#42465d',
 	'peekViewEditor.background': '#16161e',
@@ -136,8 +154,8 @@ export const COLOR_THEME_DARK_INITIAL_COLORS = {
 	'peekViewResult.background': '#101014',
 	'peekViewResult.matchHighlightBackground': '#3d59a166',
 	'pickerGroup.border': '#101014',
-	'progressBar.background': '#3d59a1',
-	'settings.headerForeground': '#6183bb',
+	'progressBar.background': '#8b5cf6',
+	'settings.headerForeground': '#b29aff',
 	'sideBar.background': '#16161e',
 	'sideBar.border': '#101014',
 	'sideBar.foreground': '#787c99',
@@ -152,8 +170,10 @@ export const COLOR_THEME_DARK_INITIAL_COLORS = {
 	'statusBar.foreground': '#787c99',
 	'statusBar.noFolderBackground': '#16161e',
 	'statusBarItem.prominentBackground': '#101014',
+	'statusBarItem.remoteBackground': '#6d4aff',
+	'statusBarItem.remoteForeground': '#ffffff',
 	'tab.activeBackground': '#16161e',
-	'tab.activeBorder': '#3d59a1',
+	'tab.activeBorder': '#8b5cf6',
 	'tab.activeForeground': '#a9b1d6',
 	'tab.border': '#101014',
 	'tab.inactiveBackground': '#16161e',
@@ -163,8 +183,8 @@ export const COLOR_THEME_DARK_INITIAL_COLORS = {
 	'terminal.foreground': '#787c99',
 	'textBlockQuote.background': '#16161e',
 	'textCodeBlock.background': '#16161e',
-	'textLink.activeForeground': '#7dcfff',
-	'textLink.foreground': '#6183bb',
+	'textLink.activeForeground': '#c7b5ff',
+	'textLink.foreground': '#a48bff',
 	'textPreformat.foreground': '#9699a8',
 	'textSeparator.foreground': '#363b54',
 	'titleBar.activeBackground': '#16161e',
@@ -172,24 +192,26 @@ export const COLOR_THEME_DARK_INITIAL_COLORS = {
 	'titleBar.border': '#101014',
 	'titleBar.inactiveBackground': '#16161e',
 	'titleBar.inactiveForeground': '#787c99',
+	'welcomePage.progress.foreground': '#8b5cf6',
 };
 
 export const COLOR_THEME_LIGHT_INITIAL_COLORS = {
-	'activityBar.activeBorder': '#2959aa',
+	'activityBar.activeBorder': '#6d4aff',
 	'activityBar.background': '#d6d8df',
 	'activityBar.border': '#d6d8df',
 	'activityBar.foreground': '#363c4d',
 	'activityBar.inactiveForeground': '#7d7f8f',
-	'activityBarBadge.background': '#2959aa',
+	'activityBarBadge.background': '#5937d5',
 	'activityBarBadge.foreground': '#fff',
 	'badge.background': '#979db833',
 	'badge.foreground': '#363c4d',
-	'button.background': '#2959aadd',
+	'button.background': '#5937d5',
+	'button.border': '#0000001a',
 	'button.foreground': '#ffffff',
-	'button.hoverBackground': '#2959aaAA',
+	'button.hoverBackground': '#4a2bbd',
 	'button.secondaryBackground': '#707280',
 	'chat.slashCommandBackground': '#e6e7ed',
-	'chat.slashCommandForeground': '#2959aa',
+	'chat.slashCommandForeground': '#5937d5',
 	'descriptionForeground': '#707280',
 	'dropdown.background': '#e6e7ed',
 	'dropdown.border': '#c1c2c7',
@@ -213,14 +235,15 @@ export const COLOR_THEME_LIGHT_INITIAL_COLORS = {
 	'editorSuggestWidget.background': '#dcdee3',
 	'editorWidget.background': '#d6d8df',
 	'errorForeground': '#5a607d',
-	'focusBorder': '#70728033',
+	'focusBorder': '#6d4aff80',
 	'foreground': '#363c4d',
 	'icon.foreground': '#707280',
 	'input.background': '#e6e7ed',
 	'input.border': '#c1c2c7',
 	'input.foreground': '#363c4d',
 	'input.placeholderForeground': '#4a5272',
-	'inputOption.activeBackground': '#2959aa44',
+	'inputOption.activeBackground': '#6d4aff33',
+	'inputOption.activeBorder': '#6d4aff',
 	'list.activeSelectionBackground': '#e6e7ed',
 	'list.activeSelectionForeground': '#363c4d',
 	'list.hoverBackground': '#e1e2e8',
@@ -233,7 +256,7 @@ export const COLOR_THEME_LIGHT_INITIAL_COLORS = {
 	'panel.background': '#d6d8df',
 	'panel.border': '#c1c2c7',
 	'panelInput.border': '#e6e7ed',
-	'panelTitle.activeBorder': '#2959aa',
+	'panelTitle.activeBorder': '#6d4aff',
 	'panelTitle.activeForeground': '#363c4d',
 	'panelTitle.inactiveForeground': '#707280',
 	'peekViewEditor.matchHighlightBackground': '#2959aa22',
@@ -241,8 +264,8 @@ export const COLOR_THEME_LIGHT_INITIAL_COLORS = {
 	'peekViewResult.matchHighlightBackground': '#2959aa22',
 	'pickerGroup.border': '#c1c2c7',
 	'pickerGroup.foreground': '#363c4d',
-	'progressBar.background': '#2959aa',
-	'settings.headerForeground': '#2959aa',
+	'progressBar.background': '#6d4aff',
+	'settings.headerForeground': '#5937d5',
 	'sideBar.background': '#d6d8df',
 	'sideBar.border': '#c1c2c7',
 	'sideBar.foreground': '#363c4d',
@@ -258,8 +281,10 @@ export const COLOR_THEME_LIGHT_INITIAL_COLORS = {
 	'statusBar.noFolderBackground': '#e6e7ed',
 	'statusBarItem.hoverBackground': '#e6e7ed',
 	'statusBarItem.prominentBackground': '#c1c2c7',
+	'statusBarItem.remoteBackground': '#5937d5',
+	'statusBarItem.remoteForeground': '#ffffff',
 	'tab.activeBackground': '#dadce3',
-	'tab.activeBorder': '#2959aa',
+	'tab.activeBorder': '#6d4aff',
 	'tab.activeForeground': '#363c4d',
 	'tab.border': '#c1c2c7',
 	'tab.hoverBackground': '#dadce3',
@@ -272,8 +297,8 @@ export const COLOR_THEME_LIGHT_INITIAL_COLORS = {
 	'terminalCursor.foreground': '#707280',
 	'textBlockQuote.background': '#d6d8df',
 	'textCodeBlock.background': '#e6e7ed',
-	'textLink.activeForeground': '#363c4d',
-	'textLink.foreground': '#2959aa',
+	'textLink.activeForeground': '#4a2bbd',
+	'textLink.foreground': '#5937d5',
 	'textPreformat.foreground': '#33635c',
 	'textSeparator.foreground': '#707280',
 	'titleBar.activeBackground': '#d6d8df',
@@ -281,6 +306,7 @@ export const COLOR_THEME_LIGHT_INITIAL_COLORS = {
 	'titleBar.border': '#c1c2c7',
 	'titleBar.inactiveBackground': '#d6d8df',
 	'titleBar.inactiveForeground': '#363c4d',
+	'welcomePage.progress.foreground': '#6d4aff',
 };
 
 export interface IWorkbenchTheme {

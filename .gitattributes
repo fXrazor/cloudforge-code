@@ -12,3 +12,4 @@ ThirdPartyNotices.txt eol=crlf
 
 # Vendored icon library: keep the SVGs byte for byte (some licences forbid changes).
 extensions/cloudforge/studio/assets/icon-library/thesvg/*.svg -text
+.github/workflows/*.lock.yml linguist-generated=true

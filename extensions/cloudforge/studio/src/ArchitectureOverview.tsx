@@ -3,7 +3,8 @@ import { ChevronRight, Maximize2, X } from 'lucide-react';
 import type { Architecture } from './model.ts';
 import { resourceDefinition } from './fixture.ts';
 import { catalogueEstimate } from './resourceIdentity.ts';
-import { fieldExpression, fieldDefinition } from './fieldBindings.ts';
+import { fieldDefinition, type FieldTarget } from './fieldBindings.ts';
+import { summaryValue } from './summaryValue.ts';
 import { isSensitiveProperty } from './variables.ts';
 import { CodeEditor } from './CodeEditor.tsx';
 import { defaultEditor } from './editor-appearance.ts';
@@ -20,6 +21,9 @@ export function isLongSummaryValue(value: string): boolean {
 type OpenValue = { readonly resourceId: string; readonly resourceName: string; readonly name: string; readonly value: string; readonly editable: boolean };
 
 /** The full value of one field: editable when it is a plain value, read-only when it is an expression or reference. */
+/** [text, editable, expression] for a summary row. */
+const pick = ([text, expression]: [string, string | undefined, boolean], editable: boolean): [string, boolean, string | undefined] => [text, editable, expression];
+
 function ValueDialog({ open, onSave, onClose, onConfigure }: { open: OpenValue; onSave: (value: string) => void; onClose: () => void; onConfigure: () => void }) {
  const dialog = useRef<HTMLDialogElement>(null);
  const [draft, setDraft] = useState(open.value);
@@ -85,17 +89,19 @@ export function ArchitectureOverview({ architecture, onSelect, onUpdateSetting, 
    const definition = resourceDefinition(resource);
    const estimate = catalogueEstimate(costByAddress, resource);
    const parent = (resource.parentId ? resourceNameById.get(resource.parentId) : undefined) ?? frameTextByMemberId.get(resource.id);
-   const fields: [string, string, boolean][] = [['Name', fieldExpression(resource,{kind:'name'},architecture.variables,architecture)??resource.name, false], ['Region', fieldExpression(resource,{kind:'region'},architecture.variables,architecture)??resource.region, false], ...Object.entries(resource.settings).map(([name,value]):[string,string,boolean]=>{const expression=fieldExpression(resource,{kind:'setting',name},architecture.variables,architecture);return [name,expression??value,expression===undefined&&!!onUpdateSetting];})];
-   const rows = fields.slice(0,6);
+   // A field the files set with an expression shows the value Terraform will use, then the expression.
+   const shown = (target: FieldTarget, fallback: string): [string, string | undefined, boolean] => { const known = summaryValue(resource, target, architecture); return known ? [known.resolved ?? known.expression, known.resolved !== undefined ? known.expression : undefined, true] : [fallback, undefined, false]; };
+   const fields: [string, string, boolean, string | undefined][] = [['Name', ...pick(shown({kind:'name'}, resource.name), false)], ['Region', ...pick(shown({kind:'region'}, resource.region), false)], ...Object.entries(resource.settings).map(([name,value]):[string,string,boolean,string|undefined]=>{const [text,expression,fromCode]=shown({kind:'setting',name},value);return [name,text,!fromCode&&!!onUpdateSetting,expression];})];
+   const rows = fields.filter(([, value]) => value !== '').slice(0,6);
    return <article className="resource-summary" key={resource.id}>
     <button type="button" className="summary-heading" aria-label={'Configure ' + resource.name + (estimate ? ', catalogue estimate ' + estimate : '')} onClick={() => onSelect(resource.id)}>
      <img src={'./assets/' + definition.icon} alt="" /><span className="grow"><strong>{resource.name || 'Unnamed resource'}</strong><span className="summary-type">{definition.label}</span></span>{estimate && <span className="summary-cost" title="Estimated from catalogue prices. This is not a bill.">{estimate}</span>}<ChevronRight size={13} />
     </button>
-    <dl>{rows.map(([name,value,editable]) => {
+    <dl>{rows.map(([name,value,editable,expression]) => {
      const sensitive = isSensitiveProperty(name,fieldDefinition(resource,{kind:'setting',name})?.sensitive);
      const long = !sensitive && isLongSummaryValue(value);
-     return <div className="summary-row" key={name}><dt>{name}</dt><dd className={[value.startsWith('var.')?'summary-variable':'', long?'summary-long':''].filter(Boolean).join(' ')||undefined}>
-      {sensitive ? 'Sensitive value' : long ? <><span className="summary-clamp">{value}</span><button type="button" className="summary-open" title={(editable ? 'View and edit the full ' : 'View the full ') + name} onClick={() => setOpenValue({ resourceId: resource.id, resourceName: resource.name, name, value, editable })}><Maximize2 size={11} aria-hidden="true" />{editable ? 'View / edit' : 'View'}</button></> : value}
+     return <div className="summary-row" key={name}><dt>{name}</dt><dd title={expression ? 'Set in Terraform as ' + expression : undefined} className={[value.startsWith('var.')||expression?.includes('var.')?'summary-variable':'', long?'summary-long':''].filter(Boolean).join(' ')||undefined}>
+      {sensitive ? 'Sensitive value' : long ? <><span className="summary-clamp">{value}</span><button type="button" className="summary-open" title={(editable ? 'View and edit the full ' : 'View the full ') + name} onClick={() => setOpenValue({ resourceId: resource.id, resourceName: resource.name, name, value, editable })}><Maximize2 size={11} aria-hidden="true" />{editable ? 'View / edit' : 'View'}</button></> : value}{expression && !sensitive && <span className="summary-expression">{expression}</span>}
      </dd></div>;
     })}</dl>
     {parent && <div className="summary-parent"><span>Inside</span><span>{parent}</span></div>}

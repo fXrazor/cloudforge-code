@@ -4,6 +4,8 @@ This file provides instructions for AI coding agents working with the VS Code co
 
 For detailed project overview, architecture, coding guidelines, and validation steps, see the [Copilot Instructions](.github/copilot-instructions.md).
 
+Prefer `CancellationToken`/`CancellationTokenSource` internally and adapt `AbortSignal` only at native or third-party API boundaries; see the [cancellation guidance](.github/copilot-instructions.md#cancellation).
+
 ## CloudForge product
 
 This repository owns the Windows Code OSS desktop, its built-in TypeScript extension, product identity, and installer. [CloudForge Backend](https://github.com/fXrazor/cloudforge-backend) owns the Rust service, workspace authorization, and guarded filesystem and process operations. The installer bundles the matching Rust executable as a child process supervised by Code OSS.
@@ -28,7 +30,7 @@ Prefer supported Workbench extension contributions for the UI. Keep workspace gr
 Read the [repository map](docs/cloudforge/repository-map.md) and [service artifact staging guide](docs/cloudforge/service-artifact.md) for the additional build-tool work. The absolute local links above resolve from linked worktrees as well as the main checkout. The user's current explicit instructions supersede historical approval notes.
 
 - Check the current branch, commit, and working tree before editing. Orca can supply an isolated worktree already; reuse it. Give parallel editing agents separate worktrees and scoped files. Preserve existing changes in the service checkout.
-- Keep the pinned baseline `a3cabfed1ada486415b1d3b4fff66bb2d47771ac` identifiable. Test any upstream update as a separate change.
+- Keep the pinned upstream baseline `7c72ad73f2ddda8ff3036e6e7ec7d6e1e5e7295e` (1.152, synced 20 Dec 2026; previous baseline `a3cabfed1ada486415b1d3b4fff66bb2d47771ac`, 1.148) identifiable. Test any upstream update as a separate change.
 - Use the Node version in `.nvmrc` and pnpm version in `package.json`. Install dependencies only when needed, with `corepack pnpm install --frozen-lockfile`. Never share `node_modules` across worktrees.
 - Use Context7 for current library, framework, SDK, API, and CLI documentation: resolve the library ID first, then query the specific concept. Source-only review of this fork can use the pinned implementation directly.
 - Follow the upstream validation guidance below. Run the smallest checks appropriate to the change; documentation work does not require rebuilding Code OSS. Distinguish newly verified results from results inherited from another handoff.

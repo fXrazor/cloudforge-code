@@ -189,6 +189,7 @@ import { describeTargets, formatDeploymentResult, formatPreparedDeployment, isSt
 import { buildRunExport, diagnosticViews, jobStatus, logEntries, mergeEvents, progressFromEvents, rawEventLines, resourceTimings, stageTimeline } from './deploy/deployObservability';
 import { cancelledRun, describeRunState, formatDuration, parseRunHistory, planCheck, readinessChecks, recordRun, reviewGate, riskyChanges, runFromProgress, runStats, secondsLeft, type DeploymentCenterState, type DeploymentPhase, type ReviewedPlan, type RunRecord } from './deploy/deploymentCenterModel';
 import { varFileChoices } from './deploy/varFileChoice';
+import { ENGINE_CHOICES, effectiveEngine, engineChoiceKey, engineChoiceProblem, engineName, parseEngineChoice, type EngineChoice, type EngineName } from './deploy/engineChoice';
 import {
 	createCoordinatorRequestKey,
 	isCoordinatorBatchActive,
@@ -2004,10 +2005,13 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	async function inspectArchitectureDependenciesOutcome(workspaceId: string, architectureId: string, sourceRevision: string) {
+		// The chosen engine decides which registry host unqualified sources (`hashicorp/azurerm`) resolve to.
+		const engine = effectiveEngine(engineChoiceFor(architectureId));
 		const result = await callService<unknown>('inspectDependencies', {
 			workspaceId,
 			architectureId,
 			expectedSourceRevision: sourceRevision,
+			...(engine ? { engine } : {}),
 		});
 		if (!result.ok) {
 			return { ok: false as const, code: result.error.code };
@@ -2086,17 +2090,66 @@ export function activate(context: ExtensionContext): void {
 	}
 
 	let detectedEngineLabel: string | undefined;
+	let detectedEngineVersions = new Map<EngineName, string | undefined>();
 	async function detectLocalEngines() {
 		const result = await callService<unknown>('detectEngines', {});
 		if (!result.ok) {
 			return [];
 		}
 		const engines = parseDetectedEngines(result.value);
+		detectedEngineVersions = new Map(engines.filter(item => item.status === 'available').map(item => [item.engine, item.version]));
 		const available = engines.find(item => item.status === 'available');
 		if (available) {
 			detectedEngineLabel = `${available.engine === 'openTofu' ? 'OpenTofu' : 'Terraform'}${available.version ? ` ${available.version}` : ''}`;
 		}
 		return engines;
+	}
+
+	/** The engine picked for an architecture (Studio Deploy tab, Deployment Center, Command Palette). */
+	function engineChoiceFor(architectureId: string | undefined): EngineChoice {
+		return architectureId ? parseEngineChoice(context.workspaceState.get(engineChoiceKey(architectureId))) : 'auto';
+	}
+
+	/** Engine label for the Deployment Center: the fixed choice, or the first installed engine on Auto. */
+	function engineLabelFor(architectureId: string | undefined): string | undefined {
+		const choice = engineChoiceFor(architectureId);
+		if (choice === 'auto') {
+			return detectedEngineLabel;
+		}
+		const version = detectedEngineVersions.get(choice);
+		return `${engineName(choice)}${version ? ` ${version}` : detectedEngineVersions.size ? ' (not installed)' : ''}`;
+	}
+
+	let onEngineChoiceChangedHook: ((architectureId: string, choice: EngineChoice) => void) | undefined;
+	async function setEngineChoice(architectureId: string, choice: EngineChoice): Promise<void> {
+		await context.workspaceState.update(engineChoiceKey(architectureId), choice === 'auto' ? undefined : choice);
+		onEngineChoiceChangedHook?.(architectureId, choice);
+	}
+
+	async function pickEngineChoice(architectureId: string, architectureName: string): Promise<EngineChoice | undefined> {
+		if (!detectedEngineVersions.size) {
+			await detectLocalEngines();
+		}
+		const current = engineChoiceFor(architectureId);
+		const installed = [...detectedEngineVersions.keys()];
+		const items = ENGINE_CHOICES.map(choice => ({
+			label: choice === 'auto' ? l10n.t('Auto') : engineName(choice),
+			description: choice === 'auto'
+				? l10n.t('From the lock file, OpenTofu by default')
+				: detectedEngineVersions.has(choice) ? detectedEngineVersions.get(choice) ?? l10n.t('installed') : l10n.t('not installed'),
+			detail: engineChoiceProblem(choice, installed),
+			choice,
+			picked: choice === current,
+		}));
+		const picked = await window.showQuickPick(items, {
+			title: l10n.t('Engine for {0}', architectureName),
+			placeHolder: l10n.t('Which CLI plans and deploys this architecture? Switching may need Init Providers for the new engine.'),
+		});
+		if (!picked) {
+			return undefined;
+		}
+		await setEngineChoice(architectureId, picked.choice);
+		return picked.choice;
 	}
 
 	async function runArchitectureEngineValidate(
@@ -2105,6 +2158,7 @@ export function activate(context: ExtensionContext): void {
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
 	) {
+		engine = effectiveEngine(engineChoiceFor(architectureId), engine);
 		// A canvas opened before the service reconnected holds old ids: recover them the way saves do.
 		const { result } = await callWritable({ workspaceId, architectureId }, target => callService<unknown>('runEngineValidate', {
 			...target,
@@ -2140,6 +2194,7 @@ export function activate(context: ExtensionContext): void {
 		cloud: 'linked' | 'off' = 'linked',
 		retryInit = true
 	) {
+		engine = effectiveEngine(engineChoiceFor(architectureId), engine);
 		const cloudProviders = cloud === 'linked' ? await linkedPlanProviders(workspaceId) : [];
 		// A canvas opened before the service reconnected holds old ids: recover them the way saves do.
 		const { result, target } = await callWritable({ workspaceId, architectureId }, scope => callService<unknown>('runEnginePlan', {
@@ -2217,10 +2272,12 @@ export function activate(context: ExtensionContext): void {
 		architectureId: string,
 		sourceRevision: string
 	) {
+		const engine = effectiveEngine(engineChoiceFor(architectureId));
 		const result = await callService<unknown>('checkOfflineMirrorReadiness', {
 			workspaceId,
 			architectureId,
 			expectedSourceRevision: sourceRevision,
+			...(engine ? { engine } : {}),
 		});
 		if (!result.ok) {
 			return undefined;
@@ -2234,6 +2291,7 @@ export function activate(context: ExtensionContext): void {
 		sourceRevision: string,
 		engine?: 'openTofu' | 'terraform'
 	) {
+		engine = effectiveEngine(engineChoiceFor(architectureId), engine);
 		const proceed = l10n.t('Initialize & Download Providers');
 		const choice = await window.showWarningMessage(
 			l10n.t('Initialize providers for {0}?', currentArchitectureName),
@@ -2339,6 +2397,7 @@ export function activate(context: ExtensionContext): void {
 			...(workspaceName ? { environment: workspaceName } : {}),
 			...(safeSummary ? { targetSummary: safeSummary } : {}),
 			...(safeState ? { stateSummary: safeState } : {}),
+			engineChoice: engineChoiceFor(architectureId),
 		};
 	}
 
@@ -2386,6 +2445,7 @@ export function activate(context: ExtensionContext): void {
 		engine?: 'openTofu' | 'terraform',
 		createLockFile?: boolean
 	) {
+		engine = effectiveEngine(engineChoiceFor(architectureId), engine);
 		const result = await callService<unknown>('runEngineInitOffline', {
 			workspaceId,
 			architectureId,
@@ -3264,6 +3324,7 @@ export function activate(context: ExtensionContext): void {
 		onRunEngineInitOffline: runArchitectureEngineInitOffline,
 		onLoadDeployContext: loadArchitectureDeployContext,
 		onSelectVarFile: (architectureId, varFile) => onVarFileSelectedHook?.(architectureId, varFile),
+		onSetEngineChoice: (architectureId, choice) => { void setEngineChoice(architectureId, choice); },
 		onOpenCloudAccounts: async targetProvider => { await commands.executeCommand('cloudforge.openCloudAccounts', targetProvider); },
 		async onExportArtifact(format, suggestedFileName, content, encoding) {
 			const folder = workspace.workspaceFolders?.[0]?.uri;
@@ -3718,6 +3779,10 @@ export function activate(context: ExtensionContext): void {
 	let tfSaveRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 	const isTerraformUri = (uri: Uri) => {
 		const lower = uri.path.toLowerCase();
+		// `terraform init` writes module copies under .terraform; they are not the architecture's files.
+		if (lower.includes('/.terraform/') || lower.includes('/.terragrunt-cache/')) {
+			return false;
+		}
 		return lower.endsWith('.tf') || lower.endsWith('.tf.json') || lower.endsWith('.tfvars') || lower.endsWith('.tfvars.json');
 	};
 	const scheduleTfRefresh = () => {
@@ -3978,7 +4043,7 @@ export function activate(context: ExtensionContext): void {
 			...(deployNotice ? { notice: deployNotice } : {}),
 			...(effectiveVerification ? { targetVerification: effectiveVerification } : {}),
 			...(effectiveState ? { stateSummary: effectiveState } : {}),
-			...(detectedEngineLabel ? { engineLabel: detectedEngineLabel } : {}),
+			...(engineLabelFor(graph?.architectureId) ? { engineLabel: engineLabelFor(graph?.architectureId) } : {}),
 			...(inputSummary ? { inputSummary } : {}),
 			...(varFiles ? { varFiles } : {}),
 			...(selectedVarFile ? { selectedVarFile } : {}),
@@ -4393,11 +4458,11 @@ export function activate(context: ExtensionContext): void {
 		const selectedVarFile = selectedVarFileByArch.get(activeGraph.architectureId);
 		const variableFiles = selectedVarFile ? [selectedVarFile] : [];
 		const cloudProviders = await buildCoordinatorCloudProviders(activeGraph.workspaceId, effectiveVerification);
-		const engine = detectedEngineLabel?.startsWith('OpenTofu')
+		const engine = effectiveEngine(engineChoiceFor(activeGraph.architectureId), detectedEngineLabel?.startsWith('OpenTofu')
 			? 'openTofu'
 			: detectedEngineLabel?.startsWith('Terraform')
 				? 'terraform'
-				: undefined;
+				: undefined);
 
 		const res = await callService<unknown>('coordinatorStartRun', {
 			workspaceId: activeGraph.workspaceId,
@@ -4773,7 +4838,7 @@ export function activate(context: ExtensionContext): void {
 				workspaceId: project.workspaceId,
 				architectureId: item.architectureId,
 				expectedSourceRevision: archGraph.sourceRevision,
-				...(engine ? { engine } : {}),
+				...(effectiveEngine(engineChoiceFor(item.architectureId), engine) ? { engine: effectiveEngine(engineChoiceFor(item.architectureId), engine) } : {}),
 				target: {
 					terraformWorkspace,
 					variableFiles,
@@ -4992,6 +5057,13 @@ export function activate(context: ExtensionContext): void {
 		void loadDeployAccounts();
 	}
 	onVarFileSelectedHook = setSelectedVarFileForArchitecture;
+	onEngineChoiceChangedHook = () => {
+		// A plan reviewed with the other engine no longer matches what Deploy would run.
+		invalidateDeployReview(false);
+		void loadDeployAccounts();
+		// Unqualified provider sources resolve to the chosen engine's registry, so the Providers view changes too.
+		void providersView.refresh();
+	};
 
 	/** Target verification and account display names for Deployment Center and Studio, with stale-response protection. */
 	async function loadDeployAccounts(): Promise<void> {
@@ -5207,6 +5279,7 @@ export function activate(context: ExtensionContext): void {
 		let view: DeploymentView = { architectureId: graph.architectureId, architectureName: currentArchitectureName, destroy, stage: 'planning', targets: [], changes: [], planDiagnostics: [], times: { planStarted: Date.now() } };
 		const showView = (next: DeploymentView) => { view = next; canvas.postDeployment(view); };
 		showView(view);
+		const deployEngine = effectiveEngine(engineChoiceFor(graph.architectureId));
 		const prepared = await window.withProgress(
 			{
 				location: { viewId: 'cloudforge.deploy' },
@@ -5222,6 +5295,7 @@ export function activate(context: ExtensionContext): void {
 				...(cloudProviders.length ? { cloudProviders } : {}),
 				...(destroy ? { destroy: true } : {}),
 				...(effectiveVarFile ? { varFile: effectiveVarFile } : {}),
+				...(deployEngine ? { engine: deployEngine } : {}),
 			})
 		);
 		if (isStale()) { return undefined; }
@@ -5711,6 +5785,7 @@ export function activate(context: ExtensionContext): void {
 			return;
 		}
 		if (action === 'refreshSharedRuns') { void refreshCoordinatorRuns(); return; }
+		if (action === 'chooseEngine') { void commands.executeCommand('cloudforge.deploy.chooseEngine'); return; }
 		if (action === 'graph') { void deployPlanPanel.show(); return; }
 		if (action === 'log') { deployOutput.show(true); return; }
 		if (action === 'export') { void exportRun(); return; }
@@ -5784,6 +5859,14 @@ export function activate(context: ExtensionContext): void {
 			}
 		}),
 		commands.registerCommand('cloudforge.openDeploymentCenter', () => commands.executeCommand('cloudforge.deploy.focus')),
+		commands.registerCommand('cloudforge.deploy.chooseEngine', async () => {
+			const graph = provider.getGraph();
+			if (!graph) {
+				void window.showInformationMessage(l10n.t('Open an architecture in CloudForge Project to choose its engine.'));
+				return;
+			}
+			await pickEngineChoice(graph.architectureId, currentArchitectureName);
+		}),
 		commands.registerCommand('cloudforge.deploy.plan', () => {
 			const graph = provider.getGraph();
 			if (graph) {
@@ -6336,7 +6419,8 @@ export function activate(context: ExtensionContext): void {
 			for (const [index, item] of items.entries()) {
 				const label = `${shortProviderName(item.address)} ${item.version}`;
 				progress.report({ message: l10n.t('{0} ({1} of {2})', label, index + 1, items.length), increment: index ? 100 / items.length : 0 });
-				const downloaded = await callService<unknown>('downloadProviderPackage', { address: item.address, version: item.version, platforms: [...platforms] });
+				const downloadEngine = effectiveEngine(engineChoiceFor(provider.getGraph()?.architectureId));
+				const downloaded = await callService<unknown>('downloadProviderPackage', { address: item.address, version: item.version, platforms: [...platforms], ...(downloadEngine ? { engine: downloadEngine } : {}) });
 				if (!downloaded.ok && downloaded.error.code !== 'ALREADY_EXISTS') {
 					failed.push(label + ': ' + providerErrorMessage(downloaded.error.code));
 					continue;
@@ -8077,7 +8161,7 @@ export function activate(context: ExtensionContext): void {
 		}
 		return { ok: true as const, architectureId: architecture.architectureId, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
 	};
-	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string }[]) => {
+	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string; readonly change?: 'create' | 'update' }[]) => {
 		const project = templatesController.current;
 		const graph = provider.getGraph();
 		if (!project || !graph || graph.workspaceId !== project.workspaceId || graph.architectureId !== templatesController.activeArchitectureId) {
@@ -8103,7 +8187,12 @@ export function activate(context: ExtensionContext): void {
 			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
 		}
 		const preview = parseSaveAllPreview(previewed.result.value);
-		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
+		// A new file must be new, and an existing one may only gain lines: the add never rewrites what is there.
+		const planned = new Map(files.map(file => [file.fileName.toLowerCase(), file.change ?? 'create']));
+		if (!preview || preview.files.length !== files.length || preview.files.some(file => {
+			const change = planned.get(file.fileName.toLowerCase());
+			return !change || (change === 'create' ? !file.created : file.created || file.removedLines > 0);
+		})) {
 			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
 		}
 		// Restore Center: checkpoint first, so the whole import can be reversed as one step.

@@ -1,3 +1,4 @@
+import { engineForChoice, type DeployEngineChoice } from './deployCopy.ts';
 import { IdentityReviewDialog } from './IdentityReviewDialog.tsx';
 import { patternResources, type IdentityPattern } from './identityPatterns.ts';
 import { directoryLookup } from './identityCatalogue.ts';
@@ -13,7 +14,7 @@ import { VariablePanel } from './VariablePanel.tsx';
 import { InputContext, useStudioInputs } from './StudioInputs.tsx';
 import { exportableArchitecture } from './variables.ts';
 import type { ShapeId } from './shapes.ts';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { catalogRevision, clearFormAttributes, ensureTypes, subscribeCatalog } from './cloudlab-core/catalog/index.ts';
 import { additionalBlocks, requiredBlockInstances } from './formDefinition.ts';
 import { registerLiveFormSchema } from './providerCatalogue.ts';
@@ -38,7 +39,6 @@ import { ResourceWorkspace } from './ResourceWorkspace.tsx';
 import { StudioRestoreDialog } from './StudioRestoreDialog.tsx';
 import { ResourceCatalogue } from './ResourceCatalogue.tsx';
 import { DesignCanvas } from './DesignCanvas.tsx';
-import { TechnicalGraph } from './TechnicalGraph.tsx';
 import { defaultGraphPresentation, graphEditAllowed, graphPresentationReducer, parseGraphPresentation, serialiseGraphPresentation } from './graphPresentation.ts';
 import { estateArchitecture } from './estateFixture.ts';
 import { globeSampleArchitecture } from './globe/globeFixture.ts';
@@ -46,11 +46,16 @@ import { hubSpokeArchitecture } from './graphFixtures.ts';
 import { CodePanel } from './CodePanel.tsx';
 import { warmCodeEditor, type RevealCode } from './CodeEditor.tsx';
 import { ModuleImport, type ModuleReference } from './ModuleImport.tsx';
-import { loadCatalogue, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
+import { loadCatalogue, paletteEntries, registerServiceTypes, withCatalogueIcons } from './catalogue.ts';
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
-import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2, LogOut, Rocket, History } from 'lucide-react';
+import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2, LogOut, Rocket, History, Trash2 } from 'lucide-react';
+import { ElementAppearance } from './ElementAppearance.tsx';
+
+function drawingKindLabel(item: BoardItem): string {
+	return { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
+}
 import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
@@ -62,7 +67,6 @@ import { pinStep, sessionStepRows, type SessionPin } from './stepLabels.ts';
 import { nextFreeRange, subnetRangeFieldBinding, subnetSeedSettings } from './networkAddressing.ts';
 import { bindingKey } from './fieldBindings.ts';
 import { DeployPanel } from './DeployPanel.tsx';
-import { DeploymentCentre } from './DeploymentCentre.tsx';
 import { visualDescendants, visualResourcePlacement } from './resourceHierarchy.ts';
 import { scopeForCaption } from './frameScope.ts';
 import { applyPolicy, policyKind, type Json } from './policyDocuments.ts';
@@ -94,6 +98,10 @@ import { OrganiseFilesDialog } from './OrganiseFilesDialog.tsx';
 import { downloadSvg, presentationSvg } from './exportPresentation.ts';
 import { isLibraryIconPath } from './iconLibrary.ts';
 import { applyBundleLayout, buildProjectBundle, bundleConflicts, parseBundledArchitecture, readProjectBundle, toBase64 } from './projectBundle.ts';
+
+// Loaded on first use so they stay out of the code the Studio parses when it opens.
+const TechnicalGraph = lazy(() => import('./TechnicalGraph.tsx').then(module => ({ default: module.TechnicalGraph })));
+const DeploymentCentre = lazy(() => import('./DeploymentCentre.tsx').then(module => ({ default: module.DeploymentCentre })));
 
 /** A template layout from the host, waiting for the resources the template added. */
 interface PendingTemplateLayout {
@@ -599,14 +607,18 @@ export function Studio() {
 		() => [...hostFindings, ...architectureDiagnostics(architecture, liveSchemas)],
 		[hostFindings, architecture, liveSchemas]
 	);
-	const availableEngine = useMemo(
-		() => detectedEngines.find(item => item.status === 'available')?.engine,
-		[detectedEngines]
-	);
 	const installedEngines = useMemo(
 		() => detectedEngines.filter(item => item.status === 'available').map(item => item.engine),
 		[detectedEngines]
 	);
+	// The Deploy tab's engine choice: a fixed engine runs only when installed; Auto lets the service read the lock file.
+	const [engineChoice, setEngineChoiceState] = useState<DeployEngineChoice>('auto');
+	const availableEngine = useMemo(() => engineForChoice(engineChoice, installedEngines), [engineChoice, installedEngines]);
+	const requestEngine = engineChoice === 'auto' ? undefined : availableEngine;
+	const chooseEngine = useCallback((choice: DeployEngineChoice) => {
+		setEngineChoiceState(choice);
+		hostBridge.post({ type: 'setEngineChoice', choice });
+	}, [hostBridge]);
 
 	useEffect(() => {
 		if (!hostBridge.isHosted) {
@@ -1232,6 +1244,9 @@ export function Studio() {
 					setDeployTargetSummary(incoming.targetSummary);
 					setDeployStateSummary(incoming.stateSummary);
 					setIsLinkedRepository(incoming.isLinkedRepository);
+					if (incoming.engineChoice) {
+						setEngineChoiceState(incoming.engineChoice);
+					}
 					if ('selectedVarFile' in incoming) {
 						setSelectedVarFile(incoming.selectedVarFile && incoming.varFiles.includes(incoming.selectedVarFile) ? incoming.selectedVarFile : undefined);
 					} else {
@@ -1679,8 +1694,8 @@ export function Studio() {
 			return;
 		}
 		setValidating(true);
-		hostBridge.post(availableEngine ? { type: 'requestEngineValidate', engine: availableEngine } : { type: 'requestEngineValidate' });
-	}, [hostBridge, availableEngine]);
+		hostBridge.post(requestEngine ? { type: 'requestEngineValidate', engine: requestEngine } : { type: 'requestEngineValidate' });
+	}, [hostBridge, requestEngine]);
 
 	const runHostEnginePlan = useCallback(() => {
 		if (!hostBridge.isHosted) {
@@ -1689,26 +1704,26 @@ export function Studio() {
 		setPlanning(true);
 		hostBridge.post({
 			type: 'requestEnginePlan',
-			...(availableEngine ? { engine: availableEngine } : {}),
+			...(requestEngine ? { engine: requestEngine } : {}),
 			...(selectedVarFile ? { varFile: selectedVarFile } : {}),
 		});
-	}, [hostBridge, availableEngine, selectedVarFile]);
+	}, [hostBridge, requestEngine, selectedVarFile]);
 
 	const runHostEngineInit = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
 		setInitializingProviders(true);
-		hostBridge.post(availableEngine ? { type: 'requestEngineInit', engine: availableEngine } : { type: 'requestEngineInit' });
-	}, [hostBridge, availableEngine]);
+		hostBridge.post(requestEngine ? { type: 'requestEngineInit', engine: requestEngine } : { type: 'requestEngineInit' });
+	}, [hostBridge, requestEngine]);
 
 	const runHostEngineInitOffline = useCallback(() => {
 		if (!hostBridge.isHosted) {
 			return;
 		}
 		setInitializingOffline(true);
-		hostBridge.post(availableEngine ? { type: 'requestEngineInitOffline', engine: availableEngine } : { type: 'requestEngineInitOffline' });
-	}, [hostBridge, availableEngine]);
+		hostBridge.post(requestEngine ? { type: 'requestEngineInitOffline', engine: requestEngine } : { type: 'requestEngineInitOffline' });
+	}, [hostBridge, requestEngine]);
 
 	const runHostFormatArchitecture = useCallback(() => {
 		if (!hostBridge.isHosted) {
@@ -2603,19 +2618,21 @@ export function Studio() {
 	} : undefined;
 
 	const addItem = useCallback((kind: BoardItem['kind'], position: Position, caption?:string, shape?: ShapeId, icon?: string) => {
-		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return; }
-		if (kind === 'icon' && !isLibraryIconPath(icon)) { return; }
+		if (modeRef.current !== 'visual') { setMessage('Switch to Architecture to add a drawing.'); return undefined; }
+		if (kind === 'icon' && !isLibraryIconPath(icon)) { return undefined; }
 		const id = crypto.randomUUID();
-		const text = { frame: 'New section', note: 'Add an architecture note', text: 'Architecture annotation', shape: 'Label', ink: '', icon: '' }[kind];
+		// Notes, text and shapes start empty like Miro; the canvas opens the text editor on notes and text.
+		const text = { frame: 'New section', note: '', text: '', shape: '', ink: '', icon: '' }[kind];
 		// Icons sit centred on the drop point like resource nodes, at resource-icon size.
 		const size = kind === 'frame' ? { width: 600, height: 380 } : kind === 'icon' ? { width: 72, height: 72 } : { width: 220, height: 140 };
 		const at = kind === 'icon' ? { x: position.x - size.width / 2, y: position.y - size.height / 2 } : position;
 		dispatch({ type: 'addItem', item: {
-			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text:caption??text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
+			id, kind, shape, ...(kind === 'icon' ? { icon } : {}), text: kind === 'shape' ? text : caption ?? text, ...(kind === 'frame' && scopeForCaption(caption) ? { scope: scopeForCaption(caption) } : {}), positions: { visual: at, technical: at },
 			...size, members: []
 		} });
 		setSelectedId(id);
 		setOverview(false); setInspectorCategory('resources'); setDetailTab('form');
+		return id;
 	}, []);
 
 	function importModule(reference: ModuleReference) {
@@ -2715,7 +2732,7 @@ export function Studio() {
 								<div><button type="button" className="primary-button" onClick={() => openOrganise()}>Organise files…</button><button type="button" className="quiet-button" onClick={dismissOrganiseAdvice}>Not now</button></div>
 							</aside>
 						)}
-						{centreShown && deployment ? <DeploymentCentre deployment={deployment} architecture={architecture} theme={theme} onClose={() => setDeploymentOpen(false)}
+						<Suspense fallback={null}>{centreShown && deployment ? <DeploymentCentre deployment={deployment} architecture={architecture} theme={theme} onClose={() => setDeploymentOpen(false)}
 							onPlanAgain={deployment.destroy ? runHostDestroy : runHostDeploy}
 							onShowInDesign={id => { setDeploymentOpen(false); openResource(id); void flow?.fitView({ nodes: [{ id }], padding: 0.5, maxZoom: 1.2 }); }} /> :
 						mode === 'technical' ? <TechnicalGraph architecture={architecture} fileValues={sourceValues} theme={theme} presentation={graphPresentation} onPresentation={presentGraph}
@@ -2732,8 +2749,8 @@ export function Studio() {
 							onOpenShapes={openShapes} ink={ink} onInkChange={setInk} onAddItem={addItem} onAddResource={addResource}
 							onSaveSelectionAsTemplate={hostBridge.isHosted && hostSnapshot ? saveSelectionAsTemplate : undefined}
        onAddCatalogue={(type, provider, position, parentId) => {
-        void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
-       }} />}
+        void loadCatalogue(provider).then(snapshot => { const entry = snapshot.entries.find(entry => entry.type === type) ?? paletteEntries(provider, snapshot.entries).find(entry => entry.type === type); if (entry) { addCatalogueResource(entry,provider,position,parentId); } }).catch(() => setMessage('Unable to load the provider catalogue.'));
+       }} />}</Suspense>
 						{startContext && drawing && sketch && <SketchBar name={sketch.name} savedAt={sketch.savedAt} saving={sketchSaving} error={sketchError} projectName={startContext.projectOpen ? startContext.projectName ?? 'this project' : undefined} onRename={renameSketch} onMakeProject={() => { setSetupError(''); setSetupOpen(true); }} onSaveToProject={openSave} onBack={closeSketch} />}
 						{startContext && !drawing && <StartScreen context={startContext}
 							sketches={{
@@ -2776,7 +2793,7 @@ export function Studio() {
 						<div className="form-action-row"><span className="form-action-spacer" />{hostBridge.isHosted && hasSourceById[selected.id] && <button aria-label="Open Terraform source" title="Open Terraform source in editor" onClick={() => hostBridge.post({ type: 'openSource', nodeId: selected.id })}><FileCode2 /></button>}<button aria-label="Open focused resource workspace" title="Open focused resource workspace" onClick={() => openDetails(selected.id)}><PanelsTopLeft /></button><button aria-label="Focus selected resource" title="Focus selected resource" onClick={() => { void flow?.fitView({ nodes: [{ id: selected.id }], padding: 0.5, maxZoom: 1.5 }); }}><Scan /></button></div>
      </>}
      <div className={'inspector-content'+(detailTab==='code'&&inspectorCategory==='resources'?' inspector-content-code':'')+(detailTab==='history'?' inspector-content-history':'')}>
-     {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => { if (/^[0-9a-f]{32}$/.test(stepId)) { setStudioRestore({ revisionId: stepId, scopeKey: autoSaveScopeKey(hostSnapshot) }); } else { hostBridge.post({ type: 'revertHistoryStep', stepId }); } }} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : detailTab === 'deploy' ? <DeployPanel deployment={deployment ? { stage: deployment.stage, destroy: deployment.destroy } : undefined} onOpenDeploymentCentre={() => setDeploymentOpen(true)} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, initializingProviders, isLinkedRepository, varFiles: deployVarFiles, autoVarFiles: deployAutoVarFiles, selectedVarFile, deployEnvironment, deployTargetSummary, deployStateSummary, onSelectVarFile: selectDeployVarFile, onOpenSourceFile: openDeploySourceFile, onOpenCloudAccounts: openDeployCloudAccounts, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInit: runHostEngineInit, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
+     {detailTab === 'history' ? <><SessionSteps rows={sessionStepRows(history)} onJump={index => dispatch({ type: 'jumpTo', index })} pins={sessionPins} onPin={index => setSessionPins(pins => pinStep(pins, history, index))} onOpenPin={pin => dispatch({ type: 'applyContent', architecture: pin.architecture, label: `Went back to pin: ${pin.label}` })} onUnpin={id => setSessionPins(pins => pins.filter(pin => pin.id !== id))}/><HistoryPanel state={recoveryHistory} live={liveProjection} onRefresh={() => hostBridge.post({ type: 'requestRecoveryHistory' })} onUndo={stepId => { if (/^[0-9a-f]{32}$/.test(stepId)) { setStudioRestore({ revisionId: stepId, scopeKey: autoSaveScopeKey(hostSnapshot) }); } else { hostBridge.post({ type: 'revertHistoryStep', stepId }); } }} onOpenFile={hostBridge.isHosted ? (fileName, stepId) => hostBridge.post({ type: 'compareHistoryFile', fileName, ...(stepId ? { stepId } : {}) }) : undefined} onOpenRestoreCenter={hostBridge.isHosted ? revisionId => hostBridge.post({ type: 'openRestoreCenter', ...(revisionId ? { revisionId } : {}) }) : undefined}/></> : detailTab === 'issues' ? <IssuesPanel architecture={architecture} findings={findings} onReveal={revealIssue} guidance={architectureGuidance} onGuidanceAction={handleGuidanceAction} severityFilter={issueFilter} onSeverityFilterChange={setIssueFilter} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, validating, planning, initializingOffline, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : detailTab === 'deploy' ? <DeployPanel deployment={deployment ? { stage: deployment.stage, destroy: deployment.destroy } : undefined} onOpenDeploymentCentre={() => setDeploymentOpen(true)} host={hostBridge.isHosted ? { isHosted: true, hasWorkspace: !!hostSnapshot, sourceRevision: hostSnapshot?.sourceRevision, validationRun, engineReport, enginePlanReport, dependencyReport, exportAuditReport, offlineMirrorReadiness, engineInitReport, availableEngine, installedEngines, engineChoice, onSetEngineChoice: chooseEngine, validating, planning, initializingOffline, initializingProviders, isLinkedRepository, varFiles: deployVarFiles, autoVarFiles: deployAutoVarFiles, selectedVarFile, deployEnvironment, deployTargetSummary, deployStateSummary, onSelectVarFile: selectDeployVarFile, onOpenSourceFile: openDeploySourceFile, onOpenCloudAccounts: openDeployCloudAccounts, onRunValidation: runHostValidation, onRunEngineValidate: runHostEngineValidate, onOpenLocation: openIssueLocation, onRunEnginePlan: runHostEnginePlan, onRunEngineInit: runHostEngineInit, onRunEngineInitOffline: runHostEngineInitOffline, onFormatArchitecture: runHostFormatArchitecture, onExportPortableBundle: runHostExportPortableBundle, onUpgradeProvider: runHostUpgradeProvider, onDeploy: runHostDeploy, onDestroy: runHostDestroy, localErrors: findings.filter(finding => finding.severity === 'error').length, localWarnings: findings.filter(finding => finding.severity === 'warning').length } : undefined}/> : inspectorCategory === 'variables' || inspectorCategory === 'outputs' ? null : <>
 
 					{detailTab === 'code' && !selected ? null : overview ? (
 						<ArchitectureOverview architecture={architecture} onSelect={id => { setSelectedId(id); setOverview(false); setDetailTab('form'); }} onUpdateSetting={(id, name, value) => { const resource = architecture.resources.find(item => item.id === id); if (resource) { dispatch({ type: 'update', id, patch: { settings: { ...resource.settings, [name]: value } } }); } }} />
@@ -2792,10 +2809,10 @@ export function Studio() {
 						</FieldIssuesContext.Provider>
 					) : selectedItem ? (
 						<div className="board-item-inspector">
-							<h2>{selectedItem.kind === 'frame' ? 'Frame' : 'Design Element'}</h2>
-							<label>Text<textarea disabled={selectedItem.canvasLocked} value={selectedItem.text} onChange={event => dispatch({ type: 'updateItem', id: selectedItem.id, patch: { text: event.target.value } })} /></label>
-							<p className="muted">Drag to move. Select the element to resize it on the canvas.</p>
-							<button className="delete-button" disabled={selectedItem.canvasLocked} onClick={() => { dispatch({ type: 'deleteItem', id: selectedItem.id }); setSelectedId(''); }}>Delete Element</button>
+							<h2>{drawingKindLabel(selectedItem)}</h2>
+							{selectedItem.canvasLocked ? <p className="muted">This element is locked. Unlock it from the canvas bar or with Ctrl+L to edit it.</p> : <ElementAppearance item={selectedItem} ids={[selectedItem.id]} dispatch={dispatch}/>}
+							<p className="muted">Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</p>
+							<button className="delete-button" disabled={selectedItem.canvasLocked} onClick={() => { dispatch({ type: 'deleteItem', id: selectedItem.id }); setSelectedId(''); }}><Trash2 size={13} aria-hidden="true"/>Delete {drawingKindLabel(selectedItem).toLowerCase()}</button>
 						</div>
 					) : <div className="empty-inspector"><h2>Select an element</h2><p>Choose a resource, note, text, shape or frame on the canvas.</p></div>}
      </>}

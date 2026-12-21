@@ -85,13 +85,13 @@ try {
     }
 
     $sample = $product.builtInExtensions | Where-Object name -eq 'ms-vscode.js-debug'
-    if ($sample.version -ne '1.140.1' -or $sample.vsix -ne '.build/cloudforge/ms-vscode.js-debug.1.140.1.vsix') {
+    if ($sample.version -ne '1.151.0' -or $sample.vsix -ne '.build/cloudforge/ms-vscode.js-debug.1.151.0.vsix') {
         throw 'The package must declare the reviewed JavaScript Debugger VSIX.'
     }
     $vsix = Join-Path $repo $sample.vsix
     if (-not (Test-Path -LiteralPath $vsix -PathType Leaf)) {
         New-Item -ItemType Directory -Path (Split-Path -Parent $vsix) -Force | Out-Null
-        Invoke-WebRequest -Uri 'https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/ms-vscode.js-debug.1.140.1.vsix' -OutFile $vsix -TimeoutSec 60
+        Invoke-WebRequest -Uri 'https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/ms-vscode.js-debug.1.151.0.vsix' -OutFile $vsix -TimeoutSec 60
     }
     $vsixHash = (Get-FileHash -LiteralPath $vsix).Hash.ToLowerInvariant()
     if ($vsixHash -cne $sample.sha256) {

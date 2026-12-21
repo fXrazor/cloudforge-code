@@ -5,7 +5,7 @@
 import type { Architecture, Provider, Resource, ResourceBlock } from './model.ts';
 import type { VariableDefinition } from './variables.ts';
 import { resourceDefinition } from './fixture.ts';
-import { bindingKey, fieldTargetPath } from './fieldBindings.ts';
+import { bindingKey, bindingTarget, fieldTargetPath } from './fieldBindings.ts';
 import { resourceAncestors } from './resourceHierarchy.ts';
 
 export type Ipv4Range = { start: number; end: number; prefix: number; aligned: boolean };
@@ -190,7 +190,9 @@ export function evaluateCidrExpression(expr: string, variables?: readonly Variab
 	if (quoted) { return ipv4Range(quoted[1]) ? quoted[1].trim() : undefined; }
 	const varMatch = /^var\.([a-zA-Z_][a-zA-Z0-9_-]*)$/.exec(text);
 	if (varMatch) {
-		const variable = variables?.find(item => item.name === varMatch[1]);
+		const found = variables?.find(item => item.name === varMatch[1]);
+		// The value Terraform uses: a value set for the variable (tfvars), else its default.
+		const variable = found && found.value !== undefined && found.value !== null ? { ...found, defaultValue: found.value } : found;
 		if (!variable || variable.sensitive || variable.defaultValue === undefined || variable.defaultValue === null) { return undefined; }
 		if (typeof variable.defaultValue === 'string') {
 			const raw = variable.defaultValue.trim();
@@ -232,7 +234,7 @@ export function addressRanges(resource: Resource, architecture?: Architecture) {
 	for (const [name, value] of entries) {
 		const targetPath = fieldTargetPath(resource, { kind: 'setting', name }).join('.');
 		const hasExtraExpr = resource.terraformExtras?.attrs[targetPath] !== undefined;
-		const hasBinding = !!resource.fieldBindings?.[bindingKey({ kind: 'setting', name })];
+		const hasBinding = !!resource.fieldBindings?.[bindingKey({ kind: 'setting', name })] || !!resource.resourceRefs?.[bindingKey({ kind: 'setting', name })]?.items?.length;
 		let values: unknown = value;
 		try { values = JSON.parse(value); } catch { /* Legacy CIDR text. */ }
 		const items = (Array.isArray(values) ? values : [values]).filter((item): item is string => typeof item === 'string');
@@ -279,11 +281,31 @@ export function addressRanges(resource: Resource, architecture?: Architecture) {
 			}
 		}
 	}
+	// A list mixing typed ranges and variables: ["10.0.0.0/16", var.extra] or [var.address_space].
+	if (architecture && resource.resourceRefs) {
+		for (const [key, binding] of Object.entries(resource.resourceRefs)) {
+			const target = bindingTarget(key);
+			if (target?.kind !== 'setting' || !binding.items?.length) { continue; }
+			const targetPath = fieldTargetPath(resource, target).join('.');
+			if (!RANGE_FIELDS.includes(targetPath) || seenPaths.has(targetPath)) { continue; }
+			for (const entry of binding.items) {
+				const variable = entry.kind === 'variable' ? variables?.find(item => item.id === entry.variableId) : undefined;
+				const evaluated = entry.kind === 'value' ? (ipv4Range(entry.value) ? entry.value.trim() : undefined)
+					: entry.kind === 'variable' && variable && !entry.path?.length ? evaluateCidrExpression('var.' + variable.name, variables) : undefined;
+				if (evaluated) {
+					seenPaths.add(targetPath);
+					out.push({ name: target.name, value: evaluated, range: ipv4Range(evaluated), ...(entry.kind === 'variable' ? { fromExpression: true } : {}) });
+				}
+			}
+		}
+	}
 	if (architecture && resource.terraformExtras?.attrs) {
 		for (const [attrName, extraValue] of Object.entries(resource.terraformExtras.attrs)) {
 			if (!RANGE_FIELDS.includes(attrName) || seenPaths.has(attrName)) { continue; }
-			if (extraValue && typeof extraValue === 'object' && '$expr' in extraValue && typeof extraValue.$expr === 'string') {
-				const evaluated = evaluateCidrExpression(extraValue.$expr, variables);
+			// `[cidrsubnet(var.address_space, 4, 1)]` arrives as a list of expressions.
+			for (const item of Array.isArray(extraValue) ? extraValue : [extraValue]) {
+				const text = typeof item === 'string' ? JSON.stringify(item) : item && typeof item === 'object' && '$expr' in item && typeof item.$expr === 'string' ? item.$expr : undefined;
+				const evaluated = text ? evaluateCidrExpression(text, variables) : undefined;
 				if (evaluated) {
 					seenPaths.add(attrName);
 					out.push({ name: attrName, value: evaluated, range: ipv4Range(evaluated), fromExpression: true });

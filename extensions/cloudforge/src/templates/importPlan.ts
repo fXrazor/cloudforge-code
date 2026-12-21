@@ -18,12 +18,71 @@ export interface HclFile {
 	readonly contents: string;
 }
 
-/** Assemble a new root module without renaming overrides, JSON, or variable-value files. */
+/** Root module sources the organiser may split. Overrides, JSON and nested paths keep their own files. */
+const isRootSource = (name: string) => /^[^./\\][^/\\]*\.tf$/i.test(name) && !/(?:^|_)override\.tf$/i.test(name);
+
+/** Files every block kind lives in, the way Terraform projects (and Brainboard) lay them out. */
+const STANDARD_FILE: Readonly<Record<string, string>> = {
+	terraform: 'versions.tf',
+	provider: 'providers.tf',
+	variable: 'variables.tf',
+	output: 'outputs.tf',
+	locals: 'locals.tf',
+};
+const STANDARD_ORDER = ['versions.tf', 'providers.tf', 'main.tf', 'locals.tf', 'variables.tf', 'outputs.tf'];
+
+/** A block's text with the comment lines written directly above it. */
+interface SourceBlock {
+	readonly kind: string;
+	readonly text: string;
+}
+
+function blocksWithComments(contents: string, fileName: string): SourceBlock[] {
+	const text = contents.replace(/^\uFEFF/, '');
+	let previous = 0;
+	return scanTerraformBlocks(text, fileName).map(block => {
+		const between = text.slice(previous, block.start);
+		previous = block.end;
+		const lines = between.split(/\r?\n/);
+		// Only the comment lines touching the block belong to it; a blank line ends the run.
+		const comments: string[] = [];
+		for (let i = lines.length - 1; i >= 0; i--) {
+			const line = lines[i].trim();
+			if (i === lines.length - 1 && !line) { continue; }
+			if (/^(?:#|\/\/)/.test(line)) { comments.unshift(lines[i].replace(/\s+$/, '')); continue; }
+			break;
+		}
+		return { kind: block.kind, text: (comments.length ? comments.join('\n') + '\n' : '') + text.slice(block.start, block.end) };
+	});
+}
+
+function sortFiles(files: HclFile[]): HclFile[] {
+	const rank = (name: string) => { const at = STANDARD_ORDER.indexOf(name.toLowerCase()); return at < 0 ? STANDARD_ORDER.length : at; };
+	return files.sort((a, b) => rank(a.fileName) - rank(b.fileName) || a.fileName.localeCompare(b.fileName));
+}
+
+/**
+ * Lays a template out as a new root module: versions.tf, providers.tf, variables.tf and outputs.tf
+ * hold their blocks, resources stay in the file the template put them in (main.tf by default).
+ * Overrides, JSON and variable-value files keep their names.
+ */
 export function templateDraftFiles(files: readonly HclFile[]): HclFile[] {
-	const rootSource = (name: string) => /^[^./\\][^/\\]*\.tf$/i.test(name) && !/(?:^|_)override\.tf$/i.test(name);
-	const sources = files.filter(file => rootSource(file.fileName));
+	const sources = files.filter(file => isRootSource(file.fileName));
 	if (!sources.length) { return [...files]; }
-	return [{ fileName: 'main.tf', contents: sources.map(file => file.contents.replace(/^\uFEFF/, '')).join('\n\n') }, ...files.filter(file => !rootSource(file.fileName))];
+	const grouped = new Map<string, string[]>();
+	const place = (fileName: string, text: string) => { const list = grouped.get(fileName) ?? []; list.push(text); grouped.set(fileName, list); };
+	for (const file of sources) {
+		const blocks = blocksWithComments(file.contents, file.fileName);
+		const lower = file.fileName.toLowerCase();
+		// A resource found in a standard file (variables.tf, outputs.tf…) belongs in main.tf.
+		const own = Object.values(STANDARD_FILE).includes(lower) && lower !== 'locals.tf' ? 'main.tf' : file.fileName;
+		for (const block of blocks) {
+			// Locals stay beside the resources that use them unless the template keeps a locals.tf.
+			place(block.kind === 'locals' ? own : STANDARD_FILE[block.kind] ?? own, block.text);
+		}
+	}
+	const organised = [...grouped].map(([fileName, texts]) => ({ fileName, contents: texts.join('\n\n') + '\n' }));
+	return [...sortFiles(organised), ...files.filter(file => !isRootSource(file.fileName))];
 }
 
 export interface AddressRemap {
@@ -66,12 +125,17 @@ export interface ImportPlanInput {
 	readonly parameterFileContents?: string;
 }
 
+/** A file the add writes: a new file, or an existing one with the template's blocks appended. */
+export interface PlannedFile extends HclFile {
+	readonly change: 'create' | 'update';
+}
+
 export interface ImportPlan {
 	readonly architectureName: string;
 	readonly templateId: string;
 	readonly templateName: string;
 	readonly templateVersion: string;
-	readonly files: readonly HclFile[];
+	readonly files: readonly PlannedFile[];
 	readonly addressRemaps: readonly AddressRemap[];
 	readonly variables: readonly VariableDecision[];
 	readonly cidrConflicts: readonly CidrConflict[];
@@ -98,6 +162,16 @@ interface NetworkRange extends ParsedCidr {
 
 interface TemplateCidr extends NetworkRange {
 	readonly address: string;
+	/**
+	 * Set when the range comes from a value CloudForge must not change: one the user typed, or a
+	 * variable the architecture already declares. A clash is reported, never moved behind their back.
+	 */
+	readonly fixed?: { readonly variable: string; readonly why: 'entered' | 'shared' };
+}
+
+/** A range written as `var.NAME` or `[var.NAME]`, read from the variable's default. */
+interface VariableRange extends ParsedCidr {
+	readonly variable: string;
 }
 
 /** Resource types whose ranges are whole networks. A subnet may sit inside one; a network may not. */
@@ -108,6 +182,8 @@ interface Inventory {
 	readonly variables: ReadonlyMap<string, string | undefined>;
 	readonly cidrs: readonly NetworkRange[];
 	readonly fileNames: ReadonlySet<string>;
+	/** Raw `default` text of each declared variable. */
+	readonly defaults: ReadonlyMap<string, string | undefined>;
 }
 
 function addressOf(block: TerraformBlock): string | undefined {
@@ -154,6 +230,24 @@ function rangesOverlap(a: ParsedCidr, b: ParsedCidr): boolean {
 	return a.start <= b.end && b.start <= a.end;
 }
 
+const ADDRESS_FIELDS = ['address_space', 'address_prefixes', 'cidr_block', 'cidr_blocks', 'ipv4_ip_cidr_range', 'ip_cidr_range'];
+const VARIABLE_ONLY = /^\[?\s*var\.([A-Za-z_][A-Za-z0-9_-]*)\s*\]?$/;
+
+function cidrsOfLiteral(raw: string | undefined): ParsedCidr[] {
+	const literal = raw === undefined ? undefined : parseLiteral(raw);
+	const values = Array.isArray(literal) ? literal : typeof literal === 'string' ? [literal] : [];
+	return values.flatMap(value => { const cidr = typeof value === 'string' ? parseIpv4Cidr(value) : undefined; return cidr ? [cidr] : []; });
+}
+
+/** Address fields set to exactly a variable, with the ranges that variable's default holds. */
+function variableCidrs(block: TerraformBlock, defaults: (name: string) => string | undefined): VariableRange[] {
+	const attributes = readAttributes(block.body);
+	return ADDRESS_FIELDS.flatMap(key => {
+		const match = VARIABLE_ONLY.exec(attributes.get(key)?.trim() ?? '');
+		return match ? cidrsOfLiteral(defaults(match[1])).map(cidr => ({ ...cidr, variable: match[1] })) : [];
+	});
+}
+
 function collectCidrs(block: TerraformBlock): ParsedCidr[] {
 	const out: ParsedCidr[] = [];
 	const seen = new Set<string>();
@@ -172,7 +266,7 @@ function collectCidrs(block: TerraformBlock): ParsedCidr[] {
 		}
 	};
 	const attributes = readAttributes(block.body);
-	for (const key of ['address_space', 'address_prefixes', 'cidr_block', 'cidr_blocks', 'ipv4_ip_cidr_range', 'ip_cidr_range']) {
+	for (const key of ADDRESS_FIELDS) {
 		add(attributes.get(key));
 	}
 	if (!out.length) {
@@ -194,23 +288,33 @@ function inventory(files: readonly HclFile[]): Inventory {
 	const variables = new Map<string, string | undefined>();
 	const cidrs: NetworkRange[] = [];
 	const fileNames = new Set<string>();
-	for (const file of files) {
+	const defaults = new Map<string, string | undefined>();
+	const scanned = files.map(file => scanTerraformBlocks(file.contents, file.fileName));
+	for (const [index, file] of files.entries()) {
 		fileNames.add(file.fileName.toLowerCase());
-		for (const block of scanTerraformBlocks(file.contents, file.fileName)) {
+		for (const block of scanned[index]) {
+			if (block.kind === 'variable' && block.labels.length === 1 && !variables.has(block.labels[0])) {
+				variables.set(block.labels[0], variableType(block));
+				defaults.set(block.labels[0], readAttributes(block.body).get('default'));
+			}
+		}
+	}
+	for (const blocks of scanned) {
+		for (const block of blocks) {
 			const address = addressOf(block);
 			if (address) {
 				addresses.add(address);
 				const network = block.kind === 'resource' && NETWORK_TYPE.test(block.labels[0] ?? '');
-				cidrs.push(...collectCidrs(block).map(cidr => ({ ...cidr, network })));
-			}
-			if (block.kind === 'variable' && block.labels.length === 1 && !variables.has(block.labels[0])) {
-				variables.set(block.labels[0], variableType(block));
+				const seen = new Set<string>();
+				for (const cidr of [...collectCidrs(block), ...variableCidrs(block, name => defaults.get(name))]) {
+					if (!seen.has(cidr.text)) { seen.add(cidr.text); cidrs.push({ ...cidr, network }); }
+				}
 			}
 		}
 	}
 	// A range that holds other ranges is a network even when its resource type is not known.
 	const tagged = cidrs.map(range => range.network || !cidrs.some(other => other.prefix > range.prefix && range.start <= other.start && other.end <= range.end) ? range : { ...range, network: true });
-	return { addresses, variables, cidrs: tagged, fileNames };
+	return { addresses, variables, cidrs: tagged, fileNames, defaults };
 }
 
 function uniqueName(taken: Set<string>, base: string): string {
@@ -224,23 +328,6 @@ function uniqueName(taken: Set<string>, base: string): string {
 	}
 	const next = `${base}_${n}`;
 	taken.add(next);
-	return next;
-}
-
-function uniqueFileName(taken: Set<string>, preferred: string): string {
-	if (!taken.has(preferred.toLowerCase())) {
-		taken.add(preferred.toLowerCase());
-		return preferred;
-	}
-	const dot = preferred.lastIndexOf('.');
-	const stem = dot > 0 ? preferred.slice(0, dot) : preferred;
-	const ext = dot > 0 ? preferred.slice(dot) : '';
-	let n = 2;
-	while (taken.has(`${stem}-${n}${ext}`.toLowerCase())) {
-		n++;
-	}
-	const next = `${stem}-${n}${ext}`;
-	taken.add(next.toLowerCase());
 	return next;
 }
 
@@ -394,6 +481,16 @@ function planCidrMoves(ranges: readonly TemplateCidr[], existing: readonly Netwo
 			placed.push({ from: range, to: range });
 			continue;
 		}
+		if (range.fixed) {
+			placed.push({ from: range, to: range });
+			const free = suggestCidr(range, range.network, existing, placed.filter(item => item.from !== range).map(item => item.to));
+			const what = range.fixed.why === 'entered'
+				? `the value you entered for var.${range.fixed.variable}`
+				: `var.${range.fixed.variable}, which this architecture already declares`;
+			const fix = range.fixed.why === 'entered' ? 'Go back and change it' : `Change var.${range.fixed.variable} after adding`;
+			conflicts.push({ address: range.address, from: range.text, message: `${range.text} (${what}) overlaps ${overlap.text}.${free ? ` ${free.text} is free.` : ''} ${fix}, or the networks will clash.` });
+			continue;
+		}
 		const taken = placed.filter(item => !item.from.network || item.from.prefix <= range.prefix).map(item => item.to);
 		const suggested = suggestCidr(range, range.network, existing, taken);
 		placed.push({ from: range, to: suggested ?? range });
@@ -467,12 +564,20 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 	const variables: VariableDecision[] = [];
 	const templateCidrs: TemplateCidr[] = [];
 	const variableRemap = new Map<string, string>();
-	const keptBlocks: { text: string }[] = [];
+	/** Each template variable's default as it will be written (entered value, else the template's). */
+	const templateDefaults = new Map<string, string | undefined>();
+	const templateResources: { block: TerraformBlock; address: string }[] = [];
+	const keptBlocks: { text: string; kind: string; comments: string }[] = [];
 	let addedResources = 0;
 
-	for (const file of input.template) {
+	for (const source of input.template) {
+		const file = { fileName: source.fileName, contents: source.contents.replace(/^\uFEFF/, '') };
 		const blocks = scanTerraformBlocks(file.contents, file.fileName);
-		for (const block of blocks) {
+		const commented = blocksWithComments(file.contents, file.fileName);
+		for (const [index, block] of blocks.entries()) {
+			const raw = file.contents.slice(block.start, block.end);
+			const full = commented[index]?.text ?? raw;
+			const comments = full.endsWith(raw) ? full.slice(0, full.length - raw.length) : '';
 			if (DROPPED.has(block.kind)) {
 				continue;
 			}
@@ -481,6 +586,9 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 				const incoming = variableType(block);
 				const already = existing.variables.get(name);
 				const entered = input.defaults && Object.hasOwn(input.defaults, name) ? input.defaults[name] : undefined;
+				templateDefaults.set(name, already !== undefined && typesCompatible(already, incoming)
+					? existing.defaults.get(name)
+					: entered ?? readAttributes(block.body).get('default'));
 				if (already !== undefined && typesCompatible(already, incoming)) {
 					variables.push({
 						from: name, to: name, action: 'reuse',
@@ -501,8 +609,7 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 					variables.push({ from: name, to: name, action: 'add', ...(entered !== undefined ? { value: 'set' as const } : {}) });
 					variableRemap.set(name, name);
 				}
-				const text = file.contents.slice(block.start, block.end);
-				keptBlocks.push({ text: entered !== undefined ? setVariableDefault(text, entered) : text });
+				keptBlocks.push({ text: entered !== undefined ? setVariableDefault(raw, entered) : raw, kind: block.kind, comments });
 				continue;
 			}
 			const address = addressOf(block);
@@ -522,18 +629,31 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 					takenAddresses.add(address);
 				}
 				addedResources += RESOURCE_KINDS.has(block.kind) ? 1 : 0;
+				templateResources.push({ block, address });
 				const network = block.kind === 'resource' && NETWORK_TYPE.test(block.labels[0] ?? '');
 				for (const cidr of collectCidrs(block)) {
 					templateCidrs.push({ ...cidr, address, network });
 				}
 			}
-			keptBlocks.push({ text: file.contents.slice(block.start, block.end) });
+			keptBlocks.push({ text: raw, kind: block.kind, comments });
 		}
 	}
 
+	// Ranges a template reads from its variables (address_space = [var.address_space]) are checked
+	// with the value that will be written: the one the user entered, or the template default.
+	for (const { block, address } of templateResources) {
+		const network = block.kind === 'resource' && NETWORK_TYPE.test(block.labels[0] ?? '');
+		for (const cidr of variableCidrs(block, name => templateDefaults.get(name))) {
+			if (templateCidrs.some(item => item.address === address && item.text === cidr.text)) { continue; }
+			const decision = variables.find(item => item.from === cidr.variable);
+			const fixed = decision?.action === 'reuse' ? { variable: cidr.variable, why: 'shared' as const }
+				: decision?.value === 'set' ? { variable: decision.to, why: 'entered' as const } : undefined;
+			templateCidrs.push({ ...cidr, address, network, ...(fixed ? { fixed } : {}) });
+		}
+	}
 	const { remap: cidrRemap, conflicts: cidrConflicts } = planCidrMoves(templateCidrs, existing.cidrs);
 	const remapByFrom = new Map(addressRemaps.map(item => [item.from, item.to]));
-	const rewritten = keptBlocks.map(({ text }) => {
+	const rewritten = keptBlocks.map(({ text, kind, comments }) => {
 		let next = text;
 		const orderedAddresses = [...remapByFrom.entries()].sort((a, b) => b[0].length - a[0].length);
 		for (const [from, to] of orderedAddresses) {
@@ -550,29 +670,46 @@ export function planTemplateImport(input: ImportPlanInput): ImportPlan {
 			// moved range is never moved twice.
 			next = next.replace(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}(?![\d])/g, match => cidrRemap.get(match) ?? match);
 		}
-		return next;
-	}).filter(Boolean);
+		return { kind, text: comments + next };
+	}).filter(item => item.text);
 
-	const files: HclFile[] = [];
+	const files: PlannedFile[] = [];
 	let parameterFileName: string | undefined;
 	if (rewritten.length) {
-		const slug = templateFileSlug(input.templateId);
-		const takenNames = new Set(existing.fileNames);
-		const onlyScaffold = input.existing.every(file => /^(?:providers|versions)\.tf$/i.test(file.fileName)
-			&& scanTerraformBlocks(file.contents, file.fileName).every(block => DROPPED.has(block.kind)));
-		const fileName = uniqueFileName(takenNames, onlyScaffold ? 'main.tf' : `template-${slug}.tf`);
-		const header = `# Added from ${input.templateName} (${input.templateId} ${input.templateVersion}). CloudForge did not run Terraform.\n\n`;
-		files.push({ fileName, contents: header + rewritten.join('\n\n') + '\n' });
+		// Brainboard-style layout: resources join main.tf, variables join variables.tf and outputs join
+		// outputs.tf, appended to the architecture's own files when it has them.
+		const byName = new Map(input.existing.map(file => [file.fileName.toLowerCase(), file]));
+		const hasLocalsFile = byName.has('locals.tf');
+		const target = (kind: string) => kind === 'variable' ? 'variables.tf' : kind === 'output' ? 'outputs.tf' : kind === 'locals' && hasLocalsFile ? 'locals.tf' : 'main.tf';
+		const sections = new Map<string, string[]>();
+		for (const block of rewritten) {
+			const name = target(block.kind);
+			const list = sections.get(name) ?? [];
+			list.push(block.text);
+			sections.set(name, list);
+		}
+		const header = `# ${input.templateName.replace(/[\r\n]+/g, ' ')} (template ${input.templateId} ${input.templateVersion})\n`;
+		for (const name of STANDARD_ORDER) {
+			const texts = sections.get(name);
+			if (!texts) { continue; }
+			const section = header + texts.join('\n\n') + '\n';
+			const current = byName.get(name);
+			const body = current?.contents.replace(/^\uFEFF/, '').replace(/\s+$/, '');
+			files.push(current
+				? { fileName: current.fileName, contents: (body ? body + '\n\n' : '') + section, change: 'update' }
+				: { fileName: name, contents: section, change: 'create' });
+		}
 		const parameterFile = input.parameterFileContents?.trim();
 		if (parameterFile) {
-			parameterFileName = uniqueAutoTfvarsName(takenNames, `template-${slug}`);
-			files.push({ fileName: parameterFileName, contents: parameterFile.endsWith('\n') ? parameterFile : parameterFile + '\n' });
+			const takenNames = new Set(existing.fileNames);
+			parameterFileName = uniqueAutoTfvarsName(takenNames, `template-${templateFileSlug(input.templateId)}`);
+			files.push({ fileName: parameterFileName, contents: parameterFile.endsWith('\n') ? parameterFile : parameterFile + '\n', change: 'create' });
 		}
 	}
 
 	const resourceFiles = files.filter(file => !file.fileName.endsWith('.auto.tfvars'));
 	const summaryParts = [
-		`${addedResources} resource${addedResources === 1 ? '' : 's'} in ${resourceFiles.map(file => file.fileName).join(', ') || 'no files'}`,
+		`${addedResources} resource${addedResources === 1 ? '' : 's'} into ${resourceFiles.map(file => file.fileName).join(', ') || 'no files'}`,
 	];
 	const addedVars = variables.filter(item => item.action !== 'reuse').length;
 	if (addedVars) {
@@ -612,7 +749,7 @@ export function pageImportPlan(plan: ImportPlan): Record<string, unknown> {
 		architectureName: plan.architectureName,
 		summary: plan.summary,
 		addedResources: plan.addedResources,
-		files: plan.files.map(file => ({ fileName: file.fileName, bytes: file.contents.length })),
+		files: plan.files.map(file => ({ fileName: file.fileName, bytes: file.contents.length, change: file.change })),
 		addressRemaps: plan.addressRemaps,
 		variables: plan.variables,
 		cidrConflicts: plan.cidrConflicts,

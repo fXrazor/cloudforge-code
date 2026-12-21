@@ -29,6 +29,8 @@ export interface LibraryProjectInfo {
 export interface ArchitectureSourceFile {
 	readonly fileName: string;
 	readonly contents: string;
+	/** `update` appends to a file the architecture already has; the write must only add lines. */
+	readonly change?: 'create' | 'update';
 }
 
 export type ArchitectureSourceRead =
@@ -58,7 +60,7 @@ export interface TemplateLibraryHost {
 	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[], layout?: TemplateLayoutSeed): Promise<boolean>;
 	/** Terraform sources of the open local architecture, plus the graph revision a focused save must match. */
 	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
-	/** Writes new files into that architecture. The caller planned them against sourceRevision. */
+	/** Writes the planned files (new ones, or blocks appended to existing ones). The caller planned them against sourceRevision. */
 	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
 	/** Lays a template's layout over an architecture's canvas when its next graph arrives. */
@@ -469,17 +471,8 @@ export class TemplateLibraryPanel implements Disposable {
 			}
 			// The canvas is already showing the architecture. Close this page so it is what is on screen.
 			this.panel?.dispose();
-			const importedFile = built.plan.files.find(file => file.fileName.endsWith('.tf'));
-			const message = l10n.t('{0} Nothing was run.', built.plan.summary);
-			if (importedFile && built.architectureId && built.plan.addedResources > 1 && this.host.organiseImportedFile) {
-				const architectureId = built.architectureId;
-				const organise = l10n.t('Organise Terraform files…');
-				void window.showInformationMessage(message, organise).then(choice => {
-					if (choice === organise) { this.host.organiseImportedFile?.(architectureId, importedFile.fileName); }
-				});
-			} else {
-				void window.showInformationMessage(message);
-			}
+			// The blocks already sit in main.tf, variables.tf and outputs.tf, so there is nothing to organise.
+			void window.showInformationMessage(l10n.t('{0} Nothing was run.', built.plan.summary));
 			// Advisory, non-blocking: scan the architecture's Terraform with Trivy if available.
 			const folder = this.host.activeArchitectureFolder?.();
 			if (folder) {
