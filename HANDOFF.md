@@ -1,5 +1,18 @@
 # CloudForge Code OSS handoff
 
+## Status checkpoint: everything merged — 21 December 2026, 13:00
+
+Dale (12:43): "merge all work and hand off and build installer". All open work is now on `main`:
+
+- cloudforge-code `main` 16b9b774 = PR #97 (Quick add, Miro-style editing, corner handles, resources follow their resource group / network), which also carried #95 (upstream VS Code 1.152 sync, Electron 45, violet accents, Studio speed pass), #98 (picker spacing), #93 (deploy blockers + engine picker), #92 (templates into main.tf/variables.tf/outputs.tf) and #91 (AI Studio with a Claude or ChatGPT subscription). GitHub closed those as merged.
+- cloudforge-backend `main` 44904124 = #42 (template store cache) + #43 (subscription_id line accepted, init report fix).
+- cloudforge-agent `dev` 5a0aa2ce = #8 (Claude and ChatGPT accounts for AI Studio).
+- Conflicts resolved while combining: Studio `package.json` test list (union), `App.tsx` `onAddCatalogue` (palette fallback inside the new `Suspense`), `protocol.ts` / `webviewBridge.ts` (both `selectPaletteVersion` and `setEngineChoice`), `editor-refinement.css` and this file (both sides kept).
+- Checks on the combined tree (cloud): Studio tsc clean, 651/651, build ok; extension tsc clean, `node --test test/*.test.ts` 498 pass, 0 fail. Not run: full Code OSS compile, Rust tests (Windows), Windows app.
+- #95 changes Electron and node modules: the installer build needs a fresh `pnpm install` / `npm ci` at the repo root.
+- Open elsewhere: cloudforge-templates dependabot #2–#4 (Actions bumps, Actions are off).
+- Windows test lists in project files: quick-add/, miro-editing/, container-follow/, deploy-blockers/, studio-pickers/, identity-roles/.
+
 ## Resources follow a changed resource group / network — 21 December 2026
 
 Dale (11:14): switching a resource to another resource group should jump it into that group on the canvas instead of staying put; the same for other providers. Same branch and PR (#97).
