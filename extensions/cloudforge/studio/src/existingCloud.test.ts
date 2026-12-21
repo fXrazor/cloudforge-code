@@ -54,3 +54,12 @@ test('booting from an existing OS disk takes out the image, OS profile and disk 
 	assert.equal(existingOsDiskPatch({ ...withImage, ...patch } as Resource), undefined);
 	assert.equal(existingOsDiskPatch({ ...withImage, catalogue: { ...vm.catalogue!, type: 'azurerm_managed_disk' } } as Resource), undefined);
 });
+
+test('provider-form name fields reference the target name, not its id', () => {
+	const group = withInferredReferenceTypes('azurerm_subnet', { name: 'resource_group_name', type: 'string', description: '', refTypes: ['azurerm_resource_group'] });
+	assert.equal(group?.refAttr, 'name');
+	const network = withInferredReferenceTypes('azurerm_subnet', { name: 'virtual_network_name', type: 'string', description: '', refTypes: ['azurerm_virtual_network'] });
+	assert.equal(network?.refAttr, 'name');
+	const subnet = withInferredReferenceTypes('azurerm_network_interface', { name: 'subnet_id', type: 'string', description: '', refTypes: ['azurerm_subnet'] });
+	assert.equal(subnet?.refAttr, undefined);
+});

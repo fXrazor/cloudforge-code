@@ -2,6 +2,11 @@
 
 ## Test VM with fewer inputs; use existing Azure resources — 21 December 2026
 
+Follow-up (same day, 15:45):
+- `referenceInference.ts`: provider-form fields that list `refTypes` without `refAttr` defaulted to `.id`, so Studio wrote `resource_group_name = azurerm_resource_group.main.id` and `virtual_network_name = azurerm_virtual_network.main.id` (seen in Dale's project). AzureRM `*_name` string fields now reference `.name`. Test in `existingCloud.test.ts`. Existing projects keep the wrong `.id` until the field is re-picked or edited in main.tf.
+- `styles.css` (end): the inspector ends 8px above the window edge, level with the library pane's footer.
+- Checks: studio `pnpm test` 657/657, tsc clean, preview layout checked (both panes end at y=992).
+
 Dale (15:03): a test VM stopped on os_disk "Storage account type" (empty, flagged required). It is the disk SKU, not a storage account; it is required unless `os_managed_disk_id` boots from an existing OS disk (pick-one rule, which is why the schema says optional but the form shows a red dot). Dale also wanted existing cloud resources (disks, storage…) selectable through the SDK and referenced from Terraform. Branch `claude/project-thread-b12d8r` (code + backend).
 
 - `studio/src/quickStartDefaults.ts` (+test): quick-start values per type/path (VM: size Standard_B2s, admin user, `os_disk.caching` ReadWrite, `os_disk.storage_account_type` StandardSSD_LRS with the provider's list and a note, Ubuntu 24.04 / Windows Server 2022 image; VMSS, managed disk, NIC ip_configuration, public IP, storage account, AKS pool, service plan, key vault, Log Analytics, ACR, aws_instance, google_compute_instance). Folded in by the provider-rules enhancer and by `liveSchemaAttributes`/`liveSchemaBlocks` (`default` seeds new resources/blocks, `options` makes a dropdown, `riskGuidance` shows the note). `App.addCatalogueResource` seeds top-level ones. Empty fields with a value show "Suggested for a test deployment. Use X"; a block with 2+ shows "Use suggested values".

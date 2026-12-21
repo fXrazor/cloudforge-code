@@ -1610,3 +1610,5 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .strip-size { width: 60px; }
 .board-item-inspector > h2 { margin: 0 0 14px; font-size: 14px; }
 .board-item-inspector .element-appearance-grid { margin-top: 4px; }
+/* The inspector ends on the same line as the library pane's footer (8px above the window edge). */
+.studio .inspector { margin-bottom: 8px; border-bottom: 1px solid var(--border); border-bottom-left-radius: 10px; }
