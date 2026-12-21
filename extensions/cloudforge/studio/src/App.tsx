@@ -1128,6 +1128,31 @@ export function Studio() {
 						setGcpNetworksState({ loading: false, data: null });
 					}
 					break;
+				case 'invalidateOfferings':
+					if (!incoming.provider || incoming.provider === 'azure') {
+						setAzureVmSizesByLocation({});
+						setAzureAksVersionsByLocation({});
+						setAzureDiskSkusByLocation({});
+						setAzureVmImagesByLocation({});
+						setAzurePostgresSkusByLocation({});
+						setAzureStorageSkusByLocation({});
+						setAzureResourceGroupsState({ loading: false, data: null });
+					}
+					if (!incoming.provider || incoming.provider === 'aws') {
+						setAwsInstanceTypesByRegion({});
+						setAwsEksVersionsByRegion({});
+						setAwsRdsOfferingsByKey({});
+						setAwsAzsByRegion({});
+						setAwsVpcsByRegion({});
+					}
+					if (!incoming.provider || incoming.provider === 'google') {
+						setGcpMachineTypesByLocation({});
+						setGcpGkeVersionsByLocation({});
+						setGcpSqlTiersByLocation({});
+						setGcpZonesByLocation({});
+						setGcpNetworksState({ loading: false, data: null });
+					}
+					break;
 				case 'azureVmSizes':
 					if (!acceptOfferingResponse(`azureVmSizes:${incoming.data.location}`)) { break; }
 					setAzureVmSizesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
