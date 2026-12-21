@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Native guided providers, 21 December 2026
+
+Codex owns the desktop integration in E:/CFStage/guided-studio-design on codex/guided-studio. Revision 4a50ef78fef follows 69accb9a2c8. Changes cover the design spec, aiStudio.ts, aiStudioView.ts, guidedFlow.ts, nativeModels.ts, GuidedPreview.tsx and the guidedDesign and nativeModels tests. No new service or agent changes.
+
+In the staged Windows CloudForge desktop E:/CFStage/guided-smoke/app, fresh profiles nativeQA21 and nativeCodex21 used installed Claude Code through the approved FreeLLMAPI auto route and signed-in Codex respectively. The gateway must be running and can route to other providers. Direct Anthropic sign-in was not tested. Neither workflow used an adapter or Ollama. Both completed the probe, synthetic brief, clarification, scoped consent, explained canvas, Terraform diff, six checks and pending receipt. Learning Studio showed both pending on AgentFixture at 77ffd173. No apply or deployment. The sole main.tf SHA-256 remained BC6E1A6DBAA30B1F0640CF1E0409CD46A4B4B5F14D07DF8EAB91B24D4E1A7C73.
+
+Extension and Studio type checks and builds passed with 510 and 615 tests respectively. See E:/CFStage/guided-native.log and guided-native-studio.log. The Claude pass preceded the explicit initial selector placeholder. The Codex pass verified that change and revealed a clipped preview, corrected by mounting after showModal. After Windows restarted, the rebuilt desktop remembered Codex. A fresh preview centered the full resource automatically in a narrow editor with all six checks passing. Left that preview unsubmitted. FreeLLMAPI was restarted and listening. Next release step is to integrate this branch and package through the normal release process. No installer or personal installation changed.
+
 ## Guided AI Studio implementation and verification, 20 December 2026
 
 Codex owns integration. The approved [design](docs/superpowers/specs/2026-12-18-guided-studio-design.md), [plan](docs/superpowers/plans/2026-12-18-guided-studio.md) and [checklist](tasks/guided-studio-todo.md) are on the local codex/guided-studio branches. No push, merge, installer, deployment or user installation update.

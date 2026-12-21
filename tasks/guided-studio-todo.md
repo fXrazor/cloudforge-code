@@ -22,3 +22,7 @@
 - [x] Run the remote guided workflow in the detached desktop with a temporary Codex CLI custom provider, inspect the rationale and pending proposal, revoke sharing and restore the test profile.
 
 See the [20 December handoff](../HANDOFF.md) for implementation and check results. Open items include acceptance scenarios still to verify, even where code is present.
+
+### Native guided providers, 21 December
+- [x] Connect through installed Claude Code and Codex without a custom endpoint or local model. Run both in separate desktop profiles through review and verify pending proposals and unchanged Terraform.
+- [x] Verify explicit first-run selection, persisted Codex selection, probe rejection and CLI output handling.
