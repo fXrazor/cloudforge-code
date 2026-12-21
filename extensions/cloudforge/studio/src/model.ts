@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { followContainerField } from './containerFollow.ts';
 import { variableError, variableUses, type VariableDefinition } from './variables.ts';
 import { canConnect, canConnectEndpoints } from './designConnections.ts';
 import { elementEndpoint, endpointKey, normaliseArchitectureConnections, type ArchitectureInput, type DesignEndpoint, type EndpointPort } from './connectionEndpoints.ts';
@@ -266,6 +267,12 @@ export function createHistory(architecture: ArchitectureInput): History {
 }
 
 function editArchitecture(architecture: Architecture, action: Edit): Architecture {
+	const next = editArchitectureOnce(architecture, action);
+	// Switching a resource's resource group / network / VPC to another container on the canvas moves it there.
+	return next !== architecture && (action.type === 'bindResourceRef' || action.type === 'update') ? followContainerField(next, action.id) : next;
+}
+
+function editArchitectureOnce(architecture: Architecture, action: Edit): Architecture {
 	switch (action.type) {
 		case 'placeResource': {
 			const resource = architecture.resources.find(item=>item.id===action.id);

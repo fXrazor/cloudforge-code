@@ -1,5 +1,13 @@
 # CloudForge Code OSS handoff
 
+## Resources follow a changed resource group / network — 21 December 2026
+
+Dale (11:14): switching a resource to another resource group should jump it into that group on the canvas instead of staying put; the same for other providers. Same branch and PR (#97).
+
+- `studio/src/containerFollow.ts` (+test, 6): `followContainerField` runs after every `bindResourceRef` and `update` (wrapper around `editArchitecture` in `model.ts`). For each curated inherit rule (`resource_group_name`, `virtual_network_name`, `subnet_id`, `vpc_id`, `network`, one-level block paths like `ip_configuration.subnet_id`) and each typed setting reference that points at a container (catalogue types have no curated rules): a single reference to another container reparents the resource there; curated rules turn the reference into inheritance (same HCL), others keep it. A literal equal to exactly one canvas container's name (after "Use own value") moves only the drawing (`visualParentId`). The resource and its visual descendants shift together to `freeSlotInside` (row-by-row grid that clears existing children), then `fitResourceContainers`. One undo step.
+- Checks: tsc clean, 645/645. Not run: Windows app, browser preview of this flow.
+- Checklist: project files `container-follow/TEST-CHECKLIST.md`.
+
 ## Miro-style editing pass — 21 December 2026
 
 Dale (21 Dec 10:41, 10:44): more Miro-like editing; Appearance should be a long one-line edit bar, not a panel; line colours not working; the top + on notes was hidden under the selection bar; no dark box when editing note text; every clickable control needs hover/press feedback and animation. Same branch and PR as Quick add (`claude/project-thread-vl4ww3`, PR #97).
