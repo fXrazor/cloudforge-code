@@ -1,5 +1,15 @@
 # CloudForge Code OSS handoff
 
+## Canvas removal investigation and Orca runtime check, 21 December 2026
+
+Codex owns E:/CFStage/guided-studio-design, CloudForge Code codex/guided-studio, 325e4a83f07 after 9b09336bc93. Changed extensions/cloudforge/src/canvas/{canvasPanel,saveReview}.ts and test/saveReview.test.ts. No backend, agent or protocol changes.
+
+AgentFixture revision 9 (0a6078afe6776aa7499aebca05a07b4e) records a single canvas save removing the only resource and all four lines. The recovery file at 11:15:50 precedes revision recording at 11:15:52 and window shutdown at 11:16:28. The service backup matched the earlier SHA-256 exactly. Recovered to E:/CFStage/guided-smoke/recovered-agentfixture/main.tf and preserved the original evidence. The history label does not distinguish manual and automatic saves. There is no proof of a specific triggering gesture.
+
+Canvas panels now consume service preview tokens once, check revision and target, pause automatic removals and require native confirmation for destructive manual saves. Verified 522 extension tests, extension type check and bundle, staged the extension and exercised E:/CFStage/guided-smoke/save-review.mjs against service 57859b0451ba31bbb97c11b14910c601782ed2e2 protocol 1. The recovered fixture reproduced revision 77ffd173. A single removal paused, a cancelled batch preserved bytes and an ordinary edit saved. The native modal itself still needs a desktop interaction test.
+
+Orca 1.4.316 required its own sender handle. Synthetic local run run_4a3960ff4c44 used a dedicated coordinator terminal on the development worktree. Ready task lists contained only planner, builder, reviewer in sequence and then none. Closed that terminal. No worker launched or project data transferred. Next, review the Orca coordination delta before integrating it. Both branches still need release integration as described below.
+
 ## Embedded Studio assistant and architecture design, 21 December 2026
 
 Codex owns both integration worktrees on codex/guided-studio. Desktop E:/CFStage/guided-studio-design 77501368c15 with 5adebc764b5 follows 71da871af90. It owns spec/studio-ai-capability-map.md, the extension manifests, extension.ts, learningPanel, aiStudio controllers, native models, architectureContext, canvas protocol and bridge, Studio App, VisualTopbar, StudioAssistant and the assistant, AI Studio and native provider tests. Agent E:/CFStage/agent-guided 932b2f4516 follows 0450b6f3b4 and owns packages/cloudforge-context src/context.ts, src/graph.ts and test/context.test.ts. Limited MCP shares distinguish withheld data from empty inventories. No backend or service protocol change.
