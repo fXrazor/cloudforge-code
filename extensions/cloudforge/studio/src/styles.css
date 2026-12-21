@@ -1612,3 +1612,7 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .board-item-inspector .element-appearance-grid { margin-top: 4px; }
 /* The inspector ends on the same line as the library pane's footer (8px above the window edge). */
 .studio .inspector { margin-bottom: 8px; border-bottom: 1px solid var(--border); border-bottom-left-radius: 10px; }
+/* Variable editor: the value a required input gets when deploying. */
+.deploy-value { display: grid; gap: 6px; }
+.deploy-value-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.variable-needs-value { border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border)); }
