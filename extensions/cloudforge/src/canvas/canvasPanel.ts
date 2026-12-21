@@ -5,6 +5,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { commands, l10n, Uri, ViewColumn, window, workspace, type Disposable, type ExtensionContext, type Webview, type WebviewPanel } from 'vscode';
+import { SaveReview } from './saveReview';
 import { buildStudioUnavailableHtml, buildStudioWebviewHtml } from './canvasEngine';
 import type { DeploymentView } from '../deploy/deployment';
 import { shouldReloadStale, staleRefreshOutcome, staleReloadKey, staleUserMessage } from './staleRefresh';
@@ -308,6 +309,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 	private readonly layoutRequests = new Map<string, { readonly resolve: (layout: Readonly<Record<string, unknown>> | undefined) => void; readonly timer: ReturnType<typeof setTimeout> }>();
 	private showSequence = 0;
 	private graph: CanvasGraphSnapshot | undefined;
+	private readonly saveReview = new SaveReview();
 	private historyRequest = 0;
 	private readonly schemaRequests = new Map<string, number>();
 	private readonly draftRequests = new Map<string, number>();
@@ -863,6 +865,25 @@ export class CloudForgeCanvasPanel implements Disposable {
 			&& this.graph?.sourceRevision === graph.sourceRevision;
 	}
 
+	private async reviewSave(graph: CanvasGraphSnapshot, token: string, target?: string, auto = false): Promise<DraftSaveError | undefined> {
+		const result = await this.saveReview.check(token, graph.sourceRevision, target, auto, async files => {
+			const confirm = l10n.t('Save removals');
+			const choice = await window.showWarningMessage(l10n.t('This save removes content and may leave a file empty.'),
+				{ modal: true, detail: files.join('\n') }, confirm);
+			return choice === confirm;
+		});
+		if (result === 'stale' || !this.isSameArchitecture(graph) || this.graph?.sourceRevision !== graph.sourceRevision) {
+			return { code: 'STALE_SOURCE', message: l10n.t('Preview the current draft again before saving.') };
+		}
+		if (result === 'pause') {
+			return { code: 'REVIEW_REQUIRED', message: l10n.t('Automatic save paused to prevent removal. Use Save to review the draft.') };
+		}
+		if (result === 'cancel') {
+			return { code: 'CANCELLED', message: l10n.t('Save cancelled. Preview the draft again to retry.') };
+		}
+		return undefined;
+	}
+
 	private isSameArchitecture(graph: CanvasGraphSnapshot): boolean {
 		return this.panel !== undefined
 			&& this.ready
@@ -1118,6 +1139,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'draftSavePreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
 					return;
 				}
+				if (result.ok) { this.saveReview.remember(result.preview); }
 				this.post({ type: 'draftSavePreview', result });
 				return;
 			}
@@ -1128,6 +1150,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 						type: 'draftSaveApplied',
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Guarded draft save is not available in this window.') } },
 					});
+					return;
+				}
+				const error = await this.reviewSave(graph, message.previewToken, message.fileName, message.auto);
+				if (error) {
+					this.post({ type: 'draftSaveApplied', result: { ok: false, error } });
 					return;
 				}
 				if (message.auto) {
@@ -1184,6 +1211,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'saveAllPreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
 					return;
 				}
+				if (result.ok) { this.saveReview.remember(result.preview); }
 				this.post({ type: 'saveAllPreview', result });
 				return;
 			}
@@ -1205,6 +1233,7 @@ export class CloudForgeCanvasPanel implements Disposable {
 					this.post({ type: 'blockMovePreview', result: notice ? { ...result, error: { ...result.error, message: notice } } : result });
 					return;
 				}
+				if (result.ok) { this.saveReview.remember(result.preview); }
 				this.post({ type: 'blockMovePreview', result });
 				return;
 			}
@@ -1215,6 +1244,11 @@ export class CloudForgeCanvasPanel implements Disposable {
 						type: 'saveAllApplied',
 						result: { ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: l10n.t('Saving several files at once is not available in this window.') } },
 					});
+					return;
+				}
+				const error = await this.reviewSave(graph, message.previewToken);
+				if (error) {
+					this.post({ type: 'saveAllApplied', result: { ok: false, error } });
 					return;
 				}
 				const result = await this.host.onApplySaveAll(graph.workspaceId, graph.architectureId, graph.sourceRevision, message.previewToken);
