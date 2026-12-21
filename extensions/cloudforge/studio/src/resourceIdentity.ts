@@ -83,7 +83,11 @@ function remapEndpoint(endpoint: DesignEndpoint, map: ReadonlyMap<string, string
 export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<string, string>): Architecture {
 	if (!map.size) { return architecture; }
 	const id = (value: string) => map.get(value) ?? value;
-	const touches = architecture.resources.some(resource => map.has(resource.id) || (resource.parentId && map.has(resource.parentId)) || (resource.visualParentId && map.has(resource.visualParentId)) || Object.values(resource.resourceRefs ?? {}).some(binding => binding.refs.some(entry => map.has(entry.resourceId))))
+	const touches = architecture.resources.some(resource => map.has(resource.id)
+		|| (resource.parentId && map.has(resource.parentId))
+		|| (resource.visualParentId && map.has(resource.visualParentId))
+		|| resource.meta?.dependsOn?.some(dependencyId => map.has(dependencyId))
+		|| Object.values(resource.resourceRefs ?? {}).some(binding => binding.refs.some(entry => map.has(entry.resourceId))))
 		|| architecture.connections.some(link => (link.source.kind === 'element' && map.has(link.source.elementId)) || (link.target.kind === 'element' && map.has(link.target.elementId)))
 		|| architecture.items.some(item => item.members.some(member => map.has(member)))
 		|| (architecture.groups ?? []).some(group => group.members.some(member => map.has(member)))
@@ -95,6 +99,7 @@ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<s
 		id: id(resource.id),
 		...(resource.parentId ? { parentId: id(resource.parentId) } : {}),
 		...(resource.visualParentId ? { visualParentId: id(resource.visualParentId) } : {}),
+		...(resource.meta?.dependsOn ? { meta: { ...resource.meta, dependsOn: resource.meta.dependsOn.map(id) } } : {}),
 		...(resource.resourceRefs ? {
 			resourceRefs: Object.fromEntries(Object.entries(resource.resourceRefs).map(([key, binding]) => [key, {
 				refs: binding.refs.map(entry => ({ ...entry, resourceId: id(entry.resourceId) })),
