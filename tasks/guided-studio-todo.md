@@ -32,4 +32,5 @@ See the [20 December handoff](../HANDOFF.md) for implementation and check result
 - [x] Test graph selection and budget on 1,000 nodes and restricted MCP sharing.
 - [x] Run planner, builder and reviewer with native Codex and routed Claude Code through service verification and pending proposal. Exercise malformed output, review rejection and filename collisions.
 - [x] Trace the disposable fixture write to its recorded canvas removal and test the save guard with the recovered file and staged service.
-- [ ] Verify the native confirmation dialog and repeat the integrated desktop matrix described in HANDOFF.md.
+- [x] Verify native removal warning and keyboard cancellation in the staged desktop.
+- [ ] Repeat the integrated desktop matrix described in HANDOFF.md.
