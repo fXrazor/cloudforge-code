@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { commands, env, l10n, Uri, window, workspace, type Event, type ExtensionContext } from 'vscode';
 import { loadIconCatalogue } from './iconCatalogue';
 import { TemplateLibraryPanel, type ArchitectureApplyResult, type ArchitectureSourceFile, type ArchitectureSourceRead, type LibraryProjectInfo, type TemplateLayoutSeed } from './libraryPanel';
+import type { TemplateImportTarget } from './importPlan';
 import { createTemplateClient, isTemplateId, isTemplateVersion, type CatalogueAutoRefresh, type CatalogueRefreshReport, type ServiceCall, type TemplateClient, type TemplateFinding } from './model';
 import type { CatalogueLookup } from './preview';
 import { TemplateStore } from './store';
@@ -21,7 +22,7 @@ export interface TemplatesHost {
 	readonly onDidChangeProject: Event<void>;
 	createArchitecture(name: string, files: readonly { readonly fileName: string; readonly contents: string }[], layout?: TemplateLayoutSeed): Promise<boolean>;
 	readActiveArchitecture(): Promise<ArchitectureSourceRead>;
-	applyNewArchitectureFiles(sourceRevision: string, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
+	applyNewArchitectureFiles(target: TemplateImportTarget, files: readonly ArchitectureSourceFile[]): Promise<ArchitectureApplyResult>;
 	isValidArchitectureName(name: string): boolean;
 	/** The canvas's layout.json of an open architecture, of every resource or only the given addresses. */
 	readCanvasLayout?(architectureId: string, addresses?: readonly string[]): Promise<Readonly<Record<string, unknown>> | undefined>;
@@ -162,7 +163,7 @@ export function activateTemplates(context: ExtensionContext, host: TemplatesHost
 		onDidChangeProject: host.onDidChangeProject,
 		createArchitecture: (name, files, layout) => host.createArchitecture(name, files, layout),
 		readActiveArchitecture: () => host.readActiveArchitecture(),
-		applyNewArchitectureFiles: (sourceRevision, files) => host.applyNewArchitectureFiles(sourceRevision, files),
+		applyNewArchitectureFiles: (target, files) => host.applyNewArchitectureFiles(target, files),
 		isValidArchitectureName: name => host.isValidArchitectureName(name),
 		...(host.seedTemplateLayout ? { seedTemplateLayout: host.seedTemplateLayout } : {}),
 		...(host.organiseImportedFile ? { organiseImportedFile: host.organiseImportedFile } : {}),
