@@ -10,7 +10,8 @@ Dale (21 Dec 10:41, 10:44): more Miro-like editing; Appearance should be a long 
 - `SelectionResizeHandle.tsx`: top + handle; `SelectionAnchor` takes `offset` (46 px when + handles show) so the bar clears it.
 - `styles.css`: strip styles; global hover/press (`scale .94`)/focus-visible/transition rules for studio and canvas controls; pop/fade animations for selection bar, menus, Quick add, swatch panels; + handles grow on hover; all off under `prefers-reduced-motion`.
 - Checks: studio tsc clean, 639/639 tests, build ok; Chromium preview light/dark: note typing in place, strip panels, connected copy typing, orange line stroke computed `rgb(232, 89, 12)` while selected. Not run: Windows app.
-- Checklist: project files `miro-editing/TEST-CHECKLIST.md`.
+- Gap pass (11:00): right-click on empty canvas never opened a menu (React Flow prevents the pane's contextmenu when right-drag pans, `panOnDrag` [1, 2]); a right click without movement now re-dispatches `contextmenu` on the canvas, and `CanvasActionMenu` shows "Add here" choices (`addHere`) plus Paste/Select all. Edit bar no longer wraps (font family moved into More, pencil removed). Drawing inspector shows the kind, full `ElementAppearance`, a how-to and a labelled delete.
+- Checklist: project files `miro-editing/TEST-CHECKLIST.md` (items 1–22).
 
 ## Quick add on the Studio canvas — 21 December 2026
 

@@ -521,7 +521,7 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
 .inspector > .primary-button { width: 100%; margin-top: 20px; }
 .inspector-section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
 .inspector-section p { margin: 10px 0 6px; font-size: 12px; }
-.delete-button { margin-top: 24px; border: 0; background: transparent; color: var(--muted); padding: 4px 0; font-size: 11px; }
+.delete-button { display: inline-flex; align-items: center; gap: 6px; margin-top: 24px; border: 0; background: transparent; color: var(--muted); padding: 4px 0; font-size: 11px; cursor: pointer; }
 .delete-button:hover { color: #d45067; }
 .empty-inspector { margin: 16px; }
 .empty-inspector p { margin-top: 12px; line-height: 1.7; color: var(--muted); }
@@ -1593,3 +1593,9 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 }
 .strip-panel .element-appearance-grid { width: 280px; }
 .strip-panel.is-wide .element-appearance-grid { width: auto; }
+/* The edit bar stays one line, like Miro's; the strip is sized to fit a narrow canvas. */
+.selection-anchor .selection-controls, .selection-anchor .selection-controls .selection-quick-actions { flex-wrap: nowrap; }
+.selection-anchor .selection-controls .strip-select:not(.strip-size) { max-width: 116px; }
+.strip-size { width: 60px; }
+.board-item-inspector > h2 { margin: 0 0 14px; font-size: 14px; }
+.board-item-inspector .element-appearance-grid { margin-top: 4px; }

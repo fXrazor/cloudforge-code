@@ -67,6 +67,7 @@ export function ElementAppearance({ item, ids, dispatch, extrasOnly = false }: {
 			{single && item.kind === 'note' && <div className="appearance-wide appearance-toggle-row" role="group" aria-label="Sticky note size presets">
 				{noteSizePresets.map(preset => <button key={preset.label} type="button" title={preset.title} aria-label={preset.title} aria-pressed={Math.round(item.width) === preset.width && Math.round(item.height) === preset.height} onClick={() => dispatch({ type: 'updateItem', id: item.id, patch: { width: preset.width, height: preset.height } })}>{preset.label}</button>)}
 			</div>}
+			{item.kind !== 'ink' && <label>Font<select aria-label="Element font family" value={item.fontFamily??'sans'} onChange={event=>style({fontFamily:event.target.value as BoardItem['fontFamily']})}><option value="sans">Mona Sans</option><option value="serif">Georgia</option><option value="mono">Monospace</option></select></label>}
 			{item.kind !== 'ink' && <label>Vertical alignment<select aria-label="Element vertical alignment" value={item.verticalAlign??(item.kind==='shape'?'middle':'top')} onChange={event=>style({verticalAlign:event.target.value as BoardItem['verticalAlign']})}><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>}
 			{opacitySelect}{rotation}{dimensions}{resizeHelp}{multiHelp}
 		</div>;

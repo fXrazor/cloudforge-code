@@ -50,7 +50,12 @@ import { loadCatalogue, paletteEntries, registerServiceTypes, withCatalogueIcons
 import { catalogueIconsSnapshot, subscribeCatalogueIcons } from './coreIcons.ts';
 import { ArchitectureOverview } from './ArchitectureOverview.tsx';
 import { VisualTopbar } from './VisualTopbar.tsx';
-import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2, LogOut, Rocket, History } from 'lucide-react';
+import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2, LogOut, Rocket, History, Trash2 } from 'lucide-react';
+import { ElementAppearance } from './ElementAppearance.tsx';
+
+function drawingKindLabel(item: BoardItem): string {
+	return { note: 'Sticky note', text: 'Text', frame: 'Frame', shape: 'Shape', ink: 'Drawing', icon: 'Icon' }[item.kind] ?? 'Element';
+}
 import { PaneResizeHandle } from './PaneResizeHandle.tsx';
 import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
 import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
@@ -2794,10 +2799,10 @@ export function Studio() {
 						</FieldIssuesContext.Provider>
 					) : selectedItem ? (
 						<div className="board-item-inspector">
-							<h2>{selectedItem.kind === 'frame' ? 'Frame' : 'Design Element'}</h2>
-							<label>Text<textarea disabled={selectedItem.canvasLocked} value={selectedItem.text} onChange={event => dispatch({ type: 'updateItem', id: selectedItem.id, patch: { text: event.target.value } })} /></label>
-							<p className="muted">Drag to move. Select the element to resize it on the canvas.</p>
-							<button className="delete-button" disabled={selectedItem.canvasLocked} onClick={() => { dispatch({ type: 'deleteItem', id: selectedItem.id }); setSelectedId(''); }}>Delete Element</button>
+							<h2>{drawingKindLabel(selectedItem)}</h2>
+							{selectedItem.canvasLocked ? <p className="muted">This element is locked. Unlock it from the canvas bar or with Ctrl+L to edit it.</p> : <ElementAppearance item={selectedItem} ids={[selectedItem.id]} dispatch={dispatch}/>}
+							<p className="muted">Double-click on the canvas to type. Drag to move; select to resize, and use the + handles to add a connected copy.</p>
+							<button className="delete-button" disabled={selectedItem.canvasLocked} onClick={() => { dispatch({ type: 'deleteItem', id: selectedItem.id }); setSelectedId(''); }}><Trash2 size={13} aria-hidden="true"/>Delete {drawingKindLabel(selectedItem).toLowerCase()}</button>
 						</div>
 					) : <div className="empty-inspector"><h2>Select an element</h2><p>Choose a resource, note, text, shape or frame on the canvas.</p></div>}
      </>}

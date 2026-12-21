@@ -14,7 +14,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch,
 import * as Dialog from '@radix-ui/react-dialog';
 import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
 import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
-import { CanvasActionMenu, SelectionControls, resizable, type SelectionAction } from './SelectionControls.tsx';
+import { CanvasActionMenu, SelectionControls, resizable, type CanvasAddChoice, type SelectionAction } from './SelectionControls.tsx';
 import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
 import { InkCapture } from './InkCapture.tsx';
 import { PenOptions } from './PenOptions.tsx';
@@ -47,7 +47,7 @@ import { costBadgeViews } from './costBadges.ts';
 import { commentPinViews } from './canvasComments.ts';
 import type { HostCanvasComments, HostCostBadges } from './webviewBridge.ts';
 import { isLibraryIconPath, libraryIconPath } from './iconLibrary.ts';
-import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal } from 'lucide-react';
+import { MousePointer2, SquareDashedMousePointer, Hand, Type, StickyNote, Shapes, Frame, Minus, Plus, Scan, Cable, PenLine, ChevronLeft, ChevronRight, Lock, Search, ChevronUp, ChevronDown, X, LayoutDashboard, Keyboard, SlidersHorizontal, Square } from 'lucide-react';
 
 const nodeTypes = { resource: ResourceNode, board: BoardNode };
 const edgeTypes = { design: DesignEdge };
@@ -199,6 +199,8 @@ export const DesignCanvas = memo(function DesignCanvas({
 	// Ctrl / Cmd held while drawing a connector turns off snapping to elements.
 	const freeDrop = useRef(false);
 	const lastPointer = useRef<{ x: number; y: number } | undefined>(undefined);
+	const rightPress = useRef<{ x: number; y: number } | undefined>(undefined);
+	const contextPoint = useRef<{ x: number; y: number } | undefined>(undefined);
 	const [quickAdd, setQuickAdd] = useState<{ left: number; top: number; point: Position; containerId?: string }>();
 	useEffect(() => {
 		const track = (event: KeyboardEvent | PointerEvent) => { freeDrop.current = event.ctrlKey || event.metaKey; if ('clientX' in event) { lastPointer.current = { x: event.clientX, y: event.clientY }; } };
@@ -673,12 +675,32 @@ export const DesignCanvas = memo(function DesignCanvas({
 		if (action) { event.preventDefault(); event.stopPropagation(); run(action); }
 	}
 
+	const addAt = (kind: BoardItem['kind'], shape?: ShapeId) => {
+		const point = contextPoint.current; if (!flow || !point) { return; }
+		editNew(onAddItem(kind, flow.screenToFlowPosition(point), undefined, shape), kind);
+	};
+	const addHere: CanvasAddChoice[] = mode !== 'visual' ? [] : [
+		{ id: 'quick', label: 'Resource or drawing…', shortcut: '/', icon: Plus, run: () => openQuickAdd(contextPoint.current) },
+		{ id: 'note', label: 'Sticky note', shortcut: 'N', icon: StickyNote, run: () => addAt('note') },
+		{ id: 'text', label: 'Text', shortcut: 'T', icon: Type, run: () => addAt('text') },
+		{ id: 'rectangle', label: 'Rectangle', shortcut: 'R', icon: Square, run: () => addAt('shape', 'rectangle') },
+		{ id: 'frame', label: 'Frame', icon: Frame, run: () => addAt('frame') },
+	];
 	// Miro-style "+" handles on every side of one selected note, shape or text box.
 	const copyHandles = mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 	return (
-		<CanvasActionMenu architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
+		<CanvasActionMenu addHere={addHere} architecture={architecture} ids={selectedIds} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} run={run} container={bounds.current} readOnly={false}>
 		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={handleKeys}
+			onPointerUpCapture={event => {
+				// Right-drag pans, so React Flow swallows the pane's contextmenu event. A right click
+				// that did not move opens the canvas menu here instead (Add here, Paste, Select all).
+				const start = rightPress.current; rightPress.current = undefined;
+				if (event.button !== 2 || !start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) { return; }
+				const surface = bounds.current; const { clientX, clientY } = event;
+				setTimeout(() => surface?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY, button: 2 })), 0);
+			}}
 			onPointerDownCapture={event => {
+				rightPress.current = event.button === 2 && (event.target as Element).classList?.contains('react-flow__pane') ? { x: event.clientX, y: event.clientY } : undefined;
 				// The canvas handles touch gestures directly and may suppress the click used for dismissal.
 				marqueeOrigin.current = event.isPrimary && event.button === 0 ? flow?.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false }) : undefined;
 				if (viewOpen && event.pointerType === 'touch' && event.target instanceof Element && event.target.closest('.react-flow')) {
@@ -706,6 +728,9 @@ export const DesignCanvas = memo(function DesignCanvas({
 			}}
 			onContextMenuCapture={event => {
 				const node = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node');
+				// Right-click on empty canvas: the menu offers things to add at that point (Miro).
+				contextPoint.current = { x: event.clientX, y: event.clientY };
+				if (!node && (event.target === bounds.current || (event.target as Element).classList?.contains('react-flow__pane')) && selectedIds.length) { onSelectionChange([]); }
 				if (node?.dataset.id && !selectedIds.includes(node.dataset.id)) { onSelectionChange(expandGroups(architecture, [node.dataset.id])); }
 			}}
 			onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}

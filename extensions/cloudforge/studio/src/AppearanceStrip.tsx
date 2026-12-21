@@ -43,7 +43,7 @@ function Divider() { return <span className="strip-divider" aria-hidden="true"/>
  */
 export function AppearanceStrip({ item, ids, dispatch }: { item: BoardItem; ids: string[]; dispatch: Dispatch<Action> }) {
 	const style = (patch: Partial<TextAppearance>) => dispatch({ type: 'canvas', command: { kind: 'style', ids, patch } });
-	const more = <StripMenu label="More style options" tip="More: size, rotation, opacity" trigger={<SlidersHorizontal size={16}/>} wide={item.kind === 'icon'}><ElementAppearance item={item} ids={ids} dispatch={dispatch} extrasOnly/></StripMenu>;
+	const more = <StripMenu label="More style options" tip="More: font, size, rotation, opacity" trigger={<SlidersHorizontal size={16}/>} wide={item.kind === 'icon'}><ElementAppearance item={item} ids={ids} dispatch={dispatch} extrasOnly/></StripMenu>;
 	if (item.kind === 'ink') {
 		const colour = item.strokeColor ?? inkDefaults.strokeColor;
 		return <div className="appearance-strip" role="group" aria-label="Drawing appearance">
@@ -68,7 +68,6 @@ export function AppearanceStrip({ item, ids, dispatch }: { item: BoardItem; ids:
 			else if (value === 'note' || value === 'text') { dispatch({ type: 'canvas', command: { kind: 'convertItem', ids, targetKind: value } }); }
 		}}><option value="note">Sticky note</option><option value="text">Text</option>{shapeDefinitions.map(shape => <option key={shape.id} value={'shape:' + shape.id}>{shape.label}</option>)}</select>}
 		{convertible && <Divider/>}
-		<select className="strip-select" aria-label="Element font family" value={item.fontFamily ?? 'sans'} onChange={event => style({ fontFamily: event.target.value as BoardItem['fontFamily'] })}><option value="sans">Mona Sans</option><option value="serif">Georgia</option><option value="mono">Mono</option></select>
 		<select className="strip-select strip-size" aria-label="Element font size" value={item.fontSize === undefined ? (item.kind === 'note' ? 'auto' : item.kind === 'text' ? 20 : item.kind === 'frame' ? 12 : 16) : item.fontSize} onChange={event => style({ fontSize: event.target.value === 'auto' ? undefined : Number(event.target.value) })}>
 			{item.kind === 'note' && <option value="auto">Auto</option>}{sizes.map(size => <option key={size} value={size}>{size}</option>)}
 		</select>

@@ -73,12 +73,20 @@ function SelectionMenuBody({ parts: M, actions, run, container, labelFor }: { pa
 	})}</>;
 }
 
-export function CanvasActionMenu({ children, architecture, ids, hasClipboard, hasStyleClipboard = false, canSaveTemplate = false, run, container, readOnly = false }: { children: ReactNode; architecture: Architecture; ids: string[]; hasClipboard: boolean; hasStyleClipboard?: boolean; canSaveTemplate?: boolean; run: (action: SelectionAction) => void; container: HTMLElement | null; readOnly?: boolean }) {
+/** Something to add at the right-clicked point of empty canvas. */
+export type CanvasAddChoice = { id: string; label: string; shortcut?: string; icon: LucideIcon; run: () => void };
+
+export function CanvasActionMenu({ children, architecture, ids, hasClipboard, hasStyleClipboard = false, canSaveTemplate = false, run, container, readOnly = false, addHere = [] }: { children: ReactNode; architecture: Architecture; ids: string[]; hasClipboard: boolean; hasStyleClipboard?: boolean; canSaveTemplate?: boolean; run: (action: SelectionAction) => void; container: HTMLElement | null; readOnly?: boolean; addHere?: readonly CanvasAddChoice[] }) {
 	const actions = selectionActions(architecture, ids, hasClipboard, hasStyleClipboard, canSaveTemplate).filter(action => !readOnly || ['edit', 'fit', 'selectAll'].includes(action.id));
 	const count = canvasElements(architecture).filter(item => ids.includes(item.id)).length;
 	return <ContextMenu.Root><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger><ContextMenu.Portal container={container}><ContextMenu.Content className="canvas-context-menu" aria-label="Canvas actions" collisionPadding={8} onCloseAutoFocus={event => { event.preventDefault(); container?.focus(); }}>
 		{count > 0 && <ContextMenu.Label className="canvas-context-heading">{count === 1 ? '1 element selected' : count + ' elements selected'}</ContextMenu.Label>}
-		<SelectionMenuBody parts={ContextMenu} actions={actions} run={run} container={container} labelFor={action => readOnly && action.id === 'edit' ? 'Inspect resource' : action.label}/>
+		{count === 0 && addHere.length > 0 && <>
+			<ContextMenu.Label className="canvas-context-heading">Add here</ContextMenu.Label>
+			{addHere.map(choice => { const Icon = choice.icon; return <ContextMenu.Item key={choice.id} className="canvas-context-item" onSelect={choice.run}><Icon size={15} aria-hidden="true"/><span className="menu-label">{choice.label}</span><Shortcut keys={choice.shortcut}/></ContextMenu.Item>; })}
+			<ContextMenu.Separator className="canvas-context-separator"/>
+		</>}
+		<SelectionMenuBody parts={ContextMenu} actions={count === 0 ? actions.filter(action => ['paste', 'selectAll'].includes(action.id)) : actions} run={run} container={container} labelFor={action => readOnly && action.id === 'edit' ? 'Inspect resource' : action.label}/>
 	</ContextMenu.Content></ContextMenu.Portal></ContextMenu.Root>;
 }
 
@@ -104,9 +112,7 @@ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboa
   onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
   {!(allDrawings && !locked && selected.length === 1 && (first?.kind === 'note' || first?.kind === 'shape' || first?.kind === 'text')) && <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>}
   <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
-   {!locked && selected.length === 1 && first?.kind !== 'ink' && (resource
-    ? <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>
-    : <button className="strip-button" aria-label="Edit text" data-tip="Edit text (Enter or double-click)" onClick={() => run('edit')}><Pencil size={15}/></button>)}
+   {!locked && resource && <button onClick={() => run('edit')} title="Configure resource"><Pencil size={14}/>Configure</button>}
    {!locked && allDrawings && <AppearanceStrip item={first} ids={ids} dispatch={dispatch}/>}
    {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}
    {resource && !isResourceContainer(resource) && mode === 'visual' && !locked && <select aria-label="Resource icon size" title="Icon size" value={resourceIconSize(resource)} onChange={event => dispatch({type:'resizeResource',id:resource.id,position:resource.positions.visual,iconSize:Number(event.target.value)})}>
