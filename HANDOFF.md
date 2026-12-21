@@ -108,6 +108,22 @@ Dale (20:56, screenshots): fix the Deploy panel layout, the provider version chi
 - Checks (cloud): studio `npm test` 618 pass, studio tsc clean; extension `node --test test/*.test.ts` 495 pass, extension tsc clean; backend `cargo clippy --tests --target x86_64-pc-windows-gnu` clean, rustfmt clean on the changed file. Not run: Windows `cargo test` (new `store_fingerprint_changes_only_when_a_store_file_changes`), the built app.
 - Follow-up (Dale 10:08, subnets both followed one range): `ConfiguredValue.tsx` (Calculated by Terraform box) no longer offers an inline value box for a variable more than one resource uses. It shows the value, "shared by N resources" and which ones, and points to Set value in form instead. The box's "→ Value" now evaluates `cidrsubnet(var.x, n, k)`. Audit of all 30 built-in and 30 catalogue templates: no two subnets share a range; each carves its own netnum from the network variable, so the template rule is right and the bug was in the Studio.
 - Windows checklist: project files `template-import/TEST-CHECKLIST.md`.
+## AI Studio: Claude and ChatGPT (Codex) subscriptions — 16 December 2026
+
+- Next phase after the 20:15 checkpoint. Instead of the Code OSS Agent Host (needs Microsoft's `product.agentSdks` CDN and the Copilot chat UI, which CloudForge hides), Claude and Codex run inside AI Studio as model sources of our own engine, so every CloudForge agent, tool, canvas comment and the .tf edit guard apply unchanged.
+  - Claude: the engine's Claude Agent provider runs the user's Claude Code login (`claude` on PATH) through the Claude Agent SDK with `tools: []` and only `mcp__opencode__*` allowed, so Claude Code's own Bash/Edit tools are off.
+  - ChatGPT: "Sign in with ChatGPT" (OAuth through the engine; CloudForge never sees the token) gives the Codex models. An OpenAI key in the environment does not count.
+- cloudforge-agent branch `studio-accounts`: `Studio.accounts()`, `connectClaude()`, `signInChatGPT()/signInStatus()/completeSignIn()/cancelSignIn()`; notices include installed peer dependencies (the bundled Claude Agent SDK, licence "© Anthropic PBC, all rights reserved", which Dale should confirm is fine to ship, as upstream OpenCode does).
+- This repo: `allowedModels()` (bridge + connected, problem-free subscriptions; setting `cloudforge.aiStudio.subscriptions`, default on), picker labels "Claude · …" / "ChatGPT · …", account chips in the empty and "Connect a model" states, commands `cloudforge.aiStudio.useClaude` and `signInChatGPT`, a terminal with `claude auth login` when Claude needs a login.
+- Checks (cloud): extension tsc clean; `node --test test/canvasComments.test.ts test/aiStudio.test.ts` 14 pass; engine `bun test test/studio.test.ts` 2 pass (accounts against a real engine, env OpenAI key not counted). Not run: a real Claude or ChatGPT login (needs Dale's accounts on Windows).
+- Windows checklist: project files `agent-studio/PHASE-G-TEST-CHECKLIST.md`.
+
+## Status checkpoint — 16 December 2026, 20:15
+
+- MERGED on Dale's ask: cloudforge-code#89 (AI Studio Improve/Teach/Challenge/What-if, engine notices in the installer, canvas comments, detachable AI Studio, Choose AI Assistant) into main 2e2f3967; cloudforge-agent #4 (Windows test fixes), #5 (rule packs + impact), #6 (THIRD-PARTY-NOTICES.txt) and #7 (canvas comment tools) into dev 5c105875. Engine tests on merged dev: cloudforge-context 12, cloudforge-plugin 4, cloudforge 10 pass.
+- Next installer: build from desktop main 2e2f3967 + agent dev 5c105875 (`bun run build && bun run bundle` in packages/cloudforge, then `package-win32-x64.ps1 -AgentEngineDir <dist>`). Not built yet.
+- Open decision: @opentui/core native packages are LGPL-2.1-or-later (listed in the notices file).
+- Next phase: Claude and Codex inside CloudForge (Code OSS Agent Host) with the same context MCP, comment tools and safety as AI Studio.
 
 ## AI Studio: canvas comments, detachable window, assistant choice — 16 December 2026
 

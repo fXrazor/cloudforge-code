@@ -7,7 +7,7 @@
 // Every piece of text is escaped here; the webview only inserts this HTML.
 
 import { escapeHtml, renderMarkdown } from '../agent/agentModel.ts';
-import { toolLabel, toolSubject, type StudioItem } from './aiStudioModel.ts';
+import { toolLabel, toolSubject, type StudioAccount, type StudioItem } from './aiStudioModel.ts';
 
 export type EngineStatus =
 	| { readonly state: 'starting' }
@@ -78,7 +78,26 @@ export function renderStudioHeader(header: StudioHeader): string {
 	return arch;
 }
 
-export function renderEngineState(engine: EngineStatus, hasModels: boolean): string {
+/** Claude and ChatGPT subscriptions: connect, sign in, or what is wrong. */
+export function renderAccounts(accounts: readonly StudioAccount[]): string {
+	if (!accounts.length) {
+		return '';
+	}
+	const items = accounts.map(a => {
+		if (a.connected && !a.problem) {
+			return `<span class="account ok">${ICON.ok} ${escapeHtml(a.name)}</span>`;
+		}
+		if (a.connected && a.problem) {
+			return `<span class="account warn">${escapeHtml(a.name)}: ${escapeHtml(a.problem.message)} <button class="small-btn" data-action="${a.id === 'claude' ? 'claudeLogin' : 'signInChatGPT'}">${a.id === 'claude' ? 'Sign in' : 'Sign in again'}</button></span>`;
+		}
+		return a.id === 'claude'
+			? '<button class="chip" data-action="connectClaude" title="Uses the Claude Code login on this computer">Use my Claude subscription</button>'
+			: '<button class="chip" data-action="signInChatGPT" title="Sign in with ChatGPT for the Codex models">Sign in with ChatGPT (Codex)</button>';
+	}).join('');
+	return `<div class="accounts">${items}</div>`;
+}
+
+export function renderEngineState(engine: EngineStatus, hasModels: boolean, accountsHtml = ''): string {
 	switch (engine.state) {
 		case 'starting':
 			return '<div class="empty"><span class="spin"></span> Starting the AI engine…</div>';
@@ -89,7 +108,7 @@ export function renderEngineState(engine: EngineStatus, hasModels: boolean): str
 		case 'ready':
 			return hasModels
 				? ''
-				: '<div class="empty"><h2>Connect a model</h2><p>AI Studio uses the models you connect in CloudForge AI Providers: Anthropic, OpenAI, Gemini, OpenRouter, GitHub Models, or local Ollama and LM Studio. Keys stay in CloudForge; the engine never sees them.</p><div class="chips"><button class="chip" data-action="configureModels">Connect a model</button></div></div>';
+				: `<div class="empty"><h2>Connect a model</h2><p>Use your Claude or ChatGPT subscription, or a model from CloudForge AI Providers: Anthropic, OpenAI, Gemini, OpenRouter, GitHub Models, or local Ollama and LM Studio. Provider keys stay in CloudForge; the engine never sees them. Whichever model you use, the same CloudForge agents, tools and safety rules apply.</p><div class="chips">${accountsHtml}<button class="chip" data-action="configureModels">Connect a model in AI Providers</button></div></div>`;
 	}
 }
 
@@ -101,13 +120,13 @@ export const QUICK_ACTIONS = [
 	{ id: 'review', agent: 'architect', label: 'Security review', prompt: 'Review this architecture for security only. List the findings by severity with file and line.' }
 ] as const;
 
-export function renderStudioEmpty(hasArchitecture: boolean): string {
+export function renderStudioEmpty(hasArchitecture: boolean, accountsHtml = ''): string {
 	const quick = hasArchitecture
 		? `<div class="chips">${QUICK_ACTIONS.map(a => `<button class="chip quick" data-action="quick" data-id="${a.id}">${escapeHtml(a.label)}</button>`).join('')}</div><p class="muted small">Or ask "What if I remove …?" to see what depends on a block.</p>`
 		: '';
 	const suggestions = hasArchitecture ? [] : ['What is a hub and spoke network?', 'When should I use a NAT gateway?'];
 	const more = `<p class="muted small">Agents can pin comments on the canvas. <a href="#" data-action="detach">Open AI Studio with the canvas in its own window</a> · <a href="#" data-action="chooseAssistant">Use GitHub Copilot too</a></p>`;
-	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${quick}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${more}</div>`;
+	return `<div class="empty"><h2>CloudForge AI Studio</h2><p>Agents read your architecture through CloudForge's graph, rule packs and skills, so answers cite real blocks. Changes go to CloudForge proposals for you to review; nothing is deployed from here.</p>${quick}${suggestions.length ? `<div class="chips">${suggestions.map(s => `<button class="chip" data-action="suggest" data-text="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join('')}</div>` : ''}${accountsHtml ? `<p class="muted small">Subscriptions</p>${accountsHtml}` : ''}${more}</div>`;
 }
 
 export interface StudioComment {
@@ -213,6 +232,12 @@ details.comments ul { list-style: none; margin: 6px 0; padding: 0; display: flex
 .comment.focused { background: var(--vscode-list-inactiveSelectionBackground); }
 .comment .actions { margin-top: 4px; }
 .comment .actions button { padding: 1px 8px; font-size: 11px; }
+.accounts { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.account { font-size: 11px; display: inline-flex; gap: 4px; align-items: center; }
+.account svg { width: 12px; height: 12px; fill: currentColor; }
+.account.ok { color: var(--vscode-testing-iconPassed, #3fb950); }
+.account.warn { color: var(--vscode-editorWarning-foreground); }
+.small-btn { padding: 0 6px; font-size: 11px; }
 .reply { font-size: 12px; padding-left: 8px; color: var(--vscode-descriptionForeground); }
 </style>
 </head>
