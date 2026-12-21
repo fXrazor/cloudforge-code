@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createHistory, historyReducer } from './model.ts';
 import { adoptSavedFiles, buildHostViewState, projectGraphSnapshotToArchitecture, refreshPrevious } from './serviceAdapter.ts';
 import { createRekeyer, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
+import { terraformCode } from './terraformProjection.ts';
 import type { HostGraphSnapshot, HostNodeSummary } from './webviewBridge.ts';
 import type { Architecture } from './model.ts';
 
@@ -57,6 +58,21 @@ test('a save that renumbers the service ids keeps every resource where it was, w
 	// Undo still acts on the right resource after the rename.
 	const undone = historyReducer(result.history, { type: 'undo' }).present;
 	assert.ok(undone.resources.every(resource => !resource.id.startsWith('canvas-')));
+});
+
+test('an explicit dependency follows its Terraform address through refresh, undo, and redo', () => {
+	const vm = node('node-1', 'azurerm_linux_virtual_machine', 'vm');
+	const workspace = node('node-2', 'azurerm_log_analytics_workspace', 'logs');
+	const loaded = projectGraphSnapshotToArchitecture(snapshot([vm, workspace], 'a')).architecture;
+	const history = historyReducer(createHistory(loaded), { type: 'update', id: vm.id, patch: { meta: { dependsOn: [workspace.id] } } });
+	const next = snapshot([vm, node('node-2', 'azurerm_public_ip', 'ip'), { ...workspace, id: 'node-3' }], 'b');
+	const refreshed = refresh(history, loaded, null, next).history;
+	const dependency = /depends_on = \[azurerm_log_analytics_workspace\.logs\]/;
+	assert.match(terraformCode(refreshed.present, vm.id), dependency);
+
+	const undone = historyReducer(refreshed, { type: 'undo' });
+	assert.doesNotMatch(terraformCode(undone.present, vm.id), /depends_on/);
+	assert.match(terraformCode(historyReducer(undone, { type: 'redo' }).present, vm.id), dependency);
 });
 
 test('a block removed from the files never hands its position to the block that takes its id', () => {
