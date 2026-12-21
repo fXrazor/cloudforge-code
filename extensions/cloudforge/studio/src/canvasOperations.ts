@@ -13,6 +13,7 @@ import { projectResize, resizeAnchors, resizeLimits, type ResizeAnchor, type Res
 export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } from './resizeGeometry.ts';
 
 export type TextAppearance = Pick<BoardItem, 'fontSize' | 'bold' | 'italic' | 'underline' | 'textColor' | 'fontFamily' | 'textAlign' | 'verticalAlign' | 'fill' | 'opacity' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>;
+export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
 export type CanvasCommand =
 	| { kind: 'move'; mode: DesignMode; positions: Record<string, Position>; fit?: boolean }
 	| { kind: 'style'; ids: string[]; patch: Partial<TextAppearance> }
@@ -33,11 +34,23 @@ export type CanvasCommand =
 	/** Miro-style Switch Type: convert sticky notes, shapes, and text boxes in place while preserving text, geometry, and links. */
 	| { kind: 'convertItem'; ids: string[]; targetKind: 'note' | 'shape' | 'text'; shape?: ShapeId }
 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
-	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: 'right' | 'left' | 'up' | 'down'; mode: DesignMode }
+	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: ConnectedCopyDirection; mode: DesignMode }
 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
 	| { kind: 'addItems'; items: BoardItem[] };
 
 const pasteNotePalette = ['#fff0b5', '#d3f9d8', '#d0ebff', '#e5dbff', '#ffe3c4', '#ffd6e7'] as const;
+
+/** Where a Ctrl+Arrow / + handle copy lands: one gap beyond the source in that direction. */
+export function connectedCopyPosition(source: BoardItem, direction: ConnectedCopyDirection, mode: DesignMode): Position {
+	const { x, y } = source.positions[mode];
+	const gap = 72;
+	switch (direction) {
+		case 'right': return { x: x + source.width + gap, y };
+		case 'left': return { x: x - source.width - gap, y };
+		case 'down': return { x, y: y + source.height + gap };
+		case 'up': return { x, y: y - source.height - gap };
+	}
+}
 
 /** Parse pasted text lines (stripping bullets/numbering) into a tidy Miro sticky-note grid. */
 export function stickyClusterFromText(text: string, origin: Position, makeId: () => string, maxItems = 24): BoardItem[] {
@@ -409,13 +422,8 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
 			if (!command.id || !command.connectionId || byId.has(command.id) || architecture.connections.some(link => link.id === command.connectionId)) { return architecture; }
 			const source = architecture.items.find(item => item.id === command.sourceId && !item.canvasLocked && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
 			if (!source) { return architecture; }
-			const gap = 72;
-			const origin = source.positions[command.mode];
-			const pos: Position = command.direction === 'right' ? { x: origin.x + source.width + gap, y: origin.y }
-				: command.direction === 'left' ? { x: origin.x - source.width - gap, y: origin.y }
-				: command.direction === 'down' ? { x: origin.x, y: origin.y + source.height + gap }
-				: { x: origin.x, y: origin.y - source.height - gap };
-			const ports: Record<'right' | 'left' | 'up' | 'down', [EndpointPort, EndpointPort]> = {
+			const pos = connectedCopyPosition(source, command.direction, command.mode);
+			const ports: Record<ConnectedCopyDirection, [EndpointPort, EndpointPort]> = {
 				right: ['output', 'input'],
 				left: ['input', 'output'],
 				down: ['bottom', 'top'],

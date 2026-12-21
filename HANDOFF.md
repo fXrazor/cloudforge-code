@@ -4586,3 +4586,11 @@ The Remote Control sweep committed old local worktree edits (cf-studio-next, mur
 - Brought onto this branch (19627fba): `rekeyArchitecture` now rekeys `meta.dependsOn` + test; Technical Graph scope-lane styling (tinted lane, uppercase type label).
 - Left out on purpose: `VmSkuPicker.tsx` + `scripts/verify-vm-sku.ts` (replaced by LiveOfferingPicker in #96); `templates/index.ts` `applyNewArchitectureFiles(target, …)` (breaks the extension host, which still passes sourceRevision); a second `invalidateOfferings` case in App.tsx (main already handles it); `unifiedDiagnostics.ts` (does not compile, nothing imports it); extension.ts running validate + a validation run on every side-panel load (slow, nothing reads the counts); `connectedCopyPosition` refactor (no behaviour change).
 - Orphan tests left out: `describeInputConflicts` (sidePanel.test.ts) and list-entry format checks (templateLibraryUi.test.ts) have no source on any branch; their source may be in the patches at `E:\CFStage\recovered`.
+
+### 21 Dec 20:45 — Recovered patches merged where they still fit
+
+Went through every patch in `recovered-patches/` (branch claude/project-thread-uucbc7, copies in `E:\CFStage\recovered`) hunk by hunk against this branch.
+
+- Merged: template wizard checks every entry of a list input (regions, naming prefixes, address ranges), from cf-issues.patch, with its test; Ctrl+Arrow / + handle connected copies now pan the canvas just enough to keep the source and the new copy in view (`spawnConnected` in DesignCanvas, `connectedCopyPosition` in canvasOperations), from cf-studio-next.patch.
+- Already on main in a newer form: snipefish (input conflict labels now come from `conflictDetails`, alias providers, per-architecture var file), 1682 (offering caches already drop stale loads via TimedCache generation; VM SKU picker replaced by LiveOfferingPicker), d3f9 (coordinator Deployment Centre), canvas-code-sync, cf-recovery, yellowtail rename stash.
+- Left out on purpose: murex (8 Dec): unified diagnostics replaced by the diagnostic-counts work, its selection bar replaced by the #97 line bar, and its inspector badges/inline help/field filter predate the tiered form and the compact layout Dale asked for. cf-issues template-target check: main already checks workspace and architecture before writing.

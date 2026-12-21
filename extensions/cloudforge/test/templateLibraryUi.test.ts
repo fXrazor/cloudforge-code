@@ -309,6 +309,20 @@ variable "not_in_schema" { default = "x" }
 	assert.deepEqual(Object.keys(validateParameters(fields, { prefix: '', location: 'uk south' })), ['location'], 'an empty value falls back to the default');
 });
 
+test('wizard validation checks the format of each list entry', () => {
+	const fields = parameterFields({ type: 'object', properties: {
+		regions: { type: 'array', format: 'region' },
+		prefixes: { type: 'array', format: 'naming-prefix' },
+		networks: { type: 'array', format: 'cidr' },
+	} }, templateVariables([{ fileName: 'variables.tf', contents: 'variable "regions" { type = list(string) }\nvariable "prefixes" { type = list(string) }\nvariable "networks" { type = list(string) }\n' }]));
+	assert.deepEqual(Object.keys(validateParameters(fields, { regions: 'uksouth, eu-west-2', prefixes: 'test\nprod-1', networks: '10.0.0.0/16' })), []);
+	const errors = validateParameters(fields, { regions: 'uksouth, UK South', prefixes: 'test\nProd-1', networks: '10.0.0.0/33' });
+	assert.match(errors.regions, /region name/);
+	assert.match(errors.prefixes, /lowercase/);
+	assert.match(errors.networks, /Each address range/);
+	assert.deepEqual(Object.keys(validateParameters(fields, {})), [], 'empty inputs can still use Terraform defaults');
+});
+
 test('every wizard field says what it is for, why it is required, and where to find the value', () => {
 	const variables = templateVariables([{ fileName: 'v.tf', contents: 'variable "prefix" {\n  description = "Naming prefix"\n  default = "cf"\n}\nvariable "ssh_public_key" { type = string }\nvariable "vault_name" { type = string }\nvariable "custom_thing" { type = string }\nvariable "enable_bastion" {\n  type = bool\n  default = false\n}\nvariable "project_id" { type = string }\n' }]);
 	const schema = {
