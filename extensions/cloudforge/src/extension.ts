@@ -8161,7 +8161,7 @@ export function activate(context: ExtensionContext): void {
 		}
 		return { ok: true as const, architectureId: architecture.architectureId, architectureName: architecture.displayName, sourceRevision: graph.sourceRevision, files };
 	};
-	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string }[]) => {
+	const applyNewArchitectureFiles = async (sourceRevision: string, files: readonly { readonly fileName: string; readonly contents: string; readonly change?: 'create' | 'update' }[]) => {
 		const project = templatesController.current;
 		const graph = provider.getGraph();
 		if (!project || !graph || graph.workspaceId !== project.workspaceId || graph.architectureId !== templatesController.activeArchitectureId) {
@@ -8187,7 +8187,12 @@ export function activate(context: ExtensionContext): void {
 			return { ok: false as const, message: draftSaveErrorMessage(previewed.result.error.code).message };
 		}
 		const preview = parseSaveAllPreview(previewed.result.value);
-		if (!preview || preview.files.length !== files.length || preview.files.some(file => !file.created)) {
+		// A new file must be new, and an existing one may only gain lines: the add never rewrites what is there.
+		const planned = new Map(files.map(file => [file.fileName.toLowerCase(), file.change ?? 'create']));
+		if (!preview || preview.files.length !== files.length || preview.files.some(file => {
+			const change = planned.get(file.fileName.toLowerCase());
+			return !change || (change === 'create' ? !file.created : file.created || file.removedLines > 0);
+		})) {
 			return { ok: false as const, message: l10n.t('The architecture changed. Review the plan again.') };
 		}
 		// Restore Center: checkpoint first, so the whole import can be reversed as one step.

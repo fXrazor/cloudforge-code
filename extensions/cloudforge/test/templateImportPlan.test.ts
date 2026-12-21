@@ -99,6 +99,14 @@ resource "azurerm_subnet" "apps" {
 	},
 ];
 
+/** The part of a planned file the add appends, after the template's section comment. */
+function added(result: { files: readonly { fileName: string; contents: string }[] }, fileName: string): string {
+	const file = result.files.find(item => item.fileName === fileName);
+	assert.ok(file, fileName + ' is planned');
+	const at = file.contents.lastIndexOf('(template ');
+	return at < 0 ? file.contents : file.contents.slice(file.contents.lastIndexOf('\n#', at) + 1);
+}
+
 function plan(existing = EXISTING, template = TEMPLATE) {
 	return planTemplateImport({
 		architectureName: 'hub-network',
@@ -110,7 +118,7 @@ function plan(existing = EXISTING, template = TEMPLATE) {
 	});
 }
 
-test('import planner reuses matching variables, renames colliding resources and writes a new file', () => {
+test('import planner reuses matching variables, renames colliding resources and merges into the standard files', () => {
 	const result = plan();
 	assert.equal(result.architectureName, 'hub-network');
 	assert.deepEqual(result.addressRemaps.map(item => [item.from, item.to]), [
@@ -124,34 +132,52 @@ test('import planner reuses matching variables, renames colliding resources and 
 	assert.equal(spokeCidr?.action, 'add');
 	assert.equal(spokeCidr?.to, 'spoke_cidr');
 	assert.equal(result.addedResources, 3);
-	assert.ok(result.files.some(file => file.fileName === 'template-azure-secure-spoke.tf'));
-	assert.ok(!result.files.some(file => file.fileName === 'versions.tf'));
-	const added = result.files.find(file => file.fileName === 'template-azure-secure-spoke.tf')!.contents;
-	assert.match(added, /resource "azurerm_resource_group" "network_2"/);
-	assert.match(added, /resource "azurerm_subnet" "apps_2"/);
-	assert.match(added, /azurerm_resource_group\.network_2\.location/);
-	assert.match(added, /azurerm_virtual_network\.spoke\.name/);
-	assert.doesNotMatch(added, /resource "azurerm_resource_group" "network"/);
-	assert.doesNotMatch(added, /\bterraform\b/);
-	assert.doesNotMatch(added, /provider "azurerm"/);
-	assert.doesNotMatch(added, /variable "location"/);
-	assert.match(added, /variable "spoke_cidr"/);
-	assert.match(added, /var\.location/);
+	assert.deepEqual(result.files.map(file => [file.fileName, file.change]), [['main.tf', 'update'], ['variables.tf', 'update']]);
+	assert.ok(!result.files.some(file => /^template-|versions\.tf/.test(file.fileName)));
+	const main = result.files.find(file => file.fileName === 'main.tf')!.contents;
+	assert.ok(main.startsWith(EXISTING[0].contents.trimEnd() + '\n\n# Azure Secure Spoke (template cloudforge.azure.secure-spoke 2.0.0)\n'));
+	const resources = added(result, 'main.tf');
+	assert.match(resources, /resource "azurerm_resource_group" "network_2"/);
+	assert.match(resources, /resource "azurerm_subnet" "apps_2"/);
+	assert.match(resources, /azurerm_resource_group\.network_2\.location/);
+	assert.match(resources, /azurerm_virtual_network\.spoke\.name/);
+	assert.doesNotMatch(resources, /resource "azurerm_resource_group" "network"/);
+	assert.doesNotMatch(resources, /\bterraform\b/);
+	assert.doesNotMatch(resources, /provider "azurerm"/);
+	assert.doesNotMatch(resources, /variable "/);
+	assert.match(resources, /var\.location/);
+	const variables = added(result, 'variables.tf');
+	assert.doesNotMatch(variables, /variable "location"/);
+	assert.match(variables, /variable "spoke_cidr"/);
 	assert.ok(result.cidrConflicts.some(item => item.from === '10.0.1.0/24' && item.to === '10.0.2.0/24'));
-	assert.match(added, /address_prefixes\s*=\s*\["10\.0\.2\.0\/24"\]/);
+	assert.match(resources, /address_prefixes\s*=\s*\["10\.0\.2\.0\/24"\]/);
 });
 
-test('fresh template drafts consolidate root HCL and keep override and parameter files intact', () => {
+test('fresh template drafts sort blocks into versions, providers, main, variables and outputs files', () => {
 	const files = templateDraftFiles([
-		{ fileName: 'template-vnet.tf', contents: '# Network\nresource "azurerm_virtual_network" "hub" {}\n' },
+		{ fileName: 'main.tf', contents: 'terraform {\n  required_version = ">= 1.6"\n}\n\nprovider "azurerm" {\n  features {}\n}\n\n# Network\nresource "azurerm_virtual_network" "hub" {\n  address_space = [var.address_space]\n}\n\nvariable "address_space" {\n  type = string\n}\n\noutput "vnet_id" {\n  value = azurerm_virtual_network.hub.id\n}\n' },
 		{ fileName: 'outputs.tf', contents: 'output "name" { value = azurerm_virtual_network.hub.name }\n' },
 		{ fileName: 'config_override.tf', contents: '# Terraform loads overrides separately\n' },
 		{ fileName: 'terraform.tfvars', contents: 'location = "uksouth"\n' },
 		{ fileName: 'modules/vnet/main.tf', contents: '# Child module\n' },
 	]);
-	assert.deepEqual(files.map(file => file.fileName), ['main.tf', 'config_override.tf', 'terraform.tfvars', 'modules/vnet/main.tf']);
-	assert.match(files[0].contents, /# Network[\s\S]*output "name"/);
-	assert.equal(files[2].contents, 'location = "uksouth"\n');
+	assert.deepEqual(files.map(file => file.fileName), ['versions.tf', 'providers.tf', 'main.tf', 'variables.tf', 'outputs.tf', 'config_override.tf', 'terraform.tfvars', 'modules/vnet/main.tf']);
+	const byName = Object.fromEntries(files.map(file => [file.fileName, file.contents]));
+	assert.match(byName['main.tf'], /^# Network\nresource "azurerm_virtual_network" "hub"/);
+	assert.doesNotMatch(byName['main.tf'], /variable|output|terraform \{|provider "/);
+	assert.match(byName['variables.tf'], /^variable "address_space"/);
+	assert.match(byName['outputs.tf'], /output "vnet_id"[\s\S]*output "name"/);
+	assert.equal(byName['terraform.tfvars'], 'location = "uksouth"\n');
+});
+
+test('fresh template drafts keep resources in the purpose file the template chose', () => {
+	const files = templateDraftFiles([
+		{ fileName: 'network.tf', contents: 'resource "azurerm_virtual_network" "hub" {}\nvariable "cidr" {}\n' },
+		{ fileName: 'variables.tf', contents: 'resource "azurerm_resource_group" "rg" {}\n' },
+	]);
+	assert.deepEqual(files.map(file => file.fileName), ['main.tf', 'variables.tf', 'network.tf']);
+	assert.match(files[0].contents, /azurerm_resource_group/);
+	assert.match(files[1].contents, /variable "cidr"/);
 });
 
 test('add to an empty or scaffold-only architecture uses main.tf', () => {
@@ -161,6 +187,7 @@ test('add to an empty or scaffold-only architecture uses main.tf', () => {
 			template: [{ fileName: 'template-network.tf', contents: 'resource "azurerm_virtual_network" "hub" {}' }],
 		});
 		assert.equal(result.files[0].fileName, 'main.tf');
+		assert.equal(result.files[0].change, 'create');
 	}
 });
 
@@ -187,8 +214,9 @@ resource "azurerm_virtual_network" "hub" {
 	assert.equal(result.addressRemaps.length, 0);
 	assert.equal(result.cidrConflicts.length, 0);
 	assert.equal(result.addedResources, 2);
-	assert.match(result.files[0].contents, /resource "azurerm_resource_group" "network"/);
-	assert.equal(result.files[0].fileName, 'template-azure-basic-vnet.tf');
+	assert.equal(result.files[0].fileName, 'main.tf');
+	assert.equal(result.files[0].change, 'update');
+	assert.match(result.files[0].contents, /^output "ready" \{ value = true \}\n\n# Basic VNet \(template cloudforge\.azure\.basic-vnet 1\.1\.0\)\nresource "azurerm_resource_group" "network"/);
 });
 
 test('import planner renames a colliding variable when the types differ', () => {
@@ -211,20 +239,22 @@ resource "aws_vpc" "main" { cidr_block = var.cidr }
 	const cidr = result.variables.find(item => item.from === 'cidr');
 	assert.equal(cidr?.action, 'rename');
 	assert.equal(cidr?.to, 'tpl_cidr');
-	assert.match(result.files[0].contents, /variable "tpl_cidr"/);
-	assert.match(result.files[0].contents, /cidr_block = var\.tpl_cidr/);
+	assert.match(added(result, 'variables.tf'), /variable "tpl_cidr"/);
+	assert.match(added(result, 'main.tf'), /cidr_block = var\.tpl_cidr/);
 });
 
-test('import planner picks a free file name when the preferred template file already exists', () => {
+test('import planner never writes per-template files and keeps comments with their blocks', () => {
 	const result = planTemplateImport({
 		architectureName: 'hub',
 		templateId: 'cloudforge.azure.basic-vnet',
 		templateName: 'Basic VNet',
 		templateVersion: '1.1.0',
-		existing: [{ fileName: 'template-azure-basic-vnet.tf', contents: 'output "x" { value = 1 }\n' }],
-		template: [{ fileName: 'main.tf', contents: 'resource "azurerm_resource_group" "rg" { name = "rg" }\n' }],
+		existing: [{ fileName: 'template-azure-basic-vnet.tf', contents: 'output "x" { value = 1 }\n' }, { fileName: 'locals.tf', contents: 'locals {\n  a = 1\n}\n' }],
+		template: [{ fileName: 'main.tf', contents: '# The resource group\nresource "azurerm_resource_group" "rg" { name = "rg" }\n\nlocals {\n  b = 2\n}\n\noutput "rg" {\n  value = azurerm_resource_group.rg.id\n}\n' }],
 	});
-	assert.equal(result.files[0].fileName, 'template-azure-basic-vnet-2.tf');
+	assert.deepEqual(result.files.map(file => [file.fileName, file.change]), [['main.tf', 'create'], ['locals.tf', 'update'], ['outputs.tf', 'create']]);
+	assert.match(result.files[0].contents, /\)\n# The resource group\nresource "azurerm_resource_group" "rg"/);
+	assert.match(result.files[1].contents, /a = 1[\s\S]*b = 2/);
 });
 
 test('import planner writes entered values for new variables into a new auto.tfvars file', () => {
@@ -284,9 +314,9 @@ test('import planner sets entered values as defaults of added variables and keep
 	assert.equal(location?.value, 'kept');
 	const spoke = result.variables.find(item => item.from === 'spoke_cidr');
 	assert.equal(spoke?.value, 'set');
-	const added = result.files[0].contents;
-	assert.match(added, /variable "spoke_cidr" \{\n  type    = string\n  default = "10\.42\.0\.0\/16"\n\}/);
-	assert.doesNotMatch(added, /northeurope/);
+	const variables = added(result, 'variables.tf');
+	assert.match(variables, /variable "spoke_cidr" \{\n  type    = string\n  default = "10\.42\.0\.0\/16"\n\}/);
+	assert.doesNotMatch(variables, /northeurope/);
 	assert.match(result.summary, /1 value you entered set as default/);
 });
 
@@ -319,7 +349,7 @@ resource "azurerm_subnet" "b" {
 	});
 	const moves = Object.fromEntries(result.cidrConflicts.map(item => [item.from, item.to]));
 	assert.deepEqual(moves, { '10.0.0.0/16': '10.2.0.0/16', '10.0.1.0/24': '10.2.1.0/24', '10.0.2.0/24': '10.2.2.0/24' });
-	const text = result.files[0].contents;
+	const text = added(result, 'main.tf');
 	assert.match(text, /"10\.2\.1\.0\/24"/);
 	assert.doesNotMatch(text, /"10\.0\./);
 });
@@ -349,4 +379,36 @@ test('import planner treats a template network that overlaps only a wider existi
 	});
 	assert.equal(result.cidrConflicts.length, 1);
 	assert.ok(!result.cidrConflicts[0].to!.startsWith('10.'));
+});
+
+test('a typed address space that clashes is reported, not silently moved', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub',
+		templateId: 'cloudforge.azure.basic-vnet',
+		templateName: 'Basic VNet',
+		templateVersion: '1.1.0',
+		existing: [{ fileName: 'main.tf', contents: 'resource "azurerm_virtual_network" "hub" {\n  address_space = ["10.10.0.0/16"]\n}\n' }],
+		template: [{ fileName: 'main.tf', contents: 'variable "address_space" {\n  type    = string\n  default = "10.0.0.0/16"\n}\nresource "azurerm_virtual_network" "main" {\n  address_space = [var.address_space]\n}\n' }],
+		defaults: { address_space: '"10.10.0.0/16"' },
+	});
+	assert.equal(result.cidrConflicts.length, 1);
+	assert.equal(result.cidrConflicts[0].to, undefined);
+	assert.match(result.cidrConflicts[0].message, /10\.10\.0\.0\/16 \(the value you entered for var\.address_space\) overlaps 10\.10\.0\.0\/16\. 10\.11\.0\.0\/16 is free\./);
+	assert.match(added(result, 'variables.tf'), /default = "10\.10\.0\.0\/16"/);
+});
+
+test('a template default range read through a variable moves clear of the architecture', () => {
+	const result = planTemplateImport({
+		architectureName: 'hub',
+		templateId: 'cloudforge.azure.basic-vnet',
+		templateName: 'Basic VNet',
+		templateVersion: '1.1.0',
+		existing: [
+			{ fileName: 'variables.tf', contents: 'variable "hub_space" {\n  default = "10.0.0.0/16"\n}\n' },
+			{ fileName: 'main.tf', contents: 'resource "azurerm_virtual_network" "hub" {\n  address_space = [var.hub_space]\n}\n' },
+		],
+		template: [{ fileName: 'main.tf', contents: 'variable "address_space" {\n  type    = string\n  default = "10.0.0.0/16"\n}\nresource "azurerm_virtual_network" "main" {\n  address_space = [var.address_space]\n}\n' }],
+	});
+	assert.deepEqual(result.cidrConflicts.map(item => [item.from, item.to]), [['10.0.0.0/16', '10.1.0.0/16']]);
+	assert.match(added(result, 'variables.tf'), /default = "10\.1\.0\.0\/16"/);
 });
