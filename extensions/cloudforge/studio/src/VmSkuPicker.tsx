@@ -1,0 +1,32 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { ContextPopover } from './ContextPopover.tsx';
+import { filterAzureVmSkus, formatSkuSpecs } from './azureVmOfferings.ts';
+import type { HostAzureVmSizesPayload } from './webviewBridge.ts';
+
+export function VmSkuPicker({ payload, value, onSelect }: { payload: HostAzureVmSizesPayload; value: string; onSelect: (name: string) => void }) {
+	const [query, setQuery] = useState('');
+	const [hideRestricted, setHideRestricted] = useState(false);
+	const { location, skus } = payload;
+	const filteredSkus = filterAzureVmSkus(skus, query, !hideRestricted, 50);
+	return <ContextPopover label={'Choose VM size in ' + location} description={'Filter live sizes and select one to update this resource.'}>
+		<label className={'live-sku-toggle'}><input type={'checkbox'} checked={hideRestricted} onChange={event => setHideRestricted(event.target.checked)} /> Hide restricted</label>
+		<input type={'search'} className={'live-sku-search'} aria-label={'Filter Azure VM SKUs'} placeholder={'Filter SKUs (e.g. D2s_v5, B2s)'} value={query} onChange={event => setQuery(event.target.value)} />
+		<ul className={'live-sku-list'} aria-label={'Azure VM SKUs in ' + location}>
+			{filteredSkus.map(sku => (
+				<li key={sku.name}>
+					<Dialog.Close asChild><button type={'button'} className={'live-sku-item' + (sku.name.toLowerCase() === value.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => onSelect(sku.name)}>
+						<span className={'live-sku-name'}>{sku.name}{sku.restricted && <em className={'live-sku-badge'}>Restricted</em>}</span>
+						<span className={'live-sku-specs'}>{formatSkuSpecs(sku) || (sku.family ?? '')}</span>
+					</button></Dialog.Close>
+				</li>
+			))}
+			{filteredSkus.length === 0 && <li className={'field-help'}>No SKUs match "{query}".</li>}
+		</ul>
+	</ContextPopover>;
+}
