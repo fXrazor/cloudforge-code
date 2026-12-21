@@ -4578,3 +4578,11 @@ Branch codex/app-audit-dec10 in the canvas-code-sync worktree, based on Desktop 
 - Checks (newly verified 11 Dec 2026): Studio `tsc --noEmit` clean; `pnpm test` 540/540; server render of a hydrated-style NSG reference field confirmed head/summary/actions order, both code actions inside the actions row, and the builder hidden by default.
 - Type/target sizes follow the existing form scale (12px form text, 28–30px controls/buttons); the height saving comes from co-locating rows and the card grid, not smaller text. The raw-expression chip wraps in full rather than truncating.
 - Remaining gap: packaged-build visual check at narrow inspector widths.
+
+### 21 Dec 19:30 — Recovered local work (claude/project-thread-uucbc7) reviewed
+
+The Remote Control sweep committed old local worktree edits (cf-studio-next, murex, 1682, snipefish, cf-issues, cf-recovery) to `claude/project-thread-uucbc7`. Reviewed against main:
+
+- Brought onto this branch (19627fba): `rekeyArchitecture` now rekeys `meta.dependsOn` + test; Technical Graph scope-lane styling (tinted lane, uppercase type label).
+- Left out on purpose: `VmSkuPicker.tsx` + `scripts/verify-vm-sku.ts` (replaced by LiveOfferingPicker in #96); `templates/index.ts` `applyNewArchitectureFiles(target, …)` (breaks the extension host, which still passes sourceRevision); a second `invalidateOfferings` case in App.tsx (main already handles it); `unifiedDiagnostics.ts` (does not compile, nothing imports it); extension.ts running validate + a validation run on every side-panel load (slow, nothing reads the counts); `connectedCopyPosition` refactor (no behaviour change).
+- Orphan tests left out: `describeInputConflicts` (sidePanel.test.ts) and list-entry format checks (templateLibraryUi.test.ts) have no source on any branch; their source may be in the patches at `E:\CFStage\recovered`.
