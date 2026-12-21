@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-	cloudAccountPickItems, parseCloudAccountList, buildStatusHtml, describeConnection, describeSignInCheck, describeState, escapeHtml, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage, planCloudProviders, providersInUse, signInLabel, stateDrift,
+	cloudAccountPickItems, parseCloudAccountList, buildStatusHtml, describeConnection, describeInputConflicts, describeSignInCheck, describeState, escapeHtml, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage, planCloudProviders, providersInUse, signInLabel, stateDrift,
 } from '../src/sidePanel/model.ts';
 
 const summary = {
@@ -191,6 +191,19 @@ test('plans use linked cloud accounts only for providers the graph uses', () => 
 	// azuread_* counts as Azure for planning, matching providersInUse (the status view).
 	assert.deepStrictEqual(planCloudProviders(['azuread_user', 'azuread_group'], connections), ['azure']);
 	assert.deepStrictEqual(providersInUse(['azuread_user']), ['azure']);
+	const aliasOnly = parseCloudConnections({
+		connections: [
+			{ provider: 'azure', signIn: 'az', cliFound: true, linked: false, keyStored: false, aliases: [{ alias: 'west', binding: { label: 'DR' }, variables: [{ argument: 'subscription_id', variable: 'west_subscription_id' }] }] },
+			{ provider: 'aws', signIn: 'aws', cliFound: true, linked: false, keyStored: false },
+			{ provider: 'google', signIn: 'gcloud', cliFound: true, linked: false, keyStored: false },
+		],
+	}) ?? [];
+	assert.deepStrictEqual(planCloudProviders(['azurerm_resource_group'], aliasOnly), ['azure']);
+	assert.deepStrictEqual(planCloudProviders(['random_id'], aliasOnly), []);
+	assert.deepStrictEqual(describeInputConflicts({
+		conflicts: ['west_subscription_id'],
+		rows: [{ name: 'west_subscription_id', sources: ['Linked account', 'west.tfvars'] }, { name: 'region', sources: ['terraform.tfvars'] }],
+	}), ['west_subscription_id (Linked account, west.tfvars)']);
 });
 
 test('each cloud provider has an activity-bar icon that opens its account', () => {
