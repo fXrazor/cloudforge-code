@@ -1,0 +1,75 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index a9d1b841f50f..b15fe81790a2 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,5 +1,11 @@
+ # CloudForge Code OSS handoff
+ 
++## Architecture rename moves the Explorer folder — Grok, 30 November 2026
++
++Renaming an architecture updated the CloudForge project name and left the folder in the Explorer on the old name (`ProjectTest2` while CloudForge showed `ProjectTest222`). The service now renames `architectures/<old>/` to `architectures/<new>/` in the same call. Files inside the folder are not renamed. A linked repository folder is not moved. Opening a project also moves a local folder that an older rename left behind, when the new name is free. The desktop prompt and comments match that. The service change is in `Z:/CloudForge-Backend` and is not in the installer. `cargo test --locked --lib workspace::project::tests` passed (2 pass, 0 fail).
++
++**Next.** Quit CloudForge and start it with a service built from this change. Rename `ProjectTest2` again, or reopen the project: the Explorer folder should become `ProjectTest222`.
++
+ ## Parentage tree cards no longer overlap — Grok, 30 November 2026
+ 
+ `fXrazor/yellowtail` has this change uncommitted, with the canvas placement and inspector wrap below. The packaged commit is still **bfb4431492a**. The installer was not rebuilt. The live Studio bundle in **Z:/CFStage/VSCode-win32-x64** is updated in place. **Z:/CFStage/stage-bfb4431-c28c479** stays the unmodified package.
+diff --git a/extensions/cloudforge/src/extension.ts b/extensions/cloudforge/src/extension.ts
+index d6e8d117b609..68e8a5ff6502 100644
+--- a/extensions/cloudforge/src/extension.ts
++++ b/extensions/cloudforge/src/extension.ts
+@@ -503,9 +503,9 @@ async function readArchitectureMarkerName(directory: Uri): Promise<string | unde
+ }
+ 
+ /**
+- * The on-disk folder for a local architecture. The display name matches the folder until a rename,
+- * which changes only the marker. `readArchitecture` then reports the real folder as sourceRoot.
+- * A marker scan covers the case where that call does not.
++ * The on-disk folder for a local architecture. Rename moves the folder onto the display name.
++ * This still finds a folder an older rename left behind. `readArchitecture` reports that folder
++ * as sourceRoot. A marker scan covers the case where that call does not.
+  */
+ async function resolveLocalArchitectureDirectory(projectFolder: Uri, displayName: string, workspaceId: string, architectureId: string): Promise<Uri | undefined> {
+ 	const architectures = Uri.joinPath(projectFolder, 'architectures');
+diff --git a/extensions/cloudforge/src/project/controller.ts b/extensions/cloudforge/src/project/controller.ts
+index 1fa990473e64..f306a44133f5 100644
+--- a/extensions/cloudforge/src/project/controller.ts
++++ b/extensions/cloudforge/src/project/controller.ts
+@@ -250,8 +250,9 @@ export class ProjectController implements Disposable {
+ 	}
+ 
+ 	/**
+-	 * Renames an architecture's display name in the project (Rust `renameArchitecture`). The folder
+-	 * and Terraform files stay put; the Projects view, status, canvas title and Studio all update.
++	 * Renames an architecture in the project (Rust `renameArchitecture`). A local architecture's
++	 * folder under `architectures/` moves with the name, so the Explorer matches CloudForge.
++	 * Files inside the folder stay put. A linked repository folder is not moved.
+ 	 * Without `name` it asks with an input box. Without `architectureId` it renames the active one.
+ 	 */
+ 	async renameArchitecture(architectureId?: string, name?: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
+@@ -277,7 +278,7 @@ export class ProjectController implements Disposable {
+ 		if (next === undefined) {
+ 			next = await window.showInputBox({
+ 				title: l10n.t('Rename Architecture'),
+-				prompt: l10n.t('The new name shows everywhere in this project. Its folder and Terraform files are not moved.'),
++				prompt: l10n.t('The new name shows everywhere in this project, including its folder in the Explorer. Files inside the folder stay where they are.'),
+ 				value: architecture.displayName,
+ 				valueSelection: [0, architecture.displayName.length],
+ 				validateInput: validate,
+diff --git a/extensions/cloudforge/src/project/model.ts b/extensions/cloudforge/src/project/model.ts
+index 4fc588cb5500..83047eb91971 100644
+--- a/extensions/cloudforge/src/project/model.ts
++++ b/extensions/cloudforge/src/project/model.ts
+@@ -166,9 +166,9 @@ export interface ArchitectureFolderMarker {
+ 
+ /**
+  * Picks the `architectures/` child whose marker name is the architecture's display name.
+- * Rename changes the marker and leaves the folder in place, so the display name is not a path.
+- * The folder from `readArchitecture` wins when its marker matches. Several matches and no
+- * preferred folder return undefined rather than guessing.
++ * Rename moves the folder onto that name. This still finds a folder an older rename left
++ * behind, until the service moves it. The folder from `readArchitecture` wins when its
++ * marker matches. Several matches and no preferred folder return undefined rather than guessing.
+  */
+ export function matchingArchitectureFolder(
+ 	displayName: string,

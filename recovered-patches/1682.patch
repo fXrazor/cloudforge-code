@@ -1,0 +1,2153 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index b48882387767..ab792f076868 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,5 +1,23 @@
+ # CloudForge Code OSS handoff
+ 
++## 13 December 2026 — CloudForge 0.1.0 release identity and Kubernetes follow-up
++
++Same desktop worktree, branch, integration owner and base as the audit below. 0.1.0 is the working pre-release product number chosen for this change. The former installed 1.148.0 label came from Code OSS. The old installed binary remains unchanged. Product identity now comes from product.json cloudforgeVersion. The root package and the extension host retain the engine version. See [packaging](build/cloudforge/README.md) before any upgrade.
++
++Changes cover product metadata, Gulp packaging and Windows staging checks, About, CLI, issue reporting, diagnostics, the shared Kubernetes type-to-icon mapping, gallery, Studio rendering, technical graph and regression tests. Entra is recorded for later evaluation in [provider coverage](docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md). The Rust and template trees were read only.
++
++Fresh checks supersede the initial counts below. Extension 351 and Studio 542 passed, plus 12 About tests run through a Node harness with Electron globals supplied. Client, build, extension and Studio TypeScript checks passed, as did layer checks, JS syntax, PowerShell parsing, Studio and extension bundles. Development extension loaded in the installed shell with a disposable profile. Six Kubernetes cards displayed six previews, including provider logos. All 49 Kubernetes resource blocks across 16 types resolved to staged artwork. See [template audit](docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md). Expanded lint across 48 files still fails with 889 warnings and one no-new-JavaScript error on the existing library.js. No lint rule was disabled.
++
++Next release check is a clean short-path Windows package in Z:/CFStage, followed by an isolated upgrade from the previously mislabeled 1.148.0 installer. Verify About, CLI, the executable, installed apps entry and extension activation together. No installer was built or copied here. Live cloud, cluster and model checks below remain open.
++
++## 13 December 2026 — desktop workflow audit, functionally partial
++
++Codex owns the integration in CloudForge-Code at C:/Users/dalep/.codex/worktrees/1682/CloudForge-Code, branch `codex/cloudforge-audit-1213`, base `e42eba9a1f40483a4d8cc5a8bb31c9771c18c3b9`. The installed 1.148.0 desktop reports 11 December and the same base. Its x64 protocol 1 service matches Z:/CloudForge-Backend main `d950a55e7b81ad5215b5665688e049b3d7ba282d`, SHA-256 `85bd5308d79456f4ac68218b69baf00f9ae5e22d2de46759f0f5f65f24240ffa`. No release, installer or service change. Existing backend service/target-esh/ and template checkout AGENTS.md left alone.
++
++Desktop ownership covers extensions/cloudforge package settings, AI runtime and Learning panel, Cloud Accounts, canvas host and protocol, cost reports, template parameters, Studio picker, region state, bridge and tests. See [verification and gaps](docs/cloudforge/app-audit-2026-12-10.md). Node 24.22.1 and pnpm 12.16.0. Studio 542 and extension 350 passed. Backend library 311 passed, one manual benchmark ignored, stdio 8 passed. Both TypeScript checks and extension, webview and Studio builds passed. Full frozen install failed in remote windows-process-tree with MSB6003 path length even via subst. Targeted oxlint reported 558 warnings. No clean full-shell build claimed.
++
++Next, use a disposable signed-in subscription in the development extension, open the Linux VM template and change the location after loading sizes. Switch the subscription during discovery, verify old prices and offerings cannot be used, inspect generated Terraform, then reopen the project. Obtain a regional price source before using cost to approve an architecture.
++
+ ## VM Disk Chain Fix Across All Providers — 11 December 2026
+ 
+ Branch `fXrazor/particle-2` (pushed to origin). Fixes the complete VM → disk → snapshot → image → encryption chain for Azure, AWS, and Google Cloud in the curated catalogue (`extensions/cloudforge/studio/src/cloudlab-core/catalog/`).
+diff --git a/build/cloudforge/README.md b/build/cloudforge/README.md
+index 1be3652e08e9..50a63ba381c9 100644
+--- a/build/cloudforge/README.md
++++ b/build/cloudforge/README.md
+@@ -1,5 +1,13 @@
+ # CloudForge Windows x64 Installer
+ 
++## Desktop release version
++
++Use `cloudforgeVersion` in the repository root product.json as the single CloudForge release number. The current development release is 0.1.0. Use three decimal components. Bump the patch for fixes or the minor for a new pre-1.0 feature release. Moving to 1.0 requires a separate release decision.
++
++The root package.json version tracks Code OSS. Packaging retains it in the generated product.json version field for the extension API. The generated application package.json uses the CloudForge number, which also stamps the Windows executable. Setup takes its version from the staged product and rejects a mismatch. The packaging script checks these fields before staging the service. Extension, Terraform provider, template and Rust protocol versions have independent lifecycles.
++
++Treat migration from the former 1.148.0 label as an explicit upgrade test. Windows tools may order 0.1.0 below that earlier label. Preserve existing installation identity and profiles. Test an isolated upgrade, CLI version, About and extension activation before distribution. A development extension update alone cannot change shell branding.
++
+ Use PowerShell 7 on Windows x64. Use the repository's pinned Node and pnpm and run `corepack pnpm install --frozen-lockfile` in this worktree. Install the C++ x64 build prerequisites and the Windows SDK listed in the baseline handoff. Use a short checkout path such as `Z:\CFStage\Code` because some native dependency builds still hit the Windows path limit.
+ 
+ Build `cloudforge-service.exe` from a recorded CloudForge Rust commit using that repository's locked release build. Pass the exact commit and executable SHA-256 to the installer script.
+diff --git a/build/cloudforge/package-win32-x64.ps1 b/build/cloudforge/package-win32-x64.ps1
+index 38fa9b741716..011d2ca1fcb9 100644
+--- a/build/cloudforge/package-win32-x64.ps1
++++ b/build/cloudforge/package-win32-x64.ps1
+@@ -132,6 +132,15 @@ try {
+         throw 'The staged desktop does not match the current proof checkout.'
+     }
+ 
++    $packedApp = Get-Content -LiteralPath (Join-Path $app 'package.json') -Raw | ConvertFrom-Json
++    $engine = Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json
++    $exeVersion = (Get-Item -LiteralPath (Join-Path $payload ($product.nameShort + '.exe'))).VersionInfo.ProductVersion
++    if ($product.cloudforgeVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
++        $packedProduct.cloudforgeVersion -cne $product.cloudforgeVersion -or $packedApp.version -cne $product.cloudforgeVersion -or
++        $exeVersion -cnotin @($product.cloudforgeVersion, ($product.cloudforgeVersion + '.0')) -or ($packedProduct.version -split '-')[0] -cne $engine.version) {
++        throw 'CloudForge application, executable or Code OSS compatibility version mismatch.'
++    }
++
+     $packedCloudForge = Join-Path $app 'extensions/cloudforge'
+     foreach ($requiredRel in @(
+         'dist/extension.js',
+@@ -140,6 +149,10 @@ try {
+         'media/studio/studio.js',
+         'media/studio/studio.css',
+         'media/studio/assets/catalogue/azure.json',
++        'media/studio/assets/icon-library/thesvg/kubernetes.svg',
++        'media/studio/assets/icon-library/thesvg/k8s-deployment.svg',
++        'media/studio/assets/icon-library/ATTRIBUTION.md',
++        'media/studio/assets/icon-library/LICENSE-theSVG.txt',
+         'media/studio/assets/monaco/vs/loader.js'
+     )) {
+         if (-not (Test-Path -LiteralPath (Join-Path $packedCloudForge $requiredRel) -PathType Leaf)) {
+diff --git a/build/gulpfile.vscode.ts b/build/gulpfile.vscode.ts
+index 8de1c610ba71..561d19f8c12e 100644
+--- a/build/gulpfile.vscode.ts
++++ b/build/gulpfile.vscode.ts
+@@ -182,7 +182,9 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
+ 		}
+ 
+ 		const name = product.nameShort;
+-		const packageJsonUpdates: Record<string, unknown> = { name, version };
++		// Electron stamps the executable from the packaged app manifest. The product
++		// manifest below retains the upstream version for extension compatibility.
++		const packageJsonUpdates: Record<string, unknown> = { name, version: product.cloudforgeVersion };
+ 
+ 		if (platform === 'linux') {
+ 			packageJsonUpdates.desktopName = `${product.applicationName}.desktop`;
+diff --git a/build/gulpfile.vscode.win32.ts b/build/gulpfile.vscode.win32.ts
+index 0722b7f45255..3279cd877e6d 100644
+--- a/build/gulpfile.vscode.win32.ts
++++ b/build/gulpfile.vscode.win32.ts
+@@ -9,7 +9,6 @@ import { gulp } from './lib/gulp/facade.ts';
+ import * as path from 'path';
+ import rcedit from 'rcedit';
+ import vfs from 'vinyl-fs';
+-import pkg from '../package.json' with { type: 'json' };
+ import product from '../product.json' with { type: 'json' };
+ import { getVersion } from './lib/getVersion.ts';
+ import * as task from './lib/gulp/task.ts';
+@@ -79,14 +78,17 @@ function buildWin32Setup(arch: string, target: string): task.CallbackTask {
+ 		const originalProductJsonPath = path.join(sourcePath, productJsonRelativePath);
+ 		const productJsonPath = path.join(outputPath, 'product.json');
+ 		const productJson = JSON.parse(fs.readFileSync(originalProductJsonPath, 'utf8'));
++		if (!product.cloudforgeVersion || productJson.cloudforgeVersion !== product.cloudforgeVersion) {
++			throw new Error('Packaged CloudForge release version does not match product.json');
++		}
+ 		productJson['target'] = target;
+ 
+ 		const definitions: Record<string, unknown> = {
+ 			NameLong: product.nameLong,
+ 			NameShort: product.nameShort,
+ 			DirName: product.win32DirName,
+-			Version: pkg.version,
+-			RawVersion: pkg.version.replace(/-\w+$/, ''),
++			Version: productJson.cloudforgeVersion,
++			RawVersion: productJson.cloudforgeVersion,
+ 			Commit: commit,
+ 			NameVersion: product.win32NameVersion + (target === 'user' ? ' (User)' : ''),
+ 			ExeBasename: product.nameShort,
+diff --git a/docs/cloudforge/CF-FINOPS-GRAPH-001.md b/docs/cloudforge/CF-FINOPS-GRAPH-001.md
+index 61e9962c5271..a50a57ad0a80 100644
+--- a/docs/cloudforge/CF-FINOPS-GRAPH-001.md
++++ b/docs/cloudforge/CF-FINOPS-GRAPH-001.md
+@@ -1,5 +1,11 @@
+ # Cloud Cost Graph — Architecture Baseline
+ 
++## Offline estimator recheck on 13 December 2026
++
++The extension's canvas/planReview.ts applies static Azure resource-type rates. They are independent of the Studio graph category. The previous UK South fallback could label a plan or baseline without an actual region. Draft review and estimates now use unspecified when no region is supplied. Readiness and advisor summaries distinguish offline subtotals from missing coverage. Deleting an unpriced resource leaves its baseline and savings unknown. A free catalogued node can coexist with unknown paid resources.
++
++The rate table cannot establish a VM price, regional savings, total bill or GBP budget. It has no account usage, regional price refresh, quantity engine or offline price-cache proof. The architecture below remains a design target.
++
+ | Metadata | Value |
+ |---|---|
+ | Specification ID | CF-FINOPS-GRAPH-001 |
+diff --git a/docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md b/docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md
+index e143b8ae1f6c..b72a2d667da0 100644
+--- a/docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md
++++ b/docs/cloudforge/PROVIDER-COVERAGE-COMPARISON.md
+@@ -1,5 +1,9 @@
+ # Provider Coverage Comparison — Terraform Registry vs CloudForge
+ 
++## Future provider review — 13 December 2026
++
++Prioritize Microsoft Entra ID (Terraform azuread) for the next provider evaluation. Existing Azure grouping of azuread_* labels is presentation only. Assess tenant identity and switching separately from subscriptions, least-privilege consent, schema versions, identity dependencies, sensitive outputs, official icons and offline validation. Review additional Terraform providers against the same criteria before advertising coverage. No new provider is enabled by this entry.
++
+ **Date:** 11 December 2026
+ **Method:** Registry API (registry.terraform.io/v1/providers/hashicorp/*/versions, fetched 11 Dec 2026) for latest versions; local generated schema captures (assets/provider-forms/, provenance.json) for the full resource universe; curated catalogue (src/cloudlab-core/catalog/) for first-class definitions.
+ 
+diff --git a/docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md b/docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md
+index 9a08052af000..604485fb52ab 100644
+--- a/docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md
++++ b/docs/cloudforge/TEMPLATE-LEVELS-AND-CATALOGUE.md
+@@ -1,5 +1,40 @@
+ # Template levels and the built-in catalogue
+ 
++## Kubernetes audit on 13 December 2026
++
++These are Terraform configurations for an existing cluster. The service registers three built-ins and the offline copy of the official index supplies three more. None provisions a hosting cloud. All six use a kubeconfig path. Verify the intended [current context](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) before planning. Network isolation requires a [policy-enforcing network plugin](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
++
++| Template | Source findings | Required checks before use |
++| --- | --- | --- |
++| App namespace | Namespace, quota, defaults, ConfigMap and deny-all ingress and egress. | Establish required DNS and application exceptions. Verify enforcement before relying on isolation. |
++| Multi-team namespaces | Group bindings, namespace roles, quotas, network policies and cluster-scoped priority classes. | Check group names, workload mutation rights, DNS namespace and priority class ownership across teams. |
++| Web app | Two replicas, readiness, resource requests, non-root nginx, TLS ingress, autoscaler and disruption budget. | Provide a namespace, ingress controller, matching TLS secret and metrics. Replace the mutable stable-alpine tag with an approved digest for deployment. |
++| Blue-green release | Two deployments and a service selector controlled by live_colour. Both default image tags are identical. | Supply distinguishable images, test health and rollback, check ingress and budget for both sets of replicas. |
++| Scheduled job | UTC schedule, concurrency forbidden, one-hour deadline, resource limits and service account token automount disabled. | Validate time zone support, idempotence, failure alerting, image provenance and job permissions. |
++| Stateful PostgreSQL | Single replica, secret reference, volume claim, readiness and liveness probes, network policies. | Supply the credentials secret in the intended namespace, verify storage class and restore a backup. Single-replica availability is unsuitable for an HA requirement. |
++
++All six passed backend-disabled Terraform validation. No cluster was contacted and no workload, authorization, admission policy, image vulnerability or recovery test was performed. Template availability does not imply native manifest editing or full Kubernetes provider support.
++
++On the test machine duplicate package sources initially produced nine Kubernetes cards. The gallery now renders one result per ID and version using the same source order as service lookup. Local source records remain available for management. A differing same-version local copy still requires explicit source-aware service support for independent preview. In the desktop test six cards had loaded logos and populated diagrams. Fourteen kinds use the bundled Apache-2.0 Kubernetes resource artwork. PodDisruptionBudget and PriorityClass use the bundled Kubernetes mark because there is no dedicated drawing in this library. User icon overrides take precedence. No new artwork or licences were imported.
++
++## Inventory recheck on 13 December 2026
++
++The 30 built-ins and 30 indexed packages have disjoint IDs. Together they represent 60 locally discoverable templates, comprising 21 Azure, 19 AWS, 14 Google and 6 Kubernetes. Two additional backend folders, azure-edge-perimeter and azure-secure-spoke, have no registration in builtin.rs and are excluded from that total. The separate Z:/cloudforge-templates checkout at 2d668e6f was six commits behind its tracked remote. No update was fetched.
++
++All 30 cached online archives matched their indexed SHA-256. The local copies match the checkout's Terraform and parameter schemas after newline normalization. Two local AWS packages differ from the online cache in main.tf, organisation-guardrails and serverless-web-app. Review the selected version before importing. No package was replaced.
++
++Backend-disabled initialization and Terraform validation passed in temporary copies for 32 backend directories, 30 catalogue directories and the two distinct cached variants. Local plugin initialization warned about platform-limited lock information. The temporary lock files are not release locks. The catalogue checker, format check and 15 tool tests passed. All 60 registered templates are **partially validated**. Zero have complete live deployment, cost and architecture evidence. No package fixes or deprecation clearance claimed.
++
++Built-in azure-linux-vm uses var.location and var.vm_size. The schema offers uksouth as an example and default. Its wizard generated eastus2 and Standard_D2s_v5 in a fixture check. Regional syntax and allowed values do not establish subscription availability. Verify [Azure SKU restrictions](https://learn.microsoft.com/en-us/azure/azure-resource-manager/troubleshooting/error-sku-not-available) before deployment.
++
++| Architecture sample | Observed controls | Open review |
++| --- | --- | --- |
++| [Azure](https://learn.microsoft.com/en-us/azure/well-architected/pillars) key-vault | Purge protection and seven-day soft deletion. IP ranges enable public access. | Confirm permitted networks, recovery objectives and monitoring. |
++| [AWS](https://docs.aws.amazon.com/wellarchitected/2023-04-10/framework/the-pillars-of-the-framework.html) secure-s3-bucket | Public policy and ACL blocking, versioning configuration. | Exercise recovery and review retention costs. |
++| [Google](https://cloud.google.com/architecture/framework) storage-bucket | Uniform access, enforced public access prevention and force_destroy false. | Check IAM, lifecycle, location and recovery requirements. |
++
++These are source observations. A full review of operations, security, reliability, performance, cost and sustainability is outstanding for each workload.
++
+ See [reference review and verification](#7-reference-review-and-verification) for the current implementation status and acceptance checks.
+ 
+ Claude, 29 November 2026. Dale asked for research into reference architectures before the next build, and for Basic, Intermediate and Advanced to be clearly different levels in design complexity, usage and skill. This document is the brief for the next agent (Codex). It is a companion to [CLOUD-FORGE-TEMPLATE-LIBRARY-SPECIFICATION.md](CLOUD-FORGE-TEMPLATE-LIBRARY-SPECIFICATION.md).
+diff --git a/docs/cloudforge/agent-learning/cloudforge-integrated-handoff.md b/docs/cloudforge/agent-learning/cloudforge-integrated-handoff.md
+index 89c834089ab7..78ec527d7470 100644
+--- a/docs/cloudforge/agent-learning/cloudforge-integrated-handoff.md
++++ b/docs/cloudforge/agent-learning/cloudforge-integrated-handoff.md
+@@ -1,5 +1,17 @@
+ # CloudForge agent and learning: integrated handoff
+ 
++## Desktop evidence on 13 December 2026
++
++| Capability | Pinned implementation and integration | Decision |
++| --- | --- | --- |
++| Sessions, history, chat view and editor | Workbench chatSessionsService.ts, chatServiceImpl.ts and chatWidget.ts provide session infrastructure. CloudForge learning/chatParticipant.ts receives the active graph for individual requests and does not consume the chat history argument. | Reuse native sessions. Project routing, interruption recovery, background execution and retained decisions need runtime proof. |
++| Context and tools | CloudForge passes architecture ID and source revision for topology work. learning/mcpProvider.ts conditionally registers an MCP definition. Workbench languageModelToolsService.ts owns invocation infrastructure. | Keep workspace authority with Rust. Verify tool consent, project switch and stale revision refusal before allowing edits. |
++| Review and undo | Workbench chatEditingService.ts defines restoreSnapshot and undoInteraction. Learning offers proposal diffs. | Reuse native review. Do not assume editor checkpoints restore semantic architecture history. |
++| Model and permissions | ai/providerRuntime.ts conditionally registers a language model provider. Model selection still requires a configured endpoint and any required authentication. Endpoint and custom model settings now have application scope so a workspace cannot override them. | Existing workspace-only definitions require reconfiguration in user settings. Removing a sole custom model requests confirmation and deletes its exclusive key. Shared provider keys stay. A settings failure after key deletion may require re-entering a key. |
++| Streaming and budget | The runtime normalizes and redacts messages, passes cancellation to streaming and estimates one token per four characters. Tool IDs, names, arguments and results were previously omitted. | Estimates exclude framing and tokenizer effects. The unit fixture changed from zero to three estimated tokens. No model calls were made for that check. No input or output baseline, reduction, latency, inference price, request savings or compaction result measured. |
++
++No custom chat surface was removed. Native feature presence does not establish activation in a particular profile, proprietary service availability or a working Agent Centre journey. Instructions, context attachment and removal, long-session decisions, provider context refresh, deployment approval and trusted-workspace behavior still need integrated verification.
++
+ **Status:** Owner-approved handoff with the blockers below retained. The owner also approved the specification baseline for handoff preparation. Handoff approval does not authorize implementation.
+ 
+ ## Current repository reconciliation
+diff --git a/docs/cloudforge/app-audit-2026-12-10.md b/docs/cloudforge/app-audit-2026-12-10.md
+index 9731cedb9860..0bcd23b46494 100644
+--- a/docs/cloudforge/app-audit-2026-12-10.md
++++ b/docs/cloudforge/app-audit-2026-12-10.md
+@@ -1,5 +1,35 @@
+ # CloudForge app audit handoff
+ 
++## Recheck on 13 December 2026
++
++The earlier checks below describe their original builds. The previous narrow form pass did not exercise the persistent live size list. The current classification is **FUNCTIONALLY PARTIAL**. E1 means source inspection, E2 automated logic, E3 integration, E4 a desktop interaction and E5 a live provider call. No E5 claim.
++
++| Scenario IDs | Current evidence and limits |
++| --- | --- |
++| PR-01, PR-02 | PARTIAL E4. In a separate profile, Open Cloud Accounts selected AWS, Google and Azure in order, both installed and with the development extension. The rail changes the viewed cloud. Link determines the account. Selecting a tab never proves identity. |
++| PR-03, PR-04, PR-07, PR-08 | UNVERIFIED end to end. The modal checks confirmation before service mutation. Alias removal retains the default. Key-only removal retains the link. No CLI logout, expiry or active deployment tested. |
++| PR-05, PR-06 | VERIFIED E3 for the installed AWS service path. A new temporary project and isolated service data started unlinked. A synthetic credential and link survived a service restart. Removing them cleared both flags through another restart. No external revocation tested. Google key deletion control tested at E2 only. |
++| DS-01–05 | VERIFIED E3 for the live VM picker mounted in Chrome. Mouse and keyboard committed exactly twice across five opens plus outside dismissal. Escape and selection restored focus. Repeated cancellation left the two selected values intact. The full Studio form in Electron remains unverified. |
++| DS-06 | VERIFIED E3 for template output. Built-in azure-linux-vm schema and variables accepted eastus2 and Standard_D2s_v5 in generated tfvars. UK South is the default. Service capacity unknown. |
++| DS-07–09 | PARTIAL E2. Region edits reconcile the duplicate imported location. A prior live lookup enables reload for uncached regions. Mismatched response locations are rejected. Missing sizes and zones warn without rewriting manual choices. Account changes invalidate Studio state and guard pending host replies. Rapid switching in Electron still needs a timed integration test. |
++| DS-10–12 | PARTIAL E2. Local validation, draft review and persistence tests passed separately. No round trip through a saved, linked VM and deployment preview. |
++| FO-01–03, FO-05 | MISSING in the offline estimator. Type-level rates do not model regional SKU, quantities or a price cache. Never use the subtotal as a budget guarantee. |
++| FO-04, FO-06 | PARTIAL E2. Unknown deleted resources retain unknown savings. Readiness omits a dollar total for no coverage. No provider price recovery flow demonstrated. |
++| SDK-01–05 | PARTIAL E2 for payload parsing, restrictions, CLI failure states and service tests. No live discovery, delayed service recovery or timeout injection across all providers. |
++| SDK-06 | VERIFIED E3. Rust stdio tests cover malformed and truncated framing. |
++| UX-01, UX-02, UX-04 | PARTIAL E3. Picker tested in a 320 by 640 viewport. No complete keyboard journey or listener profiling. |
++| UX-03 | UNVERIFIED theme contrast. |
++| AI-01–08, AI-10 | PARTIAL E1. Active graph and revision reach specific participant commands. Session continuation, compaction, drift, cross-project isolation, whole-architecture generation and provider-bound context remain unproven. |
++| AI-09, AI-12, AI-13 | PARTIAL E1. Cancellation checked around credential lookup and streaming uses AbortController. Disabled providers are skipped for custom targets. No live cancellation or unavailable-model recovery observed. |
++| AI-11, AI-17 | PARTIAL E2. Token heuristic covers normalized tool calls and results. Redaction and exclusive key ownership tests pass. No guarantee of arbitrary secret detection. |
++| AI-14–16, AI-18–20 | UNVERIFIED as agent journeys. No budget-backed generation, proposal acceptance, rejection, mutation test or automated source retrieval established. No deployment attempted. |
++| TP-01–05, TP-10, TP-11 | VERIFIED E3 for local inventory and offline Terraform validation only. See the template catalogue recheck. |
++| TP-06–08, TP-12, TP-14 | PARTIAL. Regional syntax and enum restrictions, wizard guidance and search tested locally. Architecture review sampled three templates. |
++| TP-09, TP-13, TP-15–18 | UNVERIFIED end to end. No per-template prices, preview parity proof, AI customization, exhaustive deprecation or prerequisite checks, or desktop reopening pass. |
++| DOC-01, DOC-02, GIT-01, TEST-01 | Existing records amended. Zero new Markdown files. Clean desktop base, separate branch, existing tests preserved. The full upstream suite was not run. |
++
++Run `corepack pnpm exec tsc -p extensions/cloudforge --noEmit`, `node extensions/cloudforge/esbuild.mts`, `node extensions/cloudforge/esbuild.webview.mts` and `node --test "extensions/cloudforge/test/*.test.ts"` from the root with CLOUDFORGE_REPO pointing at Z:/CloudForge-Backend. In extensions/cloudforge/studio run `corepack pnpm check`, `corepack pnpm test`, `corepack pnpm build` and `node scripts/verify-vm-sku.ts`. The browser script uses local Chrome and fixture sizes. See HANDOFF.md for failures outside these checks.
++
+ Audited 10 December 2026. Desktop base `c8be90cda1e6` from remote main, which includes the Restore Center merge and prior Windows live-sync fixes. Backend base `adfe6d5126e4`, including the Stage 17 History store. Candidate branch `codex/app-audit-dec10` in the canvas-code-sync worktree. Backend was checked in a separate detached worktree at `Z:/CFStage/backend-audit-adfe6d5`. No new installer was built in this pass.
+ 
+ ## Fixed
+diff --git a/extensions/cloudforge/package.json b/extensions/cloudforge/package.json
+index 61317b257400..7999f0030ffd 100644
+--- a/extensions/cloudforge/package.json
++++ b/extensions/cloudforge/package.json
+@@ -86,6 +86,7 @@
+ 					"description": "%config.ai.autoDiscoverLocal%"
+ 				},
+ 				"cloudforge.ai.providers": {
++					"scope": "application",
+ 					"type": "array",
+ 					"default": [],
+ 					"description": "%config.ai.providers%",
+@@ -135,6 +136,7 @@
+ 					}
+ 				},
+ 				"cloudforge.ai.customModels": {
++					"scope": "application",
+ 					"type": "array",
+ 					"default": [],
+ 					"description": "%config.ai.customModels%",
+diff --git a/extensions/cloudforge/resources/templates/library.js b/extensions/cloudforge/resources/templates/library.js
+index 4c541fa4d35f..e6d773925cc1 100644
+--- a/extensions/cloudforge/resources/templates/library.js
++++ b/extensions/cloudforge/resources/templates/library.js
+@@ -22,7 +22,7 @@
+ 	const keyOf = t => t.id + '@' + t.version;
+ 	const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+ 	const P = { azure: 'Azure', aws: 'AWS', gcp: 'Google Cloud', kubernetes: 'Kubernetes', other: 'Other', multi: 'Multi-cloud' };
+-	const PROVIDER_MARK = { azure: 'provider-azure.svg', aws: 'provider-aws.svg', gcp: 'provider-gcp.svg' };
++	const PROVIDER_MARK = { azure: 'provider-azure.svg', aws: 'provider-aws.svg', gcp: 'provider-gcp.svg', kubernetes: 'icon-library/thesvg/kubernetes.svg' };
+ 	const TRUST = { official: 'Official', verified: 'Verified', community: 'Community', local: 'My Library' };
+ 	const SOURCE = { builtin: 'Built in', local: 'My Library', remote: 'Downloaded' };
+ 	const LEVEL = { beginner: 1, intermediate: 2, advanced: 3 };
+@@ -60,6 +60,17 @@
+ 	}
+ 	const templates = () => (S.page && S.page.templates) || [];
+ 	const byKey = key => templates().find(t => keyOf(t) === key);
++	// The service resolves previews by id and version, in source order. Keep
++	// separate library management entries but show each preview only once.
++	function galleryTemplates() {
++		const entries = new Map();
++		for (const template of templates()) {
++			const key = keyOf(template);
++			if (!entries.has(key)) { entries.set(key, template); }
++		}
++		return [...entries.values()];
++	}
++	const clusterNote = t => t.providers.includes('kubernetes') ? '<p class="note">These Terraform resources run inside a Kubernetes cluster. Verify the current kubeconfig context, namespace and permissions before planning.</p>' : '';
+ 	const providerOf = t => t.providers.length > 1 ? 'multi' : (P[t.providers[0]] ? t.providers[0] : 'other');
+ 	const constraintText = t => Object.entries(t.compatibility).map(([address, range]) => address.split('/').pop() + ' ' + range).join(', ');
+ 
+@@ -403,7 +414,7 @@
+ 		return providerOf(t) === S.provider;
+ 	}
+ 	function filtered(skipFacet, level = S.level) {
+-		return templates().filter(t => matchesQuery(t) && matchesProvider(t) && (level === 'all' || t.difficulty === level) && FACETS.every(([key, , get]) => key === skipFacet || S.facets[key].size === 0 || get(t).some(v => S.facets[key].has(v))));
++		return (S.provider === 'mine' ? templates() : galleryTemplates()).filter(t => matchesQuery(t) && matchesProvider(t) && (level === 'all' || t.difficulty === level) && FACETS.every(([key, , get]) => key === skipFacet || S.facets[key].size === 0 || get(t).some(v => S.facets[key].has(v))));
+ 	}
+ 	function sorted(list) {
+ 		const l = list.slice();
+@@ -417,7 +428,7 @@
+ 	const isFiltering = () => !!S.q || S.provider !== 'all' || S.level !== 'all' || facetCount() > 0;
+ 	function providerBadge(t, size) {
+ 		const p = providerOf(t), mark = PROVIDER_MARK[p];
+-		return '<span class="pbadge s' + size + '" title="' + esc(P[p] || p) + '">' + (mark && S.assets ? '<img src="' + esc(iconUrl(mark)) + '" alt="">' : '<svg viewBox="0 0 16 16" aria-hidden="true">' + glyph(p === 'kubernetes' ? 'wheel' : 'cloud', 0, 0, 1) + '</svg>') + '</span>';
++		return '<span class="pbadge s' + size + '" title="' + esc(p === 'kubernetes' ? 'Kubernetes workloads · verify cluster access and kubeconfig context before planning' : P[p] || p) + '">' + (mark && S.assets ? '<img src="' + esc(iconUrl(mark)) + '" alt="">' : '<svg viewBox="0 0 16 16" aria-hidden="true">' + glyph(p === 'kubernetes' ? 'wheel' : 'cloud', 0, 0, 1) + '</svg>') + '</span>';
+ 	}
+ 	const levelHtml = d => '<span class="lvl" title="' + esc(LEVEL_MEANING[d]) + '"><span class="bars" aria-hidden="true">' + [1, 2, 3].map(i => '<i' + (i <= (LEVEL[d] || 0) ? ' class="on"' : '') + '></i>').join('') + '</span>' + esc(LEVEL_LABEL[d]) + '</span>';
+ 	function cardLabel(t) {
+@@ -494,7 +505,7 @@
+ 		return parts.filter(Boolean).map(p => '<span>' + p + '</span>').join('');
+ 	}
+ 	function renderLibrary() {
+-		const all = templates();
++		const all = galleryTemplates();
+ 		const view = $('#view');
+ 		if (S.loading && !S.page) {
+ 			view.innerHTML = '<div class="lib"><div class="lib-hero"><div class="t">' + libraryHeading + '<p>Loading templates…</p></div></div><div class="grid">' + [1, 2, 3, 4, 5, 6].map(() => '<div class="card"><div class="preview"><div class="skel"></div></div><div class="card-body"><div class="skel">&nbsp;</div><div class="skel">&nbsp;</div></div></div>').join('') + '</div></div>';
+@@ -506,7 +517,7 @@
+ 		}
+ 		const shown = filtered();
+ 		const chip = (key, label) => {
+-			const n = key === 'all' ? all.filter(matchesQuery).length : all.filter(t => matchesQuery(t) && (key === 'mine' ? t.source === 'local' : providerOf(t) === key)).length;
++			const n = key === 'mine' ? templates().filter(t => t.source === 'local' && matchesQuery(t)).length : all.filter(t => matchesQuery(t) && (key === 'all' || providerOf(t) === key)).length;
+ 			if (n === 0 && key !== 'all' && key !== 'mine' && S.provider !== key) { return ''; }
+ 			return '<button type="button" class="chip" data-chip="' + key + '" aria-pressed="' + (S.provider === key) + '"' + (n === 0 && key !== 'all' && S.provider !== key ? ' disabled' : '') + '>' + esc(label) + '<span class="n">' + n + '</span></button>';
+ 		};
+@@ -547,7 +558,7 @@
+ 				return entries.length ? '<section class="shelf"><div class="shelf-head"><h2>' + LEVEL_SHELF[level] + '</h2><span class="sub">' + LEVEL_LABEL[level] + '</span><span class="n">' + entries.length + '</span></div>' + collection(entries) + '</section>' : '';
+ 			}).join('');
+ 			// One card per template in My Library: the highest version, with a count of the others.
+-			const mine = latestPerId(all.filter(t => t.source === 'local'));
++			const mine = latestPerId(templates().filter(t => t.source === 'local'));
+ 			const saveMine = S.project && S.project.activeName ? '<button type="button" class="btn secondary shelf-action" data-saveas>Save ' + esc(S.project.activeName) + ' as template…</button>' : '';
+ 			const downloaded = all.filter(t => t.source === 'remote');
+ 			results = (featured.length ? '<section class="shelf"><div class="shelf-head"><h2>Featured</h2></div>' + collection(featured, true) + '</section>' : '') +
+@@ -802,7 +813,7 @@
+ 		const head = '<div class="crumbs"><button type="button" data-go="library">Template Library</button><span aria-hidden="true">›</span><span>' + esc(t.name) + '</span></div>';
+ 		const info = '<aside class="det-info">' +
+ 			'<div class="titlerow">' + providerBadge(t, 42) + '<div class="titles"><h1>' + esc(t.name) + '</h1><div class="idline"><span class="mono">' + esc(t.id) + '</span><span>v' + esc(t.version) + '</span>' + trustPill(t) + '</div></div></div>' +
+-			'<p>' + esc(t.summary) + '</p>' +
++			'<p>' + esc(t.summary) + '</p>' + clusterNote(t) +
+ 			'<div class="det-actions">' + (active
+ 				? '<button type="button" class="btn primary" data-add="' + esc(S.key) + '" title="' + esc(addTip()) + '"' + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project.activeName) + '</button>' + createButton('secondary', 'New architecture')
+ 				: createButton('primary', 'Create architecture') + '<button type="button" class="btn secondary" data-add="' + esc(S.key) + '"' + (S.project && S.project.activeName ? ' title="' + esc(addTip()) + '"' : '') + (addWhy ? ' disabled' : '') + '>Add to ' + esc(S.project && S.project.activeName ? S.project.activeName : 'current architecture') + '</button>') +
+@@ -873,7 +884,7 @@
+ 	function quickHtml(t) {
+ 		const d = S.details[keyOf(t)];
+ 		return '<div class="m-head"><div class="top"><h2 id="m-title">' + esc(t.name) + '</h2>' + trustPill(t) + '<button type="button" class="iconbtn" data-close-modal title="Close (Esc)" aria-label="Close">' + ICON.close + '</button></div></div>' +
+-			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p></div>' +
++			'<div class="m-body ql">' + panHtml(t, d && d.diagram || S.previews[keyOf(t)], 'ql') + '<p>' + esc(t.summary) + '</p>' + clusterNote(t) + '</div>' +
+ 			'<div class="m-foot"><span class="note">' + esc((P[providerOf(t)] || '') + ' · ' + plural(t.resourceCount, 'resource', 'resources') + ' · ') + compatHtml(t) + '</span><span class="sp"></span><button type="button" class="btn secondary" data-open="' + esc(keyOf(t)) + '">Open details</button>' + useButtonHtml(t) + '</div>';
+ 	}
+ 	const NAME_BAD = /[<>:"/\\|?*\u0000-\u001f]/;
+diff --git a/extensions/cloudforge/src/ai/model.ts b/extensions/cloudforge/src/ai/model.ts
+index e1f3fde5f0f4..8144a792b503 100644
+--- a/extensions/cloudforge/src/ai/model.ts
++++ b/extensions/cloudforge/src/ai/model.ts
+@@ -353,6 +353,23 @@ export interface NormalizedChatMessage {
+ 	readonly toolCalls?: readonly { readonly id: string; readonly name: string; readonly argumentsJson: string }[];
+ }
+ 
++/** Estimate only. Include tool arguments and results in the same character budget as text. */
++export function estimateMessageTokens(messages: readonly NormalizedChatMessage[]): number {
++	let chars = 0;
++	for (const message of messages) {
++		chars += message.text.length + (message.toolCallId?.length ?? 0);
++		for (const call of message.toolCalls ?? []) {
++			chars += call.name.length + call.id.length + call.argumentsJson.length;
++		}
++	}
++	return Math.ceil(chars / 4);
++}
++
++export function ownsCustomModelKey(models: readonly CustomModelEntry[], providers: readonly AiProviderConfig[], providerId: string, modelId: string): boolean {
++	const owners = models.filter(model => model.providerId === providerId);
++	return owners.length === 1 && owners[0].id === modelId && !findPreset(providerId) && !providers.some(provider => provider.id === providerId);
++}
++
+ const REDACTION_RULES: readonly [RegExp, string][] = [
+ 	[/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
+ 	[/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
+diff --git a/extensions/cloudforge/src/ai/providerRuntime.ts b/extensions/cloudforge/src/ai/providerRuntime.ts
+index 06cf7fcba7aa..78864a157646 100644
+--- a/extensions/cloudforge/src/ai/providerRuntime.ts
++++ b/extensions/cloudforge/src/ai/providerRuntime.ts
+@@ -37,7 +37,9 @@ import {
+ 	AI_PROVIDER_PRESETS,
+ 	buildAnthropicChatPayload,
+ 	buildOpenAiChatPayload,
++	estimateMessageTokens,
+ 	findPreset,
++	ownsCustomModelKey,
+ 	isLoopbackEndpoint,
+ 	parseAnthropicSseLine,
+ 	parseOllamaTagsResponse,
+@@ -170,6 +172,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
+ 	}
+ 
+ 	private notifyChanged(): void {
++		this.resolvedTargets.clear();
+ 		this.changeEmitter.fire();
+ 		this.stateChangeEmitter.fire();
+ 	}
+@@ -362,11 +365,21 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
+ 		this.notifyChanged();
+ 	}
+ 
+-	async removeCustomModel(providerId: string, modelId: string): Promise<void> {
+-		const cfg = workspace.getConfiguration('cloudforge.ai');
+-		const remaining = this.getCustomModels().filter(m => !(m.providerId === providerId && m.id === modelId));
+-		await cfg.update('customModels', remaining, ConfigurationTarget.Global);
++	async removeCustomModel(providerId: string, modelId: string): Promise<boolean> {
++		const models = this.getCustomModels();
++		const remaining = models.filter(m => !(m.providerId === providerId && m.id === modelId));
++		if (remaining.length === models.length) { return false; }
++		const exclusive = ownsCustomModelKey(models, this.configuredProviders(), providerId, modelId);
++		const confirm = l10n.t('Remove');
++		const detail = exclusive ? l10n.t('Any stored key for this model will also be deleted.') : l10n.t('The provider and any shared key will be retained.');
++		if (await window.showWarningMessage(l10n.t('Remove model {0}?', modelId), { modal: true, detail }, confirm) !== confirm) { return false; }
++		if (JSON.stringify(models) !== JSON.stringify(this.getCustomModels()) || exclusive !== ownsCustomModelKey(models, this.configuredProviders(), providerId, modelId)) {
++			throw new Error(l10n.t('Model configuration changed. Try again.'));
++		}
++		if (exclusive) { await this.context.secrets.delete(secretKeyFor(providerId)); }
++		await workspace.getConfiguration('cloudforge.ai').update('customModels', remaining, ConfigurationTarget.Global);
+ 		this.notifyChanged();
++		return true;
+ 	}
+ 
+ 	async promptAddCustomModel(): Promise<string | undefined> {
+@@ -506,6 +519,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
+ 		// 3. User-added custom & local models from `cloudforge.ai.customModels`.
+ 		for (const custom of this.getCustomModels()) {
+ 			const provider = providerMap.get(custom.providerId);
++			if (provider && !provider.enabled) { continue; }
+ 			const baseUrl = custom.baseUrl ?? provider?.baseUrl;
+ 			if (!baseUrl) {
+ 				continue;
+@@ -540,7 +554,10 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
+ 		if (!target) {
+ 			throw new Error(`CloudForge model "${model.id}" is no longer configured.`);
+ 		}
++		if (token.isCancellationRequested) { return; }
+ 		const secret = await this.resolveBearerOrKey(target.providerId, target.authKind, true);
++		if (token.isCancellationRequested) { return; }
++		if (this.resolvedTargets.get(model.id) !== target) { throw new Error(l10n.t('Model configuration changed. Select the model again.')); }
+ 		if (target.authKind !== 'none' && !secret) {
+ 			throw new Error(`Authentication required for ${target.displayName}. Connect it in CloudForge Learning Studio → AI Models.`);
+ 		}
+@@ -712,13 +729,7 @@ export class CloudForgeAiManager implements LanguageModelChatProvider, Disposabl
+ 		if (typeof text === 'string') {
+ 			return Math.ceil(text.length / 4);
+ 		}
+-		let chars = 0;
+-		for (const part of text.content) {
+-			if (part instanceof LanguageModelTextPart) {
+-				chars += part.value.length;
+-			}
+-		}
+-		return Math.ceil(chars / 4);
++		return estimateMessageTokens(normalizeMessages([text]));
+ 	}
+ 
+ 	dispose(): void {
+diff --git a/extensions/cloudforge/src/canvas/advisorRecipes.ts b/extensions/cloudforge/src/canvas/advisorRecipes.ts
+index 46ecfae9dce0..d80ad4f3f13b 100644
+--- a/extensions/cloudforge/src/canvas/advisorRecipes.ts
++++ b/extensions/cloudforge/src/canvas/advisorRecipes.ts
+@@ -295,7 +295,7 @@ export function evaluateRecipeSteps(
+ 				id: 'cost',
+ 				label: '3. Cost Estimate & Delta',
+ 				status: context.costEstimate.unknownCount > 0 ? 'warning' : 'passed',
+-				detail: `$${context.costEstimate.projectedTotalUsd.toFixed(2)}/mo (delta ${context.costEstimate.deltaTotalUsd >= 0 ? '+' : ''}$${context.costEstimate.deltaTotalUsd.toFixed(2)}) · ${context.costEstimate.unknownCount} unknown`,
++				detail: context.costEstimate.knownCount ? `Offline subtotal $${context.costEstimate.projectedTotalUsd.toFixed(2)}/mo (delta ${context.costEstimate.deltaTotalUsd >= 0 ? '+' : ''}$${context.costEstimate.deltaTotalUsd.toFixed(2)}) · ${context.costEstimate.unknownCount} unknown` : 'Offline cost unavailable',
+ 				affectedNodeIds: context.costEstimate.lines.filter(l => (l.deltaMonthlyUsd ?? 0) !== 0).map(l => l.nodeId),
+ 			},
+ 			{
+@@ -332,7 +332,7 @@ export function evaluateRecipeSteps(
+ 			id: 'policy',
+ 			label: '2. Security & Cost Gate',
+ 			status: policyStatus,
+-			detail: `${context.policyFindings.length} finding(s) · Est. $${context.costEstimate.projectedTotalUsd.toFixed(2)}/mo`,
++			detail: `${context.policyFindings.length} finding(s) · ${context.costEstimate.knownCount ? 'Offline subtotal $' + context.costEstimate.projectedTotalUsd.toFixed(2) + '/mo' : 'Offline cost unavailable'}`,
+ 			affectedNodeIds: policyNodeIds,
+ 		},
+ 		{
+diff --git a/extensions/cloudforge/src/canvas/canvasPanel.ts b/extensions/cloudforge/src/canvas/canvasPanel.ts
+index 0676bcccacc9..936e3e823a14 100644
+--- a/extensions/cloudforge/src/canvas/canvasPanel.ts
++++ b/extensions/cloudforge/src/canvas/canvasPanel.ts
+@@ -777,6 +777,15 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 			&& this.graph?.architectureId === graph.architectureId;
+ 	}
+ 
++	private readonly offeringGeneration = { azure: 0, aws: 0, google: 0 };
++
++	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
++		for (const cloud of ['azure', 'aws', 'google'] as const) {
++			if (!provider || provider === cloud) { this.offeringGeneration[cloud]++; }
++		}
++		this.post({ type: 'invalidateOfferings', provider });
++	}
++
+ 	private async handleMessage(raw: unknown): Promise<void> {
+ 		const message = parseWebviewMessage(raw);
+ 		if (!message) {
+@@ -1136,8 +1145,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.azure;
+ 				const payload = await this.host.onLoadAzureVmSizes(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+ 					this.post({ type: 'azureVmSizes', data: payload });
+ 				}
+ 				return;
+@@ -1158,8 +1168,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.azure;
+ 				const payload = await this.host.onLoadAzureAksVersions(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+ 					this.post({ type: 'azureAksVersions', data: payload });
+ 				}
+ 				return;
+@@ -1180,8 +1191,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.azure;
+ 				const payload = await this.host.onLoadAzureDiskSkus(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+ 					this.post({ type: 'azureDiskSkus', data: payload });
+ 				}
+ 				return;
+@@ -1202,8 +1214,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.azure;
+ 				const payload = await this.host.onLoadAzureVmImages(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+ 					this.post({ type: 'azureVmImages', data: payload });
+ 				}
+ 				return;
+@@ -1224,8 +1237,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.aws;
+ 				const payload = await this.host.onLoadAwsInstanceTypes(graph.workspaceId, message.region, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
+ 					this.post({ type: 'awsInstanceTypes', data: payload });
+ 				}
+ 				return;
+@@ -1246,8 +1260,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.aws;
+ 				const payload = await this.host.onLoadAwsEksVersions(graph.workspaceId, message.region, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
+ 					this.post({ type: 'awsEksVersions', data: payload });
+ 				}
+ 				return;
+@@ -1268,8 +1283,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.google;
+ 				const payload = await this.host.onLoadGcpMachineTypes(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
+ 					this.post({ type: 'gcpMachineTypes', data: payload });
+ 				}
+ 				return;
+@@ -1290,8 +1306,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.google;
+ 				const payload = await this.host.onLoadGcpGkeVersions(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
+ 					this.post({ type: 'gcpGkeVersions', data: payload });
+ 				}
+ 				return;
+@@ -1313,8 +1330,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.azure;
+ 				const payload = await this.host.onLoadAzurePostgresSkus(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+ 					this.post({ type: 'azurePostgresSkus', data: payload });
+ 				}
+ 				return;
+@@ -1337,8 +1355,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.aws;
+ 				const payload = await this.host.onLoadAwsRdsOfferings(graph.workspaceId, message.region, message.engine, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
+ 					this.post({ type: 'awsRdsOfferings', data: payload });
+ 				}
+ 				return;
+@@ -1359,8 +1378,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.google;
+ 				const payload = await this.host.onLoadGcpSqlTiers(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
+ 					this.post({ type: 'gcpSqlTiers', data: payload });
+ 				}
+ 				return;
+@@ -1381,8 +1401,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.azure;
+ 				const payload = await this.host.onLoadAzureStorageSkus(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+ 					this.post({ type: 'azureStorageSkus', data: payload });
+ 				}
+ 				return;
+@@ -1403,8 +1424,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.aws;
+ 				const payload = await this.host.onLoadAwsAvailabilityZones(graph.workspaceId, message.region, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
+ 					this.post({ type: 'awsAvailabilityZones', data: payload });
+ 				}
+ 				return;
+@@ -1425,8 +1447,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.google;
+ 				const payload = await this.host.onLoadGcpZones(graph.workspaceId, message.location, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
+ 					this.post({ type: 'gcpZones', data: payload });
+ 				}
+ 				return;
+@@ -1440,8 +1463,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.azure;
+ 				const payload = await this.host.onLoadAzureResourceGroups(graph.workspaceId, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.azure) {
+ 					this.post({ type: 'azureResourceGroups', data: payload });
+ 				}
+ 				return;
+@@ -1455,8 +1479,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.aws;
+ 				const payload = await this.host.onLoadAwsVpcs(graph.workspaceId, message.region, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.aws) {
+ 					this.post({ type: 'awsVpcs', data: payload });
+ 				}
+ 				return;
+@@ -1470,8 +1495,9 @@ export class CloudForgeCanvasPanel implements Disposable {
+ 					});
+ 					return;
+ 				}
++				const generation = this.offeringGeneration.google;
+ 				const payload = await this.host.onLoadGcpNetworks(graph.workspaceId, message.refresh);
+-				if (this.isSameGraph(graph)) {
++				if (this.isSameGraph(graph) && generation === this.offeringGeneration.google) {
+ 					this.post({ type: 'gcpNetworks', data: payload });
+ 				}
+ 				return;
+@@ -2003,6 +2029,10 @@ export class CloudForgeCanvasTabs implements Disposable {
+ 		return stale[0];
+ 	}
+ 
++	invalidateOfferings(provider?: 'azure' | 'aws' | 'google'): void {
++		for (const { panel } of this.tabs.values()) { panel.invalidateOfferings(provider); }
++	}
++
+ 	/** The canvas the Timeline's session view follows: the focused one, else the current architecture's. */
+ 	sessionPanel(): CloudForgeCanvasPanel | undefined {
+ 		for (const { panel } of this.tabs.values()) {
+diff --git a/extensions/cloudforge/src/canvas/planReview.ts b/extensions/cloudforge/src/canvas/planReview.ts
+index 7bdd52547f18..5da07d338916 100644
+--- a/extensions/cloudforge/src/canvas/planReview.ts
++++ b/extensions/cloudforge/src/canvas/planReview.ts
+@@ -92,7 +92,7 @@ export interface PlanApprovalRecord {
+ }
+ 
+ export const POLICY_PROVENANCE = 'CloudForge Offline Baseline Policies (2026.1)';
+-export const COST_CATALOG_PROVENANCE = 'CloudForge Static Azure Reference Rates (USD/mo, 2026-11 estimate only)';
++export const COST_CATALOG_PROVENANCE = 'CloudForge Static Azure Reference Rates (USD/mo, 2026-11 estimate only, no regional or SKU adjustments)';
+ 
+ interface CostReferenceEntry {
+ 	readonly monthlyUsd: number;
+@@ -147,7 +147,7 @@ export function buildDraftPlanReview(
+ 	options?: { readonly environment?: string; readonly region?: string }
+ ): FullRootPlanReview {
+ 	const environment = options?.environment ?? 'local-draft';
+-	const region = options?.region ?? 'uksouth';
++	const region = options?.region ?? 'unspecified';
+ 	const addedSet = new Set(doc.present.addedIds);
+ 	const deletedSet = new Set(doc.present.deletedIds);
+ 	const changes: PlanResourceChange[] = [];
+@@ -436,7 +436,7 @@ export function evaluateArchitecturePolicies(
+ /** Computes transparent offline monthly cost estimates & delta, marking uncatalogued resource types explicitly as unknown. */
+ export function estimateArchitectureCost(
+ 	doc: DraftDocument,
+-	region = 'uksouth'
++	region = 'unspecified'
+ ): ArchitectureCostEstimate {
+ 	const baseIds = new Set(doc.baseGraph.nodes.map(n => n.id));
+ 	const deletedSet = new Set(doc.present.deletedIds);
+@@ -504,6 +504,13 @@ export function estimateArchitectureCost(
+ 				deltaMonthlyUsd: Number((-ref.monthlyUsd).toFixed(2)),
+ 				basis: `Removed from draft: ${ref.basis}`,
+ 			});
++		} else {
++			unknownCount++;
++			lines.push({
++				nodeId: baseNode.id, resourceLabel: baseNode.label + ' (deleted)', resourceType: baseNode.resourceType ?? baseNode.kind,
++				status: 'unknown', baselineMonthlyUsd: null, projectedMonthlyUsd: 0, deltaMonthlyUsd: null,
++				basis: 'Removed from draft. Previous cost and savings unknown.',
++			});
+ 		}
+ 	}
+ 
+diff --git a/extensions/cloudforge/src/canvas/protocol.ts b/extensions/cloudforge/src/canvas/protocol.ts
+index 558ac86c802a..8190c2503c70 100644
+--- a/extensions/cloudforge/src/canvas/protocol.ts
++++ b/extensions/cloudforge/src/canvas/protocol.ts
+@@ -1127,6 +1127,7 @@ export type ExtensionToWebviewMessage =
+ 		readonly type: 'cloudRegions';
+ 		readonly data: CanvasCloudRegionsPayload;
+ 	}
++	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
+ 	| {
+ 		readonly type: 'azureVmSizes';
+ 		readonly data: CanvasAzureVmSizesPayload;
+diff --git a/extensions/cloudforge/src/canvas/serviceAdapters.ts b/extensions/cloudforge/src/canvas/serviceAdapters.ts
+index 621052c7e099..cb8d3a658ffe 100644
+--- a/extensions/cloudforge/src/canvas/serviceAdapters.ts
++++ b/extensions/cloudforge/src/canvas/serviceAdapters.ts
+@@ -1196,6 +1196,7 @@ export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: strin
+ 	}
+ 	const location = isNonEmptyString(value.location, 40) ? value.location.trim().toLowerCase() : fallbackLocation;
+ 	const refreshedAt = isNonEmptyString(value.refreshedAt, 64) ? value.refreshedAt : new Date().toISOString();
++	if (location !== fallbackLocation.trim().toLowerCase()) { return undefined; }
+ 	const skus: CanvasAzureVmSkuInfo[] = [];
+ 	for (const entry of value.skus) {
+ 		if (skus.length >= 1000) { break; }
+@@ -1226,7 +1227,7 @@ export function parseAzureVmSizesPayload(value: unknown, fallbackLocation: strin
+ 		location,
+ 		refreshedAt,
+ 		skus,
+-		truncated: value.truncated === true || value.skus.length > 1000,
++		truncated: value.truncated === true || value.skus.length > skus.length,
+ 	};
+ }
+ 
+diff --git a/extensions/cloudforge/src/extension.ts b/extensions/cloudforge/src/extension.ts
+index a052f6023af9..89c162a22e41 100644
+--- a/extensions/cloudforge/src/extension.ts
++++ b/extensions/cloudforge/src/extension.ts
+@@ -1299,9 +1299,11 @@ export function activate(context: ExtensionContext): void {
+ 	const selectedSchemaKey = (kind: string, typeName: string) => selectedSchemaKeys.get(`${schemaContext()}:${kind}:${typeName}`);
+ 	const cachedCloudRegions = new Map<'azure' | 'aws' | 'google', CanvasCloudRegionsPayload | null>();
+ 	/** Session-only in-memory cache of live Azure VM SKUs keyed by `workspaceId|location`. Never persisted or sent to AI. */
++	const offeringGeneration = { azure: 0, aws: 0, google: 0 };
+ 	const cachedAzureVmSizes = new Map<string, CanvasAzureVmSizesPayload>();
+ 
+ 	async function loadAzureVmSizes(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmSizesPayload> {
++		const generation = offeringGeneration.azure;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1330,7 +1332,7 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') {
++		if (generation === offeringGeneration.azure && parsed.status === 'ok') {
+ 			cachedAzureVmSizes.set(cacheKey, parsed);
+ 		}
+ 		return parsed;
+@@ -1340,6 +1342,7 @@ export function activate(context: ExtensionContext): void {
+ 	const cachedAzureAksVersions = new Map<string, CanvasAzureAksVersionsPayload>();
+ 
+ 	async function loadAzureAksVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureAksVersionsPayload> {
++		const generation = offeringGeneration.azure;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1368,7 +1371,7 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') {
++		if (generation === offeringGeneration.azure && parsed.status === 'ok') {
+ 			cachedAzureAksVersions.set(cacheKey, parsed);
+ 		}
+ 		return parsed;
+@@ -1392,6 +1395,7 @@ export function activate(context: ExtensionContext): void {
+ 	const cachedGcpNetworks = new Map<string, CanvasGcpNetworksPayload>();
+ 
+ 	async function loadAzureDiskSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureDiskSkusPayload> {
++		const generation = offeringGeneration.azure;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1410,11 +1414,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAzureDiskSkus.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureDiskSkus.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAzureVmImages(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureVmImagesPayload> {
++		const generation = offeringGeneration.azure;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1433,11 +1438,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureVmImages.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAwsInstanceTypes(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsInstanceTypesPayload> {
++		const generation = offeringGeneration.aws;
+ 		const normalized = region.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1456,11 +1462,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsInstanceTypes.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAwsEksVersions(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsEksVersionsPayload> {
++		const generation = offeringGeneration.aws;
+ 		const normalized = region.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1479,11 +1486,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsEksVersions.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadGcpMachineTypes(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpMachineTypesPayload> {
++		const generation = offeringGeneration.google;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1502,11 +1510,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpMachineTypes.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadGcpGkeVersions(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpGkeVersionsPayload> {
++		const generation = offeringGeneration.google;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1525,11 +1534,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpGkeVersions.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAzurePostgresSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzurePostgresSkusPayload> {
++		const generation = offeringGeneration.azure;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1549,11 +1559,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAzurePostgresSkus.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzurePostgresSkus.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAwsRdsOfferings(workspaceId: string, region: string, engine: string, refresh = false): Promise<CanvasAwsRdsOfferingsPayload> {
++		const generation = offeringGeneration.aws;
+ 		const normalizedRegion = region.trim().toLowerCase();
+ 		const normalizedEngine = engine.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalizedRegion}|${normalizedEngine}`;
+@@ -1575,11 +1586,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAwsRdsOfferings.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsRdsOfferings.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadGcpSqlTiers(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpSqlTiersPayload> {
++		const generation = offeringGeneration.google;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1598,11 +1610,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedGcpSqlTiers.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpSqlTiers.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAzureStorageSkus(workspaceId: string, location: string, refresh = false): Promise<CanvasAzureStorageSkusPayload> {
++		const generation = offeringGeneration.azure;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1621,11 +1634,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAzureStorageSkus.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureStorageSkus.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAwsAvailabilityZones(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsAvailabilityZonesPayload> {
++		const generation = offeringGeneration.aws;
+ 		const normalized = region.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1644,11 +1658,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedAwsAvailabilityZones.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsAvailabilityZones.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadGcpZones(workspaceId: string, location: string, refresh = false): Promise<CanvasGcpZonesPayload> {
++		const generation = offeringGeneration.google;
+ 		const normalized = location.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1667,11 +1682,12 @@ export function activate(context: ExtensionContext): void {
+ 				truncated: false,
+ 			};
+ 		}
+-		if (parsed.status === 'ok') { cachedGcpZones.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpZones.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAzureResourceGroups(workspaceId: string, refresh = false): Promise<CanvasAzureResourceGroupsPayload> {
++		const generation = offeringGeneration.azure;
+ 		if (!refresh) {
+ 			const cached = cachedAzureResourceGroups.get(workspaceId);
+ 			if (cached) { return cached; }
+@@ -1681,11 +1697,12 @@ export function activate(context: ExtensionContext): void {
+ 		if (!parsed) {
+ 			return { status: 'failed', detail: l10n.t('CloudForge could not list Azure Resource Groups.'), refreshedAt: new Date().toISOString(), groups: [], truncated: false };
+ 		}
+-		if (parsed.status === 'ok') { cachedAzureResourceGroups.set(workspaceId, parsed); }
++		if (generation === offeringGeneration.azure && parsed.status === 'ok') { cachedAzureResourceGroups.set(workspaceId, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadAwsVpcs(workspaceId: string, region: string, refresh = false): Promise<CanvasAwsVpcsPayload> {
++		const generation = offeringGeneration.aws;
+ 		const normalized = region.trim().toLowerCase();
+ 		const cacheKey = `${workspaceId}|${normalized}`;
+ 		if (!refresh) {
+@@ -1697,11 +1714,12 @@ export function activate(context: ExtensionContext): void {
+ 		if (!parsed) {
+ 			return { status: 'failed', detail: l10n.t('CloudForge could not list AWS VPCs for this region.'), region: normalized, refreshedAt: new Date().toISOString(), vpcs: [], truncated: false };
+ 		}
+-		if (parsed.status === 'ok') { cachedAwsVpcs.set(cacheKey, parsed); }
++		if (generation === offeringGeneration.aws && parsed.status === 'ok') { cachedAwsVpcs.set(cacheKey, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	async function loadGcpNetworks(workspaceId: string, refresh = false): Promise<CanvasGcpNetworksPayload> {
++		const generation = offeringGeneration.google;
+ 		if (!refresh) {
+ 			const cached = cachedGcpNetworks.get(workspaceId);
+ 			if (cached) { return cached; }
+@@ -1711,12 +1729,14 @@ export function activate(context: ExtensionContext): void {
+ 		if (!parsed) {
+ 			return { status: 'failed', detail: l10n.t('CloudForge could not list GCP VPC Networks.'), refreshedAt: new Date().toISOString(), networks: [], truncated: false };
+ 		}
+-		if (parsed.status === 'ok') { cachedGcpNetworks.set(workspaceId, parsed); }
++		if (generation === offeringGeneration.google && parsed.status === 'ok') { cachedGcpNetworks.set(workspaceId, parsed); }
+ 		return parsed;
+ 	}
+ 
+ 	function clearLiveOfferingsCaches(provider?: CloudProvider): void {
++		canvasRef.current?.invalidateOfferings(provider);
+ 		if (!provider || provider === 'azure') {
++			offeringGeneration.azure++;
+ 			cachedAzureVmSizes.clear();
+ 			cachedAzureAksVersions.clear();
+ 			cachedAzureDiskSkus.clear();
+@@ -1726,6 +1746,7 @@ export function activate(context: ExtensionContext): void {
+ 			cachedAzureResourceGroups.clear();
+ 		}
+ 		if (!provider || provider === 'aws') {
++			offeringGeneration.aws++;
+ 			cachedAwsInstanceTypes.clear();
+ 			cachedAwsEksVersions.clear();
+ 			cachedAwsRdsOfferings.clear();
+@@ -1733,6 +1754,7 @@ export function activate(context: ExtensionContext): void {
+ 			cachedAwsVpcs.clear();
+ 		}
+ 		if (!provider || provider === 'google') {
++			offeringGeneration.google++;
+ 			cachedGcpMachineTypes.clear();
+ 			cachedGcpGkeVersions.clear();
+ 			cachedGcpSqlTiers.clear();
+@@ -3545,7 +3567,7 @@ export function activate(context: ExtensionContext): void {
+ 			});
+ 		}
+ 		picks.push({
+-			label: `$(credit-card) ${l10n.t('Offline Cost Estimate: ${0}/mo USD', costEstimate.baselineTotalUsd.toFixed(2))}`,
++			label: `$(credit-card) ${costEstimate.knownCount ? l10n.t('Offline cost subtotal: ${0}/mo USD', costEstimate.baselineTotalUsd.toFixed(2)) : l10n.t('Offline cost unavailable')}`,
+ 			description: l10n.t('{0} catalogued · {1} unknown', costEstimate.knownCount, costEstimate.unknownCount),
+ 			detail: costEstimate.pricingCatalog,
+ 			pickKind: 'openOutput',
+diff --git a/extensions/cloudforge/src/learning/learningPanel.ts b/extensions/cloudforge/src/learning/learningPanel.ts
+index 6d3d9ce29ad7..ba0f87f7ec38 100644
+--- a/extensions/cloudforge/src/learning/learningPanel.ts
++++ b/extensions/cloudforge/src/learning/learningPanel.ts
+@@ -853,10 +853,11 @@ export function activateLearning(context: ExtensionContext, host: LearningHost):
+ 					})();
+ 					break;
+ 				case 'removeCustomModel':
+-					void aiManager.removeCustomModel(msg.providerId, msg.modelId).then(() => {
++					void aiManager.removeCustomModel(msg.providerId, msg.modelId).then(removed => {
++						if (!removed) { return; }
+ 						statusMessage = l10n.t('Removed custom model "{0}".', msg.modelId);
+ 						return refreshAiViewsAndRender();
+-					});
++					}).catch(() => window.showErrorMessage(l10n.t('Could not complete model removal. Check the model settings and stored key before retrying.')));
+ 					break;
+ 				case 'openAiSettings':
+ 					void commands.executeCommand('workbench.action.openSettings', 'cloudforge.ai');
+diff --git a/extensions/cloudforge/src/project/architectureTools.ts b/extensions/cloudforge/src/project/architectureTools.ts
+index bc43891df66b..2dc64e3847ea 100644
+--- a/extensions/cloudforge/src/project/architectureTools.ts
++++ b/extensions/cloudforge/src/project/architectureTools.ts
+@@ -99,7 +99,7 @@ export function formatReadinessReportText(params: {
+ 	const cost = params.costEstimate;
+ 	lines.push(
+ 		`Offline Cost Estimate (${cost.pricingCatalog}):`,
+-		`  Estimated baseline: $${cost.baselineTotalUsd.toFixed(2)}/mo USD (region: ${cost.region})`,
++		cost.knownCount ? `  Catalogued baseline subtotal: $${cost.baselineTotalUsd.toFixed(2)}/mo USD (region: ${cost.region})` : '  Baseline unavailable',
+ 		`  Coverage: ${cost.knownCount} catalogued, ${cost.unknownCount} unknown (not priced offline)`,
+ 	);
+ 	for (const line of cost.lines) {
+diff --git a/extensions/cloudforge/src/sidePanel/model.ts b/extensions/cloudforge/src/sidePanel/model.ts
+index b8341a22b021..4f187b16129e 100644
+--- a/extensions/cloudforge/src/sidePanel/model.ts
++++ b/extensions/cloudforge/src/sidePanel/model.ts
+@@ -188,8 +188,8 @@ export function parseCloudConnections(value: unknown): CloudConnection[] | undef
+ 	return rows;
+ }
+ 
+-export function parseSignInCheck(value: unknown): SignInCheck | undefined {
+-	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || !SIGN_IN_STATUSES.includes(value.status as SignInStatus)) {
++export function parseSignInCheck(value: unknown, expectedProvider?: CloudProvider): SignInCheck | undefined {
++	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || (expectedProvider && value.provider !== expectedProvider) || !SIGN_IN_STATUSES.includes(value.status as SignInStatus)) {
+ 		return undefined;
+ 	}
+ 	const signedInAs = text(value.signedInAs, 128);
+@@ -233,8 +233,8 @@ function displayName(value: unknown, fallback: string): string {
+ }
+ 
+ /** Validates a `listCloudAccounts` result; entries that would not make a valid binding are dropped. */
+-export function parseCloudAccountList(value: unknown): CloudAccountList | undefined {
+-	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || !ACCOUNT_LIST_STATUSES.includes(value.status as string)) {
++export function parseCloudAccountList(value: unknown, expectedProvider?: CloudProvider): CloudAccountList | undefined {
++	if (!isRecord(value) || !CLOUD_PROVIDERS.includes(value.provider as CloudProvider) || (expectedProvider && value.provider !== expectedProvider) || !ACCOUNT_LIST_STATUSES.includes(value.status as string)) {
+ 		return undefined;
+ 	}
+ 	const provider = value.provider as CloudProvider;
+@@ -545,7 +545,7 @@ export function buildStatusHtml(input: StatusPageInput, nonce: string, cspSource
+ 			return `<li class="connection"><div><strong>${escapeHtml(providerLabel(connection.provider))}</strong> <span class="muted">${escapeHtml(describeConnection(connection))}</span>${warn}${checked}</div>
+ 				<div class="actions"><button data-message="linkConnection" data-provider="${connection.provider}">${connection.linked ? 'Change' : 'Link'}</button>${key}${checkButton}${installButton}</div></li>`;
+ 		}).join('');
+-		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Keys you store go to Windows Credential Manager and are never shown again.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
++		connections = card('Cloud connections', `<ul class="connections">${rows}</ul><p class="muted">Linking lets a plan run against your real account after a sign-in check. Sign-in stays with the Azure, AWS and Google CLIs. Windows protects saved keys for this user.</p>`, '<button data-message="openCloudAccounts">Cloud accounts</button>');
+ 	}
+ 
+ 	return `<!DOCTYPE html>
+@@ -929,8 +929,9 @@ export function parseCloudAccountsMessage(value: unknown): CloudAccountsMessage
+ 		case 'installCli':
+ 		case 'openTerminal':
+ 			return { type: message.type, provider };
+-		case 'storeKey':
+ 		case 'deleteKey':
++			return { type: message.type, provider };
++		case 'storeKey':
+ 			return provider === 'google' ? undefined : { type: message.type, provider };
+ 		case 'chooseFor':
+ 		case 'unlink':
+@@ -1031,7 +1032,7 @@ function logo(input: CloudAccountsPageInput, provider: CloudProvider, size: 'sma
+ 	return `<img class="logo ${size}" src="${escapeHtml(input.logos[provider])}" alt="">`;
+ }
+ 
+-export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: string, cspSource: string): string {
++export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: string, cspSource: string, viewId = 0): string {
+ 	const provider = input.provider;
+ 	const label = providerLabel(provider);
+ 	const connection = input.connections?.find(item => item.provider === provider);
+@@ -1184,7 +1185,9 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
+ 		return `<section class="card"><header><h2>Sign in &amp; Cloud CLI</h2>${openShell}</header><p class="muted">CloudForge launches a Guarded Cloud Terminal with your verified external CLI and non-secret project context only. Stored keys are never exported to terminals.</p>${install}<ul class="signin">${rows.join('')}</ul></section>`;
+ 	})();
+ 
+-	const keys = input.projectOpen && provider !== 'google' && connection?.linked
++	const keys = input.projectOpen && provider === 'google' && connection?.keyStored
++		? `<section class="card"><h2>Stored key</h2><p class="muted">Windows protects the service account key for this user with DPAPI. Deleting it keeps the project link and does not revoke the key in Google Cloud.</p><div class="actions">${button('Delete key', { message: 'deleteKey', provider })}</div></section>`
++		: input.projectOpen && provider !== 'google' && connection?.linked
+ 		? `<section class="card"><h2>Stored key <span class="tag warn">Not recommended</span></h2><p class="muted">${connection.keyStored ? 'A key is stored for this project in Windows Credential Manager. It is never shown again.' : `No key is stored. CloudForge uses your ${escapeHtml(connection.signIn)} sign-in, which is safer than a long-lived ${provider === 'azure' ? 'client secret' : 'access key'}.`}</p><div class="actions">${button(connection.keyStored ? 'Replace key…' : 'Store a key…', { message: 'storeKey', provider })}${connection.keyStored ? button('Delete key', { message: 'deleteKey', provider }) : ''}</div></section>`
+ 		: '';
+ 
+@@ -1193,7 +1196,7 @@ export function buildCloudAccountsHtml(input: CloudAccountsPageInput, nonce: str
+ <li>CloudForge stores only which account each project uses (subscription, profile or project) in your Windows profile, never in the project folder or its Git repository. IDs are masked on screen.</li>
+ <li>Before a plan, CloudForge checks that the CLI is signed in to exactly the linked account. If it is not, nothing runs.</li>
+ <li>Provider aliases read their account from variables CloudForge sets only for the plan, so account IDs stay out of your Terraform files.</li>
+-<li>A key you choose to store goes to Windows Credential Manager for your Windows user only, and is never shown again.</li>
++<li>Azure and AWS keys use Windows Credential Manager. Google service account keys use Windows DPAPI. Unlinking the default removes its local key. Unlinking an alias removes only that link. Neither action revokes cloud credentials or signs out of the CLI.</li>
+ <li>The credential check reads your project files on this PC and reports where a secret, key file or unprotected state is, never its value.</li>
+ <li>Guarded Cloud Terminals verify the external CLI path (refusing any CLI inside the project folder), never export stored keys, and can be disabled via <code>cloudforge.cloudTerminal.enabled</code>.</li>
+ </ul></details>`;
+@@ -1277,7 +1280,7 @@ const vscode = acquireVsCodeApi();
+ document.addEventListener('click', event => {
+ 	const button = event.target instanceof Element ? event.target.closest('button[data-message]') : null;
+ 	if (!button || button.disabled) { return; }
+-	const message = { type: button.dataset.message };
++	const message = { type: button.dataset.message, viewId: ${viewId} };
+ 	for (const key of ['provider', 'alias', 'index', 'command']) {
+ 		if (button.dataset[key] !== undefined) { message[key] = button.dataset[key]; }
+ 	}
+diff --git a/extensions/cloudforge/src/sidePanel/sidePanel.ts b/extensions/cloudforge/src/sidePanel/sidePanel.ts
+index 47d55e3ca29a..fcd202261dbd 100644
+--- a/extensions/cloudforge/src/sidePanel/sidePanel.ts
++++ b/extensions/cloudforge/src/sidePanel/sidePanel.ts
+@@ -6,7 +6,7 @@
+ // The CloudForge side panel (activity bar): Project Status, Terraform State and Cloud
+ // Connections views, plus the Project Status tab. Everything shown comes from redacted Rust
+ // summaries (`summarizeState`, `listCloudConnections`, `checkCloudSignIn`); keys typed here go
+-// straight to the service, which writes them to Windows Credential Manager and never returns them.
++// straight to the service, which protects them for the Windows user and never returns them.
+ 
+ import { randomBytes } from 'node:crypto';
+ import {
+@@ -95,7 +95,8 @@ class SidePanelData implements Disposable {
+ 	/** The last sign-in check per provider alias link, keyed `provider:alias`. */
+ 	readonly aliasChecks: Record<string, SignInCheck> = {};
+ 	/** Checks running now, keyed `provider` or `provider:alias`. */
+-	readonly checking = new Set<string>();
++	readonly checking = new Map<string, symbol>();
++	private connectionRevision = 0;
+ 	private loading: Promise<void> | undefined;
+ 	private again = false;
+ 	private loadedWorkspaceId: string | undefined;
+@@ -130,7 +131,9 @@ class SidePanelData implements Disposable {
+ 
+ 	/** `changed` is the provider (and alias) whose link or key was just changed: its last check no longer applies. */
+ 	setConnections(value: unknown, changed?: CloudProvider, alias?: string): void {
+-		this.connections = parseCloudConnections(value) ?? this.connections;
++		this.connectionRevision++;
++		this.connections = parseCloudConnections(value);
++		if (changed) { this.checking.delete(alias ? changed + ':' + alias : changed); }
+ 		if (changed && alias) {
+ 			delete this.aliasChecks[`${changed}:${alias}`];
+ 		} else if (changed) {
+@@ -147,12 +150,16 @@ class SidePanelData implements Disposable {
+ 			return { ok: false, error: 'INVALID_STATE' };
+ 		}
+ 		const key = alias ? `${provider}:${alias}` : provider;
+-		this.checking.add(key);
++		const request = Symbol();
++		this.checking.set(key, request);
+ 		this.changeEmitter.fire();
+ 		try {
+ 			const result = await this.host.callService<unknown>('checkCloudSignIn', { workspaceId, provider, ...(alias ? { alias } : {}) });
+-			const check = result.ok ? parseSignInCheck(result.value) : undefined;
+-			if (check && this.workspaceId() === workspaceId) {
++			if (this.checking.get(key) !== request || this.workspaceId() !== workspaceId) {
++				return { ok: false, error: 'INVALID_STATE' };
++			}
++			const check = result.ok ? parseSignInCheck(result.value, provider) : undefined;
++			if (check) {
+ 				if (alias) {
+ 					this.aliasChecks[key] = check;
+ 				} else {
+@@ -163,23 +170,34 @@ class SidePanelData implements Disposable {
+ 			}
+ 			return check ? { ok: true, check } : { ok: false, error: result.ok ? 'UNREADABLE' : result.error.code };
+ 		} finally {
+-			this.checking.delete(key);
++			if (this.checking.get(key) === request) { this.checking.delete(key); }
+ 			this.changeEmitter.fire();
+ 		}
+ 	}
+ 
+-	private async load(): Promise<void> {
+-		const graph = this.host.getGraph();
++	syncWorkspace(): void {
+ 		const workspaceId = this.workspaceId();
+ 		if (workspaceId !== this.loadedWorkspaceId) {
+ 			this.loadedWorkspaceId = workspaceId;
++			this.connectionRevision++;
++			this.connections = undefined;
++			this.checking.clear();
++			this.clearArchitectureState();
+ 			for (const provider of CLOUD_PROVIDERS) {
+ 				delete this.signInChecks[provider];
+ 			}
+ 			for (const key of Object.keys(this.aliasChecks)) {
+ 				delete this.aliasChecks[key];
+ 			}
++			this.changeEmitter.fire();
+ 		}
++	}
++
++	private async load(): Promise<void> {
++		this.syncWorkspace();
++		const graph = this.host.getGraph();
++		const workspaceId = this.workspaceId();
++		const revision = this.connectionRevision;
+ 		this.state = undefined;
+ 		this.stateError = undefined;
+ 		// Fetch state summary and cloud connections concurrently to avoid a serial IPC waterfall.
+@@ -211,7 +229,7 @@ class SidePanelData implements Disposable {
+ 				this.stateError = l10n.t('The state summary is not available ({0}).', stateResult.error.code);
+ 			}
+ 		}
+-		if (this.workspaceId() === workspaceId) {
++		if (this.workspaceId() === workspaceId && revision === this.connectionRevision) {
+ 			this.connections = connResult?.ok ? parseCloudConnections(connResult.value) : undefined;
+ 		}
+ 		this.changeEmitter.fire();
+@@ -332,6 +350,8 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 		? { light: logoFile('aws.svg'), dark: logoFile('aws-dark.svg') }
+ 		: { light: logoFile(provider + '.svg'), dark: logoFile(provider + '.svg') };
+ 	/** What the Cloud Accounts page shows: kept while the window is open. */
++	let accountsWorkspace = data.workspaceId();
++	let accountsViewId = 0;
+ 	const accounts = {
+ 		provider: 'azure' as CloudProvider,
+ 		target: '',
+@@ -494,7 +514,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 					l10n.t('Sign-in: {0}{1}', connection.signIn, connection.cliFound ? '' : l10n.t(' (not found in its standard install location)')),
+ 					connection.linked ? describeConnection(connection) : l10n.t('Not linked to this project'),
+ 					connection.cliFound ? '' : l10n.t('Install the {0} CLI: {1}', providerLabel(connection.provider), CLI_INSTALL_URLS[connection.provider]),
+-					connection.keyStored ? l10n.t('A key is stored in Windows Credential Manager.') : '',
++					connection.keyStored ? l10n.t('A key is stored for this Windows user.') : '',
+ 					check ? `${describeSignInCheck(check)}${check.status === 'ok' ? '' : `\n${check.detail}`}` : connection.linked ? l10n.t('Use Check Cloud Sign-In to compare your CLI sign-in with this link.') : '',
+ 				].filter(Boolean).join('\n'),
+ 				contextValue: `cloudforge.connection.${connection.provider}.${connection.linked ? 'linked' : 'unlinked'}${connection.keyStored ? '.key' : ''}`,
+@@ -587,7 +607,8 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 		const listed = await window.withProgress(
+ 			{ location: ProgressLocation.Window, title: l10n.t('Asking {0} for your accounts…', providerLabel(provider)) },
+ 			() => host.callService<unknown>('listCloudAccounts', { workspaceId, provider }));
+-		const list = listed.ok ? parseCloudAccountList(listed.value) : undefined;
++		if (data.workspaceId() !== workspaceId) { return undefined; }
++		const list = listed.ok ? parseCloudAccountList(listed.value, provider) : undefined;
+ 		if (!list || list.accounts.length === 0) {
+ 			const tool = data.connections?.find(item => item.provider === provider)?.signIn ?? providerLabel(provider);
+ 			const reason = !list || list.status === 'failed' || list.status === 'timedOut'
+@@ -691,7 +712,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 				binding = { projectId, ...(configuration ? { configuration } : {}), ...(region ? { region } : {}), ...(label ? { label } : {}) };
+ 			}
+ 		}
++		if (workspaceId !== data.workspaceId()) { return; }
+ 		const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider, binding, ...(alias ? { alias } : {}) });
++		if (workspaceId !== data.workspaceId()) { return; }
+ 		if (!result.ok) {
+ 			void window.showErrorMessage(l10n.t('CloudForge could not link {0} ({1}).', providerLabel(provider), result.error.code));
+ 			return;
+@@ -718,7 +741,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 			return;
+ 		}
+ 		if (provider === 'google') {
+-			void window.showInformationMessage(l10n.t('Google Cloud uses gcloud sign-in (gcloud auth application-default login). CloudForge does not store Google keys yet.'));
++			void window.showInformationMessage(l10n.t('Google Cloud uses gcloud sign-in (gcloud auth application-default login). This panel does not import Google keys.'));
+ 			return;
+ 		}
+ 		const title = l10n.t('Store a {0} key in Windows Credential Manager', providerLabel(provider));
+@@ -734,7 +757,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 		if (!key) {
+ 			return;
+ 		}
++		if (workspaceId !== data.workspaceId()) { return; }
+ 		const result = await host.callService<unknown>('storeCloudKey', { workspaceId, provider, key });
++		if (workspaceId !== data.workspaceId()) { return; }
+ 		key = undefined;
+ 		if (!result.ok) {
+ 			void window.showErrorMessage(result.error.code === 'INVALID_STATE'
+@@ -755,13 +780,15 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 		const confirm = keyOnly ? l10n.t('Delete Key') : l10n.t('Unlink');
+ 		const choice = await window.showWarningMessage(
+ 			keyOnly
+-				? l10n.t('Delete the stored {0} key for this project from Windows Credential Manager?', providerLabel(provider))
+-				: l10n.t('Unlink {0} from this project? Any stored key is deleted too. Your CLI sign-in is not affected.', providerLabel(provider)),
++				? l10n.t('Delete this project’s local {0} key? The account link stays. This does not revoke the cloud key.', providerLabel(provider))
++				: l10n.t('Unlink the default {0} account and delete its local key? Aliases, cloud resources and CLI sign-in stay unchanged.', providerLabel(provider)),
+ 			{ modal: true }, confirm);
+ 		if (choice !== confirm) {
+ 			return;
+ 		}
++		if (workspaceId !== data.workspaceId()) { return; }
+ 		const result = await host.callService<unknown>('removeCloudConnection', { workspaceId, provider, ...(keyOnly ? { keyOnly: true } : {}) });
++		if (workspaceId !== data.workspaceId()) { return; }
+ 		if (!result.ok) {
+ 			void window.showErrorMessage(l10n.t('CloudForge could not update the connection ({0}).', result.error.code));
+ 			return;
+@@ -882,11 +909,11 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 			accounts: accounts.lists[accounts.provider],
+ 			target: accounts.target,
+ 			checks,
+-			checking: [...data.checking],
++			checking: [...data.checking.keys()],
+ 			logos: { azure: uri('azure.svg'), aws: uri('aws.svg'), awsDark: uri('aws-dark.svg'), google: uri('google.svg') },
+ 			credentials: currentCredentials(),
+ 			architectureName: host.architectureName(),
+-		}, randomBytes(16).toString('base64'), webview.cspSource);
++		}, randomBytes(16).toString('base64'), webview.cspSource, ++accountsViewId);
+ 	};
+ 
+ 	const credentialKey = () => {
+@@ -991,6 +1018,8 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 			return;
+ 		}
+ 		const result = await host.callService<unknown>('readResourceValues', { workspaceId: graph.workspaceId, architectureId: graph.architectureId });
++		const current = host.getGraph();
++		if (current?.workspaceId !== graph.workspaceId || current.architectureId !== graph.architectureId || current.sourceRevision !== graph.sourceRevision) { return; }
+ 		const scaffold = result.ok && typeof result.value === 'object' && result.value !== null ? (result.value as { scaffold?: { providerConfigs?: unknown } }).scaffold : undefined;
+ 		const configs = Array.isArray(scaffold?.providerConfigs) ? scaffold.providerConfigs.filter((item): item is string => typeof item === 'string').slice(0, 256) : undefined;
+ 		accounts.declared = configs ? declaredAliases(configs) : undefined;
+@@ -1001,10 +1030,12 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 		if (!workspaceId || accounts.lists[provider] === 'loading') {
+ 			return;
+ 		}
+-		accounts.lists[provider] = 'loading';
++		const lists = accounts.lists;
++		lists[provider] = 'loading';
+ 		renderAccounts();
+ 		const result = await host.callService<unknown>('listCloudAccounts', { workspaceId, provider });
+-		accounts.lists[provider] = (result.ok ? parseCloudAccountList(result.value) : undefined) ?? { provider, status: 'failed', detail: '', accounts: [], truncated: false };
++		if (lists !== accounts.lists || workspaceId !== data.workspaceId()) { return; }
++		lists[provider] = (result.ok ? parseCloudAccountList(result.value, provider) : undefined) ?? { provider, status: 'failed', detail: '', accounts: [], truncated: false };
+ 		renderAccounts();
+ 	};
+ 
+@@ -1069,7 +1100,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 					ignoreFocusOut: true,
+ 					validateInput: value => !PROVIDER_ALIAS.test(value.trim()) ? l10n.t('Start with a letter; use letters, digits, _ or -.') : known.has(value.trim()) ? l10n.t('That alias is already listed.') : undefined,
+ 				});
+-				if (!alias) {
++				if (!alias || workspaceId !== data.workspaceId()) {
+ 					return;
+ 				}
+ 				accounts.pending[provider] = [...accounts.pending[provider], alias.trim()];
+@@ -1090,7 +1121,9 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 				const row = data.connections?.find(item => item.provider === message.provider);
+ 				const current = (message.alias ? row?.aliases.find(link => link.alias === message.alias)?.binding : row?.binding) ?? {};
+ 				const binding = bindingForAccount(account, current);
++				if (workspaceId !== data.workspaceId()) { return; }
+ 				const result = await host.callService<unknown>('setCloudConnection', { workspaceId, provider: message.provider, binding, ...(message.alias ? { alias: message.alias } : {}) });
++				if (workspaceId !== data.workspaceId()) { return; }
+ 				if (!result.ok) {
+ 					void window.showErrorMessage(l10n.t('CloudForge could not link {0} ({1}).', providerLabel(message.provider), result.error.code));
+ 					return;
+@@ -1110,10 +1143,12 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 				}
+ 				const name = `${TERRAFORM_PROVIDER[message.provider]}.${message.alias}`;
+ 				const confirm = l10n.t('Unlink');
+-				if (!workspaceId || await window.showWarningMessage(l10n.t('Unlink the account from {0}? Your CLI sign-in and your files are not changed.', name), { modal: true }, confirm) !== confirm) {
++				if (!workspaceId || await window.showWarningMessage(l10n.t('Unlink {0}? This removes only the alias link. The default key, CLI sign-in and project files stay unchanged.', name), { modal: true }, confirm) !== confirm) {
+ 					return;
+ 				}
++				if (workspaceId !== data.workspaceId()) { return; }
+ 				const result = await host.callService<unknown>('removeCloudConnection', { workspaceId, provider: message.provider, alias: message.alias });
++				if (workspaceId !== data.workspaceId()) { return; }
+ 				if (!result.ok) {
+ 					void window.showErrorMessage(l10n.t('CloudForge could not update the connection ({0}).', result.error.code));
+ 					return;
+@@ -1173,6 +1208,7 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 			accountsPanel.iconPath = new ThemeIcon('cloud');
+ 			accountsPanel.onDidDispose(() => { accountsPanel = undefined; });
+ 			accountsPanel.webview.onDidReceiveMessage(raw => {
++				if (!raw || raw.viewId !== accountsViewId || accountsWorkspace !== data.workspaceId()) { return; }
+ 				const message = parseCloudAccountsMessage(raw);
+ 				if (message) {
+ 					void onAccountsMessage(message);
+@@ -1204,6 +1240,17 @@ export function activateSidePanel(context: ExtensionContext, host: SidePanelHost
+ 
+ 	let timer: ReturnType<typeof setTimeout> | undefined;
+ 	const scheduleRefresh = () => {
++		const workspaceId = data.workspaceId();
++		if (accountsWorkspace !== workspaceId) {
++			accountsWorkspace = workspaceId;
++			accounts.lists = {};
++			accounts.target = '';
++			accounts.declared = undefined;
++			accounts.pending = { azure: [], aws: [], google: [] };
++			accounts.credentials = undefined;
++			accounts.credentialsFor = '';
++			data.syncWorkspace();
++		}
+ 		clearTimeout(timer);
+ 		timer = setTimeout(() => void data.refresh(), 150);
+ 	};
+diff --git a/extensions/cloudforge/src/templates/iconCatalogue.ts b/extensions/cloudforge/src/templates/iconCatalogue.ts
+index ca181220774f..a4208a2764bb 100644
+--- a/extensions/cloudforge/src/templates/iconCatalogue.ts
++++ b/extensions/cloudforge/src/templates/iconCatalogue.ts
+@@ -10,6 +10,7 @@
+ 
+ import { readFile } from 'node:fs/promises';
+ import { join } from 'node:path';
++import { kubernetesIcon, kubernetesMark } from './kubernetesIcons.ts';
+ import type { CatalogueLookup } from './preview.ts';
+ 
+ const PLACEHOLDER = 'azure-resource-groups.svg';
+@@ -40,6 +41,7 @@ export const PROVIDER_MARKS: Readonly<Record<string, string>> = {
+ 	azure: 'provider-azure.svg',
+ 	aws: 'provider-aws.svg',
+ 	gcp: 'provider-gcp.svg',
++	kubernetes: kubernetesMark,
+ };
+ 
+ interface Entry { readonly icon?: string; readonly label?: string }
+@@ -92,7 +94,7 @@ export async function loadIconCatalogue(assetsDir: string | undefined): Promise<
+ 	}
+ 	return type => {
+ 		const entry = merged.get(type);
+-		const override = TEMPLATE_ICON_OVERRIDES[type];
++		const override = kubernetesIcon(type) ?? TEMPLATE_ICON_OVERRIDES[type];
+ 		if (!entry && !override) {
+ 			return undefined;
+ 		}
+diff --git a/extensions/cloudforge/src/templates/parameters.ts b/extensions/cloudforge/src/templates/parameters.ts
+index 78245c7ba500..2d7aa71c7a44 100644
+--- a/extensions/cloudforge/src/templates/parameters.ts
++++ b/extensions/cloudforge/src/templates/parameters.ts
+@@ -153,7 +153,8 @@ export function parameterFields(schema: unknown, variables: readonly TemplateVar
+ 		// A description that only repeats the title says nothing; prefer the guide's purpose then.
+ 		const title = typeof property?.title === 'string' ? property.title as string : humanize(name);
+ 		const description = authored && authored.toLowerCase() !== title.toLowerCase() ? authored : guide.purpose ?? authored;
+-		const help = text('x-cloudforge-help') ?? guide.help;
++		const guidance = text('x-cloudforge-help') ?? guide.help;
++		const help = format === 'region' ? [guidance, 'Check service and SKU availability for the selected region and account before deployment.'].filter(Boolean).join(' ') : guidance;
+ 		const examples = Array.isArray(property?.examples) ? (property!.examples as unknown[]).filter((item): item is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof item)) : [];
+ 		const example = examples.length ? String(examples[0]) : guide.example;
+ 		const isRequired = required.has(name) || variable?.defaultRaw === undefined;
+@@ -246,7 +247,7 @@ export function validateParameter(field: ParameterField, text: string): string |
+ 	if (field.format === 'naming-prefix' && !/^[a-z][a-z0-9-]{0,23}$/.test(value)) {
+ 		return 'Use up to 24 lowercase letters, digits and hyphens, starting with a letter.';
+ 	}
+-	if (field.format === 'region' && !/^[a-z][a-z0-9-]{1,40}$/.test(value)) {
++	if (field.format === 'region' && !/^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){1,40}$/.test(value)) {
+ 		return 'Use a region name such as uksouth, eu-west-2 or europe-west2.';
+ 	}
+ 	return undefined;
+diff --git a/extensions/cloudforge/studio/src/App.tsx b/extensions/cloudforge/studio/src/App.tsx
+index e0e3ce0404a9..118f55ba05ca 100644
+--- a/extensions/cloudforge/studio/src/App.tsx
++++ b/extensions/cloudforge/studio/src/App.tsx
+@@ -879,6 +879,31 @@ export function Studio() {
+ 				case 'cloudRegions':
+ 					setHostCloudRegions(prev => ({ ...prev, [incoming.data.provider]: incoming.data }));
+ 					break;
++				case 'invalidateOfferings':
++					if (!incoming.provider || incoming.provider === 'azure') {
++						setAzureVmSizesByLocation({});
++						setAzureAksVersionsByLocation({});
++						setAzureDiskSkusByLocation({});
++						setAzureVmImagesByLocation({});
++						setAzurePostgresSkusByLocation({});
++						setAzureStorageSkusByLocation({});
++						setAzureResourceGroupsState({ loading: false, data: null });
++					}
++					if (!incoming.provider || incoming.provider === 'aws') {
++						setAwsInstanceTypesByRegion({});
++						setAwsEksVersionsByRegion({});
++						setAwsRdsOfferingsByKey({});
++						setAwsAzsByRegion({});
++						setAwsVpcsByRegion({});
++					}
++					if (!incoming.provider || incoming.provider === 'google') {
++						setGcpMachineTypesByLocation({});
++						setGcpGkeVersionsByLocation({});
++						setGcpSqlTiersByLocation({});
++						setGcpZonesByLocation({});
++						setGcpNetworksState({ loading: false, data: null });
++					}
++					break;
+ 				case 'azureVmSizes':
+ 					setAzureVmSizesByLocation(prev => ({ ...prev, [incoming.data.location]: { loading: false, data: incoming.data } }));
+ 					break;
+diff --git a/extensions/cloudforge/studio/src/ResourceFields.tsx b/extensions/cloudforge/studio/src/ResourceFields.tsx
+index e1306a875480..64892ab7998c 100644
+--- a/extensions/cloudforge/studio/src/ResourceFields.tsx
++++ b/extensions/cloudforge/studio/src/ResourceFields.tsx
+@@ -2,8 +2,9 @@
+  *  Copyright (c) Microsoft Corporation. All rights reserved.
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+-import { listedRegion } from './regionMatch.ts';
++import { listedRegion, regionPatch } from './regionMatch.ts';
+ import { Code2, ExternalLink, Trash2 } from 'lucide-react';
++import { VmSkuPicker } from './VmSkuPicker.tsx';
+ import { useState, useSyncExternalStore, type Dispatch } from 'react';
+ import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
+ import { resourceDefinition } from './fixture.ts';
+@@ -31,7 +32,7 @@ export type AddChildResourceOptions = {
+ import { inheritedReference, inheritedReferences, isResourceContainer, resourcePlacement, terraformIdentifier, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+ import { formCoverageGaps, type HostFormSchema, type LiveSchemaMap } from './liveSchema.ts';
+ import type { HostAwsAvailabilityZonesPayload, HostAwsEksVersionsPayload, HostAwsInstanceTypesPayload, HostAwsRdsOfferingsPayload, HostAwsVpcsPayload, HostAzureAksVersionsPayload, HostAzureDiskSkusPayload, HostAzurePostgresSkusPayload, HostAzureResourceGroupsPayload, HostAzureStorageSkusPayload, HostAzureVmImagesPayload, HostAzureVmSizesPayload, HostCloudRegionsPayload, HostGcpGkeVersionsPayload, HostGcpMachineTypesPayload, HostGcpNetworksPayload, HostGcpSqlTiersPayload, HostGcpZonesPayload, HostModuleInspection } from './webviewBridge.ts';
+-import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, filterAzureVmSkus, formatSkuSpecs, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
++import { aksVersionPreviewWarning, aksVersionsStatusNotice, applyVmImageToBlocks, availableZonesForSku, diskSkuRestrictionWarning, diskSkusStatusNotice, isAzureVmType, normalizeAzureLocation, vmImagesStatusNotice, vmSizesStatusNotice, vmSkuRestrictionWarning } from './azureVmOfferings.ts';
+ import { awsEksVersionSupportWarning, awsEksVersionsStatusNotice, awsInstanceTypesStatusNotice, filterAwsInstanceTypes, isAwsEc2InstanceTypeResource, normalizeAwsRegion } from './awsOfferings.ts';
+ import { filterGcpMachineTypes, formatGcpMachineSpecs, gcpGkeRapidWarning, gcpGkeVersionsStatusNotice, gcpMachineTypesStatusNotice, isGcpComputeInstanceResource, normalizeGcpLocation } from './gcpOfferings.ts';
+ import { applyGcpSqlTierToBlocks, awsRdsCacheKey, awsRdsStatusNotice, azurePostgresStatusNotice, filterAwsRdsClasses, filterAzurePostgresSkus, filterGcpSqlTiers, formatAzurePostgresSkuSpecs, formatGcpSqlTierSpecs, gcpSqlTiersStatusNotice, normalizeAwsRdsEngine } from './dbOfferings.ts';
+@@ -178,7 +179,6 @@ const policyOrder = (type: string, name: string) => { const kind = policyKind(ty
+ 
+ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onConvertInlineNsgRules, onConvertInlineRoutes, onConvertInlineAwsSgRules, resource, dispatch, architecture, compactMetadata = false, onManageVariables, onRevealResource, liveSchemas, cloudRegions, azureVmOfferings, azureAksOfferings, azureDiskOfferings, azureVmImageOfferings, awsInstanceTypeOfferings, awsEksOfferings, gcpMachineTypeOfferings, gcpGkeOfferings, azurePostgresOfferings, awsRdsOfferings, gcpSqlOfferings, azureStorageOfferings, awsAzOfferings, gcpZoneOfferings, liveInventoryOfferings, moduleInspection, hasSource, onOpenSource, onConfigureTerraform, onCreateAssociation, onVisualizePolicy, providerConfigs }: { onAddChildResource?: (type: string, parentId: string, options?: AddChildResourceOptions) => void; onConvertInlineSubnets?: (parentId: string, conversions: InlineSubnetConversion[]) => void; onConvertInlineNsgRules?: (nsgId: string, conversions: InlineNsgRuleConversion[]) => void; onConvertInlineRoutes?: (routeTableId: string, conversions: InlineRouteConversion[]) => void; onConvertInlineAwsSgRules?: (sgId: string, conversions: InlineAwsSgRuleConversion[]) => void; providerConfigs?: readonly string[]; onVisualizePolicy?: (resourceId: string, attribute: string, title: string, value: Json) => void; onCreateAssociation?: (resource: Resource, option: AssociationOption, target?: Resource) => void; resource: Resource; dispatch: Dispatch<Action>; architecture?: Architecture; compactMetadata?: boolean; onManageVariables?: () => void; onRevealResource?:(id:string)=>void; liveSchemas?: LiveSchemaMap; cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>; azureVmOfferings?: AzureVmOfferingsProps; azureAksOfferings?: AzureAksOfferingsProps; azureDiskOfferings?: AzureDiskOfferingsProps; azureVmImageOfferings?: AzureVmImageOfferingsProps; awsInstanceTypeOfferings?: AwsInstanceTypeOfferingsProps; awsEksOfferings?: AwsEksOfferingsProps; gcpMachineTypeOfferings?: GcpMachineTypeOfferingsProps; gcpGkeOfferings?: GcpGkeOfferingsProps; azurePostgresOfferings?: AzurePostgresOfferingsProps; awsRdsOfferings?: AwsRdsOfferingsProps; gcpSqlOfferings?: GcpSqlOfferingsProps; azureStorageOfferings?: AzureStorageOfferingsProps; awsAzOfferings?: AwsAzOfferingsProps; gcpZoneOfferings?: GcpZoneOfferingsProps; liveInventoryOfferings?: LiveInventoryOfferingsProps; moduleInspection?: ResourceModuleInspectionProps; hasSource?: boolean; onOpenSource?: () => void; onConfigureTerraform?: (query?:string)=>void }) {
+ 	const [skuQuery, setSkuQuery] = useState('');
+-	const [hideRestrictedSkus, setHideRestrictedSkus] = useState(false);
+ 	const typeName = resourceDefinition(resource).type;
+ 	const liveSchema = liveSchemas?.[typeName];
+ 	const properties = editableFields(resource, liveSchemas);
+@@ -186,11 +186,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
+ 	const formEvidence = providerFormEvidence(typeName);
+ 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
+ 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
++	const regionField = regionAttribute(resource);
++	const currentRegion = (regionField && resource.settings[regionField]) || resource.region;
+ 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
+ 	useSyncExternalStore(subscribeCatalog, catalogRevision);
+ 	const catalogueLoaded = providerIndexLoaded(resource.provider === 'azure' ? 'azurerm' : resource.provider === 'gcp' ? 'google' : 'aws');
+ 	const isAzureVmss = typeName.endsWith('_virtual_machine_scale_set');
+-	const vmLocation = isAzureVmType(typeName) || isAzureVmss ? normalizeAzureLocation(resource.settings.location || resource.region) : '';
++	const vmLocation = isAzureVmType(typeName) || isAzureVmss ? normalizeAzureLocation(currentRegion) : '';
+ 	const vmOfferingState = vmLocation && azureVmOfferings ? azureVmOfferings.byLocation[vmLocation] : undefined;
+ 	const vmOfferingPayload = vmOfferingState?.data ?? undefined;
+ 	const selectedVmSize = (resource.settings.size ?? resource.settings.Size ?? resource.settings.sku ?? '').trim();
+@@ -221,7 +223,6 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
+   const hint = address ? { ...address, onUse: (cidr: string) => update(definition?.type === 'list' || resource.catalogue ? JSON.stringify([cidr]) : cidr) } : undefined;
+   const fieldNode = <SchemaField key={name} name={name} value={display} definition={definition} onChange={update} onUnset={unset} hint={hint} compactHint={!primaryParameters[typeName]?.includes(path) && classifyFieldTier(baseDefinition) !== 'essential'} {...binding({kind:'setting',name})} />;
+   if (((path === 'size' && isAzureVmType(typeName)) || (path === 'sku' && isAzureVmss)) && azureVmOfferings && vmLocation) {
+-   const filteredSkus = vmOfferingPayload?.status === 'ok' ? filterAzureVmSkus(vmOfferingPayload.skus, skuQuery, !hideRestrictedSkus, 50) : [];
+    return <div key={name} className="vm-size-field-wrap">
+     {fieldNode}
+     <div className="live-sku-panel">
+@@ -229,27 +230,11 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
+       <button type="button" className="quiet-button" disabled={!!vmOfferingState?.loading} onClick={() => azureVmOfferings.onLoad(vmLocation, !!vmOfferingPayload)}>
+        {vmOfferingState?.loading ? 'Loading live SKUs…' : vmOfferingPayload ? 'Refresh live SKUs (' + vmLocation + ')' : 'Load live SKUs (' + vmLocation + ')'}
+       </button>
+-      {vmOfferingPayload?.status === 'ok' && (
+-       <label className="live-sku-toggle"><input type="checkbox" checked={hideRestrictedSkus} onChange={event => setHideRestrictedSkus(event.target.checked)} /> Hide restricted</label>
+-      )}
+      </div>
+      {vmRestrictionWarning && <p className="live-sku-warning" role="status">{vmRestrictionWarning}</p>}
+      {vmOfferingPayload && <p className="field-help">{vmSizesStatusNotice(vmOfferingPayload)}</p>}
+      {vmOfferingPayload?.status === 'ok' && (
+-      <>
+-       <input type="search" className="live-sku-search" aria-label="Filter Azure VM SKUs" placeholder="Filter SKUs (e.g. D2s_v5, B2s)" value={skuQuery} onChange={event => setSkuQuery(event.target.value)} />
+-       <ul className="live-sku-list" aria-label={'Azure VM SKUs in ' + vmLocation}>
+-        {filteredSkus.map(sku => (
+-         <li key={sku.name}>
+-          <button type="button" className={'live-sku-item' + (sku.name.toLowerCase() === display.trim().toLowerCase() ? ' is-selected' : '')} onClick={() => update(sku.name)}>
+-           <span className="live-sku-name">{sku.name}{sku.restricted && <em className="live-sku-badge">Restricted</em>}</span>
+-           <span className="live-sku-specs">{formatSkuSpecs(sku) || (sku.family ?? '')}</span>
+-          </button>
+-         </li>
+-        ))}
+-        {filteredSkus.length === 0 && <li className="field-help">No SKUs match "{skuQuery}".</li>}
+-       </ul>
+-      </>
++      <VmSkuPicker key={JSON.stringify([resource.id, vmLocation])} payload={vmOfferingPayload} value={display} onSelect={update} />
+      )}
+     </div>
+    </div>;
+@@ -816,7 +801,13 @@ export function ResourceFields({ onAddChildResource, onConvertInlineSubnets, onC
+ 					<div className="form-section-body">
+ 					{architecture&&<><label>Inheritance container<select aria-label="Parent infrastructure container" value={resource.parentId??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,parentId:event.target.value||undefined,mode:'visual'})}><option value="">Canvas · no inheritance</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=>{const placement=resourcePlacement(architecture,resource,parent.id);return <option key={parent.id} value={parent.id} disabled={!placement.ok||placement.parentId!==parent.id}>{parent.name} · {resourceDefinition(parent).label}{!placement.ok?' — incompatible':''}</option>;})}</select></label>
+ 					<label>Visual container<select aria-label="Visual resource container" value={visualParentId(resource)??''} onChange={event=>dispatch({type:'placeResource',id:resource.id,visualParentId:event.target.value||null,mode:'visual'})}><option value="">Canvas</option>{architecture.resources.filter(item=>item.id!==resource.id&&isResourceContainer(item)).map(parent=><option key={parent.id} value={parent.id} disabled={!visualResourcePlacement(architecture,resource,parent.id).ok}>{parent.name} · {resourceDefinition(parent).label}</option>)}</select></label><p className="field-help">Visual grouping can differ from inheritance. Resource references determine network attachments.</p></>}
+-						{(regionAttribute(resource) || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name="Region" value={listedRegion(resource.region, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...(regionAttribute(resource) ? binding({kind:'region'}) : {})}/>}
++						{(regionField || (resource.provider === 'gcp' && GCP_ZONE_RESOURCE_TYPES.has(typeName)))&&<SchemaField name={'Region'} value={listedRegion(currentRegion, regionOptions)} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => {
++							dispatch({ type: 'update', id: resource.id, patch: regionPatch(resource.settings, regionField, value) });
++							const next = normalizeAzureLocation(value);
++							if (vmOfferingState && azureVmOfferings && next && next !== vmLocation && !azureVmOfferings.byLocation[next]) {
++								azureVmOfferings.onLoad(next);
++							}
++						}} {...(regionField ? binding({kind:'region'}) : {})}/>}
+ 						{!hasAny && resource.kind !== 'module' && <p className="field-help" role="status">{catalogueLoaded ? 'Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.' : 'Loading documented provider fields… Existing source is preserved.'}</p>}
+ 						{progress.total > 0 && <p className="field-help" role="status">Required fields: {progress.done} of {progress.total} complete.</p>}
+ 						{grouped.essential.map(({ name, value }) => field(name, value))}
+@@ -999,7 +990,7 @@ function NestedBlocks({ blocks, definitions, scope, onChange, resource, architec
+ 	const isAzureSubnet = !parentBlockId && resourceDefinition(resource).type === 'azurerm_subnet';
+ 	const hasDelegation = isAzureSubnet && blocks.some(block => block.type === 'delegation');
+ 	const isAzureVm = !parentBlockId && isAzureVmType(resourceDefinition(resource).type);
+-	const vmImageLocation = isAzureVm ? normalizeAzureLocation(resource.region) : '';
++	const vmImageLocation = isAzureVm ? normalizeAzureLocation(resource.settings.location || resource.region) : '';
+ 	const vmImageState = vmImageLocation && azureVmImageOfferings ? azureVmImageOfferings.byLocation[vmImageLocation] : undefined;
+ 	const vmImagePayload = vmImageState?.data ?? undefined;
+ 	const isGcpSql = !parentBlockId && resourceDefinition(resource).type === 'google_sql_database_instance';
+diff --git a/extensions/cloudforge/studio/src/TechnicalGraph.tsx b/extensions/cloudforge/studio/src/TechnicalGraph.tsx
+index cbc81c02d414..90e3ed784d16 100644
+--- a/extensions/cloudforge/studio/src/TechnicalGraph.tsx
++++ b/extensions/cloudforge/studio/src/TechnicalGraph.tsx
+@@ -44,6 +44,7 @@ type EdgeData = { edge?: GraphEdge; tree?: boolean; input?: boolean; /** Precomp
+ type GraphFlowEdge = Edge<EdgeData, 'graph'>;
+ 
+ function graphFallbackIcon(provider: string) {
++	if (provider === 'kubernetes') { return './assets/icon-library/thesvg/kubernetes.svg'; }
+ 	const icon = provider === 'aws' ? 'catalog-icons/aws/aws-management-console.svg' : provider === 'gcp' ? 'catalog-icons/gcp/gcp-cloud-generic.svg' : 'catalog-icons/azure/azure-all-resources.svg';
+ 	return './assets/' + icon;
+ }
+diff --git a/extensions/cloudforge/studio/src/azureVmOfferings.test.ts b/extensions/cloudforge/studio/src/azureVmOfferings.test.ts
+index cf65b7b9306d..f7c6f449185e 100644
+--- a/extensions/cloudforge/studio/src/azureVmOfferings.test.ts
++++ b/extensions/cloudforge/studio/src/azureVmOfferings.test.ts
+@@ -103,3 +103,11 @@ test('disk SKU warnings and applyVmImageToBlocks work cleanly for Azure disks an
+ 	assert.equal(updated.length, 1);
+ 	assert.equal(updated[0].values.sku, '24_04-lts-gen2');
+ });
++
++test('regional changes flag unlisted sizes and zones without rejecting expressions or claiming capacity', () => {
++	const regional = { ...okPayload, location: 'eastus2', truncated: true };
++	assert.match(vmSkuRestrictionWarning(regional, 'Standard_D99') ?? '', /eastus2.*partial result/);
++	assert.match(vmSkuRestrictionWarning(regional, 'Standard_B2s', '4') ?? '', /not listed in zone 4/);
++	assert.equal(vmSkuRestrictionWarning(regional, 'var.size'), undefined);
++	assert.equal(vmSkuRestrictionWarning(regional, 'Standard_B2s', 'var.zone'), undefined);
++});
+diff --git a/extensions/cloudforge/studio/src/azureVmOfferings.ts b/extensions/cloudforge/studio/src/azureVmOfferings.ts
+index f449798ebbd3..2520115eedee 100644
+--- a/extensions/cloudforge/studio/src/azureVmOfferings.ts
++++ b/extensions/cloudforge/studio/src/azureVmOfferings.ts
+@@ -76,15 +76,18 @@ export function vmSkuRestrictionWarning(
+ 	if (!payload || payload.status !== 'ok' || !selectedSize?.trim()) { return undefined; }
+ 	const needle = selectedSize.trim().toLowerCase();
+ 	const match = payload.skus.find(sku => sku.name.toLowerCase() === needle);
+-	if (!match) { return undefined; }
++	if (!match) {
++		if (!/^standard_[a-z0-9_-]+$/i.test(needle)) { return undefined; }
++		return selectedSize.trim() + ' was not listed for ' + payload.location + (payload.truncated ? ' in this partial result' : '') + '. Refresh or verify availability before deploying.';
++	}
+ 	const reason = match.restrictionReason ? ' (' + match.restrictionReason + ')' : '';
+ 	if (match.restricted) {
+ 		return match.name + ' is reported restricted in ' + payload.location + reason + '. Choose another size or verify subscription quota before deploying.';
+ 	}
+ 	const zone = selectedZone?.trim();
+-	if (zone && match.restrictedZones?.includes(zone)) {
++	if (zone && /^\d+$/.test(zone) && (match.restrictedZones?.includes(zone) || (match.zones.length > 0 && !match.zones.includes(zone)))) {
+ 		const avail = availableZonesForSku(match);
+-		return match.name + ' is reported restricted in zone ' + zone + ' of ' + payload.location + reason + (avail.length ? '. Available zones: ' + avail.join(', ') + '.' : '.');
++		return match.name + (match.restrictedZones?.includes(zone) ? ' is reported restricted in zone ' : ' is not listed in zone ') + zone + ' of ' + payload.location + reason + (avail.length ? '. Available zones: ' + avail.join(', ') + '.' : '.');
+ 	}
+ 	return undefined;
+ }
+diff --git a/extensions/cloudforge/studio/src/coreIcons.ts b/extensions/cloudforge/studio/src/coreIcons.ts
+index 8d793218df9b..255fa632b03f 100644
+--- a/extensions/cloudforge/studio/src/coreIcons.ts
++++ b/extensions/cloudforge/studio/src/coreIcons.ts
+@@ -2,6 +2,7 @@
+  *  Copyright (c) Microsoft Corporation. All rights reserved.
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
++import { kubernetesIcon } from '../../src/templates/kubernetesIcons.ts';
+ /**
+  * The curated core AWS and Google Cloud types in the provider snapshots carry the Azure
+  * resource-group placeholder icon. Give them their own service icons. Current catalogue paths
+@@ -39,6 +40,8 @@ export function catalogueIconsSnapshot() { return catalogueIconsVersion; }
+ const isPlaceholder = (icon: string) => icon === placeholder || icon.endsWith('/' + placeholder);
+ /** Current catalogue metadata repairs stale saved paths as well as the shared placeholder. */
+ export function coreIcon(type: string, icon: string): string {
++	const kubernetes = kubernetesIcon(type);
++	if (kubernetes) { return kubernetes; }
+ 	const current = catalogueIcons.get(type);
+ 	if (current) { return current; }
+ 	if (!isPlaceholder(icon) || type === 'azurerm_resource_group') { return icon; }
+diff --git a/extensions/cloudforge/studio/src/regionMatch.test.ts b/extensions/cloudforge/studio/src/regionMatch.test.ts
+index 9eb91b8d0923..621dfbfd63c2 100644
+--- a/extensions/cloudforge/studio/src/regionMatch.test.ts
++++ b/extensions/cloudforge/studio/src/regionMatch.test.ts
+@@ -1,6 +1,11 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import { listedRegion } from './regionMatch.ts';
++import { listedRegion, regionPatch } from './regionMatch.ts';
+ 
+ test('a region stored as its code maps onto the listed label', () => {
+ 	const options = ['UK South', 'France Central', 'UK West'];
+@@ -9,3 +14,10 @@ test('a region stored as its code maps onto the listed label', () => {
+ 	assert.equal(listedRegion('France Central', options), 'France Central');
+ 	assert.equal(listedRegion('nowhere', options), 'nowhere');
+ });
++
++test('editing an imported VM region updates the Terraform location without mutating the undo snapshot', () => {
++	const settings = { location: 'uksouth', size: 'Standard_B2s' };
++	assert.deepEqual(regionPatch(settings, 'location', 'East US 2'), { region: 'East US 2', settings: { location: 'eastus2', size: 'Standard_B2s' } });
++	assert.equal(settings.location, 'uksouth');
++	assert.deepEqual(regionPatch({}, 'region', 'eu-west-2'), { region: 'eu-west-2' });
++});
+diff --git a/extensions/cloudforge/studio/src/regionMatch.ts b/extensions/cloudforge/studio/src/regionMatch.ts
+index 176ce1aadbb8..716509058f48 100644
+--- a/extensions/cloudforge/studio/src/regionMatch.ts
++++ b/extensions/cloudforge/studio/src/regionMatch.ts
+@@ -1,3 +1,8 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
+ /**
+  * A region is stored either as its display label ("UK South") or as the provider's code
+  * ("uksouth", as written in Terraform). Both name the same region; this maps a stored value
+@@ -9,3 +14,11 @@ export function listedRegion(value: string, options: readonly string[]): string
+ 	if (!value || options.includes(value)) { return value; }
+ 	return options.find(option => regionKey(option) === regionKey(value)) ?? value;
+ }
++
++// Imported resources can also carry the Terraform attribute in settings. Keep both
++// representations in one undoable edit so projection cannot overwrite the new region.
++export function regionPatch(settings: Record<string, string>, attribute: 'location' | 'region' | undefined, region: string) {
++	return attribute && Object.hasOwn(settings, attribute)
++		? { region, settings: { ...settings, [attribute]: regionKey(region) } }
++		: { region };
++}
+diff --git a/extensions/cloudforge/studio/src/serviceAdapter.test.ts b/extensions/cloudforge/studio/src/serviceAdapter.test.ts
+index e5e9c6a16911..993aed00e7c7 100644
+--- a/extensions/cloudforge/studio/src/serviceAdapter.test.ts
++++ b/extensions/cloudforge/studio/src/serviceAdapter.test.ts
+@@ -1173,6 +1173,8 @@ test('Kubernetes namespace boxes follow metadata and stay within the same provid
+ 	] })!.resources;
+ 	const placed = hydrateResourceValues(initial, snapshot, values);
+ 	const resource = (id: string) => placed.resources.find(item => item.id === id)!;
++	assert.equal(resource('deploy').catalogue?.icon, 'icon-library/thesvg/k8s-deployment.svg');
++	assert.equal(resource('ns').catalogue?.icon, 'icon-library/thesvg/k8s-namespace.svg');
+ 	assert.equal(resource('deploy').visualParentId, 'ns');
+ 	assert.equal(resource('service').visualParentId, 'other');
+ 	assert.equal(resource('config').visualParentId, 'ns');
+diff --git a/extensions/cloudforge/studio/src/technicalGraph.ts b/extensions/cloudforge/studio/src/technicalGraph.ts
+index 81258928942c..d07b95b71752 100644
+--- a/extensions/cloudforge/studio/src/technicalGraph.ts
++++ b/extensions/cloudforge/studio/src/technicalGraph.ts
+@@ -272,7 +272,7 @@ export function projectTechnicalGraph(architecture: Architecture, fileValues?: r
+ 		const region = resource.region?.trim();
+ 		return {
+ 			id: resource.id, label: resource.label || resource.name, name: resource.name, address: safeAddress(resource), type: definition.type, typeLabel: definition.label, icon: definition.icon,
+-			provider: resource.provider, layer: graphLayer(resource), reviewStatus: profile.reviewStatus,
++			provider: definition.type.startsWith('kubernetes_') ? 'kubernetes' : resource.provider, layer: graphLayer(resource), reviewStatus: profile.reviewStatus,
+ 			region: { value: region || 'Unknown', known: !!region },
+ 			scope: chain.at(-1), scopePath: chain, isScope: isScopeResource(resource),
+ 			costCategory: profile.costCategory, blastRadiusCategory: profile.blastRadiusCategory,
+diff --git a/extensions/cloudforge/studio/src/technicalGraphPatterns.test.ts b/extensions/cloudforge/studio/src/technicalGraphPatterns.test.ts
+index c485745ece2e..4aad07080820 100644
+--- a/extensions/cloudforge/studio/src/technicalGraphPatterns.test.ts
++++ b/extensions/cloudforge/studio/src/technicalGraphPatterns.test.ts
+@@ -198,6 +198,8 @@ test('Phase 4/5 boundary honesty (multi-region, mixed-provider, module, K8s adap
+ 	assert.deepEqual(snap.boundaries.knownRegions, ['eastus', 'us-west-2']);
+ 	assert.equal(snap.boundaries.unknownRegionCount, 3);
+ 	assert.deepEqual(snap.boundaries.moduleCallIds, ['mod_net']);
++	assert.equal(snap.nodes.find(node => node.id === 'k8s_svc')?.provider, 'kubernetes');
++	assert.deepEqual(projectTechnicalGraph({ ...mixedArch, resources: [mixedArch.resources.at(-1)!] }).boundaries.providers, []);
+ 	assert.equal(snap.boundaries.kubernetesAdapterStatus, 'manifest-adapter-required');
+ 	assert.deepEqual(snap.boundaries.kubernetesManifestNodeIds, ['k8s_svc']);
+ 
+diff --git a/extensions/cloudforge/studio/src/technicalGraphPatterns.ts b/extensions/cloudforge/studio/src/technicalGraphPatterns.ts
+index 937a8c7cd863..872f14594584 100644
+--- a/extensions/cloudforge/studio/src/technicalGraphPatterns.ts
++++ b/extensions/cloudforge/studio/src/technicalGraphPatterns.ts
+@@ -373,7 +373,8 @@ export function detectTechnicalGraphPatterns(
+  * Missing/unknown regions are counted separately and never inflate `multiRegion`.
+  */
+ export function summarizeGraphBoundaries(nodes: readonly GraphNode[]): GraphBoundarySummary {
+-	const providers = [...new Set(nodes.map(node => node.provider).filter(Boolean))].sort();
++	// Kubernetes workloads do not establish which cloud hosts the cluster.
++	const providers = [...new Set(nodes.map(node => node.provider).filter(provider => provider && provider !== 'kubernetes'))].sort();
+ 	const knownRegions = [...new Set(nodes.filter(node => node.region.known && node.region.value).map(node => node.region.value))].sort();
+ 	const unknownRegionCount = nodes.filter(node => !node.region.known).length;
+ 	const moduleCallIds = nodes.filter(node => !!node.module).map(node => node.id).sort();
+diff --git a/extensions/cloudforge/studio/src/webviewBridge.ts b/extensions/cloudforge/studio/src/webviewBridge.ts
+index e8f6c96b9473..d5adb2e2f95a 100644
+--- a/extensions/cloudforge/studio/src/webviewBridge.ts
++++ b/extensions/cloudforge/studio/src/webviewBridge.ts
+@@ -793,6 +793,7 @@ export type HostInboundMessage =
+ 	| { readonly type: 'recoveryHistory'; readonly ok: boolean; readonly snapshots: readonly RecoveryHistoryItem[]; readonly steps?: readonly RecoveryHistoryStep[]; readonly scope?: RecoveryHistoryScope; readonly message?: string }
+ 	| { readonly type: 'catalogueTypes'; readonly types: { readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string; readonly resources: readonly string[] } }
+ 	| { readonly type: 'cloudRegions'; readonly data: HostCloudRegionsPayload }
++	| { readonly type: 'invalidateOfferings'; readonly provider?: 'azure' | 'aws' | 'google' }
+ 	| { readonly type: 'azureVmSizes'; readonly data: HostAzureVmSizesPayload }
+ 	| { readonly type: 'azureAksVersions'; readonly data: HostAzureAksVersionsPayload }
+ 	| { readonly type: 'azureDiskSkus'; readonly data: HostAzureDiskSkusPayload }
+diff --git a/extensions/cloudforge/test/aiProviders.test.ts b/extensions/cloudforge/test/aiProviders.test.ts
+index 956bdeddd82f..785204e6eab8 100644
+--- a/extensions/cloudforge/test/aiProviders.test.ts
++++ b/extensions/cloudforge/test/aiProviders.test.ts
+@@ -9,6 +9,8 @@ import {
+ 	AI_PROVIDER_PRESETS,
+ 	buildAnthropicChatPayload,
+ 	buildOpenAiChatPayload,
++	estimateMessageTokens,
++	ownsCustomModelKey,
+ 	isLoopbackEndpoint,
+ 	parseAnthropicSseLine,
+ 	parseOllamaTagsResponse,
+@@ -151,3 +153,16 @@ test('redactSensitiveText masks high-confidence secrets while preserving normal
+ 	assert.ok(!msgs[0].text.includes('sk-proj1234567890abcdefghijklmnop'));
+ 	assert.ok(!msgs[1].toolCalls![0].argumentsJson.includes('PlaintextPassword1!'));
+ });
++
++test('tool calls and results consume estimated context even without assistant prose', () => {
++	assert.equal(estimateMessageTokens([{ role: 'assistant', text: '', toolCalls: [{ name: 'read', id: '1', argumentsJson: '{}' }] }, { role: 'tool', toolCallId: '1', text: 'data' }]), 3);
++});
++
++test('only a sole custom model without a configured provider owns its stored key', () => {
++	const models = sanitizeCustomModels([{ id: 'a', providerId: 'custom-a' }, { id: 'b', providerId: 'custom-a' }]);
++	assert.equal(ownsCustomModelKey(models.slice(0, 1), [], 'custom-a', 'a'), true);
++	assert.equal(ownsCustomModelKey(models, [], 'custom-a', 'a'), false);
++	assert.equal(ownsCustomModelKey(models, [], 'missing', 'a'), false);
++	assert.equal(ownsCustomModelKey([{ ...models[0], providerId: 'openai' }], [], 'openai', 'a'), false);
++	assert.equal(ownsCustomModelKey(models.slice(0, 1), sanitizeProvidersConfig([{ id: 'custom-a', name: 'Custom', baseUrl: 'https://example.org' }]), 'custom-a', 'a'), false);
++});
+diff --git a/extensions/cloudforge/test/azureVmOfferings.test.ts b/extensions/cloudforge/test/azureVmOfferings.test.ts
+index a1c320b5d276..b418d58925cf 100644
+--- a/extensions/cloudforge/test/azureVmOfferings.test.ts
++++ b/extensions/cloudforge/test/azureVmOfferings.test.ts
+@@ -46,6 +46,8 @@ test('parseAzureVmSizesPayload parses live SKUs, restrictions, and caps safely',
+ 	assert.ok(parsed);
+ 	assert.equal(parsed.status, 'ok');
+ 	assert.equal(parsed.skus.length, 1);
++	assert.equal(parsed.truncated, true, 'discarded entries make the result partial');
++	assert.equal(parseAzureVmSizesPayload(parsed, 'eastus2'), undefined, 'never cache another region under this request');
+ 	assert.equal(parsed.skus[0].name, 'Standard_D2s_v5');
+ 	assert.deepEqual(parsed.skus[0].zones, ['1', '2', '3']);
+ 	assert.deepEqual(parsed.skus[0].restrictedZones, ['3']);
+diff --git a/extensions/cloudforge/test/cloudAccounts.test.ts b/extensions/cloudforge/test/cloudAccounts.test.ts
+index afe6025dcc19..701487b178e6 100644
+--- a/extensions/cloudforge/test/cloudAccounts.test.ts
++++ b/extensions/cloudforge/test/cloudAccounts.test.ts
+@@ -77,6 +77,11 @@ test('the page shows the default and alias links masked, and explains what linki
+ 		accounts, target: 'west', checks: { 'azure:west': parseSignInCheck({ provider: 'azure', alias: 'west', status: 'ok', detail: '', signedInAs: 'd…@contoso.com' })! }, checking: [],
+ 		logos: { azure: 'https://x/azure.svg', aws: 'https://x/aws.svg', awsDark: 'https://x/aws-dark.svg', google: 'https://x/google.svg' },
+ 	};
++	const google = buildCloudAccountsHtml({ ...input, provider: 'google', accounts: undefined, target: '', connections: connections.map(row => row.provider === 'google' ? { ...row, linked: true, keyStored: true } : row) }, 'n', 'c');
++	assert.match(google, /DPAPI/);
++	assert.match(google, /data-message="deleteKey"/);
++	assert.doesNotMatch(google, /data-message="storeKey"/);
++	assert.deepEqual(parseCloudAccountsMessage({ type: 'deleteKey', provider: 'google' }), { type: 'deleteKey', provider: 'google' });
+ 	const html = buildCloudAccountsHtml(input, 'n0nce', 'vscode-resource:');
+ 	assert.ok(!html.includes('<script>x</script>'));
+ 	assert.ok(!html.includes('<b>Prod</b>'));
+diff --git a/extensions/cloudforge/test/phase89Canvas.test.ts b/extensions/cloudforge/test/phase89Canvas.test.ts
+index e5b586ce29f2..cec845261cdb 100644
+--- a/extensions/cloudforge/test/phase89Canvas.test.ts
++++ b/extensions/cloudforge/test/phase89Canvas.test.ts
+@@ -161,3 +161,13 @@ test('Phase 9 Explain Resource advisor, reusable workflow recipes, and simulated
+ 	assert.ok(frame0.label.includes('Simulated Playback'));
+ 	assert.equal(frameLast.stepIndex, run.events.length - 1);
+ });
++
++test('offline review never invents a region or silently drops unknown savings', () => {
++	const doc = applyDraftEdit(createDraftDocument(sampleGraph()), { type: 'deleteResource', nodeId: 'custom' });
++	assert.equal(buildDraftPlanReview(doc).region, 'unspecified');
++	const cost = estimateArchitectureCost(doc);
++	assert.equal(cost.region, 'unspecified');
++	assert.match(cost.pricingCatalog, /no regional or SKU adjustments/);
++	assert.equal(cost.unknownCount, 1);
++	assert.equal(cost.lines.find(line => line.nodeId === 'custom')?.deltaMonthlyUsd, null);
++});
+diff --git a/extensions/cloudforge/test/templateLibraryUi.test.ts b/extensions/cloudforge/test/templateLibraryUi.test.ts
+index 9472866e811e..8b1c30ba49c0 100644
+--- a/extensions/cloudforge/test/templateLibraryUi.test.ts
++++ b/extensions/cloudforge/test/templateLibraryUi.test.ts
+@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
+ import { join } from 'node:path';
+ import { test } from 'node:test';
+ import { matchingBrace, parseLiteral, readAttributes, scanTerraformBlocks } from '../src/templates/hclScan.ts';
+-import { parseCatalogueIcons, PROVIDER_MARKS, TEMPLATE_ICON_OVERRIDES } from '../src/templates/iconCatalogue.ts';
++import { loadIconCatalogue, parseCatalogueIcons, PROVIDER_MARKS, TEMPLATE_ICON_OVERRIDES } from '../src/templates/iconCatalogue.ts';
+ import { buildLibraryHtml } from '../src/templates/libraryHtml.ts';
+ import { parseLibraryMessage, parseTemplateDrop, templateKey } from '../src/templates/libraryProtocol.ts';
+ import type { TemplateSummary } from '../src/templates/model.ts';
+@@ -294,6 +294,12 @@ variable "not_in_schema" { default = "x" }
+ 	assert.ok(all.some(f => f.name === 'not_in_schema'), 'without a schema every variable is a field');
+ 	assert.equal(all.find(f => f.name === 'subscription_id')!.required, true);
+ 
++	const region = fields.find(f => f.name === 'location')!;
++	assert.equal(validateParameter(region, 'eastus2'), undefined);
++	assert.match(region.help!, /SKU availability/);
++	assert.match(validateParameter(region, 'eastus-')!, /region/);
++	assert.match(validateParameter(region, 'eu--west-2')!, /region/);
++	assert.match(validateParameter({ ...region, options: ['uksouth'] }, 'eastus2')!, /Choose one/);
+ 	const cidr = fields.find(f => f.name === 'address_space')!;
+ 	assert.equal(validateParameter(cidr, '10.0.0.0/16'), undefined);
+ 	assert.match(validateParameter(cidr, '10.0.0.0/33')!, /address range/);
+@@ -470,3 +476,20 @@ test('template wizard guards accidental backdrop click, close button, and Escape
+ 	assert.match(closestMatch[1], /\[data-keep-modal\]/, 'Keep editing button must be in delegated click selector');
+ 	assert.match(closestMatch[1], /\[data-discard-modal\]/, 'Discard & close button must be in delegated click selector');
+ });
++
++test('Kubernetes templates resolve official icons without cloud catalogues and fall back to the provider mark', async () => {
++	const lookup = await loadIconCatalogue(undefined);
++	const assets = join(import.meta.dirname, '..', 'studio', 'assets');
++	const kinds = ['config_map_v1', 'cron_job_v1', 'deployment_v1', 'horizontal_pod_autoscaler_v2', 'ingress_v1', 'limit_range_v1', 'namespace_v1', 'network_policy_v1', 'resource_quota_v1', 'role_binding_v1', 'role_v1', 'service_account_v1', 'service_v1', 'stateful_set_v1'];
++	for (const kind of kinds) {
++		const path = lookup('kubernetes_' + kind)?.icon;
++		assert.ok(path?.startsWith('icon-library/thesvg/k8s-') && existsSync(join(assets, path)), kind);
++	}
++	for (const kind of ['priority_class_v1', 'pod_disruption_budget_v1', '../../unknown']) {
++		assert.equal(lookup('kubernetes_' + kind)?.icon, PROVIDER_MARKS.kubernetes);
++	}
++	const diagram = buildTemplateDiagram([{ fileName: 'main.tf', contents: 'resource "kubernetes_deployment_v1" "web" {}' }], lookup);
++	assert.equal(diagram.nodes[0].provider, 'kubernetes');
++	assert.equal(diagram.nodes[0].icon, 'icon-library/thesvg/k8s-deployment.svg');
++	assert.equal(lookup('azurerm_kubernetes_cluster')?.icon?.includes('k8s-') ?? false, false);
++});
+diff --git a/product.json b/product.json
+index 65ea428f7447..6b3ea1bb2406 100644
+--- a/product.json
++++ b/product.json
+@@ -1,5 +1,6 @@
+ {
+ 	"nameShort": "CloudForge",
++	"cloudforgeVersion": "0.1.0",
+ 	"nameLong": "CloudForge",
+ 	"applicationName": "cloudforge",
+ 	"dataFolderName": ".cloudforge",
+diff --git a/src/vs/base/common/product.ts b/src/vs/base/common/product.ts
+index 37cbeefd1699..112e02195e31 100644
+--- a/src/vs/base/common/product.ts
++++ b/src/vs/base/common/product.ts
+@@ -97,6 +97,8 @@ export interface IDictationRuntimeProductConfig {
+ }
+ 
+ export interface IProductConfiguration {
++	/** Desktop release. Keep version as the Code OSS extension compatibility level. */
++	readonly cloudforgeVersion?: string;
+ 	readonly version: string;
+ 	readonly date?: string;
+ 	readonly quality?: string;
+diff --git a/src/vs/code/node/cli.ts b/src/vs/code/node/cli.ts
+index 994f6c38d99b..368499d16c71 100644
+--- a/src/vs/code/node/cli.ts
++++ b/src/vs/code/node/cli.ts
+@@ -92,18 +92,18 @@ export async function main(argv: string[]): Promise<void> {
+ 	// Help (general)
+ 	if (args.help) {
+ 		const executable = `${product.applicationName}${isWindows ? '.exe' : ''}`;
+-		console.log(buildHelpMessage(product.nameLong, executable, product.version, OPTIONS));
++		console.log(buildHelpMessage(product.nameLong, executable, product.cloudforgeVersion ?? product.version, OPTIONS));
+ 	}
+ 
+ 	// Help (chat)
+ 	else if (args.chat?.help) {
+ 		const executable = `${product.applicationName}${isWindows ? '.exe' : ''}`;
+-		console.log(buildHelpMessage(product.nameLong, executable, product.version, OPTIONS.chat.options, { isChat: true }));
++		console.log(buildHelpMessage(product.nameLong, executable, product.cloudforgeVersion ?? product.version, OPTIONS.chat.options, { isChat: true }));
+ 	}
+ 
+ 	// Version Info
+ 	else if (args.version) {
+-		console.log(buildVersionMessage(product.version, product.commit));
++		console.log(buildVersionMessage(product.cloudforgeVersion ?? product.version, product.commit));
+ 	}
+ 
+ 	// Shell integration
+diff --git a/src/vs/platform/diagnostics/node/diagnosticsService.ts b/src/vs/platform/diagnostics/node/diagnosticsService.ts
+index f26f23cc6673..5468ad98d250 100644
+--- a/src/vs/platform/diagnostics/node/diagnosticsService.ts
++++ b/src/vs/platform/diagnostics/node/diagnosticsService.ts
+@@ -268,7 +268,7 @@ export class DiagnosticsService implements IDiagnosticsService {
+ 
+ 	private formatEnvironment(info: IMainProcessDiagnostics): string {
+ 		const output: string[] = [];
+-		output.push(`Version:          ${this.productService.nameShort} ${this.productService.version} (${this.productService.commit || 'Commit unknown'}, ${this.productService.date || 'Date unknown'})`);
++		output.push(`Version:          ${this.productService.nameShort} ${this.productService.cloudforgeVersion ?? this.productService.version} (${this.productService.commit || 'Commit unknown'}, ${this.productService.date || 'Date unknown'})`);
+ 		output.push(`OS Version:       ${osLib.type()} ${osLib.arch()} ${osLib.release()}`);
+ 		const cpus = osLib.cpus();
+ 		if (cpus && cpus.length > 0) {
+diff --git a/src/vs/platform/dialogs/electron-browser/dialog.ts b/src/vs/platform/dialogs/electron-browser/dialog.ts
+index 71d2a8a906a2..686e6f7e3d16 100644
+--- a/src/vs/platform/dialogs/electron-browser/dialog.ts
++++ b/src/vs/platform/dialogs/electron-browser/dialog.ts
+@@ -15,7 +15,7 @@ function formatCopilotVersion(version: string | undefined): string {
+ }
+ 
+ export function createNativeAboutDialogDetails(productService: IProductService, osProps: IOSProperties): { title: string; details: string; detailsToCopy: string } {
+-	let version = productService.version;
++	let version = productService.cloudforgeVersion ?? productService.version;
+ 	if (productService.target) {
+ 		version = `${version} (${productService.target} setup)`;
+ 	} else if (productService.darwinUniversalAssetId) {
+diff --git a/src/vs/platform/dialogs/test/electron-browser/dialog.test.ts b/src/vs/platform/dialogs/test/electron-browser/dialog.test.ts
+index a3fd3df470ab..06cbdd2f5281 100644
+--- a/src/vs/platform/dialogs/test/electron-browser/dialog.test.ts
++++ b/src/vs/platform/dialogs/test/electron-browser/dialog.test.ts
+@@ -22,6 +22,16 @@ suite('Dialog', () => {
+ 		cpus: []
+ 	};
+ 
++	test('About and Copy use the desktop release without changing the extension API version', () => {
++		const service: IProductService = { _serviceBrand: undefined, ...product, version: '1.148.0', cloudforgeVersion: '0.1.0' };
++		const { details, detailsToCopy } = createNativeAboutDialogDetails(service, osProperties);
++		for (const text of [details, detailsToCopy]) {
++			assert.match(text, /^Version: 0\.1\.0\b/);
++		}
++		assert.strictEqual(service.version, '1.148.0');
++		assert.match(createNativeAboutDialogDetails({ ...service, cloudforgeVersion: undefined }, osProperties).details, /^Version: 1\.148\.0\b/);
++	});
++
+ 	function getCopilotVersionLines(runtime: string, sdk: string): { details: string[]; detailsToCopy: string[] } {
+ 		const productService: IProductService = {
+ 			_serviceBrand: undefined,
+diff --git a/src/vs/workbench/browser/parts/dialogs/dialog.ts b/src/vs/workbench/browser/parts/dialogs/dialog.ts
+index d45f6d770d06..9696a46fb378 100644
+--- a/src/vs/workbench/browser/parts/dialogs/dialog.ts
++++ b/src/vs/workbench/browser/parts/dialogs/dialog.ts
+@@ -56,7 +56,7 @@ export function createBrowserAboutDialogDetails(productService: IProductService)
+ 	const detailString = (useAgo: boolean): string => {
+ 		return localize('aboutDetail',
+ 			"Version: {0}\nCommit: {1}\nDate: {2}\nBrowser: {3}",
+-			productService.version || 'Unknown',
++			productService.cloudforgeVersion || productService.version || 'Unknown',
+ 			productService.commit || 'Unknown',
+ 			productService.date ? `${productService.date}${useAgo ? ' (' + fromNow(new Date(productService.date), true) + ')' : ''}` : 'Unknown',
+ 			navigator.userAgent
+diff --git a/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts b/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts
+index 4536af23ac03..fb8072f6bfb5 100644
+--- a/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts
++++ b/src/vs/workbench/contrib/issue/browser/baseIssueReporterService.ts
+@@ -104,7 +104,7 @@ export class BaseIssueReporterService extends Disposable {
+ 			...data,
+ 			issueType: data.issueType || IssueType.Bug,
+ 			versionInfo: {
+-				vscodeVersion: `${product.nameShort} ${!!product.darwinUniversalAssetId ? `${product.version} (Universal)` : product.version} (${product.commit || 'Commit unknown'}, ${product.date || 'Date unknown'})`,
++				vscodeVersion: `${product.nameShort} ${product.cloudforgeVersion ?? product.version}${product.darwinUniversalAssetId ? ' (Universal)' : ''} (${product.commit || 'Commit unknown'}, ${product.date || 'Date unknown'})`,
+ 				os: `${this.os.type} ${this.os.arch} ${this.os.release}${isLinuxSnap ? ' snap' : ''}`
+ 			},
+ 			extensionsDisabled: !!this.disableExtensions,
+diff --git a/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts b/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts
+index 5f4e3996e229..1f628aabe976 100644
+--- a/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts
++++ b/src/vs/workbench/contrib/issue/browser/issueReporterOverlay.ts
+@@ -2462,7 +2462,7 @@ export class IssueReporterOverlay {
+ 		rows.push(
+ 			['Target', this.getIssueSourceLabel()],
+ 			['Repository', this.getIssueRepositoryLabel()],
+-			['VS Code Version', modelData.versionInfo?.vscodeVersion ?? product.version],
++			['Application Version', modelData.versionInfo?.vscodeVersion ?? product.cloudforgeVersion ?? product.version],
+ 			['OS Version', modelData.versionInfo?.os ?? modelData.systemInfo?.os],
+ 		);
+ 
+diff --git a/src/vs/workbench/contrib/issue/browser/issueService.ts b/src/vs/workbench/contrib/issue/browser/issueService.ts
+index 27e06866831c..770c1bdc6aa5 100644
+--- a/src/vs/workbench/contrib/issue/browser/issueService.ts
++++ b/src/vs/workbench/contrib/issue/browser/issueService.ts
+@@ -176,7 +176,7 @@ export class BrowserIssueService implements IWorkbenchIssueService {
+ 	private getIssueUriFromStaticContent(baseUri: string, extension?: IExtensionDescription): string {
+ 		const issueDescription = `ADD ISSUE DESCRIPTION HERE
+ 
+-Version: ${this.productService.version}
++Version: ${this.productService.cloudforgeVersion ?? this.productService.version}
+ Commit: ${this.productService.commit ?? 'unknown'}
+ User Agent: ${userAgent ?? 'unknown'}
+ Embedder: ${this.productService.embedderIdentifier ?? 'unknown'}
+diff --git a/src/vs/workbench/contrib/issue/electron-browser/issueReporterController.ts b/src/vs/workbench/contrib/issue/electron-browser/issueReporterController.ts
+index 7e135727e4f0..2d06685fd47d 100644
+--- a/src/vs/workbench/contrib/issue/electron-browser/issueReporterController.ts
++++ b/src/vs/workbench/contrib/issue/electron-browser/issueReporterController.ts
+@@ -494,7 +494,7 @@ export class IssueReporterController extends Disposable {
+ 
+ 		try {
+ 			// Version info
+-			const vscodeVersion = `${product.nameShort} ${!!product.darwinUniversalAssetId ? `${product.version} (Universal)` : product.version} (${product.commit || 'Commit unknown'}, ${product.date || 'Date unknown'})`;
++			const vscodeVersion = `${product.nameShort} ${product.cloudforgeVersion ?? product.version}${product.darwinUniversalAssetId ? ' (Universal)' : ''} (${product.commit || 'Commit unknown'}, ${product.date || 'Date unknown'})`;
+ 			const systemInfo = await this.processService.getSystemInfo();
+ 			if (this.wizard !== wizard) {
+ 				return;

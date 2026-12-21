@@ -1,0 +1,252 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index 05edbe0b3991..bff1dfd767a9 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,5 +1,20 @@
+ # CloudForge Code OSS handoff
+ 
++## Studio connected copies stay in view — 2 December 2026
++
++- **Workspace:** `C:/cf-studio-next`, branch `codex/studio-refresh-dependencies`, Code base `4b3e056cc821081143097286dbb0ee78fa1cbaaa`. The Studio change is in `DesignCanvas.tsx` and `canvasOperations.ts`.
++- **Fix:** The plus button and Ctrl+Arrow use the same placement and viewport logic. If the pair crosses the canvas edge, pan to show the original, the copy, and their connector. Fit the pair if it cannot fit at the current zoom. Undo still removes the new drawing and connector together.
++- **Checks:** Reproduced the left-side arrow clipping in Chromium with the source note 38 pixels from the canvas edge. Verified all four directions, arrow endpoints at the correct note edges, same-zoom panning in the left-edge case, fitting from 400% zoom, and one-step Undo. Studio TypeScript, 99 focused canvas/model tests, and all 348 Studio tests passed.
++- **Next:** Verify the left-side plus button on the wide sticky note in the hosted Windows webview when staging the bundle.
++
++## Studio explicit dependencies survive refresh — 2 December 2026
++
++- **Workspace:** `C:/cf-studio-next`, branch `codex/studio-refresh-dependencies`, Code base `4b3e056cc821081143097286dbb0ee78fa1cbaaa`. Studio owns `extensions/cloudforge/studio/src/resourceIdentity.ts` and its existing test file.
++- **Fix:** Refresh remaps `meta.dependsOn` alongside the other resource references when the service renumbers graph IDs. The regression test originally emitted a dependency on a newly inserted public IP in place of the intended Log Analytics workspace. It now checks the generated Terraform through refresh, undo, and redo.
++- **Checks:** The regression failed with the wrong Terraform address before the fix. The focused refresh and conflict suite passed 21/21. The full Studio suite passed 348/348, and the Studio TypeScript and Git whitespace checks passed.
++- **Next:** In a staged Windows Workbench, add an explicit dependency in Studio, insert another Terraform block that reuses the old graph ID, refresh, and verify the dependency in the resource editor and generated HCL.
++- **Backlog checked:** Backend Stage 14 is on `main` at `edd2236f637d0a48e00a0c818d281ce839d37f08`. The desktop broker and Studio still need the live-buffer projection integration. Separately, the source audit confirmed that the desktop broker keeps the same Rust connection after an unexpected process exit. Recovery needs to re-establish the window's workspace scope before requests can resume.
++
+ ## Terraform/OpenTofu Workspace M6 Studio: Technical Graph Relationship Provenance & Accessible Evidence List (T18) — 2 December 2026
+ 
+ - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `0521c8893a0` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
+diff --git a/extensions/cloudforge/studio/src/DesignCanvas.tsx b/extensions/cloudforge/studio/src/DesignCanvas.tsx
+index 20a60c70ed8f..c70e0b0df9f4 100644
+--- a/extensions/cloudforge/studio/src/DesignCanvas.tsx
++++ b/extensions/cloudforge/studio/src/DesignCanvas.tsx
+@@ -11,7 +11,7 @@ import { ConnectionCreate } from './ConnectionCreate.tsx';
+ import { canConnect, connectionAnchor } from './designConnections.ts';
+ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+ import * as Dialog from '@radix-ui/react-dialog';
+-import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
++import { canvasElements, connectedCopyPosition, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type ConnectedCopyDirection, type TextAppearance } from './canvasOperations.ts';
+ import { applyUniformSpacing, layoutSelection, type Alignment } from './selectionGeometry.ts';
+ import { CanvasActionMenu, SelectionControls, resizable, type SelectionAction } from './SelectionControls.tsx';
+ import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
+@@ -33,7 +33,7 @@ import { SelectionAnchor } from './SelectionAnchor.tsx';
+ import { alignmentGuides, type GuideLine } from './alignmentGuides.ts';
+ import { AlignmentGuides } from './AlignmentGuides.tsx';
+ import {
+-	Background, BackgroundVariant, ConnectionMode, MarkerType, MiniMap, ReactFlow, SelectionMode,
++	Background, BackgroundVariant, ConnectionMode, getViewportForBounds, MarkerType, MiniMap, ReactFlow, SelectionMode,
+ 	useNodesState, useViewport, type MiniMapNodeProps, type OnNodesChange, type ReactFlowInstance, type Viewport
+ } from '@xyflow/react';
+ import { BoardNode, ResourceNode, type CanvasNode } from './ResourceNode.tsx';
+@@ -113,7 +113,8 @@ const canvasShortcuts = [
+ /** Keep pointer/viewport state here so dragging never rerenders the parameter editor. */
+ 
+ /** Fit inside the floating chrome: tool rail (left), View options (top) and zoom controls (bottom). */
+-const canvasFitPadding = { top: '64px', right: '28px', bottom: '84px', left: '84px' } as const;
++const canvasFitInsets = { top: 64, right: 28, bottom: 84, left: 84 };
++const canvasFitPadding = { top: `${canvasFitInsets.top}px`, right: `${canvasFitInsets.right}px`, bottom: `${canvasFitInsets.bottom}px`, left: `${canvasFitInsets.left}px` } as const;
+ export const DesignCanvas = memo(function DesignCanvas({
+ 	architecture, mode, theme, onThemeChange, selectedId, selectedIds, onSelectionChange, dispatch: editArchitecture, onSelect, onOpen, onOpenDetails, onInit, viewports, onAddItem, onAddResource, onAddCatalogue, onOpenShapes, ink, onInkChange: setInk, onSaveSelectionAsTemplate
+ }: {
+@@ -339,6 +340,10 @@ export const DesignCanvas = memo(function DesignCanvas({
+ 		return [{...dependency,sourceHandle:'output',targetHandle:'input',type:'design' as const,hidden:!look.visible,animated:false,className:'infrastructure-dependency'+(look.flowing?' is-flowing':'')+(look.faded?' is-faded':''),selected:dependency.id===selectedDependency?.id,data:{connection:{...dependency,source:elementEndpoint(dependency.source),target:elementEndpoint(dependency.target),routing:'curve' as const,...dependencyStyle(architecture,dependency.id),label:dependency.fields.join(', '),endArrow:false},showLabel:showLabels||look.flowing,dependency:true,floating:true,flowing:look.flowing},ariaLabel:'Inherited dependency: '+dependency.fields.join(', ')}];
+ 		})], [architecture, selectedConnectionId, showLabels, dependencies, edgePresentation, selectedDependency]);
+ 
++	const connectedCopySource = mode === 'visual' && selectedIds.length === 1
++		? architecture.items.find(item => item.id === selectedIds[0] && !item.canvasLocked && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'))
++		: undefined;
++
+ 	function createItem(kind: BoardItem['kind'], shape?: ShapeId) {
+ 		if (mode !== 'visual') { return; }
+ 		const rectangle = bounds.current?.getBoundingClientRect();
+@@ -348,6 +353,32 @@ export const DesignCanvas = memo(function DesignCanvas({
+ 		}
+ 	}
+ 
++	function spawnConnected(source: BoardItem, direction: ConnectedCopyDirection) {
++		const id = crypto.randomUUID();
++		dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: source.id, id, connectionId: crypto.randomUUID(), direction, mode } });
++		onSelectionChange([id]);
++		setShowConnections(true);
++		bounds.current?.focus({ preventScroll: true });
++
++		if (!flow || !bounds.current) { return; }
++		const { clientWidth, clientHeight } = bounds.current;
++		const size = { width: source.width, height: source.height };
++		const pair = resizeBounds([{ ...source.positions[mode], ...size }, { ...connectedCopyPosition(source, direction, mode), ...size }])!;
++		const viewport = flow.getViewport();
++		// Keep both notes and their connector visible when a directional copy crosses the canvas edge.
++		const minX = canvasFitInsets.left - pair.x * viewport.zoom;
++		const maxX = clientWidth - canvasFitInsets.right - (pair.x + pair.width) * viewport.zoom;
++		const minY = canvasFitInsets.top - pair.y * viewport.zoom;
++		const maxY = clientHeight - canvasFitInsets.bottom - (pair.y + pair.height) * viewport.zoom;
++		if (minX > maxX || minY > maxY) {
++			void flow.setViewport(getViewportForBounds(pair, clientWidth, clientHeight, 0.1, viewport.zoom, canvasFitPadding));
++			return;
++		}
++		const x = Math.max(minX, Math.min(maxX, viewport.x));
++		const y = Math.max(minY, Math.min(maxY, viewport.y));
++		if (x !== viewport.x || y !== viewport.y) { void flow.setViewport({ x, y, zoom: viewport.zoom }); }
++	}
++
+ 	function copySelection() {
+ 		if (!selectedIds.length && !selectedConnectionId) { return; }
+ 		clipboard.current = selectionFragment(architecture, selectedIds, selectedConnectionId ? [selectedConnectionId] : [], mode); setHasClipboard(true);
+@@ -546,17 +577,11 @@ export const DesignCanvas = memo(function DesignCanvas({
+ 				requestAnimationFrame(() => findInput.current?.focus());
+ 				return;
+ 			}
+-			else if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(key) && mode === 'visual' && selectedIds.length === 1) {
+-				const source = architecture.items.find(item => item.id === selectedIds[0] && !item.canvasLocked && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
+-				if (source) {
+-					event.preventDefault(); event.stopPropagation();
+-					const id = crypto.randomUUID(); const connectionId = crypto.randomUUID();
+-					const direction = key === 'arrowright' ? 'right' : key === 'arrowleft' ? 'left' : key === 'arrowdown' ? 'down' : 'up';
+-					dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: source.id, id, connectionId, direction, mode } });
+-					onSelectionChange([id]);
+-					setShowConnections(true);
+-					return;
+-				}
++			else if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(key) && connectedCopySource) {
++				event.preventDefault(); event.stopPropagation();
++				const direction = key === 'arrowright' ? 'right' : key === 'arrowleft' ? 'left' : key === 'arrowdown' ? 'down' : 'up';
++				spawnConnected(connectedCopySource, direction);
++				return;
+ 			}
+ 			else if (key === 'l') { action = canvasElements(architecture).some(item => selectedIds.includes(item.id) && item.canvasLocked) ? 'unlock' : 'lock'; }
+ 		} else if (key === 'tab' && mode === 'visual' && selectedIds.length === 1) {
+@@ -729,12 +754,7 @@ export const DesignCanvas = memo(function DesignCanvas({
+ 				<AlignmentGuides lines={guideLines}/>
+ 				{mode === 'visual' && flow && showConnections && <ConnectionOverlays architecture={architecture} mode={mode} selectedId={selectedConnectionId} showLabels={showLabels} canvas={bounds} flow={flow} dispatch={dispatch} onSelect={id => { setCreatingConnection(false); onSelectionChange([]); setSelectedConnectionId(id); }} onClose={() => { setSelectedConnectionId(''); bounds.current?.focus(); }}/>}
+ 				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length > 1 && <SelectionResizeHandle architecture={architecture} ids={selectedIds} mode={mode} boxes={resizeBoxes} onScale={(scale, anchor) => dispatch({ type: 'canvas', command: { kind: 'resize', ids: selectedIds, mode, scale, anchor } })} onApplySpacing={(axis, gap) => dispatch({ type: 'canvas', command: { kind: 'move', mode, positions: applyUniformSpacing(architecture, selectedIds, mode, axis, gap, nodeSizes()) } })} onTidy={() => run('align-tidy')}/>}
+-				{mode === 'visual' && !hand && !pen && !creatingConnection && selectedIds.length === 1 && architecture.items.some(item => item.id === selectedIds[0] && !item.canvasLocked && !item.rotation && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text')) && <ConnectedCopyHandles id={selectedIds[0]} onSpawn={direction => {
+-					const id = crypto.randomUUID(); const connectionId = crypto.randomUUID();
+-					dispatch({ type: 'canvas', command: { kind: 'spawnConnected', sourceId: selectedIds[0], id, connectionId, direction, mode } });
+-					onSelectionChange([id]);
+-					setShowConnections(true);
+-				}}/>}
++				{!hand && !pen && !creatingConnection && connectedCopySource && !connectedCopySource.rotation && <ConnectedCopyHandles id={connectedCopySource.id} onSpawn={direction => spawnConnected(connectedCopySource, direction)}/>}
+ 				{minimap && <MiniMap<CanvasNode> pannable zoomable ariaLabel="Canvas minimap" style={{ width: 176, height: 112 }} nodeComponent={CanvasMinimapNode}
+ 					nodeClassName={minimapNodeClass} maskColor="color-mix(in srgb, var(--canvas) 45%, transparent)" maskStrokeColor="var(--muted)" />}
+ 				{!creatingConnection && !selectedConnection && selectedIds.some(id=>canvasElements(architecture).some(item=>item.id===id)) && <SelectionAnchor ids={selectedIds.filter(id=>canvasElements(architecture).some(item=>item.id===id))} canvas={bounds}>{mode === 'visual' ? <SelectionControls architecture={architecture} ids={selectedIds} dispatch={dispatch} run={run} hasClipboard={hasClipboard} hasStyleClipboard={hasStyleClipboard} canSaveTemplate={!!onSaveSelectionAsTemplate} mode={mode} onInspect={onOpen} container={bounds.current}/> : <section className="selection-controls" aria-label="Graph inspection controls">{selectedIds.length === 1 && architecture.resources.some(resource => resource.id === selectedIds[0]) && <button onClick={() => onOpenDetails(selectedIds[0])}>Inspect resource</button>}<button onClick={() => run('fit')}>Focus selection</button><button onClick={() => run('clear')}>Clear selection</button></section>}</SelectionAnchor>}
+diff --git a/extensions/cloudforge/studio/src/canvasOperations.ts b/extensions/cloudforge/studio/src/canvasOperations.ts
+index cc74b8056a01..4261f98b87b0 100644
+--- a/extensions/cloudforge/studio/src/canvasOperations.ts
++++ b/extensions/cloudforge/studio/src/canvasOperations.ts
+@@ -14,6 +14,7 @@ import { projectResize, resizeAnchors, resizeLimits, type ResizeAnchor, type Res
+ export { resizeAnchorPoint, resizeAnchors, resizeLimits, type ResizeAnchor } from './resizeGeometry.ts';
+ 
+ export type TextAppearance = Pick<BoardItem, 'fontSize' | 'bold' | 'italic' | 'underline' | 'textColor' | 'fontFamily' | 'textAlign' | 'verticalAlign' | 'fill' | 'opacity' | 'strokeColor' | 'strokeWidth' | 'strokeStyle'>;
++export type ConnectedCopyDirection = 'right' | 'left' | 'up' | 'down';
+ export type CanvasCommand =
+ 	| { kind: 'move'; mode: DesignMode; positions: Record<string, Position>; fit?: boolean }
+ 	| { kind: 'style'; ids: string[]; patch: Partial<TextAppearance> }
+@@ -34,7 +35,7 @@ export type CanvasCommand =
+ 	/** Miro-style Switch Type: convert sticky notes, shapes, and text boxes in place while preserving text, geometry, and links. */
+ 	| { kind: 'convertItem'; ids: string[]; targetKind: 'note' | 'shape' | 'text'; shape?: ShapeId }
+ 	/** Miro-style flowchart speed shortcut (Ctrl+Arrow): spawn a matching element in a direction and connect with directional ports. */
+-	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: 'right' | 'left' | 'up' | 'down'; mode: DesignMode }
++	| { kind: 'spawnConnected'; sourceId: string; id: string; connectionId: string; direction: ConnectedCopyDirection; mode: DesignMode }
+ 	/** Atomic multi-item insertion (e.g. Miro paste-lines-as-sticky-notes cluster in 1 undo step). */
+ 	| { kind: 'addItems'; items: BoardItem[] }
+ 	/** Arrange diagram: containers fitted to their contents, contents in dependency columns (one undo step). */
+@@ -42,6 +43,17 @@ export type CanvasCommand =
+ 
+ const pasteNotePalette = ['#fff0b5', '#d3f9d8', '#d0ebff', '#e5dbff', '#ffe3c4', '#ffd6e7'] as const;
+ 
++export function connectedCopyPosition(source: BoardItem, direction: ConnectedCopyDirection, mode: DesignMode): Position {
++	const { x, y } = source.positions[mode];
++	const gap = 72;
++	switch (direction) {
++		case 'right': return { x: x + source.width + gap, y };
++		case 'left': return { x: x - source.width - gap, y };
++		case 'down': return { x, y: y + source.height + gap };
++		case 'up': return { x, y: y - source.height - gap };
++	}
++}
++
+ /** Parse pasted text lines (stripping bullets/numbering) into a tidy Miro sticky-note grid. */
+ export function stickyClusterFromText(text: string, origin: Position, makeId: () => string, maxItems = 24): BoardItem[] {
+ 	const lines = text
+@@ -396,13 +408,8 @@ export function applyCanvasCommand(architecture: Architecture, command: CanvasCo
+ 			if (!command.id || !command.connectionId || byId.has(command.id) || architecture.connections.some(link => link.id === command.connectionId)) { return architecture; }
+ 			const source = architecture.items.find(item => item.id === command.sourceId && !item.canvasLocked && (item.kind === 'note' || item.kind === 'shape' || item.kind === 'text'));
+ 			if (!source) { return architecture; }
+-			const gap = 72;
+-			const origin = source.positions[command.mode];
+-			const pos: Position = command.direction === 'right' ? { x: origin.x + source.width + gap, y: origin.y }
+-				: command.direction === 'left' ? { x: origin.x - source.width - gap, y: origin.y }
+-				: command.direction === 'down' ? { x: origin.x, y: origin.y + source.height + gap }
+-				: { x: origin.x, y: origin.y - source.height - gap };
+-			const ports: Record<'right' | 'left' | 'up' | 'down', [EndpointPort, EndpointPort]> = {
++			const pos = connectedCopyPosition(source, command.direction, command.mode);
++			const ports: Record<ConnectedCopyDirection, [EndpointPort, EndpointPort]> = {
+ 				right: ['output', 'input'],
+ 				left: ['input', 'output'],
+ 				down: ['bottom', 'top'],
+diff --git a/extensions/cloudforge/studio/src/resourceIdentity.test.ts b/extensions/cloudforge/studio/src/resourceIdentity.test.ts
+index c5082d76e083..5281706e32f3 100644
+--- a/extensions/cloudforge/studio/src/resourceIdentity.test.ts
++++ b/extensions/cloudforge/studio/src/resourceIdentity.test.ts
+@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
+ import { createHistory, historyReducer } from './model.ts';
+ import { adoptSavedFiles, buildHostViewState, projectGraphSnapshotToArchitecture, refreshPrevious } from './serviceAdapter.ts';
+ import { createRekeyer, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
++import { terraformCode } from './terraformProjection.ts';
+ import type { HostGraphSnapshot, HostNodeSummary } from './webviewBridge.ts';
+ import type { Architecture } from './model.ts';
+ 
+@@ -59,6 +60,21 @@ test('a save that renumbers the service ids keeps every resource where it was, w
+ 	assert.ok(undone.resources.every(resource => !resource.id.startsWith('canvas-')));
+ });
+ 
++test('an explicit dependency follows its Terraform address through refresh, undo, and redo', () => {
++	const vm = node('node-1', 'azurerm_linux_virtual_machine', 'vm');
++	const workspace = node('node-2', 'azurerm_log_analytics_workspace', 'logs');
++	const loaded = projectGraphSnapshotToArchitecture(snapshot([vm, workspace], 'a')).architecture;
++	const history = historyReducer(createHistory(loaded), { type: 'update', id: vm.id, patch: { meta: { dependsOn: [workspace.id] } } });
++	const next = snapshot([vm, node('node-2', 'azurerm_public_ip', 'ip'), { ...workspace, id: 'node-3' }], 'b');
++	const refreshed = refresh(history, loaded, null, next).history;
++	const dependency = /depends_on = \[azurerm_log_analytics_workspace\.logs\]/;
++	assert.match(terraformCode(refreshed.present, vm.id), dependency);
++
++	const undone = historyReducer(refreshed, { type: 'undo' });
++	assert.doesNotMatch(terraformCode(undone.present, vm.id), /depends_on/);
++	assert.match(terraformCode(historyReducer(undone, { type: 'redo' }).present, vm.id), dependency);
++});
++
+ test('a block removed from the files never hands its position to the block that takes its id', () => {
+ 	const first = snapshot([node('node-1', 'azurerm_resource_group', 'rg'), node('node-2', 'azurerm_storage_account', 'old'), node('node-3', 'azurerm_key_vault', 'kv')], 'a');
+ 	const loaded = projectGraphSnapshotToArchitecture(first).architecture;
+diff --git a/extensions/cloudforge/studio/src/resourceIdentity.ts b/extensions/cloudforge/studio/src/resourceIdentity.ts
+index aa66753827b8..fb405e9018a3 100644
+--- a/extensions/cloudforge/studio/src/resourceIdentity.ts
++++ b/extensions/cloudforge/studio/src/resourceIdentity.ts
+@@ -76,7 +76,11 @@ function remapEndpoint(endpoint: DesignEndpoint, map: ReadonlyMap<string, string
+ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<string, string>): Architecture {
+ 	if (!map.size) { return architecture; }
+ 	const id = (value: string) => map.get(value) ?? value;
+-	const touches = architecture.resources.some(resource => map.has(resource.id) || (resource.parentId && map.has(resource.parentId)) || (resource.visualParentId && map.has(resource.visualParentId)) || Object.values(resource.resourceRefs ?? {}).some(binding => binding.refs.some(entry => map.has(entry.resourceId))))
++	const touches = architecture.resources.some(resource => map.has(resource.id)
++		|| (resource.parentId && map.has(resource.parentId))
++		|| (resource.visualParentId && map.has(resource.visualParentId))
++		|| resource.meta?.dependsOn?.some(dependencyId => map.has(dependencyId))
++		|| Object.values(resource.resourceRefs ?? {}).some(binding => binding.refs.some(entry => map.has(entry.resourceId))))
+ 		|| architecture.connections.some(link => (link.source.kind === 'element' && map.has(link.source.elementId)) || (link.target.kind === 'element' && map.has(link.target.elementId)))
+ 		|| architecture.items.some(item => item.members.some(member => map.has(member)))
+ 		|| (architecture.groups ?? []).some(group => group.members.some(member => map.has(member)))
+@@ -88,6 +92,7 @@ export function rekeyArchitecture(architecture: Architecture, map: ReadonlyMap<s
+ 		id: id(resource.id),
+ 		...(resource.parentId ? { parentId: id(resource.parentId) } : {}),
+ 		...(resource.visualParentId ? { visualParentId: id(resource.visualParentId) } : {}),
++		...(resource.meta?.dependsOn ? { meta: { ...resource.meta, dependsOn: resource.meta.dependsOn.map(id) } } : {}),
+ 		...(resource.resourceRefs ? {
+ 			resourceRefs: Object.fromEntries(Object.entries(resource.resourceRefs).map(([key, binding]) => [key, {
+ 				refs: binding.refs.map(entry => ({ ...entry, resourceId: id(entry.resourceId) })),

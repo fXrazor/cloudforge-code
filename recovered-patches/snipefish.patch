@@ -1,0 +1,167 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index 1c12bb97572..c230174a334 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,5 +1,17 @@
+ # CloudForge Code OSS handoff
+ 
++## Deployment targets, identity bindings — 14 December 2026
++
++No desktop file changed in this slice. The service `targetName` now carries the masked directory, role, or impersonated principal, and the existing Deployment Center and confirmation already show that field. A running window keeps the old labels until the service binary is rebuilt and swapped. That swap was not done. Details are in the backend handoff.
++
++## Deployment targets, first slice — 14 December 2026
++
++Uncommitted on `fXrazor/snipefish` (base `434e85b1437a`) and backend `main` (`c685007`). Not merged or pushed.
++
++The input review now treats a linked alias as the source `Linked account`. A competing auto or selected file, project secret, protected input, or non-null default is a conflict and blocks before `prepareDeployment` builds the cloud environment. A null default does not compete. Removing the file restores a clean review. Deployment Center plan, replan, destroy, and `cloudforge.deploy.plan` keep the variable file last reviewed for this architecture. An alias link with no default link is enough for the host to ask the service to plan that cloud. The service then signs in only the configurations the root uses.
++
++Checked here: extension `node --test test/sidePanel.test.ts test/cloudAccounts.test.ts` 18/18. Backend focused tests listed in the backend handoff. Not run: Terraform or OpenTofu, the full extension suite, Studio, or a click-through. The Deployment Center still has no per-configuration rows, and state-ownership approval is not started.
++
+ ## Canvas cost badges
+ 
+ Opening the Cost view puts the catalogue monthly estimate in the inspector, not on the canvas. The architecture list shows the amount on each priced resource, and the open resource shows it under its name. Free and unpriced resources stay blank. The amount is the same estimate as the FinOps center, in the selected currency only, and it says it is not a bill. Switching architecture clears the amounts until that architecture is estimated. Observed billing, usage estimates, the plan-review delta, and currency conversion are still open.
+diff --git a/extensions/cloudforge/src/extension.ts b/extensions/cloudforge/src/extension.ts
+index 93bef1b641b..03c87257f28 100644
+--- a/extensions/cloudforge/src/extension.ts
++++ b/extensions/cloudforge/src/extension.ts
+@@ -102,7 +102,7 @@ import { canvasHistoryDocument, historyStatusBar, studioHistorySteps } from './h
+ import { ChangeRecorder, intentForServiceWrite, RevisionService, type ArchitectureRef } from './history/revisionService';
+ import { activateForgeHistory, type ForgeHistory } from './history/view';
+ import { activateSidePanel } from './sidePanel/sidePanel';
+-import { bindingForAccount, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
++import { bindingForAccount, describeInputConflicts, parseCloudAccountList, parseCloudConnections, parseSignInCheck, planCloudProviders, providerLabel, providersInUse, type CloudAccount, type CloudConnection, type CloudProvider, type SignInCheck } from './sidePanel/model';
+ import { buildGuardedTerminalBanner, buildGuardedTerminalEnv, cloudTerminalDisplayName, isProductionTerminalPrep, parseCloudTerminalPrep, type CloudTerminalIntent } from './cloudTerminal';
+ import { buildCloudOpsPanelHtml, buildInventoryDataBlock, formatCloudStatusBar, parseAwsComputeQuotasPayload, parseAwsSecretsPayload, parseAwsVpcsPayload, parseAzureComputeQuotasPayload, parseAzureKeyVaultsPayload, parseAzureResourceGroupsPayload, parseCloudOpsMessage, parseGcpComputeQuotasPayload, parseGcpNetworksPayload, parseGcpSecretsPayload, pickDefaultCloudAccount, type AwsComputeQuotasPayload, type AwsSecretsPayload, type AwsVpcsPayload, type AzureComputeQuotasPayload, type AzureKeyVaultsPayload, type AzureResourceGroupsPayload, type GcpComputeQuotasPayload, type GcpNetworksPayload, type GcpSecretsPayload } from './cloudOpsPanel';
+ import { activateLearning } from './learning/learningPanel';
+@@ -3556,6 +3556,9 @@ export function activate(context: ExtensionContext): void {
+ 	const DEPLOY_RUNS_KEY = 'cloudforge.deploy.runs';
+ 	let deployPhase: DeploymentPhase = 'idle';
+ 	let deployReviewed: ReviewedPlan | undefined;
++	/** Variable file reviewed with the current architecture. Replan and destroy keep it. */
++	let deployVarFile: string | undefined;
++	let deployArchitectureId: string | undefined;
+ 	let deployProgress: DeploymentProgress | undefined;
+ 	let deployFinished: RunRecord | undefined;
+ 	/** The plan being applied (or last applied), kept for the plan graph after the review ends. */
+@@ -3752,20 +3755,26 @@ export function activate(context: ExtensionContext): void {
+ 		if (dirtyBufferSaveError(graph.workspaceId, graph.architectureId, undefined, 'allHcl')) {
+ 			return refuse(l10n.t('Save or discard unsaved Terraform editor changes before you {0}.', verb));
+ 		}
++		deployVarFile = varFile;
+ 		const inputs = await callService<{ reviewRevision: string; environment: string; review: { missing: string[]; conflicts: string[]; rows: { name: string; sources: string[] }[] } }>('studioInput', {
+ 			workspaceId: graph.workspaceId, architectureId: graph.architectureId, expectedSourceRevision: graph.sourceRevision, action: 'inventory', name: 'inputs', ...(varFile ? { file: varFile } : {})
+ 		});
+ 		if (!inputs.ok) { showServiceError(inputs.error); return undefined; }
+ 		const { review, reviewRevision } = inputs.value;
++		const linksOff = workspace.getConfiguration('cloudforge').get<boolean>('plan.useLinkedCloudAccounts', true) === false;
++		const linkedNames = review.rows.filter(row => row.sources.includes('Linked account')).map(row => row.name);
++		if (linksOff && linkedNames.length) {
++			return refuse(l10n.t('Linked accounts are turned off, so these inputs are not verified: {0}. Turn linked accounts on or set them in a variable file.', linkedNames.join(', ')));
++		}
+ 		if (review.conflicts.length || review.missing.length) {
+-			const details = [review.conflicts.length ? l10n.t('Conflicting inputs — {0}', review.conflicts.join(', ')) : '', review.missing.length ? l10n.t('Missing inputs — {0}', review.missing.join(', ')) : ''].filter(Boolean);
++			const details = [review.conflicts.length ? l10n.t('Conflicting inputs — {0}', describeInputConflicts(review).join(', ')) : '', review.missing.length ? l10n.t('Missing inputs — {0}', review.missing.join(', ')) : ''].filter(Boolean);
+ 			void window.showWarningMessage(l10n.t('Check Studio Variables before planning. {0}', details.join('. ')));
+ 			return undefined;
+ 		}
+ 		if (review.rows.length) {
+ 			const detail = review.rows.map(row => row.name + ' — ' + row.sources.join(' → ')).join('\n');
+ 			if (!await window.showInformationMessage(l10n.t('Review saved inputs for {0} · {1}', currentArchitectureName, inputs.value.environment), {
+-				modal: true, detail: detail + '\n\n' + l10n.t('Later sources override earlier ones. Only automatic files and the selected variable file are included. Studio previews are excluded. Protected inputs may persist in plans and state.')
++				modal: true, detail: detail + '\n\n' + l10n.t('Later sources override earlier ones. Automatic files, the selected variable file and a linked account are included. A linked account and a file that set the same input must be resolved before planning. Studio previews are excluded. Protected inputs may persist in plans and state.')
+ 			}, l10n.t('Continue to plan'))) { return undefined; }
+ 		}
+ 		const buffers = captureActiveBuffers(graph);
+@@ -4057,7 +4066,7 @@ export function activate(context: ExtensionContext): void {
+ 		if (!graph) { setDeployPhase('idle', { tone: 'warn', text: l10n.t('Open an architecture first.') }); return; }
+ 		if (deployPhase === 'planning' || deployPhase === 'confirming' || deployPhase === 'running') { return; }
+ 		if (action === 'plan' || action === 'planDestroy') {
+-			void planDeployment(graph, action === 'planDestroy').then(planned => { reviewedProviders = planned?.cloudProviders ?? []; });
++			void planDeployment(graph, action === 'planDestroy', deployVarFile).then(planned => { reviewedProviders = planned?.cloudProviders ?? []; });
+ 		} else if (action === 'confirm' && deployReviewed) {
+ 			void applyReviewedPlan(graph, deployReviewed, reviewedProviders);
+ 		}
+@@ -4079,6 +4088,10 @@ export function activate(context: ExtensionContext): void {
+ 		provider.onDidChangeGraph(() => {
+ 			// A plan belongs to the architecture and source revision it was made for.
+ 			const graph = provider.getGraph();
++			if (deployArchitectureId !== undefined && graph?.architectureId !== deployArchitectureId) {
++				deployVarFile = undefined;
++			}
++			deployArchitectureId = graph?.architectureId;
+ 			if (deployReviewed && deployPhase === 'planned' && (!graph || graph.architectureId !== deployReviewed.architectureId)) {
+ 				deployReviewed = undefined;
+ 				deployPhase = 'idle';
+@@ -4088,7 +4101,7 @@ export function activate(context: ExtensionContext): void {
+ 		workspace.onDidChangeTextDocument(event => { if (/\.tf(\.json)?$/i.test(event.document.fileName)) { refreshDeployCenter(); } }),
+ 		workspace.onDidSaveTextDocument(() => refreshDeployCenter()),
+ 		commands.registerCommand('cloudforge.openDeploymentCenter', () => commands.executeCommand('cloudforge.deploy.focus')),
+-		commands.registerCommand('cloudforge.deploy.plan', () => { const graph = provider.getGraph(); if (graph) { void planDeployment(graph, false).then(planned => { reviewedProviders = planned?.cloudProviders ?? []; }); } }),
++		commands.registerCommand('cloudforge.deploy.plan', () => { const graph = provider.getGraph(); if (graph) { void planDeployment(graph, false, deployVarFile).then(planned => { reviewedProviders = planned?.cloudProviders ?? []; }); } }),
+ 	);
+ 
+ 	context.subscriptions.push(commands.registerCommand('cloudforge.deployArchitecture', async (varFileArg?: unknown) => {
+diff --git a/extensions/cloudforge/src/sidePanel/model.ts b/extensions/cloudforge/src/sidePanel/model.ts
+index 37999d98864..100a858a584 100644
+--- a/extensions/cloudforge/src/sidePanel/model.ts
++++ b/extensions/cloudforge/src/sidePanel/model.ts
+@@ -624,14 +624,23 @@ document.addEventListener('click', event => {
+ }
+ 
+ /**
+- * Providers a plan should run signed in for: those the graph's resources use that also have a
+- * linked connection in this project. Order follows CLOUD_PROVIDERS so the request is stable.
++ * Providers a plan should run signed in for: those the graph's resources use that have a linked
++ * default or a linked alias. The service decides which configuration is actually used. Order
++ * follows CLOUD_PROVIDERS so the request is stable.
+  */
+ export function planCloudProviders(resourceTypes: readonly (string | null | undefined)[], connections: readonly CloudConnection[]): CloudProvider[] {
+ 	// Reuse providersInUse so the providers a plan signs in for never drift from the providers the
+ 	// status view reports (both must count azurerm_, azapi_ and azuread_ as Azure).
+ 	const used = new Set(providersInUse(resourceTypes));
+-	return CLOUD_PROVIDERS.filter(provider => used.has(provider) && connections.some(connection => connection.provider === provider && connection.linked));
++	return CLOUD_PROVIDERS.filter(provider => used.has(provider) && connections.some(connection => connection.provider === provider && (connection.linked || connection.aliases.length > 0)));
++}
++
++/** Conflict labels that name every source, so a linked account and a variable file are both visible. */
++export function describeInputConflicts(review: { readonly conflicts: readonly string[]; readonly rows: readonly { readonly name: string; readonly sources: readonly string[] }[] }): string[] {
++	return review.conflicts.map(name => {
++		const sources = review.rows.find(row => row.name === name)?.sources ?? [];
++		return sources.length ? `${name} (${sources.join(', ')})` : name;
++	});
+ }
+ 
+ // ---- The Cloud Accounts page --------------------------------------------------------------
+diff --git a/extensions/cloudforge/test/sidePanel.test.ts b/extensions/cloudforge/test/sidePanel.test.ts
+index bc4bf600890..b1f16b59cef 100644
+--- a/extensions/cloudforge/test/sidePanel.test.ts
++++ b/extensions/cloudforge/test/sidePanel.test.ts
+@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
+ import { join } from 'node:path';
+ import { test } from 'node:test';
+ import {
+-	cloudAccountPickItems, parseCloudAccountList, buildStatusHtml, describeConnection, describeSignInCheck, describeState, escapeHtml, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage, planCloudProviders, providersInUse, signInLabel, stateDrift,
++	cloudAccountPickItems, parseCloudAccountList, buildStatusHtml, describeConnection, describeInputConflicts, describeSignInCheck, describeState, escapeHtml, parseCloudConnections, parseSignInCheck, parseStateSummary, parseStatusPageMessage, planCloudProviders, providersInUse, signInLabel, stateDrift,
+ } from '../src/sidePanel/model.ts';
+ 
+ const summary = {
+@@ -191,6 +191,19 @@ test('plans use linked cloud accounts only for providers the graph uses', () =>
+ 	// azuread_* counts as Azure for planning, matching providersInUse (the status view).
+ 	assert.deepStrictEqual(planCloudProviders(['azuread_user', 'azuread_group'], connections), ['azure']);
+ 	assert.deepStrictEqual(providersInUse(['azuread_user']), ['azure']);
++	const aliasOnly = parseCloudConnections({
++		connections: [
++			{ provider: 'azure', signIn: 'az', cliFound: true, linked: false, keyStored: false, aliases: [{ alias: 'west', binding: { label: 'DR' }, variables: [{ argument: 'subscription_id', variable: 'west_subscription_id' }] }] },
++			{ provider: 'aws', signIn: 'aws', cliFound: true, linked: false, keyStored: false },
++			{ provider: 'google', signIn: 'gcloud', cliFound: true, linked: false, keyStored: false },
++		],
++	}) ?? [];
++	assert.deepStrictEqual(planCloudProviders(['azurerm_resource_group'], aliasOnly), ['azure']);
++	assert.deepStrictEqual(planCloudProviders(['random_id'], aliasOnly), []);
++	assert.deepStrictEqual(describeInputConflicts({
++		conflicts: ['west_subscription_id'],
++		rows: [{ name: 'west_subscription_id', sources: ['Linked account', 'west.tfvars'] }, { name: 'region', sources: ['terraform.tfvars'] }],
++	}), ['west_subscription_id (Linked account, west.tfvars)']);
+ });
+ 
+ test('each cloud provider has an activity-bar icon that opens its account', () => {

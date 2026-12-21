@@ -1,0 +1,152 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index 2711e081e678..e4e313a96f73 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,5 +1,9 @@
+ # CloudForge Code OSS handoff
+ 
++## Canvas containers across providers — 11 December 2026
++
++Follow-up to local desktop main `27b7f5eca180`, verified in the `canvas-code-sync` Studio preview. The shared marquee behavior was checked against Azure resource groups, virtual networks and subnets, AWS VPCs and subnets, Google Cloud networks and subnetworks, Kubernetes namespaces, drawing Group boxes, and a resource displayed as a custom-sized container. An inside drag selects the covered child, an outside drag can select both the container and child, and an outline-only drag selects the container. `cloudlab-layout.css` resets the bottom inset on drawing titles so their rendered text has a selectable area. Studio type check and all 533 tests passed. Windows installer verification is pending.
++
+ ## Studio restore, variables and container hit targets — 11 December 2026
+ 
+ Desktop worktree `canvas-code-sync`, branch `codex/app-audit-dec10`, was based on `aa24a6f745fe` before the follow-up fixes. Studio owns the restore modal, variable entry points, and canvas hit targets. The desktop history host owns guarded restore planning and application. See [verification and remaining native checks](docs/cloudforge/app-audit-2026-12-10.md#studio-restore-variables-and-nested-selection).
+diff --git a/extensions/cloudforge/studio/src/App.tsx b/extensions/cloudforge/studio/src/App.tsx
+index 7048ee03c8ef..d13c2240ea50 100644
+--- a/extensions/cloudforge/studio/src/App.tsx
++++ b/extensions/cloudforge/studio/src/App.tsx
+@@ -1468,7 +1468,11 @@ export function Studio() {
+ 			const draft = request.architecture ?? current;
+ 			const edit = declarations && hostBaseline ? variableTerraformEdits(hostBaseline, draft, declarations).get(request.fileName) : undefined;
+ 			const resourcesUseFile = projectSourceFiles(draft).includes(request.fileName) || !!hostBaseline && projectSourceFiles(hostBaseline).includes(request.fileName);
+-			const normal = (edit || request.variableFile) && !resourcesUseFile ? { fileName: request.fileName, contents: '', baseContents: '', removeAddresses: [], renames: [] }
++			const variablesOnly = (edit || request.variableFile) && (!resourcesUseFile || !!hostBaseline && (
++				terraformCode(draft, undefined, request.fileName) === terraformCode(hostBaseline, undefined, request.fileName)
++				|| formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && draft.resources.some(item => item.id === issue.resourceId && resourceSourceFile(item) === request.fileName))
++			));
++			const normal = variablesOnly ? { fileName: request.fileName, contents: '', baseContents: '', removeAddresses: [], renames: [] }
+ 				: buildDraftSavePayload(draft, request.fileName, request.resourceId, hostSnapshot, hostBaseline);
+ 			payload = edit ? { ...normal, contents: [normal.contents, ...edit.contents].filter(Boolean).join('\n\n'), baseContents: [normal.baseContents, ...edit.base].filter(Boolean).join('\n\n'), removeAddresses: [...normal.removeAddresses, ...edit.removeAddresses] } : normal;
+ 			return payload.contents;
+@@ -1516,7 +1520,7 @@ export function Studio() {
+ 				for (const fileName of files) {
+ 					if (!editedVariables?.has(fileName) && terraformCode(current, undefined, fileName) === terraformCode(batch.before, undefined, fileName)) { continue; }
+ 					const ids = new Set(current.resources.filter(item => resourceSourceFile(item) === fileName).map(item => item.id));
+-					if (formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId))) {
++					if (!editedVariables?.has(fileName) && formFindings.current.some(issue => issue.source === 'local' && issue.severity === 'error' && ids.has(issue.resourceId))) {
+ 						setAutoSaveOutcome({ fileName, state: 'error', scopeKey, detail: 'Your edit is in the canvas draft. Resolve field errors to resume.' });
+ 						continue;
+ 					}
+diff --git a/extensions/cloudforge/studio/src/DesignCanvas.tsx b/extensions/cloudforge/studio/src/DesignCanvas.tsx
+index cf89f5355976..17edf252f121 100644
+--- a/extensions/cloudforge/studio/src/DesignCanvas.tsx
++++ b/extensions/cloudforge/studio/src/DesignCanvas.tsx
+@@ -12,7 +12,7 @@ import { canConnect, connectionAnchor } from './designConnections.ts';
+ import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+ import * as Dialog from '@radix-ui/react-dialog';
+ import { canvasElements, connectedElementIds, expandGroups, resizeSelectionBoxes, selectionFragment, stickyClusterFromText, type TextAppearance } from './canvasOperations.ts';
+-import { applyUniformSpacing, layoutSelection, type Alignment } from './selectionGeometry.ts';
++import { applyUniformSpacing, layoutSelection, marqueeHitsContainer, type Alignment } from './selectionGeometry.ts';
+ import { CanvasActionMenu, SelectionControls, resizable, type SelectionAction } from './SelectionControls.tsx';
+ import { ConnectedCopyHandles, SelectionResizeHandle } from './SelectionResizeHandle.tsx';
+ import { InkCapture } from './InkCapture.tsx';
+@@ -301,6 +301,7 @@ export const DesignCanvas = memo(function DesignCanvas({
+ 		return { nodes: next.map(node => result.roots.has(node.id) ? { ...node, position: { x: node.position.x + result.dx, y: node.position.y + result.dy } } : node), lines: result.lines };
+ 	}
+ 	const marqueeActive = useRef(false);
++	const marqueeOrigin = useRef<Position | undefined>(undefined);
+ 	const onNodesChange: OnNodesChange<CanvasNode> = changes => {
+ 		let next = changes.applyTo(nodes);
+ 		if (marqueeActive.current) {
+@@ -615,6 +616,7 @@ export const DesignCanvas = memo(function DesignCanvas({
+ 		<main ref={bounds} tabIndex={0} className="canvas" aria-label="Visual design canvas" onKeyDownCapture={handleKeys}
+ 			onPointerDownCapture={event => {
+ 				// The canvas handles touch gestures directly and may suppress the click used for dismissal.
++				marqueeOrigin.current = event.isPrimary && event.button === 0 ? flow?.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false }) : undefined;
+ 				if (viewOpen && event.pointerType === 'touch' && event.target instanceof Element && event.target.closest('.react-flow')) {
+ 					viewDismissedByTouch.current = true;
+ 					setViewOpen(false);
+@@ -705,9 +707,21 @@ export const DesignCanvas = memo(function DesignCanvas({
+ 				isValidConnection={connection => mode === 'visual' && !freeDrop.current && canConnect(architecture, connection.source, connection.target)}
+ 				minZoom={0.1} maxZoom={20}
+ 				onSelectionStart={() => { marqueeActive.current = true; }}
+-				onSelectionEnd={() => {
++				onSelectionEnd={event => {
+ 					marqueeActive.current = false;
+-					requestAnimationFrame(() => onSelectionChange(expandGroups(architecture, (flow?.getNodes() ?? []).filter(node => node.selected && !isCanvasContainer(node)).map(node => node.id))));
++					const start = marqueeOrigin.current && flow?.flowToScreenPosition(marqueeOrigin.current);
++					const end = { x: event.clientX, y: event.clientY };
++					const containers: string[] = [];
++					if (start && bounds.current) {
++						for (const outline of bounds.current.querySelectorAll('.container-border-hit')) {
++							const node = outline.closest<HTMLElement>('.react-flow__node');
++							const header = node?.querySelector('.resource-container-heading, .frame-label');
++							if (node?.dataset.id && marqueeHitsContainer(start, end, outline.getBoundingClientRect(), header?.getBoundingClientRect())) {
++								containers.push(node.dataset.id);
++							}
++						}
++					}
++					requestAnimationFrame(() => onSelectionChange(expandGroups(architecture, [...(flow?.getNodes() ?? []).filter(node => node.selected && !isCanvasContainer(node)).map(node => node.id), ...containers])));
+ 				}}
+ 				onNodeClick={(event, node) => {
+ 					if (!creatingConnection) {
+diff --git a/extensions/cloudforge/studio/src/canvasResize.test.ts b/extensions/cloudforge/studio/src/canvasResize.test.ts
+index f07690573277..7b44d286df30 100644
+--- a/extensions/cloudforge/studio/src/canvasResize.test.ts
++++ b/extensions/cloudforge/studio/src/canvasResize.test.ts
+@@ -6,7 +6,16 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { createHistory, historyReducer, type Architecture, type BoardItem } from './model.ts';
+ import { resizeAnchorPoint, resizeAnchors } from './canvasOperations.ts';
+-import { dragScale, scaledSelectionBounds } from './selectionGeometry.ts';
++import { dragScale, marqueeHitsContainer, scaledSelectionBounds } from './selectionGeometry.ts';
++
++test('marquee selects container outlines and headers while leaving empty interiors transparent', () => {
++	const outline = { left: 20, top: 20, right: 220, bottom: 180 };
++	const header = { ...outline, bottom: 54 };
++	assert.equal(marqueeHitsContainer({ x: 40, y: 70 }, { x: 180, y: 150 }, outline, header), false);
++	assert.equal(marqueeHitsContainer({ x: 10, y: 80 }, { x: 55, y: 110 }, outline, header), true);
++	assert.equal(marqueeHitsContainer({ x: 120, y: 52 }, { x: 55, y: 33 }, outline, header), true);
++	assert.equal(marqueeHitsContainer({ x: 240, y: 70 }, { x: 280, y: 110 }, outline, header), false);
++});
+ 
+ const item = (id: string, x: number, y: number, width: number, height: number, extra: Partial<BoardItem> = {}): BoardItem => ({ id, kind: 'shape', text: id, positions: { visual: { x, y }, technical: { x, y } }, width, height, members: [], ...extra });
+ const board = (items: BoardItem[]): Architecture => ({ name: 'Board', resources: [], items, connections: [] });
+diff --git a/extensions/cloudforge/studio/src/cloudlab-layout.css b/extensions/cloudforge/studio/src/cloudlab-layout.css
+index d3ac19b4a1e8..742f323c28cc 100644
+--- a/extensions/cloudforge/studio/src/cloudlab-layout.css
++++ b/extensions/cloudforge/studio/src/cloudlab-layout.css
+@@ -219,7 +219,7 @@
+ .studio .inspector .resource-fields input,.studio .inspector .resource-fields select { min-height:30px; border:1px solid var(--border-strong); background:var(--panel-solid); }
+ .studio .inspector .form-section-body .provider-field > span { font-family:var(--font-code); font-weight:600; }
+ .studio .board-item.frame { border-style:solid; border-color:color-mix(in srgb,var(--accent) 24%,var(--border)); background:transparent; border-radius:6px; }
+-.studio .frame-label { top:8px; left:10px; color:var(--text); font-size:12px; font-weight:600; }
++.studio .frame-label { inset:8px auto auto 10px; color:var(--text); font-size:12px; font-weight:600; }
+ .studio .visual .react-flow, .studio.visual .react-flow { --xy-edge-stroke-default:var(--accent); }
+ .studio .code-panel { max-height:75vh; }
+ .studio .inspector-back, .studio .form-action-row button { display:inline-flex; align-items:center; justify-content:center; gap:5px; border:1px solid transparent; padding:5px; border-radius:5px; background:transparent; color:var(--muted); }
+diff --git a/extensions/cloudforge/studio/src/selectionGeometry.ts b/extensions/cloudforge/studio/src/selectionGeometry.ts
+index 8fada489fc77..45720bf5e847 100644
+--- a/extensions/cloudforge/studio/src/selectionGeometry.ts
++++ b/extensions/cloudforge/studio/src/selectionGeometry.ts
+@@ -8,6 +8,19 @@ import { resourceDescendants } from './resourceHierarchy.ts';
+ 
+ export type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'horizontal' | 'vertical' | 'tidy' | 'flip-h' | 'flip-v';
+ export type ElementSize = { width: number; height: number };
++type ScreenRect = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>;
++
++/** Empty frame interiors are canvas space. Only the header and outline are selectable. */
++export function marqueeHitsContainer(start: Position, end: Position, outline: ScreenRect, header?: ScreenRect): boolean {
++	const left = Math.min(start.x, end.x);
++	const right = Math.max(start.x, end.x);
++	const top = Math.min(start.y, end.y);
++	const bottom = Math.max(start.y, end.y);
++	const overlaps = (box: ScreenRect, pad = 0) => right >= box.left - pad && left <= box.right + pad && bottom >= box.top - pad && top <= box.bottom + pad;
++	if (header && overlaps(header)) { return true; }
++	const stroke = 4;
++	return overlaps(outline, stroke) && (left <= outline.left + stroke || right >= outline.right - stroke || top <= outline.top + stroke || bottom >= outline.bottom - stroke);
++}
+ export type SelectionUnitBox = { members: string[]; x: number; y: number; width: number; height: number };
+ export type SpacingHandle = { id: string; axis: 'x' | 'y'; x: number; y: number; length: number; index: number; gap: number };
+ export type SpacingLayout = {

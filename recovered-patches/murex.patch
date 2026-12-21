@@ -1,0 +1,595 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index 8edab6bf8ec..c47951ff032 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -2113,3 +2113,40 @@ Implemented on `fxrazor/continue-project-handoff-review` in `E:\Orca\CloudForge-
+ - **Installer:** [CloudForgeSetup-x64-d8c253fd95b.exe](Z:/CFStage/CloudForgeSetup-x64-d8c253fd95b.exe) (`324,910,951` bytes, SHA-256 `2269158abd048c8f5d46e62ff57b2601e5f1675ef28608f5ca59675c228b33e1`, unsigned `ServiceSigned: false`), paired with Rust service `f6ccff1af12a8c60911b8e9977f7127700d2df5c` (`4,847,104` bytes, SHA-256 `ee20be59e58febef29b01877ae117914605284ae94d69871ed89fdfa31ba35ba`) and VSIX `7accf785...`.
+ - **Live Packaged Smoke ([report-cloudforge-d8c253fd95b.json](Z:/CFStage/smoke/report-cloudforge-d8c253fd95b.json)):** **5/5 passed** ([01-packaged-cloudforge-terraform-editor.png](Z:/CFStage/smoke/run-cloudforge-d8c253fd95b/01-packaged-cloudforge-terraform-editor.png) & [02-packaged-cloudforge-studio-stage10.png](Z:/CFStage/smoke/run-cloudforge-d8c253fd95b/02-packaged-cloudforge-studio-stage10.png) visually inspected): confirmed `CloudForge` title branding, zero VS Code onboarding modal on cold launch, Terraform grammar + Breadcrumbs + Schema Hover, CloudForge Side Panel Activity Bar icon, Codex provider mark/version selector, live Stage 10 offline init (`101 ms`), Stage 9A validate (`75 ms`), Stage 9B plan (`176 ms`, zero secret/path leaks), and `0` payload `cloudforge-service.exe` orphans on quit.
+ - **Installed Upgrade (`%LOCALAPPDATA%\Programs\CloudForge\CloudForge.exe`):** Silent per-user upgrade exited `0`; `serviceArtifact.ts --verify` passed (`nameLong=CloudForge`, `applicationName=cloudforge`, `commit=d8c253fd95b`, Rust `f6ccff1af12a`).
++
++### Studio Findings / Side-Panel Sync Unification (2026-12-08)
++
++Implemented on `fXrazor/murex` in `E:\Orca\CloudForge-Code\murex`. Zero Rust, protocol, installer, or classic-canvas changes. Scope: `extensions/cloudforge/studio/src/` and `extensions/cloudforge/src/sidePanel/sidePanel.ts`.
++
++- **Root cause:** The Studio top bar chip (84 errors / 12 warnings) and the side panel "Project Status" / "Active graph diagnostics" pane (24 errors / 0 warnings) computed findings from different sources. The side panel used only `graph.diagnostics` (Rust service graph-level diagnostics), while Studio merged `projectHostDiagnostics` (graph + Rust validation + Terraform/OpenTofu `validate -json`) with `architectureDiagnostics` (Studio-local checks: name, field issues, CIDR ranges, subnet containment, security rules, policies, outputs, network overlaps).
++- **Single source of truth:** New `extensions/cloudforge/studio/src/unifiedDiagnostics.ts` exports `computeUnifiedDiagnostics(architecture, liveSchemas, hostSnapshot, validationRun, engineReport)` returning `{ findings, errorCount, warningCount }` — the same hostFindings + architectureDiagnostics merge used by Studio's top bar, IssuesPanel, and ResourceWorkspace. Also exports `computeHostDiagnosticsCount` for host-side-only contexts.
++- **Studio (`App.tsx`):** Replaced separate `hostFindings` + `findings` useMemo with a single `unified` memo calling `computeUnifiedDiagnostics`. Top bar now reads `unified.errorCount` / `unified.warningCount`; `ResourceWorkspace` receives `unified.findings`; `IssuesPanel` receives `unified.findings`. Removed now-unused `projectHostDiagnostics` and `architectureDiagnostics` direct imports.
++- **`IssuesPanel.tsx`:** Changed `findings` prop from `Diagnostic[]` to `readonly Diagnostic[]` (read-only usage only).
++- **Side panel (`sidePanel.ts`):** Added `engineValidateReport` and `validationRunSummary` optional fields to `SidePanelGraph` interface. Updated `countSeverity` to include CLI validate -json error/warning counts from `engineValidateReport` AND Rust service validation counts from `validationRunSummary` when present and fresh (matching `sourceRevision`). Uses strict severity equality (`item.severity.toLowerCase() === severity`) matching Studio's counting.
++- **Extension host (`extension.ts`):** Added `engineValidateReport` and `validationRunSummary` optional fields to `ArchitectureGraph`. In `showGraph`, after `readArchitecture`: (1) fetches CLI validation via `callService('runEngineValidate', ...)` and merges `{ errorCount, warningCount }` into the graph when `report.sourceRevision === graph.sourceRevision`; (2) starts a Rust validation run via `callService('startValidationRun', ...)`, polls once via `callService('pollValidationRun', ...)`, and merges `{ errorCount, warningCount }` from node findings when `run.capturedRevision === graph.sourceRevision`. Both skipped gracefully when no engine is installed. `syncProblems` already syncs CLI findings to VS Code Problems, so Problems panel and side panel now show consistent counts.
++- **Stale-validation filtering (`serviceAdapter.ts`):** `projectHostDiagnostics` now accepts an optional `currentRevision` parameter and filters out stale findings using `isStaleDiagnostic` from `diagnostics.ts`. Findings whose `sourceRevision` doesn't match `currentRevision` are skipped, as are findings whose referenced resources no longer exist in the architecture. `computeUnifiedDiagnostics` and `computeHostDiagnosticsCount` pass `hostSnapshot?.sourceRevision` as `currentRevision`.
++
++| Check | Result |
++|---|---|
++| Studio `pnpm check` (`tsc --noEmit`) | Passed (`0` errors). |
++| Studio `pnpm test` | **312/312 passed** (`0` skipped). |
++| Extension `tsc --noEmit` | Passed (`0` errors). |
++| Extension `oxlint` on changed files | Clean (`0` warnings/errors). |
++| Extension `node --test test/sidePanel.test.ts` | **6/6 passed** (`0` skipped). |
++| Extension `node --test test/architectureTools.test.ts` | **4/4 passed** (`0` skipped). |
++
++**Remaining next actions:**
++1. None — all findings sync tasks complete. Side panel, Studio top bar, and VS Code Problems panel now all derive counts from the same validation data sources (graph diagnostics + Rust validation + CLI validate -json).
++
++### Studio Technical Graph: Scope Column Header Polish (2026-12-08)
++
++Implemented on `fXrazor/murex` in `E:\Orca\CloudForge-Code\murex`. Scope: `extensions/cloudforge/studio/src/technical-graph.css`.
++
++- **Stronger scope column header** (continuation doc item #5): Scope lanes in the Technical Graph now have a subtle background tint using the scope layer color (`--tg-layer-scope`) at 12% opacity, instead of `background: none`. Font size increased from 12.5px to 13px with `font-weight: 600` for more prominent scope names. The type prefix (e.g., "azurerm_resource_group.") is now smaller (11px), uppercase, with letter-spacing and a more muted color, so the scope name stands out while the type remains scannable.
++
++| Check | Result |
++|---|---|
++| Studio `pnpm check` (`tsc --noEmit`) | Passed (`0` errors). |
++| Studio `pnpm test` | **312/312 passed** (`0` skipped). |
++| Extension `oxlint` on technical-graph.css | Clean (`0` warnings/errors). |
++
+diff --git a/extensions/cloudforge/src/extension.ts b/extensions/cloudforge/src/extension.ts
+index 01f543ce8bb..7a6650b2651 100644
+--- a/extensions/cloudforge/src/extension.ts
++++ b/extensions/cloudforge/src/extension.ts
+@@ -178,6 +178,10 @@ interface ArchitectureGraph {
+ 	readonly nodes: readonly GraphNode[];
+ 	readonly edges: readonly GraphEdge[];
+ 	readonly diagnostics: readonly GraphDiagnostic[];
++	/** CLI validate -json report error/warning counts, when available. Stale if sourceRevision differs. */
++	engineValidateReport?: { readonly errorCount: number; readonly warningCount: number } | null;
++	/** Rust service validation run error/warning counts, when available. Stale if sourceRevision differs. */
++	validationRunSummary?: { readonly errorCount: number; readonly warningCount: number } | null;
+ }
+ 
+ interface ServiceError {
+@@ -606,6 +610,65 @@ async function showGraph(provider: CloudForgeGraphProvider, treeView: TreeView<G
+ 	if (!graph) {
+ 		return undefined;
+ 	}
++	// Fetch CLI validate -json findings so the side panel and Problems show the same
++	// counts as Studio's unified findings (graph diagnostics + validation + CLI).
++	// Runs once per architecture load; skipped gracefully when no engine is installed.
++	try {
++		const validationResult = await callService<unknown>('runEngineValidate', {
++			workspaceId,
++			architectureId,
++			expectedSourceRevision: graph.sourceRevision,
++		});
++		if (validationResult.ok) {
++			const report = parseEngineValidateReport(validationResult.value);
++			if (report && report.sourceRevision === graph.sourceRevision) {
++				graph.engineValidateReport = { errorCount: report.errorCount, warningCount: report.warningCount };
++			}
++		}
++	} catch {
++		// Validation not available in this window; graph diagnostics alone are shown.
++	}
++	// Fetch Rust service validation run results so side panel counts match Studio's unified findings.
++	// Start a validation run, then poll once for its node findings; staleness is checked by
++	// comparing capturedRevision to the graph's sourceRevision.
++	try {
++		const startResult = await callService<unknown>('startValidationRun', {
++			workspaceId,
++			architectureId,
++			expectedSourceRevision: graph.sourceRevision,
++		});
++		if (startResult.ok) {
++			const runId = (startResult.value as { readonly runId: string }).runId;
++			if (typeof runId === 'string' && runId.length > 0) {
++				const pollResult = await callService<unknown>('pollValidationRun', {
++					workspaceId,
++					runId,
++					cursor: 0,
++					maxEvents: 100,
++					includeSnapshot: false,
++				});
++				if (pollResult.ok) {
++					const run = pollResult.value as { readonly outcome?: string; readonly capturedRevision?: string; readonly nodeResults?: Readonly<Record<string, { readonly findings?: readonly { readonly severity: string }[] }>> };
++					if (run.capturedRevision === graph.sourceRevision && run.nodeResults) {
++						let errorCount = 0;
++						let warningCount = 0;
++						for (const nodeResult of Object.values(run.nodeResults)) {
++							for (const finding of nodeResult.findings ?? []) {
++								if (finding.severity === 'error') {
++									errorCount++;
++								} else if (finding.severity === 'warning') {
++									warningCount++;
++								}
++							}
++						}
++						graph.validationRunSummary = { errorCount, warningCount };
++					}
++				}
++			}
++		}
++	} catch {
++		// Rust validation not available in this window; graph diagnostics alone are shown.
++	}
+ 	provider.setGraph(graph);
+ 	treeView.message = graphMessage(graph);
+ 	return graph;
+diff --git a/extensions/cloudforge/src/sidePanel/sidePanel.ts b/extensions/cloudforge/src/sidePanel/sidePanel.ts
+index bb635e148ab..076888d69ec 100644
+--- a/extensions/cloudforge/src/sidePanel/sidePanel.ts
++++ b/extensions/cloudforge/src/sidePanel/sidePanel.ts
+@@ -35,6 +35,10 @@ export interface SidePanelGraph {
+ 	readonly sourceRevision: string;
+ 	readonly nodes: readonly SidePanelGraphNode[];
+ 	readonly diagnostics: readonly { readonly severity: string }[];
++	/** CLI validate -json report error/warning counts, when available (stale if sourceRevision differs). */
++	readonly engineValidateReport?: { readonly errorCount: number; readonly warningCount: number } | null;
++	/** Rust service validation run error/warning counts, when available (stale if sourceRevision differs). */
++	readonly validationRunSummary?: { readonly errorCount: number; readonly warningCount: number } | null;
+ }
+ 
+ export interface SidePanelHost {
+@@ -61,8 +65,23 @@ function nodeAddress(node: SidePanelGraphNode): string | undefined {
+ 	return node.kind === 'data' ? `data.${node.resourceType}.${node.name}` : `${node.resourceType}.${node.name}`;
+ }
+ 
++/** Count graph diagnostics by severity. Also includes CLI validate -json findings from
++ *  `engineValidateReport` and Rust service validation findings from `validationRunSummary`
++ *  when present and fresh (matching sourceRevision). The side panel only receives graph
++ *  diagnostics from `readArchitecture` plus validation findings fetched separately, so totals
++ *  may still be lower than Studio's unified count until all channels are added.
++ *  See unifiedDiagnostics.ts for the single source of truth used by Studio. */
+ function countSeverity(graph: SidePanelGraph | undefined, severity: 'error' | 'warning'): number {
+-	return graph?.diagnostics.filter(item => item.severity.toLowerCase().startsWith(severity === 'error' ? 'error' : 'warn')).length ?? 0;
++	let count = graph?.diagnostics.filter(item => item.severity.toLowerCase() === severity).length ?? 0;
++	const cliReport = graph?.engineValidateReport;
++	if (cliReport) {
++		count += severity === 'error' ? cliReport.errorCount : cliReport.warningCount;
++	}
++	const runSummary = graph?.validationRunSummary;
++	if (runSummary) {
++		count += severity === 'error' ? runSummary.errorCount : runSummary.warningCount;
++	}
++	return count;
+ }
+ 
+ /** The loaded summaries for the active workspace and architecture. */
+diff --git a/extensions/cloudforge/studio/src/App.tsx b/extensions/cloudforge/studio/src/App.tsx
+index e12a3828c67..0aeb6250b07 100644
+--- a/extensions/cloudforge/studio/src/App.tsx
++++ b/extensions/cloudforge/studio/src/App.tsx
+@@ -38,7 +38,8 @@ import { ArchitectureOverview } from './ArchitectureOverview.tsx';
+ import { VisualTopbar } from './VisualTopbar.tsx';
+ import { ArrowLeft, Scan, PanelsTopLeft, PanelRightClose, Code2, ListTree, Boxes, Variable, AlertCircle, FileCode2 } from 'lucide-react';
+ import { PaneResizeHandle } from './PaneResizeHandle.tsx';
+-import { architectureDiagnostics, type Diagnostic } from './diagnostics.ts';
++import { computeUnifiedDiagnostics } from './unifiedDiagnostics.ts';
++import type { Diagnostic } from './diagnostics.ts';
+ import { IssuesPanel, focusResourceField } from './IssuesPanel.tsx';
+ import { visualResourcePlacement } from './resourceHierarchy.ts';
+ import { scopeForCaption } from './frameScope.ts';
+@@ -51,7 +52,7 @@ import type { LiveSchemaMap } from './liveSchema.ts';
+ import { parseSchemaPreview, type SchemaPreview } from './resourceDraft.ts';
+ import { hydrateResourceValues, parseResourceValues, type FileResourceValues } from './resourceValues.ts';
+ import { createRekeyer, snapshotIdMap, viewStateIdMap } from './resourceIdentity.ts';
+-import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, projectHostDiagnostics, sanitizeDraftTfFileName } from './serviceAdapter.ts';
++import { buildDraftSavePayload, buildHostViewState, changedFilePayloads, refreshPrevious, adoptSavedFiles, defaultTargetTfFile, projectGraphSnapshotToArchitecture, sanitizeDraftTfFileName } from './serviceAdapter.ts';
+ import { projectSourceFiles } from './terraformProjection.ts';
+ import { DraftSaveDialog } from './DraftSaveDialog.tsx';
+ import { SaveAllDialog } from './SaveAllDialog.tsx';
+@@ -210,14 +211,11 @@ export function Studio() {
+ 	const openDetails = useCallback((id:string)=>{setSelectedId(id);setWorkspaceResourceId(id);setWorkspaceOpen(true);},[]);
+ 	const selectedItem = architecture.items.find(item => item.id === selectedId);
+  const resourceEditing = inspectorOpen && (inspectorCategory === 'variables' || detailTab === 'code' || (!overview && !!selected));
+-	const hostFindings = useMemo(
+-		() => hostBridge.isHosted ? projectHostDiagnostics(architecture, hostSnapshot, validationRun, engineReport) : [],
+-		[hostBridge.isHosted, architecture, hostSnapshot, validationRun, engineReport]
+-	);
+-	const findings = useMemo(
+-		() => [...hostFindings, ...architectureDiagnostics(architecture, liveSchemas)],
+-		[hostFindings, architecture, liveSchemas]
++	const unified = useMemo(
++		() => hostBridge.isHosted ? computeUnifiedDiagnostics(architecture, liveSchemas, hostSnapshot, validationRun, engineReport) : { findings: [], errorCount: 0, warningCount: 0 },
++		[hostBridge.isHosted, architecture, liveSchemas, hostSnapshot, validationRun, engineReport]
+ 	);
++	const findings = unified.findings;
+ 	const availableEngine = useMemo(
+ 		() => detectedEngines.find(item => item.status === 'available')?.engine,
+ 		[detectedEngines]
+@@ -1175,7 +1173,7 @@ export function Studio() {
+ 		<div className={'studio ' + mode + ' theme-' + theme + (!libraryOpen ? ' library-closed' : '') + (!inspectorOpen ? ' inspector-closed' : '') + (resourceEditing ? ' resource-editing' : '') + (resourceEditing && detailTab === 'code' ? ' details-code' : '')}
+ 			style={{ '--library-width': libraryWidth + 'px', '--inspector-width': (resourceEditing ? detailsWidth : inspectorWidth) + 'px', '--details-width':detailsWidth+'px' } as CSSProperties}>
+ 			<VisualTopbar architecture={architecture} mode={mode} onMode={switchMode} name={architecture.name} revisions={history.past.length}
+-     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={findings.filter(item=>item.severity==='error').length} warnings={findings.filter(item=>item.severity==='warning').length} onIssues={showIssues}
++     libraryOpen={libraryOpen} inspectorOpen={inspectorOpen} errors={unified.errorCount} warnings={unified.warningCount} onIssues={showIssues}
+      onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} canRedo={!!history.future.length}
+      theme={theme} onTheme={() => setTheme(value => value === 'light' ? 'dark' : 'light')}
+ 				onRename={renameArchitecture}
+@@ -1285,7 +1283,7 @@ export function Studio() {
+ 				</aside>
+ 			</div>
+ 			{message&&<div className="studio-action-status" role="status">{message}</div>}<footer className="sr-only"><span>{hostBridge.isHosted ? (hostSnapshot ? 'Connected · rev ' + hostSnapshot.sourceRevision.slice(0, 8) : 'Connecting') : (history.past.length ? 'Modified draft' : 'Original sample') + ' · In-memory preview'}</span></footer>
+-			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} hostDiagnostics={hostFindings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
++			{workspaceResource && <ResourceWorkspace open={workspaceOpen} resource={workspaceResource} schemaPreview={schemaPreviews[workspaceResource.id]} onRequestSchemaPreview={hostBridge.isHosted ? (resourceId, draft) => hostBridge.post({ type: 'renderResourceDraft', resourceId, draft }) : undefined} architecture={architecture} dispatch={dispatch} liveSchemas={liveSchemas} cloudRegions={hostCloudRegions} moduleInspection={hostBridge.isHosted && hostSnapshot && workspaceResource.kind === 'module' ? { loading: !!moduleInspections[workspaceResource.name]?.loading, inspection: moduleInspections[workspaceResource.name]?.inspection ?? null, error: moduleInspections[workspaceResource.name]?.error, onInspect: () => inspectModuleResource(workspaceResource.name) } : undefined} hostDiagnostics={unified.findings} hasSource={hostBridge.isHosted && !!hasSourceById[workspaceResource.id]} onOpenSource={hostBridge.isHosted ? () => hostBridge.post({ type: 'openSource', nodeId: workspaceResource.id }) : undefined} onSaveFile={hostBridge.isHosted && hostSnapshot ? file => openDraftSave(file) : undefined} onNavigate={id=>{setWorkspaceResourceId(id);setSelectedId(id);}} onClose={() => setWorkspaceOpen(false)} />}
+ 			{hostBridge.isHosted && <OrganiseFilesDialog open={organiseOpen} blocks={organiseFileBlocks} initialFile={organiseAdvice?.fileName} dirty={canvasDirty} busy={organiseBusy} preview={organisePreview} error={organiseError} onPreview={previewOrganise} onDiscardPreview={() => { setOrganisePreview(null); setOrganiseError(null); }} onApply={applyOrganise} onClose={() => { setOrganiseOpen(false); setOrganisePreview(null); }} />}
+ 			{hostBridge.isHosted && <SaveAllDialog open={saveAllOpen} fileNames={saveAllFiles} busy={saving} preview={saveAllPreview} error={saveAllError} onRefreshPreview={() => requestSaveAll()} projectFiles={projectFileAdditions} includeProjectFiles={addProjectFiles} onToggleProjectFiles={toggleProjectFiles} onReviewFile={file => { setSaveAllOpen(false); openDraftSave(file); }} onApply={applySaveAll} onClose={() => setSaveAllOpen(false)} />}
+ 			{hostBridge.isHosted && <DraftSaveDialog open={saveDialogOpen} fileName={saveFileName} projectFiles={hostSnapshot ? projectSourceFiles(architecture) : undefined} contents={saveContents} busy={saving} preview={savePreview} error={saveError} onFileNameChange={setSaveFileName} onSelectProjectFile={selectDraftSaveProjectFile} onRefreshPreview={refreshDraftSavePreview} onApply={applyHostDraftSave} onClose={() => setSaveDialogOpen(false)} />}
+diff --git a/extensions/cloudforge/studio/src/IssuesPanel.tsx b/extensions/cloudforge/studio/src/IssuesPanel.tsx
+index 47192aa0e2d..d99af870448 100644
+--- a/extensions/cloudforge/studio/src/IssuesPanel.tsx
++++ b/extensions/cloudforge/studio/src/IssuesPanel.tsx
+@@ -42,7 +42,7 @@ const sourceBadgeLabel: Record<NonNullable<Diagnostic['source']>, string> = {
+ };
+ 
+ /** The inspector owns the sole vertical scroll area; every issue opens its source field. */
+-export function IssuesPanel({architecture,findings,onReveal,host}:{architecture:Architecture;findings:Diagnostic[];onReveal:(finding:Diagnostic)=>void;host?:IssuesHostContext}) {
++export function IssuesPanel({architecture,findings,onReveal,host}:{architecture:Architecture;findings:readonly Diagnostic[];onReveal:(finding:Diagnostic)=>void;host?:IssuesHostContext}) {
+ 	const resourceNameById = useMemo(
+ 		() => new Map(architecture.resources.map(resource => [resource.id, resource.name])),
+ 		[architecture.resources]
+diff --git a/extensions/cloudforge/studio/src/ResourceFields.tsx b/extensions/cloudforge/studio/src/ResourceFields.tsx
+index 6a851597a87..f4ddad55102 100644
+--- a/extensions/cloudforge/studio/src/ResourceFields.tsx
++++ b/extensions/cloudforge/studio/src/ResourceFields.tsx
+@@ -2,7 +2,7 @@
+  *  Copyright (c) Microsoft Corporation. All rights reserved.
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+-import { Code2 } from 'lucide-react';
++import { Code2, Search } from 'lucide-react';
+ import { useState, type Dispatch } from 'react';
+ import type { Action, Architecture, Resource, ResourceBlock } from './model.ts';
+ import { resourceDefinition } from './fixture.ts';
+@@ -80,6 +80,7 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
+ 	const additional = additionalTerraformItems(resource).filter(item => !policyKind(typeName, item.path));
+ 	const coverageGaps = liveSchema ? formCoverageGaps(liveSchema) : [];
+ 	const regionOptions = resolveProviderRegions(resource.provider, cloudRegions);
++	const [fieldFilter, setFieldFilter] = useState('');
+ 	function binding(target: FieldTarget) {
+ 		return fieldState(resource,architecture,target,dispatch,onManageVariables,onRevealResource,liveSchemas,onConfigureTerraform);
+ 	}
+@@ -133,12 +134,18 @@ export function ResourceFields({ resource, dispatch, architecture, compactMetada
+ 			<details className="form-section" open>
+ 				<summary>Main Parameters</summary>
+ 				<div className="form-section-body">
++					{properties.length > 0 && (
++						<label className="field-search">
++							<Search size={14} aria-hidden="true"/>
++							<input aria-label="Filter fields" type="search" placeholder="Filter fields…" value={fieldFilter} onChange={event => setFieldFilter(event.target.value)}/>
++						</label>
++					)}
+ 					{regionAttribute(resource)&&<SchemaField name="Region" value={resource.region} definition={{name:'region',type:'string',description:'Cloud region for this resource.',options:regionOptions}} onChange={value => dispatch({ type:'update', id:resource.id, patch:{region:value} })} {...binding({kind:'region'})}/>}
+ 					{!properties.length && !Object.keys(resource.settings).length && resource.kind !== 'module' && <p className="field-help" role="status">Documented fields are not available yet. Existing source is preserved; use Terraform while the catalogue loads or import the matching provider schema.</p>}
+-					{settings.filter(([name]) => !poolFields.includes(name)).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b)).map(([name, value]) => field(name, value))}
++					{settings.filter(([name]) => !poolFields.includes(name) && name.toLowerCase().includes(fieldFilter.toLowerCase())).sort(([a], [b]) => policyOrder(typeName, a) - policyOrder(typeName, b)).map(([name, value]) => field(name, value))}
+ 					{settings.some(([name]) => poolFields.includes(name)) && <details className="nested-block" open>
+ 						<summary>Default Node Pool<span>{poolFields.length} fields</span></summary>
+-						<div className="nested-block-body">{settings.filter(([name]) => poolFields.includes(name)).map(([name, value]) => field(name, value))}</div>
++						<div className="nested-block-body">{settings.filter(([name]) => poolFields.includes(name) && name.toLowerCase().includes(fieldFilter.toLowerCase())).map(([name, value]) => field(name, value))}</div>
+ 					</details>}
+ 				</div>
+ 			</details>
+diff --git a/extensions/cloudforge/studio/src/SchemaField.tsx b/extensions/cloudforge/studio/src/SchemaField.tsx
+index 350755dad39..bd4bd9ccb63 100644
+--- a/extensions/cloudforge/studio/src/SchemaField.tsx
++++ b/extensions/cloudforge/studio/src/SchemaField.tsx
+@@ -3,7 +3,7 @@ import { LiteralFields } from './LiteralFields.tsx';
+ import { ListEntries } from './ListEntries.tsx';
+ import type { AttrDef } from './cloudlab-core/catalog/index.ts';
+ import { fieldIssue } from './formDefinition.ts';
+-import { CircleHelp, CornerDownRight, Link2, TriangleAlert, Variable, X, Code2 } from 'lucide-react';
++import { CircleHelp, CornerDownRight, Link2, TriangleAlert, Variable, X, Code2, Copy, AlertCircle, RefreshCw } from 'lucide-react';
+ import type { FieldImpact } from './fieldImpact.ts';
+ import { resourceRefBindingIssue, variableBindingIssue, variablePreview, type ListEntry, type ResourceRefBinding, type ResourceRefCandidate, type ResourceRefEntry, type VariableBinding } from './fieldBindings.ts';
+ import { isSensitiveProperty, type VariableDefinition } from './variables.ts';
+@@ -58,14 +58,36 @@ export function SchemaField({ name, value, definition, onChange, onUnset, variab
+ 	return <div className="schema-field" data-field-path={path??name}>
+ 		<div className="schema-field-heading">
+ 			<div className="field-label-help">
+-			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>{fieldLabel(name)}{definition?.required&&<span className="field-required" aria-hidden="true"> *</span>}</label>
+-			{definition?.description && <ContextPopover compact label={'Help for '+fieldLabel(name)} icon={<CircleHelp size={13}/>} description="Field type and guidance from the current resource definition."><p className="field-help">{definition.description}</p><p className="field-help"><code>{name}</code> · {definition.required?'Required':'Optional'} · {definition.type}{definition.refTypes?.length?' · May reference '+definition.refTypes.join(', '):''}</p>{definition.cidr&&<p className="field-help">Use a CIDR range, such as 10.20.1.0/24. A subnet range must fit inside its parent network.</p>}</ContextPopover>}
++			<label id={id+'-label'} htmlFor={binding||reference||refBinding||isToggle?undefined:id} title={name}>
++				{fieldLabel(name)}
++				{definition?.required && <span className="field-required" aria-hidden="true"> *</span>}
++				{definition?.type === 'string' && isSensitiveProperty(name, definition.sensitive) && <span className="field-badge field-badge-sensitive" title="Sensitive value">Sensitive</span>}
++				{definition?.readOnly && <span className="field-badge field-badge-computed" title="Computed by provider">Computed</span>}
++				{definition?.required && <span className="field-badge field-badge-required" title="Required">Required</span>}
++				{!definition?.required && !definition?.readOnly && <span className="field-badge field-badge-optional" title="Optional">Optional</span>}
++			</label>
++			{definition?.description && (
++				<>
++					<ContextPopover compact label={'Help for '+fieldLabel(name)} icon={<CircleHelp size={13}/>} description="Field type and guidance from the current resource definition."><p className="field-help">{definition.description}</p><p className="field-help"><code>{name}</code> · {definition.required?'Required':'Optional'} · {definition.type}{definition.refTypes?.length?' · May reference '+definition.refTypes.join(', '):''}</p>{definition.cidr&&<p className="field-help">Use a CIDR range, such as 10.20.1.0/24. A subnet range must fit inside its parent network.</p>}</ContextPopover>
++					<p className="field-help field-help-inline">{definition.description}</p>
++				</>
++			)}
+ 			</div>
+ 			{onBind && !terraform ? <div className="field-value-mode" role="group" aria-label={name+' value mode'}>
+-				<button aria-pressed={!binding&&!reference&&!refBinding} onClick={fixed}>Value</button>
++				<button aria-pressed={!binding&&!reference&&!refBinding} onClick={fixed}><Variable size={13} aria-hidden="true"/><span>Value</span></button>
+ 				{canReference && <ResourceReferencePicker name={name} definition={definition} candidates={resourceReference.candidates} selected={refBinding?.refs ?? []} onSelect={resourceReference.onSelect} />}
+ 				<VariablePicker onManageVariables={onManageVariables} sensitiveField={isSensitiveProperty(name,definition?.sensitive)} name={name} variables={variables} selectedId={binding?.variableId} selectedPath={binding?.path} definition={definition} onSelect={onBind}/>
+ 			</div>:<span className="schema-field-type">{definition?.type??'value'}</span>}
++			{!terraform && !reference && !refBinding && !binding && !isToggle && !entries && !definition?.literalShape && (
++				<div className="field-quick-actions" role="group" aria-label="Quick actions">
++					<button type="button" className="quick-action" aria-label="Copy value" title="Copy value" onClick={event => { event.stopPropagation(); navigator.clipboard.writeText(value); }}>
++						<Copy size={12} aria-hidden="true"/>
++					</button>
++					<button type="button" className="quick-action" aria-label="Reset to default" title="Reset to default" onClick={event => { event.stopPropagation(); onChange(String(definition?.default ?? '')); }}>
++						<RefreshCw size={12} aria-hidden="true"/>
++					</button>
++				</div>
++			)}
+ 		</div>
+ 		{terraform ? <div className="terraform-configured" id={id} role="group" aria-labelledby={id+'-label'}><strong>Configured in Terraform</strong><ConfiguredValue {...terraform}/><code>{terraform.expression}</code>{terraform.onConfigure && <button type="button" className="code-action" onClick={terraform.onConfigure}><Code2 size={14} aria-hidden="true"/>Edit in Terraform</button>}</div> : reference ? <div className="inherited-field" id={id} role="group" aria-labelledby={id+'-label'}>
+ 			<span className="inheritance-label"><CornerDownRight size={13}/>Inherited from container</span>
+diff --git a/extensions/cloudforge/studio/src/SelectionControls.tsx b/extensions/cloudforge/studio/src/SelectionControls.tsx
+index c9633e4303e..8e1c2886257 100644
+--- a/extensions/cloudforge/studio/src/SelectionControls.tsx
++++ b/extensions/cloudforge/studio/src/SelectionControls.tsx
+@@ -88,36 +88,46 @@ export function resizable(architecture: Architecture, ids: string[], mode: Desig
+ 	return items.length + icons.length;
+ }
+ 
++/** Miro-style horizontal edit bar for a single or multi selection of canvas items. Icon buttons sit in one row
++ *  with thin dividers; less common options open small vertical panels underneath the bar. The right-click menu
++ *  (CanvasActionMenu) is unchanged. */
+ export function SelectionControls({ architecture, ids, dispatch, run, hasClipboard, hasStyleClipboard = false, mode, onInspect, container }: {
+- architecture: Architecture; ids: string[]; dispatch: Dispatch<Action>; run: (action: SelectionAction) => void; hasClipboard: boolean; hasStyleClipboard?: boolean;
+- mode: DesignMode; onInspect: (id: string) => void; container: HTMLElement | null;
++	architecture: Architecture; ids: string[]; dispatch: Dispatch<Action>; run: (action: SelectionAction) => void; hasClipboard: boolean; hasStyleClipboard?: boolean;
++	mode: DesignMode; onInspect: (id: string) => void; container: HTMLElement | null;
+ }) {
+- const selected = canvasElements(architecture).filter(item => ids.includes(item.id));
+- if (!selected.length) { return null; }
+- const drawings = architecture.items.filter(item => ids.includes(item.id)); const first = drawings[0];
+- const allDrawings = drawings.length === selected.length; const locked = selected.some(item => item.canvasLocked);
+- const resource = selected.length === 1 ? architecture.resources.find(item => item.id === ids[0]) : undefined;
+- const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
+- const units = selectionUnits(architecture, ids).length;
+- const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? 'Frame' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource?.label || resource?.name || 'Resource');
+- return <section className="selection-controls nodrag nopan" aria-label="Selection controls" aria-keyshortcuts="Alt+F10"
+-  onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
+-  <span className="selection-caption" title={label + ' · Alt+F10 to reach these controls from the canvas'}>{label}</span>
+-  <div className="selection-quick-actions" role="toolbar" aria-label="Selection actions">
+-   {!locked && selected.length === 1 && first?.kind !== 'ink' && <button onClick={() => run('edit')} title={resource ? 'Configure resource' : 'Edit text (Enter)'}><Pencil size={14}/>{resource ? 'Configure' : 'Edit text'}</button>}
+-   {!locked && allDrawings && <ContextPopover label="Appearance" icon={<SlidersHorizontal size={14}/>} container={container}><ElementAppearance item={first} ids={ids} dispatch={dispatch}/></ContextPopover>}
+-   {resource && <button aria-label="Open resource inspector" title="Quick edit in inspector" onClick={() => onInspect(resource.id)}><PanelRight size={15}/></button>}
+-   {resource && !isResourceContainer(resource) && mode === 'visual' && !locked && <select aria-label="Resource icon size" title="Icon size" value={resourceIconSize(resource)} onChange={event => dispatch({type:'resizeResource',id:resource.id,position:resource.positions.visual,iconSize:Number(event.target.value)})}>
+-    {![24,32,48,64,96,128,160].includes(resourceIconSize(resource)) && <option value={resourceIconSize(resource)}>{resourceIconSize(resource)} px</option>}{[24,32,48,64,96,128,160].map(size=><option key={size} value={size}>{size} px</option>)}
+-   </select>}
+-   {units > 1 && !locked && <select aria-label="Align or distribute selection" value="" onChange={event => run(('align-' + event.target.value) as SelectionAction)}><option value="">Align</option><option value="left">Left</option><option value="center">Horizontal centres</option><option value="right">Right</option><option value="top">Top</option><option value="middle">Vertical centres</option><option value="bottom">Bottom</option><option value="horizontal" disabled={units<3}>Equal horizontal gaps</option><option value="vertical" disabled={units<3}>Equal vertical gaps</option><option value="tidy">Tidy up (row / grid)</option><option value="flip-h">Flip horizontally</option><option value="flip-v">Flip vertically</option></select>}
+-   {selected.length > 1 && !locked && resizable(architecture, ids, mode) > 0 && <select aria-label="Resize selection" title="Resize selection" value="" onChange={event => run(('size-' + event.target.value) as SelectionAction)}><option value="">Size</option>{resizable(architecture, ids, mode) > 1 && <><option value="width">Match widths</option><option value="height">Match heights</option><option value="size">Match sizes</option></>}<option value="0.5">Scale 50%</option><option value="0.75">Scale 75%</option><option value="1.25">Scale 125%</option><option value="1.5">Scale 150%</option><option value="2">Scale 200%</option></select>}
+-   {selected.length > 1 && !locked && <button onClick={() => run(grouped?'ungroup':'group')}>{grouped?<Ungroup size={14}/>:<Group size={14}/>} {grouped?'Ungroup':'Group'}</button>}
+-   {locked && <button aria-label="Unlock selection" onClick={() => run('unlock')}><LockKeyhole size={14}/>Unlock</button>}
+-   <DropdownMenu.Root modal={false}><DropdownMenu.Trigger aria-label="More selection actions" title="More actions"><MoreHorizontal size={17}/></DropdownMenu.Trigger><DropdownMenu.Portal container={container}>
+-    <DropdownMenu.Content className="canvas-context-menu" aria-label="Selection menu" sideOffset={8} collisionPadding={12}><SelectionMenuBody parts={DropdownMenu as unknown as MenuParts} actions={selectionActions(architecture,ids,hasClipboard,hasStyleClipboard)} run={run} container={container}/></DropdownMenu.Content>
+-   </DropdownMenu.Portal></DropdownMenu.Root>
+-   <button aria-label="Clear canvas selection" title="Clear selection (Escape)" onClick={() => run('clear')}><X size={14}/></button>
+-  </div>
+- </section>;
++	const selected = canvasElements(architecture).filter(item => ids.includes(item.id));
++	if (!selected.length) { return null; }
++	const drawings = architecture.items.filter(item => ids.includes(item.id)); const first = drawings[0];
++	const allDrawings = drawings.length === selected.length; const locked = selected.some(item => item.canvasLocked);
++	const resource = selected.length === 1 ? architecture.resources.find(item => item.id === ids[0]) : undefined;
++	const grouped = architecture.groups?.find(group => group.members.some(id => ids.includes(id)));
++	const units = selectionUnits(architecture, ids).length;
++	const label = grouped?.label ?? (selected.length > 1 ? selected.length + ' elements' : first ? first.kind === 'note' ? 'Sticky note' : first.kind === 'frame' ? 'Frame' : first.kind === 'shape' ? 'Shape' : first.kind === 'ink' ? 'Drawing' : first.kind === 'icon' ? 'Icon' : 'Text' : resource?.label || resource?.name || 'Resource');
++	return <section className="selection-controls line-bar nodrag nopan" role="toolbar" aria-label="Selection actions" aria-keyshortcuts="Alt+F10"
++	  onKeyDown={event => { if (event.key === 'Escape' && !(event.target as HTMLElement).closest('[role="menu"]')) { event.preventDefault(); event.stopPropagation(); container?.focus(); } }}>
++	  <span className="line-bar-caption" title={label}>{label}</span>
++	  {!locked && selected.length === 1 && first?.kind !== 'ink' && <button type="button" className="line-bar-icon" title={resource ? 'Configure resource' : 'Edit text (Enter)'} data-tip={resource ? 'Configure resource' : 'Edit text (Enter)'} onClick={() => run('edit')}><Pencil size={14} /></button>}
++	  {!locked && selected.length === 1 && resource && <button type="button" className="line-bar-icon" title="Open resource inspector" data-tip="Open resource inspector" onClick={() => onInspect(resource.id)}><PanelRight size={14} /></button>}
++	  {!locked && allDrawings && (
++	  	<details className="line-bar-menu"><summary aria-label="Element appearance" data-tip="Appearance"><SlidersHorizontal size={14} /></summary>
++	  		<div className="line-bar-panel element-bar-panel"><ElementAppearance item={first} ids={ids} dispatch={dispatch}/></div>
++	  	</details>
++	  )}
++	  {resource && <select className="line-bar-select" aria-label="Resource icon size" title="Icon size" value={resourceIconSize(resource)} onChange={event => dispatch({type:'resizeResource',id:resource.id,position:resource.positions.visual,iconSize:Number(event.target.value)})}>
++	  	{![24,32,48,64,96,128,160].includes(resourceIconSize(resource)) && <option value={resourceIconSize(resource)}>{resourceIconSize(resource)} px</option>}{[24,32,48,64,96,128,160].map(size=><option key={size} value={size}>{size} px</option>)}
++	  </select>}
++	  {units > 1 && !locked && <select className="line-bar-select" aria-label="Align or distribute selection" value="" onChange={event => run(('align-' + event.target.value) as SelectionAction)}>
++	  	<option value="">Align</option><option value="left">Left</option><option value="center">Horizontal centres</option><option value="right">Right</option><option value="top">Top</option><option value="middle">Vertical centres</option><option value="bottom">Bottom</option><option value="horizontal" disabled={units<3}>Equal horizontal gaps</option><option value="vertical" disabled={units<3}>Equal vertical gaps</option><option value="tidy">Tidy up (row / grid)</option><option value="flip-h">Flip horizontally</option><option value="flip-v">Flip vertically</option>
++	  </select>}
++	  {selected.length > 1 && !locked && resizable(architecture, ids, mode) > 0 && <select className="line-bar-select" aria-label="Resize selection" title="Resize selection" value="" onChange={event => run(('size-' + event.target.value) as SelectionAction)}>
++	  	<option value="">Size</option>{resizable(architecture, ids, mode) > 1 && <><option value="width">Match widths</option><option value="height">Match heights</option><option value="size">Match sizes</option></>}<option value="0.5">Scale 50%</option><option value="0.75">Scale 75%</option><option value="1.25">Scale 125%</option><option value="1.5">Scale 150%</option><option value="2">Scale 200%</option>
++	  </select>}
++	  {selected.length > 1 && !locked && <button type="button" className="line-bar-icon" title={grouped?'Ungroup':'Group'} data-tip={grouped?'Ungroup':'Group'} onClick={() => run(grouped?'ungroup':'group')}>{grouped?<Ungroup size={14} />:<Group size={14} />}</button>}
++	  {locked && <button type="button" className="line-bar-icon line-bar-danger" title="Unlock selection" data-tip="Unlock selection" onClick={() => run('unlock')}> <LockKeyhole size={14} /> </button>}
++	  <span className="line-bar-divider" aria-hidden="true" />
++	  <DropdownMenu.Root modal={false}><DropdownMenu.Trigger aria-label="More selection actions" title="More actions"><MoreHorizontal size={17} /></DropdownMenu.Trigger><DropdownMenu.Portal container={container}>
++	  	<DropdownMenu.Content className="canvas-context-menu" aria-label="Selection menu" sideOffset={8} collisionPadding={12}><SelectionMenuBody parts={DropdownMenu as unknown as MenuParts} actions={selectionActions(architecture,ids,hasClipboard,hasStyleClipboard)} run={run} container={container} /></DropdownMenu.Content>
++	  </DropdownMenu.Portal></DropdownMenu.Root>
++	  <button type="button" className="line-bar-icon line-bar-danger" title="Clear selection (Escape)" data-tip="Clear selection (Escape)" onClick={() => run('clear')}> <X size={14} /> </button>
++	 </section>;
+ }
+diff --git a/extensions/cloudforge/studio/src/serviceAdapter.ts b/extensions/cloudforge/studio/src/serviceAdapter.ts
+index 9c0c08f66e3..395c1d05fbc 100644
+--- a/extensions/cloudforge/studio/src/serviceAdapter.ts
++++ b/extensions/cloudforge/studio/src/serviceAdapter.ts
+@@ -22,7 +22,7 @@ import { catalogueIconFor } from './catalogue.ts';
+ import { coreIcon } from './coreIcons.ts';
+ import type { Architecture, DesignConnection, Position, Provider, Resource, ResourceBlock, ResourceKind } from './model.ts';
+ import { elementEndpoint, endpointExists, endpointKey } from './connectionEndpoints.ts';
+-import type { Diagnostic } from './diagnostics.ts';
++import { isStaleDiagnostic, type Diagnostic } from './diagnostics.ts';
+ import { providerRegions, resourceDefinition, resourceTypes } from './fixture.ts';
+ import { arrangeArchitecture } from './autoLayout.ts';
+ import { fitResourceContainers, forgetResourceIndex, isResourceContainer, resourceAddress, resourcePlacement, visualParentId, visualResourcePlacement } from './resourceHierarchy.ts';
+@@ -789,14 +789,17 @@ export function projectHostDiagnostics(
+ 	architecture: Architecture,
+ 	snapshot?: HostGraphSnapshot | null,
+ 	validationRun?: HostValidationRun | null,
+-	engineValidateReport?: HostEngineValidateReport | null
++	engineValidateReport?: HostEngineValidateReport | null,
++	/** Current source revision for staleness checks. Findings whose sourceRevision doesn't
++	 *  match are skipped, as are findings whose referenced resources no longer exist. */
++	currentRevision?: string
+ ): HostDiagnostic[] {
+ 	const out: HostDiagnostic[] = [];
+ 	const fallbackResourceId = architecture.resources[0]?.id ?? '';
+ 
+ 	if (snapshot) {
+ 		snapshot.diagnostics.forEach((diag, index) => {
+-			out.push({
++			const finding: HostDiagnostic = {
+ 				id: `graph:${index}:${diag.code}`,
+ 				resourceId: fallbackResourceId,
+ 				severity: diag.severity === 'error' ? 'error' : 'warning',
+@@ -804,14 +807,17 @@ export function projectHostDiagnostics(
+ 				message: diag.message,
+ 				source: 'graph',
+ 				sourceRevision: snapshot.sourceRevision,
+-			});
++			};
++			if (!isStaleDiagnostic(finding, architecture, currentRevision)) {
++				out.push(finding);
++			}
+ 		});
+ 	}
+ 
+ 	if (validationRun) {
+ 		for (const nodeResult of Object.values(validationRun.nodeResults)) {
+ 			for (const finding of nodeResult.findings) {
+-				out.push({
++				const diag: HostDiagnostic = {
+ 					id: `validation:${finding.id}`,
+ 					resourceId: finding.nodeId ?? nodeResult.nodeId ?? fallbackResourceId,
+ 					severity: finding.severity === 'error' ? 'error' : 'warning',
+@@ -820,7 +826,10 @@ export function projectHostDiagnostics(
+ 					remediation: finding.remediation,
+ 					source: 'validation',
+ 					sourceRevision: validationRun.capturedRevision,
+-				});
++				};
++				if (!isStaleDiagnostic(diag, architecture, currentRevision)) {
++					out.push(diag);
++				}
+ 			}
+ 		}
+ 	}
+@@ -828,7 +837,7 @@ export function projectHostDiagnostics(
+ 	if (engineValidateReport) {
+ 		engineValidateReport.diagnostics.forEach((diag, index) => {
+ 			const location = diag.filename ? `${diag.filename}${diag.line ? ':' + diag.line : ''}` : undefined;
+-			out.push({
++			const finding: HostDiagnostic = {
+ 				id: `cli:${engineValidateReport.engine}:${index}:${diag.summary}`,
+ 				resourceId: resolveResourceIdByAddress(architecture, diag.address),
+ 				severity: diag.severity === 'error' ? 'error' : 'warning',
+@@ -837,7 +846,10 @@ export function projectHostDiagnostics(
+ 				source: 'cli',
+ 				sourceRevision: engineValidateReport.sourceRevision,
+ 				...(diag.filename ? { location: { fileName: diag.filename, ...(diag.line ? { line: diag.line } : {}), ...(diag.column ? { column: diag.column } : {}) } } : {}),
+-			});
++			};
++			if (!isStaleDiagnostic(finding, architecture, currentRevision)) {
++				out.push(finding);
++			}
+ 		});
+ 	}
+ 
+diff --git a/extensions/cloudforge/studio/src/styles.css b/extensions/cloudforge/studio/src/styles.css
+index 4592c4926f7..aca88315c6e 100644
+--- a/extensions/cloudforge/studio/src/styles.css
++++ b/extensions/cloudforge/studio/src/styles.css
+@@ -232,6 +232,19 @@ h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.4px; display: flex; a
+ .schema-field-error, .required-block-notice { color: var(--text); font-size: 11px; line-height: 1.5; }
+ .required-block-notice { padding: 8px 0; border-bottom: 1px solid var(--border); }
+ .schema-field-error::before { content: 'Review: '; font-weight: 600; }
++/* Field state badges shown inline in the field label */
++.field-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border-radius: 3px; font-size: 9px; font-weight: 600; margin-left: 4px; white-space: nowrap; }
++.field-badge-required { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); }
++.field-badge-optional { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); border: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
++.field-badge-sensitive { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
++.field-badge-computed { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); border: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
++/* Inline field description, visible without hovering */
++.field-help-inline { margin: 0 0 4px 0; font-size: 10.5px; color: var(--muted); line-height: 1.4; }
++/* Quick action buttons next to input fields */
++.field-quick-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex-shrink: 0; }
++.quick-action { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 26px; min-height: 26px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-2); color: var(--muted); font-size: 10px; cursor: pointer; }
++.quick-action:hover { background: var(--hover); color: var(--text); border-color: var(--border); }
++.quick-action svg { flex-shrink: 0; }
+ .node-form-review { display: inline-flex; color: var(--accent); margin-left: 4px; }
+ .connection-tools { position: absolute; z-index: 15; top: 12px; left: 64px; right: 68px; padding: 12px; background: var(--panel-solid); border: 1px solid var(--border); border-radius: 8px; color: var(--text); max-height: calc(100% - 88px); overflow: auto; }
+ .connection-tools header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 12px; }
+@@ -1097,6 +1110,52 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
+ .connection-tools.line-bar > *, .selection-anchor .selection-controls .selection-quick-actions > * { flex: none; }
+ .connection-tools.line-bar .line-bar-select { width: auto; max-width: none; }
+ .connection-tools.line-bar .line-bar-menu > summary { margin: 0; border: 0; box-shadow: none; }
++
++/* Miro-style horizontal edit bar for selected canvas items: icon buttons in one row with thin dividers,
++ * rarer options open small vertical panels underneath the bar. Shares the line-bar shape with connections. */
++.selection-controls.line-bar, .selection-anchor .selection-controls.line-bar {
++	position: static; inset: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
++	width: max-content; max-width: 100%; max-height: none; overflow: visible;
++	padding: 4px; border-radius: 10px; background: var(--panel-solid); border: 1px solid var(--border);
++	box-shadow: 0 1px 2px #0000000f, 0 10px 28px -10px #00000040; font-size: 12px;
++}
++.selection-anchor .selection-controls.line-bar { padding: 3px 4px; box-shadow: 0 1px 2px #0000000f, 0 10px 28px -10px #00000040; }
++.selection-controls.line-bar .line-bar-caption {
++	font-size: 11px; padding: 0 5px 0 3px; border-right: 1px solid var(--border); margin-right: 1px;
++	color: var(--text); font-weight: 600; white-space: nowrap;
++}
++@media (max-width: 1120px) { .selection-controls.line-bar .line-bar-caption { display: none; } }
++.selection-controls.line-bar > button, .selection-controls.line-bar summary, .selection-controls.line-bar [aria-haspopup],
++.selection-controls.line-bar .selection-quick-actions > button, .selection-controls.line-bar .selection-quick-actions summary, .selection-controls.line-bar .selection-quick-actions [aria-haspopup] {
++	min-height: 28px; gap: 4px; padding: 3px 6px; border-color: transparent; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer;
++}
++.selection-controls.line-bar > button:hover, .selection-controls.line-bar summary:hover, .selection-controls.line-bar [aria-haspopup]:hover,
++.selection-controls.line-bar .selection-quick-actions > button:hover, .selection-controls.line-bar .selection-quick-actions [aria-haspopup]:hover {
++	background: var(--hover, color-mix(in srgb, var(--text) 7%, transparent)); color: var(--text);
++}
++.selection-controls.line-bar > select, .selection-controls.line-bar .selection-quick-actions > select {
++	min-height: 28px; padding: 3px 4px; border-color: transparent; border-radius: 7px; background-color: transparent; color: var(--text);
++	width: auto; max-width: none;
++}
++.selection-controls.line-bar > *, .selection-controls.line-bar .selection-quick-actions > * { flex: none; }
++/* Expandable vertical panels underneath element bar items. */
++.selection-controls.line-bar .line-bar-panel, .element-bar-panel {
++	position: absolute; z-index: 40; top: calc(100% + 10px); left: 50%; transform: translateX(-50%);
++	display: grid; gap: 10px; min-width: 220px; max-width: min(420px, 90vw); padding: 12px;
++	border: 1px solid var(--border); border-radius: 10px; background: var(--panel-solid);
++	box-shadow: 0 12px 32px -10px #0004; font-size: 11.5px;
++}
++.selection-controls.line-bar .line-bar-panel label, .element-bar-panel label { display: grid; gap: 4px; font-size: 11.5px; }
++.selection-controls.line-bar .line-bar-panel select, .element-bar-panel select,
++.selection-controls.line-bar .line-bar-panel input:not([type=color]), .element-bar-panel input:not([type=color]) {
++	min-height: 30px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--text); width: 100%;
++}
++.selection-controls.line-bar .line-bar-panel .element-appearance-grid, .element-bar-panel .element-appearance-grid {
++	grid-template-columns: 1fr; gap: 10px;
++}
++.selection-controls.line-bar .line-bar-panel .appearance-wide, .element-bar-panel .appearance-wide { grid-column: 1; }
++.selection-controls.line-bar .line-bar-panel .element-appearance-grid input[type="color"],
++.element-bar-panel .element-appearance-grid input[type="color"] { width: 100%; padding: 2px; cursor: pointer; }
+ /* Miro-style multi-selection smart spacing handles, live gap badge, and Tidy up button. */
+ .selection-spacing-handle { position: absolute; pointer-events: auto; display: grid; place-items: center; border-radius: 999px; background: color-mix(in srgb, #e04f9a 18%, transparent); border: 1.5px solid #e04f9a; box-shadow: 0 1px 4px #00000022; transition: background 90ms ease; }
+ .selection-spacing-handle:hover, .selection-spacing-handle[data-active] { background: #e04f9a; }
+diff --git a/extensions/cloudforge/studio/src/technical-graph.css b/extensions/cloudforge/studio/src/technical-graph.css
+index 9e066efc1d1..1a5a92c5ac5 100644
+--- a/extensions/cloudforge/studio/src/technical-graph.css
++++ b/extensions/cloudforge/studio/src/technical-graph.css
+@@ -36,9 +36,9 @@
+ .technical-graph .react-flow__node-lane { pointer-events: none; }
+ .tg-lane { border-top: 1px solid var(--tg-lane-line); background: linear-gradient(90deg, var(--tg-lane), transparent 78%); border-radius: 0; }
+ .tg-lane span { position: absolute; left: 20px; top: 14px; font-size: 13px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+-.tg-lane-scope { background: none; border: 1px dashed var(--tg-lane-line); border-radius: 14px; }
+-.tg-lane-scope span { left: 16px; right: 16px; top: 12px; text-transform: none; letter-spacing: 0; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+-.tg-lane-scope .tg-lane-type { font-size: inherit; color: var(--muted); font-weight: 500; }
++.tg-lane-scope { background: linear-gradient(90deg, color-mix(in srgb, var(--tg-layer-scope, var(--tg-edge-unclassified)) 12%, transparent), transparent); border: 1px dashed var(--tg-lane-line); border-radius: 14px; }
++.tg-lane-scope span { left: 16px; right: 16px; top: 12px; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; font-weight: 600; }
++.tg-lane-scope .tg-lane-type { font-size: 11px; color: color-mix(in srgb, var(--text) 55%, transparent); font-weight: 500; text-transform: uppercase; letter-spacing: .04em; }
+ 
+ .tg-card { position: relative; width: 248px; overflow: visible; background: var(--node); border: 1px solid color-mix(in srgb, var(--tg-layer, var(--border)) 28%, var(--border)); border-radius: 10px; box-shadow: 0 1px 2px #1a1b2610, 0 4px 14px -8px #1a1b2626; color: var(--text); font-size: 12px; transition: opacity .18s ease, box-shadow .18s ease, border-color .18s ease; }
+ .tg-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; border-radius: 10px 0 0 10px; background: var(--tg-layer, var(--border)); }

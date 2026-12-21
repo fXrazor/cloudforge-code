@@ -1,0 +1,323 @@
+diff --git a/HANDOFF.md b/HANDOFF.md
+index 05edbe0b3991..bee72d753636 100644
+--- a/HANDOFF.md
++++ b/HANDOFF.md
+@@ -1,5 +1,12 @@
+ # CloudForge Code OSS handoff
+ 
++## CloudForge service crash recovery — 2 December 2026
++
++- Code worktree `C:/cf-recovery`, branch `codex/cloudforge-service-recovery`, base `4b3e056cc821081143097286dbb0ee78fa1cbaaa`. Desktop owns `cloudForgeService.ts`, `cloudForgeServiceChannel.ts`, their broker tests, and the extension's recovery message.
++- An initialized child that exits can be replaced on the next request in its window. The broker rejects scoped calls until **Refresh Project** or **CloudForge: Open Workspace** establishes a new grant. It never replays interrupted requests. A synchronous pipe-write failure drains the pending reply rejection before shutdown.
++- The 57 process and broker tests and all 256 extension tests passed, along with the extension TypeScript check. A Windows smoke using the packaged service at `460456e02f196e70cb41821a27c1c60c4d3386ed` (protocol 1) forcibly terminated the child. Catalogue calls resumed on a new PID. Reopening the Terraform fixture returned a new grant and the previous grant stayed denied.
++- In the next staged Windows Workbench, repeat the test from Studio with **Refresh Project** and a standalone **CloudForge: Open Workspace**. Verify the recovery message and the two-window isolation check in the hosted app.
++
+ ## Terraform/OpenTofu Workspace M6 Studio: Technical Graph Relationship Provenance & Accessible Evidence List (T18) — 2 December 2026
+ 
+ - **Workspace:** `E:\Orca\CloudForge-Code\swordtail`, branch `fXrazor/improve-spec-driven-cloudforge`, parent commit `0521c8893a0` (based on `a5ea542e501293db0e500e70b7dd43ddf26a4c54`; Backend read-only reference `2129722`). Desktop Studio only; no Rust or canonical protocol changes.
+diff --git a/extensions/cloudforge/src/extension.ts b/extensions/cloudforge/src/extension.ts
+index 3d0e055a4c45..eeb235648faf 100644
+--- a/extensions/cloudforge/src/extension.ts
++++ b/extensions/cloudforge/src/extension.ts
+@@ -458,6 +458,7 @@ function errorMessage(code: string): string {
+ 		case 'STALE_SOURCE': return l10n.t('The workspace source changed. Reopen it to refresh the graph.');
+ 		case 'UNSUPPORTED_FORMAT': return l10n.t('This workspace format is not supported.');
+ 		case 'WORKSPACE_UNAVAILABLE': return l10n.t('The selected workspace is not available.');
++		case 'SERVICE_SESSION_LOST': return l10n.t('The CloudForge service disconnected. Refresh the project or reopen the CloudForge workspace, and check whether any interrupted changes were saved.');
+ 		case 'LIMIT_EXCEEDED': return l10n.t('The workspace exceeds the CloudForge inspection limit.');
+ 		case 'SCOPE_DENIED': return l10n.t('This workspace is no longer active in this window.');
+ 		case 'REGISTRY_UNAVAILABLE': return l10n.t('The provider registry could not be reached, or it has no release for that version and platform.');
+diff --git a/src/vs/code/electron-main/cloudForgeService.ts b/src/vs/code/electron-main/cloudForgeService.ts
+index 745f66b6176f..606e5e8a16c1 100644
+--- a/src/vs/code/electron-main/cloudForgeService.ts
++++ b/src/vs/code/electron-main/cloudForgeService.ts
+@@ -343,9 +343,15 @@ export class CloudForgeServiceProcess {
+ 	private requestQueue: Promise<void> = Promise.resolve();
+ 	private nextRequestId = 0;
+ 	private ready = false;
++	private initialized = false;
++	private exited = false;
+ 
+ 	constructor(private readonly appRoot: string, private readonly logService: ILogService) { }
+ 
++	get disconnected(): boolean {
++		return this.initialized && this.exited;
++	}
++
+ 	start(): Promise<void> {
+ 		return this.startPromise ??= this.startCore();
+ 	}
+@@ -366,7 +372,10 @@ export class CloudForgeServiceProcess {
+ 				windowsHide: true,
+ 				stdio: ['pipe', 'pipe', 'pipe']
+ 			});
+-			this.closed = new Promise<void>(resolve => child.once('close', () => resolve()));
++			this.closed = new Promise<void>(resolve => child.once('close', () => {
++				this.exited = true;
++				resolve();
++			}));
+ 			child.stderr.resume();
+ 			child.stdin.on('error', () => { /* The reply/exit path handles a closed pipe. */ });
+ 			const started = new Promise<void>((resolve, reject) => {
+@@ -386,6 +395,7 @@ export class CloudForgeServiceProcess {
+ 					}
+ 				});
+ 				const replyPromise = reader.readMessage();
++				void replyPromise.catch(() => undefined);
+ 				child.stdin.write(frameRequest(requestId, 'initialize', { supportedProtocolVersions: [protocolVersion], expectedServiceCommit: serviceCommit }));
+ 				const reply = await replyPromise;
+ 				if (reply.jsonrpc !== '2.0' || reply.id !== requestId || (reply.result === undefined) === (reply.error === undefined)) {
+@@ -409,10 +419,12 @@ export class CloudForgeServiceProcess {
+ 				return;
+ 			}
+ 
++			this.initialized = true;
+ 			this.ready = true;
+ 			void this.closed.then(() => {
+ 				if (!this.stopping) {
+ 					this.logService.error('[CloudForge Service] SERVICE_EXITED');
++					void this.stop();
+ 				}
+ 			});
+ 			this.logService.info('[CloudForge Service] Initialized protocol ' + protocolVersion + ', service ' + serviceCommit + ', PID ' + child.pid);
+@@ -442,7 +454,7 @@ export class CloudForgeServiceProcess {
+ 		const child = this.child;
+ 		const reader = this.responseReader;
+ 		if (!this.ready || this.stopping || !child || !reader) {
+-			throw new CloudForgeServiceError('SERVICE_UNAVAILABLE');
++			throw new CloudForgeServiceError(this.initialized ? 'SERVICE_SESSION_LOST' : 'SERVICE_UNAVAILABLE');
+ 		}
+ 		const id = 'request-' + (++this.nextRequestId);
+ 		const frame = frameRequest(id, method, params);
+@@ -450,8 +462,9 @@ export class CloudForgeServiceProcess {
+ 		try {
+ 			child.stdin.write(frame);
+ 		} catch {
++			void responsePromise.catch(() => undefined);
+ 			await this.stop();
+-			throw new CloudForgeServiceError('SERVICE_STDIN_FAILED');
++			throw new CloudForgeServiceError('SERVICE_SESSION_LOST');
+ 		}
+ 		let response: Record<string, unknown>;
+ 		try {
+@@ -460,11 +473,14 @@ export class CloudForgeServiceProcess {
+ 			if (error instanceof CloudForgeServiceError && error.code === 'REQUEST_TIMEOUT') {
+ 				await this.stop();
+ 			}
++			if (this.stopping) {
++				throw new CloudForgeServiceError('SERVICE_SESSION_LOST');
++			}
+ 			throw error;
+ 		}
+ 		if (response.jsonrpc !== '2.0' || response.id !== id || (response.result === undefined) === (response.error === undefined)) {
+ 			await this.stop();
+-			throw new CloudForgeServiceError('INVALID_RPC_RESPONSE');
++			throw new CloudForgeServiceError('SERVICE_SESSION_LOST');
+ 		}
+ 		if (response.error !== undefined) {
+ 			throw safeServiceError(response.error);
+@@ -476,7 +492,7 @@ export class CloudForgeServiceProcess {
+ 		this.ready = false;
+ 		this.responseReader?.dispose();
+ 		const { child, closed } = this;
+-		if (!child || !closed) {
++		if (!child || !closed || this.exited) {
+ 			return;
+ 		}
+ 
+diff --git a/src/vs/code/electron-main/cloudForgeServiceChannel.ts b/src/vs/code/electron-main/cloudForgeServiceChannel.ts
+index 591d7b5881cb..ec337811ea72 100644
+--- a/src/vs/code/electron-main/cloudForgeServiceChannel.ts
++++ b/src/vs/code/electron-main/cloudForgeServiceChannel.ts
+@@ -97,6 +97,7 @@ const serviceErrorMessages: Readonly<Record<string, string>> = {
+ 	REGISTRY_UNAVAILABLE: 'The provider registry could not be reached, or it has no release for that version and platform.',
+ 	CANCELLED: 'The CloudForge request was cancelled.',
+ 	SERVICE_UNAVAILABLE: 'The CloudForge service is unavailable.',
++	SERVICE_SESSION_LOST: 'The CloudForge service disconnected. Refresh the project or reopen the CloudForge workspace, and check whether any interrupted changes were saved.',
+ 	SERVICE_ERROR: 'The CloudForge service could not complete the request.'
+ };
+ 
+@@ -1729,6 +1730,7 @@ function safeFailure(error: unknown): CloudForgeCallFailure {
+ 
+ /** The part of a sidecar process the broker uses. */
+ export interface ICloudForgeServiceConnection {
++	readonly disconnected: boolean;
+ 	start(): Promise<void>;
+ 	stop(): Promise<void>;
+ 	call(method: CloudForgeServiceMethod, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
+@@ -1750,8 +1752,13 @@ export interface ICloudForgeDialogs {
+ 	showOpenDialog(options: electron.OpenDialogOptions, window?: electron.BrowserWindow): Promise<electron.OpenDialogReturnValue>;
+ }
+ 
++interface WindowService {
++	readonly connection: ICloudForgeServiceConnection;
++	reopenRequired: boolean;
++}
++
+ export class CloudForgeServiceBroker implements IServerChannel<string> {
+-	private readonly services = new Map<number, ICloudForgeServiceConnection>();
++	private readonly services = new Map<number, WindowService>();
+ 	private readonly openListener: { dispose(): void };
+ 	private readonly destroyListener: { dispose(): void };
+ 	private stopped = false;
+@@ -1775,8 +1782,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 		const windowId = /^window:(?<id>[1-9][0-9]*)$/.exec(ctx)?.groups?.id;
+ 		const id = windowId ? Number(windowId) : undefined;
+ 		const window = id !== undefined ? this.windowsMainService.getWindowById(id) : undefined;
+-		const service = id !== undefined && window ? this.services.get(id) : undefined;
+-		if (!window || !service || !cloudForgeMethods.has(command)) {
++		if (id === undefined || !window || !cloudForgeMethods.has(command)) {
+ 			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
+ 		}
+ 		const method = command as CloudForgeServiceMethod;
+@@ -1784,6 +1790,18 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 		if (!params) {
+ 			return safeFailure(new CloudForgeServiceError('INVALID_PARAMS')) as T;
+ 		}
++		const previous = this.services.get(id);
++		if (!previous) {
++			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
++		}
++		const service = previous.connection.disconnected ? this.startWindow(id, previous) : previous;
++		if (!service) {
++			return safeFailure(new CloudForgeServiceError('SERVICE_UNAVAILABLE')) as T;
++		}
++		// A new sidecar has no workspace grant. Let the window reopen through the usual scope checks.
++		if (service.reopenRequired && typeof params.workspaceId === 'string') {
++			return safeFailure(new CloudForgeServiceError('SERVICE_SESSION_LOST')) as T;
++		}
+ 		try {
+ 			const request = await resolveCloudForgeRequest(method, params, {
+ 				resolveScope: () => resolveCloudForgeWindowScope(window.openedWorkspace, configPath => this.workspacesManagementMainService.resolveLocalWorkspace(configPath)),
+@@ -1796,6 +1814,9 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 			if (request.kind === 'failure') {
+ 				return safeFailure(new CloudForgeServiceError(request.code)) as T;
+ 			}
++			if (this.services.get(id) !== service || service.connection.disconnected) {
++				return safeFailure(new CloudForgeServiceError('SERVICE_SESSION_LOST')) as T;
++			}
+ 			const timeoutMs = method === 'installGit'
+ 				? installGitTimeoutMs
+ 				: method === 'runEnginePlan'
+@@ -1809,7 +1830,10 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 								: method === 'downloadProviderPackage'
+ 									? downloadProviderPackageTimeoutMs
+ 									: undefined;
+-			let value = await service.call(method, request.params, timeoutMs);
++			let value = await service.connection.call(method, request.params, timeoutMs);
++			if (method === 'openWorkspace' || method === 'openProject' || method === 'grantProject') {
++				service.reopenRequired = false;
++			}
+ 			if (method === 'createProject') {
+ 				value = completeCreateProject(value, request.params.parentPath);
+ 			} else if (method === 'issueMcpGrant') {
+@@ -1818,7 +1842,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 			const result: CloudForgeCallSuccess = { ok: true, value };
+ 			return result as T;
+ 		} catch (error) {
+-			return safeFailure(error) as T;
++			return safeFailure(service.connection.disconnected ? new CloudForgeServiceError('SERVICE_SESSION_LOST') : error) as T;
+ 		}
+ 	}
+ 
+@@ -1835,7 +1859,7 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 		this.destroyListener.dispose();
+ 		const services = [...this.services.values()];
+ 		this.services.clear();
+-		await Promise.all(services.map(service => service.stop()));
++		await Promise.all(services.map(service => service.connection.stop()));
+ 	}
+ 
+ 	private async pickParentFolder(window: electron.BrowserWindow | undefined): Promise<string | undefined> {
+@@ -1901,13 +1925,14 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 		return result.filePaths[0];
+ 	}
+ 
+-	private startWindow(windowId: number): void {
+-		if (this.stopped || this.services.has(windowId)) {
++	private startWindow(windowId: number, previous?: WindowService): WindowService | undefined {
++		if (this.stopped || this.services.get(windowId) !== previous) {
+ 			return;
+ 		}
+-		const service = this.createService(this.appRoot, this.logService);
++		const service = { connection: this.createService(this.appRoot, this.logService), reopenRequired: !!previous };
+ 		this.services.set(windowId, service);
+-		void service.start();
++		void service.connection.start();
++		return service;
+ 	}
+ 
+ 	private stopWindow(windowId: number): void {
+@@ -1916,6 +1941,6 @@ export class CloudForgeServiceBroker implements IServerChannel<string> {
+ 			return;
+ 		}
+ 		this.services.delete(windowId);
+-		void service.stop();
++		void service.connection.stop();
+ 	}
+ }
+diff --git a/src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts b/src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts
+index 4d39459d4726..187a9ba48561 100644
+--- a/src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts
++++ b/src/vs/code/test/electron-main/cloudForgeServiceChannel.test.ts
+@@ -40,6 +40,7 @@ interface ServiceCall {
+ 
+ class FakeService implements ICloudForgeServiceConnection {
+ 	readonly calls: ServiceCall[] = [];
++	disconnected = false;
+ 	constructor(private readonly reply: Reply) { }
+ 	async start(): Promise<void> { }
+ 	async stop(): Promise<void> { }
+@@ -1124,6 +1125,52 @@ suite('CloudForgeServiceChannel', () => {
+ 		}), undefined);
+ 	});
+ 
++	test('recovers a disconnected sidecar without replaying a save or forwarding stale workspace handles', async () => {
++		const received = Promise.withResolvers<void>();
++		const interrupted = Promise.withResolvers<never>();
++		const started: FakeService[] = [];
++		const replacementWorkspace = 'replacement-workspace';
++		const makeService = () => {
++			const first = started.length === 0;
++			const service = new FakeService((method, params) => {
++				if (method === 'applyDraftSave') { received.resolve(); return interrupted.promise; }
++				if (method === 'openProject') { return { workspaceId: first ? workspaceId : replacementWorkspace }; }
++				return params;
++			});
++			started.push(service);
++			return service;
++		};
++		const broker = new CloudForgeServiceBroker('C:\\app', new NullLogService(), {
++			onDidOpenWindow: Event.None,
++			onDidDestroyWindow: Event.None,
++			getWindows: () => [contosoWindow],
++			getWindowById: id => id === contosoWindow.id ? { openedWorkspace: contosoWindow.openedWorkspace, win: null } : undefined,
++		}, { resolveLocalWorkspace: async () => contosoWindow.resolved }, {
++			showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
++		}, makeService);
++		const call = (method: CloudForgeServiceMethod, params: Record<string, unknown>) => broker.call<CloudForgeCallResult>('window:1', method, params);
++		const scope = { workspaceId, architectureId: 'architecture-1' };
++		const sessionLost = (result: CloudForgeCallResult) => !result.ok && result.error.code === 'SERVICE_SESSION_LOST';
++		try {
++			assert.strictEqual((await call('openProject', {})).ok, true);
++			const pendingSave = call('applyDraftSave', { ...scope, expectedSourceRevision: 'a'.repeat(64), fileName: 'main.tf', contents: '', previewToken: 'preview-1' });
++			await received.promise;
++			started[0].disconnected = true;
++			interrupted.reject(new CloudForgeServiceError('SERVICE_EOF'));
++			assert.ok(sessionLost(await pendingSave));
++			const [stale, catalogue] = await Promise.all([call('readArchitecture', scope), call('listCatalogueSnapshots', {})]);
++			assert.ok(sessionLost(stale));
++			assert.strictEqual(catalogue.ok, true);
++			assert.strictEqual(started.length, 2);
++			assert.deepStrictEqual(started[1].calls.map(call => call.method), ['listCatalogueSnapshots']);
++			assert.deepStrictEqual(await call('openProject', {}), { ok: true, value: { workspaceId: replacementWorkspace } });
++			assert.deepStrictEqual(await call('readArchitecture', { ...scope, workspaceId: replacementWorkspace }), { ok: true, value: { ...scope, workspaceId: replacementWorkspace } });
++			assert.deepStrictEqual(started[0].calls.map(call => call.method), ['openProject', 'applyDraftSave']);
++		} finally {
++			await broker.stop();
++		}
++	});
++
+ 	test('isolates separate CloudForge sidecar instances across multiple open windows and stops only closed windows', async () => {
+ 		const onOpen = new Emitter<{ readonly id: number }>();
+ 		const onDestroy = new Emitter<{ readonly id: number }>();
