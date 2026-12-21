@@ -34,3 +34,8 @@ See the [20 December handoff](../HANDOFF.md) for implementation and check result
 - [x] Trace the disposable fixture write to its recorded canvas removal and test the save guard with the recovered file and staged service.
 - [x] Verify native removal warning and keyboard cancellation in the staged desktop.
 - [ ] Repeat the integrated desktop matrix described in HANDOFF.md.
+
+### Local Orca coordination, 21 December
+- [x] Connect a selected local Orca context and gate the three isolated roles on dependent tasks.
+- [x] Test offline and ambiguous runtime states, cancellation, stale scope, provider failure, negative assessment and safe cleanup.
+- [x] Run native Codex and Claude Code together in the staged desktop, inspect explanations and Terraform, confirm one pending receipt, and compare the source after shutdown.

@@ -1,5 +1,17 @@
 # CloudForge Code OSS handoff
 
+## Local Orca coordination verified, 21 December 2026
+
+Codex owns E:/CFStage/guided-studio-design on codex/guided-studio. Implementation 3d2aab464ca follows 12701300065. Files under extensions/cloudforge include src/aiStudio/{orca,aiStudio,guidedFlow,nativeModels}.ts and test/orca.test.ts, plus spec/SPEC-studio-orca.md and the Studio capability map at the repository root. No backend or agent source changes in this phase. Staged GuidedCheck.exe uses Workbench b0b124d570f, service 57859b0451ba31bbb97c11b14910c601782ed2e2 protocol 1 and the rebuilt extension.
+
+Verified in the actual staged Windows desktop E:/CFStage/guided-smoke/app using profile orcaStudio. Started with Codex, clarified the brief, chose Coordinate with Orca and selected a registered local worktree. Only role names and status were supplied as task content. Codex planned and built. Claude Code reviewed through the configured FreeLLMAPI auto route, which may choose other providers. No direct Anthropic sign-in claim. Native calls used no tools, temporary adapters or Ollama. No deployment or apply.
+
+Desktop Stop during planning in run_a2dae6d5aae3 failed all outstanding tasks and closed the owned coordinator. An early run stopped on a guided.tf comparison error. The original error did not include a service code. Added a scoped preflight checking the saved revision and reselecting only the same IDs on a lost selection. A subsequent run_bfead82fa0f5 completed. After a session gap the old fixture had a pending receipt and a separate later four-file canvas save. Left it alone.
+
+Final uninterrupted run_8e59bd0fe2f7 used a fresh project Design1797883471602, architecture Review, revision 77ffd173. Verified the initial scope check, all three completed tasks and terminal cleanup. The diagram showed four additions and five dependencies. Selecting data explained subnet sizing and default routing. The diff contained a new East US group, one VNet 10.65.0.0/16 and standalone web and data subnets 10.65.1.0/24 and 10.65.2.0/24. Six checks passed. Single confirmed receipt prop-22196cc8ddb2396f693f4caeb39d421f showed as the sole pending proposal in Learning Studio. After closing the window the only Terraform file was still main.tf, 104 bytes, SHA-256 BC6E1A6DBAA30B1F0640CF1E0409CD46A4B4B5F14D07DF8EAB91B24D4E1A7C73 before and after.
+
+Passed extension type check and build, 531 extension tests including nine Orca cases, Studio check and 615 tests, 13 context tests. Logs in E:/CFStage/orca-final-tests.log, orca-studio-tests.log and orca-context-tests.log. No user installation or installer changed. Next release action is reconciliation with the diverged upstream branches and repeat testing on the integrated build.
+
 ## Canvas removal investigation and Orca runtime check, 21 December 2026
 
 Codex owns E:/CFStage/guided-studio-design, CloudForge Code codex/guided-studio, 325e4a83f07 after 9b09336bc93. Changed extensions/cloudforge/src/canvas/{canvasPanel,saveReview}.ts and test/saveReview.test.ts. No backend, agent or protocol changes.
