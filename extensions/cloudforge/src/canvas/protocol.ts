@@ -135,6 +135,10 @@ export interface CanvasCatalogueTypes {
 	readonly dataSources?: readonly string[]; readonly configurationFields?: readonly string[];
 	readonly version: string;
 	readonly resources: readonly string[];
+	/** Every downloaded schema version for this provider, newest first, for the palette version picker. */
+	readonly versions?: readonly string[];
+	/** The user chose the bundled catalogue: `resources` is empty and Studio shows the bundled types. */
+	readonly bundled?: boolean;
 }
 
 export interface DraftSaveFinding {
@@ -1415,7 +1419,7 @@ export type ExtensionToWebviewMessage =
 		readonly content: string;
 	};
 
-export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
+export type CanvasHostAction = 'formatArchitecture' | 'exportPortableBundle' | 'upgradeProvider' | 'openProviderLibrary' | 'chooseAzureSubscription' | 'discoverIdentities' | 'browseIdentities' | 'openTemplateLibrary' | 'saveAsTemplate' | 'deployArchitecture' | 'destroyDeployment';
 
 export type WebviewToExtensionMessage =
 	| { type: 'studioInput'; requestId: string; sourceRevision: string; action: 'read' | 'set' | 'clear' | 'store' | 'forget' | 'inventory'; name: string; file?: string; revision?: string; value?: unknown }
@@ -1499,6 +1503,8 @@ export type WebviewToExtensionMessage =
 	| { readonly type: 'createProjectFromSetup'; readonly setup: CanvasProjectSetup }
 	| { readonly type: 'runHostAction'; readonly action: CanvasHostAction; readonly varFile?: string }
 	| { readonly type: 'selectVarFile'; readonly varFile?: string }
+	/** Which downloaded schema version the palette lists for a provider; null is the newest, 'bundled' the bundled catalogue. */
+	| { readonly type: 'selectPaletteVersion'; readonly provider: 'azure' | 'aws' | 'gcp'; readonly version: string | null }
 	| { readonly type: 'openCloudAccounts'; readonly provider?: 'azure' | 'aws' | 'google' }
 	/** A comment pin was used: show it in AI Studio, resolve it, or ask the agent about it. */
 	| { readonly type: 'canvasComment'; readonly action: CanvasCommentAction; readonly id: string }
@@ -2549,6 +2555,7 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 				value.action !== 'formatArchitecture'
 				&& value.action !== 'exportPortableBundle'
 				&& value.action !== 'upgradeProvider'
+				&& value.action !== 'openProviderLibrary'
 				&& value.action !== 'openTemplateLibrary'
 				&& value.action !== 'saveAsTemplate'
 				&& value.action !== 'deployArchitecture'
@@ -2594,6 +2601,12 @@ export function parseWebviewMessage(value: unknown): WebviewToExtensionMessage |
 			const setup = parseProjectSetup(value.setup);
 			return setup ? { type: 'createProjectFromSetup', setup } : undefined;
 		}
+		case 'selectPaletteVersion':
+			return (value.provider === 'azure' || value.provider === 'aws' || value.provider === 'gcp')
+				&& (value.version === null || value.version === 'bundled' || (typeof value.version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/.test(value.version)))
+				&& Object.keys(value).length === 3
+				? { type: 'selectPaletteVersion', provider: value.provider, version: value.version as string | null }
+				: undefined;
 		case 'selectVarFile':
 			if (value.varFile === undefined || value.varFile === null || value.varFile === '') {
 				return { type: 'selectVarFile' };

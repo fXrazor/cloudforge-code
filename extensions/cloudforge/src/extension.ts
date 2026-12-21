@@ -146,7 +146,7 @@ import {
 	parseSchemaDiffReport,
 	parseValidationPoll,
 	parseValidationStart,
-	newestPaletteSnapshots,
+	paletteSnapshots,
 	parseCatalogueTypes,
 	parseFormCoverage,
 	parseSchemaPreview,
@@ -1366,6 +1366,8 @@ export function activate(context: ExtensionContext): void {
 	let focusedSaveToken: string | undefined;
 	let validationAttempt = 0;
 	let lastValidationRunId: string | null = null;
+	/** Palette schema version chosen per provider in Studio's version picker (workspace state). */
+	const PALETTE_VERSIONS_KEY = 'cloudforge.paletteVersions';
 	let cachedCatalogueSnapshots: Promise<readonly CanvasCatalogueSnapshot[]> | undefined;
 	let catalogueContext = '';
 	let identityLibraryOpened = false;
@@ -2578,21 +2580,24 @@ export function activate(context: ExtensionContext): void {
 
 	function loadCatalogueTypes(): Promise<readonly CanvasCatalogueTypes[]> {
 		const graph = provider.getGraph();
-		const context = schemaContext();
-		if (cachedCatalogueTypes && catalogueContext === context) { return cachedCatalogueTypes; }
-		catalogueContext = context;
+		const preferred = context.workspaceState.get<Record<string, string>>(PALETTE_VERSIONS_KEY) ?? {};
+		const schemaKeyText = schemaContext();
+		if (cachedCatalogueTypes && catalogueContext === schemaKeyText) { return cachedCatalogueTypes; }
+		catalogueContext = schemaKeyText;
 		const request = loadCatalogueSnapshots().then(async snapshots => {
-			const palette = newestPaletteSnapshots(snapshots).filter(item => item.provider !== 'azuread');
+			const palette: { provider: CanvasCatalogueTypes['provider']; snapshot?: CanvasCatalogueSnapshot; versions: readonly string[] }[] = paletteSnapshots(snapshots, preferred).filter(item => item.provider !== 'azuread');
 			if (identityLibraryOpened && graph && snapshots.some(s => s.address.endsWith('/hashicorp/azuread'))) {
 				const report = await inspectArchitectureDependencies(graph.workspaceId, graph.architectureId, graph.sourceRevision);
 				const directory = selectDirectorySnapshot(snapshots, report, graph.sourceRevision);
-				if (directory) { palette.push({ provider: 'azuread', snapshot: directory }); }
+				if (directory) { palette.push({ provider: 'azuread', snapshot: directory, versions: [directory.version] }); }
 			}
-			const types = await Promise.all(palette.map(async ({ provider, snapshot }) => {
+			const types = await Promise.all(palette.map(async ({ provider, snapshot, versions }): Promise<CanvasCatalogueTypes | undefined> => {
+				if (!snapshot) { return { provider, version: '', resources: [], versions, bundled: true }; }
 				const result = await callService<unknown>('listCatalogueTypes', {
 					key: { address: snapshot.address, version: snapshot.version, formatVersion: snapshot.formatVersion, sha256: snapshot.sha256 },
 				});
-				return result.ok ? parseCatalogueTypes(result.value, provider, snapshot.version) : undefined;
+				const parsed = result.ok ? parseCatalogueTypes(result.value, provider, snapshot.version) : undefined;
+				return parsed ? { ...parsed, versions } : undefined;
 			}));
 			if (types.includes(undefined) && cachedCatalogueTypes === request) { cachedCatalogueTypes = undefined; }
 			return types.filter((entry): entry is CanvasCatalogueTypes => !!entry);
@@ -3133,6 +3138,14 @@ export function activate(context: ExtensionContext): void {
 		},
 		onLoadCatalogueSnapshots: loadCatalogueSnapshots,
 		onLoadCatalogueTypes: loadCatalogueTypes,
+		onSelectPaletteVersion(provider, version) {
+			const current = { ...(context.workspaceState.get<Record<string, string>>(PALETTE_VERSIONS_KEY) ?? {}) };
+			if (version) { current[provider] = version; } else { delete current[provider]; }
+			void context.workspaceState.update(PALETTE_VERSIONS_KEY, current).then(() => {
+				cachedCatalogueTypes = undefined;
+				canvas.refreshCatalogueTypes();
+			});
+		},
 		onLoadResourceSchema: loadResourceSchema,
 		async onStudioInput(graph, request) {
 			const { action, name, file, revision, sourceRevision } = request;
@@ -3346,6 +3359,9 @@ export function activate(context: ExtensionContext): void {
 					return;
 				case 'upgradeProvider':
 					await commands.executeCommand('cloudforge.upgradeProvider');
+					return;
+				case 'openProviderLibrary':
+					await commands.executeCommand('cloudforge.openProviderLibrary');
 					return;
 				case 'browseIdentities':
 					identityLibraryOpened = true;

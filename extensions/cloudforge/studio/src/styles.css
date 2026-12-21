@@ -1484,3 +1484,25 @@ select, summary, label:has(> select), label:has(> input[type=checkbox]), label:h
 .node-comment-pin.is-info { border-color: var(--border); color: var(--text); }
 .node-comment-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .resource-node.visual .node-comment-pin { position: absolute; left: -7px; top: -7px; margin-left: 0; }
+.access-grants { display:grid; gap:4px; margin:0; padding:0; list-style:none; }
+.access-grants li { display:flex; align-items:center; gap:6px; min-width:0; }
+.access-grants li > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
+.access-grants .link-button { padding:0 2px; color:var(--vscode-textLink-foreground, #3794ff); background:none; border:0; cursor:pointer; }
+.access-grants .link-button:focus-visible { outline:1px solid var(--vscode-focusBorder, #007fd4); }
+.provider-mark.small { width: 16px; height: 16px; padding: 1px; border-radius: 3px; }
+.identity-library .lib-subhead { display:flex; align-items:center; gap:6px; }
+.access-links { display:flex; flex-wrap:wrap; gap:4px 12px; }
+.access-links a { color:var(--vscode-textLink-foreground, #3794ff); }
+
+/* Provider version picker in the resource library. */
+.provider-version-menu > strong { display: block; margin-bottom: 8px; }
+.provider-version-menu ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 2px; }
+.provider-version-menu ul button { display: grid; grid-template-columns: 16px auto 1fr; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
+.provider-version-menu ul button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.provider-version-menu ul button[aria-checked=true] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.provider-version-menu ul button:disabled { cursor: default; opacity: .6; }
+.provider-version-mark { display: inline-flex; color: var(--accent); }
+.provider-version-name { font-family: var(--mono); font-weight: 600; }
+.provider-version-note { color: var(--muted); font-size: 11px; justify-self: end; }
+.provider-version-actions { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.provider-version-actions .quiet-button { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; }

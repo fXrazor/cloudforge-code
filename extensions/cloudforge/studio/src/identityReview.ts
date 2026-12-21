@@ -2,8 +2,9 @@ import { federationProblem } from './identityPatterns.ts';
 import { identityCategory } from './identityCatalogue.ts';
 import { identityPort } from './identityPorts.ts';
 import { resourceDefinition } from './fixture.ts';
-import { bindingTarget } from './fieldBindings.ts';
+import { bindingKey, bindingTarget } from './fieldBindings.ts';
 import type { Architecture, Resource } from './model.ts';
+import { grantSummaries, serviceRoles } from './roleLibrary.ts';
 
 export interface IdentityIssue {id:string; severity:'error'|'warning'; message:string; }
 const typeOf=(r:Resource)=>resourceDefinition(r).type;
@@ -74,5 +75,33 @@ export function identityIssues(a: Architecture) {
    }
   }
  }
+ for(const summary of grantSummaries(a)) {
+  const r=summary.grant, t=typeOf(r);
+  const warn=(message:string,severity:IdentityIssue['severity']='warning')=>issues.push({id:r.id,message,severity});
+  const target=summary.targetId?byId.get(summary.targetId):undefined;
+  const hasValue=(field:string)=>!!r.settings[field]?.trim()||!!r.resourceRefs?.[bindingKeyFor(field)]||!!r.terraformExtras?.attrs[field];
+  if(t==='azurerm_role_assignment'){
+   if(!hasValue('scope')) warn('Choose the scope this role assignment applies to.');
+   if(!hasValue('principal_id')) warn('Choose the identity that receives this role.');
+   if(!hasValue('role_definition_name')&&!hasValue('role_definition_id')) warn('Choose a role for this assignment.');
+  }
+  if(t==='azurerm_cosmosdb_sql_role_assignment'){
+   if(!hasValue('scope')||!hasValue('account_name')) warn('Choose the Cosmos DB account this data role applies to.');
+   if(!hasValue('principal_id')) warn('Choose the identity that receives this data role.');
+   if(!hasValue('role_definition_id')) warn('Choose a Cosmos DB data role.');
+  }
+  if(t==='azuread_directory_role_assignment'){
+   if(!hasValue('principal_object_id')) warn('Choose the identity that receives this directory role.');
+   if(!hasValue('role_id')) warn('Choose a directory role.');
+   if(/Global Administrator|Privileged Role Administrator|Privileged Authentication Administrator/.test(summary.role)) warn(summary.role+' is a highly privileged directory role for a workload. Prefer a narrower role.');
+  }
+  const role=serviceRoles.find(entry=>entry.provider!=='aws'&&entry.role===summary.role);
+  if(role&&target&&role.targets.length&&!role.targets.includes(typeOf(target))) warn(role.role+' is not designed for '+typeOf(target)+'. Check the role and scope.');
+  if(target&&typeOf(target)==='azurerm_key_vault'&&/^Key Vault /.test(summary.role)&&!/^true$/i.test(target.settings.rbac_authorization_enabled??target.settings.enable_rbac_authorization??'')) {
+   warn('Key vault '+target.name+' uses access policies. Set rbac_authorization_enabled = true so '+summary.role+' takes effect.');
+  }
+  if(summary.principalId&&!byId.has(summary.principalId)) warn('The identity this grant references is no longer in the architecture.','error');
+ }
  return issues;
 }
+const bindingKeyFor=(name:string)=>bindingKey({kind:'setting',name});

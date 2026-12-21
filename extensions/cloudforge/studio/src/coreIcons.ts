@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { kubernetesIcon } from '../../src/templates/kubernetesIcons.ts';
+import { identityIcon } from './identityIcons.ts';
 /**
  * The curated core AWS and Google Cloud types in the provider snapshots carry the Azure
  * resource-group placeholder icon. Give them their own service icons. Current catalogue paths
@@ -13,7 +14,7 @@ const aws = (file: string) => 'catalog-icons/aws/aws-' + file + '.svg';
 const gcp = (file: string) => 'catalog-icons/gcp/gcp-' + file + '.svg';
 export const coreIcons: Readonly<Record<string, string>> = {
 	aws_vpc: aws('virtual-private-cloud'), aws_subnet: aws('private-subnet'), aws_security_group: aws('vpc-traffic-mirroring'),
-	aws_instance: aws('ec2'), aws_eks_cluster: aws('eks-cloud'), aws_eip: aws('vpc-elastic-network-adapter'), aws_iam_role: aws('identity-and-access-management'),
+	aws_instance: aws('ec2'), aws_eks_cluster: aws('eks-cloud'), aws_eip: aws('vpc-elastic-network-adapter'), 
 	aws_internet_gateway: aws('internet-gateway'), aws_nat_gateway: aws('nat-gateway'), aws_lambda_function: aws('lambda'), aws_db_instance: aws('rds'),
 	aws_route_table: aws('route-table'), aws_route_table_association: aws('route-table'), aws_s3_bucket: aws('s3-on-outposts'),
 	google_compute_network: gcp('cloud-network'), google_compute_subnetwork: gcp('network-tiers'), google_compute_firewall: gcp('cloud-firewall-rules'),
@@ -42,6 +43,8 @@ const isPlaceholder = (icon: string) => icon === placeholder || icon.endsWith('/
 export function coreIcon(type: string, icon: string): string {
 	const kubernetes = kubernetesIcon(type);
 	if (kubernetes) { return kubernetes; }
+	const identity = identityIcon(type);
+	if (identity) { return identity; }
 	const current = catalogueIcons.get(type);
 	if (current) { return current; }
 	if (!isPlaceholder(icon) || type === 'azurerm_resource_group') { return icon; }

@@ -33,6 +33,7 @@ import {
 	parseValidationStart,
 	selectBestSnapshotForType,
 	newestPaletteSnapshots,
+	paletteSnapshots,
 	parseCatalogueTypes,
 	parseFormCoverage,
 } from '../src/canvas/serviceAdapters.ts';
@@ -511,6 +512,22 @@ test('palette uses the newest imported snapshot per provider and validates its t
 	assert.equal(parseCatalogueTypes({}, 'azure', '5.15.0'), undefined);
 	assert.deepEqual(parseFormCoverage({ complete: false, paths: 12, readOnly: 2, gaps: [{ path: 'a.b', reason: 'dynamic' }, { path: 3 }] }), { complete: false, paths: 12, readOnly: 2, gaps: [{ path: 'a.b', reason: 'dynamic' }] });
 	assert.equal(parseFormCoverage({ complete: 'yes', paths: 1, readOnly: 0, gaps: [] }), undefined);
+});
+
+test('the palette version picker can choose a downloaded version or the bundled catalogue', () => {
+	const snap = (address: string, version: string) => ({ address, version, formatVersion: '1.0', sha256: 'c'.repeat(64), resourceCount: 1, dataSourceCount: 0 });
+	const snapshots = [snap('registry.terraform.io/hashicorp/azurerm', '5.14.0'), snap('registry.terraform.io/hashicorp/azurerm', '5.16.0'), snap('registry.terraform.io/hashicorp/aws', '6.75.0')];
+	const pick = (preferred: Record<string, string>) => Object.fromEntries(paletteSnapshots(snapshots, preferred).map(item => [item.provider, [item.snapshot?.version ?? 'bundled', item.versions.join(',')]]));
+	assert.deepEqual(pick({}), { azure: ['5.16.0', '5.16.0,5.14.0'], aws: ['6.75.0', '6.75.0'] });
+	assert.deepEqual(pick({ azure: '5.14.0' }).azure, ['5.14.0', '5.16.0,5.14.0']);
+	assert.deepEqual(pick({ azure: '9.9.9' }).azure, ['5.16.0', '5.16.0,5.14.0'], 'a removed download falls back to the newest');
+	assert.deepEqual(pick({ aws: 'bundled' }).aws, ['bundled', '6.75.0']);
+	assert.deepEqual(parseWebviewMessage({ type: 'selectPaletteVersion', provider: 'azure', version: '5.14.0' }), { type: 'selectPaletteVersion', provider: 'azure', version: '5.14.0' });
+	assert.deepEqual(parseWebviewMessage({ type: 'selectPaletteVersion', provider: 'gcp', version: null }), { type: 'selectPaletteVersion', provider: 'gcp', version: null });
+	assert.deepEqual(parseWebviewMessage({ type: 'selectPaletteVersion', provider: 'aws', version: 'bundled' }), { type: 'selectPaletteVersion', provider: 'aws', version: 'bundled' });
+	assert.equal(parseWebviewMessage({ type: 'selectPaletteVersion', provider: 'azuread', version: null }), undefined);
+	assert.equal(parseWebviewMessage({ type: 'selectPaletteVersion', provider: 'azure', version: '../5' }), undefined);
+	assert.deepEqual(parseWebviewMessage({ type: 'runHostAction', action: 'openProviderLibrary' }), { type: 'runHostAction', action: 'openProviderLibrary' });
 });
 
 test('renderResourceDraft messages and results are validated before reaching the service or Studio', () => {

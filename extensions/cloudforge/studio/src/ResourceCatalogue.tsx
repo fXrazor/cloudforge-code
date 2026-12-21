@@ -13,8 +13,9 @@ import { resolveProviderRegions } from './serviceAdapter.ts';
 import type { HostCloudRegionsPayload } from './webviewBridge.ts';
 import { retiredMessage } from './providerRules.ts';
 import { ProviderMark } from './ProviderMark.tsx';
+import { ProviderVersionPicker } from './ProviderVersionPicker.tsx';
 import type { LiveSchemaMap } from './liveSchema.ts';
-import { catalogueReady, loadCatalogue, groupServices, technologySections, downloadedCatalogue, paletteEntries, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
+import { catalogueReady, loadCatalogue, groupServices, technologySections, downloadedCatalogue, paletteEntries, paletteSchemaChoices, serviceTypesSnapshot, subscribeServiceTypes, type CatalogueSnapshot } from './catalogue.ts';
 import { frameScopeIcons } from './frameScope.ts';
 import { policyTemplates, type PolicyTemplate } from './policyTemplates.ts';
 import { ExternalLink, Box, Cpu, Network, Database, HardDrive, Activity, PanelLeftClose, Square, Type, Shapes, Package, ChevronDown, ChevronLeft, Search, History, Star, Shield, Zap, Wrench, Brain, BarChart3, StickyNote, MapPin, Images } from 'lucide-react';
@@ -24,7 +25,7 @@ const providerNames = { azure: 'Microsoft Azure', aws: 'Amazon Web Services', gc
 
 const icons: Record<string, typeof Box> = { Compute: Cpu, Network, Storage:HardDrive, Database, Monitoring:Activity, 'Security & Identity':Shield, Integration:Zap, Management:Wrench, 'AI & ML':Brain, Analytics:BarChart3, Other:Box };
 
-export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions }: {
+export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture, onAdd, search, onSearch, onImportModule, visible, onClose, onDesignAdd, resizeHandle, onAddCatalogue, onTemplate, onOpenTemplates, shapesOpen, onShapesOpen, onShapesBack, tab: controlledTab, onTabChange, liveSchemas, onAddPolicy, choice, setChoice, onDiscover, onIdentityDiscovery, onBrowseIdentities, onPattern, onChooseSubscription, selectedProvider, onDefaultRegion, cloudRegions, onPaletteVersion, onUpgradeProvider, onOpenProviderLibrary }: {
  onAddPolicy?: (template: PolicyTemplate) => void;
  shapesOpen: boolean; onShapesOpen: () => void; onShapesBack: () => void;
  architecture: Architecture; onAdd: (kind: ResourceKind, provider: Provider) => void;
@@ -46,6 +47,10 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  choice?: Provider;
  setChoice: (provider?: Provider) => void;
  onDefaultRegion?: (provider: Provider, region: string) => void;
+ /** Palette schema version picker (desktop app only): null newest download, 'bundled', or a downloaded version. */
+ onPaletteVersion?: (provider: Provider, version: string | null) => void;
+ onUpgradeProvider?: () => void;
+ onOpenProviderLibrary?: () => void;
  /** Live per-provider region lists from the host; merged over fallbacks for the default-region select. */
  cloudRegions?: Readonly<Partial<Record<'azure' | 'aws' | 'google', HostCloudRegionsPayload>>>;
 }) {
@@ -123,6 +128,8 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
  const prefix = provider+':';
  const activeSchemas = Object.values(liveSchemas ?? {}).filter(schema => schema.providerSource.replace('registry.terraform.io/', '') === snapshot?.source);
  const activeVersions = [...new Set(activeSchemas.map(schema => schema.providerVersion))];
+ const schemaChoices = paletteSchemaChoices(provider);
+ const bundledVersion = snapshot?.version;
  function add(entry: CatalogueEntry) { setRecent(values => [prefix+entry.type,...values.filter(value => value !== prefix+entry.type)].slice(0,12)); onAddCatalogue(entry,provider); }
  function favourite(entry: CatalogueEntry) { const key=prefix+entry.type; setFavourites(values => values.includes(key) ? values.filter(value => value !== key) : [...values,key]); }
  const policies = onAddPolicy ? policyTemplates.filter(template => (!installed || installed.resources.includes(template.creates)) && template.creates.startsWith(provider === 'gcp' ? 'google_' : provider === 'aws' ? 'aws_' : 'azurerm_')) : [];
@@ -156,11 +163,11 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
   {resizeHandle}
   <Tabs.List className="lab-tabs library-title" aria-label="Resource sidebar"><Tabs.Trigger value="resources">Resources</Tabs.Trigger>{onOpenTemplates && <button type="button" className="lib-templates-link" onClick={onOpenTemplates} title="Start from a graded, ready-to-deploy architecture in the Template Library">Templates<ExternalLink size={12} aria-hidden="true"/></button>}<span className="spacer"/><span className="lib-count" hidden={!!collection}>{entries.length.toLocaleString()} {entries.length === 1 ? 'type' : 'types'}</span><button aria-label="Close resource library" onClick={onClose}><PanelLeftClose size={15}/></button></Tabs.List>
   <div className="cat-head">
-   <div className="lib-provider">{collection ? <Shield size={15}/> : <ProviderMark provider={provider}/>}<select aria-label="Cloud provider" value={collection || provider} onChange={event=>{const value=event.target.value; onSearch(''); if (value==='identity'||value==='azuread') { setCollection(value);onBrowseIdentities?.();return; } setCollection('');const next = value as Provider;setChoice(next);onSearch('');onDiscover?.(next);}}>
+   <div className="lib-provider">{collection ? <img className="provider-mark" src={'./assets/provider-' + (collection === 'azuread' ? 'azuread' : 'identity') + '.svg'} alt="" draggable={false}/> : <ProviderMark provider={provider}/>}<select aria-label="Cloud provider" value={collection || provider} onChange={event=>{const value=event.target.value; onSearch(''); if (value==='identity'||value==='azuread') { setCollection(value);onBrowseIdentities?.();return; } setCollection('');const next = value as Provider;setChoice(next);onSearch('');onDiscover?.(next);}}>
     <optgroup label="Identity"><option value="identity">Identity &amp; Access</option><option value="azuread">Microsoft Entra ID</option></optgroup>
     {downloaded.length > 0 && <optgroup label="Downloaded">{downloaded.map(providerOption)}</optgroup>}
     {offline.length > 0 && <optgroup label="Bundled catalogues">{offline.map(providerOption)}</optgroup>}
-   </select>{collection ? <button type="button" className="quiet-button" onClick={()=>setCollection('')}>Back</button> : <details className="provider-schema"><summary aria-label="Provider version and schema">{installed ? 'v'+installed.version : snapshot ? 'v'+snapshot.version : '…'}<ChevronDown size={12}/></summary><div><strong>{installed ? 'Downloaded schema' : 'Bundled catalogue'}</strong><p>{snapshot?.source ?? providerNames[provider]} {installed?.version ?? snapshot?.version}</p><strong>Workspace form schemas</strong><p>{activeSchemas.length ? activeSchemas.length+' types · '+activeVersions.join(', ') : 'No live schema loaded for this provider.'}</p><p>Switching changes the resources you can add. Existing blocks and Terraform version constraints stay the same.</p></div></details>}</div>
+   </select>{collection ? <button type="button" className="quiet-button" onClick={()=>setCollection('')}>Back</button> : <ProviderVersionPicker providerName={providerNames[provider]} bundledVersion={bundledVersion} downloaded={schemaChoices.versions} active={installed?.version} formVersions={activeVersions} onPick={onPaletteVersion ? version => onPaletteVersion(provider, version) : undefined} onUpgrade={onUpgradeProvider} onOpenLibrary={onOpenProviderLibrary}/>}</div>
    {!collection && <><label className="lib-region">
     <span>Default region</span>
     <select aria-label="Default region for new resources" aria-describedby="region-source" disabled={loading} value={region} onChange={event => onDefaultRegion?.(provider, event.target.value)}>
@@ -181,7 +188,7 @@ export const ResourceCatalogue = memo(function ResourceCatalogue({ architecture,
    {collection && onIdentityDiscovery && <button type="button" className="res-pick" onClick={onIdentityDiscovery}><Search size={14}/>Find existing identities…</button>}
    {collection ? <IdentityLibrary onPattern={onPattern} directory={collection==='azuread'} search={search} revision={serviceTypesVersion} add={onAddCatalogue}/> : <>
    {needle && /identity|iam|entra|azuread|role|service.?account|principal|trust|federat|rbac/.test(needle) &&
-    <button className="res-pick" onClick={()=>{setCollection('identity');onBrowseIdentities?.();}}><Shield size={15}/>Search Identity &amp; Access across providers</button>}
+    <button className="res-pick" onClick={()=>{setCollection('identity');onBrowseIdentities?.();}}><img className="provider-mark" src="./assets/provider-identity.svg" alt="" draggable={false}/>Search Identity &amp; Access across providers</button>}
    {failure && <p role="alert" className="lib-note">{failure}</p>}
    {current ? <><div className="drill-head"><button aria-label="Back to all services" onClick={()=>setServiceKey('')}><ChevronLeft size={16}/></button><img src={'./assets/'+current.icon} alt=""/><strong>{current.label}</strong><span className="spacer"/><span className="faint">{current.entries.length}</span></div><div className="res-list">{current.entries.map(row)}</div></> :
     needle ? <>{policyResults.length > 0 && section('policy-results',<><Shield size={14}/>Policies</>,<div className="res-list">{policyResults.map(policyPick)}</div>,policyResults.length)}{iconResults.length > 0 && section('icon-results',<><Images size={14}/>Icons &amp; logos</>,<div className="resource-grid">{iconResults.map(icon => { const path = libraryIconPath(icon.slug); return <div className="resource-tile" key={icon.slug}><button className="tile-pick" aria-label={'Add ' + icon.title + ' icon'} title={icon.title+' · '+icon.license} onClick={()=>onDesignAdd('icon',icon.title,undefined,path)}><img src={'./assets/'+path} alt="" loading="lazy" draggable={false}/><span className="t-name">{icon.title}</span></button></div>; })}</div>,iconResults.length)}{section('results',<><Search size={14}/>Results</>,<div className="res-list">{results.slice(0,limit).map(row)}</div>,results.length)}{results.length > limit && <button className="show-more" onClick={()=>setLimit(limit+80)}>Show more resources</button>}{snapshot && !results.length && !iconResults.length && <p className="lib-note faint">No matching resource or icon. Try a Terraform type such as key_vault, or an icon name such as Kubernetes.</p>}</> :
